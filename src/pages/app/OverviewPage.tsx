@@ -35,6 +35,7 @@ import {
   Phone, Sparkles, CheckCircle2, Clock, ShieldCheck, CreditCard, Radio, HardDrive, Timer,
 } from 'lucide-react';
 import { AI_ACCENT, type AiAccent } from '@/components/ai-agent/AiPageHeader';
+import { valueAxisWidth } from '@/lib/chartAxis';
 import { cn } from '@/lib/utils';
 import { useArtCharts } from '@/themes/art/charts/useArtCharts';
 import { ArtColumns } from '@/themes/art/charts/ArtColumns';
@@ -401,7 +402,7 @@ export default function OverviewPage() {
               />
             ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 6, right: 6, left: -22, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
                 <defs>
                   {/* Violet-500, indigo-500, cyan-500 through the palette
                       variables, so a panel theme can repaint the chart. */}
@@ -418,7 +419,7 @@ export default function OverviewPage() {
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                 <XAxis dataKey="key" tickFormatter={dayLabel} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} interval="preserveStartEnd" />
-                <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} width={36} />
+                <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} width={valueAxisWidth(chartData.map((d) => d.value), 10)} />
                 <ReTooltip
                   labelFormatter={dayLabel}
                   contentStyle={{

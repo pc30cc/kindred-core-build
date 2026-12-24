@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { valueAxisWidth } from '@/lib/chartAxis';
 import { cn } from '@/lib/utils';
 import { OperatorAvatar } from '@/components/ui/operator-avatar';
 import { WorkspaceMark } from '@/components/ui/workspace-mark';
@@ -205,14 +206,14 @@ export default function AdminDashboardPage() {
           {businessQ.isLoading ? <Skeleton className="h-[260px] w-full rounded-xl" /> : chartData.length ? (
             <div className="h-[260px] w-full" dir="ltr">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 6, right: 6, left: -18, bottom: 0 }}>
+                <AreaChart data={chartData} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
                   <defs>
                     <linearGradient id="dashboardConversationFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="hsl(var(--primary))" stopOpacity={0.28} /><stop offset="95%" stopColor="hsl(var(--primary))" stopOpacity={0} /></linearGradient>
                     <linearGradient id="dashboardResolvedFill" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.22} /><stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} /></linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                   <XAxis dataKey="label" tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} axisLine={false} tickLine={false} minTickGap={24} />
-                  <YAxis allowDecimals={false} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fill: 'hsl(var(--muted-foreground))', fontSize: 11 }} axisLine={false} tickLine={false} width={valueAxisWidth(chartData.flatMap((d) => [d.conversations, d.resolved]), 11)} />
                   <ChartTooltip contentStyle={TOOLTIP_STYLE} />
                   <Area type="monotone" dataKey="conversations" name={t('admin.dashboard.activity.newConversations' as TranslationKey)} stroke="hsl(var(--primary))" strokeWidth={2} fill="url(#dashboardConversationFill)" />
                   <Area type="monotone" dataKey="resolved" name={t('admin.dashboard.activity.resolved' as TranslationKey)} stroke="#8b5cf6" strokeWidth={2} fill="url(#dashboardResolvedFill)" />

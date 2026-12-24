@@ -257,6 +257,8 @@ export type OperatorEventKind =
   | 'conversation_updated'
   | 'conversation_resolved'
   | 'conversation_reopened'
+  // All of the workspace's conversations were deleted: read the lists again.
+  | 'conversations_deleted'
   | 'note_added'
   | 'note_deleted'
   | 'timeline_event'
@@ -296,7 +298,8 @@ export type OperatorEventKind =
 
 export interface OperatorEventPayload {
   kind: OperatorEventKind;
-  conversation_id: string;
+  /** Null: about every conversation of the workspace (`conversations_deleted`). */
+  conversation_id: string | null;
   workspace_id: string;
   actor_id?: string | null;
   /** All other fields are kind-specific; UI must guard on `kind`. */

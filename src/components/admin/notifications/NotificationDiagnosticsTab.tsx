@@ -4,9 +4,11 @@
  * `attempted` rows are not failures: a row is claimed before the send and
  * updated after it, so a row stuck on `attempted` means the process died
  * mid-dispatch, which is a genuinely different signal from `failed`.
+ * `suppressed` rows were never sent: the person had reached the policy's
+ * notifications per minute.
  */
 import { useState } from 'react';
-import { Activity, CheckCircle2, CircleDashed, RefreshCw, XCircle, Inbox, Smartphone, type LucideIcon } from 'lucide-react';
+import { Activity, BellOff, CheckCircle2, CircleDashed, RefreshCw, XCircle, Inbox, Smartphone, type LucideIcon } from 'lucide-react';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminPanel, StatTile, StatusPill, type Tone } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
@@ -24,6 +26,7 @@ const STATUS_META: Record<string, { tone: Tone; icon: LucideIcon; labelKey: Tran
   sent: { tone: 'success', icon: CheckCircle2, labelKey: 'adminPages.notifications.statusSent' },
   failed: { tone: 'danger', icon: XCircle, labelKey: 'adminPages.notifications.statusFailed' },
   attempted: { tone: 'warning', icon: CircleDashed, labelKey: 'adminPages.notifications.statusAttempted' },
+  suppressed: { tone: 'neutral', icon: BellOff, labelKey: 'adminPages.notifications.statusSuppressed' },
 };
 
 export function NotificationDiagnosticsTab({

@@ -142,13 +142,18 @@ interface I18nProviderProps {
 }
 
 export function I18nProvider({ children, initialLocale: initialLocaleProp, initialTranslations }: I18nProviderProps) {
-  const initialLocale = initialLocaleProp ?? getStoredLocale();
-  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const [initialLocale] = useState<Locale>(() => initialLocaleProp ?? getStoredLocale());
+  // The language on screen and its words, changed together: a switch keeps
+  // the page (a call, a half-written reply, an unsaved form) in the language
+  // it has until the new one's words are here.
+  const [{ locale, translations }, setShown] = useState<{ locale: Locale; translations: TranslationKeys }>(
+    () => ({ locale: initialLocale, translations: initialTranslations ?? en }),
+  );
   const [chosenLocale, setChosenLocale] = useState<Locale | null>(null);
-  const [translations, setTranslations] = useState<TranslationKeys>(initialTranslations ?? en);
   const [fallbackTranslations] = useState<TranslationKeys>(en);
   // Before the page's own effects run: one of them may already show a toast.
   useLayoutEffect(() => setMessagesNow(translations), [translations]);
+  // Only until the first words are here, never for a switch.
   const [isLoading, setIsLoading] = useState(!initialTranslations && initialLocale !== 'en');
 
   const dir = LOCALE_CONFIG[locale].dir;
@@ -179,16 +184,17 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
 
   const loadLocale = useCallback(async (newLocale: Locale) => {
     requestedLocale.current = newLocale;
-    setIsLoading(true);
     const messages = await loadLocaleMessages(newLocale);
     if (requestedLocale.current !== newLocale) return;
-    setTranslations(messages);
+    // Before the render that shows it: dates are written while it runs.
+    setAppDateLocale(newLocale);
+    setShown({ locale: newLocale, translations: messages });
     setIsLoading(false);
   }, []);
 
   const setLocale = useCallback((newLocale: Locale, options?: SetLocaleOptions) => {
     const remember = options?.remember !== false;
-    setLocaleState(newLocale);
+    void loadLocale(newLocale);
     // In memory too: a pick the browser cannot store (storage full or
     // blocked) still holds for this session.
     setChosenLocale(remember ? newLocale : null);
@@ -201,18 +207,13 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
     } catch {
       /* storage unavailable: the switch still applies to this page */
     }
-  }, []);
+  }, [loadLocale]);
 
+  // The first language, when the page did not come with its words.
   useEffect(() => {
-    if (initialTranslations && locale === initialLocale) {
-      requestedLocale.current = locale;
-      setTranslations(initialTranslations);
-      setIsLoading(false);
-      return;
-    }
-
-    void loadLocale(locale);
-  }, [initialLocale, initialTranslations, loadLocale, locale]);
+    if (isLoading) void loadLocale(requestedLocale.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
+  }, []);
 
   // The platform's brand in text (src/lib/brand.ts): the Iranian edition's
   // fixed WebYar strings, or the International platform's own name. A change
@@ -235,7 +236,7 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
     // eslint-disable-next-line react-hooks/exhaustive-deps -- brandVersion invalidates the brand tokens
   }, [translations, fallbackTranslations, locale, brandVersion]);
 
-  // Block rendering until translations are loaded to prevent flash
+  // Nothing is drawn before the first words are here, to prevent a flash
   if (isLoading) {
     return null;
   }

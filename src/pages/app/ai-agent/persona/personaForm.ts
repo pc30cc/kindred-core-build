@@ -23,7 +23,8 @@
  */
 import type { AgentMode, AgentSettings, AnswerGuidance, EscalationStyle } from '@/lib/ai-agent-api';
 
-export type Tone = 'friendly' | 'formal' | 'professional';
+/** '' is a tone of the owner's own words, saved before the presets. */
+export type Tone = 'friendly' | 'formal' | 'professional' | '';
 export type AnswerLength = 'short' | 'medium' | 'long';
 export type ReplyLanguage = 'visitor' | 'workspace_default';
 /** A request for a person: how it is handed over (handoff_policy), or 'off' (handoff_on_human_request false). */
@@ -148,14 +149,14 @@ const INSTRUCTION_LIST_KEYS = new Set<FieldKey>(['do_list', 'dont_list']);
 
 /**
  * Tone is written from this page as one of three presets. An older free
- * text a workspace may have saved still shows as the nearest preset, and is
- * only replaced when the owner picks one.
+ * text a workspace may have saved is what the assistant follows, so no preset
+ * shows as chosen (the page shows the text itself), and it is only replaced
+ * when the owner picks one.
  */
 export function deriveTone(raw: string | undefined): Tone {
-  const t = (raw || '').toLowerCase();
-  if (t.includes('formal')) return 'formal';
-  if (t.includes('professional')) return 'professional';
-  return 'friendly';
+  const t = (raw || '').trim().toLowerCase();
+  if (!t) return 'friendly';
+  return t === 'friendly' || t === 'formal' || t === 'professional' ? t : '';
 }
 
 /** The mode a control shows: a switched-off assistant is Off, whatever mode it keeps. */
@@ -394,10 +395,12 @@ export function buildPatch(edits: Edits, s: AgentSettings, ctx: PersonaContext):
         changed.push(k);
       }
     } else if (k === 'custom_system_instruction') {
-      // Typed text replaces the saved instruction. An emptied field sends
-      // nothing, so the saved one stays (Remove is the way to clear it).
+      // Typed text replaces the saved instruction. A saved one is never shown
+      // (`before` is empty), so an emptied field sends nothing and it stays
+      // (Remove is the way to clear it). An older instruction is shown, and
+      // emptying its field clears it (settings.ts mergeInstructions).
       const text = String(value).trim();
-      if (text && text !== String(before).trim()) {
+      if (text !== String(before).trim()) {
         instructions[k] = text;
         changed.push(k);
       }

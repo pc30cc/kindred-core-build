@@ -265,7 +265,7 @@ export default function AdjustBalanceDialog({ open, onOpenChange, account, direc
               </p>
             )}
 
-            <DialogFooter className="gap-2 sm:gap-0">
+            <DialogFooter>
               <Button variant="outline" onClick={() => onOpenChange(false)}>{sbLabel(t, 'adjust.cancel')}</Button>
               <Button onClick={review} disabled={!canReview}>{sbLabel(t, 'adjust.review')}</Button>
             </DialogFooter>
@@ -294,7 +294,7 @@ export default function AdjustBalanceDialog({ open, onOpenChange, account, direc
             </p>
             <blockquote className="border-s-2 ps-3 text-sm text-muted-foreground whitespace-pre-wrap break-words">{trimmed}</blockquote>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-            <DialogFooter className="gap-2 sm:gap-0">
+            <DialogFooter>
               <Button variant="outline" disabled={adjust.isPending} onClick={() => backToForm(null)}>{sbLabel(t, 'adjust.back')}</Button>
               <Button
                 variant={direction === 'debit' ? 'destructive' : 'default'}

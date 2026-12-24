@@ -17,7 +17,7 @@
  * so the sidebar's counters, the chime and the banners work on every page,
  * not only while the Inbox is open; mounting it twice would ring every alert
  * twice. The phone app's shell has no such alerts and mounts its own
- * (MobileInboxPage).
+ * (MobileInboxPage, and MobileConversationPage while a chat is open).
  */
 
 import { useEffect, useRef } from 'react';

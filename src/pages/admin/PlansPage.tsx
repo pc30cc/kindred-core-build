@@ -1616,6 +1616,9 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                           <span className="font-mono text-foreground" data-testid={`console-limit-${cap.key}`}>{display}</span>
                           {cap.unit && !tomanLimit ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
                         </div>
+                        {canOverride && cap.key === AI_ALLOWANCE_LIMIT_KEY && (
+                          <p className="text-[10px] text-muted-foreground mt-0.5">{t('admin.plans.form.creditNotUnlimited')}</p>
+                        )}
                         {eff?.note && (
                           <p className="text-[10px] text-muted-foreground mt-0.5">
                             {t('admin.plans.console.note')}: {eff.note}
@@ -1930,7 +1933,7 @@ function PlanCard({
   }
   figures.push(...aiCredit);
   const aiLimit = limitByKey.get(AI_ALLOWANCE_LIMIT_KEY);
-  if (!aiCredit.length && aiLimit && Number(limits[AI_ALLOWANCE_LIMIT_KEY]) !== 0) {
+  if (!aiCredit.length && aiLimit && Number(limits[AI_ALLOWANCE_LIMIT_KEY]) > 0) {
     figures.push({ key: 'ai-limit', label: capName(aiLimit, locale), value: limitText(aiLimit, limits[AI_ALLOWANCE_LIMIT_KEY]) });
   }
   if (typeof plan.locked_data_retention_days === 'number' && plan.locked_data_retention_days > 0) {

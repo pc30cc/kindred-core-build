@@ -6,12 +6,16 @@
  * changing the card in Paddle waits for Paddle's confirmation.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 
+// One `t`, as the provider's: it changes only with the language.
+const i18n = vi.hoisted(() => ({
+  t: (k: string, vars?: Record<string, string>) => (vars ? `${k} ${JSON.stringify(vars)}` : k),
+}));
 vi.mock('@/i18n', () => ({
   useTranslation: () => ({
-    t: (k: string, vars?: Record<string, string>) => (vars ? `${k} ${JSON.stringify(vars)}` : k),
+    t: i18n.t,
     locale: 'en',
     dir: 'ltr',
   }),
@@ -33,6 +37,8 @@ const api = {
   payment: vi.fn(),
 };
 vi.mock('@/lib/accountBillingApi', () => ({ accountBillingApi: api }));
+const workspace = { current: { id: 'ws-1', slug: 'acme' } };
+vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: workspace.current, isLoading: false }) }));
 
 beforeAll(() => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
@@ -43,6 +49,7 @@ beforeAll(() => {
 });
 
 const AccountBillingPage = (await import('@/pages/app/billing/account/AccountBillingPage')).default;
+const BillingPage = (await import('@/pages/app/BillingPage')).default;
 
 const VIEW = {
   edition: 'international',
@@ -326,5 +333,74 @@ describe('AccountBillingPage', () => {
     renderAt('/acme/billing');
     await screen.findByTestId('account-balance');
     expect(screen.queryByText('billing.account.balance.topup')).not.toBeInTheDocument();
+  });
+
+  it('never shows one workspace the account of the one opened before it', async () => {
+    const page = () => <MemoryRouter><BillingPage /></MemoryRouter>;
+    workspace.current = { id: 'ws-1', slug: 'acme' };
+    const { rerender } = render(page());
+    await waitFor(() => expect(screen.getByTestId('account-balance')).toHaveTextContent('$25.00'));
+    api.view.mockRejectedValue(new Error('offline'));
+    workspace.current = { id: 'ws-2', slug: 'other' };
+    rerender(page());
+    expect(await screen.findByText('billing.account.errors.generic')).toBeInTheDocument();
+    expect(screen.queryByTestId('account-balance')).toBeNull();
+  });
+
+  describe('the pages of the history', () => {
+    const pageOf = (n: number) => ({ ...LEDGER, total: 60, page: n });
+    const label = () => screen.getByText(/^\d \/ 3$/).textContent;
+    const next = () => fireEvent.click(screen.getByText('›'));
+
+    it('stay on the one the customer opened when a payment is confirmed meanwhile', async () => {
+      api.ledger.mockImplementation(async (_ws: string, n: number) => pageOf(n));
+      api.payment.mockResolvedValue({ id: 'pay1', status: 'succeeded', net_minor: 2500, ledger_id: 'l1' });
+      let confirm: (v: unknown) => void = () => undefined;
+      api.verify.mockReturnValue(new Promise((resolve) => { confirm = resolve; }));
+      renderAt('/acme/billing?payment=pay1&provider=paddle&_ptxn=txn_1');
+      await screen.findByText('1 / 3');
+      next();
+      await screen.findByText('2 / 3');
+      const reads = api.ledger.mock.calls.length;
+      confirm({ status: 'succeeded', ledgerId: 'l1' });
+      await screen.findByText('billing.account.result.succeeded', { exact: false });
+      await waitFor(() => expect(api.ledger.mock.calls.length).toBeGreaterThan(reads));
+      expect(api.ledger.mock.lastCall?.[1]).toBe(2);
+      expect(label()).toBe('2 / 3');
+      next();
+      await screen.findByText('3 / 3');
+    });
+
+    it('show the last one asked for, whichever answer comes last', async () => {
+      const answers: Record<number, () => void> = {};
+      api.ledger.mockImplementation((_ws: string, n: number) => (n === 1
+        ? Promise.resolve(pageOf(1))
+        : new Promise((resolve) => { answers[n] = () => resolve(pageOf(n)); })));
+      renderAt('/acme/billing');
+      await screen.findByText('1 / 3');
+      next();
+      await waitFor(() => expect(answers[2]).toBeTruthy());
+      answers[2]();
+      await screen.findByText('2 / 3');
+      next();
+      await waitFor(() => expect(answers[3]).toBeTruthy());
+      fireEvent.click(screen.getByText('‹'));
+      await screen.findByText('1 / 3');
+      await act(async () => { answers[3](); });
+      expect(label()).toBe('1 / 3');
+    });
+
+    it('a page that cannot be read is said, and asked for again by the same button', async () => {
+      const { toast } = await import('@/lib/toast');
+      vi.mocked(toast.error).mockClear();
+      api.ledger.mockResolvedValueOnce(pageOf(1)).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(pageOf(2));
+      renderAt('/acme/billing');
+      await screen.findByText('1 / 3');
+      next();
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('billing.account.errors.generic'));
+      expect(label()).toBe('1 / 3');
+      next();
+      await screen.findByText('2 / 3');
+    });
   });
 });

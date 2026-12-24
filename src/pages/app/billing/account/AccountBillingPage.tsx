@@ -34,6 +34,7 @@ import PayOnlineDialog, { type PayOnlineRequest } from './PayOnlineDialog';
 import BillingProfileCard from './BillingProfileCard';
 import AiCreditCard from './AiCreditCard';
 import CardTransfersCard from './CardTransfersCard';
+import { toast } from '@/lib/toast';
 import { accountErrorText, isCryptoGateway, panelCurrencySwitch, planLabel, takeCardReturn, type CardBefore } from './accountUi';
 import { refreshEffectiveEntitlements } from '@/hooks/useEntitlements';
 import { packLabel } from '../../../../../shared/aiPacks';
@@ -130,7 +131,13 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
     return run;
   }, [workspaceId, locale]);
 
+  // Reads are numbered: an answer older than the one on the page is dropped,
+  // and only the newest read's failure is said.
+  const reads = useRef(0);
+  const shownRead = useRef(0);
   const load = useCallback(async () => {
+    reads.current += 1;
+    const read = reads.current;
     setError(null);
     let holding = false;
     try {
@@ -150,10 +157,16 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
           setAiVersion((n) => n + 1);
         }
       }
-      setView(shown);
-      setLedger(l);
+      if (read > shownRead.current) {
+        shownRead.current = read;
+        setView(shown);
+        setLedger(l);
+      }
     } catch (e) {
-      setError(accountErrorText(e, t));
+      if (read !== reads.current || !mounted.current) return;
+      if (shownRead.current === 0) setError(accountErrorText(e, t));
+      // The page stays as it was: said beside it.
+      else toast.error(accountErrorText(e, t));
     } finally {
       // Released with the view it was held for (same render), never before.
       if (holding) {
@@ -163,17 +176,21 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
     }
   }, [workspaceId, page, t, followPanelLanguage]);
 
+  // The read of the history page and language on screen now: a payment that is
+  // followed for minutes ends on these, not on the ones it started with.
+  const loadNow = useRef(load);
   useEffect(() => {
+    loadNow.current = load;
     void load();
   }, [load]);
 
   // A plan, renewal or payment changed: the page, and the panel's banners and
   // gating (the workspace's snapshot) at once.
   const changed = useCallback(() => {
-    void load();
+    void loadNow.current();
     setAiVersion((v) => v + 1);
     void refreshEffectiveEntitlements(workspaceId).catch(() => undefined);
-  }, [load, workspaceId]);
+  }, [workspaceId]);
 
   // The return from a gateway. Its parameters are kept in this tab's session
   // storage before the address bar is cleaned, so a check that could not
@@ -324,6 +341,8 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
     );
   }
 
+  // The page already asked for (its read failed): asked for again.
+  const openPage = (next: number) => (next === page ? void load() : setPage(next));
   const pages = {
     page: `${ledger.page} / ${Math.max(1, Math.ceil(ledger.total / ledger.pageSize))}`,
     prev: dir === 'rtl' ? '›' : '‹',
@@ -456,7 +475,7 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
               </Table>
             </div>
           )}
-          <Pager page={ledger.page} pageSize={ledger.pageSize} total={ledger.total} onPage={setPage} labels={pages} />
+          <Pager page={ledger.page} pageSize={ledger.pageSize} total={ledger.total} onPage={openPage} labels={pages} />
         </CardContent>
       </Card>
 

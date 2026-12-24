@@ -196,4 +196,25 @@ describe('the field', () => {
     expect(screen.getByTestId('phone-country-trigger')).toHaveTextContent('+49');
     expect(window.localStorage.getItem('phone-field-country')).toBe('DE');
   });
+
+  it('Enter picks the first match, or the country the arrow keys lit', async () => {
+    render(<Harness initial="GB" />);
+    const options = () => Array.from(document.querySelectorAll<HTMLElement>('[cmdk-item]'));
+    const find = async (text: string) => {
+      await act(async () => { fireEvent.click(screen.getByTestId('phone-country-trigger')); });
+      const search = await screen.findByTestId('phone-country-search');
+      await act(async () => { fireEvent.change(search, { target: { value: text } }); });
+      return search;
+    };
+    let search = await find('germ');
+    await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }); });
+    expect(window.localStorage.getItem('phone-field-country')).toBe('DE');
+
+    search = await find('united');
+    await act(async () => { fireEvent.keyDown(search, { key: 'ArrowDown' }); });
+    const lit = options()[1];
+    expect(lit.dataset.selected).toBe('true');
+    await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }); });
+    expect(`phone-country-option-${window.localStorage.getItem('phone-field-country')}`).toBe(lit.dataset.testid);
+  });
 });

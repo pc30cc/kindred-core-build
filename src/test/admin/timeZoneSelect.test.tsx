@@ -74,6 +74,29 @@ describe('the picker', () => {
     expect(onChange).toHaveBeenCalledWith('Europe/Istanbul');
   });
 
+  it('Enter picks the zone the arrow keys lit, and what is typed next lights the first match again', () => {
+    const onChange = vi.fn();
+    render(<TimeZoneSelect value="UTC" onChange={onChange} locale="en" labels={LABELS} />);
+    fireEvent.click(screen.getByTestId('timezone-trigger'));
+    const search = screen.getByTestId('timezone-search');
+    const lit = () => document.querySelector('[cmdk-item][data-selected="true"]')?.getAttribute('data-testid');
+    const nth = (n: number) => document.querySelectorAll('[cmdk-item]')[n]?.getAttribute('data-testid');
+    fireEvent.change(search, { target: { value: 'ber' } });
+    expect(lit()).toBe(nth(0));
+    // Down to Berlin, which "berl" keeps in the list.
+    for (let i = 0; i < 40 && lit() !== 'timezone-option-Europe/Berlin'; i += 1) fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(lit()).toBe('timezone-option-Europe/Berlin');
+    expect(nth(0)).not.toBe(lit());
+    fireEvent.change(search, { target: { value: 'be' } });
+    expect(lit()).toBe(nth(0));
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    const wanted = nth(2);
+    expect(lit()).toBe(wanted);
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(onChange.mock.calls.map(([zone]) => `timezone-option-${zone}`)).toEqual([wanted]);
+  });
+
   it('a stored zone is shown even before the list opens, with its offset', () => {
     render(<TimeZoneSelect value="Asia/Tehran" onChange={() => undefined} locale="en" labels={LABELS} />);
     expect(screen.getByTestId('timezone-trigger').textContent).toMatch(/UTC\+03:30/);

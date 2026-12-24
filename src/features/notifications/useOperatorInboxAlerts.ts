@@ -42,8 +42,8 @@ export function useOperatorInboxAlerts(workspaceId: string | undefined): void {
   const { user } = useAuth();
   const navigate = useNavigate();
   const wsPath = useWorkspacePath();
-  const { data: role, isSuccess: roleKnown } = useWorkspaceRole(workspaceId);
-  const ws = workspaceId && roleKnown && canUseInbox(role) ? workspaceId : undefined;
+  const { data: role } = useWorkspaceRole(workspaceId);
+  const ws = workspaceId && canUseInbox(role) ? workspaceId : undefined;
 
   // Same key and shape as Settings → Notifications, which shares the entry.
   useQuery({

@@ -86,6 +86,8 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
   const embedded = variant === 'embedded';
   const [items, setItems] = useState<GuidanceRule[]>([]);
   const [loading, setLoading] = useState(false);
+  /** The last read failed: whether there are rules is not known. */
+  const [loadFailed, setLoadFailed] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<GuidanceRule | null>(null);
@@ -95,7 +97,9 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
     try {
       const r = await aiAgentApi.listGuidance(workspaceId);
       setItems(r.items || []);
+      setLoadFailed(false);
     } catch (e) {
+      setLoadFailed(true);
       toast({ title: t('aiAgent.guidance.loadFailed'), description: errorMessage(e), variant: 'destructive' });
     } finally { setLoading(false); }
   }, [workspaceId, t]);
@@ -137,10 +141,14 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
         });
       }
       toast({ title: t('aiAgent.guidance.seeded') });
-      refresh();
     } catch (e) {
       toast({ title: t('aiAgent.guidance.seedFailed'), description: errorMessage(e), variant: 'destructive' });
-    } finally { setSeeding(false); }
+    } finally {
+      // Also after a failure: the rules added before it are there now, and must
+      // not be offered (and added) again.
+      await refresh();
+      setSeeding(false);
+    }
   }
 
   const typeLabel = (value: GuidanceRuleType): string => {
@@ -162,6 +170,11 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
 
       {loading && items.length === 0 ? (
         <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+      ) : items.length === 0 && loadFailed ? (
+        <div role="alert" className="space-y-3 rounded-lg border border-dashed border-border/70 p-5 text-center">
+          <p className="text-sm text-muted-foreground">{t('aiAgent.guidance.loadFailed')}</p>
+          <Button variant="outline" size="sm" onClick={() => void refresh()}>{t('common.retry')}</Button>
+        </div>
       ) : items.length === 0 ? (
         <div className={cn(
           'text-center space-y-3',

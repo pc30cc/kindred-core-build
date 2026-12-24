@@ -216,10 +216,10 @@ describe('the mode is never sent unless the owner picked one', () => {
 });
 
 describe('instructions: only the edited keys travel', () => {
-  it('a legacy free-text tone shows as its nearest preset and survives an unrelated save untouched', async () => {
+  it('a legacy free-text tone shows with no preset chosen and survives an unrelated save untouched', async () => {
     resetStore(baseSettings({ instructions: { tone: 'warm and playfully sarcastic', max_answer_length: 'medium' } }));
     await renderPage();
-    expect(radio('Friendly')).toHaveAttribute('data-state', 'checked');
+    expect(radio('Friendly')).toHaveAttribute('data-state', 'unchecked');
 
     fireEvent.click(switchNamed(enText('aiAgent.persona.behavior.clarify')));
     const patch = await save();

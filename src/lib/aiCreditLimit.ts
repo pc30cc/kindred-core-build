@@ -51,7 +51,8 @@ export function limitOverrideValue(key: string, raw: string, isIran: boolean): n
   return Number.isInteger(n) && n >= (key === AI_ALLOWANCE_LIMIT_KEY ? 0 : -1) ? n : null;
 }
 
-/** The text a Toman limit field starts with for a stored Rial value. */
+/** The text a limit field starts with for a stored value: the AI credit in Toman in the Iranian edition, never below 0. */
 export function limitFieldText(key: string, value: number, isIran: boolean): string {
-  return isTomanLimit(key, isIran) ? tomanTextFromRial(Math.max(0, value)) : String(value);
+  const shown = key === AI_ALLOWANCE_LIMIT_KEY ? Math.max(0, value) : value;
+  return isTomanLimit(key, isIran) ? tomanTextFromRial(shown) : String(shown);
 }

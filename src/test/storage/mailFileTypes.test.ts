@@ -136,6 +136,13 @@ describe('a file of a received mail', () => {
     expect(state.db.tables.email_attachments[0]).toMatchObject({ filename: 'offer.html', content_type: 'text/html' });
   });
 
+  it('that is an SVG, which may hold scripts, is stored the same way', async () => {
+    await receive('logo.svg', 'image/svg+xml', '<svg/>');
+    const [[key, object]] = [...bucket];
+    expect([key.endsWith('-logo.svg.bin'), object.type]).toEqual([true, 'application/octet-stream']);
+    expect(state.db.tables.email_attachments[0]).toMatchObject({ filename: 'logo.svg', content_type: 'image/svg+xml' });
+  });
+
   it('comes back under its own name and type, as a download', async () => {
     await receive('letter.docx', DOCX, 'the letter');
     const id = state.db.tables.email_attachments[0].id as string;
@@ -173,10 +180,10 @@ describe('every other upload', () => {
 });
 
 describe('the name a mail file is stored under', () => {
-  it.each(['a.html', 'a.HTM', 'a.xhtml', 'a.mhtml', 'a.xml', 'a.js', 'a.mjs', 'a.css'])('%s does not end as a page or a script', (fileName) => {
+  it.each(['a.html', 'a.HTM', 'a.xhtml', 'a.mhtml', 'a.xml', 'a.js', 'a.mjs', 'a.css', 'a.svg', 'a.SVGZ'])('%s does not end as a page or a script', (fileName) => {
     expect(emailAttachmentKey({ workspaceId: WS, fileName })).toMatch(/\.bin$/);
   });
-  it.each(['a.pdf', 'a.docx', 'a.json', 'a.svg', 'html'])('%s keeps its end', (fileName) => {
+  it.each(['a.pdf', 'a.docx', 'a.json', 'a.png', 'html'])('%s keeps its end', (fileName) => {
     expect(emailAttachmentKey({ workspaceId: WS, fileName }).endsWith(`-${fileName}`)).toBe(true);
   });
 });

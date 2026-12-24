@@ -167,10 +167,11 @@ async function removeElsewhere(config: ServerConfig, userId: string): Promise<vo
   // (just purged), but accounts created before that migration still have
   // an auth.users row carrying their email. Best effort: a stack without
   // GoTrue — plain PostgreSQL, or Supabase reached only through DATABASE_URL
-  // with no SUPABASE_URL — has nothing to delete here.
-  const authAdmin = supabaseServicesClient();
-  if (!authAdmin) return;
+  // with no SUPABASE_URL — has nothing to delete here. Making the client is
+  // inside the try too: it throws for a SUPABASE_URL that is not an address.
   try {
+    const authAdmin = supabaseServicesClient();
+    if (!authAdmin) return;
     const { error: authError } = await authAdmin.auth.admin.deleteUser(userId);
     if (authError && !/not.?found/i.test(authError.message)) {
       console.warn('[user deletion] legacy auth user delete failed for', userId, authError.message);

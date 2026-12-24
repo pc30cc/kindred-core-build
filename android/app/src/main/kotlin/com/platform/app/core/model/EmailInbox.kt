@@ -288,7 +288,17 @@ object EmailBody {
     private val NUMERIC_ENTITY = Regex("&#(x[0-9a-f]+|[0-9]+);", RegexOption.IGNORE_CASE)
 
     fun plainText(html: String): String {
-        var text = withoutTags(html)
+        var text = withoutEntities(withoutTags(html))
+        // Three blank lines in a row are an artefact of the markup, not of
+        // what anybody wrote.
+        text = RUNS_OF_SPACE.replace(text, " ")
+        text = RUNS_OF_BLANK_LINES.replace(text, "\n\n")
+        return text.trim()
+    }
+
+    /** [escaped] with its entities as the characters they stand for; what is in angle brackets stays. */
+    fun withoutEntities(escaped: String): String {
+        var text = escaped
         text = NAMED_ENTITY.replace(text) { ENTITIES[it.value.lowercase()] ?: it.value }
         text = NUMERIC_ENTITY.replace(text) { match ->
             val digits = match.groupValues[1]
@@ -310,12 +320,7 @@ object EmailBody {
         // show the text "&mdash;" writes "&amp;mdash;", and decoding the
         // ampersand first would turn it into an em dash — quietly changing
         // what somebody wrote.
-        text = text.replace("&amp;", "&", ignoreCase = true)
-        // Three blank lines in a row are an artefact of the markup, not of
-        // what anybody wrote.
-        text = RUNS_OF_SPACE.replace(text, " ")
-        text = RUNS_OF_BLANK_LINES.replace(text, "\n\n")
-        return text.trim()
+        return text.replace("&amp;", "&", ignoreCase = true)
     }
 
     /**

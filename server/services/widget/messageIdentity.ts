@@ -8,12 +8,12 @@
  *
  * The widget sends them with every message, so only what the contact is
  * missing is passed on, and nothing is written once it has them. A field the
- * contact already has stays as it is.
+ * contact already has stays as it is, and what the team took off it stays off.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ServerConfig } from '../../config.js';
 import { ANON_CONTACT_NAME } from './anonymousContact.js';
-import { normalizeEmail, normalizePhone, sameIdentifier, unverifiedKey } from './claimedIdentity.js';
+import { isRemovedByTeam, normalizeEmail, normalizePhone, sameIdentifier, unverifiedKey } from './claimedIdentity.js';
 import { mergeVisitorIdentity, type PreChatIdentityInput } from './identityMerge.js';
 import { findVisitorContact } from './visitorContact.js';
 
@@ -33,8 +33,8 @@ function missingDetails(own: OwnContact | null, typed: PreChatIdentityInput): Pr
   const meta = own?.metadata || {};
   const missing = {
     name: name !== own?.name && (!own?.name || own.name === ANON_CONTACT_NAME) ? name : null,
-    email: !own?.email && !sameIdentifier('email', meta[unverifiedKey('email')], email) ? email : null,
-    phone: !own?.phone && !sameIdentifier('phone', meta[unverifiedKey('phone')], phone) ? phone : null,
+    email: !own?.email && !sameIdentifier('email', meta[unverifiedKey('email')], email) && !isRemovedByTeam(own, 'email', email) ? email : null,
+    phone: !own?.phone && !sameIdentifier('phone', meta[unverifiedKey('phone')], phone) && !isRemovedByTeam(own, 'phone', phone) ? phone : null,
   };
   return missing.name || missing.email || missing.phone ? missing : null;
 }

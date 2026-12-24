@@ -665,6 +665,18 @@ realtimeRouter.post('/subscribe', perfHttpMiddleware('realtime.subscribe'), asyn
       null,
       req,
     );
+    // Nobody was refused: the widget asks again after a 5xx, and takes a 403
+    // for an answer.
+    if (ownership.failed) {
+      emitMetric(config, {
+        metric: 'realtime.subscribe_failed',
+        workspaceId: parsed.data.workspace_id,
+        driver: parsed.data.transport === 'supabase' ? 'supabase' : 'centrifugo',
+        source: 'widget',
+        tags: { endpoint: 'subscribe', reason: 'ownership_read_failed' },
+      });
+      return res.status(503).json({ error: 'ownership_unavailable' });
+    }
     if (!ownership.valid) {
       emitMetric(config, {
         metric: 'realtime.channel_ownership_reject',

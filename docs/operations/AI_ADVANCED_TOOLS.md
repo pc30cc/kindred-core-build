@@ -89,7 +89,9 @@ due schedule: the workspace's plan must still have `ai_advanced_tools`, or
 the Super Admin set the schedule up or last changed it (`created_by`,
 `updated_by`). So turning the key off on a plan, or a downgrade, stops a
 customer's scheduled runs (and their AI calls) too; an unreadable plan skips
-that run. Batches already queued from the panel run once, as queued.
+that run. Batches already queued from the panel run once, as queued. A batch
+whose worker went without closing it is ended as `failed` (`worker_lost`)
+after an hour without progress.
 
 ## The old platform switches
 

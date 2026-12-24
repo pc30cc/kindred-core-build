@@ -41,7 +41,12 @@ import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { readRows } from '../lib/pagedRows.js';
 import { CONTACT_EMAIL, CONTACT_ROW_LIMITS } from '../../shared/contactRow.js';
 import { storedEmail, storedPhone, withoutKnownContacts } from '../services/contactIdentifiers.js';
-import { isContactIdentityConflict } from '../services/widget/claimedIdentity.js';
+import {
+  IDENTIFIER_COLUMNS,
+  isContactIdentityConflict,
+  metadataWithoutRemoved,
+  type IdentifierColumn,
+} from '../services/widget/claimedIdentity.js';
 import { hydrateContactAvatars, hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { operatorLocale } from '../services/operatorLocale.js';
 import { withOperatorSystemBody } from '../services/operatorSystemText.js';
@@ -65,24 +70,32 @@ const TEAM_METADATA_KEYS = ['company', 'org', 'organization'] as const;
  * The metadata to store when the team saves a contact: what the row holds NOW,
  * with only the company taken from what was sent (none in it: the field was
  * emptied). The page sends the whole metadata it read earlier, and the widget
- * or a store may have written there since. `metadata: null` when nothing
+ * or a store may have written there since. An e-mail or phone the team
+ * `emptied` leaves the metadata with its field. `metadata: null` when nothing
  * changes.
  */
 async function metadataWithTeamPart(
   sb: ReturnType<typeof getServiceClient>,
   contactId: string,
-  sent: Record<string, unknown>,
+  sent: Record<string, unknown> | undefined,
+  emptied: readonly IdentifierColumn[],
 ): Promise<{ metadata: Record<string, unknown> | null; error: { message: string } | null }> {
-  const { data, error } = await sb.from('contacts').select('metadata').eq('id', contactId).single();
+  const { data, error } = await sb.from('contacts').select('email, phone, metadata').eq('id', contactId).single();
   if (error || !data) return { metadata: null, error: error ?? { message: 'not_found' } };
-  const stored = (data as { metadata: Record<string, unknown> | null }).metadata ?? {};
-  const next = { ...stored };
+  const row = data as { email: string | null; phone: string | null; metadata: Record<string, unknown> | null };
+  const stored = row.metadata ?? {};
+  let next = { ...stored };
   let changed = false;
-  for (const key of TEAM_METADATA_KEYS) {
+  for (const key of sent ? TEAM_METADATA_KEYS : []) {
     const value = typeof sent[key] === 'string' ? sent[key].trim() : '';
     if (value) next[key] = value;
     else delete next[key];
     changed ||= stored[key] !== next[key];
+  }
+  for (const column of emptied) {
+    if (!row[column]) continue; // it was empty already
+    next = metadataWithoutRemoved(row, next, column);
+    changed = true;
   }
   return { metadata: changed ? next : null, error: null };
 }
@@ -567,7 +580,10 @@ contactsRouter.patch('/:id', async (req, res) => {
     if (await refuseLockedContact(res, config, loaded.contact)) return;
 
     const { metadata: sentMetadata, ...fields } = parsed.data;
-    const team = sentMetadata ? await metadataWithTeamPart(sb, req.params.id, sentMetadata) : { metadata: null, error: null };
+    const emptied = IDENTIFIER_COLUMNS.filter((column) => column in fields && !fields[column]);
+    const team = sentMetadata || emptied.length
+      ? await metadataWithTeamPart(sb, req.params.id, sentMetadata, emptied)
+      : { metadata: null, error: null };
     if (team.error) return res.status(500).json({ error: team.error.message });
 
     const { data, error } = await sb

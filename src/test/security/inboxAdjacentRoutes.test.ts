@@ -264,6 +264,14 @@ describe('conversation timeline — cross-workspace isolation', () => {
     expect(res.json.events).toHaveLength(1);
   });
 
+  it('a note is previewed by whole characters', async () => {
+    db.conversation_notes = [];
+    const body = `${'a'.repeat(139)}\u{1F600} and more`;
+    expect((await call('POST', `/api/conversations/${CONV_A}/notes`, 'a1-token', { workspace_id: WS_A, body })).status).toBe(200);
+    const row = db.conversation_events.find((e) => e.event_type === 'note_added');
+    expect(row?.payload.preview).toBe('a'.repeat(139));
+  });
+
   it('a non-member of the workspace is denied outright', async () => {
     const res = await call('GET', `/api/conversations/${CONV_A}/timeline?workspace_id=${WS_A}`, 'b-token');
     expect(res.status).toBe(403);

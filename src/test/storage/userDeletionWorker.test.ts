@@ -680,6 +680,21 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
     expect(currentJobRow().status).toBe('completed');
   });
 
+  it('an old sign-in service whose address is not one keeps no job from ending', async () => {
+    const job = baseJob({ status: 'purging_user', requested_by: USER_A, user_email: null });
+    db.user_deletion_jobs = [job as unknown as Row];
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    runScopeCleanupTickMock.mockResolvedValueOnce({ kind: 'advance' });
+    for (const [name, value] of [['DATABASE_MODE', ''], ['DATABASE_URL', ''], ['SUPABASE_URL', 'not an address'], ['SUPABASE_SERVICE_ROLE_KEY', 'key']]) vi.stubEnv(name, value);
+    try {
+      workerMod.startUserDeletionWorker({} as never);
+      await flush();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(currentJobRow().status).toBe('completed');
+  });
+
   describe('the files of a person who deleted their own account outlast a storage that is down', () => {
     const DAY = 24 * 60 * 60_000;
     const down = { status: 'skipped_unreachable', cursor: null, objects_found: 0, objects_deleted: 0, error: 'HTTP 503', fingerprint: 'f', dedup_of: null, verified: false };

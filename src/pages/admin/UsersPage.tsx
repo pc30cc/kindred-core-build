@@ -59,6 +59,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { formatPattern as format, formatRelative } from '@/lib/date';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import UserBillingAccountsCard from '@/components/admin/UserBillingAccountsCard';
 import { assignExpiresAt, assignExpiryPrefill, type ExpiryPrefill } from './assignPlanExpiry';
@@ -207,9 +208,9 @@ export default function AdminUsersPage() {
 
   const clearFilters = () => update({ q: null, phone: null });
 
-  const copyEmail = (email: string) => {
-    navigator.clipboard.writeText(email);
-    toast.success(t('admin.users.copied'));
+  const copyEmail = async (email: string) => {
+    if (await copyText(email)) toast.success(t('admin.users.copied'));
+    else toast.error(t('common.copyFailed'));
   };
 
   if (selectedUserId) {
@@ -568,9 +569,9 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
 
   const isBanned = !!(authStatus?.banned_until && new Date(authStatus.banned_until) > new Date());
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    toast.success(t('admin.users.copied'));
+  const copyToClipboard = async (text: string) => {
+    if (await copyText(text)) toast.success(t('admin.users.copied'));
+    else toast.error(t('common.copyFailed'));
   };
 
   const handleSendResetLink = async () => {

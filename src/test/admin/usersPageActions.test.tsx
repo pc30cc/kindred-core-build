@@ -205,3 +205,23 @@ describe('the plan card', () => {
     expect(screen.queryByText(u.trialEnd)).toBeNull();
   });
 });
+
+it.each([
+  ['refused', () => ({ writeText: vi.fn(async () => { throw new DOMException('no', 'NotAllowedError'); }) })],
+  ['missing (plain HTTP)', () => undefined],
+])('a clipboard that is %s: says the e-mail was not copied', async (_name, clipboard) => {
+  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: clipboard() } }));
+  open('/admin/users');
+  fireEvent.click(await screen.findByRole('button', { name: u.copy }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en.common.copyFailed));
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+it('says the e-mail is copied once it is', async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+  open('/admin/users');
+  fireEvent.click(await screen.findByRole('button', { name: u.copy }));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.copied));
+  expect(writeText).toHaveBeenCalledWith(PROFILE.email);
+});

@@ -71,6 +71,27 @@ class EmailReaderTest {
     }
 
     @Test
+    fun `the preview of a mail keeps what a plain text has in angle brackets`() {
+        val quoted = "Sara <sara@example.com> wrote: 1 < 2 &amp; 3"
+        fun page(snippet: String?, text: String?) = EmailReader.document(
+            "Invoice", listOf(trail[0].copy(snippet = snippet, textBody = text), trail[2]), mailbox = null, language = Language.EN,
+        )
+        fun preview(page: String) = page.substringAfter("<span class=\"w-sn\">").substringBefore("</span>")
+        // A snippet of an older server still has its entities; a mail's own text never does.
+        assertEquals(EmailReader.escape("Sara <sara@example.com> wrote: 1 < 2 & 3"), preview(page(quoted, null)))
+        assertEquals(EmailReader.escape(quoted), preview(page(null, quoted)))
+        // The mail itself, when all there is of it is the snippet.
+        assertTrue(page(quoted, null).contains("<pre class=\"w-t\">" + EmailReader.escape("Sara <sara@example.com> wrote: 1 < 2 & 3")))
+        assertTrue(
+            EmailReader.document("Invoice", emptyList(), mailbox = null, language = Language.EN, snippet = quoted)
+                .contains(EmailReader.escape("Sara <sara@example.com> wrote: 1 < 2 & 3")),
+        )
+        // An HTML mail without either still shows its words alone.
+        val html = trail[0].copy(snippet = null, textBody = null, htmlBody = "<p>Hello <b>you</b></p>")
+        assertEquals("Hello you", preview(EmailReader.document("x", listOf(html, trail[2]), mailbox = null, language = Language.EN)))
+    }
+
+    @Test
     fun `an unread earlier mail is opened for the operator`() {
         val unread = trail.mapIndexed { i, m -> if (i == 0) m.copy(isRead = false) else m }
         val page = EmailReader.document("Invoice", unread, mailbox = null, language = Language.EN)

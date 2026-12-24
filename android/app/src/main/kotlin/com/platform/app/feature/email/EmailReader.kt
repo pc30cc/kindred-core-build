@@ -132,7 +132,7 @@ object EmailReader {
         val latest = messages.lastOrNull()
         if (latest == null) {
             out.append("<div class=\"w-b\" dir=\"auto\"><pre class=\"w-t\">")
-                .append(escape(EmailBody.plainText(snippet.orEmpty())))
+                .append(escape(EmailBody.withoutEntities(snippet.orEmpty()).trim()))
                 .append("</pre></div>")
         } else {
             header(out, latest, mailbox, language)
@@ -204,7 +204,7 @@ object EmailReader {
         if (html != null) {
             out.append(sanitize(html, m.attachments.orEmpty(), scope))
         } else {
-            val text = m.textBody?.takeIf { it.isNotBlank() } ?: EmailBody.plainText(m.snippet.orEmpty())
+            val text = m.textBody?.takeIf { it.isNotBlank() } ?: EmailBody.withoutEntities(m.snippet.orEmpty()).trim()
             val (fresh, quoted) = EmailBody.splitQuoted(text)
             out.append("<pre class=\"w-t\">").append(escape(fresh)).append("</pre>")
             if (quoted != null) {
@@ -261,13 +261,17 @@ object EmailReader {
         return "${Format.dayHeader(at, language)} · ${Format.bubbleTime(at, language)}"
     }
 
-    /** The first words, on one line. Gmail's snippets arrive HTML-escaped ("We&#39;re"). */
+    /**
+     * The first words, on one line. A snippet and a text body are plain text:
+     * "Sara <sara@x.com> wrote" keeps its address. An older server sends
+     * Gmail's snippets HTML-escaped ("We&#39;re").
+     */
     private fun snippetOf(m: EmailMessageView): String {
-        val raw = m.snippet?.takeIf { it.isNotBlank() }
+        val raw = m.snippet?.takeIf { it.isNotBlank() }?.let(EmailBody::withoutEntities)
             ?: m.textBody?.takeIf { it.isNotBlank() }
             ?: m.htmlBody?.let(EmailBody::plainText)
             ?: ""
-        return EmailBody.plainText(raw).replace(WHITESPACE, " ").trim().take(200)
+        return raw.replace(WHITESPACE, " ").trim().take(200)
     }
 
     /**

@@ -121,8 +121,8 @@ export class ProcessCollector {
    * live snapshot, never a stale trend entry.
    */
   queryTrend(range: '1h' | '24h'): ProcessTrend {
-    const samples = this.orderedTrend();
     const sinceMs = Date.now() - (range === '1h' ? 3_600_000 : 86_400_000);
+    const samples = this.orderedTrend().filter((s) => Date.parse(s.occurred_at) >= sinceMs);
     return { range, since: new Date(sinceMs).toISOString(), samples, latest: this.snapshotNow() };
   }
 

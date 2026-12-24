@@ -46,6 +46,17 @@ describe('ProcessCollector', () => {
     c.stopTrendSampler();
   });
 
+  it('queryTrend returns the samples of the range that was asked for', () => {
+    const c = new ProcessCollector();
+    c.startTrendSampler(60_000);
+    vi.advanceTimersByTime(3 * 3_600_000);
+    const hour = c.queryTrend('1h');
+    expect(hour.samples).toHaveLength(61);
+    expect(hour.samples[0].occurred_at).toBe(hour.since);
+    expect(c.queryTrend('24h').samples).toHaveLength(180);
+    c.stopTrendSampler();
+  });
+
   it('queryAverage computes AVG(a)/AVG(b) for heap_used_over_total, not an average of per-sample ratios', () => {
     const c = new ProcessCollector();
     c.startTrendSampler(60_000);

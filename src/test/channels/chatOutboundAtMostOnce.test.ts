@@ -10,10 +10,11 @@
  *   - a message Core no longer has (its conversation was deleted) ends the
  *     job: it is not requeued for free every 30 s, resending each time;
  *   - a media reply whose second file failed resumes at that file;
- *   - a caption the provider's media message cannot hold whole goes out as a
- *     text message of its own after the file, once;
+ *     (what a caption cannot hold: longRepliesWorker.test.ts, longReplyOnce.test.ts);
  *   - a provider operation that no longer exists fails, it is not requeued;
- *   - a deployment problem hands the rest of the claimed batch back at once.
+ *   - a deployment problem hands the rest of the claimed batch back at once;
+ *   - a plugin switched off or removed meanwhile: nothing is sent, and the
+ *     message says which of the two it was.
  */
 import type { AddressInfo } from 'node:net';
 import express from 'express';
@@ -26,7 +27,8 @@ vi.mock('../../../server/supabase.js', () => ({
 }));
 vi.mock('../../../server/lib/pluginCrypto.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  decryptPluginSecret: () => 'bot-token',
+  // X's keys: the one credential the worker itself reads.
+  decryptPluginSecret: () => JSON.stringify({ api_key: 'k', api_secret: 's', access_token: '1-t', access_token_secret: 'ts' }),
 }));
 
 const provider = vi.hoisted(() => ({
@@ -34,11 +36,10 @@ const provider = vi.hoisted(() => ({
   media: [] as Array<Record<string, any>>,
   mediaFailures: [] as Array<boolean | Error>,
   textFailures: [] as Array<boolean | Error>,
-  /** The integration's status, as the worker reads it. */
-  integration: 'connected',
   nextId: 100,
 }));
-vi.mock('../../../worker/channels/botApi.js', () => ({
+vi.mock('../../../worker/channels/botApi.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   botApiFor: () => ({
     sendChatAction: async () => undefined,
     sendMessage: async (_token: unknown, input: Record<string, any>) => {
@@ -58,6 +59,7 @@ vi.mock('../../../worker/channels/botApi.js', () => ({
 
 const { __channelsWorkerTesting, OUTBOUND_SENT, OUTBOUND_MEDIA_NEXT, pollCheckpoint, isTransientCoreFailure, MAX_IDLE_POLL_MS } =
   await import('../../../worker/channels/index.js');
+const { deliveryFailureReason } = await import('../../../shared/channels/deliveryFailure.js');
 const { TelegramApiError } = await import('../../../channels/providers/telegram/client.js');
 
 const SECRET = 'internal-secret-value';
@@ -104,6 +106,11 @@ function startCore(): Promise<{ url: string; close: () => Promise<void> }> {
 
 type JobRow = Record<string, any>;
 
+/** What the worker's last look at the plugin's switch answers. */
+const plugin = { answer: { data: { status: 'installed' }, error: null } as { data: { status: string } | null; error: { message: string } | null } };
+/** The account the job is for, and whether its credential is still kept. */
+const account = { integration: { installation_id: 'inst', status: 'connected' } as { installation_id: string; status: string } | null, credential: true };
+
 /** channel_jobs as the worker sees it: claims, fenced updates, and the credential reads. */
 function fakeDb() {
   const jobs = new Map<string, JobRow>();
@@ -111,8 +118,9 @@ function fakeDb() {
   const builder = (table: string) => {
     const state: { op: string; values?: any; filters: Array<[string, unknown]>; returning: boolean } = { op: 'select', filters: [], returning: false };
     const run = async (single: boolean) => {
-      if (table === 'channel_integrations') return { data: { installation_id: 'inst', status: provider.integration }, error: null };
-      if (table === 'plugin_secrets') return { data: { algorithm: 'aes', nonce: 'n', ciphertext: 'c', auth_tag: 't' }, error: null };
+      if (table === 'channel_integrations') return { data: account.integration, error: null };
+      if (table === 'workspace_plugin_installations') return plugin.answer;
+      if (table === 'plugin_secrets') return { data: account.credential ? { algorithm: 'aes', nonce: 'n', ciphertext: 'c', auth_tag: 't' } : null, error: null };
       if (table !== 'channel_jobs' || state.op !== 'update') return { data: single ? null : [], error: null };
       const matched = [...jobs.values()].filter((row) => state.filters.every(([col, value]) => row[col] === value));
       for (const row of matched) Object.assign(row, structuredClone(state.values));
@@ -199,7 +207,8 @@ describe('chat replies reach the customer once', () => {
     provider.mediaFailures = [];
     provider.textFailures = [];
     provider.nextId = 100;
-    provider.integration = 'connected';
+    plugin.answer = { data: { status: 'installed' }, error: null };
+    Object.assign(account, { integration: { installation_id: 'inst', status: 'connected' }, credential: true });
     __channelsWorkerTesting.configure({ sb: db.client, coreBaseUrl: server.url, coreSecret: SECRET });
   });
 
@@ -210,6 +219,13 @@ describe('chat replies reach the customer once', () => {
     expect(reports()).toEqual([expect.objectContaining({ message_id: MESSAGE_ID, outcome: 'sent', external_message_id: 101 })]);
     expect(db.jobs.get('job-1')).toMatchObject({ status: 'succeeded' });
     expect(db.jobs.get('job-1')!.payload[OUTBOUND_SENT]).toBeTruthy();
+  });
+
+  it('hands a long reply to the provider’s client whole: cutting it is the client’s work', async () => {
+    const text = 'word '.repeat(2000).trim();
+    db.add(textJob('job-long', { text }));
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.texts).toEqual([expect.objectContaining({ text })]);
   });
 
   it('a report Core does not take (500) is retried without sending again', async () => {
@@ -279,52 +295,6 @@ describe('chat replies reach the customer once', () => {
     expect(db.jobs.get('job-6')).toMatchObject({ status: 'succeeded' });
   });
 
-  it.each([
-    ['whatsapp', 'document', 'x'.repeat(1025)],
-    ['telegram', 'photo', 'x'.repeat(3000)],
-    ['whatsapp', 'audio', 'Listen to this'],
-    ['instagram', 'photo', 'Photos of your order'],
-  ])('%s %s: a caption the media message cannot hold follows the file whole, and a retry sends neither twice', async (channel, kind, text) => {
-    const job = mediaJob('job-10');
-    db.add({
-      ...job,
-      provider: channel,
-      job_type: `${channel}_outbound_media`,
-      payload: { ...job.payload, text, attachments: [{ url: 'https://cdn.example.test/a', kind }] },
-    });
-    provider.textFailures = [true];
-    await __channelsWorkerTesting.processBatch();
-    expect(provider.media.map((m) => m.caption ?? null)).toEqual([null]);
-    expect(provider.texts).toEqual([]);
-    expect(db.jobs.get('job-10')).toMatchObject({ status: 'pending' });
-
-    await __channelsWorkerTesting.processBatch();
-    expect(provider.media).toHaveLength(1);
-    expect(provider.texts.map((m) => m.text)).toEqual([text]);
-    // The reply's provider id stays the file's.
-    expect(reports()).toEqual([expect.objectContaining({ outcome: 'sent', external_message_id: 101 })]);
-    expect(db.jobs.get('job-10')).toMatchObject({ status: 'succeeded' });
-  });
-
-  it.each([
-    ['whatsapp', 'document', 'x'.repeat(1024)],
-    ['telegram', 'audio', 'Listen to this'],
-    ['bale', 'photo', 'Photos of your order'],
-    ['x', 'photo', 'x'.repeat(3000)],
-  ])('%s %s: a caption that fits goes with the file, in one message', async (channel, kind, text) => {
-    const job = mediaJob('job-11');
-    db.add({
-      ...job,
-      provider: channel,
-      job_type: `${channel}_outbound_media`,
-      payload: { ...job.payload, text, attachments: [{ url: 'https://cdn.example.test/a', kind }] },
-    });
-    await __channelsWorkerTesting.processBatch();
-    expect(provider.media.map((m) => m.caption)).toEqual([text]);
-    expect(provider.texts).toEqual([]);
-    expect(db.jobs.get('job-11')).toMatchObject({ status: 'succeeded' });
-  });
-
   describe('a reply that will not go out says why', () => {
     const codeOf = async (job: JobRow) => {
       db.add({ ...job, max_attempts: 1 });
@@ -332,38 +302,84 @@ describe('chat replies reach the customer once', () => {
       expect(db.jobs.get(job.id)).toMatchObject({ status: 'failed' });
       const codes = new Set(reports().map((r) => (r.outcome === 'failed' ? r.error_code : r.outcome)));
       expect(codes.size).toBe(1);
-      return [...codes][0];
+      const code = String([...codes][0]);
+      // And what the operator reads of it.
+      return [code, deliveryFailureReason({ channel_delivery: 'failed', channel_delivery_error: code })];
     };
-    const refused = (message: string, status: number, code: number | null = null) => new TelegramApiError(message, status, code, null, false);
+    /** As the clients throw it: Meta's number, or X's reason, is the code (channels/providers). */
+    const refused = (message: string, status: number, reason: string | null = null) => new TelegramApiError(message, status, null, null, false, reason);
 
     it('the channel was disconnected', async () => {
-      provider.integration = 'disconnected';
-      expect(await codeOf(textJob('job-20'))).toBe('telegram_disconnected');
+      account.integration = { installation_id: 'inst', status: 'disconnected' };
+      expect(await codeOf(textJob('job-20'))).toEqual(['not_connected', 'disconnected']);
       expect(provider.texts).toEqual([]);
     });
 
     it.each([
-      ['telegram', refused('Forbidden: bot was blocked by the user', 403), 'telegram_403'],
-      ['whatsapp', refused('Re-engagement message', 400, 131047), 'whatsapp_window_closed'],
-      ['instagram', refused('(#10) This message is sent outside of allowed window.', 400, 10), 'instagram_window_closed'],
-      ['instagram', refused("(#551) This person isn't available right now.", 400, 551), 'instagram_blocked'],
-      ['instagram', refused('Error validating access token', 400, 190), 'instagram_401'],
-      ['x', refused('X dm failed [403]: You do not have permission to DM one or more participants.', 403), 'x_blocked'],
-      ['telegram', refused('Bad Request: message is too long', 400), 'telegram_400'],
-      ['telegram', new Error('socket hang up'), 'telegram_retries_exhausted'],
+      ['telegram', refused('Forbidden: bot was blocked by the user', 403), ['telegram_403', 'blocked']],
+      ['whatsapp', refused('Re-engagement message', 400, 'whatsapp_131047'), ['whatsapp_131047', 'window']],
+      ['instagram', refused('(#10) This message is sent outside of allowed window.', 400, 'instagram_10'), ['instagram_window_closed', 'window']],
+      ['instagram', refused("(#551) This person isn't available right now.", 400, 'instagram_551'), ['instagram_551', 'blocked']],
+      ['instagram', refused('Error validating access token', 400, 'instagram_190'), ['instagram_190', 'disconnected']],
+      ['x', refused('X dm failed [403]: You do not have permission to DM one or more participants.', 403, 'x_recipient_refused'), ['x_recipient_refused', 'blocked']],
+      ['telegram', refused('Bad Request: message is too long', 400), ['telegram_400', 'other']],
+      ['telegram', new Error('socket hang up'), ['telegram_retries_exhausted', 'other']],
     ])('%s: %s', async (channel, failure, code) => {
       provider.textFailures = [failure];
-      expect(await codeOf({ ...textJob('job-21'), provider: channel, job_type: `${channel}_outbound_message` })).toBe(code);
+      expect(await codeOf({ ...textJob('job-21'), provider: channel, job_type: `${channel}_outbound_message` })).toEqual(code);
     });
 
     it('the file was not taken; one whose files went and whose text did not is another matter', async () => {
       provider.mediaFailures = [false, refused('Unsupported media', 400)];
-      expect(await codeOf(mediaJob('job-22'))).toBe('whatsapp_file');
+      expect(await codeOf(mediaJob('job-22'))).toEqual(['whatsapp_file', 'file']);
 
       core.calls = [];
       provider.textFailures = [new Error('hiccup')];
-      expect(await codeOf({ ...mediaJob('job-23'), payload: { ...mediaJob('job-23').payload, text: 'x'.repeat(1025) } })).toBe('whatsapp_retries_exhausted');
+      const { payload, ...job } = mediaJob('job-23');
+      const allOut = { [OUTBOUND_MEDIA_NEXT]: payload.attachments.length, outbound_text_left: 'the rest of the text' };
+      expect(await codeOf({ ...job, payload: { ...payload, ...allOut } })).toEqual(['whatsapp_retries_exhausted', 'other']);
     });
+  });
+
+  it('switched off since it was queued: a reply and a file are refused, a screen is dropped, and none is tried again', async () => {
+    plugin.answer = { data: { status: 'disabled' }, error: null };
+    db.add(textJob('job-10'));
+    db.add(mediaJob('job-11'));
+    db.add({
+      id: 'job-12', provider: 'telegram', job_type: 'provider_outbound_action', workspace_id: WORKSPACE_ID, integration_id: INTEGRATION_ID,
+      payload: { actions: [{ kind: 'send_message', chatId: '42', text: 'Menu' }] },
+    });
+    await __channelsWorkerTesting.processBatch();
+    expect([provider.texts, provider.media]).toEqual([[], []]);
+    expect(reports().filter((report) => report.message_id)).toEqual([
+      expect.objectContaining({ outcome: 'failed', error_code: 'plugin_paused' }),
+      expect.objectContaining({ outcome: 'failed', error_code: 'plugin_paused' }),
+    ]);
+
+    plugin.answer = { data: { status: 'installed' }, error: null };
+    await __channelsWorkerTesting.processBatch();
+    expect([provider.texts, provider.media]).toEqual([[], []]);
+  });
+
+  it.each([
+    ['was disconnected', { integration: { installation_id: 'inst', status: 'disconnected' } }],
+    ['is gone', { integration: null }],
+    ['has no credential any more', { credential: false }],
+  ])('an account that %s since: the reply says it is not connected, and is not tried again', async (_case, gone) => {
+    Object.assign(account, gone);
+    db.add(textJob('job-14'));
+    await __channelsWorkerTesting.processBatch();
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.texts).toEqual([]);
+    expect(reports()).toEqual([expect.objectContaining({ message_id: MESSAGE_ID, outcome: 'failed', error_code: 'not_connected' })]);
+    expect(db.jobs.get('job-14')).toMatchObject({ status: 'failed' });
+  });
+
+  it('a switch that cannot be read stops nothing', async () => {
+    plugin.answer = { data: null, error: { message: 'connection lost' } };
+    db.add(textJob('job-13'));
+    await __channelsWorkerTesting.processBatch();
+    expect(provider.texts).toHaveLength(1);
   });
 
   it('a provider operation that no longer exists fails instead of looping', async () => {

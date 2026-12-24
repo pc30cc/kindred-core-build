@@ -58,4 +58,39 @@ describe('which connection a turn is about', () => {
     expect(selectConnection([row({ revoked_at: '2026-09-01' })], { family: 'store' }).connection).toBeNull();
     expect(selectConnection([row({ health: 'disconnected' })], { family: 'store' }).connection).toBeNull();
   });
+
+  it.each([
+    ['switched off', { paused: true }],
+    ['disconnected', { revoked_at: '2026-09-01', health: 'disconnected' }],
+  ])('a page of a store that is %s is never answered from the workspace’s other store', (_name, state) => {
+    const second = row({ id: 'second', store_id: 'https://second.example.com', approved_origin: 'https://second.example.com' });
+    const rows = [second, { ...woo, ...state }];
+    expect(selectConnection(rows, { family: 'store', pageOrigin: 'https://shop.example.com', pagePath: '/product/x' })).toEqual({ connection: null, reason: 'switched_off' });
+    // An identity bound to the store that is off gives it nothing back.
+    expect(selectConnection([rows[1]], { family: 'store', boundConnectionId: 'woo' }).connection).toBeNull();
+    expect(selectConnection(rows, { family: 'store', pageOrigin: 'https://second.example.com' }).connection).toBe(second);
+  });
+
+  it('two stores on one host: the pages of the one that is gone are not the other’s', () => {
+    const kept = row({ id: 'kept', provider_type: 'opencart', store_id: 'https://shop.example.com/a/' });
+    const gone = row({ id: 'gone', provider_type: 'opencart', store_id: 'https://shop.example.com/b/', revoked_at: '2026-09-01', health: 'disconnected' });
+    const at = (pagePath: string) => selectConnection([kept, gone], { family: 'store', pageOrigin: 'https://shop.example.com', pagePath });
+    expect(at('/b/product').reason).toBe('switched_off');
+    expect(at('/a/product').connection).toBe(kept);
+    expect(at('/').connection).toBe(kept);
+  });
+
+  it('a store connected again at its address has its pages back', () => {
+    const before = row({ id: 'before', revoked_at: '2026-09-01', health: 'disconnected' });
+    const again = row({ id: 'again', provider_type: 'opencart', store_id: 'https://shop.example.com/' });
+    expect(selectConnection([again, before], { family: 'store', pageOrigin: 'https://shop.example.com', pagePath: '/x' }).connection).toBe(again);
+  });
+
+  it('a shop that is gone does not keep the billing system silent on its pages; one that is off still does', () => {
+    const at = (rows: CommerceConnectionRow[]) => selectConnection(rows, { family: 'billing', pageOrigin: 'https://shop.example.com', pagePath: '/product/x' });
+    const gone = row({ revoked_at: '2026-09-01', health: 'disconnected' });
+    expect(at([whmcs, gone]).connection).toBe(whmcs);
+    expect(at([whmcsSameHost, gone]).connection).toBe(whmcsSameHost);
+    expect(at([whmcs, { ...woo, paused: true }]).reason).toBe('other_site');
+  });
 });

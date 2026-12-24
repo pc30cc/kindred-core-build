@@ -25,6 +25,7 @@ import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
+import { plugin } from '../plugins/pluginsPages';
 import { PLUGIN_REGISTRY } from '../../../server/plugins/registry';
 
 const edition = vi.hoisted(() => ({ value: 'international' as 'iran' | 'international' }));
@@ -45,7 +46,7 @@ vi.mock('@/hooks/useWorkspace', () => {
 vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'owner' }), isWorkspaceAdmin: () => true }));
 vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ edition: edition.value, isIran: edition.value === 'iran' }) }));
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePlatformRegion: () => ({ allowedLocales: ['en'], canSwitchLanguage: false }) }));
-vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: undefined }) }));
+vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: { widget_api_base_url: 'https://api.example.com' }, isLoading: false, isError: false, isFetching: false, refetch: vi.fn() }) }));
 vi.mock('@/components/privacy/VisitorPrivacyCard', () => ({ VisitorPrivacyCard: () => null }));
 
 const { default: CannedPage } = await import('@/pages/app/settings/CannedResponsesPage');
@@ -326,24 +327,22 @@ describe('Integrations', () => {
     const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue(undefined);
     vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
     mount(<IntegrationsPage />);
-    const button = screen.getByRole('button', { name: en.common.copy });
+    fireEvent.click(screen.getByRole('button', { name: en.integrationsPage.chatboxCta }));
+    const button = within(await screen.findByRole('dialog')).getByRole('button', { name: en.common.copy });
     fireEvent.click(button);
-    await waitFor(() => expect(toast).toHaveBeenCalled());
-    expect(toast.mock.calls).toEqual([[{ title: en.common.copyFailed, variant: 'destructive' }]]);
+    await waitFor(() => expect(sonner.error.mock.calls).toEqual([[en.plugins.field.copyFailed]]));
     expect(button).toHaveTextContent(en.common.copy);
     expect(button).not.toHaveTextContent(en.common.copied);
 
     fireEvent.click(button);
     await waitFor(() => expect(button).toHaveTextContent(en.common.copied));
-    expect(toast).toHaveBeenLastCalledWith({ title: en.common.copied });
+    expect(sonner.error).toHaveBeenCalledTimes(1);
   });
 
   const channels = PLUGIN_REGISTRY.filter((p) => p.category === 'channels' && p.status === 'available').map((p) => p.id);
   const catalog = (hidden: string[] = [], soon: string[] = []) => ({
     body: {
-      items: channels.filter((id) => !hidden.includes(id)).map((id) => ({
-        id, slug: id, status: 'available', rolloutStatus: soon.includes(id) ? 'coming_soon' : 'stable',
-      })),
+      items: channels.filter((id) => !hidden.includes(id)).map((id) => plugin(id, soon.includes(id) ? 'coming_soon' : 'available')),
     },
   });
   const nameOf = (id: string) => (en.plugins as unknown as Record<string, { name: string }>)[id].name;
@@ -352,34 +351,37 @@ describe('Integrations', () => {
   it('every channel plugin has its name in the three languages', () => {
     for (const texts of [en, fa, tr]) {
       for (const id of channels) {
-        const plugin = (texts.plugins as unknown as Record<string, { name?: string; description?: string }>)[id];
-        expect(plugin?.name, id).toBeTruthy();
-        expect(plugin?.description, id).toBeTruthy();
+        const words = (texts.plugins as unknown as Record<string, { name?: string; description?: string }>)[id];
+        expect(words?.name, id).toBeTruthy();
+        expect(words?.description, id).toBeTruthy();
       }
     }
   });
 
   it('every channel plugin of the catalog leads to its page', async () => {
+    edition.value = 'iran';
     answers['/api/plugins/catalog'] = catalog();
     mount(<IntegrationsPage />);
     await waitFor(() => { for (const id of channels) expect(linkOf(id)?.textContent, id).toContain(nameOf(id)); });
   });
 
-  it('one the platform hides is not listed, one not out yet is not a link', async () => {
+  it('one the platform hides is not listed, one not out yet has nothing to open here', async () => {
     answers['/api/plugins/catalog'] = catalog(['bale', 'whatsapp'], ['instagram']);
     mount(<IntegrationsPage />);
     await waitFor(() => expect(linkOf('whatsapp')).toBeUndefined());
-    expect(screen.queryByText(nameOf('bale'))).toBeNull();
-    expect(linkOf('instagram')).toBeUndefined();
-    const soon = screen.getByText(nameOf('instagram')).closest('button')!;
-    expect(within(soon).getByText(en.integrationsPage.comingSoon)).toBeTruthy();
+    await waitFor(() => expect(linkOf('telegram')).toBeTruthy());
+    for (const id of ['bale', 'whatsapp', 'instagram']) expect(screen.queryByText(nameOf(id)), id).toBeNull();
   });
 
-  it('without the catalog, the channels of this edition are listed', async () => {
+  it('without the catalog, it says so and asks again, and lists none as missing', async () => {
     answers['/api/plugins/catalog'] = { status: 500, body: { error: 'x' } };
     mount(<IntegrationsPage />);
-    await wait(20);
-    expect(linkOf('telegram')).toBeTruthy();
+    const again = await screen.findByRole('button', { name: en.plugins.list.retry });
+    expect(linkOf('telegram')).toBeUndefined();
+    answers['/api/plugins/catalog'] = catalog();
+    fireEvent.click(again);
+    await waitFor(() => expect(linkOf('telegram')).toBeTruthy());
+    // Bale is offered in the Iranian edition only.
     expect(linkOf('bale')).toBeUndefined();
   });
 });

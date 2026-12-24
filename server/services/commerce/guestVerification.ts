@@ -18,6 +18,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { CommerceError, type CommerceConnectorContext } from '../../../shared/commerce/types.js';
+import { isConnectionOn } from './connectionSelection.js';
 import { assertEntitled, assertPermission, getConnectionForWorkspace } from './gateway.js';
 import { readInstallationSecret } from './credentials.js';
 import { getProviderDescriptor, resolveConnector } from './connectors/registry.js';
@@ -39,7 +40,7 @@ export interface StartGuestVerificationInput {
 
 export async function startGuestOrderVerification(config: ServerConfig, input: StartGuestVerificationInput) {
   const connection = await getConnectionForWorkspace(config, input.workspaceId, input.connectionId);
-  if (!connection || connection.revoked_at) throw new CommerceError('commerce_not_connected', 'not connected');
+  if (!connection || !isConnectionOn(connection)) throw new CommerceError('commerce_not_connected', 'not connected');
   // OpenCart guests sign in to the store instead: no contact-match + OTP
   // path exists for it, and an e-mail or order number alone is never proof.
   if (!providerProfile(connection.provider_type).guestOtp) throw new CommerceError('identity_required', 'sign in to the store to see orders');

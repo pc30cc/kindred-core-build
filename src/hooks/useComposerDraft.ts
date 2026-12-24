@@ -144,7 +144,7 @@ export function useComposerDraft({ allowedMimes, ...of }: DraftOf<'inbox' | 'tea
   /** Takes the draft out to be sent; null while it cannot be (see `sendable`). */
   const take = (): TakenDraft | null => (sendable(composerDraft(key)) ? takeDraft() : null);
 
-  return { text, setText, attachment, upload, retryUpload, removeAttachment, canSend: sendable({ text, attachment }), take };
+  return { key, text, setText, attachment, upload, retryUpload, removeAttachment, canSend: sendable({ text, attachment }), take };
 }
 
 /** A file still uploading or failed waits for the person: the text never goes without it on its own. */

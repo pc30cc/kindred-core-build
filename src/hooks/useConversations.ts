@@ -4,7 +4,8 @@ import { keepPreviousForSame } from '@/lib/keepPreviousForSame';
 import type { Conversation, ConversationMessage } from '@/types/models';
 import type { MissingFile } from '../../shared/channels/missingFile';
 import type { DeliveryFailureReason } from '../../shared/channels/deliveryFailure';
-import { conversationsApi, newClientMessageId, type InboxUnread } from '@/lib/conversations-api';
+import { composerDraftsEpoch } from '@/lib/composerDrafts';
+import { conversationsApi, type InboxUnread, type PostSendAction } from '@/lib/conversations-api';
 import { dedupeById } from '@/realtime/dedupe';
 import { THREAD_PAGE_SIZE, mergeNewestPage, mergeOlderPage, type ThreadCursor } from '@/lib/threadPages';
 import { applyReactionToggle } from '../../shared/messageReactions';
@@ -530,6 +531,22 @@ export function applySeenToThread(qc: QueryClient, conversationId: string, paylo
   return true;
 }
 
+/** One agent reply, with everything its sending needs. */
+export interface ReplyToSend {
+  workspaceId: string;
+  conversationId: string;
+  body: string;
+  attachmentId?: string | null;
+  postSendAction?: PostSendAction;
+  /** The server sends a message once per key: the same key only for the same message again. */
+  clientMessageId: string;
+  /** It was refused, or its answer never came. */
+  onFailed: (error: unknown) => void;
+}
+
+/** Each conversation's last reply. The next one leaves once it is answered: a text would overtake the file sent just before it. */
+const lastReply = new Map<string, Promise<unknown>>();
+
 /**
  * Send an agent reply through the backend.
  *
@@ -542,56 +559,45 @@ export function applySeenToThread(qc: QueryClient, conversationId: string, paylo
  * If realtime is not configured, the publish is a no-op and the
  * widget falls back to polling (already wired in runtime.js).
  *
- * A send that waited for something first (a reopen) names the conversation it
- * was written in: another one may be open by the time it goes out.
+ * Nothing is taken from the page: when the reply goes out (offline it waits)
+ * or is answered, the page may show another conversation, or be closed. That
+ * is also why a failure is told here and not in `mutate`'s own `onError`,
+ * which is not run for a closed page.
  */
-export function useSendMessage(
-  conversationId: string | undefined,
-  workspaceId: string | undefined,
-) {
+export function useSendMessage() {
   const qc = useQueryClient();
-  type Send = {
-    /** The conversation it is for; the open one when left out. */
-    conversationId?: string;
-    workspaceId?: string;
-    body: string;
-    senderId?: string;
-    attachmentId?: string | null;
-    postSendAction?: 'none' | 'wait_for_customer' | 'resolve';
-    /** Idempotency key — same key on retry collapses the duplicate server-side. */
-    clientMessageId?: string;
-  };
   return useMutation({
-    mutationFn: async ({
-      conversationId: cid = conversationId,
-      workspaceId: wsId = workspaceId,
-      body,
-      attachmentId,
-      postSendAction,
-      clientMessageId,
-    }: Send) => {
-      if (!cid || !wsId) throw new Error('Missing conversation or workspace');
-      const result = await conversationsApi.sendMessage({
-        workspace_id: wsId,
-        conversation_id: cid,
-        body,
-        attachment_id: attachmentId ?? null,
-        post_send_action: postSendAction ?? 'none',
-        client_message_id: clientMessageId ?? newClientMessageId(),
-        metadata: { source: 'inbox' },
-      });
-      return result;
+    mutationFn: ({ workspaceId, conversationId, body, attachmentId, postSendAction, clientMessageId }: ReplyToSend) => {
+      const session = composerDraftsEpoch();
+      const send = async () => {
+        // Signed out while it waited its turn: it is nobody else's to send.
+        if (session !== composerDraftsEpoch()) throw new Error('session_ended');
+        return conversationsApi.sendMessage({
+          workspace_id: workspaceId,
+          conversation_id: conversationId,
+          body,
+          attachment_id: attachmentId ?? null,
+          post_send_action: postSendAction ?? 'none',
+          client_message_id: clientMessageId,
+          metadata: { source: 'inbox' },
+        });
+      };
+      const answer = (lastReply.get(conversationId) ?? Promise.resolve()).then(send, send);
+      lastReply.set(conversationId, answer);
+      return answer;
     },
 
-    onSuccess: (_sent, { conversationId: cid = conversationId, workspaceId: wsId = workspaceId }) => {
-      qc.invalidateQueries({ queryKey: ['messages', cid] });
+    onError: (error, { onFailed }) => onFailed(error),
+
+    // After a failure too: a reply whose answer was lost shows in the thread
+    // whether it went out.
+    onSettled: (_sent, _error, { workspaceId, conversationId }) => {
+      qc.invalidateQueries({ queryKey: ['messages', conversationId] });
       // Only this thread's row changed: re-read it, not every list.
-      if (wsId && cid) refreshConversations(qc, wsId, [cid]);
-      else qc.invalidateQueries({ queryKey: ['conversations'] });
+      refreshConversations(qc, workspaceId, [conversationId]);
       // A post-send action moves the thread between Open/Pending/Resolved.
       qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });
     },
-
   });
 }
 

@@ -16,7 +16,8 @@
  * Failures are NON-FATAL: a media problem must never lose the already
  * inserted text message. A file that is refused for what it is ends there; one
  * that could not be stored for the moment is sent here again by the worker, and
- * a file sent again is one row, one object and counted once.
+ * a file sent again is one row, one object and counted once. The message keeps
+ * an entry for a file that did not come, with why (shared/channels/missingFile.ts).
  */
 
 import * as crypto from 'node:crypto';
@@ -92,7 +93,7 @@ async function checkStorageQuota(
   // request/response shape it actually touches.
   const req = { body: { workspace_id: workspaceId }, query: {}, params: {}, serverConfig: config };
   let allowed = false;
-  let reason: string | undefined;
+  let reason = '';
   let status = 0;
   const res = {
     status(code: number) { status = code; return res; },
@@ -107,7 +108,7 @@ async function checkStorageQuota(
 }
 
 export type TelegramMediaIngestInput = {
-  /** Bot provider that owns the attachment (telegram | bale). */
+  /** Bot provider that owns the attachment (telegram | bale | …). */
   provider?: string;
   workspaceId: string;
   integrationId: string;
@@ -117,25 +118,14 @@ export type TelegramMediaIngestInput = {
 };
 
 /**
- * Queues the download. Returns `pending` outcomes so the message metadata is
- * honest about what is still in flight instead of pretending the media failed.
+ * Queues the download of a message's files, which the message already lists
+ * as `pending` (inboundProcessing.ts). What cannot even be queued is recorded
+ * as not received.
  */
-export async function requestTelegramMediaFetch(
-  config: ServerConfig,
-  input: TelegramMediaIngestInput,
-): Promise<{ outcomes: TelegramMediaOutcome[]; operation: ProviderOperation | null }> {
-  const outcomes: TelegramMediaOutcome[] = input.attachments.map((att) => ({
-    fileId: att.fileId,
-    kind: att.kind,
-    status: 'pending' as const,
-    // Kept for the file that does not come: the team is told which one it was.
-    ...(att.fileName ? { fileName: att.fileName } : {}),
-    ...(att.mimeType ? { mimeType: att.mimeType } : {}),
-  }));
-  if (!input.attachments.length) return { outcomes, operation: null };
-
+export async function requestTelegramMediaFetch(config: ServerConfig, input: TelegramMediaIngestInput): Promise<void> {
+  if (!input.attachments.length) return;
   try {
-    const operation = await requestProviderOperation(config, {
+    await requestProviderOperation(config, {
       provider: input.provider || 'telegram',
       operation: 'media_fetch',
       workspaceId: input.workspaceId,
@@ -154,13 +144,14 @@ export async function requestTelegramMediaFetch(
         })),
       },
     });
-    return { outcomes, operation };
   } catch (err) {
-    const reason = redactToken(err instanceof Error ? err.message : String(err)).slice(0, 300);
-    return {
-      outcomes: outcomes.map((outcome) => ({ ...outcome, status: 'failed' as const, error: reason })),
-      operation: null,
-    };
+    const error = redactToken(err instanceof Error ? err.message : String(err)).slice(0, 200);
+    console.warn('[channels] media fetch could not be queued:', error);
+    await recordMediaOutcomes(config, {
+      workspaceId: input.workspaceId,
+      messageId: input.messageId,
+      outcomes: input.attachments.map(({ fileId, kind }) => ({ fileId, kind, status: 'failed', error })),
+    }).catch((recordErr: Error) => { console.warn('[channels]', recordErr.message); });
   }
 }
 
@@ -183,7 +174,7 @@ class FileRefusedError extends Error {
 }
 
 /** The row id of a file: one per message and provider file, so a file sent here again meets its own row. */
-function inboundAttachmentId({ workspaceId, messageId, fileId }: InboundFile): string {
+function inboundAttachmentId({ workspaceId, messageId, fileId }: Pick<InboundFile, 'workspaceId' | 'messageId' | 'fileId'>): string {
   const b = crypto.createHash('sha256')
     .update(JSON.stringify(['channel-file', workspaceId, messageId, fileId]))
     .digest()
@@ -193,6 +184,20 @@ function inboundAttachmentId({ workspaceId, messageId, fileId }: InboundFile): s
   const hex = b.toString('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+type InboundFileRow = { id: string; file_name: string; mime_type: string; size_bytes: number; status: string };
+
+const isStored = (row: InboundFileRow): boolean => row.status === 'uploaded' || row.status === 'attached';
+
+const storedOutcome = (file: { fileId: string; kind: string }, row: InboundFileRow): TelegramMediaOutcome => ({
+  fileId: file.fileId,
+  kind: file.kind,
+  status: 'stored',
+  attachmentId: row.id,
+  fileName: row.file_name,
+  mimeType: row.mime_type,
+  sizeBytes: Number(row.size_bytes),
+});
 
 /** The files this process is storing right now, by the id of their row. */
 const underWay = new Map<string, Promise<TelegramMediaOutcome>>();
@@ -217,15 +222,6 @@ export function persistInboundAttachment(config: ServerConfig, input: InboundFil
 
 async function storeInboundFile(config: ServerConfig, input: InboundFile, attachmentId: string): Promise<TelegramMediaOutcome> {
   const attachments = () => getServiceClient(config).from('conversation_attachments');
-  const stored = (row: { file_name: string; mime_type: string; size_bytes: number }): TelegramMediaOutcome => ({
-    fileId: input.fileId,
-    kind: input.kind,
-    status: 'stored',
-    attachmentId,
-    fileName: row.file_name,
-    mimeType: row.mime_type,
-    sizeBytes: Number(row.size_bytes),
-  });
   /** The row, once it names the file of this run. */
   let ours: StoredAttachment | null = null;
   try {
@@ -240,8 +236,8 @@ async function storeInboundFile(config: ServerConfig, input: InboundFile, attach
       .eq('workspace_id', input.workspaceId)
       .maybeSingle();
     if (readError) throw new Error('attachment_row_read_failed');
-    const known = data as (StoredAttachment & { file_name: string; mime_type: string; size_bytes: number; status: string }) | null;
-    if (known && (known.status === 'uploaded' || known.status === 'attached')) return stored(known);
+    const known = data as (StoredAttachment & InboundFileRow) | null;
+    if (known && isStored(known)) return storedOutcome(input, known);
 
     const storageConfig = await resolveStorageConfig(config, input.workspaceId);
     const maxMB = storageConfig?.maxFileSizeMB;
@@ -307,13 +303,13 @@ async function storeInboundFile(config: ServerConfig, input: InboundFile, attach
       workspaceId: input.workspaceId,
       fileKey: storagePath,
       data: input.bytes,
-      contentType: mimeType,
+      contentType: file.mime_type,
     });
     if (!uploadResult.success) throw new Error(uploadResult.error || 'upload_failed');
 
     const recorded = await markAttachmentUploaded(config, ours, uploadResult.provider);
     if (recorded !== 'uploaded') throw new Error('attachment_row_update_failed');
-    return stored(file);
+    return storedOutcome(input, { ...file, id: attachmentId });
   } catch (err) {
     const reason = redactToken(err instanceof Error ? err.message : String(err)).slice(0, 200);
     if (ours) {
@@ -331,52 +327,98 @@ async function storeInboundFile(config: ServerConfig, input: InboundFile, attach
 }
 
 /**
- * Merges the worker's outcomes into the message metadata, replacing the
- * `pending` placeholders written when the fetch was queued (the name and type
- * the messenger gave stay with a file that did not come). Throws when they
- * could not be written: the worker reports them again. The team's open lists
- * and thread are told, which show the file or why it is not there.
+ * What became of a message's files, in place of the `pending` it was stored
+ * with (the name and type the messenger gave stay with a file that did not
+ * come). A file that arrived is named as the message's own, which is where the
+ * conversation list looks for something to show; one that did not is told by
+ * every screen from its entry here, in the reader's language. Throws when it
+ * could not be written: the worker reports it again. The message was announced
+ * before its files were here, so the open lists and the thread are told.
  */
 export async function recordMediaOutcomes(
   config: ServerConfig,
-  messageId: string,
-  outcomes: TelegramMediaOutcome[],
-  workspaceId: string,
+  input: { workspaceId: string; messageId: string; outcomes: TelegramMediaOutcome[] },
 ): Promise<void> {
   const sb = getServiceClient(config);
   const { data, error: readError } = await sb
     .from('conversation_messages')
     .select('id, conversation_id, metadata')
-    .eq('id', messageId)
+    .eq('id', input.messageId)
     .maybeSingle();
   if (readError) throw new Error(`media outcomes not recorded: ${readError.message}`);
   if (!data) return;
+  const message = data as { conversation_id: string | null; metadata: Record<string, unknown> | null };
 
-  const metadata = { ...(((data as { metadata?: unknown }).metadata ?? {}) as Record<string, unknown>) };
-  const previous: TelegramMediaOutcome[] = Array.isArray(metadata.attachments)
-    ? (metadata.attachments as TelegramMediaOutcome[])
+  const previous = Array.isArray(message.metadata?.attachments)
+    ? (message.metadata.attachments as TelegramMediaOutcome[])
     : [];
   const byFileId = new Map(previous.map((item) => [item.fileId, item]));
-  for (const outcome of outcomes) {
+  for (const outcome of input.outcomes) {
     const { fileName, mimeType } = byFileId.get(outcome.fileId) ?? {};
     byFileId.set(outcome.fileId, { ...(fileName ? { fileName } : {}), ...(mimeType ? { mimeType } : {}), ...outcome });
   }
-  metadata.attachments = Array.from(byFileId.values());
+  const attachments = [...byFileId.values()];
+  const stored = attachments.find((outcome) => outcome.attachmentId);
 
-  const { error } = await sb.from('conversation_messages').update({ metadata }).eq('id', messageId);
+  const { error } = await sb
+    .from('conversation_messages')
+    .update({ metadata: { ...message.metadata, attachments, ...(stored ? { attachment_id: stored.attachmentId } : {}) } })
+    .eq('id', input.messageId);
   if (error) throw new Error(`media outcomes not recorded: ${error.message}`);
 
-  const conversationId = (data as { conversation_id?: string | null }).conversation_id;
-  if (!conversationId) return;
+  if (!message.conversation_id) return;
   void publishOperatorEvent(config, {
     kind: 'conversation_updated',
-    conversation_id: conversationId,
-    workspace_id: workspaceId,
+    conversation_id: message.conversation_id,
+    workspace_id: input.workspaceId,
     actor_id: null,
     changes: {},
     reason: CHANNEL_FILES_SETTLED,
-    message_id: messageId,
+    message_id: input.messageId,
   });
+}
+
+/**
+ * The fetch as a whole failed (a credential that is gone, retries used up):
+ * the message says how each file ended, not "on the way". The ones an earlier
+ * attempt settled (`settled`) or kept are as they are, the others never came.
+ * Never throws: the job is over and says so once.
+ */
+export async function recordMediaFetchFailure(
+  config: ServerConfig,
+  operation: Pick<ProviderOperation, 'workspace_id' | 'request'>,
+  error: string,
+  settled: TelegramMediaOutcome[] = [],
+): Promise<void> {
+  try {
+    const workspaceId = operation.workspace_id;
+    const messageId = String(operation.request.message_id ?? '');
+    const requested = (Array.isArray(operation.request.attachments)
+      ? (operation.request.attachments as Array<{ file_id?: unknown; kind?: unknown }>)
+      : []
+    ).map((file) => {
+      const fileId = String(file.file_id ?? '');
+      return { id: inboundAttachmentId({ workspaceId, messageId, fileId }), fileId, kind: String(file.kind ?? 'document') };
+    });
+    if (!messageId || !requested.length) return;
+    const { data } = await getServiceClient(config)
+      .from('conversation_attachments')
+      .select('id, file_name, mime_type, size_bytes, status')
+      .eq('workspace_id', workspaceId)
+      .in('id', requested.map((file) => file.id));
+    const here = new Map(((data ?? []) as InboundFileRow[]).filter(isStored).map((row) => [row.id, row]));
+    const told = new Map(settled.map((outcome) => [outcome?.fileId, outcome]));
+    await recordMediaOutcomes(config, {
+      workspaceId,
+      messageId,
+      outcomes: requested.map(({ id, ...file }) => {
+        const row = here.get(id);
+        return row ? storedOutcome(file, row) : told.get(file.fileId) ?? { ...file, status: 'failed', error };
+      }),
+    });
+  } catch (err) {
+    console.error('[channels] the end of a file fetch was not recorded:', redactToken(err instanceof Error ? err.message : String(err)));
+  }
 }
 
 /**

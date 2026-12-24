@@ -517,8 +517,14 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
           }
           addOrders(r.items, r.page, r.hasMore);
           if ((followUp.lastOrder || followUp.wantsTracking) && r.items[0]) {
-            if (followUp.wantsTracking) await tracking(r.items[0].externalId);
-            else await orderDetailWithTracking(r.items[0].externalId);
+            const latest = r.items[0].externalId;
+            if (!followUp.wantsTracking) { await orderDetailWithTracking(latest); break; }
+            // OpenCart keeps no tracking code of its own: the shop writes it in the order's history, which only the order itself has.
+            const found = await tracking(latest);
+            if (found && !found.available) {
+              const detail = await live('commerce.get_order', 'orders.read', 'orders', (c, ctx, onMeta) => c.getOrderDetail(ctx, customer as CustomerRef, latest, { language, onMeta }));
+              if (detail) addOrderDetail(detail);
+            }
           }
           break;
         }

@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({
   toasts: [] as Array<{ title?: string; description?: string }>,
@@ -13,10 +14,10 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock('@/i18n', async (orig) => ({ ...(await orig<typeof import('@/i18n')>()), useTranslation: () => ({ t: (k: string) => k, locale: 'fa', dir: 'rtl' }) }));
 vi.mock('@/hooks/use-toast', () => ({ toast: (o: { title?: string; description?: string }) => { h.toasts.push(o); } }));
-vi.mock('@/hooks/useComposerDraft', async () => {
-  const { useState } = await import('react');
-  return { useDraftText: () => { const [text, setText] = useState(''); return { text, setText, take: () => null }; } };
-});
+vi.mock('@/lib/toast', () => ({ toast: { error: (title: string, more?: object) => { h.toasts.push({ title, ...more }); } } }));
+vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
+vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'shop' }) }));
+vi.mock('@/hooks/useWorkspaceRole', async (orig) => ({ ...(await orig<Record<string, unknown>>()), useWorkspaceRole: () => ({ data: 'owner' }) }));
 vi.mock('@/lib/ai-agent-api', () => ({
   aiAgentApi: {
     getReplyNowEligibility: async () => ({ eligible: true, reason: null }),
@@ -26,12 +27,17 @@ vi.mock('@/lib/ai-agent-api', () => ({
 }));
 
 import { GuidanceComposer } from '@/components/inbox/GuidanceComposer';
+import { clearComposerDrafts } from '@/lib/composerDrafts';
 import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
 
 const NO_CREDIT = 'inbox.aiAssist.errNoCredit';
-const show = () => render(<GuidanceComposer workspaceId="ws-1" conversationId="c-1" />);
+const show = () => render(
+  <MemoryRouter>
+    <GuidanceComposer workspaceId="ws-1" conversationId="c-1" customer={{ name: 'Sara', channel: null }} onScreen />
+  </MemoryRouter>,
+);
 async function pressSayNow() {
   show();
   fireEvent.click(screen.getByRole('button', { name: 'inbox.guidance.modeSayNow' }));
@@ -45,20 +51,20 @@ async function pressReplyNow() {
   await waitFor(() => expect(h.toasts).toHaveLength(1));
 }
 
-beforeEach(() => { h.toasts.length = 0; });
+beforeEach(() => { h.toasts.length = 0; clearComposerDrafts(); });
 afterEach(cleanup);
 
 describe('the AI could not do what the operator asked', () => {
   it('"Say it now" without AI credit says so', async () => {
     h.sayNow = async () => { throw new Error('ai_allowance_exhausted'); };
     await pressSayNow();
-    expect(h.toasts[0]).toMatchObject({ title: 'inbox.guidance.sayNowFailed', description: NO_CREDIT });
+    expect(h.toasts[0]).toMatchObject({ title: 'inbox.replyRefused.notSentTo', description: `${NO_CREDIT} inbox.replyRefused.back` });
   });
 
   it('"Say it now" in a chat the AI no longer has says so', async () => {
     h.sayNow = async () => { throw new Error('not_ai_managed'); };
     await pressSayNow();
-    expect(h.toasts[0].description).toBe('inbox.guidance.blockedNotAiManaged');
+    expect(h.toasts[0].description).toBe('inbox.guidance.blockedNotAiManaged inbox.replyRefused.back');
   });
 
   it.each([

@@ -45,6 +45,13 @@ export type PluginDefinition = {
    * the Plans screen actually toggles — gate on it when present.
    */
   planChannelKey: string | null;
+  /**
+   * Modules the plugin is useless without, besides the key it is sold under:
+   * a mailbox opens in the Email Inbox page, so a plan with the `gmail`
+   * channel but no `email_inbox` let people through the whole consent and
+   * then showed them a locked page.
+   */
+  alsoRequiresModules?: readonly string[];
 };
 
 const comingSoon = (
@@ -226,6 +233,7 @@ export const PLUGIN_REGISTRY: readonly PluginDefinition[] = Object.freeze([
     supportsWebhook: true,
     planModuleKey: null,
     planChannelKey: 'gmail',
+    alsoRequiresModules: ['email_inbox'],
   },
   {
     // Yahoo Mail — feeds the SAME Email Inbox schema/UI as Gmail
@@ -250,6 +258,7 @@ export const PLUGIN_REGISTRY: readonly PluginDefinition[] = Object.freeze([
     supportsWebhook: false,
     planModuleKey: null,
     planChannelKey: 'yahoomail',
+    alsoRequiresModules: ['email_inbox'],
   },
   comingSoon('slack', 'channels'),
   comingSoon('discord', 'channels'),
@@ -262,7 +271,7 @@ export const PLUGIN_REGISTRY: readonly PluginDefinition[] = Object.freeze([
     // docs/commerce/ARCHITECTURE.md.
     id: 'woocommerce',
     slug: 'woocommerce',
-    version: '1.0.0',
+    version: '1.2.7',
     category: 'commerce',
     status: 'available',
     capabilities: [
@@ -292,7 +301,7 @@ export const PLUGIN_REGISTRY: readonly PluginDefinition[] = Object.freeze([
     // Yar. See docs/commerce/WHMCS.md.
     id: 'whmcs',
     slug: 'whmcs',
-    version: '1.2.0',
+    version: '1.2.4',
     category: 'commerce',
     status: 'available',
     capabilities: [
@@ -325,7 +334,7 @@ export const PLUGIN_REGISTRY: readonly PluginDefinition[] = Object.freeze([
     // docs/commerce/OPENCART.md.
     id: 'opencart',
     slug: 'opencart',
-    version: '1.0.0',
+    version: '1.1.4',
     category: 'commerce',
     status: 'available',
     capabilities: [

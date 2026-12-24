@@ -18,7 +18,7 @@ vi.mock('../../../server/services/realtime/publish.js', async (orig) => ({
 }));
 
 const { internalChannelsRouter } = await import('../../../server/routes/internalChannels.js');
-const { refreshedChannelName } = await import('../../../server/services/channels/contactName.js');
+const { mayTakeMessengerName } = await import('../../../server/services/channels/customerName.js');
 const { syncTelegramContactAvatar } = await import('../../../server/services/channels/telegram/avatarSync.js');
 const { executeProviderOperation } = await import('../../../worker/channels/providerOperations.js');
 
@@ -42,7 +42,7 @@ describe('the name of a messenger contact', () => {
     events.length = 0;
     state.db = createFakeServiceDb();
     state.db.tables.contacts = [{ id: CONTACT, workspace_id: WORKSPACE_ID, name: NUMBER, metadata: { channel_user_id: NUMBER, channel_first_name: NUMBER } }];
-    state.db.tables.conversations = [{ id: 'conv-1', workspace_id: WORKSPACE_ID, contact_id: CONTACT, updated_at: new Date().toISOString() }];
+    state.db.tables.conversations = [{ id: 'conv-1', workspace_id: WORKSPACE_ID, contact_id: CONTACT, status: 'open', updated_at: new Date().toISOString() }];
     vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
       if (!/graph\.|api\.(?:x|twitter)\.com/.test(String(url))) return realFetch(url, init);
       asked.push(String(url));
@@ -84,7 +84,8 @@ describe('the name of a messenger contact', () => {
     await lookUp();
     expect(asked[0]).toContain('fields=name,username,profile_pic');
     expect(contact().name).toBe(name);
-    expect(contact().metadata.channel_name_checked_at).toEqual(expect.any(String));
+    // What is still missing is asked for again after a while.
+    expect(contact().metadata[name === NUMBER ? 'channel_profile_failed_at' : 'channel_profile_at']).toEqual(expect.any(String));
     expect(events.map((event) => event.kind)).toEqual(name === NUMBER ? [] : ['contact_updated', 'conversation_updated']);
   });
 
@@ -105,7 +106,7 @@ describe('the name of a messenger contact', () => {
       await lookUp(provider);
       expect(asked).toHaveLength(1);
       expect(state.db.tables.channel_provider_operations[0].status).toBe('failed');
-      expect(contact().metadata).not.toHaveProperty('channel_name_checked_at');
+      expect(contact().metadata).not.toHaveProperty('channel_profile_at');
       expect(contact().metadata).not.toHaveProperty('avatar_synced_at');
       expect(await writesAgain(provider)).toBe(false);
       vi.useFakeTimers({ now: Date.now() + 31 * 60_000, toFake: ['Date'] });
@@ -128,8 +129,10 @@ describe('the name of a messenger contact', () => {
   it('a photo that fails does not cost the name', async () => {
     profile = { name: 'Sara Ahmadi', profile_pic: 'https://not-a-media-host.example/p.jpg' };
     await lookUp();
-    expect(state.db.tables.channel_provider_operations[0].status).toBe('failed');
     expect(contact().name).toBe('Sara Ahmadi');
+    // And is asked for again after a while.
+    expect(contact().metadata).not.toHaveProperty('avatar_synced_at');
+    expect(contact().metadata.avatar_failed_at).toEqual(expect.any(String));
   });
 
   it('a name the team wrote is left as it is', async () => {
@@ -149,13 +152,13 @@ describe('the name of a messenger contact', () => {
       return state.db.tables.channel_provider_operations.length;
     };
     expect(await again({})).toBe(1);
-    expect(await again({ channel_name_checked_at: recently })).toBe(0);
+    expect(await again({ channel_profile_at: recently })).toBe(0);
     expect(await again({}, 'Sara Ahmadi')).toBe(0);
   });
 
   describe('when a known sender writes again', () => {
     const next = (current: string | null, incoming: string | null, metadata: Record<string, unknown> = {}) =>
-      refreshedChannelName({ current, incoming, metadata, channelUserId: NUMBER });
+      mayTakeMessengerName({ name: current, metadata }, incoming, NUMBER) ? incoming : null;
 
     it('a contact without a name, or with the number, gets the better one', () => {
       expect(next(null, 'Sara')).toBe('Sara');

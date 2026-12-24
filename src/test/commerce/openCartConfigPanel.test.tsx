@@ -23,19 +23,12 @@ const CONNECTIONS = {
     },
   ],
 };
-const MANIFEST = { version: '1.0.0', packages: [
-  { opencart: '4.1.x', path: '/downloads/opencart/4.1/webyar.ocmod.zip', file: 'webyar.ocmod.zip', php: '>=8.1' },
-  { opencart: '3.0.5.x', path: '/downloads/opencart/3.0/webyar-oc3.ocmod.zip', file: 'webyar-oc3.ocmod.zip', php: '>=8.1' },
-] };
-
-const toast = vi.hoisted(() => vi.fn());
-vi.mock('@/hooks/use-toast', () => ({ toast }));
 
 type Init = { method?: string; body?: string };
 let fetchMock: ReturnType<typeof vi.fn>;
 
 function ok(body: unknown) {
-  return { ok: true, status: 200, json: async () => body } as Response;
+  return new Response(JSON.stringify(body), { status: 200 });
 }
 
 function renderPanel(locale: 'en' | 'fa' = 'en') {
@@ -50,9 +43,7 @@ function renderPanel(locale: 'en' | 'fa' = 'en') {
 }
 
 beforeEach(() => {
-  toast.mockClear();
-  fetchMock = vi.fn(async (url: string, init?: Init) => {
-    if (String(url).includes('manifest.json')) return ok(MANIFEST);
+  fetchMock = vi.fn(async (_url: string, init?: Init) => {
     if (init?.method === 'PATCH') return ok({ ok: true });
     return ok(CONNECTIONS);
   });
@@ -97,24 +88,22 @@ describe('OpenCart panel', () => {
   });
 
   it.each([
-    [{ ok: false, health: 'offline', lastErrorCode: 'commerce_live_unavailable' }, { title: fa.plugins.shop.checkFailed, description: fa.plugins.shop.errors.commerce_live_unavailable, variant: 'destructive' }],
-    [{ ok: true, health: 'connected', lastErrorCode: null }, { title: fa.plugins.shop.checkPassed }],
-  ])('a check says what it found: %j', async (found, said) => {
-    fetchMock.mockImplementation(async (url: string, init?: Init) => {
-      if (String(url).includes('manifest.json')) return ok(MANIFEST);
-      return ok(init?.method === 'POST' ? { ...found, checkedAt: '' } : CONNECTIONS);
-    });
+    [424, { error: 'commerce_live_unavailable' }, fa.plugins.stores.check.problem, fa.plugins.errors.store_offline.title],
+    [200, { ok: true, health: 'connected' }, fa.plugins.stores.check.ok, ''],
+  ])('a check says what it found, in words: %d %j', async (status, found, sentence, problem) => {
+    fetchMock.mockImplementation(async (_url: string, init?: Init) =>
+      (init?.method === 'POST' ? new Response(JSON.stringify(found), { status }) : ok(CONNECTIONS)));
     renderPanel('fa');
-    fireEvent.click(await screen.findByRole('button', { name: fa.plugins.opencart.actions.test }));
-    await waitFor(() => expect(toast.mock.calls).toEqual([[said]]));
+    fireEvent.click(await screen.findByRole('button', { name: fa.plugins.stores.actions.check }));
+    const said = sentence.replace('{{problem}}', problem).split('{{time}}')[1];
+    await waitFor(() => expect(screen.getAllByRole('status').map((s) => s.textContent).join()).toContain(said));
   });
 
-  it('the last error and what the store offers are in words, and each switch has its name', async () => {
+  it('the last error is in words, and each switch has its name', async () => {
     const down = { ...CONNECTIONS.connections[1], health: 'offline', last_error_code: 'commerce_live_unavailable' };
-    fetchMock.mockImplementation(async (url: string) => ok(String(url).includes('manifest.json') ? MANIFEST : { connections: [down] }));
+    fetchMock.mockImplementation(async () => ok({ connections: [down] }));
     renderPanel('fa');
-    expect(await screen.findByTitle('commerce_live_unavailable')).toHaveTextContent(fa.plugins.shop.errors.commerce_live_unavailable);
-    expect(screen.getAllByText(fa.plugins.shop.capabilities.returns_read).length).toBeGreaterThan(0);
+    expect(await screen.findByText(fa.plugins.errors.store_offline.title)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/commerce_live|\.read|customer_context/);
     for (const s of screen.getAllByRole('switch')) expect(s).toHaveAccessibleName();
   });

@@ -18,8 +18,9 @@ import { resendErrorText } from '@/features/auth/resendVerification';
 import { resendMyVerificationEmail } from '@/lib/api';
 import { fetchSignupPolicy } from '@/lib/emailOtp';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
+import { inAppRedirect } from '@/lib/inAppRedirect';
 import { toast } from '@/lib/toast';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 // Same-origin in dev/preview (Vite proxy), configured origin in production.
 // Using import.meta.env directly here bypassed that and produced blocked
 // cross-origin calls in the preview.
@@ -59,8 +60,9 @@ export function WorkspaceRedirect() {
   })();
 
 
-  // Auto-provision workspace if user has account but no workspaces
-  useEffect(() => {
+  // Auto-provision workspace if user has account but no workspaces. Before
+  // the page is painted: a new account would see "No workspace found" first.
+  useLayoutEffect(() => {
     if (isLoading || attempted.current || provisioning) return;
     if (workspaces && workspaces.length === 0 && user) {
       attempted.current = true;
@@ -114,8 +116,11 @@ export function WorkspaceRedirect() {
   }
 
   if (workspaces?.length) {
-    // The workspace named (`?workspace=`, after an invitation), when it is one of theirs.
     const query = new URLSearchParams(location.search);
+    // Sent to /app itself by a page that cannot do without a workspace: back to it.
+    const sentFrom = /^\/app\/*$/.test(location.pathname) && inAppRedirect(query.get('redirect'), '');
+    if (sentFrom) return <Navigate to={sentFrom} replace />;
+    // The workspace named (`?workspace=`, after an invitation), when it is one of theirs.
     const named = query.get('workspace');
     query.delete('workspace');
     const { slug } = workspaces.find((w) => w.id === named) ?? workspaces[0];

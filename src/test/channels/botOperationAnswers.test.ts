@@ -28,7 +28,7 @@ vi.mock('../../../server/services/channels/telegram/setup.js', async (importOrig
   ...(await importOriginal<typeof import('../../../server/services/channels/telegram/setup.js')>()),
   requestTelegramProfileSync: async (_c: unknown, _i: string, patch: unknown) => {
     synced.push(patch);
-    db.tables.channel_provider_operations = [{ id: OP, workspace_id: WS, provider: 'telegram', status: 'succeeded', result: { applied: [] } }];
+    db.tables.channel_provider_operations = [{ id: OP, workspace_id: WS, integration_id: 'int-1', provider: 'telegram', status: 'succeeded', result: { applied: [] } }];
     return { id: OP };
   },
 }));
@@ -42,15 +42,16 @@ function app() {
   a.use('/api/plugins', pluginsRouter);
   return a;
 }
-const ask = (workspaceId: string, provider = 'telegram') =>
-  request(app()).get(`/api/plugins/bot/${provider}/operation`).query({ workspace_id: workspaceId, operation_id: OP });
+const ask = (workspaceId: string) =>
+  request(app()).get(`/api/plugins/operations/${OP}`).query({ workspace_id: workspaceId });
 
 beforeEach(() => {
   synced.length = 0;
   db.tables = {
     channel_provider_operations: [
-      { id: OP, workspace_id: WS, provider: 'telegram', status: 'failed', error_code: 'invalid_token', error_message: 'Unauthorized', request: { snapshot: {} } },
+      { id: OP, workspace_id: WS, provider: 'telegram', operation: 'connect', status: 'failed', error_code: 'invalid_token', error_message: 'Unauthorized', request: { snapshot: {} } },
     ],
+    channel_worker_heartbeats: [{ worker_id: 'w-1', last_seen_at: new Date().toISOString() }],
     workspace_plugin_installations: [{
       id: 'inst-1', workspace_id: WS, plugin_id: 'telegram', instance_key: 'default', status: 'installed',
       settings: { menu: { faqEnabled: false, guidesEnabled: true }, commandLocales: { tr: { start: 'Başlat', guides: 'Rehber' }, en: { start: 'Start' } } },
@@ -62,11 +63,10 @@ describe('an operation that was still pending', () => {
   it('tells how it ended, and nothing else of the row', async () => {
     const res = await ask(WS);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'failed', reason: 'invalid_token', details: 'Unauthorized' });
+    expect(res.body).toEqual({ id: OP, operation: 'connect', status: 'failed', errorCode: 'invalid_token' });
   });
-  it('is not found for another workspace or another channel', async () => {
+  it('is not found for another workspace', async () => {
     expect((await ask(OTHER_WS)).status).toBe(404);
-    expect((await ask(WS, 'bale')).status).toBe(404);
   });
 });
 

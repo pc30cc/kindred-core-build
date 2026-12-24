@@ -49,6 +49,7 @@ import { isResolveClosedLine } from '../services/widget/visitorConversations.js'
 import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { isMissingColumnError } from '../lib/missingColumn.js';
 import { contentDisposition } from '../utils/contentDisposition.js';
+import { NEVER_ATTACHED } from '../services/attachmentJanitor.js';
 
 export const widgetAttachmentsRouter = Router();
 
@@ -100,13 +101,14 @@ export function isVisitorsOwnUpload(
 
 /**
  * One attachment row with the uploader column, or (before 301) without it:
- * `legacy` says the column is not there yet, `failed` that nothing is known.
+ * `legacy` says the column is not there yet. `error`: the database did not
+ * answer, so "no row" says nothing.
  */
 async function readAttachmentRow<T>(
   config: ServerConfig,
   attachmentId: string,
   columns: string,
-): Promise<{ row: (T & UploaderRow) | null; legacy: boolean; failed?: boolean }> {
+): Promise<{ row: (T & UploaderRow) | null; legacy: boolean; error?: { message: string } | null }> {
   const sb = getServiceClient(config);
   const first = await sb
     .from('conversation_attachments')
@@ -114,13 +116,13 @@ async function readAttachmentRow<T>(
     .eq('id', attachmentId)
     .maybeSingle();
   if (!first.error) return { row: (first.data as unknown as (T & UploaderRow) | null) ?? null, legacy: false };
-  if (!isMissingColumnError(first.error, [UPLOADER_COLUMN])) return { row: null, legacy: false, failed: true };
+  if (!isMissingColumnError(first.error, [UPLOADER_COLUMN])) return { row: null, legacy: false, error: first.error };
   const second = await sb
     .from('conversation_attachments')
     .select(`${columns}, uploaded_by_type`)
     .eq('id', attachmentId)
     .maybeSingle();
-  return { row: (second.data as unknown as (T & UploaderRow) | null) ?? null, legacy: true, failed: !!second.error };
+  return { row: (second.data as unknown as (T & UploaderRow) | null) ?? null, legacy: true, error: second.error };
 }
 
 // Mounted BEFORE the parent widgetRouter's own enforceWidgetToken/
@@ -751,10 +753,10 @@ export async function visitorFileSendable(
   config: ServerConfig,
   file: { attachmentId: string; workspaceId: string; visitorId: string | null; clientMessageId: string | null },
 ): Promise<boolean> {
-  const { row, legacy, failed } = await readAttachmentRow<{ workspace_id: string; status: string; message_id: string | null }>(
+  const { row, legacy, error: unread } = await readAttachmentRow<{ workspace_id: string; status: string; message_id: string | null }>(
     config, file.attachmentId, 'id, workspace_id, status, message_id',
   );
-  if (failed) throw new Error('attachment_read_failed');
+  if (unread) throw new Error('attachment_read_failed');
   if (!row || row.workspace_id !== file.workspaceId || !isVisitorsOwnUpload(row, file.visitorId, legacy, true)) return false;
   if (row.status === 'uploaded') return true;
   if (!row.message_id || !file.clientMessageId) return false;
@@ -769,8 +771,19 @@ export async function visitorFileSendable(
 }
 
 /**
+ * An upload a message may still take. The janitor gives one up after a day,
+ * but a message can wait longer in its box, and the file is still there.
+ */
+export function isUnsentUpload(row: { status: string; error_message: string | null }): boolean {
+  return row.status === 'uploaded' || (row.status === 'failed' && row.error_message === NEVER_ATTACHED);
+}
+
+/**
  * Helper used by POST /message to attach an uploaded file to a message.
- * Exposed here so widget.ts can call it without duplicating logic.
+ * Exposed here so widget.ts can call it without duplicating logic. False: the
+ * file is not the sender's, or gone. A database that does not answer says
+ * neither, and an operator's reply is told so (it throws); a visitor's message
+ * goes on without its file.
  */
 export async function attachUploadedFileToMessage(
   config: ServerConfig,
@@ -786,12 +799,16 @@ export async function attachUploadedFileToMessage(
   visitor?: { visitorId: string | null },
 ): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { row, legacy } = await readAttachmentRow<{ id: string; workspace_id: string; status: string; conversation_id: string | null }>(
-    config, attachmentId, 'id, workspace_id, status, conversation_id',
-  );
+  const { row, legacy, error: unread } = await readAttachmentRow<{
+    id: string; workspace_id: string; status: string; conversation_id: string | null;
+    message_id: string | null; error_message: string | null;
+  }>(config, attachmentId, 'id, workspace_id, status, conversation_id, message_id, error_message');
+  if (unread && !visitor) throw new Error(unread.message);
 
   if (!row || row.workspace_id !== workspaceId) return false;
-  if (row.status !== 'uploaded') return false;
+  // Bound already, by the same request sent before (or right now, twice).
+  if (row.status === 'attached' && row.message_id === messageId) return true;
+  if (!isUnsentUpload(row)) return false;
   if (visitor && !isVisitorsOwnUpload(row, visitor.visitorId, legacy, true)) return false;
   // An operator's file goes to the conversation it was uploaded in. (A
   // visitor's may follow them into the one that took over a closed thread.)
@@ -805,10 +822,22 @@ export async function attachUploadedFileToMessage(
       conversation_id: conversationId,
       message_id: messageId,
       status: 'attached',
+      error_message: null,
     })
     .eq('id', attachmentId)
-    .eq('status', 'uploaded')
+    .eq('status', row.status)
     .select('id');
 
-  return !error && Array.isArray(bound) && bound.length > 0;
+  if (error && !visitor) throw new Error(error.message);
+  if (error) return false;
+  if (bound?.length) return true;
+  // Taken in the meantime: by this message's own request, sent twice at once,
+  // or by another message.
+  const { data: taken, error: takenError } = await sb
+    .from('conversation_attachments')
+    .select('message_id')
+    .eq('id', attachmentId)
+    .maybeSingle();
+  if (takenError && !visitor) throw new Error(takenError.message);
+  return taken?.message_id === messageId;
 }

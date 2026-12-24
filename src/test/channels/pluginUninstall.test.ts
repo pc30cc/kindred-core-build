@@ -100,7 +100,7 @@ function store(id: string, provider: string, installationId: string, workspaceId
   (db.tables.commerce_connections ??= []).push({
     id, workspace_id: workspaceId, installation_id: installationId, provider_type: provider, health: 'connected', revoked_at: null,
   });
-  (db.tables.commerce_sync_jobs ??= []).push({ id: `job-${id}`, connection_id: id, status: 'queued' });
+  (db.tables.commerce_sync_jobs ??= []).push({ id: `job-${id}`, workspace_id: workspaceId, connection_id: id, status: 'queued' });
 }
 
 const installation = (id: string) => db.tables.workspace_plugin_installations.find((row) => row.id === id);

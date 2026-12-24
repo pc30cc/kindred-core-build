@@ -16,6 +16,7 @@
  *   guestOtp        whether the contact-match + OTP guest order path exists.
  */
 import type { CommerceSearchStrategy } from '../../../shared/commerce/types.js';
+import type { PluginPlatformState } from '../plugins/state.js';
 import { catalogIndexedProviders, getProviderDescriptor } from './connectors/registry.js';
 
 export interface CommerceProviderProfile {
@@ -43,6 +44,15 @@ export function providerProfile(providerType: string | null | undefined): Commer
 /** A store read live per question, with no index (OpenCart). */
 export function isDirectProvider(providerType: string | null | undefined): boolean {
   return providerProfile(providerType).searchStrategy === 'direct';
+}
+
+/**
+ * Whether the platform's own switches (Super Admin → Plugins) let the
+ * assistant read a store that answers it live (OpenCart, WHMCS). It reads
+ * the others in our index, where these switches stop only new connections.
+ */
+export function platformAllowsLiveReads(state: Pick<PluginPlatformState, 'enabled' | 'maintenance_mode' | 'policy'>): boolean {
+  return state.enabled && !state.maintenance_mode && state.policy?.aiEnabled !== false;
 }
 
 /** Providers whose connections the background worker may touch. */

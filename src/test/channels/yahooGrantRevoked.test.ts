@@ -54,7 +54,7 @@ describe('a Yahoo grant that was taken back', () => {
   beforeEach(async () => {
     db.reset();
     Object.assign(answer, { status: 200, body: { access_token: 'access', expires_in: 3600 }, before: async () => {} });
-    db.newIntegration({ id: INTEGRATION_ID, workspace_id: WORKSPACE_ID, installation_id: 'inst-1', provider: 'yahoo', status: 'connected' });
+    db.newIntegration({ id: INTEGRATION_ID, workspace_id: WORKSPACE_ID, installation_id: 'inst-1', provider: 'yahoo', status: 'connected', external_account_id: 'box@example.com' });
     await storePluginSecret(config, 'inst-1', YAHOO_REFRESH_TOKEN_KEY, 'refresh-1');
     __channelsWorkerTesting.configure({ sb: db.client(), coreBaseUrl: core.url, coreSecret: CORE_SECRET, masterKey: MASTER_KEY });
     await db.client().from('channel_jobs').insert({
@@ -103,17 +103,16 @@ describe('a Yahoo grant that was taken back', () => {
 
   it('goes on polling while Core cannot take the news', async () => {
     Object.assign(answer, { status: 400, body: REFUSED });
-    // A Core from before the route, seen by the worker as a missing one.
-    const older = await startCore((await import('express')).default.Router()
-      .post('/yahoo/grant-revoked', (_req, res) => { res.status(404).json({ error: 'Not found' }); })
+    const away = await startCore((await import('express')).default.Router()
+      .post('/yahoo/reschedule-poll', (_req, res) => { res.status(503).json({ error: 'unavailable' }); })
       .use(internalChannelsRouter));
     try {
-      __channelsWorkerTesting.configure({ sb: db.client(), coreBaseUrl: older.url, coreSecret: CORE_SECRET, masterKey: MASTER_KEY });
+      __channelsWorkerTesting.configure({ sb: db.client(), coreBaseUrl: away.url, coreSecret: CORE_SECRET, masterKey: MASTER_KEY });
       await __channelsWorkerTesting.processBatch();
       expect(mailbox()).toMatchObject({ status: 'connected' });
       expect(waiting()).toHaveLength(1);
     } finally {
-      await older.close();
+      await away.close();
     }
   });
 

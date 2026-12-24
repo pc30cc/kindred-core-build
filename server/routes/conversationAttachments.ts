@@ -361,10 +361,11 @@ conversationAttachmentsRouter.delete('/:id', async (req, res) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    // A file a message carries stays with it: a composer whose send went
-    // through without the answer arriving may still offer to take it out.
+    // A file a message carries stays with it: the customer has it, or is about
+    // to, and a composer whose send went through without the answer arriving
+    // may still offer to take it out.
     const { data: gone, error: deleteError } = await sb.from('conversation_attachments')
-      .delete().eq('id', row.id).neq('status', 'attached').select('id');
+      .delete().eq('id', row.id).is('message_id', null).neq('status', 'attached').select('id');
     if (deleteError) return res.status(500).json({ error: deleteError.message });
     if (!gone?.length) return res.status(409).json({ error: 'attachment_in_use' });
     await removeStoredFile(config, row);

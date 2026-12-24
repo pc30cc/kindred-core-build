@@ -118,6 +118,14 @@ without `#`), then a number that ends in the digits asked for (1042 for
 WC-1042), then the id. A guest's order is named, and their contact checked, by
 its id. A build that sends no `number` is told by id, as before.
 
+## What the owner allows
+
+Products, prices, stock, orders (with their status and the customer's history)
+and shipment tracking are switches on the store's page in Plugins. A price or a
+stock level that is switched off is left out of what the assistant receives,
+from the index and live, and a stated budget then no longer filters the list.
+Coupons are not offered: nothing reads them.
+
 ## Tracking abstraction
 
 `TrackingResolver` checks known common tracking meta keys first (the
@@ -149,10 +157,16 @@ scheduled Action Scheduler jobs, transients (including the replay-guard
 cache), and the locally stored encrypted installation credential. It never
 touches WooCommerce's own product/order data. If the uninstall request
 cannot reach Web Yar to revoke server-side (network down during
-uninstall), local secret deletion still happens — the server-side
-installation is left to go stale via `last_seen_at` and is treated as
-`offline` after the heartbeat grace window, then eligible for admin
-revocation.
+uninstall), local secret deletion still happens — the next check marks the
+connection `offline` (`store_plugin_inactive`), and the owner disconnects it
+in Plugins.
+
+Disconnecting, from either side, destroys the key and deletes Web Yar's copy
+of the catalogue at once; conversations stay. Connecting the same store again
+keeps what the assistant was allowed; connecting another one replaces the
+first (one WooCommerce store per workspace). Switching the store off in
+Plugins keeps the connection and the copy (ARCHITECTURE.md, "Switched off,
+replaced, disconnected").
 
 ## Staging / clone protection
 

@@ -18,6 +18,7 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { ServerConfig } from '../../../server/config.js';
+import { CommerceError } from '../../../shared/commerce/types.js';
 
 const WS = 'ws-1';
 const CONN = 'conn-1';
@@ -67,6 +68,8 @@ const priceLimits: Array<{ min: number | null; max: number | null }> = [];
 let signedIn = false;
 /** The deadline each call to the store was given. */
 const gatewayDeadlines: Array<number | undefined> = [];
+/** The plan has the stores module. */
+let entitled = true;
 
 // The index query runs in Postgres; here the rows are supplied directly and
 // the ORing + re-ranking under test happen in searchIndexedProducts itself.
@@ -117,7 +120,9 @@ vi.mock('../../../server/services/commerce/gateway.js', async (orig) => {
     ...real,
     getActiveConnectionForWorkspace: async () => connection,
     resolveConversationConnection: async () => connection,
-    assertCommerceModuleEntitled: async () => {},
+    assertCommerceModuleEntitled: async () => {
+      if (!entitled) throw new CommerceError('commerce_permission_denied', 'commerce module not entitled on this plan');
+    },
     // Live revalidation: the store answers with the same figures the index
     // holds, which is the normal case for a catalogue nothing just changed.
     withCommerceConnector: async (_c: unknown, _w: string, _id: string, opts: { correlationId?: string; deadlineAt?: number }, fn: (connector: unknown, ctx: unknown) => unknown) => {
@@ -161,7 +166,11 @@ const { renderToolResults } = await import('../../../server/services/ai-agent/ac
 const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as unknown as ServerConfig;
 const ask = (question: string) => runCommerceToolStage(CONFIG, { workspaceId: WS, conversationId: null, question });
 
-beforeEach(() => { connection = { ...CONNECTION }; gatewayDeadlines.length = 0; priceLimits.length = 0; storeCurrency = 'IRT'; signedIn = false; });
+beforeEach(() => { connection = { ...CONNECTION }; gatewayDeadlines.length = 0; priceLimits.length = 0; storeCurrency = 'IRT'; signedIn = false; entitled = true; });
+
+const allow = (permissions: Partial<(typeof CONNECTION)['permissions']>) => {
+  connection = { ...CONNECTION, permissions: { ...CONNECTION.permissions, ...permissions } };
+};
 
 describe('what the model receives for a store question', () => {
   it('answers a product question with the right product AND its price', async () => {
@@ -169,7 +178,6 @@ describe('what the model receives for a store question', () => {
     const block = renderToolResults(toolResults)!;
 
     // Printed so a reviewer can read exactly what the model was told.
-    // eslint-disable-next-line no-console
     console.log('\n' + block + '\n');
 
     const top = toolResults.find((r) => r.name === 'commerce.search_products')!;
@@ -381,8 +389,6 @@ describe('a number in the question', () => {
 });
 
 describe('the owner’s switches', () => {
-  const allow = (permissions: Partial<typeof CONNECTION.permissions>) => { connection = { ...CONNECTION, permissions: { ...CONNECTION.permissions, ...permissions } }; };
-
   it.each(['قیمت پاوربانک چنده؟', 'پاوربانک دارید؟', 'محصولات الان چی دارید ؟', 'پاور بانک چی داشتی'])('prices off: no price reaches the model (%s)', async (q) => {
     allow({ prices: false });
     const { toolResults } = await ask(q);
@@ -424,5 +430,54 @@ describe('every amount carries its unit', () => {
     signedIn = true;
     const { toolResults } = await runCommerceToolStage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', question: q });
     expect(toolResults.find((r) => r.name === name)!.data).toMatchObject({ total: '1980000', currency: 'IRT', currency_name: 'Toman' });
+  });
+});
+
+describe('what the owner switched off never reaches the model', () => {
+  const block = async (question: string) => renderToolResults((await ask(question)).toolResults) ?? '';
+
+  it('prices: no amount and no currency, neither from the index nor live', async () => {
+    allow({ prices: false });
+    const text = await block('قیمت ساعت هوشمند پالس چنده؟');
+    expect(text).toContain('ساعت هوشمند پالس ۳');
+    expect(text).toContain('in_stock');
+    expect(text).not.toMatch(/6480000|price|IRT|Toman/);
+    expect(await block('پاوربانک دارید؟')).not.toMatch(/1250000|price|IRT/);
+  });
+
+  it('prices: a budget does not narrow the list, which would tell them', async () => {
+    const under = async () => (await ask('گوشی زیر ۱ میلیون دارید؟')).toolResults.filter((r) => r.name === 'commerce.search_products').map((r) => r.data.external_id);
+    allow({ prices: false });
+    const hidden = await under();
+    allow({});
+    expect(await under()).not.toContain('11');
+    expect(hidden).toContain('11');
+  });
+
+  it('stock: neither the state nor the quantity, and the price stays', async () => {
+    allow({ stock: false });
+    const text = await block('قیمت ساعت هوشمند پالس چنده؟');
+    expect(text).toContain('6480000');
+    expect(text).not.toMatch(/stock/);
+  });
+
+  it('products: the catalogue is not searched on a hunch', async () => {
+    allow({ products: false });
+    expect((await ask('تی شرت هم داری ؟')).toolResults).toEqual([]);
+  });
+});
+
+describe('a plan without the stores module', () => {
+  beforeEach(() => { entitled = false; });
+
+  it('says nothing on a turn that is not about the shop', async () => {
+    expect(await ask('سلام خوبی؟')).toMatchObject({ toolResults: [], toolsUsed: [] });
+    expect((await ask('تی شرت هم داری ؟')).toolResults).toEqual([]);
+  });
+
+  it('and says why on one that is', async () => {
+    const { toolResults } = await ask('قیمت ساعت هوشمند پالس چنده؟');
+    expect(JSON.stringify(toolResults)).toContain('commerce_permission_denied');
+    expect(JSON.stringify(toolResults)).not.toContain('6480000');
   });
 });

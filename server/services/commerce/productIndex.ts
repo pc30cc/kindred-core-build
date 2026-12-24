@@ -192,29 +192,52 @@ const QUESTION_WORDS = new Set([
   'show', 'find', 'want', 'need', 'looking', 'for', 'under', 'over', 'best', 'good', 'cheap',
   'please', 'hi', 'hello', 'what', 'which', 'how', 'much', 'price', 'in', 'stock', 'available',
   // Persian price/stock phrasing that names no product.
-  'قیمت', 'قیمتش', 'قیمته', 'چنده', 'موجودی', 'داره', 'دارن',
+  'قیمت', 'قیمتش', 'قیمته', 'قیمتها', 'قیمتهاش', 'قیمتاش', 'قیمتشون', 'چنده', 'چندن', 'چقدره', 'تومنه', 'تومانه',
+  'موجودی', 'داره', 'دارن',
+  // What was just said, pointed at: «همین یکی الان چنده؟», "how much does it cost?", «peki bunun tanesi ne kadar?».
+  'اینا', 'اینها', 'اونا', 'اونها', 'آنها', 'همین', 'همون', 'یکی', 'مدل', 'دونه', 'دونهای', 'همش', 'جفتش', 'هر', 'است',
+  'الان', 'حالا', 'هنوز', 'خب', 'پس', 'بگید', 'بگین', 'مرسی', 'ببخشید',
+  'it', 'its', 'this', 'that', 'these', 'those', 'model', 'one', 'ones', 'they', 'them', 'of', 'does', 'cost', 'costs', 'whats',
+  'so', 'ok', 'okay', 'and', 'then', 'now', 'hey', 'thanks', 'all',
+  'bunun', 'bunlar', 'tane', 'tanesi', 'kadar', 'nedir', 'para', 'lira', 'tl', 'tutar', 'peki', 'şimdi', 'selam',
   // Turkish equivalents (additive; used by every connector's term builder).
   'var', 'mı', 'mi', 'mu', 'mü', 'ne', 'kaç', 'fiyat', 'fiyatı', 'ürün', 'ürünü', 'bir', 've', 'ile', 'için',
   'bu', 'şu', 'lütfen', 'merhaba', 'istiyorum', 'arıyorum', 'stokta', 'mevcut', 'en', 'iyi', 'ucuz', 'altında',
 ].map(kbFold)); // compared folded, so «قيمت» (Arabic yeh) is one too
 
-/** The words of a shopper's text worth searching for, as typed: at most eight. */
-function searchWords(text: string | null | undefined): string[] {
-  if (!text || !text.trim()) return [];
+const isContentWord = (word: string) => !QUESTION_WORDS.has(kbFold(word));
+
+/**
+ * Whether a question names anything to look for. «این چنده؟», "how much is
+ * it?" and "bu ne kadar?" do not: they ask about what was just said, and a
+ * search for their own words finds something else or nothing.
+ */
+export function namesSomething(text: string): boolean {
+  return wordsOf(text).some(isContentWord);
+}
+
+/** The first words of a text, without their marks. */
+function wordsOf(text: string): string[] {
   // U+200C ZERO WIDTH NON-JOINER is a letter-level part of Persian spelling
   // («تی‌شرت», «ارزان‌ترین»), not punctuation, and `to_tsvector` keeps it
   // inside the token. Stripping it here — as the old `[^\p{L}\p{N}]` did,
   // since it is a format character rather than a letter — turned «تی‌شرت»
   // into «تیشرت», which matches nothing in an index that stored «تی‌شرت».
-  const all = text
+  return text
     .trim()
     .split(/\s+/)
     .slice(0, 12)
     .map((t) => t.replace(/[^\p{L}\p{N}\u200c]/gu, ''))
     .filter(Boolean);
+}
+
+/** The words of a shopper's text worth searching for, as typed: at most eight. */
+function searchWords(text: string | null | undefined): string[] {
+  if (!text || !text.trim()) return [];
+  const all = wordsOf(text);
   // Keep the content words. If the question was nothing BUT question words we
   // fall back to all of them rather than matching the whole catalogue.
-  const content = all.filter((t) => !QUESTION_WORDS.has(kbFold(t)));
+  const content = all.filter(isContentWord);
   return (content.length ? content : all).slice(0, 8);
 }
 

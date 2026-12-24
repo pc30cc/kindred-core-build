@@ -32,6 +32,7 @@ vi.mock('../../../server/lib/cacheBus.js', async (orig) => ({
   publishCacheInvalidation: (scopes: string[]) => { published.push([...scopes]); },
 }));
 vi.mock('../../../shared/net/hostGuard.js', () => ({ checkOutboundUrl: async () => ({ ok: true }) }));
+vi.mock('../../../server/services/plugins/availability.js', () => ({ resolvePluginAvailability: async () => ({ ok: true }) }));
 vi.mock('../../../server/services/plugins/state.js', () => ({
   installPlugin: async () => ({ id: 'inst-1' }),
   setInstallationStatus: async (_c: unknown, _id: string, status: string) => { ended.push(`installation ${status}`); },
@@ -76,13 +77,16 @@ describe('lifecycle', () => {
     expect(published).toContainEqual([`widget:${WS}`]);
   });
 
-  it('a disconnect the database refused is told as one, and nothing of the store has ended', async () => {
+  it('a disconnect the database refused is told as one, and only the key is gone', async () => {
     refusing = true;
     await expect(disconnectConnection(CONFIG, WS, 'conn-1', 'user-1')).rejects.toThrow('lock timeout');
-    expect(ended).toEqual([]);
+    // The key goes first: the store stays listed, so the rest can be asked for again.
+    expect(ended).toEqual(['secrets']);
+    expect(fake.db.commerce_connections[0].revoked_at).toBeFalsy();
     expect(published).toEqual([]);
     // Asked again, it ends.
     refusing = false;
+    ended.length = 0;
     await disconnectConnection(CONFIG, WS, 'conn-1', 'user-1');
     expect(ended).toEqual(['secrets', 'installation uninstalled', 'audit']);
     expect(fake.db.commerce_connections[0].revoked_at).toBeTruthy();

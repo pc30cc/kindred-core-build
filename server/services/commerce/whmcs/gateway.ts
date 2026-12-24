@@ -4,7 +4,7 @@
  * Order of operations for every read (cheapest refusal first, nothing sent
  * to WHMCS that a local rule already forbids):
  *
- *   1. connection usable (not revoked / disconnected / incompatible)
+ *   1. connection usable (not revoked / disconnected / switched off / incompatible)
  *   2. capability negotiated by the addon
  *   3. owner permission on the connection (Settings → WHMCS)
  *   4. plan entitlement (existing, in-process cached)
@@ -19,13 +19,14 @@
  *   8. the signed call (connectors/whmcs.ts), coalesced with any identical
  *      call already in flight
  *
- * Health is written only when it CHANGES (breaker opens/closes, credential
- * refused) and `last_seen_at` at most once per LAST_SEEN_MIN_INTERVAL_MS per
- * connection — never once per successful read.
+ * The connection's state is written only when it CHANGES (the breaker opens,
+ * our key is refused, a read works again) and `last_seen_at` at most once per
+ * LAST_SEEN_MIN_INTERVAL_MS per connection — never once per successful read.
+ * What something else answers in the addon's place sets off a check instead
+ * (recheckStore in pairing.ts). Reads of public content do neither.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../../config.js';
-import { getServiceClient } from '../../../supabase.js';
 import { CommerceError, type CommerceCapability } from '../../../../shared/commerce/types.js';
 import type {
   WhmcsConnectionPermission,
@@ -35,8 +36,12 @@ import type {
 } from '../../../../shared/commerce/whmcs.js';
 import { checkEntitlementFromDB } from '../../../middleware/featureGating.js';
 import { readInstallationSecret } from '../credentials.js';
+import { isConnectionOn } from '../connectionSelection.js';
+import { changeConnectionState, writeConnectionState } from '../connectionState.js';
 import type { CommerceConnectionRow } from '../gateway.js';
-import { WhmcsConnector, WhmcsHttpError, type WhmcsTransport } from '../connectors/whmcs.js';
+import { recheckStore, runCapabilityHandshake } from '../pairing.js';
+import { StoreAnswerError, failedRead, isForeignAnswer } from '../storeAnswer.js';
+import { WhmcsConnector, type WhmcsTransport } from '../connectors/whmcs.js';
 import { BoundedTtlCache } from './cache.js';
 import { CircuitBreaker, ConcurrencyLimiter, TokenBucketLimiter } from './guard.js';
 import { normalizeSession, type LinkScope } from './normalize.js';
@@ -163,7 +168,7 @@ export function linkScopeOf(connection: CommerceConnectionRow): LinkScope {
 
 // ── Gates ─────────────────────────────────────────────────────────────────
 function assertConnectionUsable(connection: CommerceConnectionRow): void {
-  if (connection.revoked_at || connection.health === 'disconnected') throw new CommerceError('commerce_not_connected', 'not connected');
+  if (!isConnectionOn(connection)) throw new CommerceError('commerce_not_connected', 'disconnected, or switched off by the workspace');
   if (connection.health === 'protocol_mismatch') throw new CommerceError('protocol_mismatch', 'incompatible protocol version');
   if (connection.health === 'plugin_outdated') throw new CommerceError('connector_outdated', 'addon too old');
 }
@@ -203,7 +208,10 @@ function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex').slice(0, 24);
 }
 
-/** installation | workspace | identity | owner-permission set | op | normalized input. */
+/**
+ * connection | workspace | identity | owner-permission set | op | normalized
+ * input.
+ */
 export function whmcsCacheKey(
   connection: CommerceConnectionRow,
   workspaceId: string,
@@ -213,74 +221,66 @@ export function whmcsCacheKey(
 ): string {
   const who = grant ? `g:${grant.grantId}:u:${grant.userId}:c:${grant.clientId}` : 'public';
   const perms = digest(stableJson(connection.permissions ?? {}));
-  return `whmcs|${connection.installation_id}|${workspaceId}|${who}|${perms}|${op}|${digest(stableJson(params))}`;
+  return `whmcs|${connection.installation_id}|${connection.id}|${workspaceId}|${who}|${perms}|${op}|${digest(stableJson(params))}`;
 }
 
 function grantPrefix(connection: CommerceConnectionRow, workspaceId: string, grant: WhmcsGrantRef): string {
-  return `whmcs|${connection.installation_id}|${workspaceId}|g:${grant.grantId}:`;
+  return `whmcs|${connection.installation_id}|${connection.id}|${workspaceId}|g:${grant.grantId}:`;
 }
 
 export function dropGrantCache(connection: CommerceConnectionRow, workspaceId: string, grant: WhmcsGrantRef): void {
   cache.deletePrefix(grantPrefix(connection, workspaceId, grant));
 }
 
-// ── Health, written on change only ────────────────────────────────────────
-async function writeHealth(ctx: WhmcsTurnContext, patch: Record<string, unknown>): Promise<void> {
-  try {
-    await getServiceClient(ctx.config)
-      .from('commerce_connections')
-      .update(patch)
-      .eq('id', ctx.connection.id)
-      .eq('workspace_id', ctx.workspaceId);
-  } catch (err) {
-    console.warn('[commerce.whmcs] health write failed:', err instanceof Error ? err.message : err);
+// ── The connection's state, written on change only ─────────────────────────
+function noteSuccess(ctx: WhmcsTurnContext): void {
+  const { config, connection, workspaceId } = ctx;
+  const now = Date.now();
+  // `degraded` works, with sections the addon cannot read (schema_unsupported).
+  const works = connection.health === 'connected' || connection.health === 'degraded';
+  if (works && now - (lastSeenWritten.get(connection.id) ?? 0) < LAST_SEEN_MIN_INTERVAL_MS) return;
+  lastSeenWritten.delete(connection.id);
+  lastSeenWritten.set(connection.id, now);
+  if (lastSeenWritten.size > 5_000) lastSeenWritten.delete(lastSeenWritten.keys().next().value as string);
+  if (works) {
+    const iso = new Date(now).toISOString();
+    void writeConnectionState(config, connection, { last_seen_at: iso, last_success_at: iso }).catch(() => {});
+    return;
   }
+  // That a section cannot be read is known only to the addon's own check, so
+  // after a failure it is asked, by the one read that ended it.
+  void changeConnectionState(config, connection, { health: 'connected', error: null })
+    .then((ended) => (ended ? runCapabilityHandshake(config, connection.id, { workspaceId, keepFailure: false }) : null))
+    .catch(() => {});
 }
 
-function noteSuccess(ctx: WhmcsTurnContext): void {
-  const key = ctx.connection.installation_id;
-  const recovered = breaker.onSuccess(key);
-  const now = Date.now();
-  const last = lastSeenWritten.get(ctx.connection.id) ?? 0;
-  const healthChanged = recovered !== null || (ctx.connection.health !== 'connected' && ctx.connection.health !== 'degraded');
-  if (!healthChanged && now - last < LAST_SEEN_MIN_INTERVAL_MS) return;
-  lastSeenWritten.delete(ctx.connection.id);
-  lastSeenWritten.set(ctx.connection.id, now);
-  if (lastSeenWritten.size > 5_000) lastSeenWritten.delete(lastSeenWritten.keys().next().value as string);
-  const iso = new Date(now).toISOString();
-  void writeHealth(ctx, {
-    last_seen_at: iso,
-    last_success_at: iso,
-    ...(healthChanged ? { health: 'connected', last_error_code: null, last_error_at: null } : {}),
-  });
+/** WHMCS did not answer: three times in a row, and it is unreachable. */
+function noteSilence(ctx: WhmcsTurnContext, err: CommerceError, writesState: boolean): void {
+  const opened = breaker.onFailure(ctx.connection.installation_id) === 'opened';
+  if (opened && writesState) void changeConnectionState(ctx.config, ctx.connection, { health: 'offline', error: err.code });
 }
 
 /**
- * What a failed call says about the installation. Unreachable (or a 5xx) is
- * an outage; any other answer of the addon, a refusal included, is one from
- * a WHMCS that is up. Neither (an unreadable answer, or no request sent)
- * says nothing while the breaker is closed, but a PROBE that ended so has to
- * settle it: an unreadable answer is not a recovery, so it waits again; a
+ * What a call that failed otherwise tells the breaker. The addon's own answer,
+ * a refusal included, is one from a WHMCS that is up. Anything else says
+ * nothing while the breaker is closed, but a PROBE that ended so has to settle
+ * it: an unreadable or foreign answer is not a recovery, so it waits again; a
  * call that never went out leaves the probe to the next one.
  */
-function settleBreaker(ctx: WhmcsTurnContext, err: CommerceError, probe: boolean): 'opened' | null {
-  const key = ctx.connection.installation_id;
-  if (err.code === 'commerce_live_unavailable' || err.code === 'commerce_timeout') return breaker.onFailure(key);
-  if (err instanceof WhmcsHttpError) breaker.onSuccess(key);
-  else if (probe && err.code === 'commerce_invalid_response') breaker.onFailure(key);
+function settleBreaker(key: string, err: CommerceError, probe: boolean): void {
+  if (err instanceof StoreAnswerError && !(probe && isForeignAnswer(err))) breaker.onAnswer(key);
+  else if (probe && (err instanceof StoreAnswerError || err.code === 'commerce_invalid_response')) breaker.onFailure(key);
   else if (probe) breaker.release(key);
-  return null;
 }
 
-function noteFailure(ctx: WhmcsTurnContext, err: CommerceError, opened: boolean): void {
-  const iso = new Date().toISOString();
-  if (err instanceof WhmcsHttpError && err.status === 401 && ctx.connection.health !== 'authentication_error') {
-    // The addon refused OUR signature: a credential problem, surfaced once.
-    // (A 403 — a section the WHMCS admin switched off — is not one.)
-    void writeHealth(ctx, { health: 'authentication_error', last_error_code: err.code, last_error_at: iso });
-    return;
-  }
-  if (opened) void writeHealth(ctx, { health: 'offline', last_error_code: err.code, last_error_at: iso });
+/** WHMCS answered with something else than what was asked for. */
+function noteRefusal(ctx: WhmcsTurnContext, err: CommerceError): void {
+  if (isForeignAnswer(err)) recheckStore(ctx.config, ctx.connection.id);
+  const found = failedRead(err);
+  if (!found) return;
+  const { health, last_error_code } = ctx.connection;
+  if (found.health === 'connected') noteSuccess(ctx);
+  else if (health !== found.health || last_error_code !== found.error) void changeConnectionState(ctx.config, ctx.connection, found);
 }
 
 // ── The call ──────────────────────────────────────────────────────────────
@@ -295,6 +295,7 @@ async function liveCall(
 
   const installKey = ctx.connection.installation_id;
   const identityKey = grant ? `${installKey}:${grant.grantId}` : null;
+  const writesState = !op.startsWith('content.');
   if (!breaker.allow(installKey)) throw new CommerceError('commerce_live_unavailable', 'WHMCS temporarily unavailable (circuit open)');
   // A half-open breaker let this call through as its one probe.
   const probe = breaker.state(installKey) === 'half_open';
@@ -328,13 +329,16 @@ async function liveCall(
     const result = await connector.call(op, params, { deadlineAt: ctx.deadlineAt, correlationId: ctx.correlationId, grant });
     ctx.metrics.httpCalls += result.attempts - 1;
     ctx.metrics.bytesIn += result.bytes;
-    if (!op.startsWith('content.')) noteSuccess(ctx);
-    else breaker.onSuccess(installKey);
+    breaker.onAnswer(installKey);
+    if (writesState) noteSuccess(ctx);
     return result.data;
   } catch (err) {
     const safe = err instanceof CommerceError ? err : new CommerceError('commerce_invalid_response', 'WHMCS call failed');
-    const opened = settleBreaker(ctx, safe, probe) === 'opened';
-    if (!op.startsWith('content.')) noteFailure(ctx, safe, opened);
+    if (safe.code === 'commerce_live_unavailable' || safe.code === 'commerce_timeout') noteSilence(ctx, safe, writesState);
+    else {
+      settleBreaker(installKey, safe, probe);
+      if (writesState && safe instanceof StoreAnswerError) noteRefusal(ctx, safe);
+    }
     throw safe;
   } finally {
     releaseIdentity();
@@ -370,7 +374,7 @@ async function confirmAccess(ctx: WhmcsTurnContext, grant: WhmcsGrantRef): Promi
   if (ctx.accessConfirmed?.grantId === grant.grantId) return ctx.accessConfirmed.permissions;
   assertCapability(ctx.connection, 'session.check');
   ctx.metrics.accessChecks += 1;
-  const key = `whmcs-session|${ctx.connection.installation_id}|${grant.grantId}|${grant.userId}|${grant.clientId}`;
+  const key = `whmcs-session|${ctx.connection.id}|${grant.grantId}|${grant.userId}|${grant.clientId}`;
   const { promise, shared } = cache.coalesce(key, () => liveCall(ctx, 'session.check', {}, grant));
   if (shared) ctx.metrics.coalesced += 1;
   let raw: unknown;

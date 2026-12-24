@@ -1,22 +1,24 @@
+// @vitest-environment node
 /**
- * X (Twitter) DM channel — pure logic that can be verified without a live
- * X API credential: OAuth 1.0a request signing and the DM-event → Bot-API
- * translator. (Everything else — send/poll — is a thin network client
- * exercised the same way Instagram/WhatsApp's are: manually, against a real
- * connected account, since there is no sandboxed X API to run in CI.)
+ * X (Twitter) DM channel, piece by piece: OAuth 1.0a request signing, the two
+ * kinds of credential, the files a message comes with, and the DM-event →
+ * Bot-API translator. The connection as a whole: xConnection.test.ts.
  */
 import { createHmac } from 'node:crypto';
-import { describe, it, expect } from 'vitest';
-import {
-  buildOAuth1Header,
-  parseXCredential,
-  percentEncode,
-  redactXToken,
-} from '../../../channels/providers/x/client.js';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { buildOAuth1Header, downloadFile, percentEncode, pollDmEvents } from '../../../channels/providers/x/client.js';
+import { parseXCredential, redactXToken, serializeXCredential, type XOAuth1Credential } from '../../../shared/channels/xCredential.js';
 import { xDmEventsToBotUpdates } from '../../../server/services/channels/x/toBotUpdate.js';
-import type { XDmEvent } from '../../../shared/channels/xDmEvent.js';
+import { xEventIdAt, type XDmEvent } from '../../../shared/channels/xDmEvent.js';
 
-const CRED = {
+// A test asks no name server.
+vi.mock('node:dns/promises', async (importOriginal) => {
+  const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+  return { ...(await importOriginal<object>()), lookup, default: { lookup } };
+});
+
+const CRED: XOAuth1Credential = {
+  kind: 'oauth1',
   apiKey: 'consumer-key',
   apiSecret: 'consumer-secret',
   accessToken: 'user-token',
@@ -43,8 +45,8 @@ describe('X OAuth 1.0a signing', () => {
   });
 
   it('produces a header whose signature independently re-derives to the same value', () => {
-    const url = 'https://api.twitter.com/2/dm_conversations/123/messages';
-    const header = buildOAuth1Header(CRED, 'POST', url, { foo: 'bar baz' }, null);
+    const url = 'https://api.x.com/2/dm_conversations/123/messages';
+    const header = buildOAuth1Header(CRED, 'POST', url, { foo: 'bar baz' });
     const params = parseHeader(header);
 
     expect(params.oauth_consumer_key).toBe(CRED.apiKey);
@@ -75,30 +77,32 @@ describe('X OAuth 1.0a signing', () => {
   });
 
   it('a different consumer secret produces a different signature', () => {
-    const url = 'https://api.twitter.com/2/users/me';
-    const a = parseHeader(buildOAuth1Header(CRED, 'GET', url, null, null)).oauth_signature;
-    const b = parseHeader(buildOAuth1Header({ ...CRED, apiSecret: 'different' }, 'GET', url, null, null))
+    const url = 'https://api.x.com/2/users/me';
+    const a = parseHeader(buildOAuth1Header(CRED, 'GET', url)).oauth_signature;
+    const b = parseHeader(buildOAuth1Header({ ...CRED, apiSecret: 'different' }, 'GET', url))
       .oauth_signature;
     expect(a).not.toBe(b);
   });
 
   it('query params change the signature (they are part of the signature base)', () => {
-    const url = 'https://api.twitter.com/2/dm_events';
-    const a = parseHeader(buildOAuth1Header(CRED, 'GET', url, { max_results: '50' }, null)).oauth_signature;
-    const b = parseHeader(buildOAuth1Header(CRED, 'GET', url, { max_results: '10' }, null)).oauth_signature;
+    const url = 'https://api.x.com/2/dm_events';
+    const a = parseHeader(buildOAuth1Header(CRED, 'GET', url, { max_results: '50' })).oauth_signature;
+    const b = parseHeader(buildOAuth1Header(CRED, 'GET', url, { max_results: '10' })).oauth_signature;
     expect(a).not.toBe(b);
   });
 });
 
 describe('X credential parsing', () => {
-  it('parses a complete envelope', () => {
+  it('reads both kinds: the tokens of a sign-in, and the four keys of an older connection', () => {
+    const signedIn = { kind: 'oauth2' as const, clientId: 'c', clientSecret: 's', accessToken: 'a', refreshToken: 'r', expiresAt: 5 };
+    expect(parseXCredential(serializeXCredential(signedIn))).toEqual(signedIn);
     const cred = parseXCredential(JSON.stringify({
       api_key: 'k', api_secret: 's', access_token: 't', access_token_secret: 'ts',
     }));
-    expect(cred).toEqual({ apiKey: 'k', apiSecret: 's', accessToken: 't', accessTokenSecret: 'ts' });
+    expect(cred).toEqual({ kind: 'oauth1', apiKey: 'k', apiSecret: 's', accessToken: 't', accessTokenSecret: 'ts' });
   });
 
-  it('rejects a JSON envelope missing any of the four fields', () => {
+  it('rejects an envelope with a part missing', () => {
     expect(() => parseXCredential(JSON.stringify({ api_key: 'k', api_secret: 's', access_token: 't' })))
       .toThrow(/missing/);
   });
@@ -107,9 +111,119 @@ describe('X credential parsing', () => {
     expect(() => parseXCredential('not-json')).toThrow(/JSON envelope/);
   });
 
-  it('redacts an OAuth1 access token shape from log output', () => {
+  it('takes a token out of what is logged', () => {
     const text = `token=${'a'.repeat(40)}-${'b'.repeat(30)} rest`;
     expect(redactXToken(text)).toBe('token=[REDACTED_ACCESS_TOKEN] rest');
+  });
+});
+
+describe('X files', () => {
+  const signedIn = serializeXCredential({ kind: 'oauth2', clientId: 'c', clientSecret: 's', accessToken: 'the-token', refreshToken: 'r', expiresAt: 5 });
+  const requests: Array<{ url: string; authorization: string | null }> = [];
+  const answerWith = (body: string) =>
+    vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
+      requests.push({ url: String(input), authorization: new Headers(init.headers).get('authorization') });
+      return new Response(body);
+    });
+  afterEach(() => {
+    requests.length = 0;
+    vi.unstubAllGlobals();
+  });
+
+  it('a video is the file of a size we can keep, not its still picture', async () => {
+    const variant = (bit_rate: number) => ({ bit_rate, content_type: 'video/mp4', url: `https://video.twimg.com/${bit_rate}.mp4` });
+    answerWith(JSON.stringify({
+      data: [{ id: '10', event_type: 'MessageCreate', sender_id: '7', dm_conversation_id: '1-7', attachments: { media_keys: ['7_1', '3_2'] } }],
+      includes: { media: [
+        { media_key: '7_1', type: 'video', preview_image_url: 'https://pbs.twimg.com/still.jpg', variants: [{ content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/l.m3u8' }, variant(2_176_000), variant(832_000), variant(256_000)] },
+        { media_key: '3_2', type: 'photo', url: 'https://pbs.twimg.com/photo.jpg' },
+      ] },
+    }));
+    const { events: [event] } = await pollDmEvents(signedIn, null);
+    expect(event.mediaUrls).toEqual([
+      { kind: 'video', url: 'https://video.twimg.com/832000.mp4' },
+      { kind: 'photo', url: 'https://pbs.twimg.com/photo.jpg' },
+    ]);
+  });
+
+  it('a message carries the name of who wrote it, not only the username', async () => {
+    answerWith(JSON.stringify({
+      data: [
+        { id: '11', event_type: 'MessageCreate', sender_id: '7', dm_conversation_id: '1-7', text: 'hello' },
+        { id: '10', event_type: 'MessageCreate', sender_id: '8', dm_conversation_id: '1-8', text: 'hi' },
+      ],
+      includes: { users: [{ id: '7', username: 'sara', name: 'Sara' }] },
+    }));
+    const { events } = await pollDmEvents(signedIn, null);
+    expect(Object.fromEntries(events.map((event) => [event.senderId, [event.senderName, event.senderUsername]]))).toEqual({ 7: ['Sara', 'sara'], 8: [null, null] });
+    expect(new URL(requests[0].url).searchParams.get('user.fields')).toBe('username,name');
+  });
+
+  it('a picture only the two people may see is read through the API, and the token goes nowhere else', async () => {
+    answerWith('bytes');
+    await downloadFile(signedIn, 'https://ton.twitter.com/1.1/ton/data/dm/11/22/picture.jpg', 100);
+    await downloadFile(signedIn, 'https://pbs.twimg.com/photo.jpg', 100);
+    expect(requests).toEqual([
+      { url: 'https://api.x.com/2/dm_conversations/media/11/22/picture.jpg', authorization: 'Bearer the-token' },
+      { url: 'https://pbs.twimg.com/photo.jpg', authorization: null },
+    ]);
+  });
+});
+
+describe('reading X costs the owner money', () => {
+  const signedIn = serializeXCredential({ kind: 'oauth2', clientId: 'c', clientSecret: 's', accessToken: 'the-token', refreshToken: 'r', expiresAt: 5 });
+  const HOUR = 60 * 60_000;
+  let asked: number[];
+  let oneSizeOnly: boolean;
+
+  /** An account with `fresh` messages written after the mark, and any number of old ones behind them. */
+  function account(fresh: number, lastSeenMs: number): string {
+    const since = BigInt(xEventIdAt(lastSeenMs));
+    const idOf = (index: number) => String(index < fresh ? since + BigInt(fresh - index) : since - BigInt(index - fresh));
+    asked = [];
+    vi.stubGlobal('fetch', async (input: string | URL) => {
+      const query = new URL(String(input)).searchParams;
+      const size = Number(query.get('max_results'));
+      asked.push(size);
+      const [from, firstSize] = (query.get('pagination_token') ?? `0:${size}`).split(':').map(Number);
+      if (oneSizeOnly && size !== firstSize) return new Response(JSON.stringify({ title: 'Invalid Request' }), { status: 400 });
+      const data = Array.from({ length: size }, (_, n) => ({ id: idOf(from + n), event_type: 'MessageCreate', sender_id: '7', dm_conversation_id: '1-7', text: 'x' }));
+      return new Response(JSON.stringify({ data, meta: { next_token: `${from + size}:${firstSize}` } }));
+    });
+    return since.toString();
+  }
+  const read = async (fresh: number, lastSeenMs: number) => {
+    const { events, pages, complete } = await pollDmEvents(signedIn, account(fresh, lastSeenMs));
+    expect(new Set(events.map(({ id }) => id)).size).toBe(fresh);
+    return { asked, pages, complete };
+  };
+  beforeEach(() => {
+    oneSizeOnly = false;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('so a quiet account is asked for one message, and one in conversation for ten', async () => {
+    expect(await read(0, Date.now() - 2 * HOUR)).toEqual({ asked: [1], pages: 1, complete: true });
+    expect(await read(3, Date.now() - HOUR / 2)).toEqual({ asked: [10], pages: 1, complete: true });
+  });
+
+  it('and for a few times as many as were new, so that a rush does not buy the whole history', async () => {
+    // The small first request has room within X's limit, so the next look need not wait for it.
+    expect(await read(1, Date.now() - 2 * HOUR)).toEqual({ asked: [1, 10], pages: 1, complete: true });
+    expect(await read(12, Date.now())).toEqual({ asked: [10, 30], pages: 2, complete: true });
+    expect(await read(200, Date.now())).toEqual({ asked: [10, 30, 100, 100], pages: 4, complete: true });
+  });
+
+  it('and stops where X would refuse the next request', async () => {
+    const { events, ...rest } = await pollDmEvents(signedIn, account(5_000, Date.now()));
+    expect(rest).toEqual({ pages: 14, complete: false });
+    expect(events).toHaveLength(10 + 30 + 12 * 100);
+  });
+
+  it('and reads everything also when X wants all pages of one size', async () => {
+    oneSizeOnly = true;
+    expect(await read(12, Date.now())).toEqual({ asked: [10, 30, 100], pages: 3, complete: true });
+    expect(await read(150, Date.now())).toEqual({ asked: [10, 30, 100, 100], pages: 4, complete: true });
   });
 });
 
@@ -122,14 +236,21 @@ describe('X DM events → Bot-API updates', () => {
     dmConversationId: 'dm-conv-1',
     senderId: 'user-42',
     senderUsername: 'someone',
+    senderName: 'Some One',
     mediaUrls: [],
   };
 
   it('translates a text DM into a Bot-API message keyed by the conversation id', () => {
     const [update] = xDmEventsToBotUpdates([baseEvent], 'self-1');
-    expect(update.message.chat.id).toBe('dm-conv-1');
-    expect(update.message.from.id).toBe('user-42');
+    expect(update.message.chat).toMatchObject({ id: 'dm-conv-1' });
+    expect(update.message.from).toMatchObject({ id: 'user-42', first_name: 'Some One', username: 'someone' });
     expect(update.message.text).toBe('Hello there');
+  });
+
+  it('calls a sender without a name by their username, and only without one by their number', () => {
+    const from = (sender: Partial<XDmEvent>) => xDmEventsToBotUpdates([{ ...baseEvent, senderName: null, ...sender }], 'self-1')[0].message.from;
+    expect(from({})).toMatchObject({ first_name: '@someone' });
+    expect(from({ senderUsername: null })).toMatchObject({ first_name: 'user-42' });
   });
 
   it('drops the connected account\'s own outbound echoes', () => {
@@ -137,9 +258,10 @@ describe('X DM events → Bot-API updates', () => {
     expect(updates).toEqual([]);
   });
 
-  it('drops events with neither text nor a resolvable attachment', () => {
-    const updates = xDmEventsToBotUpdates([{ ...baseEvent, text: null }], 'self-1');
-    expect(updates).toEqual([]);
+  it('tells the team of a message that has nothing to show', () => {
+    const [update] = xDmEventsToBotUpdates([{ ...baseEvent, text: null }], 'self-1');
+    expect(update.message.notice).toEqual({ kind: 'unsupported' });
+    expect(xDmEventsToBotUpdates([baseEvent], 'self-1')[0].message.notice).toBeUndefined();
   });
 
   it('maps a photo attachment into the shared photo shape', () => {

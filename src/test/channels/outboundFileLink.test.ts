@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * How long the link to an operator's file works: hours where the provider
- * fetches it for the message, a week where the message carries the link and
+ * fetches it for the message, a month where the message carries the link and
  * the customer opens it when they read it. The date is part of what is signed.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,15 +15,15 @@ vi.mock('../../../server/services/channels/jobs.js', async (orig) => ({
   enqueueChannelJob: async (_sb: unknown, job: (typeof state.jobs)[number]) => { state.jobs.push(job); return 'job-1'; },
 }));
 
-const { enqueueOutboundMediaIfChannelConversation, verifyAttachmentAccess } = await import('../../../server/services/channels/mediaOutbound.js');
+const { dispatchOutboundFileIfChannelConversation, verifyAttachmentAccess } = await import('../../../server/services/channels/mediaOutbound.js');
 
 const HOUR = 60 * 60 * 1000;
 
 async function link(provider: string) {
   state.db.tables.conversations = [{ id: 'conv-1', metadata: { channel: provider, channel_integration_id: 'int-1', channel_chat_id: 'chat-1' } }];
-  await expect(enqueueOutboundMediaIfChannelConversation({} as never, {
-    workspaceId: 'ws-1', conversationId: 'conv-1', messageId: 'm-1', attachmentId: 'att-1',
-  })).resolves.toBe('enqueued');
+  await expect(dispatchOutboundFileIfChannelConversation({} as never, {
+    workspaceId: 'ws-1', conversationId: 'conv-1', messageId: 'm-1', attachmentId: 'att-1', caption: '',
+  })).resolves.toEqual({ accepted: true, result: 'enqueued' });
   const query = new URL(state.jobs[0].payload.attachments[0].url).searchParams;
   return { exp: Number(query.get('exp')), sig: query.get('sig')! };
 }
@@ -38,14 +38,14 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   state.jobs = [];
   state.db = createFakeServiceDb();
-  state.db.tables.conversation_attachments = [{ id: 'att-1', workspace_id: 'ws-1', mime_type: 'application/pdf', file_name: 'a.pdf', status: 'attached' }];
+  state.db.tables.conversation_attachments = [{ id: 'att-1', workspace_id: 'ws-1', message_id: 'm-1', mime_type: 'application/pdf', file_name: 'a.pdf', status: 'attached' }];
   return () => { vi.useRealTimers(); };
 });
 
 describe('the link to an operator\'s file', () => {
-  it('X, whose message carries the link: opens for a week, and no longer', async () => {
+  it('X, whose message carries the link: opens for a month, and no longer', async () => {
     const given = await link('x');
-    expect(opensAfter(given, 6 * 24)).toBe(true);
+    expect(opensAfter(given, 29 * 24)).toBe(true);
     expect(opensAfter(given, 2 * 24)).toBe(false);
   });
 

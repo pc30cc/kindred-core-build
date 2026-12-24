@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import { useSignupEnabled } from '@/hooks/useSignupEnabled';
 import { useSignInDestination } from '@/features/auth/loginPath';
 import { SessionEndedNote } from '@/features/auth/SessionEndedNote';
+import { withRedirect } from '@/lib/inAppRedirect';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -49,6 +50,9 @@ export default function LoginPage() {
   const brand = usePlatformBrandingForLocale(locale);
   const isRtl = dir === 'rtl';
   const { sessionEnded, destinationFor } = useSignInDestination();
+  // Where to go afterwards, for the pages that lead here and back. Not a page
+  // kept for the one person whose session ended.
+  const onward = sessionEnded ? null : params.get('redirect');
   const invited = params.get('invited') === '1';
 
   useEffect(() => {
@@ -69,8 +73,8 @@ export default function LoginPage() {
   const brandName = useMemo(() => brand?.platform_name || '', [brand]);
 
   const forgotHref = useMemo(
-    () => (emailValid ? `/auth/forgot-password?email=${encodeURIComponent(email.trim().toLowerCase())}` : '/auth/forgot-password'),
-    [email, emailValid],
+    () => withRedirect(emailValid ? `/auth/forgot-password?email=${encodeURIComponent(email.trim().toLowerCase())}` : '/auth/forgot-password', onward),
+    [email, emailValid, onward],
   );
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -273,7 +277,7 @@ export default function LoginPage() {
               {signupEnabled !== false && (
                 <p className="text-sm text-muted-foreground">
                   {t('auth.noAccount')}{' '}
-                  <Link to="/auth/signup" className="text-primary hover:underline font-semibold">
+                  <Link to={withRedirect('/auth/signup', onward)} className="text-primary hover:underline font-semibold">
                     {t('auth.signup')}
                   </Link>
                 </p>

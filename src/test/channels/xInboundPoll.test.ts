@@ -51,6 +51,7 @@ const { findBotProvider } = await import('../../../shared/channels/botProviders.
 const setup = await import('../../../server/services/channels/telegram/setup.js');
 const { internalChannelsRouter } = await import('../../../server/routes/internalChannels.js');
 const { storePluginSecret } = await import('../../../server/services/plugins/secrets.js');
+const { xEventIdAt } = await import('../../../shared/channels/xDmEvent.js');
 const { pollDmEvents } = await import('../../../channels/providers/x/client.js');
 const { __channelsWorkerTesting } = await import('../../../worker/channels/index.js');
 
@@ -73,24 +74,23 @@ const x = {
   refusals: new Map<number, number>(),
   partialErrors: null as unknown,
 };
-let nextId = 1_900_000_000_000_000_000n;
 function write(text: string, at: number | Date, sender = '42') {
-  nextId += 1n;
-  x.dms.push({ id: String(nextId), text, created_at: new Date(at).toISOString(), sender_id: sender });
+  // The id holds the time; the ones of one moment tell each other apart in its last digits.
+  x.dms.push({ id: String(BigInt(xEventIdAt(new Date(at).getTime())) + BigInt(x.dms.length)), text, created_at: new Date(at).toISOString(), sender_id: sender });
 }
 
 const realFetch = globalThis.fetch;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 async function fetchX(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = new URL(String(input));
-  if (url.hostname !== 'api.twitter.com') return realFetch(input, init);
+  if (url.hostname !== 'api.x.com') return realFetch(input, init);
   if (url.pathname === '/2/users/me') return json({ data: { id: ACCOUNT, username: 'shop', name: 'Shop' } });
   expect(url.pathname).toBe('/2/dm_events');
   const token = url.searchParams.get('pagination_token');
   x.asked.push(token);
   const from = Number(token ?? 0);
   const size = Number(url.searchParams.get('max_results'));
-  const refusal = x.refusals.get(from / size);
+  const refusal = x.refusals.get(x.asked.length - 1);
   if (refusal) return json({ title: 'refused' }, refusal);
   const newestFirst = [...x.dms].reverse();
   const data = newestFirst.slice(from, from + size).map((dm) => ({ ...dm, event_type: 'MessageCreate', dm_conversation_id: `${dm.sender_id}-${ACCOUNT}` }));
@@ -190,7 +190,8 @@ async function connect() {
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-const soon = (n: number) => Date.now() + n * 1000;
+/** After this very millisecond: a message of the connection's own would count as from before it. */
+const soon = (n: number) => Date.now() + 1 + n * 1000;
 const many = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `message ${from + i}`);
 
 describe('the messages of a connected X account', () => {
@@ -212,7 +213,7 @@ describe('the messages of a connected X account', () => {
     for (const [n, text] of ['first', 'second', 'third'].entries()) write(text, soon(n));
     // Written within one second: the ids tell them apart.
     write('fourth', soon(5));
-    x.dms.push({ ...x.dms[3], id: String(++nextId), text: 'fifth' });
+    x.dms.push({ ...x.dms[3], id: String(BigInt(x.dms[3].id) + 1n), text: 'fifth' });
     write('our own answer', soon(6), ACCOUNT);
     await poll();
     expect(state.stored).toEqual(['first', 'second', 'third', 'fourth', 'fifth']);
@@ -228,7 +229,7 @@ describe('the messages of a connected X account', () => {
 
   it('an answer that is only an error is one', async () => {
     x.partialErrors = [{ title: 'Unauthorized', message: 'no access' }];
-    await expect(pollDmEvents(credential)).rejects.toThrow(/dm_events failed \[200\]: no access/);
+    await expect(pollDmEvents(credential, null)).rejects.toThrow(/dm_events failed \[200\]: no access/);
   });
 
   it('one that Core refuses holds back no other, and is asked for again', async () => {
@@ -270,7 +271,8 @@ describe('more messages than one page', () => {
     arrive(1, 130);
     await poll();
     expect(state.stored).toEqual(many(1, 130));
-    expect(x.asked).toEqual([null, '50', '100']);
+    // Few at a time, for X bills each; more when all of them were new.
+    expect(x.asked).toEqual([null, '10', '40']);
     // And the next time, one page is enough.
     arrive(131, 132);
     await poll();
@@ -282,10 +284,10 @@ describe('more messages than one page', () => {
     arrive(1, 80);
     x.refusals.set(1, 429);
     await poll();
-    expect(state.stored).toEqual(many(31, 80));
+    expect(state.stored).toEqual([]);
     x.refusals.clear();
     await poll();
-    expect([...state.stored].sort()).toEqual(many(1, 80).sort());
+    expect(state.stored).toEqual(many(1, 80));
     await poll();
     expect(x.asked).toEqual([null]);
   });
@@ -296,15 +298,15 @@ describe('more messages than one page', () => {
     await poll();
     state.refused.clear();
     await poll();
-    expect(x.asked).toEqual([null, '50']);
+    expect(x.asked).toEqual([null, '10', '40']);
     expect(state.stored).toEqual([...many(1, 4), ...many(6, 80), 'message 5']);
   });
 
-  it('are read from at most five pages a time', async () => {
-    arrive(1, 400);
+  it('are read from as many pages a time as X\'s limit allows', async () => {
+    arrive(1, 1300);
     await poll();
-    expect(x.asked).toHaveLength(5);
-    expect(state.stored).toEqual(many(151, 400));
+    expect(x.asked).toHaveLength(14);
+    expect(state.stored).toEqual(many(61, 1300));
     await poll();
     expect(x.asked).toHaveLength(1);
   });
@@ -354,6 +356,6 @@ describe('a poll queued before it knew where it was', () => {
     await poll();
     expect(x.asked).toEqual([null]);
     expect(state.stored).toEqual(many(11, 60));
-    expect(waiting()[0].payload).toMatchObject({ self_user_id: ACCOUNT, last_event_id: x.dms.at(-1)!.id });
+    expect(waiting()[0].payload).toMatchObject({ self_user_id: ACCOUNT, since: x.dms.at(-1)!.id });
   });
 });

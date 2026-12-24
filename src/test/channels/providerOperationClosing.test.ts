@@ -26,16 +26,14 @@ vi.mock('../../../server/supabase.js', () => ({
   getAnonClient: () => db.client(),
 }));
 
-const media = vi.hoisted(() => ({ recorded: [] as any[] }));
-vi.mock('../../../server/services/channels/telegram/mediaIngest.js', async (importOriginal) => ({
+vi.mock('../../../server/services/realtime/publish.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  recordMediaOutcomes: async (_config: unknown, messageId: string, outcomes: unknown) => {
-    media.recorded.push({ messageId, outcomes });
-  },
+  publishOperatorEvent: async () => undefined,
 }));
 
 const provider = vi.hoisted(() => ({ tokens: [] as string[], webhooks: new Map<string, string>() }));
-vi.mock('../../../worker/channels/botApi.js', () => ({
+vi.mock('../../../worker/channels/botApi.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   botApiFor: () => ({
     getMe: async (credential: any) => {
       provider.tokens.push(credential.token);
@@ -68,7 +66,6 @@ describe('provider operations always end', () => {
   afterAll(async () => { await core.close(); });
   beforeEach(() => {
     db.reset();
-    media.recorded = [];
     provider.tokens = [];
     provider.webhooks.clear();
     integration = db.newIntegration({ id: INTEGRATION_ID, workspace_id: WORKSPACE_ID, installation_id: INSTALLATION });
@@ -132,13 +129,12 @@ describe('provider operations always end', () => {
       provider: 'telegram', operation: 'media_fetch', workspaceId: WORKSPACE_ID, integrationId: INTEGRATION_ID, installationId: null,
       request: { message_id: MESSAGE_ID, attachments: [{ file_id: fileId, kind: 'photo' }] },
     });
+    db.messages = [{ id: MESSAGE_ID, conversation_id: 'c-1', metadata: { attachments: [{ fileId: 'file-1', kind: 'photo', status: 'pending' }] } }];
     const request = await fetchFile('file-1');
     await deletePluginSecret(config, INSTALLATION, TELEGRAM_BOT_TOKEN_KEY);
     await runWorker();
     expect(operation(request.id)).toMatchObject({ status: 'failed' });
-    expect(media.recorded).toEqual([
-      { messageId: MESSAGE_ID, outcomes: [expect.objectContaining({ fileId: 'file-1', kind: 'photo', status: 'failed' })] },
-    ]);
+    expect(db.messages[0].metadata.attachments).toEqual([expect.objectContaining({ fileId: 'file-1', kind: 'photo', status: 'failed' })]);
     await expect(fetchFile('file-2')).resolves.toMatchObject({ status: 'pending' });
   });
 
@@ -219,7 +215,7 @@ describe('provider operations always end', () => {
     await setup.requestTelegramDisconnect(config, INSTALLATION);
     await setup.applyWebhookRepairResult(config, operation(request.id) as any, { repaired, webhookUrl: 'https://channels.example.test/hook' });
     expect(live()).toMatchObject({ status: 'disconnected', last_error_code: null });
-    expect(operation(request.id).status).toBe(repaired ? 'succeeded' : 'failed');
+    expect(operation(request.id).status).toBe('failed');
   });
 
   it('the job of an operation that has ended does nothing at the provider', async () => {

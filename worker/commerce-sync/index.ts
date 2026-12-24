@@ -17,9 +17,10 @@ import os from 'node:os';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
 import { workerDatabaseConfig } from '../../server/db/index.js';
 import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
-import { claimNextSyncJob, runSyncJobOnce, enqueueSyncJob, pruneFinishedSyncJobs } from '../../server/services/commerce/sync.js';
+import { claimNextSyncJob, runSyncJobOnce, enqueueSyncJob, pruneFinishedSyncJobs, pruneLeftProducts } from '../../server/services/commerce/sync.js';
 import { runCapabilityHandshake } from '../../server/services/commerce/pairing.js';
 import { catalogIndexedProviders } from '../../server/services/commerce/connectors/registry.js';
+import { isSwitchedOff, type InstallationStatus } from '../../server/services/commerce/storeSwitch.js';
 import { getServiceClient } from '../../server/supabase.js';
 import { IdleBackoff, IntervalGate } from '../../server/services/jobs/idleBackoff.js';
 
@@ -59,6 +60,55 @@ const LONG_OFFLINE_MS = 60 * 60_000;
 function succeededWithin(lastSuccessAt: string | null | undefined, ms: number): boolean {
   const at = lastSuccessAt ? Date.parse(lastSuccessAt) : NaN;
   return Number.isFinite(at) && Date.now() - at < ms;
+}
+
+/**
+ * Every state a store can come out of without its owner: `reconnecting` is a
+ * first handshake that never finished, and a refused key or an unknown
+ * protocol may be a firewall or a plugin that has been updated since.
+ */
+const RECONCILED_HEALTH = ['connected', 'degraded', 'offline', 'reconnecting', 'authentication_error', 'protocol_mismatch'];
+
+type ReconciledStore = InstallationStatus & { id: string; workspace_id: string; last_success_at: string | null };
+
+/**
+ * Periodic bounded reconciliation (spec §18) — webhooks/events are not
+ * sufficient on their own (a plugin can miss delivering one). This never
+ * full-syncs a store that has been synced: the job uses the connection's
+ * stored cursor (modified_after), so each pass only asks the store for what
+ * changed since the last successful one. Also refreshes connection health via
+ * the capability handshake so a plugin update / recovered store is noticed
+ * without waiting on the next admin-initiated "Check connection".
+ */
+export async function reconcileStores(config: ServerConfig): Promise<void> {
+  // Catalogue-indexed providers only. Direct stores (OpenCart) and billing
+  // systems (WHMCS) are read live and have no index to reconcile, and a
+  // periodic handshake to every installation would be exactly the background
+  // heartbeat that design rules out — their health comes from real reads and
+  // the owner's "Check connection" button (docs/commerce/WHMCS.md).
+  const { data, error } = await getServiceClient(config)
+    .from('commerce_connections')
+    .select('id, workspace_id, last_success_at, installation:workspace_plugin_installations(status)')
+    .is('revoked_at', null)
+    .in('health', RECONCILED_HEALTH)
+    .in('provider_type', catalogIndexedProviders());
+  if (error) throw new Error(error.message);
+  for (const store of (data ?? []) as unknown as ReconciledStore[]) {
+    // Switched off in Plugins: not contacted at all until it is on again.
+    if (isSwitchedOff(store)) continue;
+    const check = await runCapabilityHandshake(config, store.id).catch((): null => null);
+    if (!check) continue;
+    // A store that has been unreachable for over an hour — typically one
+    // that went away without disconnecting — would only fail the job
+    // through every retry and leave a dead-letter row behind: a dozen
+    // writes each pass, forever. So would one that refuses our key. A shorter
+    // outage still gets its job, whose retries may well outlast it. The
+    // handshake above runs every pass either way, so a store that comes back
+    // is synced on the pass that notices.
+    const readable = check.health === 'connected' || check.health === 'degraded'
+      || (check.health === 'offline' && succeededWithin(store.last_success_at, LONG_OFFLINE_MS));
+    if (readable) await enqueueSyncJob(config, store.workspace_id, store.id, 'reconciliation').catch(() => {});
+  }
 }
 
 let started = false;
@@ -102,58 +152,20 @@ export function startCommerceSyncWorker(): void {
     pollTimer = setTimeout(tick, backoff.next(claimed));
   };
 
-  /**
-   * Periodic bounded reconciliation (spec §18) — webhooks/events are not
-   * sufficient on their own (a plugin can miss delivering one). This never
-   * full-syncs: incremental_sync jobs use the connection's stored cursor
-   * (modified_after), so each tick only asks the store for what changed
-   * since the last successful pass. Also refreshes connection health via
-   * the capability handshake so a plugin update / recovered store is
-   * noticed without waiting on the next admin-initiated "Test connection".
-   */
-  // Old finished jobs are pruned hourly, piggybacking on the reconcile timer:
-  // this worker is what creates them, and the retention worker is optional.
+  // Old finished jobs, and products of stores that are gone, are pruned
+  // hourly, piggybacking on the reconcile timer: this worker is what writes
+  // them, and the retention worker is optional.
   const pruneGate = new IntervalGate(60 * 60_000);
 
   const reconcile = async () => {
     if (stopping) return;
     if (pruneGate.due()) {
-      const removed = await pruneFinishedSyncJobs(config).catch(() => 0);
-      if (removed > 0) console.log('[commerce-sync worker] pruned finished sync jobs', { removed });
+      const jobs = await pruneFinishedSyncJobs(config).catch(() => 0);
+      const products = await pruneLeftProducts(config).catch(() => 0);
+      if (jobs + products > 0) console.log('[commerce-sync worker] pruned', { jobs, products });
     }
     try {
-      const sb = getServiceClient(config);
-      // Catalogue-indexed providers only. A live-queried billing connection
-      // (WHMCS) has no index to reconcile, and a periodic handshake to every
-      // installation would be exactly the background heartbeat that design
-      // rules out — its health comes from real reads and the owner's
-      // "Check connection" button (docs/commerce/WHMCS.md).
-      const { data: connections } = await sb
-        .from('commerce_connections')
-        .select('id, workspace_id')
-        .is('revoked_at', null)
-        .in('health', ['connected', 'degraded', 'offline'])
-        // Only indexed stores are reconciled. Direct stores (OpenCart) and
-        // billing systems (WHMCS) are never polled or synced: their health
-        // comes from real requests and the manual check.
-        .in('provider_type', catalogIndexedProviders());
-      for (const conn of connections ?? []) {
-        await runCapabilityHandshake(config, conn.id).catch(() => {});
-        // A store that has been unreachable for over an hour — typically one
-        // that went away without disconnecting — would only fail the job
-        // through every retry and leave a dead-letter row behind: a dozen
-        // writes each pass, forever. A shorter outage still gets its job,
-        // whose retries may well outlast it. The handshake above runs every
-        // pass either way, so a store that comes back is synced on the pass
-        // that notices.
-        const { data: after } = await sb
-          .from('commerce_connections')
-          .select('health, last_success_at')
-          .eq('id', conn.id)
-          .maybeSingle();
-        if (after?.health === 'offline' && !succeededWithin(after.last_success_at, LONG_OFFLINE_MS)) continue;
-        await enqueueSyncJob(config, conn.workspace_id, conn.id, 'reconciliation').catch(() => {});
-      }
+      await reconcileStores(config);
     } catch (err) {
       console.error('[commerce-sync worker] reconcile failed:', err instanceof Error ? err.message : err);
     }

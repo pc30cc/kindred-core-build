@@ -166,8 +166,30 @@ app.get('/hooks/:provider/:publicIntegrationId', (req, res) => {
     return res.status(403).json({ error: 'forbidden' });
   }
 
+  // The panel can now say that this step is done. The provider's answer must
+  // not wait for Core, nor fail with it.
+  void reportWebhookVerified(descriptor.id, publicIntegrationId);
   return res.type('text/plain').send(challenge);
 });
+
+/** Best effort: without it the panel waits for the first message instead. */
+async function reportWebhookVerified(provider: string, publicIntegrationId: string): Promise<void> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FORWARD_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${CORE_INTERNAL_BASE_URL}/internal/channels/webhook-verified`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...coreAuthHeaders() },
+      body: JSON.stringify({ provider, public_integration_id: publicIntegrationId }),
+      signal: controller.signal,
+    });
+    if (!response.ok) console.warn(`[channels-gateway] webhook confirmation not recorded (status=${response.status})`);
+  } catch {
+    console.warn('[channels-gateway] webhook confirmation not recorded (core unreachable)');
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 app.post('/hooks/:provider/:publicIntegrationId', async (req, res) => {
   const descriptor = findBotProvider(String(req.params.provider || ''));

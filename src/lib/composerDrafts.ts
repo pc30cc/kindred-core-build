@@ -29,13 +29,8 @@ export interface ComposerAttachment {
 
 /** The messages whose send failed, back in the composer. */
 interface Restored {
-  /** Each one's text, in the order they were sent. */
-  parts: { order: number; text: string }[];
-  /** What the box held then: they, then what the person had written since. */
-  text: string;
-  attachmentId: string | null;
-  /** Its idempotency key; null once it is no longer that one message alone. */
-  clientMessageId: string | null;
+  /** Each one as it was sent, with its idempotency key, in the order they were sent. */
+  parts: { order: number; text: string; attachmentId: string | null; clientMessageId: string }[];
 }
 
 /** What a mail has besides its text (`text` is its HTML then). */
@@ -45,8 +40,8 @@ export interface MailPart {
   /** A new mail's; a reply has the thread's own. */
   to: string;
   subject: string;
-  /** Its idempotency key once it was tried, kept until it goes out. */
-  requestId: string | null;
+  /** The last try: its idempotency key, and the mail it was. */
+  request: { id: string; html: string; to: string; subject: string; files: MailPart['files'] } | null;
   sending: boolean;
 }
 
@@ -62,8 +57,9 @@ export interface TakenDraft {
   text: string;
   attachmentId: string | null;
   /**
-   * One idempotency key per message. A failed one sent again unchanged keeps
-   * its key, so it is never delivered twice; anything else is a new message.
+   * One idempotency key per message. A failed one sent again alone and
+   * unchanged keeps its key, so it is never delivered twice; anything else is
+   * a new message.
    */
   clientMessageId: string;
   /**
@@ -71,7 +67,8 @@ export interface TakenDraft {
    * before it that came back too and before whatever was written since. With
    * `fileError` the file itself can no longer be sent and has to be uploaded
    * again. Answers the name of a file that found no place (another one was
-   * attached meanwhile), else null.
+   * attached meanwhile), else null. Once the drafts were cleared nothing
+   * comes back.
    */
   restore: (fileError?: string) => string | null;
 }
@@ -80,7 +77,7 @@ export const NO_ATTACHMENT: ComposerAttachment = Object.freeze({
   file: null, attachmentId: null, fileName: '', mimeType: '',
   sizeBytes: 0, status: 'idle' as const, progress: 0, error: '', uploadId: 0,
 });
-export const NO_MAIL: MailPart = Object.freeze({ files: [], to: '', subject: '', requestId: null, sending: false });
+export const NO_MAIL: MailPart = Object.freeze({ files: [], to: '', subject: '', request: null, sending: false });
 const EMPTY: ComposerDraft = Object.freeze({ text: '', attachment: NO_ATTACHMENT, restored: null });
 
 const drafts = new Map<string, ComposerDraft>();
@@ -138,31 +135,26 @@ export function takeComposerDraft(key: string): TakenDraft {
   const { text, attachment, restored } = composerDraft(key);
   const order = ++taken;
   const attachmentId = attachment.status === 'ready' ? attachment.attachmentId : null;
-  const again = restored && restored.text === text && restored.attachmentId === attachmentId ? restored.clientMessageId : null;
-  const clientMessageId = again ?? newClientMessageId();
+  const again = restored?.parts.find((p) => p.text.trim() === text.trim() && p.attachmentId === attachmentId);
+  const clientMessageId = again?.clientMessageId ?? newClientMessageId();
+  const session = epoch;
   updateComposerDraft(key, () => EMPTY);
 
   const restore = (fileError?: string): string | null => {
     let homeless: string | null = null;
+    if (session !== epoch) return homeless;
     updateComposerDraft(key, (now) => {
-      const untouched = !now.text && now.attachment.status === 'idle';
       const file = !attachmentId ? NO_ATTACHMENT : fileError
         ? { ...attachment, attachmentId: null, status: 'error' as const, error: fileError }
         : { ...attachment, offered: true };
       const keepsOther = now.attachment.status !== 'idle';
       if (keepsOther && attachmentId) homeless = attachment.fileName;
       const { parts: before, own } = boxParts(now);
-      const parts = [...before, { order, text }].sort((a, b) => a.order - b.order);
-      const merged = lines(...parts.map((p) => p.text), own);
+      const parts = [...before, { order, text, attachmentId, clientMessageId }].sort((a, b) => a.order - b.order);
       return {
-        text: merged,
+        text: lines(...parts.map((p) => p.text), own),
         attachment: keepsOther ? now.attachment : file,
-        restored: {
-          parts,
-          text: merged,
-          attachmentId,
-          clientMessageId: untouched ? clientMessageId : null,
-        },
+        restored: { parts },
       };
     });
     return homeless;

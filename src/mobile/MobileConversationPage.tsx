@@ -12,7 +12,6 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
 import {
   ChevronLeft,
   ChevronRight,
@@ -48,16 +47,18 @@ import {
   useMarkConversationSeen,
 } from '@/hooks/useConversations';
 import { useLinkedConversation } from '@/hooks/useLinkedConversation';
-import { toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
-import { refreshConversations } from '@/hooks/inboxListCache';
+import { useComposerDraft } from '@/hooks/useComposerDraft';
 import { useInboxListRealtime } from '@/hooks/useInboxListRealtime';
 import { useInboxRealtime } from '@/hooks/useInboxRealtime';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
+import { ReplyNotDelivered } from '@/features/plugins/ReplyNotDelivered';
+import { isReplyUndelivered } from '@/features/plugins/replyDelivery';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
-import { MessageAttachmentView } from '@/components/inbox/MessageAttachmentView';
+import { FileOnTheWay, MessageAttachmentView } from '@/components/inbox/MessageAttachmentView';
+import { MessageText } from '@/components/inbox/MessageText';
 import { MissingFiles } from '@/components/inbox/MissingFiles';
-import { ChannelDeliveryFailed } from '@/components/inbox/ChannelDelivery';
+import { useReplyBox } from '@/components/inbox/replyBox';
 import type { MissingFile } from '../../shared/channels/missingFile';
 import { contactDisplayName, type ContactDisplayT } from '@/lib/contact-display';
 import { formatTime, formatDate } from '@/lib/date';
@@ -65,7 +66,6 @@ import { erasedMessageText, systemMessageText, type SystemMessageMeta } from '@/
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
-import { isAttachmentUnavailable } from '@/lib/conversations-api';
 import { toast } from '@/lib/toast';
 import { MobileEmojiPicker } from './MobileEmojiPicker';
 import { SupportRequesterCard } from '@/components/inbox/SupportRequesterCard';
@@ -112,7 +112,7 @@ interface TimelineConversation {
     metadata?: { os?: string | null; device?: string | null } | null;
   } | null;
   visitor_status?: string | null;
-  metadata?: { ai_state?: string | null } | null;
+  metadata?: { ai_state?: string | null; channel?: string | null } | null;
   ai_state?: string | null;
   visitor_os?: string | null;
   visitor_device?: string | null;
@@ -142,7 +142,6 @@ export default function MobileConversationPage() {
 
   // Its row follows the workspace's news (this screen has no list and no app
   // shell to do it). Deleted meanwhile: back to the list, as the desktop Inbox.
-  const queryClient = useQueryClient();
   useInboxListRealtime(workspace?.id);
   const deleted = opened?.length === 0;
   useEffect(() => {
@@ -150,7 +149,7 @@ export default function MobileConversationPage() {
   }, [deleted, navigate, slug]);
 
   const { data: messages, isLoading, hasOlder, loadingOlder, loadOlder } = useConversationMessages(conversationId);
-  const sendMessage = useSendMessage(conversationId, workspace?.id);
+  const sendMessage = useSendMessage();
   const updateConversation = useUpdateConversation();
   const markSeen = useMarkConversationSeen();
 
@@ -199,6 +198,7 @@ export default function MobileConversationPage() {
       setPreviewUrl(null);
     };
   }, [previewFile]);
+  const { takeReply } = useReplyBox(composer, conversationId);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -294,23 +294,14 @@ export default function MobileConversationPage() {
 
   const handleSend = async () => {
     if (!conversationId || !workspace?.id || sendMessage.isPending || !composer.canSend) return;
-    const target = { workspaceId: workspace.id, conversationId };
-    const taken = composer.take();
-    if (!taken) return;
-    try {
-      // `mutateAsync`: heard also when the operator has left the screen.
-      const sent = await sendMessage.mutateAsync({
-        ...target, body: taken.text.trim(), attachmentId: taken.attachmentId, clientMessageId: taken.clientMessageId,
-      });
-      if (sent.attachment_unavailable) toast.error(t('inbox.attachNotSent'));
-    } catch (err) {
-      // Back in the composer, the file ready to go again, or to be uploaded
-      // again when the server can no longer send it.
-      const lostFile = taken.restore(isAttachmentUnavailable(err) ? t('inbox.attachNotSent') : undefined);
-      toastSendFailed(t, err, { lostFile });
-      // Read again: the conversation may be gone.
-      refreshConversations(queryClient, target.workspaceId, [target.conversationId]);
-    }
+    const reply = takeReply({ name: name || t('inbox.visitor'), channel: conversation?.metadata?.channel });
+    if (!reply) return;
+    // `mutateAsync`: heard also when the operator has left the screen. A
+    // failure is `onFailed`'s to tell; the row is read again after either.
+    const sent = await sendMessage
+      .mutateAsync({ ...reply, body: reply.body.trim(), workspaceId: workspace.id })
+      .catch(() => null);
+    if (sent?.attachment_unavailable) toast.error(t('inbox.attachNotSent'));
   };
 
   const insertEmoji = (emoji: string) => {
@@ -505,15 +496,16 @@ export default function MobileConversationPage() {
                         ))}
                       </div>
                     )}
+                    <FileOnTheWay metadata={m.metadata} since={m.created_at} t={displayT} />
                     <MissingFiles files={m.missing_files} t={displayT} locale={locale} dir={dir as 'ltr' | 'rtl'} />
                     {body && (
-                      <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
-                        {body}
+                      <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap text-[15px] leading-relaxed [overflow-wrap:anywhere]">
+                        <MessageText text={body} />
                       </p>
                     )}
                     <span className="mt-1 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
                       {formatTime(m.created_at)}
-                      {isOutbound &&
+                      {isOutbound && !isReplyUndelivered(m.metadata) &&
                         (isReadByVisitor(m, conversation?.visitor_last_read_at) ? (
                           <CheckCheck className="h-3.5 w-3.5 text-primary" />
                         ) : (
@@ -522,9 +514,7 @@ export default function MobileConversationPage() {
                     </span>
                   </div>
                 </div>
-                {isOutbound && (
-                  <ChannelDeliveryFailed metadata={m.metadata as Record<string, unknown> | null | undefined} t={displayT} dir={dir as 'ltr' | 'rtl'} />
-                )}
+                {isOutbound && <ReplyNotDelivered metadata={m.metadata} channel={conversation?.metadata?.channel} className="px-1" />}
                 {/* Reactions, shown (reacting is the desktop inbox's). */}
                 {m.reactions?.length ? (
                   <div className="px-1">
@@ -664,7 +654,7 @@ export default function MobileConversationPage() {
             )}
 
             {/* Everything else lives INSIDE the message field. */}
-            <div className="flex min-h-[44px] flex-1 items-end gap-0.5 rounded-[22px] bg-muted/70 px-1.5 py-1 focus-within:bg-muted">
+            <div className="flex min-h-[44px] min-w-0 flex-1 items-end gap-0.5 rounded-[22px] bg-muted/70 px-1.5 py-1 focus-within:bg-muted">
               {canRecordVoice && (
                 <button
                   type="button"
@@ -683,7 +673,7 @@ export default function MobileConversationPage() {
                 onChange={(e) => setDraft(e.target.value)}
                 rows={1}
                 placeholder={t('inbox.typeMessage')}
-                className="max-h-32 min-h-[36px] flex-1 resize-none bg-transparent px-1 py-2 text-[16px] leading-tight text-foreground outline-none placeholder:text-muted-foreground"
+                className="max-h-32 min-h-[36px] min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-[16px] leading-tight text-foreground outline-none placeholder:truncate placeholder:text-muted-foreground"
               />
 
               <button

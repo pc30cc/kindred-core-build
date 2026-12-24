@@ -138,8 +138,10 @@ export function buildGmailAuthUrl(config: GmailOAuthConfig, state: string): stri
     response_type: 'code',
     scope: GMAIL_OAUTH_SCOPES,
     access_type: 'offline',
-    // Forces Google to re-issue a refresh_token even on a reconnect.
-    prompt: 'consent',
+    // `consent`: Google issues a refresh_token again even on a reconnect.
+    // `select_account`: it asks which account also where only one is signed in,
+    // which may well be the person's own and not the shop's.
+    prompt: 'consent select_account',
     state,
   });
   return `${GOOGLE_AUTH_URL}?${params.toString()}`;

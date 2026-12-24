@@ -82,7 +82,9 @@ export function Panel({
 
 /**
  * The heading every panel and page section shares: a tinted icon square, the
- * title, an optional count, and a right-aligned action slot.
+ * title, an optional count, and a right-aligned action slot. It keeps to one
+ * line and cuts what is too long; with `wrap` the whole of it is readable on
+ * a narrow phone.
  */
 export function SectionHeading({
   icon: Icon,
@@ -91,6 +93,7 @@ export function SectionHeading({
   count,
   tone = 'primary',
   action,
+  wrap = false,
   className,
 }: {
   icon?: React.ComponentType<{ className?: string }>;
@@ -99,8 +102,10 @@ export function SectionHeading({
   count?: React.ReactNode;
   tone?: Tone;
   action?: React.ReactNode;
+  wrap?: boolean;
   className?: string;
 }) {
+  const fit = wrap ? 'min-w-0 break-words' : 'truncate';
   return (
     <div data-cc-heading className={cn('flex items-center gap-2.5', className)}>
       {Icon && (
@@ -110,14 +115,14 @@ export function SectionHeading({
       )}
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <h3 data-cc-heading-title className="truncate text-sm font-semibold leading-tight">{title}</h3>
+          <h3 data-cc-heading-title className={cn(fit, 'text-sm font-semibold leading-tight')}>{title}</h3>
           {count !== undefined && count !== null && (
             <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
               {count}
             </span>
           )}
         </div>
-        {hint && <p data-cc-heading-hint className="mt-0.5 text-[11px] text-muted-foreground">{hint}</p>}
+        {hint && <p data-cc-heading-hint className="mt-0.5 min-w-0 break-words text-[11px] text-muted-foreground">{hint}</p>}
       </div>
       {action && <div className="ms-auto flex shrink-0 items-center gap-1.5">{action}</div>}
     </div>

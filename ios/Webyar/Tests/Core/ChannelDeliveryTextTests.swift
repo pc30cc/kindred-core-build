@@ -24,6 +24,10 @@ final class ChannelDeliveryTextTests: XCTestCase {
         XCTAssertEqual(text("telegram_403"), "Not delivered: the customer has blocked this channel")
         XCTAssertEqual(text("131047"), "Not delivered: more than 24 hours since the customer last wrote")
         XCTAssertEqual(text("instagram_file"), "The file could not be delivered")
+        XCTAssertEqual(text("not_connected"), "Not delivered: the channel is disconnected")
+        XCTAssertEqual(text("instagram_551"), "Not delivered: the customer has blocked this channel")
+        XCTAssertEqual(text("whatsapp_131047"), "Not delivered: more than 24 hours since the customer last wrote")
+        XCTAssertEqual(text("whatsapp_131053"), "The file could not be delivered")
         XCTAssertEqual(text("instagram_403"), "Not delivered to the customer")
         XCTAssertEqual(text(nil), "Not delivered to the customer")
     }

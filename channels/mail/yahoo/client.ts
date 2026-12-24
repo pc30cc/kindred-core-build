@@ -83,7 +83,8 @@ async function requestJson(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchImpl(url, { ...init, signal: controller.signal });
-    if (res.status === 401 || res.status === 403) {
+    // A token endpoint refuses a grant with 400 (RFC 6749, section 5.2); Yahoo has been seen to use 401.
+    if (res.status === 400 || res.status === 401 || res.status === 403) {
       let body: { error?: unknown; error_description?: unknown } | null = null;
       try { body = await res.json(); } catch { /* ignore */ }
       const reason = typeof body?.error === 'string' ? body.error : '';
@@ -91,7 +92,7 @@ async function requestJson(
       const detail = `Yahoo ${res.status} @ ${url.replace(/\?.*$/, '')} — ${[reason, description].filter(Boolean).join(': ') || '(no error detail)'}`;
       console.error(`[yahoo] ${url.replace(/\?.*$/, '')} returned ${res.status}: ${reason || description}`);
       if (GRANT_REFUSED.test(reason)) throw new YahooError('yahoo_token_revoked', undefined, detail);
-      throw new YahooError('yahoo_auth_failed', undefined, detail);
+      throw new YahooError(res.status === 400 ? 'yahoo_provider_error' : 'yahoo_auth_failed', undefined, detail);
     }
     if (!res.ok) {
       let bodyText = '';
@@ -142,7 +143,12 @@ export function createYahooAdapter(config: YahooOAuthConfig, options: YahooAdapt
       method: 'POST',
       headers: { Authorization: `Basic ${basicAuth}`, 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
-    }, fetchImpl, timeoutMs)) as Record<string, unknown>;
+    }, fetchImpl, timeoutMs).catch((err: unknown) => {
+      // The grant here is the code of a sign-in that is under way: it is
+      // spent or late, and nobody has withdrawn anything.
+      if (err instanceof YahooError && err.code === 'yahoo_token_revoked') throw new YahooError('yahoo_invalid_state', undefined, err.detail);
+      throw err;
+    })) as Record<string, unknown>;
     const accessToken = typeof json.access_token === 'string' ? json.access_token : null;
     if (!accessToken) throw new YahooError('yahoo_auth_failed');
     return {

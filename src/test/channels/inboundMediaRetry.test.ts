@@ -26,9 +26,14 @@ vi.mock('../../../server/services/channels/telegram/mediaIngest.js', async (impo
   const original = await importOriginal<typeof import('../../../server/services/channels/telegram/mediaIngest.js')>();
   return {
     ...original,
+    // What the message says of its files afterwards, each time it is told.
     recordMediaOutcomes: async (...args: Parameters<typeof original.recordMediaOutcomes>) => {
       await original.recordMediaOutcomes(...args);
-      media.recorded.push(args[2]);
+      media.recorded.push(db.messages[0].metadata.attachments);
+    },
+    recordMediaFetchFailure: async (...args: Parameters<typeof original.recordMediaFetchFailure>) => {
+      await original.recordMediaFetchFailure(...args);
+      media.recorded.push(db.messages[0].metadata.attachments);
     },
     persistInboundAttachment: async (_config: unknown, input: any) => {
       const failure = media.failures.shift();
@@ -40,7 +45,8 @@ vi.mock('../../../server/services/channels/telegram/mediaIngest.js', async (impo
 });
 
 const provider = vi.hoisted(() => ({ asked: [] as string[], failures: {} as Record<string, Error[]> }));
-vi.mock('../../../worker/channels/botApi.js', () => ({
+vi.mock('../../../worker/channels/botApi.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   botApiFor: () => ({
     getFile: async (_credential: any, fileId: string) => {
       provider.asked.push(fileId);
@@ -90,6 +96,7 @@ describe('fetching a customer\'s files', () => {
     Object.assign(media, { recorded: [], stored: [], failures: [] });
     Object.assign(provider, { asked: [], failures: {} });
     for (const statuses of Object.values(refusals)) statuses.length = 0;
+    db.messages = [{ id: MESSAGE_ID, conversation_id: 'c-1', metadata: {} }];
     db.newIntegration({ id: INTEGRATION_ID, workspace_id: WORKSPACE_ID, installation_id: 'inst-1', status: 'connected' });
     await storePluginSecret(config, 'inst-1', TELEGRAM_BOT_TOKEN_KEY, '111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
     __channelsWorkerTesting.configure({ sb: db.client(), coreBaseUrl: core.url, coreSecret: CORE_SECRET, masterKey: MASTER_KEY });
@@ -142,6 +149,7 @@ describe('fetching a customer\'s files', () => {
     expect(media.recorded).toEqual([[stored('a')]]);
 
     media.failures = Array.from({ length: 5 }, () => new Error('disk full'));
+    db.messages[0].metadata = {};
     await request('b');
     db.jobs.shift();
     for (let round = 0; round < job().max_attempts; round += 1) await attempt();
@@ -181,7 +189,7 @@ describe('fetching a customer\'s files', () => {
   });
 
   it.each(['failNextSelect', 'failNextUpdate'] as const)('says how a file ended again when the message could not be written (%s)', async (failure) => {
-    db.messages.push({ id: MESSAGE_ID, metadata: { attachments: [{ fileId: 'a', kind: 'photo', status: 'pending' }] } });
+    db.messages = [{ id: MESSAGE_ID, metadata: { attachments: [{ fileId: 'a', kind: 'photo', status: 'pending' }] } }];
     db[failure] = 'conversation_messages';
     await request('a');
     await attempt();
@@ -212,10 +220,10 @@ describe('fetching a customer\'s files', () => {
   });
 
   it('says which file did not come and why, and tells the open panels once it is on the message', async () => {
-    db.messages.push({
+    db.messages = [{
       id: MESSAGE_ID, conversation_id: 'c-1',
       metadata: { attachments: [{ fileId: 'a', kind: 'document', status: 'pending', fileName: 'film.mp4', mimeType: 'video/mp4' }] },
-    });
+    }];
     realtime.events = [];
     provider.failures.a = [new TelegramApiError('Telegram file exceeds allowed size', 413, null, null, false)];
     await request('a');

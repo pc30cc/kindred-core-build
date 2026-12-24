@@ -111,7 +111,6 @@ const WebAnalyticsPage = lazyPage(() => import("@/pages/app/analytics/WebAnalyti
 const EmailInboxPage = lazyPage(() => import("@/pages/app/email/EmailInboxPage"), { fallback: "inset" });
 const SettingsGeneralPage = lazyPage(() => import("@/pages/app/settings/GeneralPage"));
 const SettingsIntegrationsPage = lazyPage(() => import("@/pages/app/settings/IntegrationsPage"));
-const SettingsCommercePage = lazyPage(() => import("@/pages/app/settings/CommercePage"));
 const CommerceAuthorizePage = lazyPage(() => import("@/pages/CommerceAuthorizePage"), { fallback: "blank" });
 const SettingsDomainsPage = lazyPage(() => import("@/pages/app/settings/DomainsPage"));
 const SettingsProvidersPage = lazyPage(() => import("@/pages/app/settings/ProvidersPage"));
@@ -254,7 +253,6 @@ const WORKSPACE_PAGES: Record<string, Preloadable> = {
 const SETTINGS_PAGES: Record<string, Preloadable> = {
   general: SettingsGeneralPage,
   integrations: SettingsIntegrationsPage,
-  commerce: SettingsCommercePage,
   domains: SettingsDomainsPage,
   providers: SettingsProvidersPage,
   profile: SettingsProfilePage,
@@ -504,7 +502,7 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
 
               {/* Commerce pairing consent screen (docs/commerce/SECURITY.md §Pairing) */}
               <Route path="/commerce/authorize" element={
-                <RequireAuth><CommerceAuthorizePage /></RequireAuth>
+                <RequireAuth comeBack><CommerceAuthorizePage /></RequireAuth>
               } />
 
               {/* Global Super Admin */}
@@ -634,7 +632,7 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
                   <Route index element={<Navigate to="general" replace />} />
                   <Route path="general" element={<RequireWorkspaceAdmin><SettingsGeneralPage /></RequireWorkspaceAdmin>} />
                   <Route path="integrations" element={<RequireWorkspaceAdmin><SettingsIntegrationsPage /></RequireWorkspaceAdmin>} />
-                  <Route path="commerce" element={<RequireWorkspaceAdmin><SettingsCommercePage /></RequireWorkspaceAdmin>} />
+                  <Route path="commerce" element={<Navigate to="../../plugins/woocommerce" replace />} />
                   <Route path="branding" element={<Navigate to="../general" replace />} />
                   <Route path="domains" element={<RequireWorkspaceAdmin><SettingsDomainsPage /></RequireWorkspaceAdmin>} />
                   <Route path="providers" element={<RequireWorkspaceAdmin><SettingsProvidersPage /></RequireWorkspaceAdmin>} />

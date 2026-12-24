@@ -297,8 +297,10 @@ describe('the app offers its build’s edition', () => {
         wooCommerceZip: '/downloads/respok-woocommerce.zip',
         whmcsZip: '/downloads/respok-whmcs.zip',
         whmcsAddonDir: 'modules/addons/respok/',
-        openCartManifest: '/downloads/opencart/respok-manifest.json',
-        openCartOc4File: 'respok.ocmod.zip',
+        openCartPackages: [
+          { opencart: '4.1', path: '/downloads/opencart/4.1/respok.ocmod.zip' },
+          { opencart: '3.0.5', path: '/downloads/opencart/3.0/respok-oc3.ocmod.zip' },
+        ],
       });
       // What the RESPOK packages are actually called and say.
       for (const p of COMMERCE_PLUGIN_DOWNLOADS.openCartPackages) expect(existsSync(join(root, 'public', p.path))).toBe(true);
@@ -315,8 +317,8 @@ describe('the app offers its build’s edition', () => {
     const { COMMERCE_PLUGIN_DOWNLOADS } = await import('../../../src/components/plugins/pluginDownloads');
     expect(COMMERCE_PLUGIN_DOWNLOADS.wooCommerceZip).toBe('/downloads/webyar-woocommerce.zip');
     expect(COMMERCE_PLUGIN_DOWNLOADS.whmcsZip).toBe('/downloads/webyar-whmcs.zip');
-    expect(COMMERCE_PLUGIN_DOWNLOADS.openCartManifest).toBe('/downloads/opencart/manifest.json');
-    expect(COMMERCE_PLUGIN_DOWNLOADS.openCartOc4File).toBe('webyar.ocmod.zip');
+    expect(COMMERCE_PLUGIN_DOWNLOADS.openCartPackages.map((p) => p.path))
+      .toEqual(['/downloads/opencart/4.1/webyar.ocmod.zip', '/downloads/opencart/3.0/webyar-oc3.ocmod.zip']);
   });
 });
 

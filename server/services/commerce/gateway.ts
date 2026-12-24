@@ -21,16 +21,21 @@ import {
 } from '../../../shared/commerce/types.js';
 import { readInstallationSecret } from './credentials.js';
 import { getProviderDescriptor, resolveConnector, type ProviderFamily } from './connectors/registry.js';
-import { listWorkspaceConnections, selectConnection } from './connectionSelection.js';
+import { CONNECTION_SELECT_FIELDS, isConnectionOn, listWorkspaceConnections, selectConnection, toConnectionRow } from './connectionSelection.js';
 import { recordCommerceToolAudit, type CommerceToolAuditRow } from './audit.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { providerProfile } from './providers.js';
 import { assertOpenCartPolicy } from './opencartPolicy.js';
 import { connectionGuard } from './liveGuard.js';
+import { failedRead, isForeignAnswer, type StoreCheck } from './storeAnswer.js';
+import { changeConnectionState } from './connectionState.js';
+import { recheckStore } from './pairing.js';
+import type { InstallationStatus } from './storeSwitch.js';
+import { publishCacheInvalidation } from '../../lib/cacheBus.js';
 
 export type CommercePermissionKey =
   | 'products' | 'prices' | 'stock' | 'orders'
-  | 'order_status' | 'tracking' | 'customer_history' | 'coupons' | 'reviews';
+  | 'order_status' | 'tracking' | 'customer_history' | 'reviews';
 
 export interface CommerceConnectionRow {
   id: string;
@@ -50,12 +55,16 @@ export interface CommerceConnectionRow {
   /** Direct connectors (OpenCart): the store inside the installation. */
   external_store_id?: string | null;
   platform_version?: string | null;
+  /** Why the store cannot be used as it is, and since when (storeAnswer.ts). */
+  last_error_code?: string | null;
   last_error_at?: string | null;
+  /** When the store got the key it has now. */
+  rotated_at?: string | null;
+  /** Switched off in Plugins (storeSwitch.ts): its pages are still known, nothing is read from it. */
+  paused?: boolean;
 }
 
 const CALL_DEADLINE_MS = 5_000;
-
-export const CONNECTION_COLUMNS = 'id, workspace_id, installation_id, provider_type, store_id, store_name, approved_origin, capabilities, permissions, health, catalog_ready, revoked_at, protocol_version, external_store_id, platform_version, last_error_at';
 
 export async function getConnectionForWorkspace(
   config: ServerConfig,
@@ -65,12 +74,12 @@ export async function getConnectionForWorkspace(
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('commerce_connections')
-    .select(CONNECTION_COLUMNS)
+    .select(CONNECTION_SELECT_FIELDS)
     .eq('id', connectionId)
     .eq('workspace_id', workspaceId) // tenant scoping — never trust connectionId alone
     .maybeSingle();
   if (error) throw new Error(`commerce connection read failed: ${error.message}`);
-  return (data as CommerceConnectionRow | null) ?? null;
+  return data ? toConnectionRow(data as unknown as CommerceConnectionRow & InstallationStatus) : null;
 }
 
 /**
@@ -95,8 +104,9 @@ export async function getActiveConnectionForWorkspace(
 }
 
 function assertUsable(connection: CommerceConnectionRow): void {
-  if (connection.revoked_at) throw new CommerceError('commerce_not_connected', 'installation revoked');
-  if (connection.health === 'disconnected') throw new CommerceError('commerce_not_connected', 'not connected');
+  if (!isConnectionOn(connection)) throw new CommerceError('commerce_not_connected', 'disconnected, or switched off by the workspace');
+  // A copy of the shop, or a shop that moved: whose data this is, is unknown until it is connected again.
+  if (connection.health === 'stale_origin') throw new CommerceError('commerce_not_connected', 'the store reports another address');
   if (connection.health === 'protocol_mismatch') throw new CommerceError('protocol_mismatch', 'incompatible protocol version');
   if (connection.health === 'plugin_outdated') throw new CommerceError('connector_outdated', 'plugin version too old');
 }
@@ -226,15 +236,14 @@ export async function withCommerceConnector<T>(
       deadlineAt: options.deadlineAt ?? Date.now() + CALL_DEADLINE_MS,
     };
 
+    const read = () => fn(connector, ctx);
     // Live stores get a concurrency cap and a circuit breaker per connection.
-    const result = direct ? await connectionGuard.run(connection.id, () => fn(connector, ctx)) : await fn(connector, ctx);
+    const result = direct ? await connectionGuard.run(connection.id, () => followStore(config, connection, read)) : await read();
     success = true;
-    if (direct) void observeDirectHealth(config, connection, null);
     return result;
   } catch (err) {
     if (err instanceof CommerceError) {
       safeErrorCode = err.code;
-      if (connection && providerProfile(connection.provider_type).searchStrategy === 'direct') void observeDirectHealth(config, connection, err.code);
       throw err;
     }
     safeErrorCode = 'commerce_invalid_response';
@@ -256,37 +265,49 @@ export async function withCommerceConnector<T>(
   }
 }
 
-/** A degraded store is re-marked at most this often, so failures are not a write storm. */
-const HEALTH_WRITE_MIN_INTERVAL_MS = 10 * 60 * 1000;
+/** How long a store may be silent before that is more than a slow moment, and how often a lasting failure is written again. */
+const LASTING_MS = 10 * 60 * 1000;
 
 /**
- * Health for direct connectors comes from the requests the AI actually
- * makes — there is no heartbeat. Writes happen only on a TRANSITION
- * (connected → degraded after a transport failure, anything → connected on
- * success), never per successful read, and a failing store is written at most
- * once per HEALTH_WRITE_MIN_INTERVAL_MS. Best effort; never throws.
+ * Reads a direct store and lets its state follow the answer, both ways:
+ * nobody polls it, so the assistant's reads and "Check connection" are all
+ * that asks it. A store that works, and one that keeps failing the same way,
+ * cost no write.
  */
-export async function observeDirectHealth(config: ServerConfig, connection: CommerceConnectionRow, errorCode: string | null): Promise<void> {
+async function followStore<T>(config: ServerConfig, connection: CommerceConnectionRow, read: () => Promise<T>): Promise<T> {
   try {
-    const sb = getServiceClient(config);
-    const now = new Date();
-    if (errorCode === null) {
-      if (connection.health === 'connected') return;
-      if (!['degraded', 'offline', 'reconnecting'].includes(connection.health)) return;
-      await sb.from('commerce_connections').update({ health: 'connected', last_success_at: now.toISOString(), last_seen_at: now.toISOString(), last_error_code: null, last_error_at: null }).eq('id', connection.id).eq('health', connection.health);
-      connection.health = 'connected';
-      connection.last_error_at = null;
-      return;
-    }
-    if (errorCode !== 'commerce_live_unavailable' && errorCode !== 'commerce_timeout') return;
-    const last = connection.last_error_at ? new Date(connection.last_error_at).getTime() : 0;
-    if (connection.health !== 'connected' && now.getTime() - last < HEALTH_WRITE_MIN_INTERVAL_MS) return;
-    await sb.from('commerce_connections').update({ health: 'degraded', last_error_code: errorCode, last_error_at: now.toISOString() }).eq('id', connection.id);
-    connection.health = 'degraded';
-    connection.last_error_at = now.toISOString();
-  } catch {
-    // observability only
+    const result = await read();
+    void noteAnswer(config, connection, { health: 'connected', error: null });
+    return result;
+  } catch (err) {
+    void noteAnswer(config, connection, failedRead(err));
+    if (isForeignAnswer(err)) recheckStore(config, connection.id);
+    throw err;
   }
+}
+
+async function noteAnswer(config: ServerConfig, connection: CommerceConnectionRow, found: StoreCheck | null): Promise<void> {
+  const before = connection.health;
+  const state = nextState(connection, found);
+  if (!state || !(await changeConnectionState(config, connection, state))) return;
+  // The widget does not offer the orders of a store that refuses us (widget/configSnapshot.ts).
+  if ((before === 'authentication_error') !== (state.health === 'authentication_error')) {
+    publishCacheInvalidation([`widget:${connection.workspace_id}`]);
+  }
+}
+
+/** What to write after an answer, or null when the row says it already. */
+function nextState(connection: CommerceConnectionRow, found: StoreCheck | null): StoreCheck | null {
+  if (!found) return null;
+  const { health } = connection;
+  if (found.health === 'connected') return health === 'connected' ? null : found;
+  const lately = !!connection.last_error_at && Date.now() - new Date(connection.last_error_at).getTime() < LASTING_MS;
+  if (found.health === 'degraded') {
+    if (health === 'authentication_error') return null; // Silence does not take a refusal back.
+    if (health !== 'degraded' && health !== 'offline') return found;
+    return lately ? null : { health: 'offline', error: found.error };
+  }
+  return lately && health === found.health && connection.last_error_code === found.error ? null : found;
 }
 
 /**

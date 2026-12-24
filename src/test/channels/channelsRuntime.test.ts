@@ -89,9 +89,20 @@ describe('worker boundary', () => {
   });
 
   it('only touches channel runtime tables directly', () => {
-    const allowed = new Set(['channel_integrations', 'plugin_secrets', 'channel_worker_heartbeats']);
+    const allowed = new Set([
+      'channel_integrations', 'plugin_secrets', 'channel_worker_heartbeats', 'workspace_plugin_installations',
+    ]);
     const used = [...workerSource.matchAll(/\.from\('([a-z_]+)'\)/g)].map((m) => m[1]);
     for (const table of used) expect(allowed).toContain(table);
+    // The plugin's switch is Core's to write: the worker only looks at it.
+    const switchUses = [...workerSource.matchAll(/\.from\('workspace_plugin_installations'\)\s*\.(\w+)/g)].map((m) => m[1]);
+    expect(switchUses).toEqual(['select']);
+  });
+
+  it('a first message, reply or connect after a quiet spell waits seconds, not half a minute', () => {
+    const ceiling = /CHANNELS_MAX_IDLE_POLL_MS \|\| '(\d+)'/.exec(workerSource)?.[1];
+    expect(Number(ceiling)).toBeGreaterThan(0);
+    expect(Number(ceiling)).toBeLessThanOrEqual(5_000);
   });
 
   it('reports delivery outcomes through Core, not by direct message updates', () => {
@@ -170,7 +181,7 @@ describe('worker boundary', () => {
   it('suppresses the plain AI handoff delivery after the Telegram screen wins', () => {
     expect(aiResponderSourceForOffline).toContain('offlineScreenQueued');
     expect(aiResponderSourceForOffline).toContain("channel_delivery_skip: 'true'");
-    expect(aiResponderSourceForOffline).toContain('if (!offlineScreenQueued)');
+    expect(aiResponderSourceForOffline).toContain('if (!offlineScreenQueued && !stopped)');
     expect(aiResponderSourceForOffline).toContain('resolvedVisitorBody: input.body');
     expect(telegramOfflineDeliverySource).toContain('bodyConfirmsOffline');
   });

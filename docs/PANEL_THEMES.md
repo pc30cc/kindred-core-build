@@ -91,7 +91,10 @@ indigo, plum, ocean, saffron, graphite, and in international mode respok). See
      `account`, `header-alerts`, `drawer`, ...) and the classic sidebar's
      `data-nav-item` / `data-nav-chip` / `data-active`;
    - page patterns: `data-page-hero` / `data-hero-icon` and the figure hooks
-     used by the dashboard, SEO and analytics pages.
+     used by the dashboard, SEO and analytics pages. A plugin's page
+     (`data-page-hero="plugin"`) lays its header out by its direct children:
+     the logo, `data-hero-body` and `data-hero-tools`; its `h1` is followed by
+     the description. Keep all of them direct.
 
    Art's stylesheets: `src/themes/art/theme.css` (tokens, frame and bars),
    `components.css` (the primitives' shapes and sizes: pill buttons, filled

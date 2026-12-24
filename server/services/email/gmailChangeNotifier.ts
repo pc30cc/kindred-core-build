@@ -20,6 +20,7 @@ import { getGmailOAuthConfig } from '../channels/gmail/oauthConfig.js';
 import { createGmailAdapter } from '../../../channels/mail/gmail/client.js';
 import { publishOperatorEvent } from '../realtime/publish.js';
 import { notifyEmailMessage } from '../push/index.js';
+import { channelStopReason } from '../plugins/pause.js';
 
 const COALESCE_MS = 2_000;
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
@@ -47,6 +48,9 @@ async function processGmailChange(config: ServerConfig, integrationId: string): 
       .maybeSingle();
     const integration = data as ChannelIntegration | null;
     if (!integration) return;
+    // Switched off in Plugins, or no longer in the plan: no event, no push.
+    // The cursor stays, so the first change after that covers what came meanwhile.
+    if (await channelStopReason(config, integration.workspace_id, 'gmail')) return;
 
     const ga = createGmailAdapter(cfg);
     const accessToken = await getGmailAccessToken(config, integration.installation_id);

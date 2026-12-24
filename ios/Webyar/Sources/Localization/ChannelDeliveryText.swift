@@ -13,7 +13,9 @@ enum ChannelDelivery {
         guard meta?["channel_delivery"]?.stringValue == "failed" else { return nil }
         let code = meta?["channel_delivery_error"]?.stringValue ?? ""
 
-        if code.hasSuffix("_disconnected") || code.hasSuffix("_401") {
+        func isOne(of codes: String) -> Bool { code.range(of: codes, options: .regularExpression) != nil }
+
+        if isOne(of: "_disconnected$|^not_connected$|_401$|^(whatsapp|instagram)_190$|^x_access_withdrawn$") {
             return switch language {
             case .en: "Not delivered: the channel is disconnected"
             case .fa: "تحویل نشد: این کانال وصل نیست"
@@ -21,7 +23,7 @@ enum ChannelDelivery {
             case .ar: "لم تُسلَّم: القناة غير متصلة"
             }
         }
-        if code.hasSuffix("_blocked") || code == "telegram_403" || code == "bale_403" {
+        if isOne(of: "_blocked$|^(telegram|bale)_403$|^instagram_(551|1545041)$|^x_recipient_refused$") {
             return switch language {
             case .en: "Not delivered: the customer has blocked this channel"
             case .fa: "تحویل نشد: مشتری این کانال را مسدود کرده است"
@@ -29,7 +31,7 @@ enum ChannelDelivery {
             case .ar: "لم تُسلَّم: حظر العميل هذه القناة"
             }
         }
-        if code.hasSuffix("_window_closed") || code == "131047" {
+        if isOne(of: "_window_closed$|^(whatsapp_)?131047$|^instagram_(2534022|2018278|2018065)$") {
             return switch language {
             case .en: "Not delivered: more than 24 hours since the customer last wrote"
             case .fa: "تحویل نشد: بیش از ۲۴ ساعت از آخرین پیام مشتری گذشته است"
@@ -37,7 +39,7 @@ enum ChannelDelivery {
             case .ar: "لم تُسلَّم: مرّ أكثر من 24 ساعة على آخر رسالة من العميل"
             }
         }
-        if code.hasSuffix("_file") || ["131051", "131052", "131053"].contains(code) {
+        if isOne(of: "_file$|^(whatsapp_)?13105[123]$|file_not_accepted$") {
             return switch language {
             case .en: "The file could not be delivered"
             case .fa: "فایل به مشتری تحویل نشد"

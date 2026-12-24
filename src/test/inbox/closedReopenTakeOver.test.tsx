@@ -38,7 +38,7 @@ const db = vi.hoisted(() => ({
   pagesAsked: 0,
   /** What POST /send-message answers (a value) or refuses with (an Error). */
   sends: [] as Array<Record<string, unknown> | Error>,
-  sent: [] as Array<{ body: string; attachmentId: string | null; clientMessageId: string }>,
+  sent: [] as Array<{ body: string; attachmentId: string | null; clientMessageId: string; onFailed: (error: unknown) => void }>,
   uploads: 0,
 }));
 function changed() {
@@ -55,7 +55,7 @@ vi.mock('@/hooks/useInboxRealtime', () => ({ useInboxRealtime: () => undefined }
 vi.mock('@/hooks/useGeoEnrichmentRealtime', () => ({ useGeoEnrichmentRealtime: () => undefined }));
 vi.mock('@/hooks/useVisitorPresence', () => ({ useVisitorPresenceForConversation: () => ({ data: undefined }) }));
 vi.mock('@/hooks/useAdmin', () => ({ useIsGlobalAdmin: () => ({ data: false }) }));
-vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'owner', isSuccess: true }) }));
+vi.mock('@/hooks/useWorkspaceRole', async (orig) => ({ ...(await orig<Record<string, unknown>>()), useWorkspaceRole: () => ({ data: 'owner', isSuccess: true }) }));
 vi.mock('@/hooks/useInboxDepartments', () => ({ useInboxDepartments: () => ({ data: [] }) }));
 vi.mock('@/hooks/useCannedResponses', () => ({ useTrackCannedResponseUse: () => ({ mutate: () => undefined }) }));
 vi.mock('@/hooks/useProfile', () => ({ useProfile: () => ({ data: null }) }));
@@ -63,6 +63,7 @@ vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: [] }) }));
 vi.mock('@/hooks/useStickToBottom', () => ({ useStickToBottom: () => undefined }));
 vi.mock('@/themes/usePanelTheme', () => ({ usePanelTheme: () => ({ theme: 'default' }) }));
 vi.mock('@/hooks/use-toast', () => ({ toast: toastSpy, useToast: () => ({ toast: toastSpy, toasts: [] }) }));
+vi.mock('@/lib/toast', () => ({ toast: { success: () => undefined, error: (title: string, more: object) => toastSpy({ title, ...more, variant: 'destructive' }) } }));
 vi.mock('@/hooks/useWorkspaceSections', () => ({
   useWorkspaceSections: () => ({ ready: true, plan: { status: 'ready', feature: () => false }, visible: () => false }),
 }));
@@ -125,7 +126,10 @@ vi.mock('@/hooks/useConversations', () => ({
     mutateAsync: async (vars: (typeof db.sent)[number]) => {
       db.sent.push(vars);
       const answer = db.sends.shift();
-      if (answer instanceof Error) throw answer;
+      if (answer instanceof Error) {
+        vars.onFailed(answer);
+        throw answer;
+      }
       return answer ?? { ok: true };
     },
   }),

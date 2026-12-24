@@ -25,7 +25,9 @@ vi.mock('../../../server/services/channels/mailOAuthState.js', () => ({
 vi.mock('../../../server/services/plugins/state.js', () => ({
   getInstallation: async (_c: unknown, workspaceId: string) => (workspaceId === WS ? { id: 'inst-yahoo', status: 'installed' } : null),
   installPlugin: async () => ({ id: 'inst-yahoo', status: 'installed' }),
+  getInstallationById: async (_c: unknown, id: string) => ({ id, workspace_id: WS, plugin_id: 'yahoomail', status: 'installed' }),
   setInstallationStatus: async () => {},
+  switchOnConnected: async () => {},
 }));
 vi.mock('../../../server/services/plugins/secrets.js', () => ({
   storePluginSecret: async (_c: unknown, id: string, _k: string, value: string) => { state.secrets.set(id, value); },

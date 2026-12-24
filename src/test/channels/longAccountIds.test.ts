@@ -38,7 +38,8 @@ vi.mock('../../../server/services/billing/planStops.js', async (importOriginal) 
 const X_ID = '1234567890123456789';
 const IG_ID = '17841405822304915';
 const provider = vi.hoisted(() => ({ accountId: '' as string, dms: [] as any[] }));
-vi.mock('../../../worker/channels/botApi.js', () => ({
+vi.mock('../../../worker/channels/botApi.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   botApiFor: () => ({
     getMe: async () => ({ id: provider.accountId, username: 'shop', firstName: 'Shop' }),
   }),
@@ -46,21 +47,23 @@ vi.mock('../../../worker/channels/botApi.js', () => ({
 vi.mock('../../../channels/providers/x/client.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   // The client answers oldest first.
-  pollDmEvents: async () => ({ newest: [...provider.dms].reverse(), older: [], cutShort: false }),
+  pollDmEvents: async () => ({ events: [...provider.dms].reverse(), pages: 1, complete: true }),
 }));
 
 const setup = await import('../../../server/services/channels/telegram/setup.js');
 const { storePluginSecret } = await import('../../../server/services/plugins/secrets.js');
 const { botProvider } = await import('../../../shared/channels/botProviders.js');
 const { internalChannelsRouter } = await import('../../../server/routes/internalChannels.js');
+const { xEventIdAt } = await import('../../../shared/channels/xDmEvent.js');
 const { __channelsWorkerTesting } = await import('../../../worker/channels/index.js');
 
 const xCredential = (accessToken: string) =>
   JSON.stringify({ api_key: 'key-0123456789', api_secret: 'secret-0123456789', access_token: accessToken, access_token_secret: 'token-secret-0123' });
 const igCredential = JSON.stringify({ ig_account_id: IG_ID, access_token: 'EAAtoken1234567890123456789' });
 
-const dm = (id: string, senderId: string, text: string) => ({
-  id, text, senderId, eventType: 'MessageCreate', createdAt: '2026-12-01T10:00:00.000Z',
+const idOf = (n: string) => String(BigInt(xEventIdAt(Date.now() + 1000)) + BigInt(n));
+const dm = (n: string, senderId: string, text: string) => ({
+  id: idOf(n), text, senderId, eventType: 'MessageCreate', createdAt: '2026-12-01T10:00:00.000Z',
   dmConversationId: 'dm-1', senderUsername: null, mediaUrls: [],
 });
 
@@ -92,7 +95,7 @@ describe('a provider account id longer than a JavaScript number holds', () => {
     expect(await connect(integration, xCredential('user-token'))).toMatchObject({ status: 'succeeded' });
     expect(db.integration(integration.id)!.external_account_id).toBe(X_ID);
     expect(db.jobs.find((job) => job.job_type === 'x_poll_dm_events')!.payload)
-      .toEqual({ self_user_id: X_ID, since: expect.any(String), last_event_id: null });
+      .toEqual({ self_user_id: X_ID, since: expect.stringMatching(/^\d+$/) });
 
     provider.dms = [dm('2', X_ID, 'our own reply'), dm('1', '42', 'a customer question')];
     await __channelsWorkerTesting.processBatch();
@@ -133,7 +136,7 @@ describe('a provider account id longer than a JavaScript number holds', () => {
     await __channelsWorkerTesting.processBatch();
     expect(inbound.processed.map((message) => message.text)).toEqual(['a customer question']);
     expect(db.jobs.filter((job) => job.job_type === 'x_poll_dm_events' && job.status === 'pending').map((job) => job.payload))
-      .toEqual([{ self_user_id: X_ID, since: null, last_event_id: '2' }]);
+      .toEqual([{ self_user_id: X_ID, since: provider.dms[0].id }]);
     expect(db.integration(integration.id)!.external_account_id).toBe(X_ID);
   });
 
@@ -143,7 +146,7 @@ describe('a provider account id longer than a JavaScript number holds', () => {
     await storePluginSecret(config, 'inst-1', botProvider('x').secretKeys.live, 'not a credential envelope');
     await __channelsWorkerTesting.processBatch();
     expect(db.jobs.filter((job) => job.job_type === 'x_poll_dm_events' && job.status === 'pending').map((job) => job.payload))
-      .toEqual([{ self_user_id: X_ID, since: expect.any(String), last_event_id: null }]);
+      .toEqual([{ self_user_id: X_ID, since: expect.stringMatching(/^\d+$/), failures: 1 }]);
   });
 
   it('a connect that reports no account id is refused', async () => {

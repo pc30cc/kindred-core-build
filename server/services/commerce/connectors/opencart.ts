@@ -52,6 +52,7 @@ import {
   type TrackingResult,
 } from '../../../../shared/commerce/types.js';
 import { commerceHttpRequest } from '../httpClient.js';
+import { StoreAnswerError } from '../storeAnswer.js';
 import { buildSignedHeaders } from '../signing.js';
 import { dialectForProtocol, headerName, LEGACY_DIALECT, type PluginDialect } from '../pluginDialect.js';
 import { sanitizeCommerceText, boundedArray } from '../sanitize.js';
@@ -219,7 +220,9 @@ export class OpenCartConnector implements DirectCommerceConnector {
       // Only a server-side failure of a read is worth one more try — never
       // authentication, permission, validation or not-found.
       if (attempt === 0 && res.status >= 500 && res.status !== 503 && ctx.deadlineAt - Date.now() >= MIN_RETRY_BUDGET_MS) continue;
-      throw new CommerceError(code, `store answered ${res.status}${json.error ? ` ${str(json.error, 40)}` : ''}`);
+      // Every answer of the extension carries `_meta`, but for the one that says its files are gone.
+      const ours = !!json._meta || json.error === 'extension_not_installed';
+      throw new StoreAnswerError(code, res.status, (ours && str(json.error, 40)) || null);
     }
     throw new CommerceError('commerce_live_unavailable', 'store unavailable');
   }

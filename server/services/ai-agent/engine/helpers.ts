@@ -18,6 +18,7 @@ import type { LogRunInput } from '../logs.js';
 import type { MaybeRunResult } from './types.js';
 import { textMatchesLocale } from '../../platformRegion.js';
 import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../../shared/systemMessages.js';
+import { isBotProvider } from '../../../../shared/channels/botProviders.js';
 import { pickHandoffOfflineMessage, hasOfflineContactCapability } from '../runtime/templates.js';
 import { evaluateMessageTriggers } from '../runtime/triggerRuntime.js';
 import { evaluateWorkflows, buildWorkflowMetadata } from '../runtime/workflowRuntime.js';
@@ -93,9 +94,9 @@ export async function resolveHandoffAckMessage(
   }
   if (!offline) return onlineMessage;
 
-  // Channel conversations (Telegram) speak the operator-authored offline copy
-  // from the plugin, so the visitor sees exactly one consistent away message
-  // instead of "connecting you to an agent" followed by the offline screen.
+  // Messenger conversations speak the operator-authored offline copy of their
+  // plugin, so the visitor sees exactly one consistent away message instead of
+  // "connecting you to an agent" followed by the offline screen.
   const channelBody = conversationId
     ? await resolveChannelOfflineBody(config, workspaceId, conversationId, locale).catch(() => null)
     : null;
@@ -117,7 +118,7 @@ export async function resolveHandoffAckMessage(
   }
 }
 
-/** Telegram (and future channel) offline copy, straight from plugin settings. */
+/** A messenger's own offline copy, straight from its plugin's settings. */
 async function resolveChannelOfflineBody(
   config: ServerConfig,
   workspaceId: string,
@@ -131,15 +132,16 @@ async function resolveChannelOfflineBody(
     .eq('id', conversationId)
     .maybeSingle();
   const metadata = (data as { metadata?: Record<string, unknown> | null } | null)?.metadata || {};
-  if (metadata.channel !== 'telegram') return null;
+  const provider = metadata.channel;
+  if (!isBotProvider(provider)) return null;
   const [{ getInstallation }, telegram] = await Promise.all([
     import('../../plugins/state.js'),
     import('../../channels/telegram/settings.js'),
   ]);
-  const installation = await getInstallation(config, workspaceId, 'telegram');
+  const installation = await getInstallation(config, workspaceId, provider);
   if (!installation) return null;
   const settings = telegram.parseTelegramSettings(installation.settings);
-  const key = settings.menu?.lockWhenOffline ? 'offlineLocked' : 'offlineNotice';
+  const key = telegram.locksWritingWhenAway(settings, provider) ? 'offlineLocked' : 'offlineNotice';
   const body = telegram.resolveLocalizedMessage(settings, locale, key, locale);
   return body && body.trim() ? body : null;
 }

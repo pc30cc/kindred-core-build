@@ -139,7 +139,7 @@ describe('t() fills the brand per edition', () => {
   });
 
   it('International: the platform\'s own name, live when the config arrives, and cached', () => {
-    render(<I18nProvider initialLocale="en" initialTranslations={en}><Probe k="commerceAuthorize.expired" /></I18nProvider>);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><Probe k="plugins.previousEdition.download" /></I18nProvider>);
     act(() => setPlatformBrand({
       edition: 'international',
       localized: [{ locale: 'en', platform_name: 'RESPOK' }],
@@ -147,7 +147,7 @@ describe('t() fills the brand per edition', () => {
       supportEmail: 'support@respok.app',
     }));
     expect(screen.getByTestId('out').textContent)
-      .toBe('This pairing link has expired — go back to your WordPress admin and click "Connect to RESPOK" again.');
+      .toBe('Download the RESPOK plugin');
     expect(brandTokens('en').brand).toBe('RESPOK');
     expect(JSON.parse(localStorage.getItem(BRAND_CACHE_KEY) || '{}').names).toEqual({ en: 'RESPOK' });
   });

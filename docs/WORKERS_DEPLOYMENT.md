@@ -160,6 +160,11 @@ spell:
 | `commerce-sync`     | `COMMERCE_WORKER_MAX_IDLE_POLL_MS`   | `30000` |
 | channels            | `CHANNELS_MAX_IDLE_POLL_MS`          | `4000`  |
 | `regression-runner` | `REGRESSION_WORKER_MAX_IDLE_POLL_MS` | `60000` |
+| `channels`          | `CHANNELS_MAX_IDLE_POLL_MS`          | `5000`  |
+
+The channels worker's is short because people wait on it: a customer's first
+message, a reply, a connect in the panel. An idle poll there is one probe of
+an index and writes nothing.
 
 The Channels Worker's is short on purpose: a customer's message, the team's
 reply and the connecting of a bot all wait on that queue.

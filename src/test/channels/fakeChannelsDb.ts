@@ -72,6 +72,10 @@ export class FakeChannelsDb {
   jobs: Row[] = [];
   /** `conversation_messages`, each with its conversation embedded: `{ id, conversation_id, metadata, conversations: { workspace_id } }`. */
   messages: Row[] = [];
+  /** `conversation_attachments`. */
+  attachments: Row[] = [];
+  /** `workspace_plugin_installations`; one that is not here is not switched off. */
+  installations: Row[] = [];
   /** How often each table was read. */
   reads: Record<string, number> = {};
   /** Forces the next update of a table to fail (DB transition failure tests). */
@@ -87,6 +91,8 @@ export class FakeChannelsDb {
     this.operations = [];
     this.jobs = [];
     this.messages = [];
+    this.attachments = [];
+    this.installations = [];
     this.reads = {};
     this.failNextUpdate = null;
     this.failNextInsert = null;
@@ -141,6 +147,8 @@ export class FakeChannelsDb {
     if (table === 'channel_provider_operations') return this.operations;
     if (table === 'channel_jobs') return this.jobs;
     if (table === 'conversation_messages') return this.messages;
+    if (table === 'conversation_attachments') return this.attachments;
+    if (table === 'workspace_plugin_installations') return this.installations;
     if (table === 'channel_delivery_attempts') return [];
     throw new Error(`FakeChannelsDb: unsupported table ${table}`);
   }
@@ -196,6 +204,10 @@ export class FakeChannelsDb {
       const project = (row: Row) =>
         row && projected ? Object.fromEntries(projected.map((c) => [c, row[c]])) : row;
       const api: any = {
+        neq(col: string, value: unknown) {
+          filters.push((row) => valueOf(row, col) !== value);
+          return api;
+        },
         eq(col: string, value: unknown) {
           filters.push((row) => valueOf(row, col) === value);
           return api;
@@ -311,6 +323,9 @@ export class FakeChannelsDb {
           delete() {
             const filters: Array<(row: Row) => boolean> = [];
             const runner: any = {
+              select() {
+                return runner;
+              },
               eq(col: string, value: unknown) {
                 filters.push((row) => row[col] === value);
                 return runner;

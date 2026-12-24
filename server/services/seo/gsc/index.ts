@@ -233,16 +233,32 @@ export async function getConnectionInfo(config: ServerConfig, workspaceId: strin
   };
 }
 
+/** Yes also when it cannot be told: the address is unknown when Google did not say it at connecting. */
+async function accountUsedElsewhere(sb: ReturnType<typeof getServiceClient>, workspaceId: string, address: string | null): Promise<boolean> {
+  if (!address) return true;
+  const [mailbox, searchConsole] = await Promise.all([
+    sb.from('channel_integrations').select('id').eq('provider', 'gmail').eq('external_account_id', address).limit(1),
+    sb.from('seo_gsc_connections').select('id').eq('google_account_email', address).neq('workspace_id', workspaceId).limit(1),
+  ]);
+  return !!mailbox.error || !!searchConsole.error || (mailbox.data ?? []).length > 0 || (searchConsole.data ?? []).length > 0;
+}
+
 export async function disconnectGsc(config: ServerConfig, workspaceId: string): Promise<void> {
   const row = await loadConnectionRow(config, workspaceId);
   if (!row) return;
+  const sb = getServiceClient(config);
   try {
-    const refreshToken = decryptPluginSecret(row.refresh_token_envelope, config.pluginSecretsMasterKey);
-    await adapter().revokeToken(refreshToken);
+    // Gmail (Plugins) connects through the same Google app, and Google takes
+    // back everything an account gave an app when one of its tokens is
+    // revoked: with the same address connected as a mailbox, or connected to
+    // Search Console in another workspace, only our own copy of this key goes.
+    if (!(await accountUsedElsewhere(sb, workspaceId, row.google_account_email))) {
+      const refreshToken = decryptPluginSecret(row.refresh_token_envelope, config.pluginSecretsMasterKey);
+      await adapter().revokeToken(refreshToken);
+    }
   } catch {
     // Best-effort revoke; the local row is removed regardless below.
   }
-  const sb = getServiceClient(config);
   const { error } = await sb.from('seo_gsc_connections').delete().eq('workspace_id', workspaceId);
   accessTokenCache.delete(workspaceId);
   if (error) throw new GscError('gsc_provider_error');

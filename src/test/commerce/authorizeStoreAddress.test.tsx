@@ -11,6 +11,7 @@ import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
 vi.mock('@/hooks/useWorkspace', () => ({ useWorkspaces: () => ({ data: [{ id: 'ws-1', name: 'Shop' }] }) }));
+vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
 
 import CommerceAuthorizePage from '@/pages/CommerceAuthorizePage';
 
@@ -18,7 +19,7 @@ const ORIGIN = 'https://example.com';
 let pairing: Record<string, unknown>;
 
 beforeEach(() => {
-  vi.spyOn(global, 'fetch').mockImplementation((async () => ({ ok: true, status: 200, json: async () => ({ redirectUri: `${ORIGIN}/cb`, requestedOrigin: ORIGIN, expired: false, ...pairing }) })) as unknown as typeof fetch);
+  vi.spyOn(global, 'fetch').mockImplementation(async () => new Response(JSON.stringify({ redirectUri: `${ORIGIN}/cb`, requestedOrigin: ORIGIN, expired: false, used: false, ...pairing })));
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -31,16 +32,16 @@ async function described(over: Record<string, unknown>): Promise<string> {
       </QueryClientProvider>
     </I18nProvider>,
   );
-  return (await screen.findByText(/https:\/\/example\.com/)).textContent ?? '';
+  // The page names a store without the protocol.
+  return (await screen.findByText(/^example\.com/)).textContent ?? '';
 }
 
 describe('the store on the consent screen', () => {
   it.each([
-    ['a WooCommerce shop in a folder', { providerType: 'woocommerce', storeUrl: `${ORIGIN}/shop` }, `${ORIGIN}/shop`],
-    ['a WooCommerce shop that named no address', { providerType: 'woocommerce', storeUrl: null }, ORIGIN],
-    ['an OpenCart store', { providerType: 'opencart', storeUrl: `${ORIGIN}/oc/` }, `${ORIGIN}/oc/`],
+    ['a WooCommerce shop in a folder', { providerType: 'woocommerce', storeUrl: `${ORIGIN}/shop` }, 'example.com/shop'],
+    ['a WooCommerce shop that named no address', { providerType: 'woocommerce', storeUrl: null }, 'example.com'],
+    ['an OpenCart store', { providerType: 'opencart', storeUrl: `${ORIGIN}/oc/` }, 'example.com/oc'],
   ])('%s', async (_name, over, address) => {
-    const text = await described(over);
-    expect(text.match(/https:\/\/[^\s"”»]*/)?.[0].replace(/[.,]$/, '')).toBe(address);
+    expect(await described(over)).toBe(address);
   });
 });

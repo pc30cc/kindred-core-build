@@ -5,11 +5,17 @@
  */
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
+import { MessagingPanel } from '@/features/plugins/messaging/MessagingPanel';
+import type { PluginPanelSection } from '@/features/plugins/panel';
+import type { BotProviderId } from '../../../shared/channels/botProviders';
+import { statusOf } from './messengerStatus';
+import { labelled } from './messengerPages';
+import { plugin } from './pluginsPages';
 
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -20,12 +26,9 @@ vi.mock('@/hooks/usePlatformRegion', () => ({ usePlatformRegion: () => ({ allowe
 vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ edition: 'international' }) }));
 vi.mock('@/themes/usePanelTheme', () => ({ usePanelTheme: () => ({ theme: 'default' }) }));
 
-const { TelegramConfigPanel } = await import('@/components/plugins/TelegramConfigPanel');
 const { WooCommerceConfigPanel } = await import('@/components/plugins/WooCommerceConfigPanel');
 const { WhmcsConfigPanel } = await import('@/components/plugins/WhmcsConfigPanel');
 const { OpenCartConfigPanel } = await import('@/components/plugins/OpenCartConfigPanel');
-const { GmailConfigPanel } = await import('@/components/plugins/GmailConfigPanel');
-const { YahooConfigPanel } = await import('@/components/plugins/YahooConfigPanel');
 const { GmailAdminSetupCard } = await import('@/components/plugins/GmailAdminSetupCard');
 const { YahooAdminSetupCard } = await import('@/components/plugins/YahooAdminSetupCard');
 const { ChannelsRuntimePanel } = await import('@/components/plugins/ChannelsRuntimePanel');
@@ -34,10 +37,9 @@ const { PluginLogsTable } = await import('@/components/plugins/PluginLogsTable')
 const { default: PluginsPage } = await import('@/pages/app/PluginsPage');
 const { default: PluginDetailPage } = await import('@/pages/app/PluginDetailPage');
 
-const TELEGRAM = {
-  id: 'telegram', category: 'channels', version: '1.0.0', status: 'available', rolloutStatus: 'ga',
-  installed: true, planAllowed: true, installable: true, maintenanceMode: false,
-};
+const Messenger = ({ id = 'telegram', section = 'setup' }: { id?: BotProviderId; section?: PluginPanelSection }) => (
+  <MessagingPanel workspaceId="ws-1" plugin={plugin(id, 'setup')} section={section} canSetUp finishing={false} onChanged={async () => {}} />
+);
 /** What each address answers; every other one fails. */
 let answers: Array<[RegExp, unknown]>;
 const posts: Array<{ url: string; body: Record<string, unknown> }> = [];
@@ -71,16 +73,17 @@ function show(node: ReactNode, at = '/shop/plugins/telegram') {
   );
 }
 
-const READS: Array<[string, () => ReactNode, number]> = [
+const READS: Array<[name: string, node: () => ReactNode, reads: number, at?: string]> = [
   ['the plugins page', () => <PluginsPage />, 1],
   ['a plugin\'s page', () => <PluginDetailPage />, 1],
-  ['the bot panel\'s connection', () => <TelegramConfigPanel workspaceId="ws-1" section="connection" />, 1],
-  ['the bot panel\'s messages', () => <TelegramConfigPanel workspaceId="ws-1" section="messages" />, 1],
+  ['the bot panel\'s connection', () => <Messenger />, 1],
+  ['the bot panel\'s messages', () => <Messenger section="messages" />, 1],
   ['the WooCommerce panel', () => <WooCommerceConfigPanel workspaceId="ws-1" />, 1],
   ['the WHMCS panel', () => <WhmcsConfigPanel workspaceId="ws-1" />, 1],
   ['the OpenCart panel', () => <OpenCartConfigPanel workspaceId="ws-1" />, 1],
-  ['the Gmail panel', () => <GmailConfigPanel workspaceId="ws-1" />, 1],
-  ['the Yahoo panel', () => <YahooConfigPanel workspaceId="ws-1" />, 1],
+  // A mailbox's panel is drawn from the plugin's own page, which reads it.
+  ['the Gmail page', () => <PluginDetailPage />, 1, '/shop/plugins/gmail'],
+  ['the Yahoo page', () => <PluginDetailPage />, 1, '/shop/plugins/yahoomail'],
   ['the Gmail setup card', () => <GmailAdminSetupCard />, 1],
   ['the Yahoo setup card', () => <YahooAdminSetupCard />, 1],
   ['the activity log', () => <PluginLogsTable pluginId="telegram" scope="admin" />, 1],
@@ -88,20 +91,22 @@ const READS: Array<[string, () => ReactNode, number]> = [
   ['the channels runtime panel', () => <ChannelsRuntimePanel />, 2],
 ];
 
+const RETRY = new RegExp(`^(${en.common.retry}|${en.plugins.list.retry})$`);
+
 describe('a read that failed', () => {
-  it.each(READS)('%s says so and asks again', async (_name, node, reads) => {
-    show(node());
-    const notices = await screen.findAllByRole('alert');
-    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(reads));
-    expect(notices[0].textContent).toContain(en.common.loadFailed);
+  it.each(READS)('%s says so and asks again', async (_name, node, reads, at) => {
+    show(node(), at);
+    // Each page has its own words for it; the way to ask again is on every one.
+    const again = await screen.findAllByRole('button', { name: RETRY });
+    await waitFor(() => expect(screen.getAllByRole('button', { name: RETRY })).toHaveLength(reads));
     // Nothing of an empty state is on the page beside it.
     for (const empty of [
-      en.plugins.catalogEmpty, en.plugins.error.unknown_plugin, en.plugins.gmail.notConfigured, en.plugins.yahoomail.notConfigured,
+      en.plugins.errors.unknown_plugin.title, en.plugins.errors.not_connected.title, en.plugins.errors.not_configured.title,
       en.plugins.admin.gmailSetup.missing, en.plugins.logs.empty, en.plugins.runtime.noWorkers, en.plugins.runtime.noIntegrations,
       en.plugins.opencart.connect.title,
     ]) expect(screen.queryByText(empty), empty).toBeNull();
     const asked = vi.mocked(fetch).mock.calls.length;
-    fireEvent.click(screen.getAllByRole('button', { name: en.common.retry })[0]);
+    fireEvent.click(again[0]);
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(asked));
   });
 
@@ -120,60 +125,62 @@ describe('a read that failed', () => {
   });
 });
 
-describe('uninstalling a plugin', () => {
-  it.each([['the plugins page', () => <PluginsPage />], ['the plugin\'s page', () => <PluginDetailPage />]])('%s asks first', async (_name, node) => {
-    answers = [[/catalog|\/plugins(\?|$)/, { items: [TELEGRAM] }], [/status/, { installed: true, hasToken: false, integration: null }]];
-    const ask = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-    show(node());
-    const button = await screen.findByRole('button', { name: en.plugins.action.uninstall });
+describe('removing a plugin', () => {
+  it('is offered on its own page only, and asks first', async () => {
+    answers = [[/catalog/, { items: [plugin('telegram', 'active')] }], [/status/, statusOf('telegram', true)]];
+    show(<PluginsPage />);
+    await screen.findByText('Telegram');
+    expect(screen.queryByRole('button', { name: en.plugins.remove.action })).toBeNull();
+    cleanup();
+
+    show(<PluginDetailPage />);
+    const button = await screen.findByRole('button', { name: en.plugins.remove.action });
     fireEvent.click(button);
-    expect(ask).toHaveBeenLastCalledWith(en.plugins.confirmUninstall.replace('{{name}}', 'Telegram'));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: en.plugins.remove.cancel }));
     expect(posts).toEqual([]);
     fireEvent.click(button);
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: en.plugins.remove.confirm }));
     await waitFor(() => expect(posts.map((p) => p.url)).toEqual([expect.stringMatching(/uninstall/)]));
   });
 });
 
 describe("a plugin's page on a phone", () => {
-  it('scrolls its tab strip alone, and puts the button of its header under the text', async () => {
-    answers = [[/catalog|\/plugins(\?|$)/, { items: [TELEGRAM] }], [/status/, { installed: true, hasToken: false, integration: null }]];
+  it('scrolls its tab strip alone, and has the tools of its header in their own place', async () => {
+    answers = [[/catalog/, { items: [plugin('telegram', 'active')] }], [/status/, statusOf('telegram', true)]];
     show(<PluginDetailPage />);
-    const strip = await screen.findByRole('tablist');
-    expect(strip).toHaveClass('max-w-full', 'overflow-x-auto', 'justify-start');
-    expect(document.querySelector('[data-hero-tools]')).toHaveClass('w-full', 'sm:w-auto');
+    expect(await screen.findByRole('tablist')).toHaveClass('w-full', 'overflow-x-auto', 'justify-start');
+    expect(document.querySelector('[data-hero-tools]')).not.toBeNull();
   });
 });
 
 describe('the Meta app secret', () => {
   const token = 'EAAG'.repeat(8);
   it.each([
-    ['whatsapp', en.plugins.whatsapp.phoneNumberId, en.plugins.whatsapp.accessToken],
-    ['instagram', en.plugins.instagram.accountId, en.plugins.instagram.accessToken],
-  ] as const)('%s: goes with the connect request when it is given', async (provider, idLabel, tokenLabel) => {
-    answers = [[/status/, { installed: true, hasToken: false, integration: null }]];
-    show(<TelegramConfigPanel workspaceId="ws-1" section="connection" provider={provider} />);
-    fireEvent.change(await screen.findByLabelText(idLabel), { target: { value: '123456789' } });
-    fireEvent.change(screen.getByLabelText(tokenLabel), { target: { value: token } });
-    const secret = screen.getByLabelText(en.plugins.whatsapp.appSecret) as HTMLInputElement;
+    ['whatsapp', { phone_number_id: '123456789012345', business_account_id: '123456789012346', access_token: token }],
+    ['instagram', { ig_account_id: '17841405822304914', access_token: token }],
+  ] as const)('%s: goes with the connect request when it is given', async (provider, given) => {
+    answers = [[/status/, statusOf(provider, false)]];
+    show(<Messenger id={provider} />);
+    const texts = en.plugins[provider].field as Record<string, { label: string }>;
+    const field = (key: string) => screen.findByLabelText<HTMLInputElement>(labelled(texts[key].label));
+    const secret = await field('app_secret');
     expect(secret.type).toBe('password');
-    fireEvent.click(screen.getByRole('button', { name: en.plugins.action.connect }));
+    for (const [key, value] of Object.entries(given)) fireEvent.change(await field(key), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: en.plugins.messenger.connect.submit }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].body).not.toHaveProperty('app_secret');
-    await waitFor(() => expect((screen.getByLabelText(tokenLabel) as HTMLInputElement).value).toBe(''));
 
-    fireEvent.change(screen.getByLabelText(tokenLabel), { target: { value: token } });
-    fireEvent.change(secret, { target: { value: ' 0123abcd ' } });
-    fireEvent.click(screen.getByRole('button', { name: en.plugins.action.connect }));
+    await waitFor(() => expect(secret).toBeEnabled());
+    fireEvent.change(secret, { target: { value: ' 0123abcd0123abcd ' } });
+    fireEvent.click(screen.getByRole('button', { name: en.plugins.messenger.connect.submit }));
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1].body.app_secret).toBe('0123abcd');
-    // It is a credential like the token: gone from the page once it is stored.
-    await waitFor(() => expect(secret.value).toBe(''));
+    expect(posts[1].body.app_secret).toBe('0123abcd0123abcd');
   });
 
   it('is not asked of a bot without one', async () => {
-    answers = [[/status/, { installed: true, hasToken: false, integration: null }]];
-    show(<TelegramConfigPanel workspaceId="ws-1" section="connection" />);
-    await screen.findByLabelText(en.plugins.telegram.botToken);
-    expect(screen.queryByLabelText(en.plugins.whatsapp.appSecret)).toBeNull();
+    answers = [[/status/, statusOf('telegram', false)]];
+    show(<Messenger />);
+    await screen.findByLabelText(labelled(en.plugins.telegram.field.bot_token.label));
+    expect(screen.queryByLabelText(labelled(en.plugins.whatsapp.field.app_secret.label))).toBeNull();
   });
 });

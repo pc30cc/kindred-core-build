@@ -66,8 +66,9 @@ Flow:
 
 1. **Connect:** OAuth stores the refresh token and starts `users.watch`
    (`INBOX`). Nothing is imported. The provider's callback exchanges
-   nothing: it hands the code and state to the panel (`/email?mail_oauth=`),
-   which finishes with the signed-in member's session
+   nothing: it hands the code and state to the page the sign-in started from
+   (the Email page or the mailbox's page in Plugins, `?mail_oauth=`), which
+   finishes with the signed-in member's session
    (`POST /api/plugins/{gmail,yahoo}/oauth/complete`), and only the member
    who started the connect can (`server/services/channels/mailOAuthState.ts`;
    a consent link sent to someone else connects nothing).
@@ -163,11 +164,11 @@ A workspace may have a connected Gmail and a connected Yahoo at once.
 
 - **Pick one:** every `/api/email-inbox/:workspaceId/*` route (POSTs
   included) takes an optional query parameter `provider=gmail|yahoo`. Named,
-  only that mailbox is used: not connected → the usual
-  `email_not_connected` (409), and `GET threads` answers an empty list with
-  `connected: false` (an older app reads the empty list). Any
-  other non-empty value → 400 `invalid_provider`. Without it: Gmail first,
-  then Yahoo.
+  only that mailbox is used: not connected, switched off in Plugins or not in
+  the plan → the usual `email_not_connected` (409). Any other non-empty value
+  → 400 `invalid_provider`. Without it: Gmail first, then Yahoo, and
+  `GET threads` answers an empty list with `connected: false` when neither is
+  open (the Mac and Windows apps name none).
 - **List them:** `GET /api/email-inbox/:workspaceId/mailboxes` →
   `{ "mailboxes": [{ "provider": "gmail", "address": "me@gmail.com",
   "status": "connected", "unread": 12 }, { "provider": "yahoo", … }] }` —

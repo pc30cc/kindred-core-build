@@ -13,7 +13,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const state = vi.hoisted(() => ({
-  gmail: null as (() => Promise<unknown>) | null,
+  catalog: null as (() => Promise<unknown>) | null,
   thread: null as (() => Promise<unknown>) | null,
   changes: [] as Array<{ since: string; answer: (historyId: string) => void }>,
   onEvent: null as ((payload: Record<string, unknown>) => void) | null,
@@ -23,6 +23,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (k: string) => k, locale: 'en', dir: 'ltr' }), useI18n: () => ({ t: (k: string) => k, dir: 'ltr' }) }));
 vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'shop' } }),
+  useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'shop' }),
   useWorkspacePath: () => (path: string) => path,
 }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
@@ -45,8 +46,6 @@ vi.mock('@/lib/emailCache', async (importOriginal) => ({
 }));
 vi.mock('@/lib/emailInbox-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/emailInbox-api')>()),
-  getGmailConnection: () => state.gmail!(),
-  getYahooConnection: async () => ({ connection: { connected: false } }),
   listEmailThreads: async () => ({ threads: [], historyId: null }),
   getEmailThread: () => state.thread!(),
   getEmailChanges: (_ws: string, since: string) => new Promise((done) => {
@@ -54,12 +53,18 @@ vi.mock('@/lib/emailInbox-api', async (importOriginal) => ({
   }),
 }));
 
-const { EmailInboxApiError } = await import('@/lib/emailInbox-api');
+vi.mock('@/lib/plugins-api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/plugins-api')>();
+  return { ...real, pluginsApi: { ...real.pluginsApi, catalog: () => state.catalog!() } };
+});
+
+const { PluginApiError } = await import('@/lib/plugins-api');
+const { mailCatalog } = await import('./mailCatalog');
 const { cursorKey } = await import('@/lib/emailCache');
 const { useEmailMailboxSync } = await import('@/hooks/useEmailInbox');
 const { default: EmailInboxPage } = await import('@/pages/app/email/EmailInboxPage');
 
-const CONNECTED = { connection: { connected: true, emailAddress: 'team@shop.example', status: 'connected' } };
+const CONNECTED = { items: mailCatalog({ gmail: 'team@shop.example' }) };
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 function openPage(path = '/email/t1') {
@@ -76,8 +81,8 @@ function openPage(path = '/email/t1') {
 }
 
 beforeEach(() => {
-  state.gmail = async () => CONNECTED;
-  state.thread = async () => { throw new EmailInboxApiError(500, { error: 'email_provider_error' }); };
+  state.catalog = async () => CONNECTED;
+  state.thread = async () => { throw new PluginApiError('email_provider_error', 500); };
   state.changes = [];
   state.onEvent = null;
   state.cursor = '100';
@@ -86,11 +91,11 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('a failed read', () => {
   it('of the connection does not offer to connect a mailbox, and asks again on "retry"', async () => {
-    state.gmail = async () => { throw new EmailInboxApiError(500, null); };
+    state.catalog = async () => { throw new PluginApiError(null, 500); };
     openPage('/email');
     const retry = await screen.findByText('emailInbox.retry');
     expect(document.querySelector('[data-email="connect"]')).toBeNull();
-    state.gmail = async () => CONNECTED;
+    state.catalog = async () => CONNECTED;
     fireEvent.click(retry);
     expect(await screen.findByText('team@shop.example')).toBeTruthy();
   });
@@ -107,7 +112,7 @@ describe('a failed read', () => {
   });
 
   it('of a mail that is gone offers the list, not another try', async () => {
-    state.thread = async () => { throw new EmailInboxApiError(404, { error: 'email_thread_not_found' }); };
+    state.thread = async () => { throw new PluginApiError('email_thread_not_found', 404); };
     openPage();
     expect(await screen.findByText('emailInbox.threadNotFound')).toBeTruthy();
     expect(document.querySelectorAll('[data-email="reader"] button')).toHaveLength(1);

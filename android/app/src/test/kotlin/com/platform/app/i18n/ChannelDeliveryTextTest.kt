@@ -30,6 +30,10 @@ class ChannelDeliveryTextTest {
         assertEquals("Not delivered: the customer has blocked this channel", text("telegram_403"))
         assertEquals("Not delivered: more than 24 hours since the customer last wrote", text("131047"))
         assertEquals("The file could not be delivered", text("instagram_file"))
+        assertEquals("Not delivered: the channel is disconnected", text("not_connected"))
+        assertEquals("Not delivered: the customer has blocked this channel", text("instagram_551"))
+        assertEquals("Not delivered: more than 24 hours since the customer last wrote", text("whatsapp_131047"))
+        assertEquals("The file could not be delivered", text("whatsapp_131053"))
         assertEquals("Not delivered to the customer", text("instagram_403"))
         assertEquals("Not delivered to the customer", text(null))
     }

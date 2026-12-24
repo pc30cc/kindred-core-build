@@ -340,7 +340,7 @@ const sendSchema = z.object({
     filename: z.string().min(1).max(200),
     content_type: z.string().min(1).max(200),
     data_base64: z.string().min(1),
-  }), 10).optional(),
+  }), 50).optional(),
 });
 
 emailInboxRouter.post('/:workspaceId/send', async (req, res) => {

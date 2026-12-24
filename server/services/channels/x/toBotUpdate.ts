@@ -18,7 +18,10 @@
  */
 
 import type { XDmEvent } from '../../../../shared/channels/xDmEvent.js';
-import { updatesPerFile, type BotUpdate } from '../updatesPerFile.js';
+import { sameAccountId } from '../../../../shared/channels/accountId.js';
+import type { MessageNotice } from '../messageParts.js';
+
+type BotUpdate = { update_id: string; message: Record<string, unknown> };
 
 /** Stable numeric-ish message id for an opaque X DM event id (a snowflake string). */
 function shortMessageId(id: string): number {
@@ -37,14 +40,19 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
 
   for (const event of events) {
     if (!event.dmConversationId || !event.senderId) continue;
-    if (selfUserId && event.senderId === selfUserId) continue;
+    if (sameAccountId(event.senderId, selfUserId)) continue;
 
+    // One message may carry several files; the envelope has room for one of a
+    // kind, so each after the first is a message of its own.
+    const files = event.mediaUrls.map(({ kind, url }): Record<string, unknown> => (kind === 'photo'
+      ? { photo: [{ file_id: url, file_size: null }] }
+      : { [kind]: { file_id: url, mime_type: null, file_name: null, file_size: null } }));
     const messageId = shortMessageId(event.id);
     const date = event.createdAt ? Math.floor(new Date(event.createdAt).getTime() / 1000) : Math.floor(Date.now() / 1000);
     const from = {
       id: event.senderId,
       is_bot: false,
-      first_name: event.senderUsername ? `@${event.senderUsername}` : event.senderId,
+      first_name: event.senderName || (event.senderUsername ? `@${event.senderUsername}` : event.senderId),
       last_name: undefined,
       username: event.senderUsername ?? undefined,
       language_code: undefined,
@@ -54,12 +62,17 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
     // becomes the Bot-API chat id every downstream feature stores and reuses.
     const chat = { id: event.dmConversationId, type: 'private' };
 
-    updates.push(...updatesPerFile({
-      updateId: event.id,
-      message: { message_id: messageId, from, chat, date },
-      text: event.text || null,
-      files: event.mediaUrls,
-    }));
+    const first = {
+      ...(event.text ? { text: event.text } : {}),
+      ...(!event.text && !files.length ? { notice: { kind: 'unsupported' } satisfies MessageNotice } : {}),
+      ...files[0],
+    };
+    [first, ...files.slice(1)].forEach((content, index) => {
+      updates.push({
+        update_id: `${event.id}${index ? `:${index + 1}` : ''}`,
+        message: { message_id: messageId, from, chat, date, ...content },
+      });
+    });
   }
 
   return updates;

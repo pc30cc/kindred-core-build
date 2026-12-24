@@ -1,133 +1,134 @@
 /**
- * A bot connect, reconnect or branding request that the server only took in
- * (202) is told as waiting, never as done: the typed credential stays, and
+ * A messenger's connect, repair or profile request that the server only took
+ * in (202) is told as waiting, never as done: the typed credential stays, and
  * the panel says how it ended once it has.
+ *
+ * @vitest-environment jsdom
  */
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
+import { statusOf } from './messengerStatus';
+import { labelled, messengerFetch, openPanel, said, type Reply } from './messengerPages';
 
-const toast = vi.hoisted(() => vi.fn());
-vi.mock('@/hooks/use-toast', () => ({ toast }));
-vi.mock('@/hooks/useWorkspace', () => ({ useWorkspacePath: () => (p: string) => `/shop${p}` }));
+const toasts = vi.hoisted(() => [] as string[]);
+vi.mock('@/lib/toast', () => {
+  const say = (kind: string) => (text: string) => void toasts.push(kind + text);
+  return { toast: { success: say(''), error: say('error: '), info: say('info: ') } };
+});
+vi.mock('@/hooks/useWorkspace', () => ({
+  useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'acme' } }),
+  useWorkspacePath: () => (path: string) => `/acme${path}`,
+}));
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePlatformRegion: () => ({ allowedLocales: ['en', 'fa', 'tr'] }) }));
 
-const { TelegramConfigPanel } = await import('@/components/plugins/TelegramConfigPanel');
-
-const PENDING = { ok: false, pending: true, operationId: 'op-1' };
-const TOKEN = '123456789:abcdefghijklmnopqrstuvwxyz';
-let operation: { status: number; body: unknown };
-let hasToken: boolean;
+const m = en.plugins.messenger;
+const TOKEN = '123456789:AAEabcdefghijklmnopqrstuvwxyz01234';
+let operation: Reply;
+let connected: boolean;
+let offline: boolean;
 const posts: { path: string; body: Record<string, unknown> }[] = [];
-
-const answer = (status: number, body: unknown) =>
-  ({ ok: status < 400, status, text: async () => JSON.stringify(body) }) as Response;
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  toast.mockClear();
+  toasts.length = 0;
   posts.length = 0;
-  hasToken = false;
-  operation = { status: 200, body: { status: 'running', reason: null, details: null } };
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    if (String(url).includes('/status')) return answer(200, { installed: true, hasToken, integration: null });
-    if (String(url).includes('/operation')) return answer(operation.status, operation.body);
-    posts.push({ path: String(url), body: JSON.parse(String(init?.body)) });
-    return answer(202, PENDING);
-  }));
+  connected = false;
+  offline = false;
+  operation = { status: 200, body: { id: 'op-1', status: 'running', errorCode: null } };
+  vi.stubGlobal('fetch', vi.fn(messengerFetch(() => statusOf('telegram', connected), (path, init) => {
+    if (path.includes('/operations/')) return operation;
+    if (offline) return { status: 503, body: { error: 'channels_worker_offline' } };
+    if (init?.method === 'POST') posts.push({ path, body: JSON.parse(String(init.body)) });
+    return { status: 202, body: { ok: false, pending: true, operationId: 'op-1' } };
+  })));
 });
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-function open(section: 'connection' | 'branding') {
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <I18nProvider initialLocale="en" initialTranslations={en}>
-        <MemoryRouter><TelegramConfigPanel workspaceId="ws-1" section={section} /></MemoryRouter>
-      </I18nProvider>
-    </QueryClientProvider>,
-  );
-}
-const titles = () => toast.mock.calls.map(([x]) => x.title);
 const nextAsk = () => act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+const waiting = () => screen.queryByText(said(m.connect.finishing.title, 'telegram'));
 
 async function connect() {
-  open('connection');
-  const field = await screen.findByLabelText(en.plugins.telegram.botToken) as HTMLInputElement;
+  openPanel('telegram', 'setup');
+  const field = await screen.findByLabelText<HTMLInputElement>(labelled(en.plugins.telegram.field.bot_token.label));
   fireEvent.change(field, { target: { value: TOKEN } });
-  fireEvent.click(screen.getByRole('button', { name: en.plugins.action.connect }));
-  await screen.findByRole('status');
+  fireEvent.click(screen.getByRole('button', { name: m.connect.submit }));
+  await waitFor(() => expect(waiting()).not.toBeNull());
   return field;
 }
 
 describe('a request the provider has not confirmed', () => {
   it('connect: waits with the token kept, then says it is connected', async () => {
     const field = await connect();
-    expect(titles()).toEqual([]);
+    expect(toasts).toEqual([]);
     expect(field.value).toBe(TOKEN);
-    operation.body = { status: 'succeeded', reason: null, details: null };
+    operation.body = { id: 'op-1', status: 'succeeded', errorCode: null };
     await nextAsk();
-    await waitFor(() => expect(titles()).toEqual(['Telegram connected successfully.']));
-    expect(field.value).toBe('');
-    expect(screen.queryByRole('status')).toBeNull();
+    await waitFor(() => expect(toasts).toEqual([en.plugins.page.connected.replace('{{name}}', 'Telegram')]));
+    expect(waiting()).toBeNull();
   });
 
   it('connect: a later refusal is told, and the token is still there', async () => {
     const field = await connect();
-    operation.body = { status: 'failed', reason: 'get_me_failed', details: 'Unauthorized' };
+    operation.body = { id: 'op-1', status: 'failed', errorCode: 'invalid_token' };
     await nextAsk();
-    await waitFor(() => expect(titles()).toEqual(['Telegram rejected this token. Check it in @BotFather and try again.']));
+    await screen.findByText(said(en.plugins.errors.invalid_token.title, 'telegram'));
+    expect(toasts).toEqual([]);
     expect(field.value).toBe(TOKEN);
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(waiting()).toBeNull();
   });
 
   it('stops waiting for an operation nobody knows', async () => {
-    await connect();
+    const field = await connect();
     operation = { status: 404, body: { error: 'not_found' } };
     await nextAsk();
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
-    expect(titles()).toEqual([]);
+    await waitFor(() => expect(waiting()).toBeNull());
+    expect(toasts).toEqual([]);
+    expect(field.value).toBe(TOKEN);
   });
 
-  it.each([
-    ['connection', () => en.plugins.action.repairWebhook, 'reconnect'],
-    ['branding', () => en.plugins.telegram.applyBranding, 'profile'],
-  ] as const)('%s: its other request is not told as done either', async (section, label, path) => {
-    hasToken = true;
-    open(section);
-    fireEvent.click(await screen.findByRole('button', { name: label() }));
-    await screen.findByRole('status');
-    expect(titles()).toEqual([]);
-    expect(posts).toHaveLength(1);
-    expect(posts[0].path).toContain(`/${path}`);
-    // The command menu is the server's to build, from the saved settings.
+  it('repair: is not told as done, and one that failed is no success', async () => {
+    connected = true;
+    openPanel('telegram', 'active');
+    const repair = await screen.findByRole('button', { name: m.care.repair });
+    fireEvent.click(repair);
+    await waitFor(() => expect(posts.map((p) => p.path)).toEqual([expect.stringContaining('/reconnect')]));
+    await nextAsk();
+    expect(toasts).toEqual([]);
+    expect(repair).toBeDisabled();
+    operation.body = { id: 'op-1', status: 'failed', errorCode: 'webhook_failed' };
+    await nextAsk();
+    await waitFor(() => expect(toasts).toEqual([expect.stringMatching(/^error: /)]));
+  });
+
+  it('profile: is not told as done either, and leaves the command menu to the server', async () => {
+    connected = true;
+    openPanel('telegram', 'active', 'profile');
+    fireEvent.change(await screen.findByLabelText(labelled(en.plugins.telegram.profile.name.label)), { target: { value: 'Example support' } });
+    fireEvent.click(screen.getByRole('button', { name: said(m.profile.save, 'telegram') }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await nextAsk();
+    expect(toasts).toEqual([]);
+    expect(posts[0].path).toContain('/profile');
+    // It is built there, from the saved settings.
     expect(posts[0].body).not.toHaveProperty('commands');
   });
 });
 
-it('diagnostics while the channel worker is away: says so in the panel\'s words', async () => {
-  hasToken = true;
-  open('connection');
-  const run = await screen.findByRole('button', { name: en.plugins.action.runDiagnostics });
-  await waitFor(() => expect(run).toBeEnabled());
-  vi.stubGlobal('fetch', vi.fn(async () => answer(503, { error: 'channels_worker_offline' })));
-  fireEvent.click(run);
-  await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ description: en.plugins.telegram.workerOffline })));
+it('a check while the channel worker is away says so in the panel\'s words', async () => {
+  connected = true;
+  offline = true;
+  openPanel('telegram', 'active');
+  fireEvent.click(await screen.findByRole('button', { name: m.care.check }));
+  expect(await screen.findByText(said(en.plugins.errors.channels_worker_offline.title, 'telegram'))).toBeInTheDocument();
 });
 
 it.each([
-  ['instagram', fa.plugins.instagram.pageId],
-  ['whatsapp', fa.plugins.whatsapp.businessAccountId],
+  ['instagram', fa.plugins.instagram.field.page_id.label],
+  ['whatsapp', fa.plugins.whatsapp.field.app_secret.label],
 ] as const)('%s: a field that may stay empty says so in the panel\'s language', async (provider, field) => {
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <I18nProvider initialLocale="fa" initialTranslations={fa}>
-        <MemoryRouter><TelegramConfigPanel workspaceId="ws-1" section="connection" provider={provider} /></MemoryRouter>
-      </I18nProvider>
-    </QueryClientProvider>,
-  );
-  expect(await screen.findByLabelText(field)).toHaveAttribute('placeholder', '(اختیاری)');
+  openPanel(provider, 'setup', 'setup', 'fa');
+  const label = (await screen.findByLabelText<HTMLInputElement>(labelled(field))).labels![0].textContent;
+  expect([fa.plugins.field.optional, fa.plugins.field.recommended].some((word) => label!.includes(word))).toBe(true);
 });

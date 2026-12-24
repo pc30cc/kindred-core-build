@@ -11,11 +11,71 @@
  * the same behaviour Telegram/Bale already have.
  */
 
-import { readButtonTap } from '../buttonTap.js';
-import { UNSUPPORTED_CONTENT } from '../sharedContent.js';
-import type { BotUpdate } from '../updatesPerFile.js';
+import { sameAccountId } from '../../../../shared/channels/accountId.js';
+import type { AddressChange } from '../customerAddress.js';
+import { catalogueOrderText } from '../messageParts.js';
+import type { BotUpdate } from '../telegram/normalize.js';
+
+/** The part of Meta's webhook body that is read here; nothing in it is taken on trust. */
+type WebhookBody = { entry?: Array<{ changes?: Array<{ value?: ChangeValue | null } | null> } | null> };
+type ChangeValue = {
+  metadata?: { phone_number_id?: unknown } | null;
+  contacts?: Array<{ wa_id?: unknown; user_id?: unknown; profile?: { name?: unknown; username?: unknown } } | null>;
+  messages?: Array<MessageEvent | null>;
+};
+type MessageEvent = Message & {
+  id?: unknown;
+  from?: unknown;
+  from_user_id?: unknown;
+  timestamp?: unknown;
+  edit?: { message?: Message };
+};
+type Media = { id?: unknown; mime_type?: unknown; filename?: unknown; caption?: unknown };
+type Message = Partial<Record<(typeof MEDIA_KINDS)[number], Media>> & {
+  type?: string;
+  text?: { body?: unknown };
+  button?: { payload?: unknown; text?: unknown };
+  interactive?: { button_reply?: { id?: unknown; title?: unknown }; list_reply?: { id?: unknown; title?: unknown } };
+  location?: { latitude?: unknown; longitude?: unknown; name?: unknown; address?: unknown };
+  contacts?: Array<ContactCard | null>;
+  order?: { text?: unknown; product_items?: unknown };
+  system?: { type?: unknown; wa_id?: unknown; new_wa_id?: unknown; user_id?: unknown; previous_user_id?: unknown };
+  unsupported?: { type?: unknown };
+};
+
+const listOf = <T>(value: T[] | null | undefined): T[] => (Array.isArray(value) ? value : []);
 
 const MEDIA_KINDS = ['image', 'document', 'audio', 'voice', 'video', 'sticker'] as const;
+
+/** Nothing a conversation can show: a reaction, a deletion, a chat that was only opened, a vote, WhatsApp's own notes. */
+const SILENT_KINDS = new Set(['reaction', 'revoke', 'request_welcome', 'system', 'pin', 'keep_in_chat', 'poll_update']);
+
+/** WhatsApp's notes that a customer goes on under another number, or under another id. */
+const NEW_ADDRESS_NOTES = new Set(['user_changed_number', 'user_changed_user_id', 'customer_changed_number']);
+
+type ContactCard = {
+  name?: { formatted_name?: string; first_name?: string };
+  phones?: Array<{ phone?: string; wa_id?: string } | null>;
+};
+
+/** The cards of a message, in Telegram's shape. */
+function contactCards(cards: Array<ContactCard | null>) {
+  return cards.map((card) => ({
+    first_name: card?.name?.formatted_name ?? card?.name?.first_name,
+    phone_number: listOf(card?.phones).map((entry) => entry?.phone ?? entry?.wa_id),
+  }));
+}
+
+/** Where a customer is reached from now on, when this is WhatsApp's note about it. */
+function addressChangeOf(event: MessageEvent | null): AddressChange | null {
+  const { type, wa_id, new_wa_id, user_id, previous_user_id } = event?.system ?? {};
+  if (event?.type !== 'system' || !NEW_ADDRESS_NOTES.has(String(type))) return null;
+  const known = (id: unknown) => (id ? String(id) : null);
+  const change = {
+    from: known(event.from), fromRef: known(previous_user_id ?? event.from_user_id), to: known(wa_id ?? new_wa_id), toRef: known(user_id),
+  };
+  return (change.from || change.fromRef) && (change.to || change.toRef) ? change : null;
+}
 
 /** Stable numeric-ish message id for a WhatsApp `wamid`. */
 function shortMessageId(wamid: string): number {
@@ -24,113 +84,73 @@ function shortMessageId(wamid: string): number {
   return hash || 1;
 }
 
-/** Message types the customer sent and WhatsApp, or this mapper, has no content for. */
-const UNSHOWN_TYPES = new Set(['unsupported', 'unknown', 'interactive']);
-
-/** The parts of a Cloud API message read below, besides its text and media. */
-type WhatsAppShared = {
-  type?: string;
-  location?: { latitude?: unknown; longitude?: unknown; name?: string; address?: string };
-  contacts?: Array<{ name?: { formatted_name?: string }; phones?: Array<{ phone?: string }> }>;
-  order?: {
-    text?: string;
-    product_items?: Array<{ product_retailer_id?: string; quantity?: number; item_price?: number; currency?: string }>;
-  };
-};
-
-type WhatsAppMedia = { id?: unknown; mime_type?: unknown; filename?: unknown; caption?: unknown };
-type WhatsAppTap = { id?: unknown; title?: unknown };
-type WhatsAppMessage = WhatsAppShared & {
-  id?: unknown;
-  from?: unknown;
-  timestamp?: unknown;
-  text?: { body?: unknown };
-  button?: { payload?: unknown; text?: unknown };
-  interactive?: { button_reply?: WhatsAppTap; list_reply?: WhatsAppTap };
-} & { [kind in (typeof MEDIA_KINDS)[number]]?: WhatsAppMedia };
-type WhatsAppContact = { wa_id?: unknown; profile?: { name?: unknown } };
-type WhatsAppChange = { value?: { contacts?: WhatsAppContact[]; messages?: WhatsAppMessage[] } };
-
-const listOf = <T>(value: T[] | undefined): T[] => (Array.isArray(value) ? value : []);
-
-/** The text of an order placed from a catalogue: the note, then its lines. */
-function orderText(order: WhatsAppShared['order']): string | null {
-  const lines = listOf(order?.product_items).map((item) => {
-    const price = item.item_price != null ? ` (${[item.item_price, item.currency].filter(Boolean).join(' ')})` : '';
-    return `🛒 ${item.quantity ?? 1} × ${item.product_retailer_id ?? ''}${price}`;
-  });
-  return [order?.text, ...lines].filter(Boolean).join('\n') || null;
-}
-
-/** A place, contact cards or a message without content, under Telegram's names (sharedContent.ts). */
-function sharedContent(message: WhatsAppShared): Record<string, unknown> {
-  if (message.location) {
-    const { latitude, longitude, name, address } = message.location;
-    return { location: { latitude: Number(latitude), longitude: Number(longitude) }, venue: { title: name, address } };
-  }
-  const cards = listOf(message.contacts);
-  if (cards.length) {
-    return {
-      contact: cards.map((card) => ({
-        first_name: card.name?.formatted_name,
-        phone_number: listOf(card.phones).map((entry) => entry.phone).filter(Boolean).join(', '),
-      })),
-    };
-  }
-  return UNSHOWN_TYPES.has(message.type ?? '') ? { [UNSUPPORTED_CONTENT]: true } : {};
-}
-
 /**
  * Expands one Meta webhook body into zero or more Bot-API updates.
  *
  * Meta batches messages, and also delivers delivery/read *statuses* on the
  * same hook — statuses carry no conversational content and are dropped.
+ *
+ * `numberId`: the connected phone number. An app at Meta has one address for
+ * all its numbers, so what customers write to another number of the business
+ * arrives here as well: that is not this inbox's, and is left out.
  */
-export function whatsappToBotUpdates(payload: Record<string, unknown>): BotUpdate[] {
+export function whatsappToBotUpdates(payload: Record<string, unknown>, numberId: string | null = null): BotUpdate[] {
   const updates: BotUpdate[] = [];
-  const entries: Array<{ changes?: WhatsAppChange[] }> = Array.isArray(payload?.entry) ? payload.entry : [];
 
-  for (const entry of entries) {
-    const changes: WhatsAppChange[] = Array.isArray(entry?.changes) ? entry.changes : [];
-    for (const change of changes) {
-      const value = change?.value ?? {};
-      const contacts: WhatsAppContact[] = Array.isArray(value?.contacts) ? value.contacts : [];
-      const messages: WhatsAppMessage[] = Array.isArray(value?.messages) ? value.messages : [];
+  for (const entry of listOf((payload as WebhookBody | null)?.entry)) {
+    for (const change of listOf(entry?.changes)) {
+      const writtenTo = change?.value?.metadata?.phone_number_id;
+      if (writtenTo && numberId && !sameAccountId(String(writtenTo), numberId)) continue;
 
-      for (const message of messages) {
-        const waId = String(message?.from ?? '');
-        if (!waId) continue;
-        const wamid = String(message?.id ?? '');
-        const profileName =
-          contacts.find((c) => String(c?.wa_id ?? '') === waId)?.profile?.name ?? null;
+      for (const event of listOf(change?.value?.messages)) {
+        // Since 2026 a customer may go by a username and keep their number to
+        // themselves. Then `from` is missing and only the id Meta made for
+        // this business says who wrote (`US.1349…`); a reply is addressed to
+        // it the same way (channels/providers/whatsapp/client.ts).
+        const number = String(event?.from ?? '');
+        const userRef = String(event?.from_user_id ?? '');
+        const senderId = number || userRef;
+        if (!senderId) continue;
+        const wamid = String(event?.id ?? '');
+        const changedAddress = addressChangeOf(event);
+        if (changedAddress) {
+          updates.push({ update_id: wamid, changed_address: changedAddress });
+          continue;
+        }
+        const profile = listOf(change?.value?.contacts)
+          .find((contact) => [contact?.wa_id, contact?.user_id].some((id) => id && String(id) === senderId))?.profile;
 
         const from = {
-          id: waId,
+          id: senderId,
+          user_ref: userRef || undefined,
           is_bot: false,
-          first_name: profileName || waId,
+          first_name: profile?.name || number || undefined,
           last_name: undefined,
-          username: undefined,
+          username: profile?.username || undefined,
           language_code: undefined,
         };
-        const chat = { id: waId, type: 'private' };
-        const date = Number(message?.timestamp ?? 0) || Math.floor(Date.now() / 1000);
+        const chat = { id: senderId, type: 'private' };
+        const date = Number(event?.timestamp ?? 0) || Math.floor(Date.now() / 1000);
+        // A corrected message is said again, as one of Telegram's is.
+        const message = event?.type === 'edit' ? event?.edit?.message : event;
         const messageId = wamid ? shortMessageId(wamid) : Math.floor(Date.now() / 1000);
 
-        // ── Buttons and list rows. A tap on one of the bot's screens is menu
-        // navigation: a Telegram callback query, for the existing menu router.
-        // Any other is a message that reads what the button does.
-        const reply = message?.interactive?.button_reply ?? message?.interactive?.list_reply ?? null;
-        const tap = message?.type === 'button'
-          ? readButtonTap(message?.button?.payload, message?.button?.text)
-          : readButtonTap(reply?.id, reply?.title);
+        // ── Interactive replies are MENU TAPS, not chat messages. They map to
+        // Telegram callback queries so the existing menu router handles them.
+        const interactive = message?.interactive;
+        const buttonReplyId =
+          interactive?.button_reply?.id ??
+          interactive?.list_reply?.id ??
+          (message?.type === 'button' ? message?.button?.payload : null);
 
-        if (tap?.callback) {
+        if (buttonReplyId) {
           updates.push({
             update_id: `${wamid || messageId}`,
             callback_query: {
               id: wamid || String(messageId),
               from,
-              data: tap.callback,
+              data: String(buttonReplyId),
+              title: interactive?.button_reply?.title ?? interactive?.list_reply?.title ?? message?.button?.text,
               message: { message_id: messageId, chat, date },
             },
           });
@@ -156,28 +176,31 @@ export function whatsappToBotUpdates(payload: Record<string, unknown>): BotUpdat
         }
 
         const text =
-          tap?.text ??
           message?.text?.body ??
+          message?.button?.text ??
           message?.image?.caption ??
           message?.document?.caption ??
           message?.video?.caption ??
-          orderText(message?.order) ??
-          null;
+          (message?.order ? catalogueOrderText(message.order) : null);
 
-        const shared = text || Object.keys(attachments).length ? {} : sharedContent(message);
-        if (!text && Object.keys(attachments).length + Object.keys(shared).length === 0) continue;
+        const place = message?.location;
+        const content: Record<string, unknown> = {
+          ...attachments,
+          ...(text ? { text: String(text) } : {}),
+          ...(place ? { venue: { location: place, title: place.name, address: place.address } } : {}),
+          ...(message?.contacts ? { contact: contactCards(listOf(message.contacts)) } : {}),
+        };
+        if (!Object.keys(content).length) {
+          // A poll, a picture to be seen once, whatever WhatsApp adds next:
+          // the team is told that something came.
+          const kind = message?.type === 'unsupported' ? String(message.unsupported?.type ?? message.type) : message?.type;
+          if (!kind || SILENT_KINDS.has(kind)) continue;
+          content.notice = { kind: 'unsupported' };
+        }
 
         updates.push({
           update_id: `${wamid || messageId}`,
-          message: {
-            message_id: messageId,
-            from,
-            chat,
-            date,
-            ...(text ? { text: String(text) } : {}),
-            ...attachments,
-            ...shared,
-          },
+          message: { message_id: messageId, from, chat, date, ...content },
         });
       }
     }

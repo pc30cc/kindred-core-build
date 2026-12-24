@@ -30,7 +30,8 @@ vi.mock('../../../server/db/index.js', async (importOriginal) => ({
 }));
 
 const provider = vi.hoisted(() => ({ sent: [] as string[], onSend: null as null | (() => Promise<unknown>) }));
-vi.mock('../../../worker/channels/botApi.js', () => ({
+vi.mock('../../../worker/channels/botApi.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   botApiFor: () => ({
     sendChatAction: async () => undefined,
     sendMessage: async (_credential: any, input: any) => {

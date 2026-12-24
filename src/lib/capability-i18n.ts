@@ -44,7 +44,7 @@ const EN_LABELS: Record<string, string> = {
   commerce: 'Commerce Integrations',
   commerce_catalog: 'Commerce — Product Catalog',
   commerce_orders: 'Commerce — Orders & Tracking',
-  commerce_customer_history: 'Commerce — Customer Order History',
+  commerce_customer_history: 'Commerce — Customer History',
   commerce_max_connected_stores: 'Commerce — Connected Stores',
   chat_widget: 'Chat Widget',
   email: 'Email',
@@ -198,7 +198,7 @@ const FA: Record<string, CapabilityText> = {
   },
   commerce: {
     label: 'اتصال فروشگاه',
-    description: 'اتصال یک فروشگاه (ووکامرس و درگاه‌های بعدی) تا دستیار هوش مصنوعی بتواند از روی داده‌ی واقعی فروشگاه به پرسش‌های محصول، قیمت و سفارش پاسخ دهد.',
+    description: 'اتصال یک فروشگاه (ووکامرس، WHMCS یا OpenCart) تا دستیار هوشمند بتواند از روی دادهٔ واقعی فروشگاه به پرسش‌های محصول، قیمت و سفارش پاسخ دهد.',
   },
   commerce_catalog: {
     label: 'فروشگاه — کاتالوگ محصولات',
@@ -209,13 +209,13 @@ const FA: Record<string, CapabilityText> = {
     description: 'هوش مصنوعی پس از تأیید هویت مشتری به پرسش‌های وضعیت و پیگیری سفارش پاسخ می‌دهد.',
   },
   commerce_customer_history: {
-    label: 'فروشگاه — سابقه‌ی سفارش مشتری',
-    description: 'هوش مصنوعی می‌تواند سفارش‌های اخیر مشتریِ تأییدشده را فهرست کند.',
+    label: 'فروشگاه — سابقهٔ مشتری',
+    description: 'هوش مصنوعی پس از تأیید هویت مشتری دربارهٔ آخرین سفارش او و در WHMCS دربارهٔ سرویس‌ها، دامنه‌ها، فاکتورها و تیکت‌هایش پاسخ می‌دهد.',
   },
   commerce_max_connected_stores: { label: 'فروشگاه — تعداد فروشگاه متصل' },
   chat_widget: { label: 'ویجت چت' },
   email: { label: 'ایمیل' },
-  whatsapp: { label: 'واتس‌اپ' },
+  whatsapp: { label: 'واتساپ' },
   sms: { label: 'پیامک' },
   instagram: { label: 'اینستاگرام' },
   telegram: { label: 'تلگرام' },
@@ -604,7 +604,7 @@ const FA: Record<string, CapabilityText> = {
   },
   email_inbox: {
     label: 'صندوق ایمیل',
-    description: 'یک برنامه‌ی ایمیل واقعی و مستقل داخل پلتفرم (فعلاً جیمیل؛ یاهو میل در برنامه است) — جدا از صندوق ورودی یکپارچه‌ی گفتگوها.',
+    description: 'یک برنامهٔ ایمیل مستقل داخل پلتفرم (جیمیل و یاهو میل)، جدا از صندوق ورودی گفتگوها.',
   },
   bot_analytics: {
     label: 'سئو — تحلیل ربات‌ها',
@@ -659,7 +659,7 @@ const TR: Record<string, CapabilityText> = {
   },
   commerce: {
     label: 'Mağaza Entegrasyonları',
-    description: 'Yapay zekâ asistanının ürün, fiyat ve sipariş sorularını gerçek mağaza verisiyle yanıtlayabilmesi için bir mağaza bağlayın (WooCommerce ve sonraki sağlayıcılar).',
+    description: 'Yapay zekâ asistanının ürün, fiyat ve sipariş sorularını gerçek mağaza verisiyle yanıtlayabilmesi için bir mağaza bağlayın (WooCommerce, WHMCS veya OpenCart).',
   },
   commerce_catalog: {
     label: 'Mağaza — Ürün Kataloğu',
@@ -670,8 +670,8 @@ const TR: Record<string, CapabilityText> = {
     description: 'Yapay zekâ, kimlik doğrulamasından sonra sipariş durumu ve kargo takibi sorularını yanıtlayabilir.',
   },
   commerce_customer_history: {
-    label: 'Mağaza — Müşteri Sipariş Geçmişi',
-    description: 'Yapay zekâ, doğrulanmış bir müşterinin son siparişlerini listeleyebilir.',
+    label: 'Mağaza — Müşteri Geçmişi',
+    description: 'Yapay zekâ, doğrulanmış bir müşterinin son siparişi, WHMCS’te de hizmetleri, alan adları, faturaları ve destek talepleri hakkındaki soruları yanıtlayabilir.',
   },
   commerce_max_connected_stores: { label: 'Mağaza — Bağlı Mağaza Sayısı' },
   chat_widget: { label: 'Sohbet Widget’ı' },
@@ -1065,7 +1065,7 @@ const TR: Record<string, CapabilityText> = {
   },
   email_inbox: {
     label: 'E-posta Gelen Kutusu',
-    description: 'Platform içinde ayrı, gerçek bir e-posta istemcisi (şimdilik Gmail; Yahoo Mail planlanıyor) — birleşik sohbet gelen kutusundan ayrıdır.',
+    description: 'Platform içinde ayrı, gerçek bir e-posta istemcisi (Gmail ve Yahoo Mail) — sohbet gelen kutusundan ayrıdır.',
   },
   bot_analytics: {
     label: 'SEO — Bot Analitiği',

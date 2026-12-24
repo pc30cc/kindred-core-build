@@ -1,11 +1,11 @@
 /**
  * What became of a reply on its channel (Telegram, Bale, WhatsApp, Instagram,
- * X). The bubble alone looks sent whatever the channel answered, so:
+ * X). A reply alone looks sent whatever the channel answered, so:
  *
- *   · `ChannelDeliveryFailed`: under a bubble the channel did not take, with
- *     the reason in words (shared/channels/deliveryFailure.ts). Nothing under
- *     one still on its way. `NotDeliveredLine` is the same line in the
- *     conversation's row of the list.
+ *   · `NotDeliveredLine`: in the conversation's row of the list, that its last
+ *     reply was not taken, with the reason in words
+ *     (shared/channels/deliveryFailure.ts). Under the message itself it is
+ *     `ReplyNotDelivered` (src/features/plugins).
  *   · `ChannelOffNotice`: above the composer while the conversation's channel
  *     is not connected, with the way to its settings for those who may open
  *     them.
@@ -15,7 +15,7 @@ import { Link } from 'react-router-dom';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { isWorkspaceAdmin, type WorkspaceRole } from '@/hooks/useWorkspaceRole';
 import { cn } from '@/lib/utils';
-import { deliveryFailureReason, type DeliveryFailureReason } from '../../../shared/channels/deliveryFailure';
+import type { DeliveryFailureReason } from '../../../shared/channels/deliveryFailure';
 import { channelLabel, type ChannelKey } from './ChannelBadge';
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -32,15 +32,6 @@ export function NotDeliveredLine({ reason, t, dir, mark = 'not-delivered', class
       <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden /> {t(`inbox.notDelivered.${reason}`)}
     </span>
   );
-}
-
-export function ChannelDeliveryFailed({ metadata, t, dir }: {
-  metadata: Record<string, unknown> | null | undefined;
-  t: T;
-  dir: 'ltr' | 'rtl';
-}) {
-  const reason = deliveryFailureReason(metadata);
-  return reason ? <NotDeliveredLine reason={reason} t={t} dir={dir} /> : null;
 }
 
 export function ChannelOffNotice({ channel, role, t, dir }: {

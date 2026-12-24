@@ -2,8 +2,8 @@
 /**
  * Packages plugins/webyar-woocommerce/ into a WordPress-installable ZIP at
  * public/downloads/webyar-woocommerce.zip, served statically by nginx (same
- * mechanism as public/widget/*) and downloaded from Settings → Commerce
- * (src/pages/app/settings/CommercePage.tsx) before a store is connected.
+ * mechanism as public/widget/*) and downloaded from Plugins → WooCommerce
+ * (src/components/plugins/WooCommerceConfigPanel.tsx) before a store is connected.
  *
  * Excludes dev-only content that must never ship to a WordPress site:
  * vendor/ (Composer, PHPUnit only), tests/, composer.json/.lock,

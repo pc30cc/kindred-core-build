@@ -64,6 +64,7 @@ vi.mock('@/realtime/keepSubscribed', () => ({
   },
 }));
 vi.mock('@/hooks/use-toast', () => ({ toast: toastSpy, useToast: () => ({ toast: toastSpy, toasts: [] }) }));
+vi.mock('@/lib/toast', () => ({ toast: { success: () => undefined, error: (title: string, more: object) => toastSpy({ title, ...more, variant: 'destructive' }) } }));
 vi.mock('@/hooks/useVisitorNetwork', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   addVisitorNetwork: async () => undefined,
@@ -154,7 +155,7 @@ describe('a reply that is not sent', () => {
     await act(async () => { net.sends[0].fail('bad gateway'); });
     await waitFor(() => expect(box().value).toBe('the plan you asked for'));
     expect(screen.getByAltText('plan.png')).toBeTruthy();
-    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.sendFailed', variant: 'destructive' }));
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.replyRefused.notSentTo', variant: 'destructive' }));
 
     await send();
     expect(sent(1)).toEqual(sent(0));
@@ -212,6 +213,6 @@ describe('what did not go through', () => {
     ];
     open();
     expect((await screen.findByText('report.docx')).closest('[data-inbox="missing-file"]')!.getAttribute('data-reason')).toBe('size');
-    expect(document.querySelector('[data-inbox="not-delivered"]')!.textContent?.trim()).toBe('inbox.notDelivered.blocked');
+    expect(document.querySelector('[data-reply-undelivered]')!.textContent).toBe('inbox.notDeliveredLineplugins.errors.provider_refused.title. plugins.errors.provider_refused.body');
   });
 });

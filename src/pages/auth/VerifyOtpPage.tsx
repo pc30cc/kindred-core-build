@@ -9,23 +9,26 @@
  * A code can only be requested for, and redeemed by, the signed-in account
  * it belongs to; the address is never taken from the URL.
  */
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useEmailOtp } from '@/features/auth/useEmailOtp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { ShieldCheck, Loader2, RefreshCw, Home } from 'lucide-react';
+import { inAppRedirect } from '@/lib/inAppRedirect';
 
 export default function VerifyOtpPage() {
   const { t, dir } = useTranslation();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const destination = inAppRedirect(params.get('redirect'), '/app');
 
   const otp = useEmailOtp({
     active: true,
     // A full load, so the session's verified flag (and the workspace the gate
     // may have been withholding) are re-resolved from the server.
-    onVerified: () => { window.location.href = '/app'; },
+    onVerified: () => { window.location.href = destination; },
   });
 
   return (
@@ -90,7 +93,7 @@ export default function VerifyOtpPage() {
               variant="ghost"
               size="sm"
               className="text-muted-foreground gap-1.5"
-              onClick={() => navigate('/app')}
+              onClick={() => navigate(destination)}
             >
               <Home className="w-4 h-4" />
               {t('auth.otpLater')}

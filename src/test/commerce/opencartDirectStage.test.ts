@@ -213,6 +213,21 @@ describe('private data', () => {
     expect(named(r, 'commerce.tracking')[0].note).toContain('Order history may still contain');
   });
 
+  it('then the order itself is read too: its history is where the shop writes the code', async () => {
+    link();
+    const r = await ask('has my order shipped? tracking number?');
+    expect(calls.map((c) => c.op)).toEqual(['orders', 'tracking', 'order']);
+    expect(named(r, 'commerce.order_details')).toHaveLength(1);
+    expect(r.orderCard).toBeUndefined();
+  });
+
+  it('where the owner switched tracking off, a tracking question reads no more than the list', async () => {
+    seed({ products: true, prices: true, stock: true, orders: true, tracking: false, reviews: true });
+    link();
+    await ask('has my order shipped? tracking number?');
+    expect(calls.map((c) => c.op)).toEqual(['orders']);
+  });
+
   it('reports the identity cutoff so earlier turns are not shown to the model', async () => {
     link('102', '1', { private_cutoff_at: '2026-09-01T00:00:00.000Z' });
     const r = await ask('show my orders');
@@ -369,6 +384,22 @@ describe('what the model is handed', () => {
     expect(hidden).not.toHaveProperty('review_count');
     expect(hidden).not.toHaveProperty('rating');
     expect(shown).toMatchObject({ rating: 4.5, review_count: 2 });
+  });
+
+  it('a budget does not narrow the list then: the products under it would give the prices away', async () => {
+    const budgets = () => calls.map((c) => (c.args[0] as DirectSearchFilters).maxPrice);
+    const permissions = { products: true, prices: false, stock: true };
+    const inToman = { ...guestCtx, currency: 'IRT' };
+    searchResult = () => ({ products: [product('1', 'MacBook')], page: 1, pageSize: 5, hasMore: true, total: null, appliedFilters: {}, unsupportedFilters: [], context: inToman });
+    await ask('مک بوک زیر ۵۰۰ هزار تومان دارید؟');
+    await ask('show more');
+    expect(budgets()).toEqual(['500000', '500000']);
+    // Switched off in the middle of the conversation: also for the next page.
+    calls.length = 0;
+    fake.db.commerce_connections[0].permissions = permissions;
+    await ask('show more');
+    await ask('مک بوک زیر ۴۰۰ هزار تومان دارید؟');
+    expect(budgets()).toEqual([undefined, undefined]);
   });
 
   it('says there are more results instead of pretending the list is complete', async () => {

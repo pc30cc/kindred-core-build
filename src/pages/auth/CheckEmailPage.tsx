@@ -8,6 +8,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { resendErrorText, resendWaitText } from '@/features/auth/resendVerification';
 import { resendMyVerificationEmail } from '@/lib/api';
 import { resendVerificationEmail } from '@/lib/auth-email-api';
+import { withRedirect } from '@/lib/inAppRedirect';
 import { toast } from '@/lib/toast';
 
 /** The server mails one link a minute (server/services/auth/linkQuota.ts). */
@@ -101,7 +102,7 @@ export default function CheckEmailPage() {
           {/* Actions */}
           <div className="space-y-3 pt-1">
             <button
-              onClick={() => navigate('/auth/signup')}
+              onClick={() => navigate(withRedirect('/auth/signup', searchParams.get('redirect')))}
               className="text-sm text-primary hover:underline font-medium"
             >
               {t('auth.checkEmailWrongEmail')}
@@ -122,7 +123,7 @@ export default function CheckEmailPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => navigate('/auth/login')}
+                onClick={() => navigate(withRedirect('/auth/login', searchParams.get('redirect')))}
                 className="text-muted-foreground gap-1.5"
               >
                 <Home className="w-4 h-4" />

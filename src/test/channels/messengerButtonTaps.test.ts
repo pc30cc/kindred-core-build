@@ -12,7 +12,7 @@ import { interactiveFromReplyMarkup } from '../../../channels/providers/whatsapp
 import { quickRepliesFromReplyMarkup } from '../../../channels/providers/instagram/client.js';
 import { whatsappToBotUpdates } from '../../../server/services/channels/whatsapp/toBotUpdate.js';
 import { instagramToBotUpdates } from '../../../server/services/channels/instagram/toBotUpdate.js';
-import { normalizeTelegramUpdate } from '../../../server/services/channels/telegram/normalize.js';
+import { normalizeTelegramUpdate, pressedButtonAsMessage } from '../../../server/services/channels/telegram/normalize.js';
 import { buildFaqList, buildMainMenu, matchReplyKeyboardCommand } from '../../../server/services/channels/telegram/menu.js';
 import { parseTelegramSettings } from '../../../server/services/channels/telegram/settings.js';
 
@@ -41,17 +41,19 @@ const instagram = {
   tap: (tap: Tap) => instagram.webhook({ message: { mid: 'mid.1', text: tap.title, quick_reply: { payload: tap.id } } }),
 };
 
-const textOf = (update: Row) => normalizeTelegramUpdate(update, { workspaceId: 'w', integrationId: 'i', provider: 'whatsapp' })?.text;
+/** What the customer said with it: the pressed button read as inboundProcessing's route reads it. */
+const said = (update: Row): Row => pressedButtonAsMessage(update, 'whatsapp');
+const textOf = (update: Row) => normalizeTelegramUpdate(said(update), { workspaceId: 'w', integrationId: 'i', provider: 'whatsapp' })?.text;
 
 describe.each([['WhatsApp', whatsapp], ['Instagram', instagram]] as const)('a tapped button on %s', (_name, provider) => {
   it('of the main menu is the command its label names, however long the label', () => {
     const buttons = provider.buttons(buildMainMenu(settings, 'en', 'en').replyMarkup);
-    expect(buttons[1].title).toBe('❓ Answers for shops');
+    expect(buttons[1].title).toBe('❓ Answers for…');
     const commands = buttons
       .map((button) => provider.tap(button))
       .map((updates) => {
         expect(updates).toHaveLength(1);
-        expect(updates[0].callback_query).toBeUndefined();
+        expect(said(updates[0]).callback_query).toBeUndefined();
         return matchReplyKeyboardCommand(settings, textOf(updates[0]));
       });
     expect(commands).toEqual(['guides', 'faq', 'new']);
@@ -60,7 +62,7 @@ describe.each([['WhatsApp', whatsapp], ['Instagram', instagram]] as const)('a ta
   it('of a screen is its callback', () => {
     const faq = [{ id: 'q1', question: 'Where is my order?', answer: 'On its way' }];
     const callbacks = provider.buttons(buildFaqList(settings, faq, 'en', 'en').replyMarkup)
-      .map((button) => provider.tap(button)[0].callback_query?.data);
+      .map((button) => (provider.tap(button)[0].callback_query as Row | undefined)?.data);
     expect(callbacks).toHaveLength(2);
     expect(callbacks[0]).toMatch(/^tg:faq:/);
     expect(callbacks[1]).toBe('tg:menu');
@@ -76,7 +78,7 @@ describe('a button the bot did not send', () => {
     ['an Instagram button without a title', instagram.webhook({ postback: { mid: 'mid.3', payload: 'ORDER_STATUS' } }), 'ORDER_STATUS'],
   ])('%s: the customer said what it reads', (_name, updates, text) => {
     expect(updates).toHaveLength(1);
-    expect(updates[0].callback_query).toBeUndefined();
+    expect(said(updates[0]).callback_query).toBeUndefined();
     expect(textOf(updates[0])).toBe(text);
   });
 });

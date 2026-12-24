@@ -33,7 +33,9 @@ import { SYSTEM_FOLDERS, isLabelFolder, type EmailFolder, type MailFolderSummary
 
 export class GmailLiveError extends Error {
   constructor(
-    readonly code: 'email_thread_not_found' | 'email_attachment_not_found' | 'email_provider_error' | 'email_not_connected' | 'email_rate_limited',
+    readonly code:
+      | 'email_thread_not_found' | 'email_attachment_not_found' | 'email_provider_error' | 'email_not_connected' | 'email_rate_limited'
+      | 'send_outcome_unknown',
     message?: string,
   ) {
     super(message || code);
@@ -681,7 +683,10 @@ async function sendGmailOnce(
       const sent = await ga.sendMessage(accessToken, outbound, input.threadId);
       return { messageId: sent.gmailId, threadId: sent.threadId };
     } catch (err) {
-      if (mayHaveBeenSent(err)) progress.outcomeUnknown = true;
+      if (mayHaveBeenSent(err)) {
+        progress.outcomeUnknown = true;
+        throw new GmailLiveError('send_outcome_unknown', (err as Error).message);
+      }
       throw err;
     }
   });

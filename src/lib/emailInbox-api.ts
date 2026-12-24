@@ -1,13 +1,13 @@
 /**
- * Email Inbox — workspace-scoped API client. Auth is the first-party
- * gs_session HttpOnly cookie (credentials: 'include'), same convention as
- * seo-api.ts / webAnalytics-api.ts. Backs `/api/email-inbox/*`
+ * Email Inbox — workspace-scoped API client. Backs `/api/email-inbox/*`
  * (server/routes/emailInbox.ts) — NOT `/api/email/*`, which is a different,
- * pre-existing outbound-only transactional email surface.
+ * pre-existing outbound-only transactional email surface — and the two
+ * requests that connect and disconnect a mailbox (server/routes/plugins.ts).
+ *
+ * Every refusal is a PluginApiError, so its words are the plugins' own
+ * (src/features/plugins/pluginErrors.ts).
  */
-import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
-
-const API_BASE = RESOLVED_API_BASE || '';
+import { PluginApiError, pluginFetch } from '@/lib/plugins-api';
 
 export interface EmailThreadSummary {
   id: string;
@@ -64,35 +64,6 @@ export interface StagedEmailAttachment {
   sizeBytes: number;
 }
 
-export class EmailInboxApiError extends Error {
-  status: number;
-  code: string;
-  constructor(status: number, body: unknown) {
-    const error = (body as { error?: unknown } | null)?.error;
-    const code = typeof error === 'string' ? error : 'email_inbox_request_failed';
-    super(code);
-    this.name = 'EmailInboxApiError';
-    this.status = status;
-    this.code = code;
-  }
-}
-
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    credentials: 'include',
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-  });
-  const text = await res.text();
-  const body = text ? safeJson(text) : null;
-  if (!res.ok) throw new EmailInboxApiError(res.status, body);
-  return body as T;
-}
-
-function safeJson(t: string): unknown {
-  try { return JSON.parse(t); } catch { return null; }
-}
-
 function qs(params: Record<string, string | number | boolean | undefined>): string {
   const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== '');
   if (!entries.length) return '';
@@ -123,50 +94,45 @@ export async function listEmailThreads(
   mailbox?: EmailMailbox,
 ) {
   const { pageToken, ...rest } = opts;
-  const page = await api<EmailThreadPage>(`/api/email-inbox/${workspaceId}/threads${qs({ ...rest, page_token: pageToken, provider: mailbox })}`);
-  // The list says it with an empty page, for the apps; every other route with this error.
-  if (page.connected === false) throw new EmailInboxApiError(409, { error: 'email_not_connected' });
+  const page = await pluginFetch<EmailThreadPage>(`/api/email-inbox/${workspaceId}/threads${qs({ ...rest, page_token: pageToken, provider: mailbox })}`);
+  // Asked of no one mailbox, the list says it with an empty page, for the
+  // apps; every other request with this error.
+  if (page.connected === false) throw new PluginApiError('email_not_connected', 409);
   return page;
 }
 
 export function getEmailChanges(workspaceId: string, since: string, mailbox?: EmailMailbox) {
-  return api<{ historyId: string | null; threadIds: string[]; contentThreadIds?: string[]; reset: boolean }>(
+  return pluginFetch<{ historyId: string | null; threadIds: string[]; contentThreadIds?: string[]; reset: boolean }>(
     `/api/email-inbox/${workspaceId}/changes${qs({ since, provider: mailbox })}`,
   );
 }
 
 export function getEmailThread(workspaceId: string, threadId: string, mailbox?: EmailMailbox) {
-  return api<{ thread: EmailThreadSummary; messages: EmailMessageView[] }>(
+  return pluginFetch<{ thread: EmailThreadSummary; messages: EmailMessageView[] }>(
     `/api/email-inbox/${workspaceId}/threads/${threadId}${qs({ provider: mailbox })}`,
   );
 }
 
 export function setEmailThreadRead(workspaceId: string, threadId: string, isRead: boolean, mailbox?: EmailMailbox) {
-  return api<{ ok: true }>(`/api/email-inbox/${workspaceId}/threads/${threadId}/read${qs({ provider: mailbox })}`, {
+  return pluginFetch<{ ok: true }>(`/api/email-inbox/${workspaceId}/threads/${threadId}/read${qs({ provider: mailbox })}`, {
     method: 'POST',
     body: JSON.stringify({ is_read: isRead }),
   });
 }
 
 export function setEmailThreadStarred(workspaceId: string, threadId: string, starred: boolean, mailbox?: EmailMailbox) {
-  return api<{ ok: true }>(`/api/email-inbox/${workspaceId}/threads/${threadId}/star${qs({ provider: mailbox })}`, {
+  return pluginFetch<{ ok: true }>(`/api/email-inbox/${workspaceId}/threads/${threadId}/star${qs({ provider: mailbox })}`, {
     method: 'POST',
     body: JSON.stringify({ starred }),
   });
 }
 
-export async function uploadEmailAttachment(workspaceId: string, file: File, mailbox?: EmailMailbox): Promise<StagedEmailAttachment> {
-  const qsStr = qs({ filename: file.name, content_type: file.type || 'application/octet-stream', provider: mailbox });
-  const res = await fetch(`${API_BASE}/api/email-inbox/${workspaceId}/attachments${qsStr}`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': file.type || 'application/octet-stream' },
-    body: file,
-  });
-  const text = await res.text();
-  const body = text ? safeJson(text) : null;
-  if (!res.ok) throw new EmailInboxApiError(res.status, body);
-  return body as StagedEmailAttachment;
+export function uploadEmailAttachment(workspaceId: string, file: File, mailbox?: EmailMailbox) {
+  const contentType = file.type || 'application/octet-stream';
+  return pluginFetch<StagedEmailAttachment>(
+    `/api/email-inbox/${workspaceId}/attachments${qs({ filename: file.name, content_type: contentType, provider: mailbox })}`,
+    { method: 'POST', headers: { 'Content-Type': contentType }, body: file },
+  );
 }
 
 export interface SendEmailInput {
@@ -185,7 +151,7 @@ export interface SendEmailInput {
 }
 
 export function sendEmail(workspaceId: string, input: SendEmailInput, mailbox?: EmailMailbox) {
-  return api<{ messageId: string; threadId?: string }>(`/api/email-inbox/${workspaceId}/send${qs({ provider: mailbox })}`, {
+  return pluginFetch<{ messageId: string; threadId?: string }>(`/api/email-inbox/${workspaceId}/send${qs({ provider: mailbox })}`, {
     method: 'POST',
     body: JSON.stringify({
       thread_id: input.threadId ?? null,
@@ -206,73 +172,20 @@ export function sendEmail(workspaceId: string, input: SendEmailInput, mailbox?: 
   });
 }
 
-// ── Gmail connection (server/routes/plugins.ts) ─────────────────────────
-
-export interface GmailConnectionInfo {
-  connected: boolean;
-  emailAddress: string | null;
-  status: 'pending' | 'connected' | 'disconnected' | 'error' | null;
-  lastErrorCode: string | null;
-  connectedAt: string | null;
-}
-
-export function getGmailConnection(workspaceId: string) {
-  return api<{ connection: GmailConnectionInfo; platformConfigured: boolean }>(
-    `/api/plugins/gmail/connection${qs({ workspace_id: workspaceId })}`,
-  );
-}
-
-export function startGmailOAuth(workspaceId: string) {
-  return api<{ url: string }>('/api/plugins/gmail/oauth/start', {
-    method: 'POST',
-    body: JSON.stringify({ workspace_id: workspaceId }),
-  });
-}
-
-export function disconnectGmail(workspaceId: string) {
-  return api<{ ok: true }>('/api/plugins/gmail/disconnect', {
-    method: 'POST',
-    body: JSON.stringify({ workspace_id: workspaceId }),
-  });
-}
-
-// ── Yahoo Mail connection (server/routes/plugins.ts) ────────────────────
-
-export interface YahooConnectionInfo {
-  connected: boolean;
-  emailAddress: string | null;
-  status: 'pending' | 'connected' | 'disconnected' | 'error' | null;
-  lastErrorCode: string | null;
-  connectedAt: string | null;
-}
-
-export function getYahooConnection(workspaceId: string) {
-  return api<{ connection: YahooConnectionInfo; platformConfigured: boolean }>(
-    `/api/plugins/yahoo/connection${qs({ workspace_id: workspaceId })}`,
-  );
-}
-
-export function startYahooOAuth(workspaceId: string) {
-  return api<{ url: string }>('/api/plugins/yahoo/oauth/start', {
-    method: 'POST',
-    body: JSON.stringify({ workspace_id: workspaceId }),
-  });
-}
-
 /**
- * Finishes a mailbox connect after the provider's consent: the server's
- * callback hands the code and state to the panel, and the connect completes
- * with the signed-in member's session, for the member who started it only.
+ * Where to send the browser to sign in to the mailbox at Google or Yahoo.
+ * `returnTo: 'plugins'` brings it back to the plugin's page, else it comes
+ * back to the Email page; either finishes the connect (useConsentReturn).
  */
-export function completeMailOAuth(provider: 'gmail' | 'yahoo', state: string, code: string) {
-  return api<{ ok: true; workspace_id: string }>(`/api/plugins/${provider}/oauth/complete`, {
+export function startMailboxSignIn(workspaceId: string, mailbox: EmailMailbox, returnTo?: 'plugins') {
+  return pluginFetch<{ url: string }>(`/api/plugins/${mailbox}/oauth/start`, {
     method: 'POST',
-    body: JSON.stringify({ state, code }),
+    body: JSON.stringify({ workspace_id: workspaceId, return_to: returnTo }),
   });
 }
 
-export function disconnectYahoo(workspaceId: string) {
-  return api<{ ok: true }>('/api/plugins/yahoo/disconnect', {
+export function disconnectMailbox(workspaceId: string, mailbox: EmailMailbox) {
+  return pluginFetch<{ ok: true }>(`/api/plugins/${mailbox}/disconnect`, {
     method: 'POST',
     body: JSON.stringify({ workspace_id: workspaceId }),
   });

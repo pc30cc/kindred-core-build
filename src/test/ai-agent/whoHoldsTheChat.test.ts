@@ -89,7 +89,7 @@ vi.mock('../../../server/services/chatRouting.js', () => ({
   anyChatOperatorPresent: async () => true,
 }));
 vi.mock('../../../server/services/channels/telegram/runtime.js', () => ({ isWorkspaceUnreachable: async () => false }));
-vi.mock('../../../server/services/channels/outbound.js', () => ({ ensureOutboundIntent: async () => undefined }));
+vi.mock('../../../server/services/channels/outbound.js', () => ({ ensureOutboundIntent: async () => undefined, channelOutboundStop: async () => null }));
 vi.mock('../../../server/services/channels/telegram/offlineDelivery.js', () => ({ maybeQueueTelegramOfflineScreen: async () => false }));
 vi.mock('../../../server/services/ai-agent/settings.js', () => ({
   getOrCreateSettings: async () => h.settings,

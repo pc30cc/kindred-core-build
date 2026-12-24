@@ -31,7 +31,7 @@ vi.mock('../../../server/services/commerce/events.js', () => ({
   ingestCommerceEvent: async () => ({ status: 'processed' }),
 }));
 vi.mock('../../../server/services/commerce/pairing.js', () => ({
-  runCapabilityHandshake: async () => 'connected',
+  runCapabilityHandshake: async () => ({ health: 'connected', error: null }),
 }));
 vi.mock('../../../server/services/commerce/signing.js', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -89,7 +89,8 @@ describe('commerce event ingestion limits', () => {
     verdict.secret = 'secret';
     await withServer((app) => app.use('/api/commerce/events', commerceEventsRouter), async (base) => {
       const statuses = await hit(`${base}/api/commerce/events`, 'inst-victim', 130);
-      expect(statuses.every((s) => s === 400)).toBe(true);
+      // 401: WordPress then tells its admin that the store's key is refused.
+      expect(statuses.every((s) => s === 401)).toBe(true);
     });
   });
 

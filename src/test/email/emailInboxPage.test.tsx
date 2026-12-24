@@ -19,18 +19,22 @@ import { mailFailureReason } from '../../../shared/channels/mailFailure';
 import { GMAIL_ERROR_MESSAGES } from '../../../server/services/channels/gmail/types';
 import { YAHOO_ERROR_MESSAGES } from '../../../server/services/channels/yahoo/types';
 import type { EmailAttachmentView, EmailMessageView } from '@/lib/emailInbox-api';
+import { pluginCatalogKey } from '@/features/plugins/usePlugins';
+import { mailCatalog } from './mailCatalog';
 
 const state = vi.hoisted(() => ({
   detail: null as unknown,
   list: { pages: [{ threads: [] }] },
   yahoo: false,
+  connected: true,
   send: vi.fn(async (_input: unknown) => ({ messageId: 'sent-1' })),
-  toast: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock('@/hooks/use-toast', () => ({ toast: state.toast }));
+vi.mock('@/lib/toast', () => ({ toast: state.toast }));
 vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'shop' } }),
+  useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'shop' }),
   useWorkspacePath: () => (path: string) => path,
 }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
@@ -46,10 +50,6 @@ vi.mock('@/hooks/useEmailInbox', () => ({
   useSetEmailThreadRead: () => ({ mutate: vi.fn() }),
   useSetEmailThreadStarred: () => ({ mutate: vi.fn() }),
   useSendEmail: () => ({ mutateAsync: state.send, isPending: false }),
-  useGmailConnection: () => ({ data: { connection: { connected: !state.yahoo, emailAddress: 'team@shop.example' } }, isLoading: false }),
-  useYahooConnection: () => ({ data: { connection: { connected: state.yahoo, emailAddress: 'team@shop.example' } }, isLoading: false }),
-  useStartGmailOAuth: () => ({ mutate: vi.fn(), isPending: false }),
-  useStartYahooOAuth: () => ({ mutate: vi.fn(), isPending: false }),
   useForgetOnRevoked: () => () => {},
   useEmailMailboxSync: () => {},
   threadBodyVersion: () => '1',
@@ -76,8 +76,10 @@ function open(path = '/email', messages: EmailMessageView[] = [], locale: 'en' |
     thread: { id: 't1', provider: 'gmail', subject: 'Order', participants: [], lastMessageAt: null, isRead: true, isStarred: false, labels: [], lastMessageSnippet: null },
     messages,
   };
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(pluginCatalogKey('ws-1'), mailCatalog(!state.connected ? {} : state.yahoo ? { yahoo: 'team@shop.example' } : { gmail: 'team@shop.example' }));
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <I18nProvider initialLocale={locale} initialTranslations={locale === 'fa' ? fa : en}>
         <MemoryRouter initialEntries={[path]}>
           <Routes>
@@ -98,8 +100,9 @@ beforeEach(() => {
   // The list and the mail side by side.
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.startsWith('(min-width'), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
   state.send.mockClear();
-  state.toast.mockClear();
+  state.toast.error.mockClear();
   state.yahoo = false;
+  state.connected = true;
   asked = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     asked.push(String(url));
@@ -245,15 +248,19 @@ describe('the direction of a mail', () => {
 });
 
 describe('a mailbox that did not connect', () => {
+  const { errors } = en.plugins;
   it.each([
-    ['gmail', 'gmail_insufficient_scope', en.emailInbox.oauthError.scope],
-    ['gmail', 'gmail_access_denied', en.emailInbox.oauthError.denied],
-    ['yahoo', 'yahoo_account_already_connected', en.emailInbox.oauthError.elsewhere],
-    ['gmail', 'gmail_invalid_state', en.emailInbox.oauthError.expired],
-    ['gmail', 'Anything%20in%20the%20address', en.plugins.error.generic],
+    ['gmail', 'gmail_insufficient_scope', errors.mail_permission_missing],
+    ['gmail', 'gmail_access_denied', errors.mail_access_denied],
+    ['yahoo', 'yahoo_account_already_connected', errors.mail_account_in_use],
+    ['gmail', 'gmail_invalid_state', errors.mail_link_expired],
+    ['gmail', 'Anything%20in%20the%20address', errors.generic],
   ])('%s, %s: says what to do', async (provider, reason, words) => {
+    state.connected = false;
     open(`/email?${provider}=error&reason=${reason}`);
-    await waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
-    expect(state.toast.mock.calls[0][0].description).toBe(words.replace('{{provider}}', provider === 'yahoo' ? 'Yahoo Mail' : 'Gmail'));
+    const name = provider === 'yahoo' ? 'Yahoo Mail' : 'Gmail';
+    expect(await screen.findByText(words.title.replace(/\{\{provider\}\}/g, name))).toBeTruthy();
+    expect(document.body.textContent).toContain(words.body.replace(/\{\{provider\}\}/g, name));
+    expect(document.body.textContent).not.toContain('Anything');
   });
 });

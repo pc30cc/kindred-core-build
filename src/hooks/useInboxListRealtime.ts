@@ -283,7 +283,7 @@ export function useInboxListRealtime(workspaceId: string | undefined, viewerId?:
         // payload, so the list must be re-fetched rather than patched.
         // Rare (a permanent delivery failure), so not throttled.
         const reason = (payload as { reason?: string }).reason;
-        if (reason === 'outbound_delivery_failed') {
+        if (reason === 'outbound_delivery_failed' || reason === 'contact_updated') {
           refreshConversations(qc, workspaceId, [payload.conversation_id]);
           invalidateThrottled(qc, ['inbox-counts', workspaceId]);
           invalidateThrottled(qc, ['inbox-unread', workspaceId]);

@@ -16,12 +16,10 @@ const SHOP = {
   woocommerce_version: '9.0', wordpress_version: '6.7', hpos_enabled: true, catalog_ready: true, last_error_code: null,
 };
 
-const toast = vi.hoisted(() => vi.fn());
-vi.mock('@/hooks/use-toast', () => ({ toast }));
+const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 beforeEach(() => {
-  toast.mockClear();
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ connections: [SHOP] }) }) as Response));
+  vi.stubGlobal('fetch', vi.fn(async () => answer({ connections: [SHOP] })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -39,44 +37,50 @@ async function openPanel(locale: 'en' | 'fa' = 'en') {
 describe('WooCommerce panel', () => {
   it('offers no action that changes the key on one side only', async () => {
     await openPanel();
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Test connection', 'Sync now', 'Disconnect']);
+    const { actions, disconnect } = en.plugins.stores;
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual([actions.check, actions.sync, disconnect.action]);
   });
 
-  it('a permission switch sends itself only, and the switches wait for the save', async () => {
-    const list = { ok: true, status: 200, json: async () => ({ connections: [{ ...SHOP, permissions: { products: true, orders: true } }] }) } as Response;
+  it('a permission switch sends what it sets only, and the next one waits for the save', async () => {
+    const list = { connections: [{ ...SHOP, permissions: { products: true, orders: true, order_status: true, customer_history: true } }] };
     const saves: unknown[] = [];
+    let saved = () => {};
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method !== 'PATCH') return list;
+      if (init?.method !== 'PATCH') return answer(list);
       saves.push(JSON.parse(String(init.body)));
-      return new Promise<Response>(() => {});
+      await new Promise<void>((done) => { saved = done; });
+      return answer({ ok: true });
     }));
     await openPanel();
-    const [, , , orders, orderStatus] = screen.getAllByRole('switch');
+    const [, , stock, orders] = screen.getAllByRole('switch');
     fireEvent.click(orders);
-    await waitFor(() => expect(orderStatus).toBeDisabled());
-    fireEvent.click(orderStatus);
-    expect(saves).toEqual([{ orders: false }]);
+    await waitFor(() => expect(saves).toHaveLength(1));
+    fireEvent.click(stock);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(saves).toEqual([{ orders: false, order_status: false, customer_history: false }]);
+    saved();
+    await waitFor(() => expect(saves).toHaveLength(2));
+    expect(saves[1]).toEqual({ stock: true });
+    saved();
   });
 
   it.each([
-    [{ ok: false, health: 'offline', lastErrorCode: 'commerce_live_unavailable' }, { title: fa.plugins.shop.checkFailed, description: fa.plugins.shop.errors.commerce_live_unavailable, variant: 'destructive' }],
-    [{ ok: false, health: 'stale_origin', lastErrorCode: null }, { title: fa.plugins.shop.checkFailed, description: fa.plugins.shop.errors.stale_origin, variant: 'destructive' }],
-    [{ ok: true, health: 'connected', lastErrorCode: null }, { title: fa.plugins.shop.checkPassed }],
-  ])('a check says what it found: %j', async (found, said) => {
+    [424, { error: 'commerce_live_unavailable' }, fa.plugins.stores.check.problem, fa.plugins.errors.store_offline.title],
+    [424, { error: 'store_stale_origin' }, fa.plugins.stores.check.problem, fa.plugins.errors.store_stale_origin.title],
+    [200, { ok: true, health: 'connected' }, fa.plugins.stores.check.ok, ''],
+  ])('a check says what it found, in words: %d %j', async (status, found, sentence, problem) => {
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) =>
-      ({ ok: true, status: 200, json: async () => (init?.method === 'POST' ? { ...found, checkedAt: '' } : { connections: [SHOP] }) }) as Response));
+      (init?.method === 'POST' ? answer(found, status) : answer({ connections: [SHOP] }))));
     await openPanel('fa');
-    fireEvent.click(screen.getByRole('button', { name: fa.plugins.woocommerce.actions.test }));
-    await waitFor(() => expect(toast.mock.calls).toEqual([[said]]));
+    fireEvent.click(screen.getByRole('button', { name: fa.plugins.stores.actions.check }));
+    const said = sentence.replace('{{problem}}', problem).split('{{time}}')[1];
+    await waitFor(() => expect(screen.getAllByRole('status').map((s) => s.textContent).join()).toContain(said));
   });
 
-  it('the last error and what the shop offers are in words, and each switch has its name', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ connections: [{ ...SHOP, health: 'offline', last_error_code: 'commerce_live_unavailable' }] }) }) as Response));
+  it('the last error is in words, and each switch has its name', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => answer({ connections: [{ ...SHOP, health: 'offline', last_error_code: 'commerce_live_unavailable' }] })));
     await openPanel('fa');
-    expect(screen.getByTitle('commerce_live_unavailable')).toHaveTextContent(fa.plugins.shop.errors.commerce_live_unavailable);
-    for (const label of ['products_read', 'availability_read', 'orders_read', 'tracking_read', 'customer_context'] as const) {
-      expect(screen.getAllByText(fa.plugins.shop.capabilities[label]).length).toBeGreaterThan(0);
-    }
+    expect(screen.getByText(fa.plugins.errors.store_offline.title)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/commerce_live|\.read|customer_context/);
     for (const s of screen.getAllByRole('switch')) expect(s).toHaveAccessibleName();
   });

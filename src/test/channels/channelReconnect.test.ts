@@ -34,13 +34,14 @@ const provider = vi.hoisted(() => ({
   failures: {} as Record<string, Error[]>,
   onSetWebhook: null as null | (() => void),
 }));
-vi.mock('../../../worker/channels/botApi.js', () => {
+vi.mock('../../../worker/channels/botApi.js', async (importOriginal) => {
   const step = (method: string, credential: any) => {
     provider.calls.push(`${method} ${credential.token.split(':')[0]}`);
     const failure = provider.failures[method]?.shift();
     if (failure) throw failure;
   };
   return {
+    ...(await importOriginal<object>()),
     botApiFor: () => ({
       getMe: async (credential: any) => {
         step('getMe', credential);
@@ -193,13 +194,13 @@ describe('disconnecting a channel and connecting it again', () => {
   });
 
   it.each([
-    ['it cannot be reached at all', () => [unreachable(), unreachable(), unreachable()]],
+    ['it cannot be reached at all', () => Array.from({ length: 5 }, unreachable)],
     ['it refuses the token', () => [new TelegramApiError('Unauthorized', 401, 401, null, false)]],
   ])('the credential goes even when the webhook cannot be removed (%s)', async (_why, failures) => {
     await connected();
     provider.failures.deleteWebhook = failures();
     await disconnect();
-    await runWorker(3);
+    await runWorker(5);
     await expect(liveToken()).resolves.toBeNull();
     expect(live()).toMatchObject({ status: 'disconnected', last_error_code: 'webhook_delete_failed' });
     expect(openOperations()).toEqual([]);

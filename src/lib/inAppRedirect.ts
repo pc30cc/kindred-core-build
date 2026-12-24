@@ -27,3 +27,9 @@ export function inAppRedirect(
     return fallback;
   }
 }
+
+/** Another sign-in page, with where to go afterwards passed on to it. */
+export function withRedirect(to: string, raw: string | null): string {
+  const target = inAppRedirect(raw, '');
+  return target ? `${to}${to.includes('?') ? '&' : '?'}redirect=${encodeURIComponent(target)}` : to;
+}

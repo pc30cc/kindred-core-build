@@ -92,10 +92,7 @@ suite('several customer files at once on one channel (migration 401)', () => {
   });
 
   it('C1: every photo sent at once is fetched', async () => {
-    const results = await Promise.all(['one', 'two', 'three', 'four'].map(photo));
-    expect(results.map((result) => result.outcomes)).toEqual(
-      ['one', 'two', 'three', 'four'].map((fileId) => [{ fileId, kind: 'photo', status: 'pending' }]),
-    );
+    await Promise.all(['one', 'two', 'three', 'four'].map(photo));
     const queued = await open('media_fetch');
     expect(queued.map((row) => (row.request as { attachments: Row[] }).attachments[0].file_id).sort())
       .toEqual(['four', 'one', 'three', 'two']);
@@ -130,7 +127,8 @@ suite('several customer files at once on one channel (migration 401)', () => {
     await connect();
     await expect(connect()).rejects.toBeInstanceOf(operations.InFlightOperationError);
     // A file is fetched meanwhile, and a bot may be changed while one is.
-    expect((await photo('five')).outcomes[0].status).toBe('pending');
+    await photo('five');
+    expect((await open('media_fetch')).map((row) => row.job)).toEqual(['pending']);
     expect(await q(`SELECT indexname FROM pg_indexes WHERE tablename = 'channel_provider_operations' AND indexdef LIKE '%UNIQUE%' AND indexname LIKE '%inflight%' ORDER BY 1`))
       .toEqual([
         { indexname: 'channel_provider_operations_avatar_inflight_uq' },

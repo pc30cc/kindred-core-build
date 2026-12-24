@@ -4,8 +4,9 @@
  * /register and /exchange are called SERVER-TO-SERVER by the WordPress
  * plugin, before any installation credential exists — they are protected by
  * state/PKCE + SSRF validation + rate limiting, never by request signing
- * (there is nothing to sign with yet). /:state and /:state/approve are
- * called from the authenticated Web Yar frontend (the "authorize" page).
+ * (there is nothing to sign with yet). /:state, /:state/workspaces/:workspaceId
+ * and /:state/approve are called from the authenticated Web Yar frontend (the
+ * "authorize" page).
  */
 import { Router, type Request } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -15,11 +16,13 @@ import type { ServerConfig } from '../../config.js';
 import { authorizeWorkspaceAccess } from '../../lib/workspaceAuth.js';
 import {
   approvePairingRequest,
+  describePairingTarget,
   exchangePairingCode,
   getPairingRequest,
   PairingError,
+  PairingUnavailableError,
   registerPairingRequest,
-  runCapabilityHandshake,
+  firstStoreCheck,
 } from '../../services/commerce/pairing.js';
 import { enqueueSyncJob } from '../../services/commerce/sync.js';
 
@@ -29,8 +32,19 @@ function serverConfigOf(req: Request): ServerConfig {
   return (req as Request & { serverConfig: ServerConfig }).serverConfig;
 }
 
-// Pairing is a low-volume, security-sensitive flow — bound attempts hard.
-const pairingLimiter = rateLimit({ windowMs: 60_000, max: 20, standardHeaders: true, legacyHeaders: false });
+/**
+ * Every route has a budget of its own, per address and minute. Connecting one
+ * store costs one register and one exchange (from the shop's server), one
+ * approve, and a read of the page for each time it is opened plus one for each
+ * workspace looked at: together they ran an honest owner with two shops into
+ * a shared limit. A state is 24 random bytes or more, so the reads give a
+ * guesser nothing at any rate; register writes a row and looks the shop's
+ * name up, and stays low.
+ */
+const perMinute = (max: number) =>
+  rateLimit({ windowMs: 60_000, max, standardHeaders: true, legacyHeaders: false, message: { error: 'rate_limited' } });
+const SUBMITS_PER_MINUTE = 20;
+const READS_PER_MINUTE = 120;
 
 const registerSchema = z.object({
   state: z.string().min(16).max(200),
@@ -48,7 +62,7 @@ const registerSchema = z.object({
   platformVersion: z.string().max(20).optional(),
 }).strict();
 
-commercePairingRouter.post('/register', pairingLimiter, async (req, res) => {
+commercePairingRouter.post('/register', perMinute(SUBMITS_PER_MINUTE), async (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
   try {
@@ -69,7 +83,7 @@ commercePairingRouter.post('/register', pairingLimiter, async (req, res) => {
   }
 });
 
-commercePairingRouter.get('/:state', pairingLimiter, async (req, res) => {
+commercePairingRouter.get('/:state', perMinute(READS_PER_MINUTE), async (req, res) => {
   try {
     const view = await getPairingRequest(serverConfigOf(req), req.params.state);
     if (!view) return res.status(404).json({ error: 'not_found' });
@@ -78,12 +92,31 @@ commercePairingRouter.get('/:state', pairingLimiter, async (req, res) => {
       redirectUri: view.redirectUri,
       requestedOrigin: view.requestedOrigin,
       providerType: view.providerType,
+      pluginId: view.pluginId,
       storeUrl: view.storeUrl ?? null,
+      expiresAt: view.expiresAt,
       expired: view.expired,
+      used: view.used,
       alreadyAuthorized: view.alreadyAuthorized,
     });
   } catch (err) {
     console.error('[commerce.pairing] lookup failed:', err);
+    res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+/** What approving would do in one workspace: whether it can, and which store gives way. */
+commercePairingRouter.get('/:state/workspaces/:workspaceId', perMinute(READS_PER_MINUTE), async (req, res) => {
+  const { state, workspaceId } = req.params;
+  if (!z.string().uuid().safeParse(workspaceId).success) return res.status(400).json({ error: 'invalid_request' });
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
+  if (!auth) return;
+  try {
+    const target = await describePairingTarget(serverConfigOf(req), state, workspaceId);
+    if (!target) return res.status(404).json({ error: 'not_found' });
+    res.json(target);
+  } catch (err) {
+    console.error('[commerce.pairing] target lookup failed:', err);
     res.status(500).json({ error: 'internal_error' });
   }
 });
@@ -94,7 +127,7 @@ const approveSchema = z.object({
 }).strict();
 
 /** Called by the authenticated Web Yar "authorize this store" page. */
-commercePairingRouter.post('/:state/approve', pairingLimiter, async (req, res) => {
+commercePairingRouter.post('/:state/approve', perMinute(SUBMITS_PER_MINUTE), async (req, res) => {
   const config = serverConfigOf(req);
   const parsed = approveSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
@@ -113,8 +146,9 @@ commercePairingRouter.post('/:state/approve', pairingLimiter, async (req, res) =
       userId: auth.userId,
       permissions: parsed.data.permissions,
     });
-    res.json({ redirectUrl: result.redirectUrl });
+    res.json({ redirectUrl: result.redirectUrl, replaces: result.replaces });
   } catch (err) {
+    if (err instanceof PairingUnavailableError) return res.status(403).json({ error: err.code, reason: err.code });
     if (err instanceof PairingError) return res.status(400).json({ error: err.code, message: err.message });
     console.error('[commerce.pairing] approve failed:', err);
     res.status(500).json({ error: 'internal_error' });
@@ -127,7 +161,7 @@ const exchangeSchema = z.object({
   codeVerifier: z.string().min(32).max(400),
 }).strict();
 
-commercePairingRouter.post('/exchange', pairingLimiter, async (req, res) => {
+commercePairingRouter.post('/exchange', perMinute(SUBMITS_PER_MINUTE), async (req, res) => {
   const parsed = exchangeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_request' });
 
@@ -135,18 +169,24 @@ commercePairingRouter.post('/exchange', pairingLimiter, async (req, res) => {
   try {
     const { state, code, codeVerifier } = parsed.data;
     const result = await exchangePairingCode(config, { state, code, codeVerifier });
-    // Fire-and-forget: the handshake determines capabilities/versions and
-    // moves health to 'connected', then the bounded initial sync begins.
-    // Neither blocks the plugin's activation request on a network round trip
-    // (spec §64 — pairing → handshake → initial sync → catalog_ready).
+    // Once the store has this answer, and with it its key: the handshake
+    // determines capabilities/versions and moves health to 'connected', then
+    // the bounded initial sync begins. Neither blocks the plugin's activation
+    // request on a network round trip (spec §64 — pairing → handshake →
+    // initial sync → catalog_ready).
     //
     // A live-queried provider (WHMCS, OpenCart) has no catalogue index, so nothing is
     // queued for it: no initial sync, no periodic reconciliation, no worker.
-    void runCapabilityHandshake(config, result.connectionId)
-      .then(() => (result.usesCatalogIndex
-        ? enqueueSyncJob(config, result.workspaceId, result.connectionId, 'initial_sync')
-        : null))
-      .catch(() => {});
+    const start = () => {
+      void firstStoreCheck(config, result.connectionId)
+        .then(() => (result.usesCatalogIndex
+          ? enqueueSyncJob(config, result.workspaceId, result.connectionId, 'initial_sync')
+          : null))
+        .catch(() => {});
+    };
+    // A shop that stopped waiting has closed it already, and 'close' comes once.
+    if (res.closed) start();
+    else res.once('close', start);
     res.json({
       installationId: result.installationId,
       installationSecret: result.installationSecret, // returned exactly once

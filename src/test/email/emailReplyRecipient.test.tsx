@@ -11,6 +11,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { EmailMessageView } from '@/lib/emailInbox-api';
+import { pluginCatalogKey } from '@/features/plugins/usePlugins';
+import { mailCatalog } from './mailCatalog';
 
 const state = vi.hoisted(() => ({
   detail: null as unknown,
@@ -21,6 +23,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'shop' } }),
+  useCurrentWorkspace: () => ({ id: 'ws-1', slug: 'shop' }),
   useWorkspacePath: () => (path: string) => path,
 }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
@@ -36,10 +39,6 @@ vi.mock('@/hooks/useEmailInbox', () => ({
   useSetEmailThreadRead: () => ({ mutate: vi.fn() }),
   useSetEmailThreadStarred: () => ({ mutate: vi.fn() }),
   useSendEmail: () => ({ mutateAsync: state.send, isPending: false }),
-  useGmailConnection: () => ({ data: { connection: { connected: true, emailAddress: 'team@shop.example', status: 'connected' } }, isLoading: false }),
-  useYahooConnection: () => ({ data: { connection: { connected: false } }, isLoading: false }),
-  useStartGmailOAuth: () => ({ mutate: vi.fn(), isPending: false }),
-  useStartYahooOAuth: () => ({ mutate: vi.fn(), isPending: false }),
   useForgetOnRevoked: () => () => {},
   useEmailMailboxSync: () => {},
   threadBodyVersion: () => '1',
@@ -64,8 +63,10 @@ function openThread(messages: EmailMessageView[], participants: string[], subjec
     thread: { id: 't1', provider: 'gmail', subject, participants: participants.map((email) => ({ email })), lastMessageAt: null, isRead: true, isStarred: false, labels: [], lastMessageSnippet: null },
     messages,
   };
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(pluginCatalogKey('ws-1'), mailCatalog({ gmail: 'team@shop.example' }));
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/email/t1']}>
         <Routes><Route path="/email/:threadId" element={<EmailInboxPage />} /></Routes>
       </MemoryRouter>

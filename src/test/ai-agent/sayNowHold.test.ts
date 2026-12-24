@@ -41,7 +41,7 @@ vi.mock('../../../server/services/realtime/publish.js', () => ({
   buildMessageEnvelope: (m: unknown) => m,
 }));
 vi.mock('../../../server/services/chatRouting.js', () => ({ routeConversationToOperator: async () => ({ outcome: 'queued' }) }));
-vi.mock('../../../server/services/channels/outbound.js', () => ({ ensureOutboundIntent: async () => undefined }));
+vi.mock('../../../server/services/channels/outbound.js', () => ({ ensureOutboundIntent: async () => undefined, channelOutboundStop: async () => null }));
 vi.mock('../../../server/services/channels/telegram/offlineDelivery.js', () => ({ maybeQueueTelegramOfflineScreen: async () => false }));
 vi.mock('../../../server/services/ai-agent/settings.js', () => ({
   getOrCreateSettings: async () => makeSettings(),

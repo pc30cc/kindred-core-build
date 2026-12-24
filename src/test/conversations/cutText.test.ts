@@ -123,8 +123,8 @@ describe('a document sent out', () => {
     answer({ messages: [{ id: 'm1' }], message_id: 'm1' });
     await sendWhatsApp(JSON.stringify({ phone_number_id: '1', access_token: 't' }), { chatId: '2', text: 'سلام', replyMarkup });
     await sendInstagram(JSON.stringify({ ig_account_id: '1', access_token: 't' }), { chatId: '2', text: 'سلام', replyMarkup });
-    expect(JSON.parse(sent[0]).interactive.action.buttons[0].reply.title).toBe('d'.repeat(19));
-    expect(JSON.parse(sent[1]).message.quick_replies[0].title).toBe('d'.repeat(19));
+    expect(JSON.parse(sent[0]).interactive.action.buttons[0].reply.title).toBe(`${'d'.repeat(19)}…`);
+    expect(JSON.parse(sent[sent.length - 1]).message.quick_replies[0].title).toBe(`${'d'.repeat(19)}…`);
   });
 });
 

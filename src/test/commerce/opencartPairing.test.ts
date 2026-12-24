@@ -14,6 +14,7 @@ const installs: Array<{ pluginId: string; instanceKey: string }> = [];
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fake.client }));
 vi.mock('../../../shared/net/hostGuard.js', () => ({ checkOutboundUrl: async () => ({ ok: true }) }));
+vi.mock('../../../server/services/plugins/availability.js', () => ({ resolvePluginAvailability: async () => ({ ok: true }) }));
 vi.mock('../../../server/services/plugins/state.js', () => ({
   installPlugin: async (_c: unknown, _ws: string, pluginId: string, _u: string, instanceKey = 'default') => {
     installs.push({ pluginId, instanceKey });

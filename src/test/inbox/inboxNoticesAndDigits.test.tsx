@@ -56,7 +56,7 @@ vi.mock('@/lib/mediaObjectUrl', () => ({
 const { SystemNoticeRow } = await import('@/components/inbox/SystemNoticeRow');
 const { NoteRow } = await import('@/components/inbox/NoteRow');
 const { ChannelIdentityCard } = await import('@/components/inbox/ChannelBadge');
-const { MessageAttachmentView } = await import('@/components/inbox/MessageAttachmentView');
+const { FileOnTheWay, MessageAttachmentView } = await import('@/components/inbox/MessageAttachmentView');
 
 afterEach(() => { cleanup(); uninstallPersianDigits(); });
 
@@ -124,5 +124,16 @@ describe('the attachment views speak the panel\'s language', () => {
     const labels = [...container.querySelectorAll('[aria-label]')].map((el) => el.getAttribute('aria-label'));
     expect(labels).toEqual(expect.arrayContaining(['پخش', 'جابه‌جایی در فایل صوتی', 'دانلود']));
     expect(labels).not.toEqual(expect.arrayContaining(['Play', 'Seek', 'Download']));
+  });
+
+  it('a customer’s file that is still on its way is said, and only while it is', () => {
+    const said = (metadata: unknown, hoursAgo = 0) =>
+      render(<FileOnTheWay metadata={metadata} since={new Date(Date.now() - hoursAgo * 3_600_000).toISOString()} t={faT} />).container.textContent;
+    const waiting = { attachments: [{ fileId: 'a', status: 'stored' }, { fileId: 'b', status: 'pending' }] };
+    expect(said(waiting)).toBe('در حال دریافت…');
+    expect(said(waiting, 2)).toBe('');
+    for (const over of [{ attachments: [{ status: 'stored' }, { status: 'failed' }] }, { attachments: ['a.pdf', null] }, { attachments: 'pending' }, {}, null]) {
+      expect(said(over)).toBe('');
+    }
   });
 });

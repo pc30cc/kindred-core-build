@@ -127,8 +127,9 @@ describe('a question tapped after the list changed', () => {
     // Edited since: the newest change comes first, and one is gone.
     state.qna = [entry(4), entry(3), entry(2)];
     expect(await screen(second)).toBe('<b>Question 2</b>\n\nAnswer 2');
-    // The one that is gone, and a button that names a place in the list: the list.
+    // The one that is gone: the list. A button from before that names a place: what is there now.
     expect(await screen(first)).toContain('Frequently asked questions');
-    expect(await screen('tg:faq:1')).toContain('Frequently asked questions');
+    expect(await screen('tg:faq:1')).toBe('<b>Question 3</b>\n\nAnswer 3');
+    expect(await screen('tg:faq:7')).toContain('Frequently asked questions');
   });
 });

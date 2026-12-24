@@ -7,20 +7,23 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ServerConfig } from '../../../server/config.js';
+import { BOT_PROVIDERS } from '../../../shared/channels/botProviders';
+import { commandLimit, textLimit, type TextKey } from '../../features/plugins/messaging/messenger';
 
-const moduleAccess = vi.fn(async () => ({ allowed: true }) as any);
+const moduleAccess = vi.fn(async (..._args: unknown[]) => ({ allowed: true }));
 
 vi.mock('../../../server/middleware/featureGating.js', async (importOriginal) => {
-  const actual = await importOriginal<any>().catch(() => ({}));
-  return { ...actual, checkModuleAccess: (...args: any[]) => moduleAccess(...(args as [])) };
+  const actual = await importOriginal<Record<string, unknown>>().catch(() => ({}));
+  return { ...actual, checkModuleAccess: (...args: unknown[]) => moduleAccess(...args) };
 });
 
 // The Super Admin master switch lives on the plugin platform state; stub it
 // so entitlement gating can be tested without a database.
-const platformPolicy = vi.fn(async () => ({ policy: {} }) as any);
+const platformPolicy = vi.fn(async (..._args: unknown[]): Promise<{ policy: Record<string, unknown> }> => ({ policy: {} }));
 vi.mock('../../../server/services/plugins/state.js', async (importOriginal) => {
-  const actual = await importOriginal<any>().catch(() => ({}));
-  return { ...actual, getPlatformState: (...args: any[]) => platformPolicy(...(args as [])) };
+  const actual = await importOriginal<Record<string, unknown>>().catch(() => ({}));
+  return { ...actual, getPlatformState: (...args: unknown[]) => platformPolicy(...args) };
 });
 
 const settings = await import('../../../server/services/channels/telegram/settings.js');
@@ -36,13 +39,13 @@ const {
   messageKeyForCommand,
 } = settings;
 
-const config: any = { supabaseUrl: 'https://x.supabase.co', supabaseServiceRoleKey: 'service' };
+const config = { supabaseUrl: 'https://x.supabase.co', supabaseServiceRoleKey: 'service' } as ServerConfig;
 
 beforeEach(() => {
   moduleAccess.mockReset();
-  moduleAccess.mockResolvedValue({ allowed: true } as any);
+  moduleAccess.mockResolvedValue({ allowed: true });
   platformPolicy.mockReset();
-  platformPolicy.mockResolvedValue({ policy: {} } as any);
+  platformPolicy.mockResolvedValue({ policy: {} });
 });
 
 describe('settings parsing', () => {
@@ -59,6 +62,21 @@ describe('settings parsing', () => {
     }
   });
 
+  it.each(BOT_PROVIDERS.map((bot) => [bot.id, bot] as const))('starts with texts that fit %s, its buttons too', (_id, bot) => {
+    const { locales, commandLocales } = defaultTelegramSettings();
+    for (const locale of settings.TELEGRAM_LOCALES) {
+      const { offline: _offline, fallback: _fallback, ...sent } = locales[locale];
+      for (const [key, text] of Object.entries(sent)) {
+        expect(text.length, `${locale} ${key}`).toBeLessThanOrEqual(textLimit(bot, key as TextKey));
+      }
+      for (const key of settings.TELEGRAM_COMMAND_KEYS) {
+        // It has no button, only a line in Telegram's and Bale's list of commands.
+        if (key === 'start' && !bot.supportsCommands) continue;
+        expect(commandLocales[locale][key].length, `${locale} ${key}`).toBeLessThanOrEqual(commandLimit(bot, key));
+      }
+    }
+  });
+
   it('keeps stored values and ignores unknown junk', () => {
     const parsed = parseTelegramSettings({
       handlingMode: 'ai_first',
@@ -71,26 +89,70 @@ describe('settings parsing', () => {
     expect(parsed.profile.name).toBe('Support');
     expect(parsed.locales.fa.welcome).toBe('سلام');
     expect(parsed.commands.start).toBe('شروع');
-    expect((parsed as any).somethingElse).toBeUndefined();
+    expect(parsed).not.toHaveProperty('somethingElse');
   });
 
   it('rejects an invalid handling mode', () => {
     expect(parseTelegramSettings({ handlingMode: 'skynet' }).handlingMode).toBe('human_only');
   });
 
-  it('repairs the former Persian closed wording without changing custom copy', () => {
-    const legacy = parseTelegramSettings({
+  it('reads former built-in texts as today’s, without changing custom copy', () => {
+    const today = defaultTelegramSettings();
+    const turkish = parseTelegramSettings({
+      locales: { tr: { welcome: 'Merhaba! Desteğimize hoş geldiniz. Size nasıl yardımcı olabiliriz?', faqTitle: '❓ Sıkça sorulan sorular', back: 'Geri dön' } },
+      commandLocales: { tr: { new: 'Yeni görüşme başlat', faq: 'Sıkça sorulan sorular' } },
+    });
+    expect(turkish.locales.tr).toEqual({ ...today.locales.tr, back: 'Geri dön' });
+    expect(turkish.commandLocales.tr).toEqual(today.commandLocales.tr);
+
+    // Names that were cut on the buttons of WhatsApp and Instagram; the English ones are stored twice.
+    const cut = parseTelegramSettings({
+      locales: { tr: { deptChange: 'Departmanı değiştir' } },
+      commands: { new: 'Start a new conversation', faq: 'Frequently asked questions' },
+      commandLocales: {
+        en: { new: 'Start a new conversation', faq: 'Frequently asked questions' },
+        tr: { new: 'Yeni sohbet başlat', faq: 'Sık sorulan sorular' },
+      },
+    });
+    expect(cut).toEqual(today);
+
+    const saved = parseTelegramSettings({
       locales: {
         fa: {
+          faqTitle: '❓ سوالات متداول',
+          guidesTitle: '📚 مقالات راهنما',
           offlineLocked: '🔒 پشتیبانی در حال حاضر بسته است. لطفاً کمی بعد دوباره سر بزنید؛ در این فاصله می‌توانید سوالات متداول و مقالات راهنما را ببینید.',
         },
       },
+      commandLocales: { fa: { faq: 'سوالات متداول', guides: 'مقالات راهنما' } },
     });
-    expect(legacy.locales.fa.offlineLocked).toContain('آفلاین است');
-    expect(legacy.locales.fa.offlineLocked).not.toContain('بسته است');
+    expect(saved.locales.fa).toEqual(today.locales.fa);
+    expect(saved.commandLocales.fa).toEqual(today.commandLocales.fa);
+    expect(today.locales.fa.offlineLocked).toContain('آفلاین است');
 
-    const custom = parseTelegramSettings({ locales: { fa: { offlineLocked: 'متن سفارشی من' } } });
-    expect(custom.locales.fa.offlineLocked).toBe('متن سفارشی من');
+    const custom = parseTelegramSettings({
+      locales: { fa: { faqTitle: 'سوالات متداول مشتریان', offlineLocked: 'متن سفارشی من' } },
+      commandLocales: { fa: { faq: 'سوالات' } },
+    });
+    expect(custom.locales.fa).toMatchObject({ faqTitle: 'سوالات متداول مشتریان', offlineLocked: 'متن سفارشی من' });
+    expect(custom.commandLocales.fa.faq).toBe('سوالات');
+  });
+
+  it.each(['en', 'fa', 'tr'] as const)('does not send a customer to questions and articles that are switched off (%s)', (locale) => {
+    const closed = (menu: object, text?: string) => {
+      const texts = text === undefined ? {} : { offlineLocked: text };
+      return resolveLocalizedMessage(parseTelegramSettings({ menu, locales: { en: texts, fa: texts, tr: texts } }), locale, 'offlineLocked', locale);
+    };
+    const whole = defaultTelegramSettings().locales[locale].offlineLocked;
+    const shorter = closed({ faqEnabled: false, guidesEnabled: false });
+    expect(closed({ faqEnabled: false })).toBe(whole);
+    // What is left is the same text, still ending in its full stop.
+    expect(shorter.length).toBeLessThan(whole.length - 30);
+    expect(whole.startsWith(shorter.slice(0, -1))).toBe(true);
+    expect(shorter).toMatch(/[^\s؛;—]\.$/);
+    // Emptied, the built-in one stands in for it; a text of their own is theirs.
+    expect(closed({ faqEnabled: false, guidesEnabled: false }, ' ')).toBe(shorter);
+    expect(closed({ faqEnabled: false, guidesEnabled: false }, 'Back at nine; see our FAQ.')).toBe('Back at nine; see our FAQ.');
   });
 });
 
@@ -101,15 +163,23 @@ describe('AI entitlement gating', () => {
   });
 
   it('downgrades ai_first to human_only when the Super Admin switch is off', async () => {
-    platformPolicy.mockResolvedValue({ policy: { aiEnabled: false } } as any);
+    platformPolicy.mockResolvedValue({ policy: { aiEnabled: false } });
     const res = await resolveTelegramHandlingMode(config, 'ws1', 'ai_first');
     expect(res).toEqual({ mode: 'human_only', aiAvailable: false });
   });
 
   it('downgrades ai_first to human_only when the plan does not include AI', async () => {
-    moduleAccess.mockResolvedValue({ allowed: false } as any);
+    moduleAccess.mockResolvedValue({ allowed: false });
     const res = await resolveTelegramHandlingMode(config, 'ws1', 'ai_first');
     expect(res).toEqual({ mode: 'human_only', aiAvailable: false });
+  });
+
+  it('an install without plan limits has the assistant, as its own page says', async () => {
+    moduleAccess.mockImplementation(async (...args) => ({
+      allowed: (args[4] as { selfHostBillingUnlimited?: boolean } | undefined)?.selfHostBillingUnlimited === true,
+    }));
+    expect((await resolveTelegramHandlingMode({ ...config, selfHostBillingUnlimited: true }, 'ws1', 'ai_first')).mode).toBe('ai_first');
+    expect((await resolveTelegramHandlingMode(config, 'ws1', 'ai_first')).mode).toBe('human_only');
   });
 
   it('fails closed when the entitlement lookup throws', async () => {
@@ -119,7 +189,7 @@ describe('AI entitlement gating', () => {
   });
 
   it('persists only the downgraded value', async () => {
-    moduleAccess.mockResolvedValue({ allowed: false } as any);
+    moduleAccess.mockResolvedValue({ allowed: false });
     const saved = await sanitizeTelegramSettingsForSave(config, 'ws1', {
       ...defaultTelegramSettings(),
       handlingMode: 'ai_first',

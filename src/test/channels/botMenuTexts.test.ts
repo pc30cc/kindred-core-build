@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * What the bot's menu shows: one icon before a title, a field hint of whole
- * words, a menu button that is called one, and help articles read to their
+ * words, a menu button with one name, and help articles read to their
  * end with their links.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -23,12 +23,12 @@ describe('the way back to a list', () => {
   const faq = [{ id: 'q-1', question: 'Q', answer: 'A' }];
 
   it.each(LOCALES)('%s: has one icon', (locale) => {
-    expect(buttons(buildFaqAnswer(settings(), faq, locale, 'q-1'))[0].text).toMatch(/^❓ [^❓]+$/u);
+    expect(buttons(buildFaqAnswer(settings(), faq, locale, 0))[0].text).toMatch(/^❓ [^❓]+$/u);
     expect(buttons(buildArticleView(settings(), article('<p>a</p>'), locale))[0].text).toMatch(/^📚 [^📚]+$/u);
   });
 
   it('a title the team wrote without one gets it', () => {
-    expect(buttons(buildFaqAnswer(settings({ locales: { en: { faqTitle: 'Questions' } } }), faq, 'en', 'q-1'))[0].text).toBe('❓ Questions');
+    expect(buttons(buildFaqAnswer(settings({ locales: { en: { faqTitle: 'Questions' } } }), faq, 'en', 0))[0].text).toBe('❓ Questions');
   });
 });
 
@@ -55,16 +55,16 @@ describe('the hint in the message field', () => {
 });
 
 describe('the menu button', () => {
-  it.each([['en', 'Main menu'], ['fa', 'منوی اصلی'], ['tr', 'Ana menü']] as const)('%s: is called what it opens, on the keyboard and in the commands', (locale, label) => {
+  it.each([['en', 'New conversation'], ['fa', 'شروع گفتگوی تازه'], ['tr', 'Yeni sohbet']] as const)('%s: has one name, on the keyboard and in the commands', (locale, label) => {
     const button = buttons({ replyMarkup: buildReplyKeyboard(settings(), locale) }).at(-1)!.text;
-    expect(button).toBe(`🏠 ${label}`);
+    expect(button).toBe(`🆕 ${label}`);
     expect(matchReplyKeyboardCommand(settings(), button)).toBe('new');
     expect(buildTelegramCommandList(settings(), locale).find((entry) => entry.command === 'new')!.description).toBe(label);
   });
 
   it('a saved copy of the old built-in label reads as the new one; the team\'s own stays', () => {
     const saved = settings({ commands: { new: 'Start a new conversation' }, commandLocales: { fa: { new: 'شروع گفتگوی تازه' }, tr: { new: 'Yeni destek' } } });
-    expect([saved.commandLocales.en.new, saved.commandLocales.fa.new, saved.commandLocales.tr.new]).toEqual(['Main menu', 'منوی اصلی', 'Yeni destek']);
+    expect([saved.commandLocales.en.new, saved.commandLocales.fa.new, saved.commandLocales.tr.new]).toEqual(['New conversation', 'شروع گفتگوی تازه', 'Yeni destek']);
   });
 
   it('a tap on a keyboard sent before is still a tap', () => {

@@ -38,16 +38,26 @@ vi.mock('../../../server/services/plugins/state.js', async (importOriginal) => {
     listPlatformState: async () => PLUGIN_REGISTRY.map((p) => row(p.id)),
     getPlatformState: async (_c: unknown, id: string) => row(id),
     listInstallations: async () => [],
+    getInstallation: async () => null,
     installPlugin: async () => ({ id: 'inst-1', status: 'active' }),
   };
 });
+
+vi.mock('../../../server/services/plugins/accounts.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/plugins/accounts.js')>()),
+  listPluginAccounts: async () => new Map(),
+}));
 
 const { pluginsRouter, adminPluginsRouter } = await import('../../../server/routes/plugins.js');
 const { plansRouter } = await import('../../../server/routes/plans.js');
 
 const app = express();
 app.use((req, _res, next) => {
-  (req as unknown as { serverConfig: unknown }).serverConfig = { supabaseUrl: 'http://db', supabaseServiceRoleKey: 'k' };
+  (req as unknown as { serverConfig: unknown }).serverConfig = {
+    supabaseUrl: 'http://db', supabaseServiceRoleKey: 'k',
+    // The platform is set up for messengers; without these every one is `not_configured`.
+    pluginSecretsMasterKey: 'k'.repeat(32), channelsWebhookSigningKey: 's'.repeat(32), publicChannelsBaseUrl: 'https://channels.test',
+  };
   next();
 });
 app.use(express.json());

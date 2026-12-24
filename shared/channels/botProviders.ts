@@ -29,7 +29,7 @@ export type BotTextFormat = 'html' | 'whatsapp' | 'plain';
 
 /**
  * The longest text one message carries, as the provider counts it. A longer
- * one goes out in parts (`worker/channels/outboundText.ts`).
+ * one goes out in parts (`channels/providers/replyParts.ts`).
  */
 export type BotTextLimit = {
   size: number;
@@ -43,15 +43,8 @@ export type BotProviderDescriptor = {
   label: string;
   /** Wire protocol; selects the Worker-side client implementation. */
   dialect: BotApiDialect;
-  /** Graph-style APIs need a version segment; empty for Bot API providers. */
-  apiVersion?: string;
   /** Bot API root; the token is appended as `/bot<token>/<method>`. */
   apiRoot: string;
-  /**
-   * A file goes out as a link in the message's text (all, or those the
-   * provider takes no upload of): the customer opens it, not the provider.
-   */
-  writesFileLinks?: boolean;
   /** Accepted shape of a bot credential. */
   tokenPattern: RegExp;
   /**
@@ -74,6 +67,11 @@ export type BotProviderDescriptor = {
   /** `getUserProfilePhotos` exists (contact avatar enrichment). */
   supportsUserProfilePhotos: boolean;
   /**
+   * A message says who wrote it. Instagram's carries an id only: the Channels
+   * Worker asks for the name along with the photo.
+   */
+  messagesNameSender: boolean;
+  /**
    * `parse_mode: 'HTML'` is honoured. Bale ignores it and shows the raw tags,
    * so text destined for it must be flattened to plain text first.
    */
@@ -91,21 +89,29 @@ export type BotProviderDescriptor = {
   keyboardStyle: 'telegram' | 'whatsapp-interactive' | 'instagram-quick-reply' | 'none';
   /** Max buttons a single screen may carry (WhatsApp caps hard). */
   maxButtonsPerScreen: number;
-  /** Credential shape accepted by the connect endpoint. */
+  /** Credential shape accepted by the connect endpoint; `x_dm` is connected on X's own sign-in page instead. */
   credentialKind: 'bot_token' | 'whatsapp_cloud' | 'instagram_graph' | 'x_dm';
   /** Plan channel entitlement key in the capability registry. */
   planChannelKey: string;
-  /** Encrypted credential slots in `plugin_secrets`. */
-  secretKeys: { live: string; pending: string; previous: string };
   /**
-   * X has no broadly-available real-time DM webhook (Account Activity API
-   * replay requires Enterprise access), so its inbox is kept fresh by the
-   * Channels Worker polling `GET /2/dm_events` on a self-rescheduling job
-   * instead of a provider-pushed callback. Every other provider is pure
-   * webhook push, so this defaults to false and is never read outside the
-   * worker's poll-job seeding/loop.
+   * Encrypted credential slots in `plugin_secrets`. `registrationPin` holds
+   * the six digits a number is registered with, only while a connect runs.
+   * `signIn` holds a sign-in on the provider's own page until it is finished
+   * (server/services/channels/x/signIn.ts).
+   */
+  secretKeys: { live: string; pending: string; previous: string; registrationPin?: string; signIn?: string };
+  /**
+   * The provider is asked for new messages (the Channels Worker's
+   * self-rescheduling `x_poll_dm_events` job) instead of calling us, so there
+   * is no callback address to register, show or check.
    */
   supportsPolling?: boolean;
+  /**
+   * What is not a picture goes out as a link in the text, which the customer
+   * opens when they like. Elsewhere only the provider fetches our address of
+   * a file, at once.
+   */
+  sendsFilesAsLinks?: boolean;
 };
 
 function secretKeys(provider: BotProviderId) {
@@ -130,6 +136,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsCommands: true,
     supportsChatAction: true,
     supportsUserProfilePhotos: true,
+    messagesNameSender: true,
     supportsHtmlFormatting: true,
     textFormat: 'html',
     textLimit: { size: 4096, unit: 'chars' },
@@ -154,6 +161,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsCommands: true,
     supportsChatAction: true,
     supportsUserProfilePhotos: true,
+    messagesNameSender: true,
     supportsHtmlFormatting: false,
     textFormat: 'plain',
     textLimit: { size: 4096, unit: 'chars' },
@@ -171,7 +179,6 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     // Meta Graph API. The credential is a JSON envelope (phone number id +
     // permanent access token), so the token pattern below matches JSON.
     apiRoot: 'https://graph.facebook.com',
-    apiVersion: 'v21.0',
     tokenPattern: /^\{[\s\S]*"access_token"[\s\S]*\}$/,
     // Meta signs the body with the app secret (X-Hub-Signature-256), which
     // the credential-free Gateway cannot verify: it forwards the raw body and
@@ -186,6 +193,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsCommands: false,
     supportsChatAction: true,
     supportsUserProfilePhotos: false,
+    messagesNameSender: true,
     supportsHtmlFormatting: false,
     textFormat: 'whatsapp',
     textLimit: { size: 4096, unit: 'chars', sizeWithButtons: 1024 },
@@ -195,7 +203,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     maxButtonsPerScreen: 10,
     credentialKind: 'whatsapp_cloud',
     planChannelKey: 'whatsapp',
-    secretKeys: secretKeys('whatsapp'),
+    secretKeys: { ...secretKeys('whatsapp'), registrationPin: 'whatsapp_register_pin' },
   },
   instagram: {
     id: 'instagram',
@@ -205,7 +213,6 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     // replies instead of inline keyboards.
     dialect: 'instagram-graph',
     apiRoot: 'https://graph.facebook.com',
-    apiVersion: 'v21.0',
     // Credential envelope: { ig_account_id, access_token, page_id? }.
     tokenPattern: /^\{[\s\S]*"access_token"[\s\S]*\}$/,
     // Meta signs the body with the app secret (X-Hub-Signature-256); Core
@@ -222,6 +229,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsChatAction: true,
     // `GET /{igsid}?fields=profile_pic` returns the contact avatar.
     supportsUserProfilePhotos: true,
+    messagesNameSender: false,
     supportsHtmlFormatting: false,
     textFormat: 'plain',
     textLimit: { size: 1000, unit: 'utf8-bytes' },
@@ -237,16 +245,13 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
   x: {
     id: 'x',
     label: 'X (Twitter)',
-    // X Direct Messages, API v2. No push webhook on accessible API tiers, so
-    // the Worker polls instead — see `supportsPolling` below.
+    // X's ordinary Direct Messages, API v2. The encrypted ones (X Chat) have
+    // endpoints of their own and never come through these.
     dialect: 'x-dm',
-    apiRoot: 'https://api.twitter.com',
-    apiVersion: '2',
-    // Credential envelope: OAuth 1.0a User Context, the only auth mode X's DM
-    // endpoints reliably accept and the one that never silently expires like
-    // an OAuth2 user-context bearer token would.
-    // { api_key, api_secret, access_token, access_token_secret }.
-    tokenPattern: /^\{[\s\S]*"access_token_secret"[\s\S]*\}$/,
+    apiRoot: 'https://api.x.com',
+    // Credential envelope: shared/channels/xCredential.ts. OAuth 2.0 tokens of
+    // the workspace's own X app; or, of older connections, four OAuth 1.0a keys.
+    tokenPattern: /^\{[\s\S]*"access_token"[\s\S]*\}$/,
     webhookSecretHeader: null,
     supportsSecretToken: false,
     supportsAllowedUpdates: false,
@@ -257,6 +262,7 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     supportsChatAction: false,
     // `GET /2/users/:id?user.fields=profile_image_url` returns an avatar URL.
     supportsUserProfilePhotos: true,
+    messagesNameSender: true,
     supportsHtmlFormatting: false,
     textFormat: 'plain',
     textLimit: { size: 10_000, unit: 'chars' },
@@ -265,10 +271,10 @@ const DESCRIPTORS: Record<BotProviderId, BotProviderDescriptor> = {
     keyboardStyle: 'none',
     maxButtonsPerScreen: 0,
     credentialKind: 'x_dm',
-    writesFileLinks: true,
     planChannelKey: 'x',
-    secretKeys: secretKeys('x'),
+    secretKeys: { ...secretKeys('x'), signIn: 'x_sign_in' },
     supportsPolling: true,
+    sendsFilesAsLinks: true,
   },
 };
 
@@ -292,9 +298,14 @@ export const BOT_PROVIDERS: readonly BotProviderDescriptor[] = Object.freeze(
   BOT_PROVIDER_IDS.map((id) => DESCRIPTORS[id]),
 );
 
-/** Credential slot names for a provider, used by Core and the Worker. */
-export function providerSecretKeys(provider: string) {
-  return botProvider(provider).secretKeys;
+/**
+ * Whether the owner enters our callback address in the provider's own
+ * dashboard (WhatsApp, Instagram). A valid credential proves nothing about
+ * that step.
+ */
+export function hasManualWebhook(provider: string): boolean {
+  const descriptor = findBotProvider(provider);
+  return !!descriptor && !descriptor.supportsWebhookRegistration && !descriptor.supportsPolling;
 }
 
 /** Decodes the handful of entities our own HTML escaping and the article editor can produce. */

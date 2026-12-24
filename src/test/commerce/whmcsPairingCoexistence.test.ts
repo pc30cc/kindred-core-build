@@ -23,6 +23,7 @@ const installed: Array<{ workspaceId: string; pluginId: string }> = [];
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client }));
 vi.mock('../../../shared/net/hostGuard.js', () => ({ checkOutboundUrl: async () => ({ ok: true }) }));
 vi.mock('../../../server/services/commerce/audit.js', () => ({ writeCommerceAudit: async () => {} }));
+vi.mock('../../../server/services/plugins/availability.js', () => ({ resolvePluginAvailability: async () => ({ ok: true }) }));
 vi.mock('../../../server/services/plugins/state.js', () => ({
   installPlugin: async (_c: unknown, workspaceId: string, pluginId: string) => {
     installed.push({ workspaceId, pluginId });
@@ -142,7 +143,7 @@ describe('WooCommerce is unchanged when WHMCS is also connected', () => {
     expect(conn.health).toBe('connected');
     expect(asked.map((r) => r.url)).toEqual([`${SHOP}/store/wp-json/webyar/v1/health`]);
     // The plugin signs its route, which never names the folder.
-    const h = asked[0].headers as Record<string, string>;
+    const h = (asked[0].headers as () => Record<string, string>)();
     const signed = ['webyar-commerce/1', 'GET', '/wp-json/webyar/v1/health', 'inst-woocommerce', h['X-WebYar-Timestamp'], h['X-WebYar-Nonce'], createHash('sha256').update('').digest('hex')].join('\n');
     expect(h['X-WebYar-Signature']).toContain(createHmac('sha256', 'woo-secret').update(signed).digest('hex'));
   });

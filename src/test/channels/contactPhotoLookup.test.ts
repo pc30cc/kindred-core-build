@@ -23,6 +23,7 @@ vi.mock('../../../server/supabase.js', () => ({
 }));
 vi.mock('../../../server/services/channels/operations.js', () => ({
   requestProviderOperation: async (_config: unknown, input: Row) => { state.requested.push(input); return { id: 'op-1' }; },
+  isContactBeingFetched: async () => false,
 }));
 
 const { syncTelegramContactAvatar } = await import('../../../server/services/channels/telegram/avatarSync.js');

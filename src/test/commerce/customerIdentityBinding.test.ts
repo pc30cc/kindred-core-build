@@ -47,12 +47,13 @@ const seen = {
 function fakeClient() {
   const make = (table: string) => {
     const filters: Array<[string, string, unknown]> = [];
+    let max = Infinity;
     const b: Record<string, unknown> = {
       select: () => b,
       eq: (col: string, val: unknown) => { filters.push(['eq', col, val]); return b; },
       is: (col: string, val: unknown) => { filters.push(['is', col, val]); return b; },
       order: (col: string) => { if (table === 'commerce_connections') seen.connectionOrdered.push(col); return b; },
-      limit: () => b,
+      limit: (n: number) => { max = n; return b; },
       insert: async (row: Row) => {
         if (table === 'commerce_customer_links') { seen.links.push(row); return { error: null }; }
         if (table === 'commerce_nonce_cache') { seen.nonces.push(row); return { error: nonceError }; }
@@ -67,14 +68,14 @@ function fakeClient() {
         const sorted = [...match].sort((a, z) => String(z.created_at).localeCompare(String(a.created_at)));
         return { data: sorted[0] ?? null, error: null };
       },
-      // A list read (`await sb.from(...).select().eq()...limit(n)`): every
-      // matching row, in table order — no implicit "newest first".
+      // A list read (`await sb.from(...).select().eq()...`): every matching
+      // row, in table order — no implicit "newest first".
       then: (resolve: (v: { data: Row[]; error: null }) => unknown) => {
         if (table !== 'commerce_connections') return resolve({ data: [], error: null });
         seen.connectionFilters.push(...filters);
         const match = connections.filter((c) =>
           filters.every(([op, col, val]) => (op === 'is' ? c[col] === val : c[col] === val)));
-        return resolve({ data: match, error: null });
+        return resolve({ data: match.slice(0, max), error: null });
       },
     };
     return b;
@@ -164,6 +165,16 @@ describe('a store that cannot name its connection', () => {
   it('refuses when every connection is revoked', async () => {
     connections = [{ id: CONN_NEW, workspace_id: WS, installation_id: INSTALL, revoked_at: '2026-09-10T00:00:00Z', created_at: '2026-09-01T00:00:00Z' }];
     await expect(bind(null)).rejects.toMatchObject({ code: 'commerce_not_connected' });
+  });
+});
+
+// An OpenCart install can hold dozens of stores, each with a connection of its own.
+describe('among many stores of one workspace', () => {
+  it.each([['named', CONN_NEW], ['not named', null]])('the one that signed is found, its connection %s', async (_how, connectionId) => {
+    const others = Array.from({ length: 30 }, (_, i) => ({ id: `other-${i}`, workspace_id: WS, installation_id: `inst-${i}`, revoked_at: null, created_at: '2026-10-01T00:00:00Z' }));
+    connections = [...others, ...connections];
+    await bind(connectionId);
+    expect(seen.links[0]).toMatchObject({ connection_id: CONN_NEW });
   });
 });
 

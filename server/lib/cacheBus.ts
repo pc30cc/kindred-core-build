@@ -26,6 +26,8 @@
  *   origin:<workspace>        the workspace's origin rules (+ its host answers)
  *   host:<domain>             the cached host → workspace answer of a domain
  *   entitlements:<workspace>  entitlement + lock-state caches of a workspace
+ *   plugins:<workspace>       which of the workspace's plugins are switched off
+ *   plugins                   the same, for every workspace
  *   user:<user>               widget snapshots whose team contains that user
  *   platform                  platform-wide singletons (settings, branding…)
  *   ipblock                   the IP blocklist

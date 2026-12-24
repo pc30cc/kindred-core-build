@@ -133,6 +133,7 @@ async function fakeGmail(input: string | URL | Request, init?: RequestInit): Pro
   if (path.startsWith('/threads?')) return json(200, { threads: [{ id: GMAIL_THREAD, historyId: '900' }] });
   if (path.startsWith(`/threads/${GMAIL_THREAD}/modify`)) return json(200, {});
   if (path.startsWith(`/threads/${GMAIL_THREAD}`)) return json(200, rawThread);
+  if (path === '/messages/send') return json(200, { id: '18c3f4a5b6c7d8eb', threadId: GMAIL_THREAD });
   return json(404, { error: { message: 'not found' } });
 }
 
@@ -374,17 +375,31 @@ describe('a mail without a subject', () => {
   });
 });
 
+describe("a Gmail reply's files", () => {
+  beforeEach(() => connect('gmail'));
+
+  const send = (count: number, bytes: number) =>
+    request(app()).post(`/api/email-inbox/${WS}/send`).send({
+      to: ['ali@example.com'], subject: 'Hello', text_body: 'Hi',
+      inline_attachments: Array.from({ length: count }, (_, i) => ({
+        filename: `${i}.txt`, content_type: 'text/plain', data_base64: Buffer.alloc(bytes, 'a').toString('base64'),
+      })),
+    });
+
+  it('may be many small ones: their size counts, as for Yahoo', async () => {
+    expect((await send(12, 10)).status).toBe(200);
+    expect(gmail.calls).toContain('POST /messages/send');
+  });
+});
+
 describe('a named mailbox that is not connected', () => {
   beforeEach(() => connect('yahoo'));
 
-  it('lists nothing, as an unconnected inbox always has', async () => {
-    const res = await request(app()).get(`/api/email-inbox/${WS}/threads?provider=gmail`);
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ threads: [], nextBefore: null, syncing: false, connected: false });
-  });
-
-  it('is email_not_connected everywhere else, even with the other one connected', async () => {
+  it('is email_not_connected everywhere, even with the other one connected', async () => {
     const a = app();
+    const list = await request(a).get(`/api/email-inbox/${WS}/threads?provider=gmail`);
+    expect(list.status).toBe(409);
+    expect(list.body.error).toBe('email_not_connected');
     const thread = await request(a).get(`/api/email-inbox/${WS}/threads/${GMAIL_THREAD}?provider=gmail`);
     expect(thread.status).toBe(409);
     expect(thread.body.error).toBe('email_not_connected');
@@ -398,6 +413,14 @@ describe('a named mailbox that is not connected', () => {
   it('without a provider, falls back to Yahoo as before', async () => {
     const res = await request(app()).get(`/api/email-inbox/${WS}/threads`);
     expect(res.body.threads.map((t: { id: string }) => t.id).sort()).toEqual(['y-read', 'y-unread-1', 'y-unread-2']);
+  });
+
+  it('without a provider and with none connected, lists nothing and says so', async () => {
+    state.installations = {};
+    state.integrations.clear();
+    const res = await request(app()).get(`/api/email-inbox/${WS}/threads`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ threads: [], nextBefore: null, syncing: false, connected: false });
   });
 });
 

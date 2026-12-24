@@ -7,6 +7,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { useAuth } from '@/features/auth/AuthContext';
 import { htmlToPlainText } from '@/lib/emailText';
+import { randomUuid } from '@/lib/uuid';
 import {
   composerDraft, composerDraftKeys, NO_MAIL, subscribeComposerDrafts, updateComposerDraft, type ComposerDraft, type MailPart,
 } from '@/lib/composerDrafts';
@@ -31,7 +32,25 @@ export function useMailDraft(workspaceId: string, threadId: string | null) {
   /** The draft at this moment, for a send that ends after more was written. */
   const now = useCallback(() => mailOf(composerDraft(key)), [key]);
 
-  return { ...mailOf(draft), patch, now };
+  /**
+   * The id this mail goes out under. The same mail again keeps it, so a retry
+   * after an answer that never came cannot send it twice. An edited one gets
+   * its own: Core takes a known id for the mail it already has, and would
+   * drop the edit.
+   */
+  const requestId = useCallback((): string => {
+    const { html, to, subject, files, request } = now();
+    const same = request && request.html === html && request.to === to && request.subject === subject
+      && request.files.length === files.length && request.files.every((file, i) => file === files[i]);
+    if (same) return request.id;
+    const id = randomUuid();
+    patch({ request: { id, html, to, subject, files } });
+    return id;
+  }, [now, patch]);
+  /** It went out: the same words later are another mail. */
+  const wentOut = useCallback((left: Partial<MailDraft>) => patch({ ...left, request: null, sending: false }), [patch]);
+
+  return { ...mailOf(draft), patch, now, requestId, wentOut };
 }
 
 /** Something is written in this workspace's mailbox that did not go out. */

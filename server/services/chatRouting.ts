@@ -454,7 +454,7 @@ async function resolveNoAgentVisitorBody(
     if (!installation) return fallback;
     const settings = telegram.parseTelegramSettings(installation.settings);
     const { locale, fallbackLocale } = await offline.conversationReplyLocale(config, workspaceId, conversationId);
-    const key = settings.menu.lockWhenOffline ? 'offlineLocked' : 'offlineNotice';
+    const key = telegram.locksWritingWhenAway(settings, provider) ? 'offlineLocked' : 'offlineNotice';
     return telegram.resolveLocalizedMessage(settings, locale, key, fallbackLocale);
   } catch (err) {
     console.warn('[chat-routing] telegram visitor notice localization failed:', err instanceof Error ? err.message : err);

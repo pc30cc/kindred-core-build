@@ -5,7 +5,7 @@
  * Sign-up is intentionally absent: operators are invited from the dashboard.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, Loader2, Lock, Mail } from 'lucide-react';
 import { useI18n, useTranslation } from '@/i18n';
 import type { Locale } from '@/i18n/config';
@@ -20,6 +20,7 @@ import { brandTokens } from '@/lib/brand';
 import { BrandImage } from '@/components/brand/BrandLogo';
 import { useSignInDestination } from '@/features/auth/loginPath';
 import { SessionEndedNote } from '@/features/auth/SessionEndedNote';
+import { withRedirect } from '@/lib/inAppRedirect';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -41,6 +42,7 @@ export default function MobileLoginPage() {
   const languages = panel.switcher ? LANGUAGES.filter((lang) => panel.locales.includes(lang.code)) : [];
 
   const { sessionEnded, destinationFor } = useSignInDestination();
+  const [params] = useSearchParams();
 
   useEffect(() => {
     if (user && !authLoading) navigate(destinationFor(user.id), { replace: true });
@@ -162,7 +164,7 @@ export default function MobileLoginPage() {
 
             <button
               type="button"
-              onClick={() => navigate('/auth/forgot-password')}
+              onClick={() => navigate(withRedirect('/auth/forgot-password', sessionEnded ? null : params.get('redirect')))}
               className="w-full text-center text-[15px] text-primary py-2 active:opacity-60"
             >
               {t('auth.forgotPassword')}

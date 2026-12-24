@@ -125,9 +125,11 @@ describe('a conversation of a messaging channel', () => {
       { ...reply('5'), sender_type: 'ai', sender_id: null, metadata: { channel_delivery: 'failed', channel_delivery_error: 'telegram_disconnected' } },
     ];
     const container = await open();
-    const marks = [...container.querySelectorAll('[data-inbox="not-delivered"]')];
-    expect(marks.map((m) => m.textContent?.trim())).toEqual([
-      'inbox.notDelivered.blocked', 'inbox.notDelivered.other', 'inbox.notDelivered.disconnected',
+    const marks = [...container.querySelectorAll('[data-reply-undelivered]')];
+    // Inside a run of replies the line opens its reason.
+    fireEvent.click(marks[0].querySelector('button')!);
+    expect(marks.map((m) => m.textContent)).toEqual([
+      'inbox.notDeliveredLineplugins.errors.provider_refused.title. plugins.errors.provider_refused.body', 'inbox.notDeliveredLine', 'inbox.notDeliveredLineplugins.errors.not_connected.title. inbox.replyRefused.openPlugin',
     ]);
   });
 

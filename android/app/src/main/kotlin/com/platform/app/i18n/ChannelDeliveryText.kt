@@ -13,10 +13,10 @@ import kotlinx.serialization.json.JsonElement
  */
 object ChannelDelivery {
 
-    private val DISCONNECTED = Regex("_disconnected$|_401$")
-    private val BLOCKED = Regex("_blocked$|^(telegram|bale)_403$")
-    private val WINDOW = Regex("_window_closed$|^131047$")
-    private val FILE = Regex("_file$|^13105[123]$")
+    private val DISCONNECTED = Regex("_disconnected$|^not_connected$|_401$|^(whatsapp|instagram)_190$|^x_access_withdrawn$")
+    private val BLOCKED = Regex("_blocked$|^(telegram|bale)_403$|^instagram_(551|1545041)$|^x_recipient_refused$")
+    private val WINDOW = Regex("_window_closed$|^(whatsapp_)?131047$|^instagram_(2534022|2018278|2018065)$")
+    private val FILE = Regex("_file$|^(whatsapp_)?13105[123]$|file_not_accepted$")
 
     /** Null for a reply that is not marked as failed, one on its way included. */
     fun failureText(meta: JsonElement?, l: Language): String? {

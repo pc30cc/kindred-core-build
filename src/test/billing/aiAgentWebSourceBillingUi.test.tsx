@@ -92,9 +92,9 @@ describe('every key the plan card can advertise is translated in all three langu
     const [en, fa, tr] = await Promise.all([catalogue('en'), catalogue('fa'), catalogue('tr')]);
     const english = (k: string) => at(en, `billing.plans.feat.${k}`);
     for (const k of FEATURE_KEYS) {
-      // Proper nouns legitimately match (Telegram, WhatsApp, SSO, API).
+      // Proper nouns legitimately match (Telegram, WhatsApp, X (Twitter), SSO, API).
       const faLabel = at(fa, `billing.plans.feat.${k}`);
-      if (/^[A-Za-z0-9 ./+-]+$/.test(String(english(k)))) continue;
+      if (/^(X \(Twitter\)|[A-Za-z0-9 ./+-]+)$/.test(String(english(k)))) continue;
       expect(faLabel, `fa label for ${k} is still the English string`).not.toBe(english(k));
       expect(at(tr, `billing.plans.feat.${k}`), `tr label for ${k} is still the English string`)
         .not.toBe(english(k));

@@ -55,7 +55,7 @@ vi.mock('@/hooks/useInboxRealtime', () => ({ useInboxRealtime: () => undefined }
 vi.mock('@/hooks/useGeoEnrichmentRealtime', () => ({ useGeoEnrichmentRealtime: () => undefined }));
 vi.mock('@/hooks/useVisitorPresence', () => ({ useVisitorPresenceForConversation: () => ({ data: undefined }) }));
 vi.mock('@/hooks/useAdmin', () => ({ useIsGlobalAdmin: () => ({ data: false }) }));
-vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: 'owner', isSuccess: true }) }));
+vi.mock('@/hooks/useWorkspaceRole', async (orig) => ({ ...(await orig<Record<string, unknown>>()), useWorkspaceRole: () => ({ data: 'owner', isSuccess: true }) }));
 vi.mock('@/hooks/useInboxDepartments', () => ({ useInboxDepartments: () => ({ data: [] }) }));
 vi.mock('@/hooks/useCannedResponses', () => ({ useTrackCannedResponseUse: () => ({ mutate: () => undefined }) }));
 vi.mock('@/hooks/useProfile', () => ({ useProfile: () => ({ data: null }) }));
@@ -63,6 +63,7 @@ vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: [] }) }));
 vi.mock('@/hooks/useStickToBottom', () => ({ useStickToBottom: () => undefined }));
 vi.mock('@/themes/usePanelTheme', () => ({ usePanelTheme: () => ({ theme: 'default' }) }));
 vi.mock('@/hooks/use-toast', () => ({ toast: toastSpy, useToast: () => ({ toast: toastSpy, toasts: [] }) }));
+vi.mock('@/lib/toast', () => ({ toast: { success: () => undefined, error: (title: string, more: object) => toastSpy({ title, ...more, variant: 'destructive' }) } }));
 vi.mock('@/hooks/useWorkspaceSections', () => ({
   useWorkspaceSections: () => ({ ready: true, plan: { status: 'ready', feature: () => false }, visible: () => false }),
 }));
@@ -160,7 +161,13 @@ beforeEach(async () => {
   mount();
   await open('A');
 });
-afterEach(() => cleanup());
+afterEach(async () => {
+  cleanup();
+  // A reply waits for the one before it in its conversation: none is left unanswered for the next case.
+  clearComposerDrafts();
+  net.sends.forEach((held) => held.ok());
+  await settle();
+});
 
 describe('one key per message', () => {
   it('two messages sent one after the other, before an answer, are two messages', async () => {
@@ -168,10 +175,15 @@ describe('one key per message', () => {
     await enter();
     type('second');
     await enter();
+    expect(box().value).toBe('');
+    // They leave one after the other, in the order they were written.
+    expect(sent()).toEqual([['A', 'first', null]]);
+    await act(async () => { net.sends[0].fail('Failed to fetch'); });
+    await settle();
     expect(sent()).toEqual([['A', 'first', null], ['A', 'second', null]]);
     expect(net.sends[0].args.client_message_id).not.toBe(net.sends[1].args.client_message_id);
     // Both answers are heard: the first one's failure is not lost either.
-    await act(async () => { net.sends[0].fail('Failed to fetch'); net.sends[1].ok(); });
+    await act(async () => { net.sends[1].ok(); });
     expect(box().value).toBe('first');
     expect(toastSpy).toHaveBeenCalledTimes(1);
   });
@@ -196,6 +208,18 @@ describe('one key per message', () => {
   });
 });
 
+it('a reply that waited its turn when the session ended is not sent in the next one', async () => {
+  type('first');
+  await enter();
+  type('second');
+  await enter();
+  act(() => clearComposerDrafts());
+  await act(async () => { net.sends[0].ok(); });
+  await settle();
+  expect(sent()).toEqual([['A', 'first', null]]);
+  expect(toastSpy).not.toHaveBeenCalled();
+});
+
 describe('without a network', () => {
   afterEach(() => onlineManager.setOnline(true));
 
@@ -206,7 +230,7 @@ describe('without a network', () => {
     expect(net.sends).toHaveLength(1);
     await act(async () => { net.sends[0].fail('Failed to fetch'); });
     expect(box().value).toBe('are you there?');
-    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.sendFailed', variant: 'destructive' }));
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.replyRefused.notSentTo', variant: 'destructive' }));
     await act(async () => { onlineManager.setOnline(true); });
     await settle();
     expect(net.sends).toHaveLength(1);
@@ -262,7 +286,7 @@ describe('a draft belongs to its conversation', () => {
     type('typing for B');
     await act(async () => { net.sends[0].fail('Failed to fetch'); });
     expect(box().value).toBe('typing for B');
-    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.sendFailed', variant: 'destructive' }));
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.replyRefused.notSentTo', variant: 'destructive' }));
     await open('A');
     expect(box().value).toBe('for A');
   });
@@ -273,7 +297,9 @@ describe('a draft belongs to its conversation', () => {
     type('two');
     await enter();
     await act(async () => { net.sends[0].fail('x'); });
+    await settle();
     await act(async () => { net.sends[1].fail('x'); });
+    await settle();
     expect(box().value).toBe('one\ntwo');
     await enter();
     type('three');
@@ -285,12 +311,15 @@ describe('a draft belongs to its conversation', () => {
     for (const text of ['one', 'two', 'three']) { type(text); await enter(); }
     type('half');
     await act(async () => { net.sends[0].fail('x'); });
+    await settle();
     expect(box().value).toBe('one\nhalf');
     // Written on meanwhile, at its end.
     type('one\nhalf written');
-    await act(async () => { net.sends[2].fail('x'); });
-    expect(box().value).toBe('one\nthree\nhalf written');
     await act(async () => { net.sends[1].fail('x'); });
+    await settle();
+    expect(box().value).toBe('one\ntwo\nhalf written');
+    await act(async () => { net.sends[2].fail('x'); });
+    await settle();
     expect(box().value).toBe('one\ntwo\nthree\nhalf written');
     // Several messages in one are a new message.
     await enter();
@@ -301,6 +330,7 @@ describe('a draft belongs to its conversation', () => {
   it('a returned message that was edited is what the person writes from there on', async () => {
     for (const text of ['one', 'two']) { type(text); await enter(); }
     await act(async () => { net.sends[0].fail('x'); });
+    await settle();
     type('one, in other words');
     await act(async () => { net.sends[1].fail('x'); });
     expect(box().value).toBe('two\none, in other words');
@@ -369,7 +399,7 @@ describe('the file of a draft', () => {
     await act(async () => { net.sends[0].fail('plan_locked'); });
     expect(screen.getByText('invoice.png')).toBeTruthy();
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({
-      title: 'inbox.sendFailed', description: 'billing.locks.errors.plan_locked', variant: 'destructive',
+      title: 'inbox.replyRefused.notSentTo', description: 'billing.locks.errors.plan_locked inbox.replyRefused.fileBack', variant: 'destructive',
     }));
     await enter();
     expect(sent()).toEqual([['A', '', 'att-1'], ['A', '', 'att-1']]);
@@ -401,7 +431,7 @@ it('a suggestion that could not be sent says so', async () => {
   await act(async () => { net.sends[0].fail('x'); });
   await settle();
   expect(net.suggestionSent).toEqual([false]);
-  expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.sendFailed', variant: 'destructive' }));
+  expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ title: 'inbox.replyRefused.notSentTo', variant: 'destructive' }));
   fireEvent.click(screen.getByText('send suggestion'));
   await settle();
   expect(net.sends[1].args.client_message_id).toBe(net.sends[0].args.client_message_id);

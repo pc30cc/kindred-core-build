@@ -49,6 +49,17 @@ describe('getCustomerOrders', () => {
   });
 });
 
+describe('an order that is not there, or not theirs', () => {
+  it('is an order that was not found, not a product; a shop without our plugin says neither', async () => {
+    const said = async (json: unknown) => {
+      answers.push({ status: 404, json });
+      return woo().getOrder(ctx(), lookup).catch((error: { code: string }) => error.code);
+    };
+    expect(await said({ found: false })).toBe('order_not_found');
+    expect(await said({ code: 'rest_no_route' })).toBe('commerce_live_unavailable');
+  });
+});
+
 describe('getTracking', () => {
   it('without estimatedDelivery: no new key', async () => {
     answers.push({ status: 200, json: { carrier: 'Post', trackingNumber: 'RR1', trackingUrl: 'https://t.example/1', status: 'x' } });

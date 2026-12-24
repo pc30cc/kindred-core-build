@@ -16,7 +16,8 @@
  *     uploads will not collide. The actual storage object is left in
  *     place — storage GC is provider-specific and intentionally out of
  *     scope here. This keeps the recovery path explicit: the row is in
- *     a known terminal state, never silently deleted.
+ *     a known state, never silently deleted, and a message that is sent
+ *     after all still takes its file (NEVER_ATTACHED).
  *
  * Run cadence: best-effort, every 15 minutes from the server process.
  * Cheap query, indexed by created_at + status. Never throws.
@@ -29,7 +30,10 @@ const ORPHAN_INIT_TTL_MIN = 60;          // 1 hour: init without upload
 const ORPHAN_UNATTACHED_TTL_MIN = 24 * 60; // 24 hours: uploaded but not attached
 const RUN_INTERVAL_MS = 15 * 60 * 1000;    // 15 minutes
 
-async function sweep(config: ServerConfig): Promise<void> {
+/** An upload no message took in time. It may still wait in a message box (routes/widgetAttachments.ts, attachUploadedFileToMessage). */
+export const NEVER_ATTACHED = 'orphan: never attached to a message';
+
+export async function sweepAttachments(config: ServerConfig): Promise<void> {
   const sb = getServiceClient(config);
   const initCutoff = new Date(Date.now() - ORPHAN_INIT_TTL_MIN * 60 * 1000).toISOString();
   const unattachedCutoff = new Date(Date.now() - ORPHAN_UNATTACHED_TTL_MIN * 60 * 1000).toISOString();
@@ -50,7 +54,7 @@ async function sweep(config: ServerConfig): Promise<void> {
   // Stale 'uploaded' but unattached rows
   const { data: unbound, error: e2 } = await sb
     .from('conversation_attachments')
-    .update({ status: 'failed', error_message: 'orphan: never attached to a message' })
+    .update({ status: 'failed', error_message: NEVER_ATTACHED })
     .eq('status', 'uploaded')
     .is('message_id', null)
     .lt('created_at', unattachedCutoff)
@@ -64,6 +68,6 @@ async function sweep(config: ServerConfig): Promise<void> {
 
 export function startAttachmentJanitor(config: ServerConfig): void {
   // Fire once shortly after boot, then on a loose interval.
-  setTimeout(() => { void sweep(config); }, 60_000);
-  setInterval(() => { void sweep(config); }, RUN_INTERVAL_MS);
+  setTimeout(() => { void sweepAttachments(config); }, 60_000);
+  setInterval(() => { void sweepAttachments(config); }, RUN_INTERVAL_MS);
 }

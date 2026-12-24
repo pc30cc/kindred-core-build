@@ -63,6 +63,8 @@ vi.mock('../../../server/services/realtime/publish.js', () => ({
 }));
 
 const { resumeConversationIfPending } = await import('../../../server/services/conversationPending');
+const { whatsappToBotUpdates } = await import('../../../server/services/channels/whatsapp/toBotUpdate');
+const { instagramToBotUpdates } = await import('../../../server/services/channels/instagram/toBotUpdate');
 const { isInboundCustomerMessageEligibleForResume } = await import(
   '../../../server/services/conversationResumeEligibility'
 );
@@ -220,8 +222,6 @@ describe('shared eligibility guard', () => {
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
 const inbound = read('server/services/channels/inboundProcessing.ts');
 const widget = read('server/routes/widget.ts');
-const waNorm = read('server/services/channels/whatsapp/toBotUpdate.ts');
-const igNorm = read('server/services/channels/instagram/toBotUpdate.ts');
 const ingestRoute = read('server/routes/internalChannels.ts');
 const conversationsRoute = read('server/routes/conversations.ts');
 
@@ -261,14 +261,30 @@ describe('ingest wiring', () => {
   });
 
   it('WhatsApp statuses (sent/delivered/read/failed) never become messages', () => {
-    expect(waNorm).toMatch(/const messages(: \S+)? = Array\.isArray\(value\?\.messages\) \? value\.messages : \[\];/);
-    expect(waNorm).not.toContain('value?.statuses');
+    const received = (value: Record<string, unknown>) => whatsappToBotUpdates({ entry: [{ changes: [{ field: 'messages', value }] }] });
+    expect(received({
+      statuses: ['sent', 'delivered', 'read', 'failed'].map((status) => ({ id: 'wamid.OUT', status, recipient_id: '15550001111' })),
+    })).toEqual([]);
     // interactive/button replies are routed to the menu router, not chat content
-    expect(waNorm).toContain('callback_query:');
+    const [pressed] = received({
+      messages: [{ id: 'wamid.IN', from: '15550001111', type: 'interactive', interactive: { button_reply: { id: 'menu:home', title: 'Menu' } } }],
+    });
+    expect(pressed).toHaveProperty('callback_query.data', 'menu:home');
+    expect(pressed).not.toHaveProperty('message');
   });
 
   it('Instagram echoes, reads, deliveries and reactions are dropped', () => {
-    expect(igNorm).toContain('if (event?.message?.is_echo || event?.read || event?.delivery || event?.reaction) continue;');
+    const about = { sender: { id: '900' }, recipient: { id: '100' }, timestamp: 1_700_000_000_000 };
+    expect(instagramToBotUpdates({
+      entry: [{
+        messaging: [
+          { ...about, message: { mid: 'm1', text: 'Our own reply', is_echo: true } },
+          { ...about, read: { mid: 'm1' } },
+          { ...about, delivery: { mids: ['m1'] } },
+          { ...about, reaction: { mid: 'm1', action: 'react', emoji: '❤️' } },
+        ],
+      }],
+    })).toEqual([]);
   });
 
   it('callback queries are handled before canonical processing', () => {

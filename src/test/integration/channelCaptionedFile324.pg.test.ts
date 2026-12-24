@@ -4,8 +4,8 @@
  * database built by the whole chain and through the real send route: the
  * customer gets one delivery, the file with the text as its caption
  * (migration 324). A text reply is still queued by the database with the
- * message itself; a file that cannot leave does not take its text with it, and
- * the send is not reported as delivered.
+ * message itself; when the file cannot leave, nothing does: the message says
+ * that it was not delivered, and the send is not reported as accepted.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -163,28 +163,30 @@ suite('a captioned file on a messaging channel (migration 324)', () => {
     expect(await outcome()).toEqual([{ outcome: 'sent' }]);
   });
 
-  it('an id that is no file of this chat: the text leaves', async () => {
+  it('an id that is no file of this chat: nothing leaves, and the message says so', async () => {
     const cid = await channelConversation('telegram');
     const res = await send({ conversation_id: cid, body: 'Hello', attachment_id: randomUUID() });
     expect(res.status).toBe(200);
-    expect(res.body.delivery).toEqual({ accepted: true, result: 'enqueued' });
-    expect(await jobs()).toEqual([expect.objectContaining({ job_type: 'telegram_outbound_message', text: 'Hello' })]);
+    expect(res.body.delivery).toEqual({ accepted: false, result: 'attachment_unavailable' });
+    expect(res.body.message.metadata).toMatchObject({ channel_delivery: 'failed', channel_delivery_error: 'attachment_fetch_failed' });
+    expect(res.body.message.metadata).not.toHaveProperty('attachment_id');
+    expect(await jobs()).toEqual([]);
   });
 
-  it('a file that cannot leave: its text does, and "send and resolve" keeps the chat open', async () => {
+  it('a file that cannot leave keeps its text with it, and "send and resolve" keeps the chat open', async () => {
     state.apiBase = '';
     const cid = await channelConversation('telegram');
     const body = { conversation_id: cid, body: 'Hello', attachment_id: await uploaded(cid), client_message_id: `cm-${randomUUID()}`, post_send_action: 'resolve' };
     const res = await send(body);
     expect(res.status).toBe(200);
     expect(res.body.delivery).toEqual({ accepted: false, result: 'base_url_unresolved' });
-    expect(await jobs()).toEqual([expect.objectContaining({ job_type: 'telegram_outbound_message', text: 'Hello' })]);
+    expect(await jobs()).toEqual([]);
     expect(res.body.post_send).toMatchObject({ changed: false, blocked: 'delivery_failed' });
     expect(await q(`SELECT status::text FROM public.conversations WHERE id = $1`, [cid])).toEqual([{ status: 'open' }]);
     // The thread says so on the message itself.
-    expect(res.body.message.metadata).toMatchObject({ channel_delivery: 'failed', channel_delivery_error: 'telegram_file' });
+    expect(res.body.message.metadata).toMatchObject({ channel_delivery: 'failed', channel_delivery_error: 'attachment_fetch_failed' });
     expect(await q(`SELECT metadata->>'channel_delivery_error' AS code FROM public.conversation_messages WHERE conversation_id = $1 AND sender_type = 'agent'`, [cid]))
-      .toEqual([{ code: 'telegram_file' }]);
+      .toEqual([{ code: 'attachment_fetch_failed' }]);
     // Asked again, the answer is the same.
     expect((await send(body)).body.delivery).toEqual({ accepted: false, result: 'already_enqueued' });
     expect(await q(`SELECT status::text FROM public.conversations WHERE id = $1`, [cid])).toEqual([{ status: 'open' }]);

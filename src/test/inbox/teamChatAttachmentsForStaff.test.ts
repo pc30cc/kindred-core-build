@@ -52,6 +52,7 @@ function fakeClient() {
         select: () => b,
         eq: (col: string, val: unknown) => { filters.push((r) => r[col] === val); return b; },
         neq: (col: string, val: unknown) => { filters.push((r) => r[col] !== val); return b; },
+        is: (col: string, val: null) => { filters.push((r) => (r[col] ?? null) === val); return b; },
         or: (expr: string) => {
           const parts = expr.split(',').map((p) => {
             const [col, , ...rest] = p.split('.');
@@ -209,6 +210,23 @@ describe('team-chat attachments for staff without an Inbox', () => {
     expect(refused.body.error).toBe('inbox_not_allowed');
     expect(state.tables.conversation_attachments.some((r) => r.id === 'att-inbox')).toBe(true);
     expect(state.deleted).toEqual(deleted);
+  });
+
+  it('keeps a file that was sent with its message', async () => {
+    const team = await request(app()).delete(`/api/conversation-attachments/att-mine-sent?workspace_id=${WS}`);
+    expect([team.status, team.body.error]).toEqual([409, 'attachment_in_use']);
+
+    asAgent();
+    state.tables.conversation_attachments.push(
+      attachment('att-reply-sent', { conversation_id: CONV, message_id: 'm-1', uploaded_by_id: 'u-agent' }),
+      attachment('att-reply-draft', { conversation_id: CONV, uploaded_by_id: 'u-agent', status: 'uploaded' }),
+    );
+    const sent = await request(app()).delete(`/api/conversation-attachments/att-reply-sent?workspace_id=${WS}`);
+    expect([sent.status, sent.body.error]).toEqual([409, 'attachment_in_use']);
+    const draft = await request(app()).delete(`/api/conversation-attachments/att-reply-draft?workspace_id=${WS}`);
+    expect(draft.status).toBe(200);
+    expect(state.tables.conversation_attachments.map((r) => r.id)).toEqual(expect.arrayContaining(['att-mine-sent', 'att-reply-sent']));
+    expect(state.tables.conversation_attachments.some((r) => r.id === 'att-reply-draft')).toBe(false);
   });
 
   it('still lets only the uploader delete a team-chat file, and only while no message carries it', async () => {

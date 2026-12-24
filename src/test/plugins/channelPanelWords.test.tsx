@@ -2,123 +2,133 @@
  * The settings of a connected channel speak in words: its state, what went
  * wrong last, what a check found and where a refused token is put right, each
  * in the panel's language. A disconnected channel shows no account.
+ *
+ * @vitest-environment jsdom
  */
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { I18nProvider } from '@/i18n';
-import en from '@/i18n/locales/en';
+import { channelStateKey } from '@/components/plugins/channelWords';
+import type { TelegramStatus } from '@/lib/plugins-api';
 import fa from '@/i18n/locales/fa';
-import tr from '@/i18n/locales/tr';
-import { connectErrorKey } from '@/components/plugins/channelWords';
-import { BOT_PROVIDER_IDS, type BotProviderId } from '../../../shared/channels/botProviders';
+import { BOT_PROVIDER_IDS } from '../../../shared/channels/botProviders';
+import { pluginErrorKeyOf } from '../../../shared/plugins/errorCodes';
+import { statusOf } from './messengerStatus';
+import { labelled, messengerFetch, openPanel, said, type Reply } from './messengerPages';
+import { TRANSLATIONS } from './pluginsPages';
 
-const toast = vi.hoisted(() => vi.fn());
-vi.mock('@/hooks/use-toast', () => ({ toast }));
-vi.mock('@/hooks/useWorkspace', () => ({ useWorkspacePath: () => (p: string) => `/shop${p}` }));
+const toasts = vi.hoisted(() => [] as string[]);
+vi.mock('@/lib/toast', () => {
+  const say = (text: string) => void toasts.push(text);
+  return { toast: { success: say, error: say, info: say } };
+});
+vi.mock('@/hooks/useWorkspace', () => ({
+  useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'acme' } }),
+  useWorkspacePath: () => (path: string) => `/acme${path}`,
+}));
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePlatformRegion: () => ({ allowedLocales: ['en', 'fa', 'tr'] }) }));
 
-const { TelegramConfigPanel } = await import('@/components/plugins/TelegramConfigPanel');
-
-const words = fa.plugins.telegram;
-const answer = (status: number, body: unknown) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) }) as Response;
-let integration: Record<string, unknown>;
-let post: { status: number; body: unknown };
+const words = fa.plugins;
+let status: TelegramStatus;
+let post: Reply;
 
 beforeEach(() => {
-  toast.mockClear();
-  integration = { status: 'connected', botUsername: 'shop_222_bot', lastErrorCode: null };
-  vi.stubGlobal('fetch', vi.fn(async (url: string) =>
-    String(url).includes('/status') ? answer(200, { installed: true, hasToken: true, integration }) : answer(post.status, post.body)));
+  toasts.length = 0;
+  vi.stubGlobal('fetch', vi.fn(messengerFetch(() => status, () => post)));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function open(provider: BotProviderId = 'telegram', section: 'connection' | 'menu' = 'connection') {
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <I18nProvider initialLocale="fa" initialTranslations={fa}>
-        <MemoryRouter><TelegramConfigPanel workspaceId="ws-1" section={section} provider={provider} /></MemoryRouter>
-      </I18nProvider>
-    </QueryClientProvider>,
-  );
-}
-
 describe('a refused token', () => {
-  it.each(BOT_PROVIDER_IDS.map((id) => [id]))('%s: names the place where it is put right', (provider) => {
+  it.each(BOT_PROVIDER_IDS.map((id) => [id]))('%s: the panel names the place where it is found', (provider) => {
     const isBot = provider === 'telegram' || provider === 'bale';
-    for (const texts of [en, fa, tr]) {
-      const text = connectErrorKey('invalid_token', provider).split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)[k], texts);
-      expect(typeof text).toBe('string');
-      expect(/BotFather/.test(String(text))).toBe(isBot);
+    if (provider === 'x') return; // Connected on its own sign-in page: no token is pasted here.
+    for (const { plugins } of Object.values(TRANSLATIONS)) {
+      const field = (plugins[provider].field as Record<string, { hint: string }>)[isBot ? 'bot_token' : 'access_token'];
+      expect(field.hint).toBeTruthy();
+      // In Persian Bale's own is «بازوی پدر».
+      expect(/botfather|بازوی پدر/i.test(field.hint)).toBe(isBot);
+      // The words of the refusal are for all of them, so they name no other's place.
+      expect(plugins.errors.invalid_token.body).not.toMatch(/botfather/i);
     }
   });
 
   it('is told once, without a second general line', async () => {
-    integration = { status: 'disconnected', botUsername: null };
+    status = statusOf('whatsapp', false);
     post = { status: 400, body: { error: 'invalid_token' } };
-    open('whatsapp');
-    fireEvent.change(await screen.findByLabelText(fa.plugins.whatsapp.accessToken), { target: { value: `EAA${'x'.repeat(60)}` } });
-    fireEvent.change(screen.getByLabelText(fa.plugins.whatsapp.phoneNumberId), { target: { value: '123456789012345' } });
-    fireEvent.click(screen.getByRole('button', { name: fa.plugins.action.connect }));
-    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
-    expect(toast.mock.calls[0][0]).toMatchObject({ title: fa.plugins.whatsapp.invalidToken, description: undefined });
+    openPanel('whatsapp', 'setup', 'setup', 'fa');
+    const fill = async (field: { label: string }, value: string) =>
+      fireEvent.change(await screen.findByLabelText(labelled(field.label)), { target: { value } });
+    await fill(words.whatsapp.field.phone_number_id, '123456789012345');
+    await fill(words.whatsapp.field.business_account_id, '123456789012346');
+    await fill(words.whatsapp.field.access_token, `EAA${'x'.repeat(60)}`);
+    fireEvent.click(screen.getByRole('button', { name: words.messenger.connect.submit }));
+    expect(await screen.findAllByText(said(words.errors.invalid_token.title, 'whatsapp', 'fa'))).toHaveLength(1);
+    expect(toasts).toEqual([]);
   });
 });
 
 describe('a connected channel', () => {
   it('its state in words, its name in Latin digits', async () => {
-    open();
-    const name = await screen.findByText('@shop_222_bot');
-    expect(name).toHaveAttribute('data-latin-digits');
-    expect(screen.getByText(words.state.connected)).toBeInTheDocument();
+    status = statusOf('telegram', true, { botUsername: 'shop_222_bot' });
+    openPanel('telegram', 'active', 'setup', 'fa');
+    expect(await screen.findByText('@shop_222_bot')).toHaveAttribute('data-latin-digits');
     expect(screen.queryByText('connected')).toBeNull();
   });
 
   it('a phone number has no @', async () => {
-    integration.botUsername = '+98 21 0000 0000';
-    open('whatsapp');
+    status = statusOf('whatsapp', true, { botUsername: '+98 21 0000 0000' });
+    openPanel('whatsapp', 'active', 'setup', 'fa');
     expect(await screen.findByText('+98 21 0000 0000')).toBeInTheDocument();
   });
 
   it.each([
-    ['telegram_403', words.lastErrorText.blocked],
-    ['whatsapp_window_closed', words.lastErrorText.window],
-    ['x_retries_exhausted', words.lastErrorText.other],
-    ['telegram_401', words.error.invalidToken],
-  ])('its last error, %s, in words', async (code, text) => {
-    integration.lastErrorCode = code;
-    open();
-    const shown = await screen.findByTitle(code);
-    expect(shown.textContent).toBe(text.replaceAll('{{provider}}', fa.plugins.telegram.name));
+    ['telegram_403', 'provider_refused'],
+    ['whatsapp_window_closed', 'delivery_failed'],
+    ['telegram_401', 'credential_rejected'],
+    ['x_retries_exhausted', null],
+  ] as const)('its last error, %s, in words', async (code, key) => {
+    expect(pluginErrorKeyOf(code)).toBe(key);
+    status = statusOf('telegram', true, { lastErrorCode: code, problem: code });
+    openPanel('telegram', 'attention', 'setup', 'fa');
+    expect(await screen.findByText(said(words.errors[key ?? 'generic'].title, 'telegram', 'fa'))).toBeInTheDocument();
   });
 
   it.each([
-    ['telegram', { webhookMatches: true, pendingUpdateCount: 2 }, words.diag.webhookRight],
-    ['telegram', { webhookMatches: false, webhookUrl: 'https://old.example/hook', expectedWebhookUrl: 'https://new.example/hook' }, 'https://old.example/hook'],
-    ['whatsapp', { webhookMatches: false, webhookUrl: null }, words.diag.nothingElse.replaceAll('{{provider}}', fa.plugins.whatsapp.name)],
-    ['telegram', { probeStatus: 'failed', probeError: 'bot_api_500' }, words.diag.failed],
+    ['telegram', { webhookMatches: true, pendingUpdateCount: 2 }, words.messenger.check.registered],
+    ['telegram', { webhookMatches: false }, said(words.errors.webhook_failed.title, 'telegram', 'fa')],
+    ['whatsapp', { webhookMatches: false }, said(words.messenger.check.credential.good, 'whatsapp', 'fa')],
+    ['telegram', { probeStatus: 'failed', probeError: 'bot_api_500' }, said(words.errors.provider_unreachable.title, 'telegram', 'fa')],
   ] as const)('%s: what a check found, %j', async (provider, found, text) => {
-    post = { status: 200, body: { connected: true, probeStatus: 'succeeded', integrationStatus: 'connected', ...found } };
-    open(provider);
-    const run = await screen.findByRole('button', { name: fa.plugins.action.runDiagnostics });
-    await waitFor(() => expect(run).toBeEnabled());
-    fireEvent.click(run);
+    status = statusOf(provider, true);
+    post = { status: 200, body: { connected: true, probeStatus: 'succeeded', ...found } };
+    openPanel(provider, 'active', 'setup', 'fa');
+    fireEvent.click(await screen.findByRole('button', { name: words.messenger.care.check }));
     expect(await screen.findByText(text)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/probeStatus|bot_api_|\{"/);
   });
 
   it('each menu switch has its name', async () => {
-    open('telegram', 'menu');
-    for (const s of await screen.findAllByRole('switch')) expect(s).toHaveAccessibleName();
+    status = statusOf('telegram', true);
+    openPanel('telegram', 'active', 'menu', 'fa');
+    for (const control of await screen.findAllByRole('switch')) expect(control).toHaveAccessibleName();
   });
 });
 
 it('a disconnected channel shows no account, no stored token and nothing to disconnect', async () => {
-  integration.status = 'disconnected';
-  open();
-  expect(await screen.findByRole('button', { name: fa.plugins.action.connect })).toBeInTheDocument();
-  expect(screen.queryByText('@shop_222_bot')).toBeNull();
-  expect(screen.queryByText(words.tokenStored)).toBeNull();
-  expect(screen.queryByRole('button', { name: fa.plugins.action.disconnect })).toBeNull();
+  status = { ...statusOf('telegram', false, { status: 'disconnected', botUsername: 'shop_222_bot' }), hasToken: true };
+  openPanel('telegram', 'setup', 'setup', 'fa');
+  expect(await screen.findByRole('button', { name: words.messenger.connect.submit })).toBeInTheDocument();
+  expect(screen.queryByText(/shop_222_bot/)).toBeNull();
+  expect((await screen.findByLabelText<HTMLInputElement>(labelled(words.telegram.field.bot_token.label))).value).toBe('');
+  expect(screen.queryByRole('button', { name: words.messenger.disconnect.action })).toBeNull();
+});
+
+it('Super Admin reads a channel\'s state in words, and one it has none for as an error', async () => {
+  for (const { plugins } of Object.values(TRANSLATIONS)) {
+    for (const state of ['connected', 'pending', 'error', 'disconnected'] as const) {
+      expect(channelStateKey(state)).toBe(`plugins.runtime.state.${state}`);
+      expect(plugins.runtime.state[state]).toBeTruthy();
+    }
+  }
+  expect(channelStateKey('something_new')).toBe('plugins.runtime.state.error');
+  await waitFor(() => expect(toasts).toEqual([]));
 });

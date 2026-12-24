@@ -20,7 +20,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { IN_LIST_CHUNK } from '../../lib/chunkedIn.js';
 import { publishOperatorEvent } from '../realtime/publish.js';
-import { updateIntegration } from './integrations.js';
+import { recordOutboundRefusal } from './integrations.js';
 import {
   resolveDeliveryTransition,
   type WhatsAppDeliveryStatus,
@@ -96,7 +96,6 @@ export async function applyProviderDeliveryStatuses(
   }
 
   const sb = getServiceClient(config);
-  let sawFailure = false;
   let notSaved = 0;
 
   // A few at a time, each read right before it is written: a receipt of the
@@ -161,7 +160,6 @@ export async function applyProviderDeliveryStatuses(
         message.metadata = metadata;
 
         if (transition.terminalFailure) {
-          sawFailure = true;
           outcomes.push('terminal_failure');
           // Needs Reply is derived on read, so the Inbox only needs to know it
           // must recompute this conversation. Success-ladder moves publish
@@ -176,6 +174,9 @@ export async function applyProviderDeliveryStatuses(
             message_id: message.id,
             updated_at: new Date().toISOString(),
           });
+          // The receipt itself is saved; a repeat of the body would find it so.
+          await recordOutboundRefusal(config, input.integrationId, `${input.provider}_${status.errorCode}`)
+            .catch((err: Error) => console.error('[channels] outbound refusal not recorded:', err.message));
         } else {
           outcomes.push('applied');
         }
@@ -184,13 +185,6 @@ export async function applyProviderDeliveryStatuses(
         console.error('[channels] delivery status apply failed:', (err as Error).message);
       }
     }
-  }
-
-  if (sawFailure) {
-    await updateIntegration(config, input.integrationId, {
-      last_error_code: 'whatsapp_delivery_failed',
-      last_error_at: new Date().toISOString(),
-    }).catch(() => undefined);
   }
 
   if (notSaved) throw new Error(`${notSaved} delivery statuses not saved`);

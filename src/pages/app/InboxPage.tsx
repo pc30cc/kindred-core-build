@@ -11,7 +11,7 @@ import { emitInvitationChanged } from '@/lib/call-invitations-events';
 import { emitCallEnded } from '@/lib/call-end-events';
 import { useGeoEnrichmentRealtime } from '@/hooks/useGeoEnrichmentRealtime';
 import { useVisitorPresenceForConversation } from '@/hooks/useVisitorPresence';
-import { conversationsApi, isAttachmentUnavailable, newClientMessageId } from '@/lib/conversations-api';
+import { conversationsApi } from '@/lib/conversations-api';
 import { useQueryClient } from '@tanstack/react-query';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
@@ -75,20 +75,23 @@ import { SidebarCallCard } from '@/components/inbox/SidebarCallCard';
 import { CannedResponsePicker, type CannedPickerHandle } from '@/components/canned-responses/CannedResponsePicker';
 import { interpolate, unresolvedPlaceholders } from '@/components/canned-responses/interpolation';
 import { useTrackCannedResponseUse } from '@/hooks/useCannedResponses';
-import { lockedReason, toastSendFailed, useComposerDraft } from '@/hooks/useComposerDraft';
+import { lockedReason, useComposerDraft } from '@/hooks/useComposerDraft';
 import type { CannedLocale, CannedResponse } from '@/lib/canned-responses-api';
 import { useProfile } from '@/hooks/useProfile';
 import { Zap } from 'lucide-react';
 import { OperatorSilhouette, WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { nameInitials } from '@/lib/nameInitials';
-import { MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
+import { FileOnTheWay, MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
+import { MessageText } from '@/components/inbox/MessageText';
+import { useReplyBox } from '@/components/inbox/replyBox';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
-import { ChannelDeliveryFailed, ChannelOffNotice, NotDeliveredLine } from '@/components/inbox/ChannelDelivery';
+import { ChannelOffNotice, NotDeliveredLine } from '@/components/inbox/ChannelDelivery';
 import { MissingFiles } from '@/components/inbox/MissingFiles';
 import { missingFilesText, type MissingFile } from '../../../shared/channels/missingFile';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { ContactDrawer } from '@/features/contacts/ContactDrawer';
+import { ReplyNotDelivered } from '@/features/plugins/ReplyNotDelivered';
 import { threadOnScreen, useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
 import { PresenceBadge, PresenceDot } from '@/components/inbox/PresenceIndicator';
 import { formatTime, formatLongDate, formatRelative, formatDateTime } from '@/lib/date';
@@ -557,7 +560,7 @@ export default function InboxPage() {
   const react = useMessageReaction(selectedId ?? undefined, workspace?.id, () => {
     toast({ title: t('inbox.reactionFailed'), variant: 'destructive' });
   });
-  const sendMessage = useSendMessage(selectedId ?? undefined, workspace?.id);
+  const sendMessage = useSendMessage();
   const updateConv = useUpdateConversation();
   // A conversation's status, priority or tags. The row shows the change at
   // once and goes back when it was refused: the operator is told, since they
@@ -606,6 +609,7 @@ export default function InboxPage() {
   // the chat on their screen. Only while it is on screen (threadOnScreen):
   // under the Colleagues view, or behind the list on a phone, it stays unread.
   const onScreen = threadOnScreen({ selectedId, view: extraChip, isDesktop: sideBySide, showList: showMobileList });
+  const { takeReply, takeSuggestion } = useReplyBox(composer, selectedId, onScreen);
   const keepSeen = useKeepThreadSeen(onScreen ? selectedId : null, markSeen.mutate);
   // The same thread back on screen: what arrived meanwhile is read once (a
   // new selection is marked by the effect above).
@@ -786,6 +790,7 @@ export default function InboxPage() {
   /** Where its messages come from (`widget` when nothing says otherwise). */
   const selectedChannel = resolveChannelKey(selected?.metadata);
   const aiManagedConversation = metaOf(selected).ai_state === 'ai_managed';
+  const customer = { name: conversationTitle(selected, t, locale), channel: metaOf(selected).channel };
 
 
 
@@ -841,9 +846,8 @@ export default function InboxPage() {
     if (!target || !conversations) return;
     if (!conversations.some(c => c.id === target)) return;
     const raf = requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(`[data-conv-id="${target}"]`);
-      if (!el) return;
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      document.querySelector<HTMLElement>(`[data-conv-id="${target}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // Drawn or not (a search may hide it), its queue is found.
       pendingScrollConvRef.current = null;
     });
     return () => cancelAnimationFrame(raf);
@@ -1149,80 +1153,64 @@ export default function InboxPage() {
     // without waiting on the network round-trip. From here on this message is
     // about the conversation it was written in, whichever is open when the
     // answers come. The realtime publish + React-Query invalidate (in
-    // useSendMessage.onSuccess) reconcile it into the thread.
-    const target = { workspaceId: workspace.id, conversationId: selectedId };
+    // useSendMessage) reconcile it into the thread; if it is refused, it comes
+    // back into its box.
     const action = actionOverride ?? sendAction;
-    const draft = composer.take();
-    if (!draft) return;
+    const reply = takeReply(customer);
+    if (!reply) return;
     // Reopen a closed conversation before the reply goes in; if that fails
     // (it says so itself) the draft is back where it was.
     if (selectedClosed && !(await reopenSelected())) {
-      draft.restore();
+      reply.putBack();
       return;
     }
-    flushPendingTrackUse(target.conversationId, draft.text);
-    movedByMe(target.conversationId);
-    try {
-      // `mutateAsync`: every send hears its own answer, also when the next
-      // one is already on its way.
-      const sent = await sendMessage.mutateAsync({
-        ...target,
-        body: draft.text,
-        attachmentId: draft.attachmentId,
-        clientMessageId: draft.clientMessageId,
+    flushPendingTrackUse(reply.conversationId, reply.body);
+    movedByMe(reply.conversationId);
+    // `mutateAsync`: every send hears its own answer, also when the next one
+    // is already waiting for it. A failure is `onFailed`'s to tell.
+    const sent = await sendMessage
+      .mutateAsync({
+        ...reply,
+        workspaceId: workspace.id,
         // Internal notes never travel through this composer path, and the
         // status transition is applied server-side only after the message row
         // really exists — a failed send leaves the status untouched.
         postSendAction: action,
+      })
+      .catch(() => null);
+    if (!sent) return;
+    const res = sent as { attachment_unavailable?: boolean; post_send?: { changed?: boolean; blocked?: string | null } };
+    if (res?.attachment_unavailable) toast({ title: t('inbox.attachNotSent'), variant: 'destructive' });
+    if (action === 'none') return;
+    // Status buckets changed → refresh tab counters immediately, and
+    // tell the operator when the server refused the transition
+    // (a newer customer message, or a failed provider delivery).
+    qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });
+    if (res?.post_send?.changed) {
+      toast({
+        title: action === 'resolve'
+          ? (t('inbox.sendAndResolve') || 'Send & resolve')
+          : (t('inbox.sendAndWait') || 'Send & wait for customer'),
       });
-      const res = sent as { attachment_unavailable?: boolean; post_send?: { changed?: boolean; blocked?: string | null } } | null;
-      if (res?.attachment_unavailable) toast({ title: t('inbox.attachNotSent'), variant: 'destructive' });
-      if (action === 'none') return;
-      // Status buckets changed → refresh tab counters immediately, and
-      // tell the operator when the server refused the transition
-      // (a newer customer message, or a failed provider delivery).
-      qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });
-      if (res?.post_send?.changed) {
-        toast({
-          title: action === 'resolve'
-            ? (t('inbox.sendAndResolve') || 'Send & resolve')
-            : (t('inbox.sendAndWait') || 'Send & wait for customer'),
-        });
-      } else if (res?.post_send?.blocked && res.post_send.blocked !== 'no_change') {
-        toast({
-          variant: 'destructive',
-          title: t('inbox.sendActionBlocked') || 'Status was not changed',
-          description: res.post_send.blocked === 'customer_replied' ? t('inbox.sendActionCustomerReplied') : undefined,
-        });
-      }
-    } catch (err) {
-      // The file is back ready to go again, or to be uploaded again when the
-      // server can no longer send it.
-      const lostFile = draft.restore(isAttachmentUnavailable(err) ? t('inbox.attachNotSent') : undefined);
-      toastSendFailed(t, err, { lostFile });
+    } else if (res?.post_send?.blocked && res.post_send.blocked !== 'no_change') {
+      toast({
+        variant: 'destructive',
+        title: t('inbox.sendActionBlocked') || 'Status was not changed',
+        description: res.post_send.blocked === 'customer_replied' ? t('inbox.sendActionCustomerReplied') : undefined,
+      });
     }
   };
 
-  // The suggestion card's "Send now". It keeps the key of an attempt that
-  // failed: pressed again, the same suggestion is still one message.
-  const failedSuggestionRef = useRef<{ conversationId: string; text: string; clientMessageId: string } | null>(null);
+  // The suggestion card's "Send now".
   const sendSuggestion = async (text: string, action?: PostSendAction): Promise<boolean> => {
     if (!workspace?.id || !selectedId || !user) return false;
-    const target = { workspaceId: workspace.id, conversationId: selectedId };
     if (selectedClosed && !(await reopenSelected())) return false;
-    const failed = failedSuggestionRef.current;
-    const clientMessageId = failed?.conversationId === target.conversationId && failed.text === text
-      ? failed.clientMessageId : newClientMessageId();
-    failedSuggestionRef.current = null;
-    movedByMe(target.conversationId);
-    try {
-      await sendMessage.mutateAsync({ ...target, body: text, attachmentId: null, clientMessageId, postSendAction: action ?? sendAction });
-      return true;
-    } catch (err) {
-      failedSuggestionRef.current = { conversationId: target.conversationId, text, clientMessageId };
-      toastSendFailed(t, err, { kept: false });
-      return false;
-    }
+    const reply = takeSuggestion(text, customer);
+    if (!reply) return false;
+    movedByMe(reply.conversationId);
+    return sendMessage
+      .mutateAsync({ ...reply, workspaceId: workspace.id, postSendAction: action ?? sendAction })
+      .then(() => true, () => false);
   };
 
   // Reset the visitor typing indicator and the composer's mode when switching conversations.
@@ -2719,6 +2707,7 @@ export default function InboxPage() {
                             </div>
                           );
                         })()}
+                        <FileOnTheWay metadata={msg.metadata} since={msg.created_at} t={t} />
 
                         <MissingFiles files={msg.missing_files} t={t} locale={locale} dir={dir as 'ltr' | 'rtl'} />
 
@@ -2739,7 +2728,7 @@ export default function InboxPage() {
                             // interface only (I-04), so an order code «A1234»
                             // stays copyable.
                             return raw ? (
-                              <p dir="auto" data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap break-words')}>{raw}</p>
+                              <p dir="auto" data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap [overflow-wrap:anywhere]')}><MessageText text={raw} /></p>
                             ) : null;
                           }
                           const qText = quoteLines.join('\n').trim();
@@ -2754,10 +2743,10 @@ export default function InboxPage() {
                                   ? 'bg-background/70 border-primary/60 text-muted-foreground'
                                   : 'bg-background/70 border-primary/60 text-muted-foreground',
                               )}>
-                                {qAuthor && <div dir="auto" data-latin-digits="" className="break-words font-semibold text-[11px] mb-0.5 opacity-90">{qAuthor}</div>}
-                                <div dir="auto" data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap break-words">{qBody}</div>
+                                {qAuthor && <div dir="auto" data-latin-digits="" className="[overflow-wrap:anywhere] font-semibold text-[11px] mb-0.5 opacity-90">{qAuthor}</div>}
+                                <div dir="auto" data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{qBody}</div>
                               </div>
-                              {rest && <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap break-words">{rest}</p>}
+                              {rest && <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap [overflow-wrap:anywhere]"><MessageText text={rest} /></p>}
                             </>
                           );
                         })()}
@@ -2811,6 +2800,9 @@ export default function InboxPage() {
                           align={isAgent ? 'end' : 'start'}
                         />
                       ) : null}
+                      {isAgent && (
+                        <ReplyNotDelivered metadata={meta} channel={metaOf(selected).channel} showReason={showMeta} className="text-start" />
+                      )}
                       {/* Name + time strip below the LAST bubble of a streak */}
                       {showMeta && (
                         <div className={cn(
@@ -2840,7 +2832,6 @@ export default function InboxPage() {
                           )}
                         </div>
                       )}
-                      {isAgent && <ChannelDeliveryFailed metadata={metaOf(msg)} t={t} dir={dir as 'ltr' | 'rtl'} />}
                       {/* Inside a streak the strip is on its last bubble; the
                           visitor's "Seen" stays on the message they read. */}
                       {!showMeta && msg.id === seenMessageId && (
@@ -2874,7 +2865,8 @@ export default function InboxPage() {
             {/* ── Input Area ── */}
             <div
               data-inbox="composer"
-              className="border-t border-border px-3 py-3 bg-card/60 shrink-0"
+              // The AI's box is tall: on a small phone it scrolls. The reply box may not, its pickers open above it.
+              className={cn('border-t border-border px-3 py-3 bg-card/60', aiManagedConversation ? 'min-h-0 overflow-y-auto' : 'shrink-0')}
               style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
               dir={dir}
             >
@@ -2947,6 +2939,8 @@ export default function InboxPage() {
                   key={selectedId}
                   workspaceId={workspace?.id ?? ''}
                   conversationId={selectedId}
+                  customer={customer}
+                  onScreen={onScreen}
                   dir={dir as 'ltr' | 'rtl'}
                   answeringRequestId={guidanceRequestId}
                   // Only the question that was answered: another one may be chosen by then.
@@ -3088,7 +3082,7 @@ export default function InboxPage() {
                       handleSend();
                     }
                   }}
-                  className="min-h-[36px] max-h-32 resize-none border-0 bg-transparent text-[14px] leading-relaxed focus-visible:ring-0 px-1.5 py-1.5"
+                  className="min-h-[36px] max-h-32 resize-none border-0 bg-transparent text-[14px] leading-relaxed placeholder:truncate focus-visible:ring-0 px-1.5 py-1.5"
                   rows={1}
                   dir={dir}
                 />
@@ -3162,16 +3156,14 @@ export default function InboxPage() {
 
 
               </div>
-              <div data-inbox="composer-hints" className="text-[10px] text-muted-foreground/60 mt-1.5 px-1 flex items-center gap-2">
-                <kbd className="px-1 py-0.5 rounded bg-secondary/60 border border-border/40 text-[9px] font-mono font-semibold">Enter</kbd>
-                <span>{t('inbox.enterToSend') || 'to send'}</span>
-                <span className="opacity-30">·</span>
-                <kbd className="px-1 py-0.5 rounded bg-secondary/60 border border-border/40 text-[9px] font-mono font-semibold">Shift+Enter</kbd>
-                <span>{t('inbox.hintNewLine') || 'new line'}</span>
-                <span className="opacity-30">·</span>
-                <kbd className="px-1 py-0.5 rounded bg-secondary/60 border border-border/40 text-[9px] font-mono font-semibold">/</kbd>
-                <span>{t('inbox.hintShortcuts') || 'shortcuts'}</span>
-
+              <div data-inbox="composer-hints" className="text-[10px] text-muted-foreground/60 mt-1.5 px-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                {([['Enter', 'inbox.enterToSend'], ['Shift+Enter', 'inbox.hintNewLine'], ['/', 'inbox.hintShortcuts']] as const).map(([key, does], index, all) => (
+                  <span key={key} className="flex items-center gap-2">
+                    <kbd className="px-1 py-0.5 rounded bg-secondary/60 border border-border/40 text-[9px] font-mono font-semibold">{key}</kbd>
+                    {t(does)}
+                    {index < all.length - 1 && <span className="opacity-30">·</span>}
+                  </span>
+                ))}
               </div>
               </>
               )}

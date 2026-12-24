@@ -30,17 +30,15 @@ describe('POST /send-message — duplicate protection', () => {
   });
 
   it('a replay does not re-publish realtime, deliver twice or re-attach', () => {
-    // Asserted by what each branch DOES, not by its spelling: the dispatch
-    // used to be a `const dispatch = duplicate ? … : …` and is now an
-    // if/else-if, because an attachment reply gained its own media path.
-    // Same three suppressions either way.
+    // Asserted by what each branch DOES. A message whose file the first
+    // request did not settle is the one exception: its media path queues it
+    // only when the message has no delivery yet, and what finishes it also
+    // tells of it (behaviour in channelCaptionedFile324.pg.test.ts and
+    // conversationsAudit.pg.test.ts).
     expect(route).toContain("? { ok: false, reason: 'duplicate_request' as string | null }");
-    // The one exception asks for the message's own file again: its media path
-    // queues it only when the message has no delivery yet (behaviour in
-    // channelCaptionedFile324.pg.test.ts).
-    expect(route).toMatch(/if \(duplicate && !replayedFile\)[\s\S]{0,160}already_enqueued/);
-    expect(route).toMatch(/replayedFile = duplicate && !!parsed\.data\.attachment_id\s+&& [^;]*\?\.attachment_id === parsed\.data\.attachment_id;/);
-    expect(route).toMatch(/!duplicate && parsed\.data\.attachment_id/);
+    expect(route).toMatch(/if \(duplicate && [\s\S]{0,160}already_enqueued/);
+    expect(route).toMatch(/const told = heldForFile \? dispatch\.result === 'already_enqueued' : duplicate;/);
+    expect(route).toMatch(/!told && attachmentBound/);
   });
 
   it('migration 070 enforces one message per client_message_id in the DB', () => {

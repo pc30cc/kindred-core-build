@@ -142,6 +142,21 @@ describe('order_lookup (an order by number) for a verified customer', () => {
       v: 1, number: '48213', summary: 'کفش رانینگ، سایز ۴۲', more: 1, status: 'completed', statusLabel: null, step: 3, arrives: null, trackingUrl: null,
     });
   });
+
+  it.each(['کد رهگیری سفارش ۴۸۲۱۳ چیه؟', 'What is the tracking number of order 48213?', '48213 numaralı siparişimin takip kodu nedir?'])(
+    'reads the tracking of that order when it is asked for: %s', async (question) => {
+      const r = await ask(question);
+      expect(storeCalls).toEqual(['commerce.get_order_status', 'commerce.get_tracking']);
+      expect(r.toolResults).toContainEqual({ name: 'commerce.get_tracking', data: { carrier: 'Post', tracking_number: 'RR123IR', status: 'in transit' } });
+      expect(r.orderCard).toMatchObject({ number: '48213', trackingUrl: 'https://tracking.post.ir/?id=RR123IR' });
+    });
+
+  it('tells no tracking code the owner has not allowed', async () => {
+    connection.permissions.tracking = false;
+    const r = await ask('کد رهگیری سفارش ۴۸۲۱۳ چیه؟');
+    expect(storeCalls).toEqual(['commerce.get_order_status']);
+    expect(JSON.stringify(r.toolResults)).not.toContain('RR123IR');
+  });
 });
 
 describe('no card', () => {

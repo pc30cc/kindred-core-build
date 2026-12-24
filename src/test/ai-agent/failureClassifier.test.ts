@@ -43,6 +43,17 @@ describe('classifyProviderFailure — provider HTTP failures (runtime side)', ()
     [{ status: 400, code: 'context_length_exceeded', message: 'maximum context length' }, 'bad_request'],
     [{ status: 422, message: 'invalid json' }, 'bad_request'],
     [{ status: 400, code: 'content_filter', message: 'blocked' }, 'content_filter'],
+    // OpenRouter answers a message its moderation flags with a 403: that one
+    // message, not the key.
+    [
+      {
+        status: 403,
+        code: '403',
+        message: 'OpenAI error: Your chosen model requires moderation and your input was flagged for "harassment". No credits were charged.',
+      },
+      'content_filter',
+    ],
+    [{ status: 403, code: '403', message: 'OpenAI error: Key limit exceeded' }, 'auth'],
     // Anthropic answers an empty prepaid balance with a plain 400.
     [
       {

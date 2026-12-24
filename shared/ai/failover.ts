@@ -112,7 +112,8 @@ const OVERLOAD_RE = /\b(overloaded|bad gateway|service unavailable|internal serv
 const TIMEOUT_RE = /\b(exceeded the \d+ms total budget|timed out|timeout)\b/i;
 const NETWORK_RE = /\b(ai network error|fetch failed|econnreset|econnrefused|enotfound|eai_again|socket hang up)\b/i;
 const CONTEXT_RE = /\b(context length|context_length_exceeded|maximum context|too many tokens)\b/i;
-const FILTER_RE = /\b(content filter|content_filter|content policy|safety (block|system)|blocked due to safety)\b/i;
+// "Your input was flagged": OpenRouter's 403 for one message its moderation refuses.
+const FILTER_RE = /\b(content filter|content_filter|content policy|safety (block|system)|blocked due to safety|input was flagged)\b/i;
 
 function lower(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';

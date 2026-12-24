@@ -129,7 +129,7 @@ code sends only a message, so message heuristics are the last resort.
 | `unsupported_provider` | a vendor newer than the deployed runtime | yes, skipping the provider | none |
 | `unpriced` | ENFORCED, no open rate card: **skipped before any provider call** | yes | none (does not burn the provider) |
 | `bad_request` | any other 400/422, context length | **no** | none |
-| `content_filter` | safety block | **no** | none |
+| `content_filter` | safety block; a 403 "your input was flagged" (OpenRouter's moderation, one message) | **no** | none |
 | infrastructure | `runtime_not_configured`, `runtime_unreachable`, `runtime_unauthorized`, `contract_mismatch`, `invalid_request`, `internal_error` | **no** (another model cannot help) | none |
 | billing | any `AiBillingError` (`ai_allowance_exhausted`, `billing_rate_not_configured`, …) | **no**, it propagates | none |
 | `unknown` | an old runtime's `provider_error` the heuristics could not place | yes (any answer beats none) | counted as overloaded |

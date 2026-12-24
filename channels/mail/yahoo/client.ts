@@ -354,8 +354,8 @@ function assertConnected(client: ImapFlow): void {
 /**
  * Reads the folder's new mail into `result`, oldest first, at most
  * `maxMessages` and `YAHOO_POLL_MAX_BYTES` a poll. `lastUid` moves with every
- * mail read, one that cannot be parsed included, so whatever a poll leaves waiting is the next poll's, and a
- * failure half-way keeps what came before it.
+ * mail read, one that cannot be parsed included, so whatever a poll leaves
+ * waiting is the next poll's, and a failure half-way keeps what came before it.
  *
  * A UID means something only within one UIDVALIDITY (RFC 3501): when the
  * folder's is no longer the checkpoint's, the server has numbered it anew and

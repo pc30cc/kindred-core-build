@@ -135,7 +135,7 @@ export default function SettingsDomainsPage() {
             </div>
           ) : (
             domains.map(domain => (
-              <div key={domain.id} className="flex items-center justify-between bg-muted rounded-lg px-4 py-3">
+              <div key={domain.id} className="flex items-center justify-between gap-2 rounded-lg bg-muted px-4 py-3 max-sm:flex-wrap">
                 <div className="flex min-w-0 flex-wrap items-center gap-3">
                   {domain.verified ? (
                     <CheckCircle className="h-4 w-4 text-success" aria-hidden />

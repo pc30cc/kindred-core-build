@@ -219,6 +219,8 @@ describe('AI Agent PDF text', () => {
     it('a bracket without its pair opens or closes its word', async () => {
       expect(await linesDrawn([[...rtl('نخست'), ' ', ')', '1']])).toBe('1) نخست');
       expect(await linesDrawn([[...rtl('نخست'), ' ', '(', '1']])).toBe('1) نخست');
+      // Also beside a Latin word.
+      for (const bracket of '()') expect(await linesDrawn([[...'iOS', bracket, ' ', ...rtl('نسخه')]])).toBe('نسخه (iOS');
     }, 30_000);
 
     it('two vowels in one shape are marks, not a letter', async () => {

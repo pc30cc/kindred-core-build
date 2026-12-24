@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/hooks/use-toast';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { StatTile } from '@/components/admin/AdminUi';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { SettingsSection, FieldGrid, TextField, TextAreaField } from '@/components/admin/settings/SettingsFields';
@@ -39,7 +40,7 @@ const EMPTY_DRAFT = { title: '', body: '', severity: 'info' as CampaignSeverity,
 
 export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}) {
   const { t, locale } = useTranslation();
-  const { data, isLoading } = useDesktopLive(platform);
+  const { data, isError, refetch } = useDesktopLive(platform);
   const send = useSendDesktopBroadcast(platform);
   const remove = useDeleteDesktopBroadcast();
   const [draft, setDraft] = useState(EMPTY_DRAFT);
@@ -92,7 +93,9 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
           </Badge>
         }
       >
-        {isLoading || !live ? (
+        {isError && !live ? (
+          <LoadFailed message={t('admin.desktopApp.common.loadFailed')} onRetry={() => { void refetch(); }} />
+        ) : !live ? (
           <Skeleton className="h-24 w-full" />
         ) : (
           <>

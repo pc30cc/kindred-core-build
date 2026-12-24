@@ -47,6 +47,8 @@ import {
   type DesktopPlatform,
 } from '@/hooks/useDesktopApp';
 import { PlatformBadge, PlatformTargetPicker } from '@/components/admin/desktop/DesktopPlatformTargets';
+import { LoadFailed } from '@/components/admin/LoadFailed';
+import { fromLocalInput, toLocalInput } from '@/lib/localDateTime';
 import { cn } from '@/lib/utils';
 
 const AD_PLACEMENTS: DesktopPlacement[] = ['inbox_list', 'colleagues_list', 'contacts_list', 'chat_empty', 'settings'];
@@ -78,15 +80,6 @@ const blank = (kind: 'ad' | 'announcement', platform?: DesktopPlatform): Desktop
   starts_at: null,
   ends_at: null,
 });
-
-/** ISO ↔ the value of an <input type="datetime-local"> in the admin's own time zone. */
-const toLocalInput = (iso: string | null) => {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
-const fromLocalInput = (value: string) => (value ? new Date(value).toISOString() : null);
 
 /** Same limits as the server's campaignSchema (server/routes/adminDesktopApp.ts). */
 const LIMITS = { name: 200, title: 200, body: 2000, cta_label: 60 } as const;
@@ -141,7 +134,7 @@ function useFallbackLocales(): readonly CampaignLocale[] {
 export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform } = {}) {
   const { t, locale } = useTranslation();
   const fallback = useFallbackLocales();
-  const { data, isLoading } = useDesktopCampaigns(platform);
+  const { data, isError, refetch } = useDesktopCampaigns(platform);
   const plans = useAdminPlanOptions();
   const save = useSaveDesktopCampaign();
   const remove = useDeleteDesktopCampaign();
@@ -193,6 +186,10 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
     }
   };
 
+  if (isError && !data) {
+    return <LoadFailed message={t('admin.desktopApp.common.loadFailed')} onRetry={() => { void refetch(); }} />;
+  }
+
   const campaigns = data?.campaigns ?? [];
   const ads = campaigns.filter((c) => c.kind === 'ad');
   const announcements = campaigns.filter((c) => c.kind === 'announcement');
@@ -215,7 +212,7 @@ export function DesktopCampaignsTab({ platform }: { platform?: DesktopPlatform }
         </Button>
       }
     >
-      {isLoading ? (
+      {!data ? (
         <Skeleton className="h-24 w-full" />
       ) : items.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">

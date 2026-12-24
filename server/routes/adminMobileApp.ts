@@ -208,7 +208,13 @@ const settingsSchema = z.object({
     .object({ fa: WEBSITE_LABEL, en: WEBSITE_LABEL, tr: WEBSITE_LABEL })
     .transform((m) => Object.fromEntries(Object.entries(m).filter(([, v]) => v)) as Record<string, string>)
     .optional(),
-}).refine(
+});
+
+type RelatedValues = Partial<Pick<z.infer<typeof settingsSchema>,
+  'android_min_sdk' | 'android_target_sdk' | 'android_firebase_app_id' | 'android_firebase_sender_id'>>;
+
+/** The rules between two values of the row, over the pairs a patch touches. */
+const relatedValuesSchema = z.custom<RelatedValues>().refine(
   (v) => v.android_min_sdk === undefined || v.android_target_sdk === undefined || v.android_min_sdk <= v.android_target_sdk,
   { message: 'minimum SDK above target SDK', path: ['android_min_sdk'] },
 ).refine(
@@ -217,6 +223,14 @@ const settingsSchema = z.object({
   (v) => firebaseProjectsMatch(v.android_firebase_app_id, v.android_firebase_sender_id),
   { message: 'app id and project number are from different Firebase projects', path: ['android_firebase_sender_id'] },
 );
+
+function relatedValues(patch: RelatedValues, merged: RelatedValues): RelatedValues {
+  const { android_min_sdk, android_target_sdk, android_firebase_app_id, android_firebase_sender_id } = merged;
+  return {
+    ...('android_min_sdk' in patch || 'android_target_sdk' in patch ? { android_min_sdk, android_target_sdk } : {}),
+    ...('android_firebase_app_id' in patch || 'android_firebase_sender_id' in patch ? { android_firebase_app_id, android_firebase_sender_id } : {}),
+  };
+}
 
 /**
  * The readiness verdicts for the CURRENT settings. Computed on every read so
@@ -327,6 +341,9 @@ adminMobileAppRouter.put('/settings', async (req, res) => {
       readShippedAndroidRelease(edition),
     );
     const existing = await readEditionSettingsRow(config, 'mobile_app_settings', edition);
+    // A patch may hold one value of a pair: it is checked beside the stored other one.
+    const related = relatedValuesSchema.safeParse(relatedValues(parsed.data, normalize({ ...existing, ...parsed.data }, edition)));
+    if (!related.success) return res.status(400).json(invalidInput(related.error));
     const { data, error } = await saveEditionSettingsRow(
       config, 'mobile_app_settings', edition, existing, payload, mobileInsertDefaults(edition),
     );

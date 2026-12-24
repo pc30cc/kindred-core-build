@@ -9,6 +9,7 @@
  *   - saving a rule changes what is written, never whether visitors get it:
  *     only publishing, unpublishing and the switch do, and a live rule with
  *     changes nobody published says so;
+ *   - a new rule whose publishing fails is one rule, however often it is tried;
  *   - "greater than" and "less than" are for numbers.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -210,6 +211,29 @@ describe('saving a rule', () => {
     await edit(/publish/i);
     expect(writes.map((w) => `${w.method} ${w.path.split('/').slice(2).join('/')}`)).toEqual(['PATCH ', 'POST publish']);
     expect(writes[0].body).not.toHaveProperty('status');
+  });
+
+  it('a new rule that was written but not published is the rule the next try saves', async () => {
+    const created = stored('draft');
+    open([], (path) => (/publish$/.test(path) ? json({ error: 'internal_error' }, 500) : json({ rule: created })));
+    fireEvent.click(await screen.findByRole('button', { name: /create/i }));
+    const step = (n: RegExp) => fireEvent.click(screen.getAllByRole('button', { name: n })[0]);
+    const boxes = (tag: string) => screen.getAllByRole('textbox').filter((el) => el.tagName === tag);
+    fireEvent.change(boxes('INPUT')[0], { target: { value: 'Pricing help' } });
+    step(/^3/);
+    fireEvent.change(boxes('TEXTAREA')[0], { target: { value: 'Need help?' } });
+    step(/^5/);
+    for (const times of [1, 2]) {
+      fireEvent.click(screen.getByRole('button', { name: /publish/i }));
+      await waitFor(() => expect(h.toast).toHaveBeenCalledTimes(times));
+      await waitFor(() => expect((screen.getByRole('button', { name: /publish/i }) as HTMLButtonElement).disabled).toBe(false));
+    }
+    expect(writes.map((w) => `${w.method} ${w.path}`)).toEqual([
+      'POST ', `POST /${created.id}/publish`, `PATCH /${created.id}`, `POST /${created.id}/publish`,
+    ]);
+    // What was written stays in the editor.
+    step(/^3/);
+    expect(boxes('TEXTAREA')[0]).toHaveProperty('value', 'Need help?');
   });
 
   it('a live rule with changes nobody published says so', async () => {

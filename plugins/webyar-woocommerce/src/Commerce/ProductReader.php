@@ -23,6 +23,9 @@ final class ProductReader {
 	/** Unix time of the last change that moved every price at once (tax settings, rates, currency). */
 	public const PRICES_SINCE_OPTION = 'webyar_wc_prices_since';
 
+	/** What a round price was shown as when the rates were last looked at (look_at_tax_rates()). */
+	private const TAXES_SHOWN_OPTION = 'webyar_wc_taxes_shown';
+
 	/**
 	 * May this product be told to a visitor? Only what the shop itself shows
 	 * everyone: published, listed in the catalogue and open without a
@@ -179,19 +182,50 @@ final class ProductReader {
 		return array( $shop->get_base_country(), $shop->get_base_state(), $shop->get_base_postcode(), $shop->get_base_city() );
 	}
 
-	/** Registered once from Plugin::boot(): what changes every price without touching a product. */
+	/**
+	 * Registered once from Plugin::boot(): the settings that change every price
+	 * without touching a product. The tax rates do too: look_at_tax_rates().
+	 */
 	public static function register_price_hooks(): void {
 		$settings = array( 'calc_taxes', 'prices_include_tax', 'tax_display_shop', 'tax_based_on', 'default_country', 'default_customer_address', 'currency', 'price_num_decimals' );
 		foreach ( $settings as $setting ) {
 			add_action( 'update_option_woocommerce_' . $setting, array( __CLASS__, 'all_prices_changed' ), 10, 0 );
 		}
-		foreach ( array( 'added', 'updated', 'deleted' ) as $change ) {
-			add_action( 'woocommerce_tax_rate_' . $change, array( __CLASS__, 'all_prices_changed' ), 10, 0 );
-		}
 	}
 
 	public static function all_prices_changed(): void {
 		update_option( self::PRICES_SINCE_OPTION, time(), false );
+	}
+
+	/**
+	 * Did a tax rate change what the product pages show? Asked at the start
+	 * of each export and not when a rate is written: a tax service writes one
+	 * for the address of every shopper, during the checkout, and hardly any of
+	 * them is the shop's own. So a price, large enough for the smallest change
+	 * of a rate to show, is read once per tax class as the pages show it.
+	 */
+	public static function look_at_tax_rates(): void {
+		$shown = array();
+		try {
+			foreach ( array_merge( array( '' ), \WC_Tax::get_tax_class_slugs() ) as $tax_class ) {
+				$probe = new \WC_Product();
+				$probe->set_tax_class( $tax_class );
+				$shown[] = $tax_class . '=' . self::display_price( $probe, '1000000000' );
+			}
+		} catch ( \Throwable $e ) {
+			// Another plugin's tax rule that needs a product of the shop: never
+			// at the cost of the export.
+			return;
+		}
+		$shown = implode( '|', $shown );
+		$known = get_option( self::TAXES_SHOWN_OPTION, null );
+		if ( $shown === $known ) {
+			return;
+		}
+		if ( null !== $known ) {
+			self::all_prices_changed();
+		}
+		update_option( self::TAXES_SHOWN_OPTION, $shown, false );
 	}
 
 	/**

@@ -3,7 +3,8 @@
  * phase 5): a settled 'ai_pack' payment sends its receipt, then
  * billing_ai_pack_purchased, never a plan mail and never entitlements. A
  * pack that could not be bought (it changed; the money stays in the balance)
- * sends the receipt only; a replayed purchase sends no pack mail.
+ * sends the receipt only; a replayed purchase sends no pack mail. The knowledge
+ * texts that waited for AI credit are asked for when a pack was bought, only.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,6 +14,7 @@ const PAY = '33333333-3333-4333-8333-333333333333';
 const h = vi.hoisted(() => ({
   mails: [] as Array<{ slug: string; vars: Record<string, string> }>,
   afterPlanChange: vi.fn(async (..._a: unknown[]) => undefined),
+  catchups: [] as unknown[],
   warn: vi.fn(),
   label: { fa: 'بسته‌ی بزرگ', en: 'Large' } as Record<string, string> | null,
 }));
@@ -33,7 +35,10 @@ vi.mock('../../../../server/supabase.js', () => ({
         resolve({ data: table === 'workspace_ai_balance_lots' ? [{ source_type: 'PURCHASED', remaining_amount: 20_000_000, reserved_amount: 0, expires_at: null }] : null, error: null });
       return b;
     },
-    rpc: async (name: string) => (name === 'billing_ai_wallet_rate' ? { data: 1, error: null } : { data: null, error: null }),
+    rpc: async (name: string, args: Record<string, unknown>) => {
+      if (name === 'enqueue_kb_catchup') h.catchups.push(args._workspace_id);
+      return name === 'billing_ai_wallet_rate' ? { data: 1, error: null } : { data: null, error: null };
+    },
   }),
 }));
 vi.mock('../../../../server/services/ai-billing/mode.js', () => ({ getBillingMode: async () => 'ENFORCED' }));
@@ -79,6 +84,7 @@ const settled = (purpose_result: Record<string, unknown> | null) => ({
 
 beforeEach(() => {
   h.mails.length = 0;
+  h.catchups.length = 0;
   h.afterPlanChange.mockClear();
   h.warn.mockReset();
   h.label = { fa: 'بسته‌ی بزرگ', en: 'Large' };
@@ -96,6 +102,7 @@ describe('a pack paid online', () => {
       balance: '۰ تومان',
       ai_balance: '۲٬۰۰۰٬۰۰۰ تومان',
     });
+    expect(h.catchups).toEqual([WS]);
     expect(h.afterPlanChange).not.toHaveBeenCalled();
   });
 
@@ -119,6 +126,7 @@ describe('a pack paid online', () => {
   it('a purchase the settlement replayed sends no pack mail', async () => {
     await afterAccountSettlement({} as never, settled({ ...PURCHASED, replayed: true }));
     expect(h.mails.map((m) => m.slug)).toEqual(['billing_payment_receipt']);
+    expect(h.catchups).toEqual([]);
   });
 
   it('a replayed settlement sends nothing', async () => {

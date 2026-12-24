@@ -381,6 +381,47 @@ suite('SEO runs and keyword checks within the plan', () => {
     expect(asked).toEqual(['a', 'b']);
   });
 
+  it('within the plan\'s interval a website asks for no more keywords on the schedule than the plan tracks', async () => {
+    await limit('seo_rank_tracking_max_keywords', 2);
+    await limit('seo_rank_tracking_check_frequency_hours', 24);
+    const { checkTrackedKeywordNow, removeTrackedKeyword } = await ranks();
+    const kept = await track('kept');
+    const swapped = await track('swapped');
+    await tick();
+    expect(asked.splice(0).sort()).toEqual(['kept', 'swapped']);
+
+    // Another keyword in the place of one: it waits for the turn that one had.
+    await q(`UPDATE public.seo_rank_check_times SET checked_at = now() - interval '3 hours' WHERE workspace_id = $1 AND keyword = 'kept'`, [ws]);
+    await removeTrackedKeyword(config, ws, swapped);
+    const fresh = await track('fresh');
+    await tick();
+    expect(asked).toEqual([]);
+    expect(await hoursToNext('fresh')).toBe(21);
+    // By hand it may be asked for at once, and what stayed on the list keeps its day.
+    await checkTrackedKeywordNow(config, ws, fresh);
+    await q(`UPDATE public.seo_rank_check_times SET checked_at = now() - interval '25 hours' WHERE workspace_id = $1 AND keyword = 'kept'`, [ws]);
+    await due();
+    await tick();
+    expect(asked).toEqual(['fresh', 'kept']);
+    expect(await hoursToNext('fresh')).toBe(24);
+    expect((await one(`SELECT id FROM public.seo_tracked_keywords WHERE keyword = 'kept' AND workspace_id = $1`, [ws])).id).toBe(kept);
+  });
+
+  it('a list that stays the same is checked whole at every interval, on desktop and mobile', async () => {
+    await limit('seo_rank_tracking_max_keywords', 4);
+    await limit('seo_rank_tracking_check_frequency_hours', 24);
+    for (const keyword of ['a', 'b']) await track(keyword);
+    await q(`INSERT INTO public.seo_tracked_keywords (workspace_id, website_id, keyword, device) SELECT workspace_id, website_id, keyword, 'mobile' FROM public.seo_tracked_keywords WHERE website_id = $1`, [site]);
+    for (let day = 0; day < 3; day++) {
+      await tick();
+      expect(asked.splice(0).sort()).toEqual(['a', 'a', 'b', 'b']);
+      await tick();
+      expect(asked).toEqual([]);
+      await q(`UPDATE public.seo_rank_check_times SET checked_at = checked_at - interval '24 hours' WHERE workspace_id = $1`, [ws]);
+      await q(`UPDATE public.seo_tracked_keywords SET last_checked_at = last_checked_at - interval '24 hours', next_check_at = next_check_at - interval '24 hours' WHERE website_id = $1`, [site]);
+    }
+  });
+
   it('a workspace whose plan has no rank tracking is not checked, and is again once it has', async () => {
     await limit('seo_rank_tracking_max_keywords', 5);
     const { checkTrackedKeywordNow } = await ranks();

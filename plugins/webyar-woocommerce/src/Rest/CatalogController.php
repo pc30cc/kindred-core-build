@@ -35,6 +35,10 @@ final class CatalogController {
 
 			ProductReader::PUBLIC_ONLY => true,
 		);
+		// Before the first page is cut: a walk under way stays as it began.
+		if ( 1 === $page ) {
+			ProductReader::look_at_tax_rates();
+		}
 		// Trim first: strtotime() reads a whitespace-only string as "now",
 		// which would filter the export down to nothing on every run.
 		$modified_after = null === $modified_after ? '' : trim( (string) $modified_after );
@@ -55,7 +59,7 @@ final class CatalogController {
 					400
 				);
 			}
-			// A change of the tax settings since then changed every product.
+			// A change of the tax settings or rates since then changed every product.
 			if ( ProductReader::prices_since() <= $timestamp ) {
 				$args['date_modified'] = '>' . $timestamp;
 			}

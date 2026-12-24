@@ -815,13 +815,17 @@ final class EmailComposeModel {
     @ObservationIgnored private var threadID: String?
     @ObservationIgnored private var provider: String?
     @ObservationIgnored private var started = false
-    /// The mail as it was last sent, with the id it went under; see `identified`.
-    @ObservationIgnored private var lastAttempt: EmailDraft?
+    /// What the server knows this mail by, for as long as the composer is open.
+    /// A send whose answer was lost may have gone out: under the same id the
+    /// same mail is not sent twice, and one corrected since, which the server
+    /// tells by what it says, is sent as a mail of its own.
+    @ObservationIgnored private let requestID: String
     @ObservationIgnored private let makeID: () -> String
 
     init(api: any EmailAPI = Backend.current, makeID: @escaping () -> String = { UUID().uuidString }) {
         self.api = api
         self.makeID = makeID
+        requestID = makeID()
     }
 
     /// `mailbox` is the workspace's own address (left out of a reply's To
@@ -917,7 +921,7 @@ final class EmailComposeModel {
         error = nil
         defer { sending = false }
         let body = fields.body.trimmingCharacters(in: .whitespacesAndNewlines)
-        let draft = identified(EmailDraft(
+        let draft = EmailDraft(
             threadID: threadID,
             to: EmailAddressing.list(fields.to),
             cc: EmailAddressing.list(fields.cc),
@@ -925,27 +929,15 @@ final class EmailComposeModel {
             subject: fields.subject.trimmingCharacters(in: .whitespacesAndNewlines),
             // The server needs a body; a mail of attachments alone still says something.
             body: body.isEmpty ? " " : body,
-            attachments: attachments.compactMap(\.staged)
-        ))
+            attachments: attachments.compactMap(\.staged),
+            requestID: requestID
+        )
         do {
             try await api.sendEmailDraft(workspaceID: workspace, draft: draft, mailbox: provider)
             sent = true
         } catch {
             self.error = emailErrorText(error, language: language)
         }
-    }
-
-    /// `draft` with its id: the last attempt's when it is the same mail, a new
-    /// one once anything in it changed. A send whose answer was lost may have
-    /// gone out, and the server knows it only by its id; but it may answer a
-    /// repeated id with the mail it already has, so a corrected mail must not
-    /// carry the old one.
-    private func identified(_ draft: EmailDraft) -> EmailDraft {
-        var named = draft
-        named.requestID = lastAttempt?.requestID
-        if named != lastAttempt { named.requestID = makeID() }
-        lastAttempt = named
-        return named
     }
 
     nonisolated private static let re = try! NSRegularExpression(pattern: "^(re|پاسخ|ynt|yanıt)\\s*:", options: .caseInsensitive)

@@ -895,12 +895,13 @@ widgetRouter.get('/poll', widgetRateLimit('poll'), async (req: Request, res: Res
       return res.json({ status: 'unknown', messages: [], operator: null, operator_typing: false, conversation_id: null });
     }
 
-    const { data: msgs } = await supabase
+    const { data: msgs, error: msgsError } = await supabase
       .from('conversation_messages')
       .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
       .eq('conversation_id', activeConversationId)
       .order('created_at', { ascending: false })
       .limit(200);
+    if (msgsError) return res.status(500).json({ error: 'Poll failed' });
 
     const baseMessages = (msgs || []).slice().reverse().filter((m) => !isInternalMessage(m)).map((m) => ({
       id: m.id,

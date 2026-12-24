@@ -3,7 +3,7 @@
  * Editing a rule opens the scenario studio next to the builder, so the
  * operator always sees the real widget reacting to the real evaluator.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -14,7 +14,7 @@ import { Copy, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   useSmartRules, useSaveSmartRule, useSetSmartRuleStatus,
-  useDeleteSmartRule, useDuplicateSmartRule, useSmartRuleStats,
+  useDeleteSmartRule, useDuplicateSmartRule, useSmartRuleStats, type SmartRuleSaveError,
 } from '@/hooks/useSmartRules';
 import { createEmptySmartRule, withoutEmptyLanguages, type SmartRuleDraft, type SmartRuleRow } from '@/lib/widget/smartRules';
 import { SmartRuleEditor } from './SmartRuleEditor';
@@ -52,16 +52,22 @@ export function SmartRulesTab({
   const duplicate = useDuplicateSmartRule(workspaceId);
 
   const [draft, setDraft] = useState<SmartRuleDraft | null>(null);
+  /** Counts the editors closed, so that a save answered later leaves the next one alone. */
+  const closed = useRef(0);
   const actionFailed = () => toast({ variant: 'destructive', description: t('widgetPage.smart.actionFailed') });
 
   const handleSave = async (status: 'draft' | 'active') => {
     if (!draft) return;
+    const editor = closed.current;
     try {
       await save.mutateAsync({ ...draft, status });
       toast({ description: t(status === 'active' ? 'widgetPage.smart.published' : 'widgetPage.smart.saved') });
-      setDraft(null);
+      if (closed.current === editor) setDraft(null);
     } catch (err) {
-      const failure = err as { issues?: unknown[]; message?: string } | null;
+      const failure = err as SmartRuleSaveError | null;
+      // A new rule that is there by now: the next try saves that one, not another.
+      const id = failure?.savedId;
+      if (id && closed.current === editor) setDraft((d) => (d ? { ...d, id } : d));
       toast({
         variant: 'destructive',
         description: failure?.issues?.length
@@ -81,7 +87,7 @@ export function SmartRulesTab({
           kbArticles={kbArticles}
           saving={save.isPending}
           onChange={setDraft}
-          onCancel={() => setDraft(null)}
+          onCancel={() => { closed.current += 1; setDraft(null); }}
           onSave={handleSave}
         />
         {/* Scenario studio — a simulator, not the generic tab preview. */}

@@ -252,9 +252,12 @@ class EmailComposeTest {
         assertTrue(ids[0], ids[0]!!.matches(Regex("[A-Za-z0-9-]{8,100}")))
     }
 
-    /** A corrected mail under the old id could be answered with the one already sent. */
+    /**
+     * The server tells a corrected mail from a repeated one by what it says,
+     * and takes the files again that this mail already named.
+     */
     @Test
-    fun `a mail changed after a failure is a new one`() = runTest(dispatcher) {
+    fun `a mail corrected after a failure keeps its id`() = runTest(dispatcher) {
         val api = LossyApi()
         val model = lossyMail(api)
         model.send()
@@ -263,7 +266,8 @@ class EmailComposeTest {
         model.send()
         testScheduler.advanceUntilIdle()
 
-        assertEquals(2, api.attempts.map { it.requestId }.toSet().size)
+        assertEquals(listOf("Attached.", "Attached, with the right total."), api.attempts.map { it.body })
+        assertEquals(1, api.attempts.map { it.requestId }.toSet().size)
     }
 
     @Test

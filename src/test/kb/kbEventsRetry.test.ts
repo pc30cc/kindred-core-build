@@ -1,8 +1,9 @@
 /**
  * When the knowledge outbox comes back to a workspace whose index is not
  * complete (knowledgeIndex/kbEvents.ts): the rest of an embedding budget is
- * gone on with an hour later, and a provider that keeps failing is asked less
- * and less often, never given up.
+ * gone on with an hour later, a provider that keeps failing is asked less and
+ * less often, never given up, and a used-up AI credit is waited for without
+ * spending an attempt.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -46,6 +47,13 @@ describe('an event whose workspace is not wholly embedded', () => {
   it('comes back in an hour for what the budget left out', async () => {
     rebuild = { ...DONE, embeddingsPending: 40 };
     expect(await drain()).toEqual([{ name: 'defer_kb_change_events', code: 'ai_embedding_budget_used', wait: 3600 }]);
+  });
+
+  it('waits six hours for AI credit, every time, and spends no attempt on it', async () => {
+    rebuild = { ok: false, terminalState: 'deferred_ai_credit', errorCode: 'embedding_failed', embeddingFailures: 0, embeddingsPending: 3 };
+    for (let i = 0; i < 2; i++) {
+      expect(await drain()).toEqual([{ name: 'defer_kb_change_events', code: 'ai_credit_exhausted', wait: 21600 }]);
+    }
   });
 
   it('waits twice as long after each pass the provider failed, six hours at most, and starts over once one succeeds', async () => {

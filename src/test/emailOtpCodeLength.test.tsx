@@ -32,7 +32,10 @@ beforeEach(() => {
 });
 
 describe.each(Object.keys(screens) as Array<keyof typeof screens>)('the %s', (name) => {
-  it.each([[8, '12345678'], [undefined, '123456']] as const)('a code of %s digits is sent whole', async (codeLength, code) => {
+  it.each([
+    ['a code of eight digits is sent whole', 8, '12345678'],
+    ['a server that names no length: six digits', undefined, '123456'],
+  ] as const)('%s', async (_title, codeLength, code) => {
     api.start.mockResolvedValue(challenge(codeLength));
     screens[name]();
     const field = await screen.findByRole('textbox');

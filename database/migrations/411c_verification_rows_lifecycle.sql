@@ -13,7 +13,8 @@
 --    proofs, attempts and deliveries (ON DELETE CASCADE), seven days after
 --    they expired. No rate window is longer than a day, so no limit is
 --    loosened. The backend's daily cleanup calls it, together with the four
---    cleanup functions of 087, 098 and 239, which nothing called.
+--    cleanup functions of 087, 098 and 239 (before it only 087's had a
+--    caller, the invitation worker's own sweep).
 -- 3. cleanup_expired_widget_identity() (239) also deletes continuity tokens
 --    that expired without ever being revoked: they can no longer be used.
 -- 4. profiles_forget_verifications: when a profile is deleted, whichever

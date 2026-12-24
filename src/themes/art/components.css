@@ -1534,12 +1534,12 @@
   padding: 1rem 1.25rem;
 }
 
-:root[data-panel-family="art"] :where([data-slot="toast"]).pr-8 {
+:root[data-panel-family="art"] :where([data-slot="toast"]).pe-8 {
   padding-right: 1.25rem;
   padding-inline-end: 2.75rem;
 }
 
-:root[data-panel-family="art"] :where([data-slot="toast-close"]).right-2 {
+:root[data-panel-family="art"] :where([data-slot="toast-close"]).end-2 {
   right: auto;
   top: 0.75rem;
   inset-inline-end: 0.75rem;

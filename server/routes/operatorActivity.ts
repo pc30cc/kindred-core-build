@@ -55,7 +55,7 @@
  * them here. The Android app beats and leaves the same way, under an id of its
  * own (`app-<uuid>`); the Mac and Windows apps beat without an id and never
  * leave, so their part expires. The iPhone app, and Android versions from
- * before that, send neither: they are seen by their realtime connection.
+ * before that, send neither.
  *
  * ─── ROUTES ────────────────────────────────────────────────────────
  *   POST /api/operator-activity/heartbeat  { workspace_id, interacted?, source_id? }

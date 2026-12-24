@@ -7,7 +7,8 @@
  *     a save goes through;
  *   - a day with an incomplete time, or hours that end before they start,
  *     is not sent, and says so;
- *   - what waits is sent when the page is left;
+ *   - what waits is sent when the page is left, and when the tab closes, by a
+ *     request that outlives it;
  *   - a first read that fails is said, with a way to try again.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,6 +30,8 @@ const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const server = {
   prefs: {} as Prefs,
   patches: [] as Patch[],
+  /** Whether the last save outlives the page. */
+  keepalive: undefined as boolean | undefined,
   /** Refuses every save, or every read. */
   refuse: false,
   down: false,
@@ -41,6 +44,7 @@ async function serve(_url: unknown, init?: RequestInit): Promise<Response> {
   if (init?.method !== 'PATCH') return server.down ? new Response('{}', { status: 500 }) : answer();
   const patch = JSON.parse(String(init.body)) as Patch;
   server.patches.push(patch);
+  server.keepalive = init.keepalive;
   let res = new Response('{}', { status: 500 });
   if (!server.refuse) {
     server.prefs = { ...server.prefs, ...patch, weekly_schedule: { ...server.prefs.weekly_schedule, ...patch.weekly_schedule } };
@@ -57,7 +61,7 @@ beforeEach(() => {
       force_offline: false, available_when_using_app: true, schedule_enabled: true, timezone: 'UTC',
       weekly_schedule: Object.fromEntries(DAYS.map((d) => [d, { enabled: true, intervals: [{ from: '09:00', to: '18:00' }] }])),
     },
-    patches: [], refuse: false, down: false, hold: false, held: [],
+    patches: [], keepalive: undefined, refuse: false, down: false, hold: false, held: [],
   });
   vi.stubGlobal('fetch', vi.fn(serve));
 });
@@ -187,6 +191,16 @@ it('what waits is sent when the page is left', async () => {
   view.unmount();
   await sent(1);
   expect(monday(server.prefs)).toEqual([{ from: '10:00', to: '18:00' }]);
+});
+
+it('what waits is sent when the tab closes, by a request that outlives it', async () => {
+  mount();
+  await ready();
+  type(0, '10:00');
+  expect(server.patches).toHaveLength(0);
+  await act(async () => { window.dispatchEvent(new Event('pagehide')); });
+  expect(monday(server.patches[0])).toEqual([{ from: '10:00', to: '18:00' }]);
+  expect(server.keepalive).toBe(true);
 });
 
 it('a first read that fails is said, and read again on request', async () => {

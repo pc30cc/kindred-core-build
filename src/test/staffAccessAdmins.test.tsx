@@ -80,6 +80,9 @@ describe('Staff access: who manages admins', () => {
     show(<StaffAccessPage />);
     await openMenu('u-viewer');
     fireEvent.click(screen.getByText('staffAccess.removeMember'));
+    // The question comes first; nothing was sent before the yes.
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'memberRemove.confirm' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('staffAccess.adminsByOwner'));
     for (const words of [en, fa, tr]) expect(words.staffAccess.adminsByOwner).toBeTruthy();
   });

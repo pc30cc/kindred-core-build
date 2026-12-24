@@ -36,6 +36,7 @@ import {
 
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { SeatLockedBadge, SeatLockedSummary } from '@/components/members/SeatLocked';
+import { MemberActionConfirm, type MemberAction } from '@/components/members/MemberActionConfirm';
 import { isSeatLocked, type SeatLockable } from '@/hooks/useOwnSeat';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation } from '@/i18n';
@@ -260,6 +261,9 @@ export default function TeamDepartmentsPage() {
 
   /* ─── Member actions ─── */
   const [editDeptsFor, setEditDeptsFor] = useState<{ userId: string; name: string } | null>(null);
+
+  // Suspending and removing ask first; lifting a suspension does not.
+  const [asking, setAsking] = useState<MemberAction | null>(null);
 
   const setBan = useMutation({
     mutationFn: async ({ memberId, suspended }: { memberId: string; suspended: boolean }) => {
@@ -549,7 +553,9 @@ export default function TeamDepartmentsPage() {
                             {t('teamDept.manageDepartments')}
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            onClick={() => setBan.mutate({ memberId: m.id, suspended: !m.suspended_at })}
+                            onClick={() => (m.suspended_at
+                              ? setBan.mutate({ memberId: m.id, suspended: false })
+                              : setAsking({ kind: 'ban', memberId: m.id, name: m.profile?.full_name || m.profile?.email || '—' }))}
                           >
                             {m.suspended_at
                               ? <ShieldCheck className="w-3.5 h-3.5 me-2" />
@@ -557,7 +563,7 @@ export default function TeamDepartmentsPage() {
                             {t(m.suspended_at ? 'memberBan.unbanAction' : 'memberBan.banAction')}
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            onClick={() => removeMember.mutate(m.id)}
+                            onClick={() => setAsking({ kind: 'remove', memberId: m.id, name: m.profile?.full_name || m.profile?.email || '—' })}
                             className="text-destructive focus:text-destructive"
                           >
                             <Trash2 className="w-3.5 h-3.5 me-2" />
@@ -573,6 +579,16 @@ export default function TeamDepartmentsPage() {
           )}
         </Card>
       </section>
+
+      <MemberActionConfirm
+        action={asking}
+        onCancel={() => setAsking(null)}
+        onConfirm={({ kind, memberId }) => {
+          setAsking(null);
+          if (kind === 'ban') setBan.mutate({ memberId, suspended: true });
+          else removeMember.mutate(memberId);
+        }}
+      />
 
       {/* Pointer to Staff Access */}
       <Card className="p-4 border-border/60 bg-muted/20">

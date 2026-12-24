@@ -10,10 +10,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
+import fa from '@/i18n/locales/fa';
+import tr from '@/i18n/locales/tr';
 
 const toast = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/use-toast', () => ({ toast }));
-vi.mock('@/hooks/usePlatformRegion', () => ({ usePanelLanguages: () => ({ locales: ['en', 'fa'], switcher: false }) }));
+const languages = vi.hoisted(() => ({ switcher: false }));
+vi.mock('@/hooks/usePlatformRegion', () => ({ usePanelLanguages: () => ({ locales: ['en', 'fa', 'tr'], switcher: languages.switcher }) }));
 vi.mock('@/features/phone-verification/AccountPhoneField', () => ({
   AccountPhoneField: ({ fallback }: { fallback: React.ReactNode }) => <>{fallback}</>,
 }));
@@ -49,11 +52,11 @@ const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 const type = (id: string, value: string) => fireEvent.change(field(id), { target: { value } });
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 
-async function mount() {
+async function mount(locale: 'en' | 'fa' = 'en') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <I18nProvider initialLocale="en" initialTranslations={en}><ProfilePage /></I18nProvider>
+      <I18nProvider initialLocale={locale} initialTranslations={locale === 'fa' ? (fa as unknown as typeof en) : en}><ProfilePage /></I18nProvider>
     </QueryClientProvider>,
   );
   await waitFor(() => expect(field('firstName')?.value).toBe('Mohammad'));
@@ -99,6 +102,24 @@ describe('name', () => {
     fireEvent.blur(field('phone'));
     await settle();
     expect(stored.phone).toBe('+90 530');
+  });
+});
+
+describe('language', () => {
+  afterEach(() => { languages.switcher = false; localStorage.clear(); });
+
+  it('shows the language in use, and another choice changes the page and is saved', async () => {
+    languages.switcher = true;
+    // The account still says English; the panel is in Persian.
+    await mount('fa');
+    const picker = () => screen.getByRole('combobox');
+    expect(picker()).toHaveTextContent('فارسی');
+    HTMLElement.prototype.scrollIntoView ??= () => undefined;
+    fireEvent.keyDown(picker(), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Türkçe' }));
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(tr.account.title));
+    expect(saves).toEqual([{ preferred_locale: 'tr' }]);
+    expect(picker()).toHaveTextContent('Türkçe');
   });
 });
 

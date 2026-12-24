@@ -15,7 +15,8 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from '@/i18n';
+import { useI18n, useTranslation } from '@/i18n';
+import type { Locale } from '@/i18n/config';
 import { readableError } from '@/lib/errorText';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -80,6 +81,8 @@ const SUPPORTED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/
 
 export default function SettingsProfilePage() {
   const { t } = useTranslation();
+  // The language in use, which Settings → Interface changes too.
+  const { locale, setLocale } = useI18n();
   const { locales: allowedLocales, switcher: canSwitchLanguage } = usePanelLanguages();
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -97,14 +100,12 @@ export default function SettingsProfilePage() {
       last_name: split.last,
       name: joinName(split.first, split.last),
       phone: me?.phone ?? '',
-      preferred_locale: me?.profile?.preferred_locale ?? 'en',
     };
   }, [me]);
 
   const [firstName, setFirstName] = useState(initial.first_name);
   const [lastName, setLastName] = useState(initial.last_name);
   const [phone, setPhone] = useState(initial.phone);
-  const [locale, setLocale] = useState(initial.preferred_locale);
 
   // A stored value that changed reaches its own field only, and only while
   // nobody has edited it: one field's save answers while the next is typed.
@@ -129,7 +130,6 @@ export default function SettingsProfilePage() {
     setPhone(initial.phone);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the stored number changes, not on typing
   }, [initial.phone]);
-  useEffect(() => { setLocale(initial.preferred_locale); }, [initial.preferred_locale]);
 
   const update = useMutation({
     mutationFn: updateAccount,
@@ -219,7 +219,8 @@ export default function SettingsProfilePage() {
     update.mutate({ phone: phone.trim() || null });
   };
   const onLocaleChange = (v: string) => {
-    setLocale(v);
+    if (v === locale) return;
+    setLocale(v as Locale);
     update.mutate({ preferred_locale: v });
   };
 
@@ -229,7 +230,7 @@ export default function SettingsProfilePage() {
     if (!me?.email) return;
     setVerifySending(true);
     try {
-      const result = await resendMyVerificationEmail(locale || 'en');
+      const result = await resendMyVerificationEmail(locale);
       if (result.already_verified) {
         toast({ title: t('auth.emailAlreadyVerified') });
       } else {
@@ -487,7 +488,7 @@ export default function SettingsProfilePage() {
             <Label className="text-xs font-medium text-muted-foreground">
               {t('account.preferredLanguage')}
             </Label>
-            <Select value={locale ?? 'en'} onValueChange={onLocaleChange}>
+            <Select value={locale} onValueChange={onLocaleChange}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>

@@ -2255,13 +2255,17 @@ const fa: TranslationKeys = {
     banAction: 'مسدودسازی در ورک‌اسپیس',
     unbanAction: 'رفع مسدودی',
     bannedBadge: 'مسدود',
-    reasonTitle: 'این عضو مسدود شود؟',
+    confirmTitle: '{{name}} مسدود شود؟',
     reasonHint: 'سوابق عضو حفظ می‌شود اما تا زمان رفع مسدودی هیچ دسترسی‌ای به ورک‌اسپیس نخواهد داشت.',
-    reasonPlaceholder: 'دلیل (اختیاری)',
     confirm: 'مسدود کن',
     cancel: 'انصراف',
     toastBanned: 'عضو مسدود شد',
     toastUnbanned: 'مسدودی برداشته شد',
+  },
+  memberRemove: {
+    confirmTitle: '{{name}} حذف شود؟',
+    hint: 'دسترسی این عضو به ورک‌اسپیس بلافاصله قطع می‌شود و گفتگوهای بازش به تیم برمی‌گردد. برای بازگشت به دعوت تازه نیاز دارد.',
+    confirm: 'حذف عضو',
   },
   staffAccess: {
     title: 'دسترسی کارکنان',
@@ -2636,7 +2640,7 @@ const fa: TranslationKeys = {
     personalDetails: 'مشخصات شخصی',
     firstName: 'نام',
     lastName: 'نام خانوادگی',
-    firstNameHelper: 'فقط نام شما برای کاربران قابل مشاهده است. نام خانوادگی شما همیشه خصوصی می‌ماند.',
+    firstNameHelper: 'بازدیدکنندگان نام و نام خانوادگی شما را می‌بینند.',
     email: 'ایمیل',
     emailHelper: 'ایمیل شما برای ارسال اعلان‌ها استفاده می‌شود. بازدیدکنندگان آن را نخواهند دید.',
     phone: 'تلفن',
@@ -2872,7 +2876,7 @@ const fa: TranslationKeys = {
   },
 
   workspaceAccess: {
-    suspendedTitle: 'دسترسی شما به این فضای کاری معلق شده است',
+    suspendedTitle: 'دسترسی شما به این فضای کاری مسدود شده است',
     suspendedDesc: 'برای برگشتن دسترسی، از مالک این فضای کاری بپرسید.',
     removedTitle: 'شما دیگر عضو این فضای کاری نیستید',
     removedDesc: 'اگر فکر می‌کنید اشتباهی شده، از مالک این فضای کاری بپرسید.',
@@ -8459,7 +8463,7 @@ const fa: TranslationKeys = {
       historyTitle: 'درخواست‌های من',
       historyDescription: 'وضعیت درخواست‌های قبلی شما برای دریافت یا حذف داده.',
       ownsAccountTitle: 'امکان حذف حساب وجود ندارد',
-      ownsAccountDescription: 'شما مالک یک یا چند فضای کاری هستید. ابتدا مالکیت را به عضو دیگری منتقل کنید.',
+      ownsAccountDescription: 'شما مالک یک یا چند فضای کاری هستید، پس حسابتان از اینجا حذف نمی‌شود. برای حذف آن با پشتیبانی تماس بگیرید.',
     },
     contact: {
       title: 'اقدامات حریم خصوصی',

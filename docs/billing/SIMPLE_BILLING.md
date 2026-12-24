@@ -981,7 +981,11 @@ instead (below).
   `limits.included_ai_allowance_irr` (the server does too) and hides that
   limit; in the international edition there is no USD or TRY field (it would
   be stored but never granted): the limit `included_ai_allowance_irr` stays
-  in the limits editor and `ai_allowance.IRR` takes its value. A stored USD
+  in the limits editor and `ai_allowance.IRR` takes its value. It is shown and
+  typed there in US dollars at the published USD→IRR rate (its date beside the
+  field; the stored Rial moves only when the field is edited), and in Rial,
+  said so, while no rate is published (`src/lib/aiCreditLimit.ts`; Finance →
+  AI publishes the rate in both editions). A stored USD
   or TRY value is kept as it is, and plan cards show only the IRR credit.
   When the grant reads other currencies (a follow-up, not part of phase
   7), they join

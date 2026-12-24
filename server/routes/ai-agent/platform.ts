@@ -17,6 +17,7 @@ import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
 import { getMonitoringCollector } from '../../services/observability/collector/index.js';
+import { aiWalletRate } from '../../services/billing/account/aiPacks.js';
 import { canAccessAiAgentPlatformPagesServer } from '../../services/ai-agent/customerSafe.js';
 
 export const platformRouter: Router = express.Router();
@@ -190,6 +191,7 @@ platformRouter.get('/platform/ai-proactive-stats', async (req: Request, res: Res
       costUsd += Number(r.provider_cost_usd) || 0;
       chargeIrr += Number(r.customer_charge_irr) || 0;
     }
+    const usdRate = await aiWalletRate(config, 'USD');
     const collector = getMonitoringCollector();
     const windowSeconds = 24 * 3600;
     const failures = {
@@ -204,7 +206,8 @@ platformRouter.get('/platform/ai-proactive-stats', async (req: Request, res: Res
     return res.json({
       workspacesUsing: workspacesUsing || 0,
       counters,
-      aiUsage: { costUsd, chargeIrr, runs: (runs || []).length },
+      // The AI wallet counts in Rial; the dollars of it are null without a published rate.
+      aiUsage: { costUsd, chargeIrr, chargeUsd: usdRate === null ? null : chargeIrr / usdRate, runs: (runs || []).length },
       last24h: failures,
     });
   } catch (e: unknown) {

@@ -7,9 +7,10 @@
  *
  * Presentation rules:
  *  - money is STORED in Rial and SHOWN in Toman (conversion only in money())
- *    in the Iranian edition. The International edition shows no Toman and no
- *    USD→IRR exchange-rate card: its ledger amounts are plain numbers until
- *    the AI ledger is denominated in USD;
+ *    in the Iranian edition. The International edition shows no Toman: its
+ *    ledger amounts are plain numbers until the AI ledger is denominated in
+ *    USD, and its exchange-rate card takes the plain USD→IRR rate the credit
+ *    is counted with (no Iranian market quotes);
  *  - every label goes through i18n and the page follows the document direction;
  *  - health is rendered as explained tables, never raw JSON.
  */
@@ -17,13 +18,15 @@
 // components, run rows) that this page renders field by field through txt(),
 // nf() and money(); it has no typed contract yet, so `any` is allowed here.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState, useCallback } from 'react';
+import { useContext, useEffect, useState, useCallback } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
 import { API_BASE } from '@/lib/apiBase';
 import { formatToman, tomanLabel } from '@/lib/money';
-import { rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
+import { amountFromText, rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
 import { decimalText } from '@/lib/asciiDigits';
 import { modelKindOf } from '../../../shared/ai/modelCatalog';
 import { useEdition } from '@/hooks/useEdition';
+import { adminSimpleBillingKeys } from '@/lib/adminSimpleBillingApi';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
@@ -84,6 +87,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 export default function AiBillingPage() {
   const { t, locale, dir } = useTranslation();
   const edition = useEdition();
+  const queryClient = useContext(QueryClientContext);
 
   /** Plain counts (runs, tokens). */
   const nf = (n: unknown) => new Intl.NumberFormat(locale).format(Math.round(Number(n) || 0));
@@ -107,13 +111,15 @@ export default function AiBillingPage() {
     try { return JSON.stringify(v); } catch { return fallback; }
   };
 
+  /** What the exchange rate is typed in: Toman in the Iranian edition, else Rial, the AI credit's own unit. */
+  const fxUnit = edition.isIran ? tomanLabel(locale) : 'IRR';
   /** A publish that was refused, said with the names its fields have on this page. */
   const refusal = (err: unknown): string => {
     const names: Record<string, string> = {
       provider: t('aiBilling.provider'),
       modelKey: t('aiBilling.model'),
       components: `${t('aiBilling.inputPerMillion')}, ${t('aiBilling.outputPerMillion')}`,
-      rate: t('aiBilling.fxManual', { unit: tomanLabel(locale) }),
+      rate: t('aiBilling.fxManual', { unit: fxUnit }),
       multiplier: t('aiBilling.sellPolicy'),
     };
     if (err instanceof RefusedError && err.fields.length) {
@@ -218,8 +224,9 @@ export default function AiBillingPage() {
     }
   };
 
-  /** The manual field is typed in Toman per dollar; the rate is stored in Rial. */
-  const fxRateRial = fxRate.trim() ? rialFromTomanText(fxRate) : null;
+  /** The manual field is typed in Toman per dollar (in Rial outside Iran); the rate is stored in Rial. */
+  const fxRateRial = fxRate.trim() ? (edition.isIran ? rialFromTomanText : amountFromText)(fxRate) : null;
+  const fxText = (rial: unknown) => `${money(rial)}${edition.isIran ? '' : ' IRR'} / $1`;
   /** Publishes a USD→IRR rate: `rialRate` (a fetched quote) as is, else the manual Toman field × 10. */
   const publishFx = async (rialRate?: number) => {
     const value = rialRate ?? fxRateRial;
@@ -229,6 +236,8 @@ export default function AiBillingPage() {
       await api('/admin/pricing/exchange-rates', { method: 'POST', body: JSON.stringify({ from: 'USD', to: 'IRR', rate }) });
       toast.success(t('aiBilling.published'));
       setFxRate('');
+      // The plan editor reads the monthly AI credit through this rate.
+      void queryClient?.invalidateQueries({ queryKey: adminSimpleBillingKeys.settings() });
       void load();
     } catch (err: unknown) {
       toast.error(refusal(err));
@@ -433,87 +442,87 @@ export default function AiBillingPage() {
         {/* ───────── Pricing ───────── */}
         <TabsContent value="pricing" className="mt-0 space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
-            {/* USD→Rial exchange rate (Iranian market sources): the Iranian edition only. */}
-            {edition.isIran && (
-              <AdminPanel icon={Landmark} tone="sky" title={t('aiBilling.fx')} description={t('aiBilling.fxDescription')}>
-                <div className="space-y-4">
-                  <div className="rounded-xl border bg-gradient-to-br from-sky-500/5 to-transparent p-3.5">
-                    <div className="text-xs font-medium text-muted-foreground">{t('aiBilling.fxActive')}</div>
-                    <div className="mt-0.5 text-xl font-bold tabular-nums tracking-tight">
-                      {activeFx ? `${money(activeFx.rate)} / $1` : t('aiBilling.fxNone')}
-                    </div>
-                    {activeFx && (
-                      <div className="mt-0.5 text-xs text-muted-foreground">
-                        {t('aiBilling.effectiveFrom')}: {when(activeFx.effective_from)} · {t('aiBilling.version')} {nf(activeFx.version)}
-                      </div>
-                    )}
+            {/* USD→Rial exchange rate: both editions need one; the Iranian market sources belong to the Iranian edition only. */}
+            <AdminPanel icon={Landmark} tone="sky" title={t('aiBilling.fx')} description={edition.isIran ? t('aiBilling.fxDescription') : 'USD → IRR'}>
+              <div className="space-y-4">
+                <div className="rounded-xl border bg-gradient-to-br from-sky-500/5 to-transparent p-3.5">
+                  <div className="text-xs font-medium text-muted-foreground">{t('aiBilling.fxActive')}</div>
+                  <div className="mt-0.5 text-xl font-bold tabular-nums tracking-tight">
+                    {activeFx ? fxText(activeFx.rate) : t('aiBilling.fxNone')}
                   </div>
-
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Label className="text-sm font-medium">{t('aiBilling.fxAuto')}</Label>
-                      <Button variant="outline" size="sm" onClick={fetchQuotes} disabled={fxLoading}>
-                        {fxLoading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <DownloadCloud className="me-2 h-4 w-4" />}
-                        {t('aiBilling.fxFetch')}
-                      </Button>
+                  {activeFx && (
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {t('aiBilling.effectiveFrom')}: {when(activeFx.effective_from)} · {t('aiBilling.version')} {nf(activeFx.version)}
                     </div>
-                    <p className="text-xs text-muted-foreground">{t('aiBilling.fxAutoHint')}</p>
-                    {quotes && (
-                      <div className="divide-y rounded-xl border">
-                        {quotes.map((q: any) => (
-                          <div key={q.source} className="flex flex-wrap items-center justify-between gap-2 p-2.5 text-sm">
-                            <div className="min-w-0">
-                              <div className="font-medium">
-                                {q.kind === 'market' ? t('aiBilling.fxKindMarket') : t('aiBilling.fxKindOfficial')}{' '}
-                                <bdi dir="ltr" className="text-xs text-muted-foreground">({q.source})</bdi>
-                              </div>
-                              {q.ok ? (
-                                <div className="text-xs tabular-nums text-muted-foreground">
-                                  {money(q.rateIrr)} · {when(q.fetchedAt)}
-                                </div>
-                              ) : (
-                                <div className="text-xs text-destructive">{t('aiBilling.fxSourceFailed')}</div>
-                              )}
+                  )}
+                </div>
+
+                {!edition.isIran && <p className="text-xs text-muted-foreground">{t('aiBilling.fxWalletUnit')}</p>}
+
+                {edition.isIran && <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label className="text-sm font-medium">{t('aiBilling.fxAuto')}</Label>
+                    <Button variant="outline" size="sm" onClick={fetchQuotes} disabled={fxLoading}>
+                      {fxLoading ? <Loader2 className="me-2 h-4 w-4 animate-spin" /> : <DownloadCloud className="me-2 h-4 w-4" />}
+                      {t('aiBilling.fxFetch')}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">{t('aiBilling.fxAutoHint')}</p>
+                  {quotes && (
+                    <div className="divide-y rounded-xl border">
+                      {quotes.map((q: any) => (
+                        <div key={q.source} className="flex flex-wrap items-center justify-between gap-2 p-2.5 text-sm">
+                          <div className="min-w-0">
+                            <div className="font-medium">
+                              {q.kind === 'market' ? t('aiBilling.fxKindMarket') : t('aiBilling.fxKindOfficial')}{' '}
+                              <bdi dir="ltr" className="text-xs text-muted-foreground">({q.source})</bdi>
                             </div>
-                            {q.ok && (
-                              <div className="flex gap-2">
-                                <Button size="sm" variant="ghost" onClick={() => setFxRate(tomanTextFromRial(q.rateIrr))}>
-                                  {t('aiBilling.fxUseValue')}
-                                </Button>
-                                <Button size="sm" onClick={() => void publishFx(Number(q.rateIrr))}>
-                                  {t('aiBilling.publish')}
-                                </Button>
+                            {q.ok ? (
+                              <div className="text-xs tabular-nums text-muted-foreground">
+                                {money(q.rateIrr)} · {when(q.fetchedAt)}
                               </div>
+                            ) : (
+                              <div className="text-xs text-destructive">{t('aiBilling.fxSourceFailed')}</div>
                             )}
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="space-y-2 border-t pt-4">
-                    <Label htmlFor="ai-billing-fx-manual" className="text-sm font-medium">{t('aiBilling.fxManual', { unit: tomanLabel(locale) })}</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="ai-billing-fx-manual"
-                        inputMode="decimal"
-                        dir="ltr"
-                        className="min-w-0"
-                        value={fxRate}
-                        aria-invalid={(!!fxRate.trim() && !(fxRateRial != null && fxRateRial > 0)) || undefined}
-                        onChange={(e) => setFxRate(e.target.value)}
-                        placeholder={t('aiBilling.fxPlaceholder')}
-                      />
-                      <Button className="shrink-0" onClick={() => void publishFx()} disabled={!(fxRateRial != null && fxRateRial > 0)}>{t('aiBilling.publish')}</Button>
+                          {q.ok && (
+                            <div className="flex gap-2">
+                              <Button size="sm" variant="ghost" onClick={() => setFxRate(tomanTextFromRial(q.rateIrr))}>
+                                {t('aiBilling.fxUseValue')}
+                              </Button>
+                              <Button size="sm" onClick={() => void publishFx(Number(q.rateIrr))}>
+                                {t('aiBilling.publish')}
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                    <p className="text-xs text-muted-foreground" data-testid="ai-billing-fx-manual-hint">
-                      {t('aiBilling.fxManualHint', { unit: tomanLabel(locale) })}
-                      {fxRateRial != null && fxRateRial > 0 && ` — ${money(fxRateRial)} / $1`}
-                    </p>
+                  )}
+                </div>}
+
+                <div className="space-y-2 border-t pt-4">
+                  <Label htmlFor="ai-billing-fx-manual" className="text-sm font-medium">{t('aiBilling.fxManual', { unit: fxUnit })}</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="ai-billing-fx-manual"
+                      inputMode="decimal"
+                      dir="ltr"
+                      className="min-w-0"
+                      value={fxRate}
+                      aria-invalid={(!!fxRate.trim() && !(fxRateRial != null && fxRateRial > 0)) || undefined}
+                      onChange={(e) => setFxRate(e.target.value)}
+                      placeholder={edition.isIran ? t('aiBilling.fxPlaceholder') : undefined}
+                    />
+                    <Button className="shrink-0" onClick={() => void publishFx()} disabled={!(fxRateRial != null && fxRateRial > 0)}>{t('aiBilling.publish')}</Button>
                   </div>
+                  <p className="text-xs text-muted-foreground" data-testid="ai-billing-fx-manual-hint">
+                    {t('aiBilling.fxManualHint', { unit: fxUnit })}
+                    {fxRateRial != null && fxRateRial > 0 && ` — ${fxText(fxRateRial)}`}
+                  </p>
                 </div>
-              </AdminPanel>
-            )}
+              </div>
+            </AdminPanel>
 
             <AdminPanel icon={Percent} tone="success" title={t('aiBilling.sellPolicy')} description={t('aiBilling.sellPolicyHint')}>
               <div className="space-y-4">

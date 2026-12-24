@@ -93,11 +93,27 @@ adminSimpleBillingRouter.get('/settings', async (req, res) => {
       receipt_prefix: settings.receipt_prefix,
       vat_currencies: VAT_CURRENCIES[edition],
       ...aiPacksOfSettings(edition, settings.ai_packs),
+      ai_usd_rate: await publishedUsdRate(cfg, edition),
     });
   } catch (e) {
     editionFail(res, e);
   }
 });
+
+/**
+ * The published USD→IRR rate and since when it holds: Super Admin of the
+ * international edition reads and types the monthly AI credit (stored in the
+ * AI wallet's unit) in dollars through it. null when none is published or it
+ * cannot be read, and in the Iranian edition, which shows Toman.
+ */
+async function publishedUsdRate(cfg: ReturnType<typeof serverConfigOf>, edition: Edition): Promise<{ rate: number; since: string | null } | null> {
+  if (edition === 'iran') return null;
+  const { data, error } = await getServiceClient(cfg).from('ai_exchange_rates').select('rate, effective_from')
+    .eq('from_currency', 'USD').eq('to_currency', 'IRR').is('effective_to', null).maybeSingle();
+  if (error) console.warn('[admin-simple-billing] exchange rate:', error.message);
+  const rate = Number(data?.rate);
+  return Number.isFinite(rate) && rate > 0 ? { rate, since: (data?.effective_from as string | null) ?? null } : null;
+}
 
 const settingsSchema = z.object({
   seller: z.record(z.string(), z.string().max(300)).default({}),
@@ -168,7 +184,7 @@ adminSimpleBillingRouter.put('/settings', async (req, res) => {
     const packs = aiPacks
       ? { ai_currencies: AI_PACK_CURRENCIES[edition], ai_packs: aiPacks }
       : aiPacksOfSettings(edition, (await getBillingSettings(cfg, edition)).ai_packs);
-    res.json({ edition, seller: row.seller, vat_percent: vat, receipt_prefix: row.receipt_prefix, vat_currencies: VAT_CURRENCIES[edition], ...packs });
+    res.json({ edition, seller: row.seller, vat_percent: vat, receipt_prefix: row.receipt_prefix, vat_currencies: VAT_CURRENCIES[edition], ...packs, ai_usd_rate: await publishedUsdRate(cfg, edition) });
   } catch (e) {
     editionFail(res, e);
   }

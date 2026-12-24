@@ -109,6 +109,8 @@ export interface SimpleBillingSettings {
   /** The AI credit currencies of this edition (also the plan form's monthly AI credit keys). */
   ai_currencies: string[];
   ai_packs: Record<string, AiPack[]>;
+  /** International edition: the published USD→IRR rate the monthly AI credit is read through; null without one. */
+  ai_usd_rate?: { rate: number; since: string | null } | null;
 }
 
 export interface SimpleBillingSettingsInput {

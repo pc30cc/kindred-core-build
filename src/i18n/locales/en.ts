@@ -1124,6 +1124,7 @@ const en = {
       errProvider: 'No AI provider is configured for this workspace.',
       errNoVisitor: 'No visitor message in this conversation yet.',
       errRateLimited: 'Too many AI Assist requests. Please wait a moment and try again.',
+      errNoCredit: 'The workspace\'s AI credit is used up, so there is no suggestion. The owner can add credit on the Billing page.',
       errGeneric: 'Could not generate a suggestion: {{msg}}',
       noKnowledge: 'No knowledge source used',
       notes: {
@@ -9171,6 +9172,11 @@ const en = {
         invalid_params: 'This message was not accepted. Check its text.',
         network_error: 'Could not reach the server. Check your internet and try again.',
         model_not_available: 'This model is not available to this workspace.',
+      },
+      blocked: {
+        no_credits: 'The AI credit is used up, so the assistant does not answer. Add credit on the Billing page.',
+        no_ai_provider: 'No AI model is available right now.',
+        model_failed: 'The AI model did not answer. Please try again.',
       },
     },
     integrations: {

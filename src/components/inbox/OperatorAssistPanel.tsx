@@ -52,6 +52,22 @@ function safetyNoteLabel(t: (k: string, v?: Record<string, string | number>) => 
   return t('inbox.aiAssist.notes.generic');
 }
 
+/** The server's codes in words; anything else as every page says it. */
+const ERROR_WORDS: Record<string, string> = {
+  feature_not_available: 'inbox.aiAssist.errFeature',
+  operator_assist_off: 'inbox.aiAssist.errOff',
+  operator_permission_required: 'inbox.aiAssist.errPermission',
+  ai_provider_not_configured: 'inbox.aiAssist.errProvider',
+  ai_allowance_exhausted: 'inbox.aiAssist.errNoCredit',
+  no_visitor_message: 'inbox.aiAssist.errNoVisitor',
+  rate_limited: 'inbox.aiAssist.errRateLimited',
+};
+function errorWords(t: (k: string, v?: Record<string, string | number>) => string, code: string): string {
+  return Object.prototype.hasOwnProperty.call(ERROR_WORDS, code)
+    ? t(ERROR_WORDS[code])
+    : t('inbox.aiAssist.errGeneric', { msg: readableError(code) });
+}
+
 export function OperatorAssistPanel({
   workspaceId, conversationId, composerHasText, onInsert, dir = 'ltr',
 }: Props) {
@@ -139,7 +155,7 @@ export function OperatorAssistPanel({
     } catch (e) {
       const msg = (e as { message?: string } | null)?.message || 'request_failed';
       setError(msg);
-      toast({ title: t('inbox.aiAssist.failedTitle'), description: msg, variant: 'destructive' });
+      toast({ title: t('inbox.aiAssist.failedTitle'), description: errorWords(t, msg), variant: 'destructive' });
     } finally {
       setLoading(false);
     }
@@ -294,19 +310,7 @@ export function OperatorAssistPanel({
         {/* Error */}
         {error && !loading && (
           <div className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[12px] text-destructive">
-            {error === 'feature_not_available'
-              ? t('inbox.aiAssist.errFeature')
-              : error === 'operator_assist_off'
-              ? t('inbox.aiAssist.errOff')
-              : error === 'operator_permission_required'
-              ? t('inbox.aiAssist.errPermission')
-              : error === 'ai_provider_not_configured'
-              ? t('inbox.aiAssist.errProvider')
-              : error === 'no_visitor_message'
-              ? t('inbox.aiAssist.errNoVisitor')
-              : error === 'rate_limited'
-              ? t('inbox.aiAssist.errRateLimited')
-              : t('inbox.aiAssist.errGeneric', { msg: readableError(error) })}
+            {errorWords(t, error)}
           </div>
         )}
 

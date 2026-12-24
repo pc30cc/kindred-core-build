@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   topics: [] as Array<Record<string, unknown>>,
   completions: [] as Array<{ prompt?: string; temperature?: number }>,
   text: 'Delivery takes three days.',
+  failure: null as Error | null,
   runs: [] as Array<Record<string, unknown>>,
 }));
 
@@ -62,6 +63,7 @@ vi.mock('../../../server/services/ai/index.js', () => ({
   resolveAIConfig: async () => ({ provider: 'openai', model: 'm-1', apiKey: 'k' }),
   executeAICompletionWithConfig: async (_config: unknown, _ai: unknown, call: Record<string, unknown>) => {
     state.completions.push(call);
+    if (state.failure) throw state.failure;
     return { text: state.text, provider: 'openai', model: 'm-1', promptTokens: 1, completionTokens: 1, latencyMs: 1 };
   },
 }));
@@ -69,6 +71,7 @@ vi.mock('../../../server/services/ai-agent/logs.js', () => ({
   logRun: async (_config: unknown, run: Record<string, unknown>) => { state.runs.push(run); return 'run-1'; },
 }));
 
+const { AiBillingError } = await import('../../../server/services/ai-billing/errors.js');
 const { runPlayground } = await import('../../../server/services/ai-agent/playground.js');
 const { runDryRun } = await import('../../../server/services/ai-agent/overview.js');
 
@@ -97,6 +100,7 @@ beforeEach(() => {
   state.topics = [];
   state.completions = [];
   state.text = 'Delivery takes three days.';
+  state.failure = null;
   state.runs = [];
 });
 
@@ -121,6 +125,13 @@ describe('the full reply', () => {
       status: 'replied', kbArticleIds: [article],
       metadata: { retrieval: { selected_sources: [{ id: 'page-1', source_type: 'web_page', title: 'Shipping times' }, { id: article, source_type: 'kb_article' }] } },
     });
+  });
+
+  it('a test without an answer says why: no credit left, or no model answered', async () => {
+    state.failure = new AiBillingError('ai_allowance_exhausted', 'AI balance exhausted for this workspace', 403);
+    expect(await play('hello there')).toMatchObject({ action: 'blocked', blockedReason: 'no_credits' });
+    state.failure = new Error('timeout');
+    expect(await play('hello there')).toMatchObject({ action: 'blocked', blockedReason: 'model_failed' });
   });
 
   it('a greeting with no source is answered by the model, told that nothing is verified', async () => {

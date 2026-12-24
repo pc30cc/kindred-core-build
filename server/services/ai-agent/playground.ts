@@ -17,6 +17,7 @@ import {
 } from './previewTurn.js';
 import { loadPromptInputs } from './promptInputs.js';
 import { resolveClarificationPolicy } from './clarification.js';
+import { detectLimitErrorReason } from './limitHandoff.js';
 import { logRun } from './logs.js';
 import { articleIdsOf, namedSources } from './runSources.js';
 
@@ -33,8 +34,13 @@ export interface PlaygroundInput {
   modelConfig?: AIConfig;
 }
 
+/** Why no answer was written: the workspace's AI credit is used up, no model is available, or none answered. */
+export type PlaygroundBlockedReason = 'no_credits' | 'no_ai_provider' | 'model_failed';
+
 export interface PlaygroundResult {
   action: PreviewAction;
+  /** Only with action 'blocked'. */
+  blockedReason?: PlaygroundBlockedReason;
   answer: string | null;
   retrievedArticles: PreviewSourceRow[];
   confidence: number;
@@ -121,6 +127,7 @@ export async function runPlayground(
     });
     return {
       action: 'blocked',
+      blockedReason: 'no_ai_provider',
       answer: null,
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
@@ -229,6 +236,7 @@ export async function runPlayground(
     });
     return {
       action: 'blocked',
+      blockedReason: detectLimitErrorReason(err) === 'no_credits' ? 'no_credits' : 'model_failed',
       answer: null,
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,

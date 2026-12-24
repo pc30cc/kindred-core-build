@@ -80,6 +80,16 @@ describe('the Playground names what the assistant reads and decides', { timeout:
     expect(document.body.textContent).not.toContain(fa.aiAgent.playground.kind.kb_article);
   });
 
+  it('a test without an answer says why', async () => {
+    api.playground.mockResolvedValue({
+      action: 'blocked', blockedReason: 'no_credits', answer: null, retrievedArticles: [], confidence: 0.75, creditsUsed: 0, runId: 'r', fallbackMessage: 'x', debug: {},
+    });
+    mount('fa');
+    fireEvent.change(screen.getByPlaceholderText(fa.aiAgent.playground.reply.questionPlaceholder), { target: { value: 'زمان ارسال؟' } });
+    fireEvent.click(screen.getByText(fa.aiAgent.playground.reply.run).closest('button')!);
+    expect(await screen.findByText(fa.aiAgent.playground.blocked.no_credits)).toBeInTheDocument();
+  });
+
   it('an answer of an older server still shows its kind', async () => {
     const { sourceType: _absent, ...older } = PAGE;
     const analyse = await openAnalysis('fa');

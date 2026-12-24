@@ -27,6 +27,11 @@ const ACTION: Record<string, TranslationKey> = {
   no_answer: 'aiAgent.playground.action.no_answer',
   blocked: 'aiAgent.playground.action.blocked',
 };
+const BLOCKED: Record<string, TranslationKey> = {
+  no_credits: 'aiAgent.playground.blocked.no_credits',
+  no_ai_provider: 'aiAgent.playground.blocked.no_ai_provider',
+  model_failed: 'aiAgent.playground.blocked.model_failed',
+};
 const REASON: Record<string, TranslationKey> = {
   human_request: 'aiAgent.playground.reason.human_request',
   no_kb_match: 'aiAgent.playground.reason.no_kb_match',
@@ -245,6 +250,11 @@ export default function PlaygroundPage() {
                 {!result && <p className="text-sm text-muted-foreground">{t('aiAgent.playground.result.empty')}</p>}
                 {result && (
                   <>
+                    {result.action === 'blocked' && keyFor(BLOCKED, result.blockedReason) && (
+                      <p className="text-sm text-destructive" data-playground-blocked={result.blockedReason}>
+                        {t(keyFor(BLOCKED, result.blockedReason)!)}
+                      </p>
+                    )}
                     <div className="rounded-xl bg-background border p-4">
                       <div className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                         <Bot className="h-3.5 w-3.5" /> {settings?.agent_name || t('aiAgent.playground.result.assistant')}

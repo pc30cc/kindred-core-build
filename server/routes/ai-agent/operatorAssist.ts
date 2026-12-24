@@ -38,6 +38,7 @@ import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
 import { visitorReplyLocale, workspaceDefaultReplyLocale } from '../../services/ai-agent/replyLanguage.js';
 import { resolveClarificationPolicy } from '../../services/ai-agent/clarification.js';
+import { detectLimitErrorReason } from '../../services/ai-agent/limitHandoff.js';
 import { logRun } from '../../services/ai-agent/logs.js';
 import { errorWithoutModelNames, maySeeModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import { conversationLockedBody, conversationLockedNow } from '../../services/contactChatLocks.js';
@@ -627,6 +628,10 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
       error: err?.message || 'llm_failed',
     });
     await closeAssistRun(err?.message || 'llm_failed');
+    // The credit ran out during the call: the answer the start gives for it.
+    if (detectLimitErrorReason(err) === 'no_credits') {
+      return res.status(403).json({ error: 'ai_allowance_exhausted' });
+    }
     const message = redactSecrets(err?.message) || 'unknown_error';
     return res.status(502).json({
       error: 'llm_failed',

@@ -1126,6 +1126,7 @@ const tr: TranslationKeys = {
       errProvider: 'Bu çalışma alanı için yapay zekâ sağlayıcısı yapılandırılmamış.',
       errNoVisitor: 'Bu sohbette henüz ziyaretçi mesajı yok.',
       errRateLimited: 'Çok fazla istek gönderildi. Lütfen biraz bekleyip tekrar deneyin.',
+      errNoCredit: 'Çalışma alanının yapay zekâ kredisi bitti, bu yüzden öneri yok. Hesap sahibi Faturalama sayfasından kredi ekleyebilir.',
       errGeneric: 'Öneri oluşturulamadı: {{msg}}',
       noKnowledge: 'Bilgi kaynağı kullanılmadı',
       notes: {
@@ -9154,6 +9155,11 @@ const tr: TranslationKeys = {
         invalid_params: 'Bu mesaj kabul edilmedi. Metni kontrol edin.',
         network_error: 'Sunucuya bağlanılamadı. Bağlantınızı kontrol edip tekrar deneyin.',
         model_not_available: 'Bu model bu çalışma alanı için kullanılamıyor.',
+      },
+      blocked: {
+        no_credits: 'Yapay zekâ kredisi bitti, asistan yanıt vermiyor. Faturalama sayfasından kredi ekleyin.',
+        no_ai_provider: 'Şu anda kullanılabilir bir yapay zekâ modeli yok.',
+        model_failed: 'Yapay zekâ modeli yanıt vermedi. Lütfen tekrar deneyin.',
       },
     },
     integrations: {

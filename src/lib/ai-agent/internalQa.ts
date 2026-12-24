@@ -13,6 +13,8 @@ import type { AnswerGuidance } from './assistant.js';
 
 export interface PlaygroundResult {
   action: 'answer' | 'handoff' | 'no_answer' | 'blocked';
+  /** Why nothing was written; with 'blocked' only, absent from an older server. */
+  blockedReason?: 'no_credits' | 'no_ai_provider' | 'model_failed';
   answer: string | null;
   retrievedArticles: Array<{ id: string; kind: 'qna' | 'kb_article'; /** What it really is (a page, a file…); absent from an older server. */ sourceType?: string; title: string; slug: string | null; locale: string | null; score: number }>;
   confidence: number;

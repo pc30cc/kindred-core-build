@@ -117,7 +117,7 @@ export async function dispatchLogStats(config: ServerConfig, days?: number): Pro
   const settings = (row ?? {}) as Record<string, unknown>;
   const retentionDays = clampRetentionDays(days ?? settings.dispatch_log_retention_days ?? 30);
 
-  const [{ count: total }, { count: expired }, { data: oldestRow }] = await Promise.all([
+  const [all, old, first] = await Promise.all([
     sb.from('push_dispatch_log').select('id', { count: 'exact', head: true }),
     sb
       .from('push_dispatch_log')
@@ -126,10 +126,14 @@ export async function dispatchLogStats(config: ServerConfig, days?: number): Pro
     sb.from('push_dispatch_log').select('created_at').order('created_at', { ascending: true }).limit(1).maybeSingle(),
   ]);
 
+  // A count that could not be read is not a zero.
+  const failed = all.error ?? old.error ?? first.error;
+  if (failed) throw new Error(failed.message);
+
   return {
-    total: total ?? 0,
-    expired: expired ?? 0,
-    oldest: (oldestRow as { created_at?: string } | null)?.created_at ?? null,
+    total: all.count ?? 0,
+    expired: old.count ?? 0,
+    oldest: (first.data as { created_at?: string } | null)?.created_at ?? null,
     retentionDays,
     autoPurge: settings.dispatch_log_auto_purge !== false,
     lastPurgedAt: (settings.dispatch_log_purged_at as string | null | undefined) ?? null,

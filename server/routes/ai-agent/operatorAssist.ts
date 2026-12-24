@@ -38,8 +38,11 @@ import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
 import { visitorReplyLocale, workspaceDefaultReplyLocale } from '../../services/ai-agent/replyLanguage.js';
 import { resolveClarificationPolicy } from '../../services/ai-agent/clarification.js';
 import { logRun } from '../../services/ai-agent/logs.js';
+import { errorWithoutModelNames, maySeeModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
+import { conversationLockedBody, conversationLockedNow } from '../../services/contactChatLocks.js';
 
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
+import { memberLimitKey } from '../../lib/workspaceId.js';
 
 export const operatorAssistRouter: Router = express.Router();
 
@@ -60,7 +63,7 @@ const e7AssistCounters = new Map<string, { count: number; windowStart: number }>
 const E7_ASSIST_LIMIT = 30;
 const E7_ASSIST_WINDOW = 5 * 60_000;
 function checkE7AssistRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = e7AssistCounters.get(key);
   if (!c || now - c.windowStart > E7_ASSIST_WINDOW) {
@@ -214,12 +217,16 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   const sb = getServiceClient(config);
   const { data: conv } = await sb
     .from('conversations')
-    .select('id, workspace_id')
+    .select('id, workspace_id, created_at, updated_at')
     .eq('id', conversationId)
     .maybeSingle();
   if (!conv || conv.workspace_id !== workspaceId) {
     return res.status(404).json({ error: 'conversation_not_found' });
   }
+  // The draft and its previews carry the conversation's messages, which a
+  // conversation the plan locked does not show.
+  const lock = await conversationLockedNow(config, workspaceId, conv);
+  if (lock.locked) return res.status(403).json(conversationLockedBody(lock.state));
 
   // Feature gate: fail-closed in production. Only allow in non-production
   // when AI_OPERATOR_ASSIST_ALLOW_WITHOUT_PLAN=true is explicitly set.
@@ -488,11 +495,10 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   ].filter(Boolean).join('\n');
   const systemPrompt = `${baseSystem}\n${operatorFraming}`;
 
-  const baseUser = e7_buildUserPrompt(inputMessage, enginePromptSources, {
-    decisionType: strategy.decisionType,
-    clarificationHint: strategy.clarificationHint,
-    safeGuidanceTopic: strategy.safeGuidanceTopic,
-  }, {
+  // The whole strategy, as a visitor's turn passes it: a weak match is not
+  // presented as a partial answer, and sources that disagree say so.
+  const baseUser = e7_buildUserPrompt(inputMessage, enginePromptSources, strategy, {
+    conflictDetected: strategy.conflictDetected,
     // The draft follows the owner's clarifying-question switch, as the
     // system prompt above does (clarification.ts).
     clarifyingQuestionAllowed: resolveClarificationPolicy(settings, 0).canAskNow,
@@ -601,7 +607,7 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
     // reservation still held — the operator got the answer for free and the
     // audit trail showed no charge. closeAssistRun logs instead of swallowing.
     await closeAssistRun();
-    return res.json(out);
+    return res.json(await maySeeModelNames(config, auth, workspaceId) ? out : withoutModelNames(out));
   } catch (err) {
     const notes = [`llm_error:${err?.message || 'unknown'}`, ...safetyNotes];
     await e7PersistAssistRun(config, {
@@ -613,7 +619,11 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
       error: err?.message || 'llm_failed',
     });
     await closeAssistRun(err?.message || 'llm_failed');
-    return res.status(502).json({ error: 'llm_failed', details: redactSecrets(err?.message) || 'unknown_error' });
+    const message = redactSecrets(err?.message) || 'unknown_error';
+    return res.status(502).json({
+      error: 'llm_failed',
+      details: await maySeeModelNames(config, auth, workspaceId) ? message : errorWithoutModelNames(message),
+    });
   }
 });
 

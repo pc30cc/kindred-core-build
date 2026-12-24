@@ -8,8 +8,9 @@ import { Eye, EyeOff, Loader2, ArrowRight, ShieldCheck, User, Mail, Lock, Check,
 import { cn } from '@/lib/utils';
 
 function getPasswordStrength(pw: string): { score: number; label: string; color: string } {
-  let score = 0;
-  if (pw.length >= 6) score++;
+  // Shorter than the server takes (8) is never more than weak.
+  if (pw.length < 8) return { score: 1, label: 'weak', color: 'bg-destructive' };
+  let score = 1;
   if (pw.length >= 10) score++;
   if (/[A-Z]/.test(pw)) score++;
   if (/[0-9]/.test(pw)) score++;
@@ -219,7 +220,7 @@ export default function SignupStepAccount({
               type="button"
               onClick={() => setShowPassword(!showPassword)}
               className="text-muted-foreground hover:text-foreground transition-colors p-1 -mr-1"
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
               tabIndex={-1}
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}

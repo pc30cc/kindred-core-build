@@ -280,12 +280,10 @@ describe('CentrifugoClientProvider — reconnect signaling contract', () => {
   });
 
   it('the lightweight reconnect-signal path is unreachable — every genuine reconnect re-negotiates', async () => {
-    // Pinned deliberately. `sendReconnectSignal` and its endpoint still exist,
-    // and the branch that calls them is now dead: it needs
-    // `!mustRefreshDueToFailure`, which only holds on a self-inflicted refresh
-    // rotation, and that same condition skips the call. If someone revives the
-    // token-reuse path this fails, and the multi-node reason it was dropped is
-    // one line up rather than lost in history.
+    // Pinned deliberately. The endpoint still exists for older panels; this
+    // client never calls it. If someone revives the token-reuse path this
+    // fails, and the multi-node reason it was dropped is in renegotiate()
+    // rather than lost in history.
     const { socket } = await connectAndOpen();
     socket.triggerUnexpectedClose();
     await vi.advanceTimersByTimeAsync(2_000);

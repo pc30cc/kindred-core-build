@@ -2,7 +2,7 @@
  * Phase 6C — Operator-side hook that polls the operator handshake to
  * surface the latest effective realtime policy snapshot. On
  * `failover_epoch` change it invalidates the per-workspace client
- * realtime cache so the next subscribe re-negotiates with the new
+ * realtime cache and has the live subscribers re-negotiate with the new
  * vendor / token. Never throws.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import {
   SAFE_DEFAULT_POLICY,
   type EffectivePolicySnapshot,
 } from '@/lib/effective-policy-api';
-import { invalidateClientRealtimeCache } from '@/realtime/resolveClientRealtimeProvider';
+import { invalidateClientRealtimeCache, renegotiateClientRealtime } from '@/realtime/resolveClientRealtimeProvider';
 import { setEffectivePolicySnapshot } from '@/realtime/policySnapshot';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 
@@ -59,9 +59,12 @@ export function useEffectivePolicy(workspaceId: string | undefined): EffectivePo
       // the latest policy without a hook.
       setEffectivePolicySnapshot(p);
       if (p.failover_epoch !== lastEpochRef.current) {
-        // Transport-affecting change — drop cached provider so the next
-        // subscribe re-negotiates and binds to the new vendor.
-        invalidateClientRealtimeCache(workspaceId);
+        // Transport-affecting change — drop the cached provider so the next
+        // subscribe re-negotiates and binds to the new vendor. A change seen
+        // while the panel is open (not the first answer) also has everything
+        // already subscribed move over.
+        if (lastEpochRef.current) renegotiateClientRealtime(workspaceId);
+        else invalidateClientRealtimeCache(workspaceId);
         lastEpochRef.current = p.failover_epoch;
       }
     };

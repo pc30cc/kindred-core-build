@@ -417,6 +417,18 @@ adminManagementRouter.delete('/workspaces/:workspaceId', async (req, res) => {
     return res.status(409).json({ error: data?.error ?? 'enqueue_failed', status: data?.status });
   }
 
+  // Without a workspace_id, so the entry outlives the workspace's own log.
+  if (data.started) {
+    await insertAuditLogRows(config, sb, {
+      workspace_id: null,
+      user_id: actorId,
+      action: 'admin.workspace.deletion_requested',
+      entity_type: 'workspace',
+      entity_id: workspaceId,
+      new_value: { job_id: data.job?.id, slug: data.job?.workspace_slug, name: data.job?.workspace_name },
+    });
+  }
+
   return res.status(202).json({ started: data.started, job: data.job });
 });
 

@@ -21,6 +21,7 @@ import { syncKnowledgeSource } from '../../services/ai-agent/knowledgeIndex/sync
 import { applyKbUnlockedFilter, resolveKbLock } from '../../services/knowledge-base/locks.js';
 import { listRuns } from '../../services/ai-agent/logs.js';
 import { resolveAIConfig } from '../../services/ai/index.js';
+import { errorWithoutModelNames, maySeeModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import { describeOperatorAvailability } from '../../services/ai-agent/availability.js';
 import { buildOverview } from '../../services/ai-agent/overview.js';
 import { randomUUID } from 'crypto';
@@ -33,7 +34,7 @@ import {
   validateAvatarBytes,
 } from '../../services/ai-agent/customerSafe.js';
 import { getWorkspaceAiAgentCapabilities } from '../../services/ai-agent/platformSettings.js';
-import { resolveCurrentUserId, authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
+import { resolveCurrentUserId, authorizeMember, authorizeOwnerOrAdmin, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 
 export const assistantRouter: Router = express.Router();
@@ -368,7 +369,7 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
   if (!workspaceId) return res.status(400).json({ error: 'Missing workspaceId' });
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeOwnerOrAdmin(req, res, config, workspaceId);
   if (!auth) return;
 
   const [settings, ai, ks, mod] = await Promise.all([
@@ -387,6 +388,7 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
   };
   const ready = checks.ai_provider_configured && checks.has_knowledge && checks.module_enabled;
   const recentRuns = await listRuns(config, workspaceId, { limit: 5 }).catch(() => []);
+  const namesModels = await maySeeModelNames(config, auth, workspaceId);
   const availability = await describeOperatorAvailability(config, workspaceId).catch(() => null);
 
   // Phase 3.1 — automated inbox counts (best-effort).
@@ -435,7 +437,8 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
   return res.json({
     ready,
     checks,
-    provider: ai ? { name: ai.provider, model: ai.model } : null,
+    // Whether one is configured is `checks.ai_provider_configured`.
+    provider: ai && namesModels ? { name: ai.provider, model: ai.model } : null,
     knowledge: ks,
     is_global_admin: auth.isAdmin,
     role: auth.role,
@@ -457,7 +460,7 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
       keep_in_automated_until_handoff:
         settings.keep_in_automated_until_handoff !== false,
     },
-    recent_runs: recentRuns,
+    recent_runs: namesModels ? recentRuns : recentRuns.map(withoutModelNames),
   });
 });
 
@@ -505,6 +508,7 @@ assistantRouter.post('/generate-business-description', requireModule('ai_assista
   }
 
   const { executeAICompletion } = await import('../../services/ai/index.js');
+  const namesModels = await maySeeModelNames(config, auth, workspaceId);
   const sys = 'You write a single short business description (2–4 sentences, plain text, no markdown). Describe what the company does and how it helps its customers. Stay grounded in the provided context. Never invent pricing, legal, financial, or medical claims.';
   const ctx = [
     `Company: ${wsName}`,
@@ -526,7 +530,7 @@ assistantRouter.post('/generate-business-description', requireModule('ai_assista
         operationKey: `assistant_describe_business:${workspaceId}:${randomUUID()}`,
       },
     });
-    return res.json({ description: (r.text || '').trim(), source: 'ai', provider: r.provider, model: r.model });
+    return res.json({ description: (r.text || '').trim(), source: 'ai', ...(namesModels ? { provider: r.provider, model: r.model } : {}) });
   } catch (err) {
     const code = err?.code || '';
     if (
@@ -536,7 +540,7 @@ assistantRouter.post('/generate-business-description', requireModule('ai_assista
     ) {
       return res.status(402).json({ error: 'ai_credits_exhausted' });
     }
-    return res.status(500).json({ error: 'generation_failed', details: err?.message });
+    return res.status(500).json({ error: 'generation_failed', details: namesModels ? err?.message : errorWithoutModelNames(String(err?.message)) });
   }
 });
 
@@ -549,7 +553,7 @@ assistantRouter.get('/overview', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
   if (!workspaceId) return res.status(400).json({ error: 'missing_workspace_id' });
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeOwnerOrAdmin(req, res, config, workspaceId);
   if (!auth) return;
   try {
     const overview = await buildOverview(config, workspaceId);

@@ -153,15 +153,25 @@ export async function listRuns(
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('ai_agent_runs')
-    .select('*')
+    .select(`${RUN_LIST_COLUMNS},output_text,metadata`)
     .eq('workspace_id', workspaceId)
     .order('created_at', { ascending: false })
     .limit(wholeNumberIn(opts.limit, 50, 1, 200));
   if (error) throw new Error(error.message);
-  return data || [];
+  return ((data || []) as unknown as Array<Record<string, unknown> & { metadata: Record<string, unknown> | null }>)
+    .map((run) => ({ ...run, metadata: runListMetadata(run.metadata) }));
 }
 
 const RUN_LIST_COLUMNS = 'id,run_type,mode,status,input_text,skip_reason,error_message,confidence,created_at,conversation_id';
+
+/** What the Analytics page counts of a run's metadata. The rest (the prompt, the retrieval) is the run inspector's. */
+function runListMetadata(metadata: Record<string, unknown> | null): Record<string, unknown> {
+  const kept: Record<string, unknown> = {};
+  for (const key of ['topics', 'detectedTopics', 'handoffReason']) {
+    if (metadata?.[key] !== undefined) kept[key] = metadata[key];
+  }
+  return kept;
+}
 
 const RUN_FILTER_STATUSES: Record<string, string[]> = {
   answered: ['replied'],

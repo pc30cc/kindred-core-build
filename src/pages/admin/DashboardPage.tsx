@@ -103,7 +103,8 @@ export default function AdminDashboardPage() {
     for (const row of businessQ.data?.rows ?? []) {
       const date = new Date(row.bucket_hour);
       if (Number.isNaN(date.getTime())) continue;
-      const key = range === '24h' ? `${date.getUTCFullYear()}-${date.getUTCMonth()}-${date.getUTCDate()}-${date.getUTCHours()}` : `${date.getUTCFullYear()}-${date.getUTCMonth()}-${date.getUTCDate()}`;
+      // A day is the reader's calendar day, the one its label names.
+      const key = range === '24h' ? `${date.getUTCFullYear()}-${date.getUTCMonth()}-${date.getUTCDate()}-${date.getUTCHours()}` : `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
       const existing = buckets.get(key) ?? {
         timestamp: date.getTime(),
         label: new Intl.DateTimeFormat(dateLocale, range === '24h' ? { hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric' }).format(date),

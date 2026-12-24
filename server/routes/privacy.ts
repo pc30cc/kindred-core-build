@@ -21,6 +21,7 @@ import { resolvePrivacyStoragePolicy } from '../services/privacy/storageResolver
 import { downloadWithConfig, isWorkspaceWritable, isUserWritable } from '../services/storage/index.js';
 import type { PrivacyAction, PrivacySubjectType } from '../services/privacy/types.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
+import { canonicalWorkspaceId } from '../lib/workspaceId.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { verifyPassword } from '../services/auth/password.js';
 
@@ -168,7 +169,8 @@ privacyRouter.post('/jobs', async (req, res) => {
   }
 
   // ─── Rate limit ──────────────────────────────────────────────
-  const wsKey = body.workspace_id || `user:${me.userId}`;
+  // One allowance per workspace, however the request spells its id.
+  const wsKey = canonicalWorkspaceId(body.workspace_id) ?? (body.workspace_id || `user:${me.userId}`);
   const ok =
     body.action === 'export'
       ? rateLimit(rlExport, wsKey, 5)

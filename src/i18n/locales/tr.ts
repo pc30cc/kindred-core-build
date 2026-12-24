@@ -13123,6 +13123,7 @@ const tr: TranslationKeys = {
       max_depth: 'Bu rapor sitenin yalnızca bir bölümünü kapsıyor: denetim, bağlantıları ana sayfadan daha derine izlemiyor.',
       max_duration: 'Bu rapor sitenin yalnızca bir bölümünü kapsıyor: denetim süre sınırına ulaştı.',
       max_total_bytes: 'Bu rapor sitenin yalnızca bir bölümünü kapsıyor: denetim indirme sınırına ulaştı.',
+      max_sitemaps: 'Bu rapor sitenin yalnızca bir bölümünü kapsıyor: denetim site haritası sınırına ulaştı.',
     },
     limits: {
       workspace_concurrency_limit: 'Bu çalışma alanı eşzamanlı denetim sınırına ulaştı. Mevcut denetimin bitmesini bekleyin.',

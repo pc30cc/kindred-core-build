@@ -120,6 +120,46 @@ describe('the limits of the crawl', () => {
   });
 });
 
+describe('a site with more sitemaps, or more addresses in one, than are read', () => {
+  it('says so when a sitemap it announces was not read', async () => {
+    const files = Array.from({ length: 21 }, (_, i) => `/s${i}.xml`);
+    site = Object.fromEntries(files.map((path, i) => [path, { body: urlset(`/p${i}`) }]));
+    const whole = await discover(files.slice(0, 20));
+    expect(whole.sitemaps).toHaveLength(20);
+    expect(whole.truncatedBy).toBeNull();
+
+    const part = await discover(files);
+    expect(part.sitemaps.map((s) => s.url)).toEqual(whole.sitemaps.map((s) => s.url));
+    expect(part.truncatedBy).toBe('max_sitemaps');
+
+    // The index is one of the twenty.
+    site['/index.xml'] = { body: index(...files.slice(0, 20)) };
+    expect((await discover(['/index.xml'])).truncatedBy).toBe('max_sitemaps');
+    site['/index.xml'] = { body: index(...files.slice(0, 19)) };
+    expect((await discover(['/index.xml'])).truncatedBy).toBeNull();
+    // One that is named again was read.
+    expect((await discover(['/index.xml', '/s0.xml'])).truncatedBy).toBeNull();
+  });
+
+  it('says so when a sitemap holds more addresses, and still reads the next one', async () => {
+    const many = (count: number) => urlset(...Array.from({ length: count }, (_, i) => `/p${i}`));
+    site = { '/long.xml': { body: many(20_001) }, '/next.xml': { body: urlset('/next') } };
+    const part = await discover(['/long.xml', '/next.xml']);
+    expect(part.sitemaps.map((s) => [s.urlCount, s.urls.length])).toEqual([[20_000, 20_000], [1, 1]]);
+    expect(part.truncatedBy).toBe('max_sitemaps');
+
+    site['/long.xml'].body = many(20_000);
+    expect((await discover(['/long.xml', '/next.xml'])).truncatedBy).toBeNull();
+  });
+
+  it('is not one whose unannounced sitemap was not looked for', async () => {
+    const files = Array.from({ length: 20 }, (_, i) => `/gone${i}.xml`);
+    const { sitemaps, truncatedBy } = await discover(files);
+    expect(sitemaps.map((s) => s.status)).toEqual(files.map(() => 'unreachable'));
+    expect(truncatedBy).toBeNull();
+  });
+});
+
 describe('what is kept of the sitemaps', () => {
   it('is their addresses, not their text', async () => {
     setFlagsFromString('--expose-gc');

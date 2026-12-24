@@ -77,6 +77,11 @@ let cache: { value: RealtimeControlPlaneConfig; loadedAt: number } | null = null
 
 export function invalidateControlPlaneCache(): void {
   cache = null;
+  // A lock changes the transport: publishers follow at once, not 30 s later.
+  // Lazy import: resolvePublisher reads this module.
+  void import('./resolvePublisher.js')
+    .then((m) => m.invalidatePublisherCache())
+    .catch(() => undefined);
 }
 
 function clampNumber(v: unknown, min: number, max: number, fallback: number): number {
@@ -179,7 +184,7 @@ export async function readControlPlane(config: ServerConfig): Promise<RealtimeCo
   return merged;
 }
 
-/** For the connect and publish paths: never throws on a failed read, it is the defaults. */
+/** For the connect and publish paths: never throws on a failed read. */
 export async function loadControlPlane(
   config: ServerConfig,
   forceRefresh = false,
@@ -192,8 +197,9 @@ export async function loadControlPlane(
   } catch (err) {
     if (!(err instanceof RuntimeSettingsReadError)) throw err;
     console.warn('[realtime/control-plane] load failed:', err.detail);
-    cache = { value: DEFAULT_CONTROL_PLANE, loadedAt: Date.now() };
-    return DEFAULT_CONTROL_PLANE;
+    // The last policy read stands (a lock above all), not the default.
+    cache = { value: cache?.value ?? DEFAULT_CONTROL_PLANE, loadedAt: Date.now() };
+    return cache.value;
   }
 }
 

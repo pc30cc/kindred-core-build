@@ -45,6 +45,7 @@ import { endTeamCallsOfMember } from '../services/calls/teamCallLifecycle.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { disableOtherDevices } from '../services/push/devices.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 
 export const accountRouter = Router();
 
@@ -505,6 +506,7 @@ accountRouter.post('/change-password', async (req, res) => {
     if (rpcErr) {
       return res.status(500).json({ error: rpcErr.message });
     }
+    void disconnectMember(config, user.id);
     // Their other devices sign in again with the new password: none waits
     // for a lock the old one started.
     forgetLoginFailures(user.email);
@@ -787,6 +789,7 @@ accountRouter.delete('/security/sessions/:id', async (req, res) => {
     }
 
     await revokeSession(config, sessionId, 'logout');
+    void disconnectMember(config, user.id);
     return res.json({ success: true });
   } catch (err: unknown) {
     console.error('[account/security] revoke error:', err);
@@ -1146,8 +1149,10 @@ accountRouter.delete('/', async (req: Request, res: Response) => {
       if (result?.error !== 'user_not_found') throw new Error(`delete_own_account refused: ${result?.error ?? 'unknown'}`);
     }
 
-    // Their name leaves every widget's team stack now, on every process.
+    // Their name leaves every widget's team stack now, on every process, and
+    // no open connection of theirs outlives the account.
     publishCacheInvalidation([`user:${user.id}`]);
+    void disconnectMember(config, user.id);
     if (legacyPhoto) {
       runInBackground('account-delete', () => deleteFile(config, legacyPhoto.workspaceId, legacyPhoto.key, { allowLegacyKey: true }));
     }

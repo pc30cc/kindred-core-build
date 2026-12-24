@@ -31,14 +31,30 @@ export interface CentrifugoApiEndpoint {
 /** Max endpoints a single read may try (primary + one alternate). */
 export const PRESENCE_READ_MAX_ENDPOINTS = 2;
 
+/**
+ * A connection is over once its token is (two hours at the longest:
+ * platformSettings.ts `tokenTtlSeconds`), so after this no socket opened
+ * before a saved change is left.
+ */
+export const EARLIER_SOCKETS_MS = 125 * 60_000;
+
+/**
+ * `earlierSockets`: also where the platform was saved onto another transport
+ * so lately that sockets opened on Centrifugo before it may still be open.
+ */
 export async function resolveCentrifugoApiEndpoints(
   config: ServerConfig,
+  opts: { earlierSockets?: boolean } = {},
 ): Promise<CentrifugoApiEndpoint[]> {
   let cfg: Awaited<ReturnType<typeof loadRealtimeConfig>>;
   try {
     cfg = await loadRealtimeConfig(config);
   } catch {
     return [];
+  }
+  // The block stays stored while another vendor is in use.
+  if (cfg.vendor !== 'centrifugo' || !cfg.enabled) {
+    if (!opts.earlierSockets || Date.now() - (cfg.saved_at ?? 0) > EARLIER_SOCKETS_MS) return [];
   }
   const c = cfg.centrifugo;
   if (!c?.api_key) return [];

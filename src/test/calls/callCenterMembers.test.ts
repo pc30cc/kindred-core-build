@@ -26,6 +26,8 @@ const h = vi.hoisted(() => ({
   rung: [] as Array<{ token: string; data: Record<string, string> }>,
   paused: [] as string[],
   events: [] as Array<{ type: string; payload: Record<string, unknown> }>,
+  disconnected: [] as string[],
+  leftRooms: [] as string[],
 }));
 
 const paged = (rows: unknown[]) => ({ range: async (from: number, to: number) => ({ data: rows.slice(from, to + 1), error: null }) });
@@ -72,6 +74,14 @@ vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
 }));
 vi.mock('../../../server/middleware/adminBypass.js', () => ({ isGlobalAdmin: async () => false }));
 
+vi.mock('../../../server/services/realtime/memberConnections.js', () => ({
+  disconnectMember: async (_c: unknown, userId: string) => { h.disconnected.push(userId); return true; },
+}));
+vi.mock('../../../server/services/calls/providerResolver.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/calls/providerResolver.js')>()),
+  resolveCallProvider: () => ({ revokeParticipant: async (_c: unknown, room: string, identity: string) => { h.leftRooms.push(`${room} ${identity.split(':')[0]}`); } }),
+}));
+
 const WS = '22222222-2222-4222-8222-222222222222';
 const OWNER = '00000000-0000-4000-8000-000000000001';
 const ANN = '00000000-0000-4000-8000-00000000000a';
@@ -116,6 +126,7 @@ const ringTokens = () => h.rung.map((r) => r.token).sort();
 
 beforeEach(() => {
   h.rung.length = 0; h.events.length = 0; h.paused = [];
+  h.disconnected.length = 0; h.leftRooms.length = 0;
   clearLockStateCache();
   invalidatePublicCallPresence();
   db.call_center_settings = [{ id: 'cc1', workspace_id: WS, enabled: true, routing_mode: 'least_busy' }];
@@ -204,10 +215,18 @@ describe('a member who cannot answer is out of the call centre', () => {
       return out;
     };
     const statusOf = (user: string) => db.call_center_agent_presence.find((p) => p.user_id === user)!.status;
+    waitingCall({ state: 'active', assigned_agent_id: BOB, provider: 'livekit', provider_room_id: 'bobs-room' });
+    waitingCall({ state: 'ended', assigned_agent_id: BOB, provider: 'livekit', provider_room_id: 'over' });
+    waitingCall({ state: 'active', assigned_agent_id: ANN, provider: 'livekit', provider_room_id: 'anns-room' });
+    waitingCall({ state: 'active', assigned_agent_id: BOB, provider: 'livekit', provider_room_id: 'elsewhere', workspace_id: 'another-workspace' });
     expect(await patch(true)).toEqual({ status: 200, body: { ok: true, suspended: true } });
     expect(statusOf(BOB)).toBe('offline');
     expect(statusOf(ANN)).toBe('available');
+    // Their live connections and their part of a live call end with it.
+    expect(h.disconnected).toEqual([BOB]);
+    await vi.waitFor(() => expect(h.leftRooms).toEqual(['bobs-room operator']));
     expect((await patch(false)).status).toBe(200);
+    expect(h.disconnected).toEqual([BOB]);
     expect(statusOf(BOB)).toBe('offline');
   });
 });

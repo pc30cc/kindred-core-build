@@ -69,6 +69,7 @@ import { onSupportConversationChanged } from './platformSupport/changes.js';
 import { resolveLockState } from './billing/locks/state.js';
 import { isMemberLocked } from './billing/locks/predicates.js';
 import { deferRoutingForPrechat, PRECHAT_ROUTING_GRACE_MS, shouldDeferRoutingForPrechat } from './chatRoutingPrechat.js';
+import { chatHolder } from './ai-agent/conversationHold.js';
 import { canUseInbox, isRoutableChatRole } from '../../shared/chatRoles.js';
 import { readWithColumnFallback } from '../lib/missingColumn.js';
 
@@ -97,6 +98,8 @@ export type AssignmentMethod = 'auto' | 'round_robin' | 'last_agent' | 'owner_fa
 export interface RouteResult {
   outcome: RoutingOutcome;
   assignedTo: string | null;
+  /** Set when nobody was found among the chat's department only: it says nothing about the workspace's other chats. */
+  departmentPoolOnly?: boolean;
 }
 
 /** An away operator (connected, idle ≥5 min) gets a chat only while idle less than this. */
@@ -706,17 +709,7 @@ async function releaseIfSeatLocked(
       .eq('assigned_to', assignedTo)
       .select('id, metadata');
     if (error || !Array.isArray(data) || data.length === 0) return null;
-    try {
-      await publishOperatorEvent(config, {
-        kind: 'conversation_updated',
-        conversation_id: conversationId,
-        workspace_id: workspaceId,
-        actor_id: null,
-        changes: { assigned_to: null },
-        reason: 'seat_locked',
-        updated_at: new Date().toISOString(),
-      });
-    } catch { /* best-effort */ }
+    announceRelease(config, { workspaceId, conversationIds: [conversationId], from: assignedTo, method: 'seat_locked' });
     const released = (data[0] as { metadata?: unknown }).metadata;
     return released && typeof released === 'object' && !Array.isArray(released) ? released as Record<string, unknown> : {};
   } catch (err) {
@@ -810,6 +803,8 @@ interface PickResult {
   userId: string | null;
   method: AssignmentMethod | null;
   waitReason: WaitReason;
+  /** Nobody could take it, of its department only: the rest of the team was not asked. */
+  departmentPoolOnly?: boolean;
 }
 
 /**
@@ -912,7 +907,10 @@ async function pickOperator(config: ServerConfig, a: PickArgs): Promise<PickResu
     }
   }
 
-  return { outcome: 'none', userId: null, method: null, waitReason: anyOnline ? 'all_busy' : 'nobody_online' };
+  return {
+    outcome: 'none', userId: null, method: null, waitReason: anyOnline ? 'all_busy' : 'nobody_online',
+    ...(pools.some((p) => p.key === 'team') ? {} : { departmentPoolOnly: true }),
+  };
 }
 
 function assignedOutcome(method: AssignmentMethod, mode: AssignmentMode): RoutingOutcome {
@@ -1024,12 +1022,17 @@ export async function routeConversationToOperator(
 ): Promise<RouteResult> {
   try {
     const sb = getServiceClient(config);
-    const { data: conv } = await sb
+    const { data: conv, error: readError } = await sb
       .from('conversations')
       .select('id, assigned_to, status, is_spam, contact_id, metadata')
       .eq('id', args.conversationId)
       .eq('workspace_id', args.workspaceId)
       .maybeSingle();
+    if (readError) {
+      // Unread, so nothing is decided: the ticker tries again.
+      await recordWait(config, args.workspaceId, args.conversationId, 'all_busy', opts.fromTicker === true);
+      return { outcome: 'error', assignedTo: null };
+    }
     if (!conv) return { outcome: 'error', assignedTo: null };
     const row = conv as { assigned_to?: string | null; status?: string | null; is_spam?: boolean | null; contact_id?: string | null };
     let metadata = ((conv as { metadata?: Record<string, unknown> | null }).metadata || {}) as Record<string, unknown>;
@@ -1204,7 +1207,7 @@ export async function routeConversationToOperator(
         { ...pending, ...(noticeAlreadySent ? {} : { routing_notice_sent: true }) },
       );
     }
-    return { outcome, assignedTo: null };
+    return { outcome, assignedTo: null, ...(pick.departmentPoolOnly ? { departmentPoolOnly: true } : {}) };
   } catch (err) {
     console.warn('[chat-routing] routeConversationToOperator failed:', err instanceof Error ? err.message : err);
     // What it needed could not be read, so nothing was decided or told: the
@@ -1363,8 +1366,8 @@ export async function aiWillAnswer(
   platformAiOff?: boolean,
 ): Promise<boolean> {
   if (platformAiOff === true) return false;
-  const state = typeof metadata.ai_state === 'string' ? metadata.ai_state : null;
-  if (state === 'needs_human' || state === 'human_assigned' || state === 'human_active') return false;
+  // The engine's own rule (conversationHold.ts): what it leaves alone is routing's.
+  if (chatHolder({ assignedTo: null, metadata, personHasWritten: false })) return false;
   try {
     if (platformAiOff === undefined) {
       const { isAutoAnswerAllowedForWorkspace } = await import('./ai-agent/platformGuards.js');
@@ -1419,17 +1422,23 @@ export async function aiWillAnswer(
  * queue notice for this message (routing_notice_sent, as routeOfflineCapture).
  * Only when routing runs: a thread the AI answers keeps its notices for the
  * AI's handoff.
+ *
+ * `fileOnly`: the message is a file with no text. The AI answers text alone,
+ * so a conversation it would answer goes to the team with it, as an AI
+ * handoff does (needs_human, the team's phones told once), and routing hands
+ * it out. Not while an AI turn is running there: the file belongs to the
+ * question that turn is answering.
  */
 export function routeHumanBoundConversation(
   config: ServerConfig,
-  args: { workspaceId: string; conversationId: string; platformAiOff?: boolean; reopened?: boolean; quiet?: boolean },
+  args: { workspaceId: string; conversationId: string; platformAiOff?: boolean; reopened?: boolean; quiet?: boolean; fileOnly?: boolean },
 ): Promise<RouteResult | null> {
   return coalesce(`route-human:${args.workspaceId}:${args.conversationId}`, () => routeHumanBoundConversationNow(config, args));
 }
 
 async function routeHumanBoundConversationNow(
   config: ServerConfig,
-  args: { workspaceId: string; conversationId: string; platformAiOff?: boolean; reopened?: boolean; quiet?: boolean },
+  args: { workspaceId: string; conversationId: string; platformAiOff?: boolean; reopened?: boolean; quiet?: boolean; fileOnly?: boolean },
 ): Promise<RouteResult | null> {
   try {
     const { data } = await getServiceClient(config)
@@ -1490,7 +1499,18 @@ async function routeHumanBoundConversationNow(
     // have heard of it).
     if (metadata.routing_pending === true && !prechatWaitOver(metadata)) return null;
     if (aiAnswers === null) aiAnswers = await aiWillAnswer(config, args.workspaceId, metadata, args.platformAiOff);
-    if (aiAnswers) return null;
+    if (aiAnswers) {
+      if (args.fileOnly !== true) return null;
+      const { isAiTurnRunning } = await import('./ai-agent/engine.js');
+      if (isAiTurnRunning(args.conversationId)) return null;
+      const { commitNeedsHuman } = await import('./ai-agent/handoffState.js');
+      const commit = await commitNeedsHuman(config, {
+        workspaceId: args.workspaceId, conversationId: args.conversationId, reason: 'fallback',
+      });
+      if (!commit.ok) return null;
+      if (commit.routingDeferred) return { outcome: 'routing_deferred', assignedTo: null };
+      return await routeConversationToOperator(config, { workspaceId: args.workspaceId, conversationId: args.conversationId });
+    }
     if (args.quiet === true && metadata.routing_notice_sent !== true) {
       await patchConversationMetadata(config, args.conversationId, { routing_notice_sent: true }, args.workspaceId);
     }
@@ -1652,7 +1672,8 @@ export type ReleaseMethod =
   | 'assignee_unavailable'
   | 'member_removed'
   | 'member_suspended'
-  | 'member_role_changed';
+  | 'member_role_changed'
+  | 'seat_locked';
 
 /**
  * Takes the conversation from `from` — only while they still hold it — and
@@ -1679,10 +1700,10 @@ async function releaseAssignee(
   }
 }
 
-/** The inboxes and the timeline hear that these conversations no longer have `from`. */
-function announceRelease(
+/** The inboxes and the timeline hear that these conversations no longer have `from` (null: not known who). */
+export function announceRelease(
   config: ServerConfig,
-  a: { workspaceId: string; conversationIds: string[]; from: string; method: ReleaseMethod },
+  a: { workspaceId: string; conversationIds: string[]; from: string | null; method: ReleaseMethod },
 ): void {
   for (const conversationId of a.conversationIds) {
     void publishOperatorEvent(config, {

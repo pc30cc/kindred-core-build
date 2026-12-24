@@ -315,4 +315,26 @@ describe('widget runtime-rt-centrifugo.js — reconnect signaling contract', () 
     expect(reconnectSignalCalls(fetchCalls)).toHaveLength(1);
     expect(fullReconnectNegotiations(fetchCalls)).toHaveLength(0);
   });
+
+  it('hands the chat to polling when the platform was moved off Centrifugo, and keeps trying one that is only down', async () => {
+    for (const [effective, source, polls] of [['polling_builtin', 'fallback', 1], ['centrifugo', 'fallback', 0], ['centrifugo', 'global_default', 1]] as const) {
+      MockSocket.reset();
+      const { sandbox, fetchImpl } = buildSandbox(fetchCalls);
+      const { driver, hooks } = createDriver(sandbox, TOKEN_TTL_MS);
+      driver.connect();
+      await flushMicrotasks(2);
+      MockSocket.instances[0].triggerOpen();
+      await flushMicrotasks(6);
+      fetchImpl.mockImplementation(async () => ({
+        ok: true,
+        json: async () => ({ vendor: 'polling_builtin', source, effective_policy: { effective_provider: effective } }),
+      } as never));
+      // The kept token has run out by the time the socket closes.
+      await vi.advanceTimersByTimeAsync(TOKEN_TTL_MS);
+      MockSocket.instances[MockSocket.instances.length - 1].triggerUnexpectedClose();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(hooks.fallbackToPolling, `${effective}, ${source}`).toHaveBeenCalledTimes(polls);
+      driver.disconnect?.();
+    }
+  });
 });

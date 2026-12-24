@@ -2899,6 +2899,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         conversationId: convId,
         platformAiOff,
         reopened: lifecycle?.transition === 'reopened_resolved',
+        fileOnly: !messageBody.trim(),
       });
     }
 
@@ -2939,8 +2940,9 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     // Phase 3 — AI Agent runtime (runAiAfterVisitorMessage). Skipped on a
     // duplicate replay — the original send already triggered (or correctly
     // skipped) exactly one AI run for this message; running it again would
-    // risk a second AI reply for one visitor message.
-    if (!duplicate && insertedMsg?.id && convId && !platformAiOff) {
+    // risk a second AI reply for one visitor message. A file with no text is
+    // no question: routing above takes care of it.
+    if (!duplicate && insertedMsg?.id && convId && !platformAiOff && messageBody.trim()) {
       runAiAfterVisitorMessage(config, {
         workspaceId,
         conversationId: convId,

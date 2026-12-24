@@ -27,6 +27,14 @@ const T = {
 };
 const KINDS: AttachmentPreviewKind[] = ['image', 'audio', 'video', 'file'];
 
+describe('the sender\'s name', () => {
+  it('is written as it is, `$` and braces included', () => {
+    for (const name of ['A $& B', 'A $1 $` B', '{name}']) {
+      expect(attachmentPreviewText('image', { isMe: false, name }, T.en), name).toBe(`${name} sent a photo`);
+    }
+  });
+});
+
 describe('mime types map to a preview kind', () => {
   it('classifies what a conversation actually carries', () => {
     expect(attachmentPreviewKind('image/png')).toBe('image');

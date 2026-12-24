@@ -109,6 +109,31 @@ describe('bootstrap presence', () => {
     }
   });
 
+  it('the month\'s call minutes used up: nobody is available, until the next month', async () => {
+    const { clearEntitlementCache } = await import('../../../server/middleware/featureGating.js');
+    const plan = vi.spyOn(fakeClient, 'rpc').mockImplementation(async (fn: string) => ({
+      data: fn === 'check_workspace_entitlement' ? { allowed: true, limit: 100 } as never : null, error: null,
+    }));
+    const presence = async (used: number, period = '2026-10') => {
+      db.workspace_usage_counters = [{ workspace_id: WS, period, call_minutes_used: used }];
+      clearEntitlementCache();
+      setStyle('card');
+      return (await view()).body.presence;
+    };
+    try {
+      expect(await presence(99)).toMatchObject({ any_available: true });
+      expect(await presence(100)).toEqual({ any_available: false, operators: [] });
+      expect(await presence(100, '2026-09')).toMatchObject({ any_available: true });
+      // A plan that cannot be read: the call request decides.
+      plan.mockResolvedValue({ data: null, error: { message: 'timeout' } as never });
+      expect(await presence(100)).toMatchObject({ any_available: true });
+    } finally {
+      plan.mockRestore();
+      clearEntitlementCache();
+      db.workspace_usage_counters = [];
+    }
+  });
+
   it('publishes no e-mail, no id, no role and no status beyond "available"', async () => {
     setStyle('card');
     const { text } = await view();

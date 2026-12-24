@@ -4141,6 +4141,8 @@ const fa: TranslationKeys = {
       workspaceOffline: 'فضای کاری آفلاین',
       turnOn: 'روشن کردن',
       callsServiceDegraded: 'سرویس تماس‌ها مختل است',
+      minutesUsedUp: 'دقیقه‌های تماس این ماه تمام شده است',
+      minutesUsedUpHint: 'همهٔ {{limit}} دقیقهٔ تماس این ماه مصرف شده و تا ماه بعد تماس تازه‌ای گرفته نمی‌شود. اگر درخواست تماس روشن باشد، ویجت آن را به بازدیدکننده پیشنهاد می‌کند.',
       openLiveDesk: 'باز کردن میز زنده',
       callbacksLink: 'درخواست‌های تماس',
       kpi: {

@@ -67,6 +67,7 @@ import {
   assignCallToAgent, transferCall, RoutingException,
 } from '../services/callCenter/routing.js';
 import { refuseHandOver } from '../services/callCenter/handOvers.js';
+import { usedUpCallMinutes } from '../services/callCenter/monthMinutes.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { callActionRefusal } from '../services/calls/permissions.js';
 import type { CallActionKey } from '../../shared/callPermissions.js';
@@ -711,7 +712,7 @@ callCenterRouter.get('/overview', async (req, res) => {
   const sb = getServiceClient(ctx.config);
   const wsRow = await getOrCreateWorkspaceSettings(ctx.config, wid);
   const startOfDay = callCenterDayStart(wsRow.business_hours, await getPlatformEditionOrNull(ctx.config));
-  const [todayCalls, waitingQ, activeCalls, missedToday, callbacks, providerInfo, served] = await Promise.all([
+  const [todayCalls, waitingQ, activeCalls, missedToday, callbacks, providerInfo, served, minutesUsedUp] = await Promise.all([
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
       .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).gte('created_at', startOfDay.toISOString()),
     sb.from('call_queue_entries').select('id', { count: 'exact', head: true })
@@ -726,6 +727,7 @@ callCenterRouter.get('/overview', async (req, res) => {
       .eq('workspace_id', wid).in('status', ['requested', 'scheduled']),
     resolveEffectiveCallProvider(ctx.config, wid).then(p => ({ provider: p.id, ready: true })).catch(e => ({ provider: 'none', ready: false, error: String(e?.message || e) })),
     servedToday(sb, wid, startOfDay),
+    usedUpCallMinutes(ctx.config, wid),
   ]);
   const platform = await getPlatformCallCenterSettings(ctx.config);
   const recording = await computeRecordingCapability(ctx.config, wid, platform, wsRow);
@@ -736,6 +738,8 @@ callCenterRouter.get('/overview', async (req, res) => {
     missed_today: missedToday.count || 0,
     callbacks_pending: callbacks.count || 0,
     ...served,
+    // The month's ceiling when it is reached (no new call is taken), else null.
+    minutes_used_up: minutesUsedUp,
     provider: providerInfo,
     recording,
   });

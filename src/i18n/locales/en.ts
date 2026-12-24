@@ -4158,6 +4158,8 @@ const en = {
       workspaceOffline: 'Workspace offline',
       turnOn: 'Turn on',
       callsServiceDegraded: 'Calls service degraded',
+      minutesUsedUp: 'This month\'s call minutes are used up',
+      minutesUsedUpHint: 'All {{limit}} call minutes of this month are used, so no new call is taken until next month. The widget offers visitors a callback when callbacks are on.',
       openLiveDesk: 'Open Live Desk',
       callbacksLink: 'Callbacks',
       kpi: {

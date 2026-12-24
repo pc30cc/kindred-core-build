@@ -444,6 +444,8 @@ export interface CallCenterOverview {
   answered_today?: number | null;
   answer_rate?: number | null;
   avg_handle_seconds?: number | null;
+  /** The month's call minutes are used up, and no new call is taken: their number. Absent from an older server. */
+  minutes_used_up?: { limit: number } | null;
   provider: { provider: string; ready: boolean; error?: string };
   recording?: RecordingCapability;
 }

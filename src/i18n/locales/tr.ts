@@ -4145,6 +4145,8 @@ const tr: TranslationKeys = {
       workspaceOffline: 'Çalışma alanı çevrimdışı',
       turnOn: 'Aç',
       callsServiceDegraded: 'Çağrı servisi sınırlı',
+      minutesUsedUp: 'Bu ayın çağrı dakikaları bitti',
+      minutesUsedUpHint: 'Bu ayın {{limit}} çağrı dakikasının tamamı kullanıldı; gelecek aya kadar yeni çağrı alınmaz. Geri arama açıksa widget ziyaretçiye geri arama önerir.',
       openLiveDesk: 'Canlı Masayı Aç',
       callbacksLink: 'Geri aramalar',
       kpi: {

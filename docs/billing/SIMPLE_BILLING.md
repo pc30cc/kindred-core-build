@@ -859,6 +859,11 @@ instead (below).
   The assign form shows the running plan and the new end, takes a length and
   an end date, and asks first when the running period is cut or was paid for;
   the plan dialog of Users asks the same (`src/pages/admin/assignPlanExpiry.ts`).
+  Both send what they asked about (`seen`, `subscriptionMark` in
+  `shared/planAssignment.ts`), for a revoke too: when another subscription is
+  stored by then (the owner bought a plan meanwhile) the server writes nothing
+  and answers 409 `SUBSCRIPTION_CHANGED`, and the page reads the list again and
+  asks with the fresh one. Without `seen` nothing is compared.
 - **Change trail.** The last tab lists who changed which money setting, with
   the old and new value of the changed fields (`recordAdminChange`,
   `server/services/auditLog.ts`): plans (`admin.plan.*`, assign and revoke

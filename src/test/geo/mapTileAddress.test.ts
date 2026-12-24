@@ -46,7 +46,13 @@ describe('a map tile address', () => {
     expect(zooms.body.fields).toEqual([{ field: 'tiles.min_zoom', code: 'zoom_order' }]);
     const height = await request(app).put('/map/settings').send({ display: { height_px: 5 } });
     expect(height.body.fields).toEqual([{ field: 'display.height_px', code: 'too_small', limit: 240 }]);
+    const centre = await request(app).put('/map/settings').send({ behavior: { default_center_lat: 200, default_center_lng: -180.5 } });
+    expect(centre.body.fields).toEqual([
+      { field: 'behavior.default_center_lat', code: 'too_big', limit: 90 },
+      { field: 'behavior.default_center_lng', code: 'too_small', limit: -180 },
+    ]);
     expect(geo.patches).toHaveLength(0);
+    expect((await request(app).put('/map/settings').send({ behavior: { default_center_lat: -90, default_center_lng: 180 } })).status).toBe(200);
   });
 
   it('stored before the rule stays while something else is saved', async () => {

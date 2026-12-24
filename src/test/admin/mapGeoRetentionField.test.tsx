@@ -45,6 +45,6 @@ describe('the retention field of Map & Geo', () => {
     }
     fireEvent.change(field, { target: { value: '30' } });
     fireEvent.click(save());
-    await waitFor(() => expect(saves).toEqual([{ geo: { ...SETTINGS.geo, raw_ip_retention_days: 30 } }]));
+    await waitFor(() => expect(saves).toEqual([{ geo: { raw_ip_retention_days: 30 } }]));
   }, 20_000);
 });

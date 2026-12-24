@@ -27,13 +27,20 @@ const SETTINGS = {
 };
 
 let saves: Array<Record<string, Record<string, unknown>>> = [];
+/** What the server holds: a save is merged into it. */
+let stored: Record<string, Record<string, unknown>>;
 beforeEach(() => {
   localStorage.setItem('app-locale', 'en');
   localStorage.setItem('app-locale-choice', 'en');
   saves = [];
+  stored = structuredClone(SETTINGS);
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
-    if (init?.method === 'PUT') saves.push(JSON.parse(String(init.body)));
-    return new Response(JSON.stringify({ settings: SETTINGS, degraded: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (init?.method === 'PUT') {
+      const patch = JSON.parse(String(init.body)) as Record<string, Record<string, unknown>>;
+      saves.push(patch);
+      for (const [section, fields] of Object.entries(patch)) stored[section] = { ...stored[section], ...fields };
+    }
+    return new Response(JSON.stringify({ settings: stored, degraded: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
@@ -92,7 +99,7 @@ describe('a change made while its section is being saved', () => {
     fireEvent.blur(screen.getByLabelText(words.display.defaultLng));
     expect(screen.getByLabelText<HTMLInputElement>(words.display.defaultLng).value).toBe('35');
     fireEvent.click(saveButton());
-    await waitFor(() => expect(saves.at(-1)?.behavior).toMatchObject({ default_center_lat: 39, default_center_lng: 35 }));
+    await waitFor(() => expect(stored.behavior).toMatchObject({ default_center_lat: 39, default_center_lng: 35 }));
   }, 20_000);
 });
 

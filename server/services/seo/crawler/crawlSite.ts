@@ -444,7 +444,7 @@ async function processPage(
     has_structured_data: parsed.structuredData.has,
     structured_data_types: parsed.structuredData.types,
     structured_data_errors: parsed.structuredData.errors,
-    html_size_bytes: parsed.htmlSizeBytes,
+    html_size_bytes: res.contentLength ?? parsed.htmlSizeBytes,
     is_https: isHttps,
     has_mixed_content: hasMixedContent,
     crawled_at: new Date().toISOString(),

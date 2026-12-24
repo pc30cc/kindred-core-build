@@ -169,7 +169,7 @@ export async function fetchPage(
     ok: true,
     status: result.status,
     html: result.html,
-    bytes: Buffer.byteLength(result.html, 'utf8'),
+    bytes: result.bytes,
     finalUrl: result.finalUrl,
   };
 }

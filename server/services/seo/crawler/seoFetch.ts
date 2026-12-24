@@ -1,6 +1,6 @@
 /**
  * SEO crawler fetch transport — reuses the SAME SSRF-hardened primitives as
- * the Data Hub crawler (`assertHopAllowed`, `pinnedFetch`, `readCapped` from
+ * the Data Hub crawler (`assertHopAllowed`, `pinnedFetch`, `readCappedBytes` from
  * server/services/ai-agent/crawler/safeCrawlFetch.ts) instead of
  * reimplementing redirect validation / DNS-rebinding protection / streaming
  * byte caps. The only reason this file exists (rather than calling
@@ -28,7 +28,8 @@
 import type { LookupAddress } from 'node:dns';
 import { promisify } from 'node:util';
 import { gunzip } from 'node:zlib';
-import { assertHopAllowed, bodyText, pinnedFetch, readCappedBytes, type CrawlFetchFailure } from '../../ai-agent/crawler/safeCrawlFetch.js';
+import { assertHopAllowed, pinnedFetch, readCappedBytes, type CrawlFetchFailure } from '../../ai-agent/crawler/safeCrawlFetch.js';
+import { pageText } from '../../ai-agent/crawler/pageText.js';
 
 export interface SeoFetchOptions {
   userAgent: string;
@@ -195,7 +196,7 @@ export async function seoFetch(startUrl: string, opts: SeoFetchOptions): Promise
         };
       }
       return {
-        ok: true, html: bodyText(bytes), status: res.status, finalUrl: url, redirectChain,
+        ok: true, html: pageText(bytes, contentType), status: res.status, finalUrl: url, redirectChain,
         responseTimeMs: Date.now() - startedAt, lastHopMs: Date.now() - hopStartedAt, contentType, contentLength: bytes.byteLength, headers,
       };
     } finally {

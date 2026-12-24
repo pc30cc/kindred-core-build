@@ -276,8 +276,8 @@ describe('TriggersPage — rule list runtime-capability truthfulness (Follow-up 
   });
 });
 
-describe('TriggersPage — Test button surfaces the truthful dry-run note (Follow-up 9G.1)', () => {
-  it('does not execute a side effect and shows the API-provided note verbatim via toast', async () => {
+describe('TriggersPage — Test button says truthfully what the dry run found (Follow-up 9G.1)', () => {
+  it('does not execute a side effect and says in its own words what the test found', async () => {
     listMessageTriggers.mockResolvedValue({ items: [triggerRow({ id: 't-test', name: 'Testable rule' })] });
     testMessageTrigger.mockResolvedValue({
       ok: true, dryRun: true, runtimeExecutionEnabled: true, eventRuntimeEnabled: true, actionRuntimeEnabled: true,
@@ -289,6 +289,24 @@ describe('TriggersPage — Test button surfaces the truthful dry-run note (Follo
     const beaker = within(card!).getAllByRole('button')[0]; // [beaker, pencil, trash]
     fireEvent.click(beaker);
     await waitFor(() => expect(testMessageTrigger).toHaveBeenCalledWith('t-test'));
+    // The server's note is English; the panel says it in its own language.
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'This rule works: its event and its action both run in chats. The test sends nothing.',
+    })));
+  });
+
+  it('a rule without a message does not read as one that works', async () => {
+    listMessageTriggers.mockResolvedValue({ items: [triggerRow({ id: 't-empty', name: 'Empty rule', action_json: {} })] });
+    testMessageTrigger.mockResolvedValue({
+      ok: true, dryRun: true, runtimeExecutionEnabled: false, eventRuntimeEnabled: true, actionRuntimeEnabled: true,
+      planned: {}, note: 'This rule has no message to send, so the runtime skips it.',
+    });
+    render(<TriggersPage />);
+    const card = (await screen.findByText('Empty rule')).closest('div.p-4') as HTMLElement;
+    fireEvent.click(within(card).getAllByRole('button')[0]);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'This rule has no message to send, so it is skipped in chats. Write its message first.',
+    })));
   });
 });
 
@@ -349,5 +367,37 @@ describe('TriggersPage — a rule that sends a message has one', () => {
     fireEvent.change(message, { target: { value: 'Hi' } });
     fireEvent.click(save);
     await waitFor(() => expect(createMessageTrigger).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('TriggersPage — whether the AI also answers the message', () => {
+  const SWITCH = { name: 'The AI also answers this message' };
+  const save = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: /^create|save changes/i }));
+
+  it('a new automatic message leaves the visitor their answer, unless the owner turns it off', async () => {
+    const dialog = await openNewDialog();
+    const [name, message] = within(dialog).getAllByRole('textbox');
+    fireEvent.change(name, { target: { value: 'Welcome' } });
+    fireEvent.change(message, { target: { value: 'Hi' } });
+    expect(within(dialog).getByRole('switch', SWITCH)).toBeChecked();
+    save(dialog);
+    await waitFor(() => expect(createMessageTrigger).toHaveBeenCalledTimes(1));
+    expect(createMessageTrigger.mock.calls[0][0].action_json).toEqual({ message: 'Hi', continue_ai: true });
+  });
+
+  it.each([[{ message: 'hi' }, false], [{ message: 'hi', continue_ai: true }, true]])('a stored one %o reads as it works, and a save keeps it', async (action_json, on) => {
+    listMessageTriggers.mockResolvedValue({ items: [triggerRow({ name: 'Stored', action_json })] });
+    render(<TriggersPage />);
+    const dialog = await openEditDialog('Stored');
+    expect(within(dialog).getByRole('switch', SWITCH)).toHaveAttribute('aria-checked', String(on));
+    save(dialog);
+    await waitFor(() => expect(updateMessageTrigger).toHaveBeenCalledTimes(1));
+    expect(updateMessageTrigger.mock.calls[0][1].action_json).toEqual({ message: 'hi', continue_ai: on });
+  });
+
+  it('is not offered after the AI could not answer', async () => {
+    listMessageTriggers.mockResolvedValue({ items: [triggerRow({ name: 'No answer', event_type: 'ai_no_answer' })] });
+    render(<TriggersPage />);
+    expect(within(await openEditDialog('No answer')).queryByRole('switch', SWITCH)).toBeNull();
   });
 });

@@ -11,7 +11,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { searchable, textMatcher } from '@/lib/searchText';
 import { formatFileSize, formatMb } from '@/lib/storageUnits';
-import { lastSyncFailure } from '@/pages/app/ai-agent/syncErrorText';
+import { lastSyncFailure, syncCodeText } from '@/pages/app/ai-agent/syncErrorText';
+import { isolate } from '@/pages/app/ai-agent/testRunLabels';
+import { syncStatusText } from '@/pages/app/ai-agent/syncLogText';
 import { FileText, Loader2, RefreshCw, Pause, Play, Trash2, Upload, AlertTriangle, Eye, ScrollText, Search } from 'lucide-react';
 
 const ACCEPT = '.txt,.md,.markdown,.csv,.pdf,text/plain,text/markdown,text/csv,application/pdf';
@@ -67,8 +69,12 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
   const [logsOpen, setLogsOpen] = useState(false);
   const [logsData, setLogsData] = useState<Awaited<ReturnType<typeof aiAgentApi.getAiFileLogs>> | null>(null);
 
+  /** An error code in words: an upload's own first, then those every sync's error has; '' for one without any. */
+  const codeWords = (code?: string | null): string =>
+    (code && (tr(`error.${code}`, '') || syncCodeText(t, code))) || '';
+
   function errorLabel(code?: string): string {
-    return code ? tr(`error.${code}`, tr('error.default', 'Unknown error')) : tr('error.default', 'Unknown error');
+    return codeWords(code) || tr('error.default', 'Unknown error');
   }
 
   /** What the reader of a file noted about it, in words. */
@@ -305,7 +311,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
                   <FileText className="h-5 w-5 text-muted-foreground shrink-0" />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-medium truncate">{s.name}</p>
+                      <p className="text-sm font-medium truncate" data-latin-digits>{s.name}</p>
                       <Badge variant={statusVariant}>{tr(`status.${s.status}`, s.status)}</Badge>
                       {jobStatus && jobStatus !== 'completed' && jobStatus !== s.status && (
                         <Badge variant={jobStatus === 'failed' ? 'destructive' : 'outline'}>{tr(`status.${jobStatus}`, jobStatus)}</Badge>
@@ -354,7 +360,7 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
       <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
         <DialogContent className="max-w-2xl" dir={dir}>
           <DialogHeader>
-            <DialogTitle>{tr('previewTitle', 'Preview · {{name}}', { name: previewData?.file_name || '…' })}</DialogTitle>
+            <DialogTitle>{tr('previewTitle', 'Preview · {{name}}', { name: previewData?.file_name ? isolate(previewData.file_name) : '…' })}</DialogTitle>
             <DialogDescription>
               {previewData ? (
                 <>{tr('status.label', 'Status')}: {tr(`status.${previewData.status}`, previewData.status)}{previewData.page_count ? ` · ${tr('pages', '{{count}} pages', { count: String(previewData.page_count) })}` : ''}{previewData.text_length ? ` · ${tr('charsTotal', '{{count}} chars total', { count: String(previewData.text_length) })}` : ''}</>
@@ -409,16 +415,16 @@ export default function KnowledgeFilesTab({ readOnly = false }: { readOnly?: boo
                 <h4 className="text-xs font-medium text-muted-foreground mb-1.5">{tr('events', 'Events')}</h4>
                 <div className="space-y-1">
                   {logsData.items.map((l) => {
-                    // The event in words, and why when the file's own errors have words for it:
+                    // The event in words, and why when the errors' own words have it:
                     // the message itself is the server's note.
-                    const reason = l.message ? tr(`error.${l.message}`, '') : '';
+                    const reason = codeWords(l.message);
                     return (
                     <div key={l.id} className="text-xs border-b border-border/40 pb-1">
                       <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-[10px]">{tr(`event.${l.status}`, l.status)}</Badge>
+                        <Badge variant="outline" className="text-[10px]">{tr(`event.${l.status}`, '') || syncStatusText(t, l.status)}</Badge>
                         <span className="text-muted-foreground ms-auto">{new Date(l.created_at).toLocaleString()}</span>
                       </div>
-                      {reason && <p className="text-muted-foreground mt-0.5">{reason}</p>}
+                      {reason && <p className="text-muted-foreground mt-0.5 break-words">{reason}</p>}
                     </div>
                     );
                   })}

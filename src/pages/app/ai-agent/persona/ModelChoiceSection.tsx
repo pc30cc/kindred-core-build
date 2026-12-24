@@ -16,6 +16,7 @@ import {
   modelChoiceQueryKey,
   type ModelChoiceView,
 } from '@/lib/aiModelChoiceApi';
+import { isolate } from '../testRunLabels';
 import { InstantNote, SectionCard } from './ui';
 
 const PLATFORM = 'platform';
@@ -110,7 +111,7 @@ export function ModelChoiceSection({ workspaceId }: { workspaceId: string }) {
       {staleChoice && view.choice && (
         <div role="status" className="flex flex-col gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200 sm:flex-row sm:items-center sm:justify-between">
           <p>
-            {t('aiAgent.persona.model.notInUse')} <span data-latin-digits="" dir="ltr">{view.choice.displayName}</span>
+            {t('aiAgent.persona.model.notInUse', { model: isolate(view.choice.displayName) })}
           </p>
           {/* The radio already shows the platform default, so clicking it sends
               nothing: this clears the stored choice, which would otherwise come

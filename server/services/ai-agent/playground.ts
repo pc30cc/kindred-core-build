@@ -17,7 +17,12 @@ import {
 } from './previewTurn.js';
 import { loadPromptInputs } from './promptInputs.js';
 import { resolveClarificationPolicy } from './clarification.js';
+import { detectLimitErrorReason } from './limitHandoff.js';
 import { logRun } from './logs.js';
+import { articleIdsOf, namedSources } from './runSources.js';
+import { ownerFallbackMessage } from './engine/helpers.js';
+import { pickTemplate } from './runtime/templates.js';
+import { plainAnswer } from './plainAnswer.js';
 
 export interface PlaygroundInput {
   workspaceId: string;
@@ -32,8 +37,13 @@ export interface PlaygroundInput {
   modelConfig?: AIConfig;
 }
 
+/** Why no answer was written: the workspace's AI credit is used up, no model is available, or none answered. */
+export type PlaygroundBlockedReason = 'no_credits' | 'no_ai_provider' | 'model_failed';
+
 export interface PlaygroundResult {
   action: PreviewAction;
+  /** Only with action 'blocked'. */
+  blockedReason?: PlaygroundBlockedReason;
   answer: string | null;
   retrievedArticles: PreviewSourceRow[];
   confidence: number;
@@ -72,7 +82,14 @@ export async function runPlayground(
     topicMatched,
   });
 
+  // The hand-over line as a visitor of this language gets it (answerStage.ts):
+  // the owner's own where they read its language, else the built-in one.
+  const fallbackMessage = ownerFallbackMessage(settings.fallback_message, input.locale)
+    || pickTemplate('no_answer_handoff', input.locale);
+
   const retrievedSummary = previewSourceRows(sources);
+  const kbArticleIds = articleIdsOf(sources);
+  const retrieval = { selected_sources: namedSources(sources) };
 
   // Branches that don't need an LLM call
   if (decision.action !== 'answer') {
@@ -86,9 +103,9 @@ export async function runPlayground(
       skipReason: decision.reason,
       provider: aiConfig?.provider ?? null,
       model: aiConfig?.model || null,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
-      metadata: { decision },
+      metadata: { decision, retrieval },
     });
     return {
       action: decision.action,
@@ -99,7 +116,7 @@ export async function runPlayground(
       model: aiConfig?.model || null,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { decision, locale: input.locale },
     };
   }
@@ -112,11 +129,13 @@ export async function runPlayground(
       status: 'failed',
       inputText: input.question,
       errorMessage: 'no_ai_provider_configured',
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
+      metadata: { retrieval },
     });
     return {
       action: 'blocked',
+      blockedReason: 'no_ai_provider',
       answer: null,
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
@@ -124,7 +143,7 @@ export async function runPlayground(
       model: null,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { reason: 'no_ai_provider_configured' },
     };
   }
@@ -145,7 +164,8 @@ export async function runPlayground(
       billing: { entryPoint: 'agent_playground' },
     });
 
-    const valid = postValidateAnswer(result.text, {
+    const answer = plainAnswer(result.text || '');
+    const valid = postValidateAnswer(answer, {
       groundingMode: strategy.groundingMode,
       escalateOnUncertainty: settings.handoff_when_no_kb_match !== false,
     });
@@ -156,14 +176,15 @@ export async function runPlayground(
         mode: settings.mode,
         status: 'handoff',
         inputText: input.question,
-        outputText: result.text,
+        outputText: answer,
         skipReason: valid.reason,
         provider: result.provider,
         model: result.model,
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,
-        kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+        kbArticleIds,
         confidence: decision.confidence,
+        metadata: { retrieval },
       });
       return {
         action: 'handoff',
@@ -174,7 +195,7 @@ export async function runPlayground(
         model: result.model,
         creditsUsed: 0,
         runId,
-        fallbackMessage: settings.fallback_message,
+        fallbackMessage,
         debug: { decision, postValidate: valid },
       };
     }
@@ -185,26 +206,26 @@ export async function runPlayground(
       mode: settings.mode,
       status: 'replied',
       inputText: input.question,
-      outputText: result.text,
+      outputText: answer,
       provider: result.provider,
       model: result.model,
       promptTokens: result.promptTokens,
       completionTokens: result.completionTokens,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
-      metadata: { latencyMs: result.latencyMs },
+      metadata: { latencyMs: result.latencyMs, retrieval },
     });
 
     return {
       action: 'answer',
-      answer: result.text,
+      answer,
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
       provider: result.provider,
       model: result.model,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { decision, latencyMs: result.latencyMs },
     };
   } catch (err: unknown) {
@@ -218,11 +239,13 @@ export async function runPlayground(
       errorMessage: message,
       provider: aiConfig.provider,
       model: aiConfig.model,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
+      metadata: { retrieval },
     });
     return {
       action: 'blocked',
+      blockedReason: detectLimitErrorReason(err) === 'no_credits' ? 'no_credits' : 'model_failed',
       answer: null,
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
@@ -230,7 +253,7 @@ export async function runPlayground(
       model: aiConfig.model,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { error: message },
     };
   }

@@ -14,7 +14,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { readFileSync } from 'node:fs';
 
@@ -221,6 +221,17 @@ describe('saving a rule', () => {
     expect(writes.map((w) => w.method)).toEqual(['PATCH']);
     expect(writes[0].body).toMatchObject({ name: 'Pricing, new' });
     expect(writes[0].body).not.toHaveProperty('status');
+  });
+
+  it('two clicks at once save it once', async () => {
+    open([stored('active')]);
+    fireEvent.click([...(await screen.findByText('Pricing help')).closest('.card-elevated')!.querySelectorAll('button')].slice(-3)[0]);
+    fireEvent.change(screen.getByDisplayValue('Pricing help'), { target: { value: 'Pricing, new' } });
+    fireEvent.click(screen.getAllByRole('button', { name: /^5/ })[0]);
+    const button = screen.getByRole('button', { name: /save draft/i });
+    act(() => { button.click(); button.click(); });
+    await waitFor(() => expect(h.toast).toHaveBeenCalled());
+    expect(writes).toHaveLength(1);
   });
 
   it('a live rule is not taken down on the way to its next version', async () => {

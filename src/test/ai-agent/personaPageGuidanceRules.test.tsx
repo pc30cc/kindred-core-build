@@ -10,7 +10,7 @@
  * their own calls, at once, never through the page's Save.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
@@ -113,6 +113,14 @@ describe('the starter rules are offered only to a workspace known to have none',
     api.listGuidance.mockResolvedValueOnce({ items: [RULE] });
     fireEvent.click(screen.getByRole('button', { name: messages.common.retry }));
     expect(await screen.findByText(RULE.title)).toBeInTheDocument();
+  });
+
+  it('two clicks at once add them once', async () => {
+    const messages = renderIn('en');
+    const add = await screen.findByRole('button', { name: messages.aiAgent.guidance.addDefaults });
+    act(() => { add.click(); add.click(); });
+    await waitFor(() => expect(api.listGuidance).toHaveBeenCalledTimes(2));
+    expect(api.createGuidance).toHaveBeenCalledTimes(5);
   });
 
   it('when adding them stops half way, the list shows the ones added and they are not offered again', async () => {

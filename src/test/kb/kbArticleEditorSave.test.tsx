@@ -6,7 +6,7 @@
  * a taken slug and an article saved elsewhere each say so.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
@@ -89,6 +89,15 @@ describe('the article editor', () => {
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ method: 'POST', article: { title: 'راهنمای خرید', slug: '' } });
     expect(writes[0].article).not.toHaveProperty('expected_updated_at');
+  });
+
+  it('two clicks at once create one article', async () => {
+    open('/articles/new');
+    fireEvent.change(screen.getByPlaceholderText('عنوان مقاله'), { target: { value: 'One' } });
+    const button = screen.getByRole('button', { name: /^(ذخیره|ایجاد)$/ });
+    act(() => { button.click(); button.click(); });
+    await waitFor(() => expect(h.toast).toHaveBeenCalled());
+    expect(writes).toHaveLength(1);
   });
 
   it('a title past the server\'s length is said, and not sent', async () => {

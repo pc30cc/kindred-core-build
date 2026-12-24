@@ -13,6 +13,7 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { logRun, finalizeRun } from '../logs.js';
+import { articleIdsOf } from '../runSources.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { markAiManaged } from '../handoffState.js';
 import { checkGenerationFreshness, freshnessMeta } from '../freshness.js';
@@ -86,7 +87,10 @@ export async function runDeliveryStage(
     ...(vnextMeta || {}),
   } as Record<string, unknown>);
 
-  const kbIds = sources.filter((s) => s.kind === 'kb_article').map((s) => s.id);
+  const kbIds = articleIdsOf(sources);
+  // The message's own list (jsonb) names every source but the Q&A pairs: the
+  // next turn reads from it that this one stood on the business's knowledge.
+  const messageSourceIds = sources.filter((s) => s.kind === 'kb_article').map((s) => s.id);
   const qnaIds = sources.filter((s) => s.kind === 'qna').map((s) => s.id);
 
   // ─── AUTO REPLY → insert visitor-facing message ────────────────────────
@@ -108,7 +112,7 @@ export async function runDeliveryStage(
         inputText: question, outputText: aiResult.text,
         provider: aiResult.provider, model: aiResult.model,
         kbArticleIds: kbIds, confidence: strategy.confidence,
-        metadata: { ...baseRuntimeMeta(), ...freshnessMeta(freshDelivery), ...outcome.metadata, locale, language: languageMeta },
+        metadata: { ...baseRuntimeMeta(), ...freshnessMeta(freshDelivery), ...outcome.metadata, locale, language: languageMeta, retrieval: queryMeta },
       });
       return { ...outcome.result, runId: staleRunId || undefined };
     }
@@ -157,7 +161,7 @@ export async function runDeliveryStage(
       source: 'ai_agent',
       runId,
       mode: settings.mode,
-      kbArticleIds: kbIds,
+      kbArticleIds: messageSourceIds,
       qnaIds,
       confidence: strategy.confidence,
       provider: aiResult.provider,

@@ -35,6 +35,12 @@ vi.mock('../../../server/services/ai/index.js', () => ({
   resolveAIConfig: async () => null, // no embedding provider configured -> noop, keyword-only path
 }));
 
+let helpOrigin: string | null = null;
+vi.mock('../../../server/services/knowledge-base/publicAddress.js', async (original) => ({
+  ...(await original<typeof import('../../../server/services/knowledge-base/publicAddress')>()),
+  helpCenterOrigin: async () => helpOrigin,
+}));
+
 const { retrieveHybridSources } = await import('../../../server/services/ai-agent/retrievalHybrid.js');
 
 const CONFIG = { supabaseUrl: 'x', supabaseAnonKey: 'y', supabaseServiceRoleKey: 'z' } as any;
@@ -54,6 +60,7 @@ function baseQueryInput(overrides: Record<string, any> = {}) {
 }
 
 beforeEach(() => {
+  helpOrigin = null;
   fakeSb = makeFakeSupabase(makeRetrievalTables());
 });
 
@@ -94,7 +101,28 @@ describe('C10 — kb_article', () => {
     expect(hit).toBeTruthy();
     expect(hit!.source_id).toBe('kb-1');
     expect(hit!.slug).toBe('reset-password');
-    expect(hit!.source_url).toBe('/help/reset-password');
+    // No public help center: no link.
+    expect(hit!.source_url).toBeNull();
+
+    helpOrigin = 'https://help.example.com';
+    const linked = await retrieveHybridSources(CONFIG, baseQueryInput({ originalMessage: 'reset password', retrievalQuery: 'reset password' }));
+    expect(linked.sources.find((s) => s.source_type === 'kb_article')!.source_url).toBe('https://help.example.com/help/en/a/reset-password');
+  });
+
+  it('links an indexed article by the page it has now, not by the address stored with its index', async () => {
+    helpOrigin = 'https://help.example.com';
+    fakeSb = makeFakeSupabase(
+      makeRetrievalTables({
+        knowledge_base_articles: [
+          makeKbArticleRow({ id: 'kb-1', workspace_id: WS, slug: 'returns-new', title: 'Untitled', content: '', excerpt: '' }),
+        ],
+        ai_knowledge_chunks: [
+          makeChunkRow({ id: 'c-1', workspace_id: WS, source_type: 'kb_article', source_id: 'kb-1', title: 'Returns', content: 'Refunds take seven days.', source_url: '/help/returns-old' }),
+        ],
+      }),
+    );
+    const result = await retrieveHybridSources(CONFIG, baseQueryInput({ originalMessage: 'refunds days', retrievalQuery: 'refunds days' }));
+    expect(result.sources.find((s) => s.source_type === 'kb_article')!.source_url).toBe('https://help.example.com/help/en/a/returns-new');
   });
 });
 

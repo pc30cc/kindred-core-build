@@ -64,7 +64,7 @@ import {
   DepartmentException,
 } from '../services/callCenter/departments.js';
 import {
-  assignCallToAgent, transferCall, RoutingException,
+  assignCallToAgent, operatorOnCall, transferCall, RoutingException,
 } from '../services/callCenter/routing.js';
 import { refuseHandOver } from '../services/callCenter/handOvers.js';
 import { callWaitSeconds, type CallWaitTimes } from '../services/calls/callWait.js';
@@ -75,7 +75,7 @@ import type { CallActionKey } from '../../shared/callPermissions.js';
 import { validateSessionToken, SESSION_COOKIE_NAME } from '../services/auth/sessions.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { cancelRing } from '../services/push/callRing.js';
-import type { CallProviderId, ParticipantTokenResult } from '../services/calls/providers/types.js';
+import type { CallProvider, CallProviderId, ParticipantTokenResult } from '../services/calls/providers/types.js';
 import {
   ELEVATED_CALL_ROLES,
   OPERATOR_ROLES,
@@ -137,6 +137,7 @@ interface CallSessionRow {
   entry_source?: string | null;
   state?: string | null;
   assigned_agent_id?: string | null;
+  transfer_from_agent_id?: string | null;
   provider?: string | null;
   provider_room_id?: string | null;
   call_type?: string | null;
@@ -832,8 +833,10 @@ export function isInternalCallEvent(type: string | null | undefined): boolean {
 // and the calls in progress a colleague handed to the whole team
 // (`accepted_at` is set on those; the operator still on one does not see it:
 // `transfer_from_agent_id`, whoever moved the call). `handed_over` is the
-// calls in progress handed to the reader by name. A call that is over is in
-// neither.
+// calls in progress handed to the reader by name, and `still_on` those the
+// reader handed over that wait for a colleague: they are on it until one
+// comes, and a page that was reloaded leads back to it. A call that is over
+// is in none.
 interface LineEntryRow {
   accepted_at?: string | null;
   assigned_agent_id?: string | null;
@@ -857,6 +860,8 @@ callCenterRouter.get('/queue', async (req, res) => {
     queue: inLine.filter((e) => !handedOver(e)
       || (!e.assigned_agent_id && e.call_session?.transfer_from_agent_id !== ctx.userId)),
     handed_over: inLine.filter((e) => handedOver(e) && e.assigned_agent_id === ctx.userId),
+    still_on: inLine.filter((e) => handedOver(e)
+      && e.assigned_agent_id !== ctx.userId && e.call_session?.transfer_from_agent_id === ctx.userId),
   });
 });
 
@@ -1029,6 +1034,48 @@ async function operatorRelay(
  */
 const refusesTakeover = (req: Request): boolean => req.body?.takeover === false;
 
+type OperatorRoom = { providerId: CallProviderId; providerRoomId: string; tok: ParticipantTokenResult };
+
+/**
+ * This operator's token for the call's room. The visitor is in it: the
+ * operator joins under the opaque reference of their user on this call and
+ * their own name, never their id.
+ */
+async function operatorRoomToken(
+  config: ServerConfig, provider: CallProvider, callId: string, providerRoomId: string, userId: string,
+): Promise<ParticipantTokenResult> {
+  return provider.createParticipantToken(config, {
+    callSessionId: callId,
+    providerRoomId,
+    participantId: userId,
+    participantType: 'operator',
+    displayName: await publicMemberName(config, userId),
+    canPublish: true, canSubscribe: true, canPublishData: true,
+    ttlSeconds: 60 * 60,
+  });
+}
+
+/** What the operator's console joins with: the answer of an accept. */
+async function operatorJoinAnswer(
+  config: ServerConfig, req: Request, callId: string, userId: string, { providerId, providerRoomId, tok }: OperatorRoom,
+) {
+  const identity = tok.identity ?? memberParticipantIdentity(config, callId, 'operator', userId);
+  const connect = await buildClientConnectInfo(config, providerId, providerRoomId, identity);
+  const relay = await operatorRelay(config, callId, userId, req);
+  return {
+    ok: true,
+    provider: providerId,
+    provider_room_id: providerRoomId,
+    token: tok.token,
+    expires_at: tok.expiresAt,
+    // The relay rides inside `connect` too: the queue page hands the
+    // console `connect` and the token, on the first accept and on the
+    // console's Reconnect (which accepts again), and nothing else.
+    connect: { ...connect, ...relay },
+    ...relay,
+  };
+}
+
 callCenterRouter.post('/calls/:id/accept', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -1043,6 +1090,21 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
     const prevState = String(call.state || '');
     if (isTerminalCallState(prevState)) {
       return res.status(409).json({ error: 'call_not_active' });
+    }
+    // Handed over by the operator who is on it, and no colleague has taken it
+    // yet: they come back into its room (a page reloaded, a connection lost),
+    // and the offer to the colleagues stays as it is.
+    if (refusesTakeover(req) && call.assigned_agent_id !== ctx.userId
+      && call.transfer_from_agent_id === ctx.userId && call.provider_room_id
+      && await operatorOnCall(ctx.config, wid, { ...call, id: req.params.id }) === ctx.userId) {
+      const { id: providerId, provider } = await resolveEffectiveCallProvider(ctx.config, wid);
+      const providerRoomId = call.provider_room_id;
+      const tok = await operatorRoomToken(ctx.config, provider, req.params.id, providerRoomId, ctx.userId);
+      return res.json({
+        ...await operatorJoinAnswer(ctx.config, req, req.params.id, ctx.userId, { providerId, providerRoomId, tok }),
+        idempotent: true,
+        takeover: false,
+      });
     }
     if (refusesTakeover(req) && call.assigned_agent_id && call.assigned_agent_id !== ctx.userId) {
       return res.status(409).json({ error: 'call_already_accepted' });
@@ -1121,17 +1183,7 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
         });
         providerRoomId = room.providerRoomId;
       }
-      // The visitor is in this room: the operator joins under the opaque
-      // reference of their user on this call and their own name, never their id.
-      tok = await provider.createParticipantToken(ctx.config, {
-        callSessionId: req.params.id,
-        providerRoomId,
-        participantId: ctx.userId,
-        participantType: 'operator',
-        displayName: await publicMemberName(ctx.config, ctx.userId),
-        canPublish: true, canSubscribe: true, canPublishData: true,
-        ttlSeconds: 60 * 60,
-      });
+      tok = await operatorRoomToken(ctx.config, provider, req.params.id, providerRoomId, ctx.userId);
     } catch (e) {
       await releaseClaim();
       throw e;
@@ -1198,20 +1250,8 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       try { await incrementAgentActiveCallCount(ctx.config, wid, ctx.userId); }
       catch {/* best-effort */}
     }
-    const identity = tok.identity ?? memberParticipantIdentity(ctx.config, req.params.id, 'operator', ctx.userId);
-    const connect = await buildClientConnectInfo(ctx.config, providerId, providerRoomId, identity);
-    const relay = await operatorRelay(ctx.config, req.params.id, ctx.userId, req);
     res.json({
-      ok: true,
-      provider: providerId,
-      provider_room_id: providerRoomId,
-      token: tok.token,
-      expires_at: tok.expiresAt,
-      // The relay rides inside `connect` too: the queue page hands the
-      // console `connect` and the token, on the first accept and on the
-      // console's Reconnect (which accepts again), and nothing else.
-      connect: { ...connect, ...relay },
-      ...relay,
+      ...await operatorJoinAnswer(ctx.config, req, req.params.id, ctx.userId, { providerId, providerRoomId, tok }),
       idempotent: wasAlreadyActiveForMe,
       takeover: decision.isTakeover,
     });

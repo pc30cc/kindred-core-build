@@ -41,6 +41,10 @@ vi.mock('../../../server/services/calls/providerResolver.js', async (orig) => ({
     closeRoom: async (_config: unknown, room: string) => { fake.closed.push(room); },
     listRoomIdentities: async () => { if (!fake.inRoom) throw new Error('unreachable'); return fake.inRoom; },
   }),
+  resolveEffectiveCallProvider: async () => ({ id: 'livekit', provider: {
+    createParticipantToken: async (_config: unknown, input: { participantId: string; providerRoomId: string }) => (
+      { token: `${input.providerRoomId} for ${input.participantId}`, expiresAt: null, identity: 'operator:ref' }),
+  } }),
 }));
 vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/lib/workspaceAuth.js')>()),
@@ -284,6 +288,30 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
       await answered(id, bob);
       expect((await as(bob).post<Row>(`/api/call-center/calls/${id}/reject?workspaceId=${ws}`, {})).status).toBe(409);
       expect(await holder(id)).toMatchObject({ state: 'active', assigned_agent_id: bob });
+    });
+
+    it('until somebody takes it, the operator who handed it over comes back to it, and the offer goes on', async () => {
+      const id = await handedToBob(1);
+      const back = (user: string) => as(user).post<Row>(`/api/call-center/calls/${id}/accept?workspaceId=${ws}`, { takeover: false });
+      const stillOn = async (user: string) => (await as(user).get<{ still_on: Row[] }>(`/api/call-center/queue?workspaceId=${ws}`))
+        .body.still_on.map((r) => r.call_session_id);
+      const asItWas = async () => ({ call: await holder(id), entry: await entryOf(id) });
+      expect(await stillOn(ann)).toEqual([id]);
+      for (const other of [bob, can]) expect(await stillOn(other)).toEqual([]);
+      // Offered to one colleague, then to everyone: she is in the room again, nothing else changes.
+      for (const step of ['offered', 'queued']) {
+        if (step === 'queued') { await waited(id, 46); await pass(); }
+        const before = await asItWas();
+        expect(before.entry.state).toBe(step);
+        const r = await back(ann);
+        expect([r.status, r.body.token]).toEqual([200, `room-${id} for ${ann}`]);
+        expect(await asItWas()).toEqual(before);
+      }
+      // A colleague is on it: hers no more.
+      await answered(id, bob);
+      expect(await stillOn(ann)).toEqual([]);
+      expect(await back(ann)).toMatchObject({ status: 409, body: { error: 'call_already_accepted' } });
+      expect(await holder(id)).toMatchObject({ assigned_agent_id: bob });
     });
 
     it('60 seconds later the operator still on it keeps it', async () => {

@@ -72,11 +72,12 @@ export async function loadPromptInputs(
     loadWorkspaceContext(config, workspaceId).catch(() => null),
     getPlatformAllowedLocales(config),
   ]);
-  const topics = topicEvidence(detectTopics(message, runtime?.topics || []).detectedTopics);
+  const allowedLocales = visitorAllowList(settings.allowed_locales, platformLocales);
+  const topics = topicEvidence(detectTopics(message, runtime?.topics || [], allowedLocales).detectedTopics);
   return {
     promptOptions: workspacePromptOptions({
       settings, locale, name, pages, runtime, topicSlug: topics[0]?.slug || null,
-      inputLanguage: detectInputLanguage(message, { allowedLocales: visitorAllowList(settings.allowed_locales, platformLocales) }),
+      inputLanguage: detectInputLanguage(message, { allowedLocales }),
     }),
     topicMatched: topics.length > 0,
   };

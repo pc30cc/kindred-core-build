@@ -22,7 +22,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { WorkspaceMark } from '@/components/ui/workspace-mark';
-import { Copy } from 'lucide-react';
+import { Copy, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 
@@ -207,7 +207,7 @@ export function PlanFigure({ label, value }: { label: string; value: ReactNode }
 }
 
 export function ConfirmDialog({
-  open, onOpenChange, title, description, warnings = [], destructive, onConfirm,
+  open, onOpenChange, title, description, warnings = [], checking = false, destructive, onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -215,6 +215,8 @@ export function ConfirmDialog({
   description: string;
   /** What is missing or would go wrong, each on its own line under the description. */
   warnings?: string[];
+  /** Whether there is something to warn of is still being read: the answer waits for it. */
+  checking?: boolean;
   destructive?: boolean;
   onConfirm: () => void;
 }) {
@@ -235,8 +237,10 @@ export function ConfirmDialog({
           <AlertDialogCancel>{t('admin.users.cancelAction')}</AlertDialogCancel>
           <AlertDialogAction
             onClick={onConfirm}
+            disabled={checking}
             className={destructive ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : undefined}
           >
+            {checking && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
             {t('admin.users.confirmAction')}
           </AlertDialogAction>
         </AlertDialogFooter>

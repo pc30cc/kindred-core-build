@@ -17,7 +17,7 @@ import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { getConversationState } from '../conversationState.js';
 import { getOperatorAvailability } from '../availability.js';
-import { decideResponseLanguage } from '../language.js';
+import { decideResponseLanguage, saysLanguage } from '../language.js';
 import { detectTopics, topicEvidence } from '../topics/detector.js';
 import type { DetectedTopic, TopicAction } from '../topics/types.js';
 import { buildRoutingMetadata } from '../runtime/routingRuntime.js';
@@ -155,8 +155,7 @@ export async function runContextStage(
   // A message that does not say its language goes on in the visitor's earlier
   // one, else in the one their widget shows.
   let earlierLocale: string | null = null;
-  const saysIt = langDecision.source === 'visitor_detected' || langDecision.source === 'other_language';
-  if (!saysIt && !pinnedLocale && !input.locale && allowList.length > 1) {
+  if (!saysLanguage(langDecision) && !pinnedLocale && !input.locale && allowList.length > 1) {
     earlierLocale = await earlierVisitorLocale(config, conversationId, allowList);
     if (!earlierLocale && !input.shownLocale) {
       langDecision = decideLanguage(await conversationShownLocale(config, workspaceId, conversationId, allowList));

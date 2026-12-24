@@ -688,12 +688,14 @@ plansRouter.put('/admin/:planId', async (req, res) => {
 
   // Phase 6-S5-R6 — capture the PREVIOUS definition so the fan-out is only
   // queued when an AI-relevant entitlement or limit actually moved. The whole
-  // row: the record of the change below compares every field.
-  const { data: previousPlan } = await supabase
+  // row: the record of the change below compares every field, and the
+  // allowance mirror keeps its limits, so nothing is saved over an unread one.
+  const { data: previousPlan, error: previousError } = await supabase
     .from('billing_plans')
     .select('*')
     .eq('id', req.params.planId)
     .maybeSingle();
+  if (previousError) return res.status(500).json({ error: 'Request failed' });
 
   const body = withAllowanceMirror(checked.data, ((previousPlan as { limits?: Record<string, unknown> } | null)?.limits) ?? null);
   const updates = { ...body, updated_at: new Date().toISOString() };

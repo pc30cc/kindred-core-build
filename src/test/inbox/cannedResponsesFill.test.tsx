@@ -113,6 +113,8 @@ describe('the language a conversation is answered in', () => {
   it('visitor first, then the widget\'s language, the workspace\'s, the operator\'s', () => {
     // RESPOK: an English panel, a Turkish widget, a Turkish visitor.
     expect(conversationReplyLocale({ visitorTexts: ['Teşekkürler, iyi günler'], widgetLocale: 'tr', operatorLocale: 'en' })).toBe('tr');
+    // Their latest message that says it decides, as in the AI's own answers.
+    expect(conversationReplyLocale({ visitorTexts: ['ok', 'Wo ist mein Paket', 'Siparişim nerede, ne zaman gelir?'], widgetLocale: 'tr', operatorLocale: 'tr' })).toBe('en');
     // The visitor wrote nothing readable yet: the widget's language.
     expect(conversationReplyLocale({ visitorTexts: ['👍'], widgetLocale: 'tr', operatorLocale: 'en' })).toBe('tr');
     expect(conversationReplyLocale({ visitorTexts: [], widgetLocale: 'auto', workspaceLocale: 'fa-IR', operatorLocale: 'en' })).toBe('fa');

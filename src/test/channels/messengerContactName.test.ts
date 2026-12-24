@@ -5,7 +5,7 @@
  * so the photo's lookup asks for the name as well. The channel corrects what it
  * gave itself; a name the team wrote stays.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeServiceDb, fakeServiceClient, type FakeServiceDb } from '../conversations/fakeServiceDb';
 import { CORE_SECRET, INTEGRATION_ID, WORKSPACE_ID, coreConfig as config, startCore, type RunningCore } from './coreWorkerHarness.js';
 
@@ -30,28 +30,33 @@ const realFetch = globalThis.fetch;
 describe('the name of a messenger contact', () => {
   let core: RunningCore;
   let profile: Record<string, unknown> | null;
+  /** What the provider answers instead of a profile; 'away': nothing at all. */
+  let failing: { status: number; code?: number } | 'away' | null;
   let asked: string[];
 
   beforeAll(async () => { core = await startCore(internalChannelsRouter); });
   afterAll(async () => { vi.unstubAllGlobals(); await core.close(); });
   beforeEach(() => {
     asked = [];
+    failing = null;
     events.length = 0;
     state.db = createFakeServiceDb();
     state.db.tables.contacts = [{ id: CONTACT, workspace_id: WORKSPACE_ID, name: NUMBER, metadata: { channel_user_id: NUMBER, channel_first_name: NUMBER } }];
     state.db.tables.conversations = [{ id: 'conv-1', workspace_id: WORKSPACE_ID, contact_id: CONTACT, updated_at: new Date().toISOString() }];
     vi.stubGlobal('fetch', async (url: string | URL, init?: RequestInit) => {
-      if (!String(url).includes('graph.')) return realFetch(url, init);
+      if (!/graph\.|api\.(?:x|twitter)\.com/.test(String(url))) return realFetch(url, init);
       asked.push(String(url));
+      if (failing === 'away') throw new TypeError('fetch failed');
+      if (failing) return new Response(JSON.stringify({ error: { message: 'no', code: failing.code ?? 1 } }), { status: failing.status });
       return new Response(JSON.stringify(profile ?? { error: { message: 'no', code: 230 } }), { status: profile ? 200 : 400 });
     });
   });
 
   const contact = () => state.db.tables.contacts[0] as { name: string; metadata: Record<string, unknown> };
   /** The worker's lookup, against the real Core route. */
-  async function lookUp() {
+  async function lookUp(provider = 'instagram') {
     state.db.tables.channel_provider_operations = [{
-      id: OPERATION, provider: 'instagram', operation: 'avatar_fetch', status: 'pending', workspace_id: WORKSPACE_ID,
+      id: OPERATION, provider, operation: 'avatar_fetch', status: 'pending', workspace_id: WORKSPACE_ID,
       integration_id: INTEGRATION_ID, request: { contact_id: CONTACT, telegram_user_id: NUMBER },
     }];
     const call = async (path: string, init?: RequestInit) => {
@@ -65,7 +70,7 @@ describe('the name of a messenger contact', () => {
       coreGet: (path: string) => call(path),
       corePost: (path: string, body: unknown) => call(path, { method: 'POST', body: JSON.stringify(body) }),
       coreUpload: async () => { throw new Error('storage is away'); },
-      resolveToken: async () => JSON.stringify({ ig_account_id: '17841405822304915', access_token: 'EAAtoken1234567890123456789' }),
+      resolveToken: async () => JSON.stringify({ ig_account_id: '17841405822304915', access_token: 'EAAtoken1234567890123456789', api_key: 'k', api_secret: 's', access_token_secret: 'ts' }),
     } as unknown as Parameters<typeof executeProviderOperation>[0], OPERATION);
   }
 
@@ -81,6 +86,43 @@ describe('the name of a messenger contact', () => {
     expect(contact().name).toBe(name);
     expect(contact().metadata.channel_name_checked_at).toEqual(expect.any(String));
     expect(events.map((event) => event.kind)).toEqual(name === NUMBER ? [] : ['contact_updated', 'conversation_updated']);
+  });
+
+  describe('a lookup that was not answered', () => {
+    const writesAgain = async (provider: string) => {
+      state.db.tables.channel_provider_operations = [];
+      state.db.rpc = () => ({ data: 'job-1', error: null });
+      await syncTelegramContactAvatar(config, { provider, workspaceId: WORKSPACE_ID, integrationId: INTEGRATION_ID, contactId: CONTACT, telegramUserId: NUMBER });
+      return state.db.tables.channel_provider_operations.length === 1;
+    };
+    afterEach(() => { vi.useRealTimers(); });
+
+    it.each([
+      ['instagram', 'the way there', 'away'], ['instagram', 'its error', { status: 503 }], ['instagram', 'its limit', { status: 400, code: 613 }],
+      ['instagram', 'a token that ran out', { status: 400, code: 190 }], ['x', 'its limit', { status: 429 }], ['x', 'the way there', 'away'],
+    ] as const)('%s, %s: nothing is noted as looked up, and a later message asks again, not each one', async (provider, _case, answer) => {
+      failing = answer;
+      await lookUp(provider);
+      expect(asked).toHaveLength(1);
+      expect(state.db.tables.channel_provider_operations[0].status).toBe('failed');
+      expect(contact().metadata).not.toHaveProperty('channel_name_checked_at');
+      expect(contact().metadata).not.toHaveProperty('avatar_synced_at');
+      expect(await writesAgain(provider)).toBe(false);
+      vi.useFakeTimers({ now: Date.now() + 31 * 60_000, toFake: ['Date'] });
+      expect(await writesAgain(provider)).toBe(true);
+      if (provider !== 'instagram') return;
+      failing = null;
+      profile = { name: 'Sara Ahmadi' };
+      await lookUp();
+      expect(contact().name).toBe('Sara Ahmadi');
+    });
+
+    it('X: a profile it does not give is a person without a photo', async () => {
+      failing = { status: 404 };
+      await lookUp('x');
+      expect(contact().metadata.avatar_synced_at).toEqual(expect.any(String));
+      expect(await writesAgain('x')).toBe(false);
+    });
   });
 
   it('a photo that fails does not cost the name', async () => {

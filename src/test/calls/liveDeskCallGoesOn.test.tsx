@@ -18,6 +18,7 @@ type Dict = Record<string, unknown>;
 interface ConsoleProps { callId: string; token: string; onEnd: () => Promise<void>; onEndedConfirmed: (goesOn?: boolean) => void; onElsewhere: () => void; onAttention: () => void; onReconnect: () => Promise<unknown>; externalEndedReason: string | null; statusSlot: ReactNode }
 const h = vi.hoisted(() => ({
   queue: [] as Record<string, unknown>[],
+  stillOn: [] as Record<string, unknown>[],
   calls: {} as Record<string, Record<string, unknown>>,
   events: [] as Record<string, unknown>[],
   accept: null as unknown as ReturnType<typeof vi.fn>,
@@ -45,7 +46,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
     data: { calls: Object.values(h.calls).filter((c) => !filters?.status || c.state === filters.status) },
   }),
   useCallCenterCall: (_ws: string, id: string | null) => ({ data: id && h.calls[id] ? { call: h.calls[id], events: h.events, rating: null } : undefined }),
-  useCallCenterQueue: () => ({ data: { queue: h.queue, handed_over: [] }, isLoading: false }),
+  useCallCenterQueue: () => ({ data: { queue: h.queue, handed_over: [], still_on: h.stillOn }, isLoading: false }),
   useCallCenterOverview: () => ({ data: undefined }),
   useCallCenterCapabilities: () => ({ data: undefined }),
   useCallCenterSettings: () => ({ data: undefined }),
@@ -134,7 +135,7 @@ async function onCallA() {
 }
 
 beforeEach(() => {
-  h.queue = []; h.calls = {}; h.log = []; h.events = []; h.toast.mockClear();
+  h.queue = []; h.stillOn = []; h.calls = {}; h.log = []; h.events = []; h.toast.mockClear();
   h.accept = vi.fn(async (_ws: string, id: string) => ({ ok: true, token: `tok-${id}`, connect: { supported: true, provider: 'livekit' } }));
   h.end = vi.fn(async () => ({ ok: true }));
 });
@@ -364,9 +365,17 @@ describe('a call in progress that is not open here', () => {
     expect(screen.getByText(en.callCenter.desk.callStillOn)).toBeTruthy();
     fireEvent.click(back()!);
     await screen.findByTestId('console');
-    expect(h.accept).toHaveBeenCalledWith('ws-acme', 'a');
+    expect(h.accept).toHaveBeenCalledWith('ws-acme', 'a', true);
     expect(h.console).toMatchObject({ callId: 'a', callType: 'video', token: 'tok-a' });
     expect(back()).toBeNull();
+  });
+
+  it('one this operator handed over and nobody took yet: the desk leads back to it too', async () => {
+    h.stillOn = [caller('a', 'Sara Ahmadi', { state: 'active', assigned_agent_id: 'colleague', transfer_from_agent_id: 'me' })];
+    mount();
+    fireEvent.click(back()!);
+    await screen.findByTestId('console');
+    expect(h.accept).toHaveBeenCalledWith('ws-acme', 'a', true);
   });
 
   it('a colleague\'s, or one already in the line as handed over: no second way in', async () => {

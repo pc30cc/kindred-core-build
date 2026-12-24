@@ -764,16 +764,21 @@ conversationsRouter.post('/send-message', async (req, res) => {
       if (!fileQueued) {
         // The file cannot leave. Its text still does; the send is not
         // reported as delivered, so "Send & resolve" keeps the chat open, and
-        // the message says so in the thread.
-        const marked = {
-          ...(inserted.metadata as Record<string, unknown> | null),
-          channel_delivery: 'failed',
-          channel_delivery_at: new Date().toISOString(),
-          channel_delivery_error: `${(conv as { channel?: string | null }).channel}_file`,
-        };
-        const { error: markErr } = await sb.from('conversation_messages').update({ metadata: marked }).eq('id', inserted.id);
-        if (markErr) console.warn('[conversations/send-message] could not mark the undelivered file:', markErr.message);
-        else inserted = { ...inserted, metadata: marked };
+        // the message of a channel says so in the thread, unless the channel
+        // answered for it already (a repeated request).
+        const channel = String((conv as { channel?: string | null }).channel ?? '');
+        const held = inserted.metadata as Record<string, unknown> | null;
+        if (isBotProvider(channel) && !held?.channel_delivery) {
+          const marked = {
+            ...held,
+            channel_delivery: 'failed',
+            channel_delivery_at: new Date().toISOString(),
+            channel_delivery_error: `${channel}_file`,
+          };
+          const { error: markErr } = await sb.from('conversation_messages').update({ metadata: marked }).eq('id', inserted.id);
+          if (markErr) console.warn('[conversations/send-message] could not mark the undelivered file:', markErr.message);
+          else inserted = { ...inserted, metadata: marked };
+        }
         await dispatchOutboundIfChannelConversation(config, {
           workspaceId: parsed.data.workspace_id,
           conversationId: parsed.data.conversation_id,
@@ -781,7 +786,9 @@ conversationsRouter.post('/send-message', async (req, res) => {
           body: messageBody,
         });
       }
-      dispatch = { accepted: fileQueued, result: mediaResult };
+      // A repeated request finds the text on its way; its file still did not leave.
+      const undelivered = (inserted.metadata as Record<string, unknown> | null)?.channel_delivery === 'failed';
+      dispatch = { accepted: fileQueued && !undelivered, result: mediaResult };
     } else {
       dispatch = await dispatchOutboundIfChannelConversation(config, {
         workspaceId: parsed.data.workspace_id,

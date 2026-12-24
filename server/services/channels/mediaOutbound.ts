@@ -98,6 +98,16 @@ export async function enqueueOutboundMediaIfChannelConversation(
   const chatId = metadata.channel_chat_id as string | undefined;
   if (!integrationId || !chatId) return 'not_a_channel_conversation';
 
+  // First: a repeated request must not call a file that is on its way unable to leave.
+  const { data: existing } = await sb
+    .from('channel_jobs')
+    .select('id')
+    .in('job_type', [botJobType(provider, 'outbound_message'), botJobType(provider, 'outbound_media')])
+    .filter('payload->>message_id', 'eq', input.messageId)
+    .limit(1)
+    .maybeSingle();
+  if (existing) return 'already_enqueued';
+
   const { data: att } = await sb
     .from('conversation_attachments')
     .select('id, workspace_id, mime_type, file_name, status')
@@ -118,15 +128,6 @@ export async function enqueueOutboundMediaIfChannelConversation(
   // own internal base if the absolute host becomes unreachable later.
   const path = `/api/conversation-attachments/${att.id}/public?exp=${exp}&sig=${sig}`;
   const url = `${apiBase.replace(/\/+$/, '')}${path}`;
-
-  const { data: existing } = await sb
-    .from('channel_jobs')
-    .select('id')
-    .in('job_type', [botJobType(provider, 'outbound_message'), botJobType(provider, 'outbound_media')])
-    .filter('payload->>message_id', 'eq', input.messageId)
-    .limit(1)
-    .maybeSingle();
-  if (existing) return 'already_enqueued';
 
   try {
     await enqueueChannelJob(sb, {

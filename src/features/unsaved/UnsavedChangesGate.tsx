@@ -3,8 +3,9 @@
  * item or a link, or by the browser's Back and Forward.
  *
  * Only a move the person makes is held, and only one to another page: a
- * redirect of the panel's own (`replace`: a sign-out, a lost access) and a
- * change of the same page's address pass. Back has already moved the address
+ * redirect of the panel's own (`replace`: a session that ended, a lost access)
+ * and a change of the same page's address pass. A sign-out by hand asks here
+ * too (`askFirst`). Back has already moved the address
  * when the page hears of it, so the address is put back first and the move is
  * made again when the person chooses to leave.
  *
@@ -18,7 +19,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogPortal, DialogTitle,
 } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
-import { hasUnsavedChanges } from './unsavedChanges';
+import { answerWith, hasUnsavedChanges } from './unsavedChanges';
 
 /** Where the router says an entry of the browser's history lies. */
 const indexOf = (state: unknown): number | null => {
@@ -37,6 +38,10 @@ export function UnsavedChangesGate({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     shown.current = { pathname: location.pathname, index: indexOf(window.history.state) };
   }, [location]);
+  useEffect(() => {
+    answerWith((go) => setLeave(() => go));
+    return () => answerWith(null);
+  }, []);
   // Another page is on the screen: there is nothing left to ask.
   useEffect(() => setLeave(null), [location.pathname]);
 

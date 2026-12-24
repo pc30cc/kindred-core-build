@@ -45,4 +45,41 @@ describe('ContactEditDialog', () => {
     rerender(dialog(contact({ id: 'c2', name: 'Bob' })));
     expect(notes().value).toBe('');
   });
+
+  const tagInput = () => screen.getByPlaceholderText('contacts.tagsPlaceholder') as HTMLInputElement;
+  const phone = () => document.querySelectorAll<HTMLInputElement>('input[dir="ltr"]')[1];
+  const saved = () => onSave.mock.calls.at(-1)![0];
+
+  it('a comma or semicolon of either keyboard ends a tag and is never part of one', () => {
+    render(dialog(contact()));
+    const typed = tagInput();
+    fireEvent.change(typed, { target: { value: 'عمده' } });
+    fireEvent.change(typed, { target: { value: 'عمده،' } });
+    expect(typed.value).toBe('');
+    // Pasted: what comes after the last mark is still being written.
+    fireEvent.change(typed, { target: { value: 'a, b؛ c;d' } });
+    expect(typed.value).toBe('d');
+    fireEvent.keyDown(typed, { key: 'Enter' });
+    fireEvent.change(typed, { target: { value: '،' } });
+    fireEvent.change(typed, { target: { value: ' last ' } });
+    fireEvent.blur(typed);
+    fireEvent.click(screen.getByText('contacts.save'));
+    expect(saved().tags).toEqual(['vip', 'عمده', 'a', 'b', 'c', 'd', 'last']);
+  });
+
+  it('a phone that cannot be one is said under its field and not saved; the one the contact has is', () => {
+    onSave.mockClear();
+    render(dialog(contact({ phone: '12' })));
+    fireEvent.click(screen.getByText('contacts.save'));
+    expect(saved().phone).toBe('12');
+    fireEvent.change(phone(), { target: { value: '۱۳' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByText('contacts.save'));
+    expect(screen.getByRole('alert')).toHaveTextContent('contacts.phoneInvalid');
+    expect(onSave).toHaveBeenCalledTimes(1);
+    fireEvent.change(phone(), { target: { value: '۰۹۱۲ ۳۴۵ ۶۷۸۹' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByText('contacts.save'));
+    expect(onSave).toHaveBeenCalledTimes(2);
+  });
 });

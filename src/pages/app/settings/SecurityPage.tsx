@@ -289,12 +289,12 @@ export default function SettingsSecurityPage() {
 
       {/* Active sessions */}
       <Card className="overflow-hidden border-border/60 shadow-sm">
-        <div className="flex items-center justify-between gap-4 border-b border-border/60 px-6 py-4">
+        <div className="flex flex-col items-start gap-3 border-b border-border/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div>
             <h2 className="text-base font-semibold text-foreground">{t('security.activeSessions')}</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">{t('security.activeSessionsHelper')}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="ghost"
               size="sm"
@@ -422,7 +422,7 @@ export default function SettingsSecurityPage() {
 
       {/* Recent login history */}
       <Card className="overflow-hidden border-border/60 shadow-sm">
-        <div className="flex items-center justify-between gap-4 border-b border-border/60 px-6 py-4">
+        <div className="flex flex-col items-start gap-3 border-b border-border/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div>
             <h2 className="text-base font-semibold text-foreground">{t('security.loginHistory')}</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">{t('security.loginHistoryHelper')}</p>

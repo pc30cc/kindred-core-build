@@ -16,6 +16,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { fromLocalInput, toLocalInput } from '@/lib/localDateTime';
 import { cn } from '@/lib/utils';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { weekOrder, weekdayNumber } from '@/lib/weekOrder';
 import {
   SMART_ACTIONS, SMART_CONDITION_FIELDS, SMART_FREQUENCY_MODES, SMART_LIMITS,
@@ -50,6 +51,8 @@ export function SmartRuleEditor({
 }: SmartRuleEditorProps) {
   const { t, dir, locale } = useTranslation();
   const rtl = dir === 'rtl';
+  const [opened] = useState(value);
+  useUnsavedChanges(!sameInput(value, opened));
   const [step, setStep] = useState<Step>('trigger');
   const [contentLocale, setContentLocale] = useState(value.content_config.default_locale);
 

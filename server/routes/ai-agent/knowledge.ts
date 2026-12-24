@@ -39,6 +39,7 @@ import { errorMessage } from '../../lib/errorMessage.js';
 import { resolveKbArticleQuota, isKbQuotaDenied, kbArticleLimitReached } from '../../services/billing/kbArticleQuota.js';
 import { insertWithinPlanLimit } from '../../services/billing/planLimitedInsert.js';
 import { kbSearchText } from '../../services/knowledge-base/widgetSearch.js';
+import { kbFoldPattern } from '../../services/knowledge-base/widgetSuggest.js';
 
 export const knowledgeRouter: Router = express.Router();
 
@@ -54,7 +55,8 @@ function queryNumber(raw: unknown, fallback: number, min: number, max: number): 
 
 // ─── Q&A CRUD ───
 // Newest first, a page at a time (`offset`, `limit`), of one language
-// (`locale`) or with a text in the question or the answer (`q`) when asked.
+// (`locale`) or with a text in the question or the answer (`q`, folded as the
+// articles' search folds it) when asked.
 // `total` is how many match, `counts` what the workspace has in all.
 knowledgeRouter.get('/qna', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
@@ -66,15 +68,13 @@ knowledgeRouter.get('/qna', async (req: Request, res: Response) => {
   const limit = queryNumber(req.query.limit, QNA_PAGE, 1, QNA_PAGE);
   const offset = queryNumber(req.query.offset, 0, 0, 1_000_000);
   const locale = typeof req.query.locale === 'string' ? req.query.locale.trim().slice(0, 10) : '';
-  const search = typeof req.query.q === 'string' ? kbSearchText(req.query.q).trim().slice(0, 200) : '';
+  const search = typeof req.query.q === 'string' ? kbFoldPattern(kbSearchText(req.query.q).trim().slice(0, 200)) : null;
   const listed = () => sb.from('ai_agent_qna').select('*').eq('workspace_id', workspaceId);
   const counted = () => sb.from('ai_agent_qna').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
   const matching = <Q extends ReturnType<typeof listed>>(query: Q): Q => {
     const ofLocale = locale ? query.eq('locale', locale) : query;
     if (!search) return ofLocale;
-    // LIKE's and the filter syntax's own characters stand for any one character.
-    const like = `%${search.replace(/[\\%_*,()"]/g, '_')}%`;
-    return ofLocale.or(`question.ilike.${like},answer.ilike.${like}`);
+    return ofLocale.or(`question.imatch."${search}",answer.imatch."${search}"`);
   };
   const [page, total, all, enabled] = await Promise.all([
     // An import gives its entries one created_at: the id keeps the pages apart.

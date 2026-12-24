@@ -18,6 +18,8 @@ export interface PrivacyJob {
   id: string;
   workspace_id: string | null;
   actor_user_id: string;
+  /** Who asked, by name (the workspace list); null when the account has none or is gone. */
+  actor_name?: string | null;
   subject_type: PrivacySubjectType;
   subject_id: string;
   subject_email_hash: string | null;

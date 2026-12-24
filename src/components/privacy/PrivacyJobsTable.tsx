@@ -23,10 +23,6 @@ function maskEmail(email?: string | null): string {
   return `${head}***@${d}`;
 }
 
-function maskHash(hash?: string | null): string {
-  return hash ? `subject:${hash.slice(0, 8)}…` : '—';
-}
-
 function fmt(dt?: string | null): string {
   return dt ? new Date(dt).toLocaleString() : '—';
 }
@@ -97,25 +93,27 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
           <TableHead>{t('privacy.table.requestedAt')}</TableHead>
           <TableHead>{t('privacy.table.completedAt')}</TableHead>
           <TableHead>{t('common.status')}</TableHead>
-          <TableHead className="text-end">{t('common.actions')}</TableHead>
+          <TableHead className="text-end">{t('privacy.table.take')}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {jobs.map((j) => {
-          const subject = j.resolved_identity?.emails?.[0]
-            ? maskEmail(j.resolved_identity.emails[0])
-            : maskHash(j.subject_email_hash);
+          const email = j.resolved_identity?.emails?.[0];
           return (
             <TableRow key={j.id}>
               <TableCell className="font-medium capitalize">
                 {t(`privacy.action.${j.action}` as TranslationKey)}
-                <span className="ms-1 text-xs text-muted-foreground">({t(`privacy.subjectType.${j.subject_type}` as TranslationKey)})</span>
+                {' '}
+                <span className="text-xs text-muted-foreground">({t(`privacy.subjectType.${j.subject_type}` as TranslationKey)})</span>
               </TableCell>
-              <TableCell className="text-sm">{subject}</TableCell>
+              <TableCell className="text-sm">
+                {/* An erased person has no name or address left: the start of the code their requests share. */}
+                {email ? <bdi dir="ltr">{maskEmail(email)}</bdi>
+                  : j.subject_email_hash ? <bdi dir="ltr" data-latin-digits="" className="font-mono text-xs text-muted-foreground">{j.subject_email_hash.slice(0, 8)}…</bdi>
+                    : '—'}
+              </TableCell>
               {showActor && (
-                <TableCell className="text-xs text-muted-foreground font-mono">
-                  {j.actor_user_id.slice(0, 8)}…
-                </TableCell>
+                <TableCell className="text-xs text-muted-foreground"><bdi>{j.actor_name || '—'}</bdi></TableCell>
               )}
               <TableCell className="text-xs text-muted-foreground">{fmt(j.requested_at)}</TableCell>
               <TableCell className="text-xs text-muted-foreground">{fmt(j.completed_at)}</TableCell>
@@ -128,7 +126,7 @@ export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }
                   </div>
                 )}
               </TableCell>
-              <TableCell className="text-end space-x-1.5">
+              <TableCell className="text-end">
                 {j.action === 'export' && j.status === 'completed' && j.artifact_path && (
                   <Button size="sm" variant="outline" onClick={() => handleDownload(j.id)} className="gap-1.5">
                     <Download className="w-3.5 h-3.5" />

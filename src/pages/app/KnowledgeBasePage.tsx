@@ -16,6 +16,7 @@ import KnowledgeQnaTab from '@/components/app/knowledge/KnowledgeQnaTab';
 import KnowledgeFilesTab from '@/components/app/knowledge/KnowledgeFilesTab';
 import { useKnowledgeAiTabs } from '@/components/app/knowledge/useKnowledgeAiTabs';
 import { isKbAiTab, kbTabFromParam, type KbTab } from '@/components/app/knowledge/knowledgeBaseTabs';
+import { askFirst } from '@/features/unsaved/unsavedChanges';
 import { searchable, textMatcher } from '@/lib/searchText';
 import {
   Plus, Trash2, BookOpen, Search, Eye, ThumbsUp, Globe,
@@ -171,7 +172,7 @@ export default function KnowledgeBasePage() {
       {/* Big, unmistakable section switch — Articles vs Q&A are different
           content types with different consumers; this must never read as
           a minor filter toggle. */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+      <Tabs value={activeTab} onValueChange={(next) => askFirst(() => setActiveTab(next))} activationMode="manual" className="space-y-6">
         <TabsList data-kb-tabs className="h-auto w-full flex-wrap sm:w-auto gap-2 rounded-2xl bg-muted/60 p-2">
           <TabsTrigger value="articles" data-kb-tab="articles" className={TAB_TRIGGER}>
             <BookOpen className="w-5 h-5" /> {t('knowledgeBase.tabs.articles')}

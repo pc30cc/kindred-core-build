@@ -82,7 +82,7 @@ import { listDepartments } from '@/lib/workspace-departments-api';
 import { CALLBACK_TEXT_KEYS, WIDGET_TEXT_GROUPS, WIDGET_TEXT_KEYS, WIDGET_TEXT_MAX } from '@/lib/callWidgetTexts';
 import { useTranslation } from '@/i18n';
 import { SkeletonForm, SkeletonCard, Skeleton } from '@/components/common/Skeletons';
-import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { sameInput as sameValue, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /**
  * One settings group.
@@ -96,8 +96,6 @@ type SettingsDraft = Omit<CallCenterWorkspaceSettings, 'widget_theme' | 'widget_
   widget_default_locale?: string | null;
   pre_call_form_schema: PreCallField[];
 };
-
-const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** `next`, with the fields of `draft` that were changed since `base`. */
 function keepEdits(draft: SettingsDraft, base: SettingsDraft, next: SettingsDraft): SettingsDraft {

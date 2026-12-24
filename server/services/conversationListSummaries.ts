@@ -25,7 +25,7 @@ import { readRows } from '../lib/pagedRows.js';
 import type { AttachmentPreviewKind } from './attachmentPreviewKind.js';
 import { isChannelMenuEvent } from './inboxUnread.js';
 import { isActionableCustomerTurn, isQualifiedCustomerFacingAnswer, type NeedsReplyMessage } from './needsReply.js';
-import { missingFileFields, operatorSystemText, withoutPlaceholderNames } from './operatorSystemText.js';
+import { missingFileFields, operatorErasedText, operatorSystemText, withoutPlaceholderNames } from './operatorSystemText.js';
 import { channelFileEntries, channelFileKind, type MissingFile } from '../../shared/channels/missingFile.js';
 import { deliveryFailureReason, type DeliveryFailureReason } from '../../shared/channels/deliveryFailure.js';
 
@@ -42,6 +42,8 @@ export interface ListPreview {
   attachment_kind?: AttachmentPreviewKind | null;
   system_kind?: string | null;
   system_meta?: Record<string, unknown> | null;
+  /** The visitor's message was erased at their request: `body` says so in the reader's language. */
+  erased?: true;
   /** The customer's files that did not come; `body` is the sentence for them when `body_is_notice`. */
   missing_files?: MissingFile[];
   body_is_notice?: true;
@@ -113,9 +115,11 @@ function previewOf(
 ): ListPreview {
   const isSystem = m.sender_type === 'system';
   const file = fileOf(meta);
+  const erased = operatorErasedText({ ...m, metadata: meta }, readerLocale);
   const undelivered = isSystem ? null : deliveryFailureReason(meta);
   return {
-    body: (isSystem ? operatorSystemText(meta, readerLocale) : null) ?? m.body ?? '',
+    ...(erased !== null ? { erased: true as const } : {}),
+    body: erased ?? (isSystem ? operatorSystemText(meta, readerLocale) : null) ?? m.body ?? '',
     created_at: m.created_at,
     sender_type: m.sender_type,
     sender_id: m.sender_id ?? null,

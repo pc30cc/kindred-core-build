@@ -112,6 +112,7 @@ import { isArtFamilyTheme } from '../../../shared/panelThemes';
 import {
   systemMessageText, attachmentPreviewText,
   type SystemMessageMeta, type AttachmentPreviewKind,
+  erasedMessageText,
 } from '@/lib/systemMessageText';
 import { SystemNoticeRow } from '@/components/inbox/SystemNoticeRow';
 // English placeholder subjects ("New conversation", "Offline message") show
@@ -903,13 +904,13 @@ export default function InboxPage() {
   // (the visitor's, else the widget's), not the operator's panel (I-14).
   const replyLocale: CannedLocale = useMemo(() => conversationReplyLocale({
     visitorTexts: (rawMessages ?? [])
-      .filter((m) => m.sender_type === 'contact')
+      .filter((m) => m.sender_type === 'contact' && !erasedMessageText(m, t))
       .map((m) => m.body)
       .reverse(),
     widgetLocale: workspace?.widget_locale,
     workspaceLocale: workspace?.default_locale,
     operatorLocale,
-  }), [rawMessages, workspace?.widget_locale, workspace?.default_locale, operatorLocale]);
+  }), [t, rawMessages, workspace?.widget_locale, workspace?.default_locale, operatorLocale]);
 
   const trackUseMut = useTrackCannedResponseUse(workspace?.id);
 
@@ -1900,7 +1901,7 @@ export default function InboxPage() {
                         )}>
                           {(() => {
                             const last = conv?.last_message as
-                              | { body: string; missing_files?: MissingFile[] | null; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null }
+                              | { body: string; missing_files?: MissingFile[] | null; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null; erased?: boolean }
                               | null
                               | undefined;
                             // Every system notice is persisted in English and
@@ -1914,6 +1915,7 @@ export default function InboxPage() {
                               );
                               if (localized) return localized;
                             }
+                            if (last?.erased) return t('inbox.system.erased');
                             // Name the operator who actually wrote the last
                             // reply; only fall back to "You" when it was me.
                             const agentLabel = !last ? '' : previewOperatorLabel(
@@ -2521,7 +2523,10 @@ export default function InboxPage() {
               {threadFailed && !rawMessages && (
                 <LoadFailed title={t('inbox.threadLoadFailed')} onRetry={readThreadAgain} />
               )}
-              {rawMessages?.map((msg, idx) => {
+              {rawMessages?.map((row, idx) => {
+                // Erased at the visitor's request: said in the reader's language wherever the text is used below.
+                const erased = erasedMessageText(row, t);
+                const msg = erased ? { ...row, body: erased } : row;
                 const isVisitor = msg.sender_type === 'contact';
                 const isAgent = !isVisitor;
                 const isAi = msg.sender_type === 'ai';

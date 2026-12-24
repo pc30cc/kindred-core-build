@@ -77,6 +77,28 @@ describe('ContactDrawer', () => {
     expect(h.update.mock.calls[0][0]).toMatchObject({ id: 'b', name: 'Bob', email: 'b@example.com', notes: 'note of b', tags: ['b'] });
   });
 
+  it('tags end at a comma or semicolon of either keyboard; a phone that cannot be one is not sent', async () => {
+    Object.assign(h.contacts.a, { phone: '12', tags: ['a;b'] });
+    render(drawer('a'));
+    fireEvent.click(screen.getByText('contacts.edit'));
+    const [, , phone, tags] = Array.from(document.querySelectorAll('input'));
+    // The number the contact has, and the tags nobody touched, are saved as they are.
+    fireEvent.click(screen.getByText('contacts.save'));
+    await waitFor(() => expect(h.update).toHaveBeenCalledTimes(1));
+    expect(h.update.mock.calls[0][0]).toMatchObject({ phone: '12', tags: ['a;b'] });
+    fireEvent.click(await screen.findByText('contacts.edit'));
+    const again = Array.from(document.querySelectorAll('input'));
+    fireEvent.change(phone.isConnected ? phone : again[2], { target: { value: '13' } });
+    fireEvent.click(screen.getByText('contacts.save'));
+    expect(screen.getByRole('alert')).toHaveTextContent('contacts.phoneInvalid');
+    expect(h.update).toHaveBeenCalledTimes(1);
+    fireEvent.change(phone.isConnected ? phone : again[2], { target: { value: '09123456789' } });
+    fireEvent.change(tags.isConnected ? tags : again[3], { target: { value: '،عمده، VIP; a,عمده؛' } });
+    fireEvent.click(screen.getByText('contacts.save'));
+    await waitFor(() => expect(h.update).toHaveBeenCalledTimes(2));
+    expect(h.update.mock.calls[1][0]).toMatchObject({ tags: ['عمده', 'VIP', 'a'] });
+  });
+
   it('opens the conversation that was clicked', () => {
     render(drawer('a'));
     const tab = screen.getByRole('tab', { name: /contacts\.tabChats/ });

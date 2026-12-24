@@ -12,6 +12,7 @@ import { Upload, FileText, ChevronRight, ChevronLeft, Loader2, CheckCircle2, Ale
 import { cn } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { typedTags } from '@/lib/typedTags';
 import { contactSaveError, parseCSV, CONTACT_FIELDS } from './utils';
 import { contactColumn, readCsvFile } from './importFile';
 import { useBulkCreateContacts } from '@/hooks/useContacts';
@@ -39,6 +40,8 @@ type ImportedContact = Partial<Record<TextField, string>> & { tags?: string[]; m
 const FIELD_LABELS: Record<ContactRowField, TranslationKey> = {
   name: 'contacts.colName', email: 'contacts.email', phone: 'contacts.phone', tags: 'contacts.tags', notes: 'contacts.notes',
 };
+/** Between the tags of a cell: what a person types there, and the export's `|`. */
+const TAG_CELL = /[|,\u060C;\u061B\n]/;
 /** Rows a list of the preview shows. */
 const SHOWN_ROWS = 50;
 
@@ -106,7 +109,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
         const val = (row[i] ?? '').trim();
         if (!target || target === '__skip__' || !val) return;
         if (target === 'tags') {
-          c.tags = val.split(/[|,]/).map((tag) => tag.trim()).filter(Boolean);
+          c.tags = typedTags(val, TAG_CELL);
         } else if (target === 'company') {
           c.metadata = { ...c.metadata, company: val };
         } else {

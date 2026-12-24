@@ -33,7 +33,7 @@ import { NotificationCategoriesTab } from '@/components/admin/notifications/Noti
 import { NotificationTemplatesTab } from '@/components/admin/notifications/NotificationTemplatesTab';
 import { NotificationDiagnosticsTab } from '@/components/admin/notifications/NotificationDiagnosticsTab';
 import { NotificationEmailTab } from '@/components/admin/notifications/NotificationEmailTab';
-import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const TABS = [
   { value: 'status', icon: Send },
@@ -67,7 +67,7 @@ export default function AdminNotificationsPage() {
     if (!draft || !saved) return {};
     return Object.fromEntries(
       Object.entries(draft).filter(
-        ([key, value]) => JSON.stringify(value) !== JSON.stringify(saved[key as keyof PushPlatformSettings]),
+        ([key, value]) => !sameInput(value, saved[key as keyof PushPlatformSettings]),
       ),
     );
   }, [draft, data?.settings]);

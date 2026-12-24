@@ -49,6 +49,7 @@ import {
   subjectVisitorIds,
   type Row,
 } from './subject.js';
+import { ERASED_MESSAGE_BODY } from '../../../shared/systemMessages.js';
 import { deleteNotificationJobsAboutConversations } from '../notificationEmail/erasure.js';
 
 // public.sender_type enum = { agent, contact, system, bot, ai }. 'visitor' is
@@ -58,7 +59,6 @@ import { deleteNotificationJobsAboutConversations } from '../notificationEmail/e
 const CONTACT_SENDER_TYPES = ['contact'];
 const CONTACT_SENDER_TYPES_SQL = `(${CONTACT_SENDER_TYPES.join(',')})`;
 
-const REDACTED_BODY = '[deleted by user request]';
 const ANON_VISITOR_PREFIX = 'anon_';
 
 function anonVisitorId(original: string): string {
@@ -604,11 +604,11 @@ export async function runAnonymize(
     .select('id')
     .in('conversation_id', ids)
     .in('sender_type', CONTACT_SENDER_TYPES)
-    .neq('body', REDACTED_BODY), async (rows) => {
+    .neq('body', ERASED_MESSAGE_BODY), async (rows) => {
     for (const ids of slices(rows.map((r) => r.id))) {
       const { error } = await sb
         .from('conversation_messages')
-        .update({ body: REDACTED_BODY, sender_id: null, metadata: { anonymized: true } })
+        .update({ body: ERASED_MESSAGE_BODY, sender_id: null, metadata: { anonymized: true } })
         .in('id', ids);
       check('redacting contact messages', error);
       summary.contact_messages_redacted += ids.length;

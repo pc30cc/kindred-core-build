@@ -1,7 +1,7 @@
 /**
  * Settings → Profile saves each field as it is left, so an answer often
  * arrives while the next field is being typed: it never replaces what the
- * person typed, and the first/last split they chose stays. The password
+ * person typed. The name is one field, as it is stored and shown. The password
  * dialog opens empty however it was closed. A photo that could not be removed
  * is said so.
  */
@@ -38,7 +38,7 @@ beforeEach(() => {
     if (init?.method === 'PATCH') {
       const body = JSON.parse(String(init.body)) as Record<string, string>;
       saves.push(body);
-      if (body.first_name !== undefined) stored.full_name = [body.first_name.trim(), body.last_name.trim()].filter(Boolean).join(' ');
+      if (body.full_name !== undefined) stored.full_name = body.full_name;
       if (body.phone !== undefined) {
         // The server's own check, and the stored form.
         const number = normalizeOwnPhone(body.phone, edition.value);
@@ -67,45 +67,47 @@ async function mount(locale: 'en' | 'fa' = 'en') {
       <I18nProvider initialLocale={locale} initialTranslations={locale === 'fa' ? (fa as unknown as typeof en) : en}><ProfilePage /></I18nProvider>
     </QueryClientProvider>,
   );
-  await waitFor(() => expect(field('firstName')?.value).toBe('Mohammad'));
+  await waitFor(() => expect(field('fullName')?.value).toBe('Mohammad Karimi'));
   return client;
 }
 
 describe('name', () => {
-  it('a last name being typed stays when the first name has been saved', async () => {
+  it('is one field: a first name of two words stays as it was written', async () => {
     await mount();
-    type('firstName', 'Mohammad Reza');
-    fireEvent.blur(field('firstName'));
-    type('lastName', 'Ahmadi');
+    type('fullName', '  Mohammad  Reza Ahmadi ');
+    fireEvent.blur(field('fullName'));
+    await waitFor(() => expect(field('fullName').value).toBe('Mohammad Reza Ahmadi'));
+    expect(saves).toEqual([{ full_name: 'Mohammad Reza Ahmadi' }]);
+    // The name is the stored one: leaving the field again saves nothing.
+    fireEvent.blur(field('fullName'));
     await settle();
-    expect(stored.full_name).toBe('Mohammad Reza Karimi');
-    expect([field('firstName').value, field('lastName').value]).toEqual(['Mohammad Reza', 'Ahmadi']);
-
-    fireEvent.blur(field('lastName'));
-    await settle();
-    expect(stored.full_name).toBe('Mohammad Reza Ahmadi');
-    expect([field('firstName').value, field('lastName').value]).toEqual(['Mohammad Reza', 'Ahmadi']);
-
-    // The name is the stored one: leaving a field again saves nothing.
-    fireEvent.blur(field('firstName'));
-    await settle();
-    expect(saves).toHaveLength(2);
+    expect(saves).toHaveLength(1);
   });
 
-  it('a name changed elsewhere shows in the fields nobody edited', async () => {
+  it('a name being typed stays when a save before it answers', async () => {
+    await mount();
+    type('fullName', 'Reza Karimi');
+    fireEvent.blur(field('fullName'));
+    type('fullName', 'Reza Ahm');
+    await settle();
+    expect(stored.full_name).toBe('Reza Karimi');
+    expect(field('fullName').value).toBe('Reza Ahm');
+  });
+
+  it('a name changed elsewhere shows in the field nobody edited', async () => {
     const client = await mount();
     stored.full_name = 'Sara Karimi';
     await act(async () => { await client.invalidateQueries({ queryKey: ['account', 'me'] }); });
-    await waitFor(() => expect([field('firstName').value, field('lastName').value]).toEqual(['Sara', 'Karimi']));
+    await waitFor(() => expect(field('fullName').value).toBe('Sara Karimi'));
   });
 
   it('a phone number being typed stays when a name save answers', async () => {
     await mount();
-    type('firstName', 'Ali');
-    fireEvent.blur(field('firstName'));
+    type('fullName', 'Ali');
+    fireEvent.blur(field('fullName'));
     type('phone', '+90 530');
     await settle();
-    expect(field('firstName').value).toBe('Ali');
+    expect(field('fullName').value).toBe('Ali');
     expect(field('phone').value).toBe('+90 530');
     type('phone', '+90 530 123 45 67');
     fireEvent.blur(field('phone'));
@@ -159,15 +161,15 @@ describe('an emptied name', () => {
     // Nothing is saved yet: the page says how it saves, not that it did.
     expect(screen.queryByText(A.autoSaved)).toBeNull();
     expect(screen.getByText(A.savesItself)).toBeTruthy();
-    type('firstName', ' ');
-    fireEvent.blur(field('firstName'));
+    type('fullName', ' ');
+    fireEvent.blur(field('fullName'));
     await settle();
     expect(saves).toEqual([]);
     expect(screen.getByRole('alert').textContent).toBe(A.nameRequired);
     expect(screen.queryByText(A.autoSaved)).toBeNull();
     expect(screen.getByText(A.saveError)).toBeTruthy();
-    type('firstName', 'Reza');
-    fireEvent.blur(field('firstName'));
+    type('fullName', 'Reza Karimi');
+    fireEvent.blur(field('fullName'));
     await waitFor(() => expect(stored.full_name).toBe('Reza Karimi'));
     await screen.findByText(A.autoSaved);
     expect(screen.queryByRole('alert')).toBeNull();
@@ -175,7 +177,7 @@ describe('an emptied name', () => {
 
   it('takes no more than the server does', async () => {
     await mount();
-    expect([field('firstName').maxLength, field('lastName').maxLength]).toEqual([60, 60]);
+    expect(field('fullName').maxLength).toBe(120);
   });
 });
 

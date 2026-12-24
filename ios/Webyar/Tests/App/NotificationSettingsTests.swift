@@ -4,23 +4,39 @@ import XCTest
 
 /// Changes to the notification switches made while an earlier one is still
 /// being saved: one save at a time, the newest choice is what is stored and
-/// shown, and a refused save shows what the server holds.
+/// shown, and a refused save shows what the server holds. A save carries only
+/// what was changed, so another phone's changes stay.
 @MainActor
 final class NotificationSettingsTests: XCTestCase {
     /// Answers a save only when told to, so a test can act in between.
     private actor PrefsAPI: TestAPIBase {
         private(set) var stored = NotificationPrefs()
-        private(set) var sent: [NotificationPrefs] = []
+        private var bodies: [[String: Any]] = []
         private var waiting: [CheckedContinuation<Void, Error>] = []
 
         func notificationPrefs() async throws -> NotificationPrefs { stored }
 
-        func updateNotificationPrefs(_ prefs: NotificationPrefs) async throws -> NotificationPrefs {
-            sent.append(prefs)
+        /// As the server does it: a key that is not sent keeps its value.
+        func updateNotificationPrefs(_ changes: NotificationPrefsUpdate) async throws -> NotificationPrefs {
+            let body = try Self.json(changes)
+            bodies.append(body)
             try await withCheckedThrowingContinuation { waiting.append($0) }
-            stored = prefs
-            return prefs
+            let row = try Self.json(stored).merging(body) { $1 }
+            stored = try JSONDecoder().decode(NotificationPrefs.self, from: JSONSerialization.data(withJSONObject: row))
+            return stored
         }
+
+        private static func json(_ value: some Encodable) throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any] ?? [:]
+        }
+
+        /// The settings each save named, in the order the saves were sent.
+        var sent: [[String]] { bodies.map { $0.keys.sorted() } }
+
+        func sentValues(_ key: String) -> [Bool?] { bodies.map { $0[key] as? Bool } }
+
+        /// Another phone of the same operator changes the row.
+        func changeElsewhere(_ edit: @Sendable (inout NotificationPrefs) -> Void) { edit(&stored) }
 
         /// The number of saves on their way.
         var inFlight: Int { waiting.count }
@@ -85,7 +101,7 @@ final class NotificationSettingsTests: XCTestCase {
 
         await api.answer()
         await waitForSave(2)
-        let sent = await api.sent.map(\.pushEmail)
+        let sent = await api.sentValues("push_email")
         XCTAssertEqual(sent, [false, true])
         guard sent.count == 2 else { return }
 
@@ -120,6 +136,28 @@ final class NotificationSettingsTests: XCTestCase {
         await settle { await !api.stored.playSound }
         let after = await api.stored
         XCTAssertFalse(after.playSound)
+    }
+
+    func testASaveLeavesWhatAnotherPhoneChanged() async {
+        await api.changeElsewhere { $0.pushScope = .assigned }
+        model.change(appState: appState) { $0.pushEmail = false }
+        await waitForSave(1)
+        // Changed here, and on the other phone, while the first is on its way.
+        model.change(appState: appState) { $0.playSound = false }
+        await api.changeElsewhere { $0.pushPreview = false }
+        await api.answer()
+        await waitForSave(2)
+        await api.answer()
+        await settle { await !api.stored.playSound }
+
+        let sent = await api.sent
+        XCTAssertEqual(sent, [["push_email"], ["play_sound"]])
+        let stored = await api.stored
+        XCTAssertEqual(stored.pushScope, .assigned)
+        XCTAssertFalse(stored.pushPreview)
+        XCTAssertFalse(stored.pushEmail)
+        await settle { model.prefs == stored }
+        XCTAssertEqual(model.prefs, stored, "the switches show the other phone's changes too")
     }
 
     func testReadingAgainWaitsForTheSaveOnItsWay() async {

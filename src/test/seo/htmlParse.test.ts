@@ -44,6 +44,13 @@ describe('parseHtml — SEO metadata extraction', () => {
     expect(parsed.metaRobots).toBe('noindex, nofollow');
   });
 
+  it('takes the directives of every robots tag, of nothing else', () => {
+    const robotsOf = (...tags: string[]) => parseHtml(`<head>${tags.join('')}</head>`, 'https://example.com/').metaRobots;
+    expect(robotsOf('<meta name="robots" content="index,follow">', '<meta name="description" content="x">', '<meta content=" noindex " name="ROBOTS">')).toBe('index,follow, noindex');
+    expect(robotsOf('<meta name="robots" content="">', '<meta name="robots">', '<meta name="robots" content="nofollow">')).toBe('nofollow');
+    expect(robotsOf('<meta name="description" content="noindex">')).toBeNull();
+  });
+
   it('counts headings correctly', () => {
     expect(parsed.h1).toBe('Main Heading');
     expect(parsed.h1Count).toBe(1);

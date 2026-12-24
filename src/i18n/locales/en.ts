@@ -2079,7 +2079,6 @@ const en = {
     warmGeoCta: 'Warm geo cache',
     warmGeoRunning: 'Warming…',
     warmGeoCooldown: 'Please wait a moment before retrying.',
-    warmGeoNoop: 'Nothing to do — geo provider is {{state}}.',
     warmGeoDone: 'Done · {{enriched}} enriched, {{cached}} cached, {{centroid}} centroid, {{skipped}} skipped',
   },
   knowledgeBase: {
@@ -13638,6 +13637,7 @@ const en = {
         brandNameLabel: 'Your brand name',
         brandNamePlaceholder: 'e.g. Acme Chat',
         competitorsLabel: 'Tracked competitors ({{current}}/{{max}})',
+        limitsUnread: 'The limits of your plan could not be read.',
         competitorPlaceholder: 'Add a competitor name…',
         siteLabel: 'Site (for Web Visibility)',
         sitePlaceholder: 'Select a registered site',

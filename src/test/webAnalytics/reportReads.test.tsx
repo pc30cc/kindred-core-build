@@ -104,6 +104,24 @@ describe('Brand Radar', () => {
     expect(screen.getByText('Globex')).toBeInTheDocument();
   });
 
+  it('limits that could not be read are no limit of zero: it says so, and reads them again', async () => {
+    answers.by = { getSettings: SETTINGS, listTopics: { topics: [] } };
+    brand('settings');
+    expect(await screen.findByRole('alert')).toHaveTextContent(texts.brandRadar.settings.limitsUnread);
+    const competitor = screen.getByPlaceholderText(texts.brandRadar.settings.competitorPlaceholder);
+    const topic = screen.getByRole('button', { name: texts.brandRadar.settings.addTopic });
+    expect(competitor).toBeEnabled();
+    await waitFor(() => expect(topic).toBeEnabled());
+    expect(screen.getByText('Tracked competitors (1/—)')).toBeInTheDocument();
+
+    answers.by.getBrandRadarLimits = { limits: { brand_radar_max_competitors: 1, brand_radar_max_topics: 0 } };
+    fireEvent.click(screen.getByRole('button', { name: en.common.retry }));
+    expect(await screen.findByText('Tracked competitors (1/1)')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(competitor).toBeDisabled();
+    expect(topic).toBeDisabled();
+  });
+
   it.each(['overview', 'aiVisibility', 'webVisibility', 'searchDemand', 'competitors'])('%s: a failed read is not an empty one', async (leaf) => {
     answers.by.getSettings = SETTINGS;
     brand(leaf);
@@ -208,4 +226,10 @@ describe('a delete that failed says so', () => {
     await deleteIt();
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en.common.deleteFailed));
   });
+});
+
+it('funnels whose limit could not be read can be created: the server has the last word', async () => {
+  answers.by = { listFunnels: { funnels: [] } };
+  web('funnels');
+  expect((await screen.findAllByRole('button', { name: new RegExp(texts.webAnalytics.funnels.create, 'i') }))[0]).toBeEnabled();
 });

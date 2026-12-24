@@ -26,7 +26,9 @@
  *   S14 a job that is worked on says so;
  *   S15 an account's own erasure is the deletion of the account: the sign-in,
  *       the memberships, the phone and the devices go with the profile, and an
- *       owner is refused with nothing changed.
+ *       owner is refused with nothing changed;
+ *   S16 an address the person typed that is only noted on their contact is
+ *       theirs, in the mail log too; one another contact has is that contact's.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -633,6 +635,25 @@ suite('privacy jobs cover the subject, whole and alone (real PostgreSQL)', () =>
     const { runAnonymize } = await import('../../../server/services/privacy/anonymizer.js');
     return runAnonymize(config, { ...await jobFor('contact', randomUUID(), 'delete'), workspace_id: null, subject_type: 'user', subject_id: user } as PrivacyJobRow);
   };
+
+  it('S16 the addresses only noted on the contact, but not those another contact has', async () => {
+    const held = await contact('Held', { email: ' Held@example.com ' });
+    const typist = await contact('Typist', { metadata: { unverified_email: 'typed@example.com', other_email: 'second@example.com' } });
+    const guest = await contact('Guest', { email: 'guest@example.com', metadata: { unverified_email: 'Guest@example.com', other_email: 'held@example.com' } });
+    const log = (to: string) => insert('email_logs', { workspace_id: ws, recipient_email: to, template_slug: 'visitor_reply_notice', status: 'sent' });
+    const typed = [await log('typed@example.com'), await log('second@example.com')];
+    const others = [await log('held@example.com'), await log('guest@example.com')];
+
+    const { resolveSubject } = await import('../../../server/services/privacy/identity.js');
+    expect((await resolveSubject(config, ws, 'contact', guest)).emails).toEqual(['guest@example.com', 'Guest@example.com']);
+    expect((await resolveSubject(config, ws, 'contact', held)).emails).toEqual([' Held@example.com ']);
+    const exported = await exportOf('contact', typist);
+    expect(exported.json('email_logs.json').map((r) => r.id).sort()).toEqual([...typed].sort());
+
+    expect(await erase('contact', typist)).toMatchObject({ email_logs_anonymized: 2 });
+    for (const id of typed) expect((await one('email_logs', id)).recipient_email).toMatch(/^anon_[0-9a-f]+@anonymized\.local$/);
+    for (const id of others) expect((await one('email_logs', id)).recipient_email).toMatch(/^(held|guest)@example\.com$/);
+  });
 
   it('S15 erasing one\'s own account deletes the account, and a second run finds it done', async () => {
     const user = randomUUID();

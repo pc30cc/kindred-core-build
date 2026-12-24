@@ -129,6 +129,19 @@ suite('313 — the contact of a signed-in WHMCS customer (real PostgreSQL, the w
     expect(await contact(claiming)).toMatchObject({ name: 'Somebody Else', email: null, metadata: { unverified_email: EMAIL } });
   });
 
+  it('an unconfirmed address the team took off the contact does not come back with the next page', async () => {
+    const { metadataWithoutRemoved } = await import('../../../server/services/widget/claimedIdentity.js');
+    const device = await visitor();
+    const { contactId } = await signIn(device);
+    const row = await contact(contactId) as { email: string; metadata: Row };
+    await q(`UPDATE public.contacts SET email = NULL, metadata = $2::jsonb WHERE id = $1`, [contactId, JSON.stringify(metadataWithoutRemoved(row, row.metadata, 'email'))]);
+    expect(await signIn(device)).toMatchObject({ contactId, changed: false });
+    expect(JSON.stringify(await contact(contactId))).not.toContain(EMAIL);
+    // The address the customer has now is news.
+    await signIn(device, { email: 'new@example.com' });
+    expect(await contact(contactId)).toMatchObject({ email: 'new@example.com' });
+  });
+
   it('two first pages at once end on the same address without an error', async () => {
     const [a, b] = [await visitor(), await visitor()];
     await Promise.all([signIn(a), signIn(b)]);

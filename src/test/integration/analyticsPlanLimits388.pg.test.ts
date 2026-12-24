@@ -3,7 +3,8 @@
  * 388 — a workspace has at most its plan's funnels and AI-visibility topics,
  * also when several are saved at once: counted and written under one lock per
  * workspace. On a real database built by the whole chain, through the real
- * services and data layer.
+ * services and data layer. And, as the same data layer answers it, an event's
+ * conversion rate: of the sessions that began in the range only.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
@@ -77,6 +78,19 @@ suite('388 — funnels and topics within the plan (real PostgreSQL, the whole ch
     expect(asked).toEqual({ id: expect.any(String), workspaceId: ws, label: 'Chat', prompt: 'Which chat tool?', createdAt: expect.any(String) });
     expect(await atOnce([funnel(ws, 1), funnel(other, 1), topic(ws, 1), topic(other, 1)])).toEqual(['limit_reached', 'saved', 'saved', 'topic_limit_reached']);
     expect(await atOnce([funnel(await workspace(), 0)])).toEqual(['limit_reached']);
+  });
+
+  it('an event of a session that began before the range is counted, not in the conversion rate', async () => {
+    const ws = await workspace();
+    const { getTrackedEvents } = await import('../../../server/services/webAnalytics/eventsService.js');
+    const session = async (began: string) => String((await q(
+      `INSERT INTO public.visitor_sessions (workspace_id, visitor_id, started_at, last_seen_at) VALUES ($1, $2, $3, $3) RETURNING id`, [ws, randomUUID(), began]))[0].id);
+    const [before, inside] = [await session('2026-11-30T00:00:00Z'), await session('2026-12-05T10:00:00Z'), await session('2026-12-06T10:00:00Z')];
+    for (const id of [before, inside, inside, null]) {
+      await q(`INSERT INTO public.web_analytics_events (workspace_id, visitor_session_id, event_name, created_at) VALUES ($1, $2, 'signup', '2026-12-07T10:00:00Z')`, [ws, id]);
+    }
+    expect(await getTrackedEvents(config, ws, { startDate: '2026-12-02', endDate: '2026-12-10' }))
+      .toEqual({ rows: [{ eventName: 'signup', count: 4, uniqueSessions: 2, conversionRate: 0.5 }], truncated: false });
   });
 
   it('no limit is a missing or negative one; only the backend\'s role may call them; a second run changes nothing', async () => {

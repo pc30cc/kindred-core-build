@@ -132,7 +132,7 @@ export const STORAGE_CATEGORY_POLICY: Record<StorageCategory, StorageCategoryPol
   },
   email_attachment: {
     countsTowardQuota: true, retention: 'workspace_lifecycle', visibility: 'private', ownerKind: 'workspace', wired: true,
-    notes: 'server/services/email/inbox.ts + server/routes/internalChannels.ts (gmail/yahoo ingest) -> uploadFile() with anyFileType: the only category that keeps a file of any type (outside the storage\'s own list it is stored as application/octet-stream, its type stays on the row). DB-scoped by email_attachments_path_scope_check.',
+    notes: 'server/services/email/inbox.ts + server/routes/internalChannels.ts (gmail/yahoo ingest) -> uploadFile() with anyFileType: the only category that keeps a file of any type (outside the storage\'s own list, and an SVG, it is stored as application/octet-stream, its type stays on the row). DB-scoped by email_attachments_path_scope_check.',
   },
   ai_agent_file: {
     countsTowardQuota: true, retention: 'workspace_lifecycle', visibility: 'private', ownerKind: 'workspace', wired: true,

@@ -583,7 +583,7 @@ export async function sweepExpiredInvitations(
 /**
  * Public reader for routes. Null means there is no such invitation, which ends
  * the wait of the operator who reads it (OperatorCallContext.tsx), so a read
- * that failed throws instead.
+ * that failed throws instead. An id that is no UUID (22P02) names none.
  */
 export async function getInvitationById(
   config: ServerConfig,
@@ -595,6 +595,7 @@ export async function getInvitationById(
     .select('*')
     .eq('id', invitationId)
     .maybeSingle();
+  if (error?.code === '22P02') return null;
   if (error) throw new Error(`call invitation not read: ${error.message}`);
   return (data as CallInvitationRow | null) ?? null;
 }

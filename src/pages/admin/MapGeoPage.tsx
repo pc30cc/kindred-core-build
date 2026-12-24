@@ -17,7 +17,7 @@ import { unknownTilePlaceholders } from '../../../shared/mapTiles';
 import { tileAddressProblem } from '../../../shared/platformFields';
 import { fieldProblemText, refusalText } from '@/lib/refusedFields';
 import { changedPart, withMyChanges } from '@/lib/changedPart';
-import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /**
  * Tile provider presets — all free / no-key sources, picked for visual
@@ -268,10 +268,10 @@ export default function MapGeoPage() {
     }
   };
 
-  /** Compare draft vs persisted for a single section (shallow JSON eq). */
+  /** Compare draft vs persisted for a single section (sameInput). */
   const isDirty = (section: keyof MapGeoSettings): boolean => {
     if (!draft || !settings) return false;
-    return JSON.stringify(draft[section]) !== JSON.stringify(settings[section]);
+    return !sameInput(draft[section], settings[section]);
   };
   useUnsavedChanges(!!draft && (Object.keys(draft) as (keyof MapGeoSettings)[]).some(isDirty));
 

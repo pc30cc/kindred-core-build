@@ -7,13 +7,15 @@
  * @vitest-environment jsdom
  */
 import { useEffect, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 import { UnsavedChangesGate } from '@/features/unsaved/UnsavedChangesGate';
-import { leaveFreely, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { leaveFreely, sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { AuthContextProvider, useAuth } from '@/features/auth/AuthContext';
+import type { AuthProvider } from '@/types/providers';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 
 let signOut: () => void = () => {};
@@ -158,5 +160,62 @@ describe('leaving a page with unsaved changes', () => {
     act(() => signOut());
     expect(await screen.findByText('sign in')).toBeTruthy();
     expect(question()).toBeNull();
+  });
+
+  it('asks before a sign-out by hand, and not when the session ends elsewhere', async () => {
+    let ended: (s: null) => void = () => {};
+    const provider = {
+      getSession: async () => ({ user: { id: 'u1', email: 'a@example.com' } }),
+      onAuthStateChange: (cb: (s: null) => void) => { ended = cb; return () => {}; },
+      signOut: vi.fn(async () => ({ error: null })),
+      signUp: vi.fn(), signIn: vi.fn(), resetPasswordRequest: vi.fn(), updatePassword: vi.fn(),
+    };
+    function Panel() {
+      const { user, signOut: out, isLoading } = useAuth();
+      const [text, setText] = useState('');
+      useUnsavedChanges(!!user && text !== '');
+      if (isLoading) return null;
+      if (!user) return <p>signed out</p>;
+      return <><input aria-label="text" value={text} onChange={(e) => setText(e.target.value)} /><button onClick={() => { void out(); }}>sign out</button></>;
+    }
+    const panel = () => render(
+      <I18nProvider initialLocale="en" initialTranslations={en}>
+        <AuthContextProvider provider={provider as unknown as AuthProvider}>
+          <BrowserRouter><UnsavedChangesGate><Panel /></UnsavedChangesGate></BrowserRouter>
+        </AuthContextProvider>
+      </I18nProvider>,
+    );
+    const first = panel();
+    await screen.findByLabelText('text');
+    type();
+    fireEvent.click(screen.getByText('sign out'));
+    expect(question()).toBeTruthy();
+    fireEvent.click(screen.getByText(en.common.unsavedStay));
+    expect(provider.signOut).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('sign out'));
+    fireEvent.click(screen.getByText(en.common.unsavedLeave));
+    expect(await screen.findByText('signed out')).toBeTruthy();
+    expect(provider.signOut).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    panel();
+    await screen.findByLabelText('text');
+    type();
+    act(() => ended(null));
+    expect(await screen.findByText('signed out')).toBeTruthy();
+    expect(question()).toBeNull();
+  });
+});
+
+describe('what counts as a change', () => {
+  it('a field emptied again is one that never had a value, at any depth', () => {
+    expect(sameInput('', null)).toBe(true);
+    expect(sameInput({ a: 1, title: '' }, { a: 1 })).toBe(true);
+    expect(sameInput({ fa: { title: '' } }, null)).toBe(true);
+    expect(sameInput({ b: 2, a: 1 }, { a: 1, b: 2 })).toBe(true);
+    expect(sameInput({ on: false }, {})).toBe(false);
+    expect(sameInput([], null)).toBe(false);
+    expect(sameInput('', 0)).toBe(false);
+    expect(sameInput('a', '')).toBe(false);
   });
 });

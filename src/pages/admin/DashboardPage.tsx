@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 import { valueAxisWidth } from '@/lib/chartAxis';
 import { cn } from '@/lib/utils';
 import { trailActionWords, trailEntityWords } from '@/lib/adminTrailWords';
@@ -84,7 +86,7 @@ export default function AdminDashboardPage() {
 
   const allQueries = [userCountQ, workspaceCountQ, usersQ, workspacesQ, flagsQ, providersQ, auditQ, businessQ, slaQ, healthQ, alertsQ, perfQ];
   const isRefreshing = allQueries.some((query) => query.isFetching);
-  const hasUnavailableData = allQueries.some((query) => query.isError);
+  const hasUnavailableData = allQueries.some((query) => pollState(query).isError);
   const lastUpdatedAt = Math.max(...allQueries.map((query) => query.dataUpdatedAt || 0));
   const refresh = () => Promise.all(allQueries.map((query) => query.refetch()));
   const business = businessQ.data?.summary;
@@ -136,6 +138,8 @@ export default function AdminDashboardPage() {
 
   const fmt = (value: number | null | undefined) => (value == null ? '—' : number.format(value));
   const shortDate = (value: string | null | undefined) => (value ? new Intl.DateTimeFormat(dateLocale, { dateStyle: 'medium' }).format(new Date(value)) : '—');
+  /** What stands where a read has no answer: a figure is a dash, a list its skeleton or the failure with a retry. */
+  const unread = (query: Parameters<typeof pollState>[0], skeleton: ReactNode) => <ReadPending query={pollState(query)} skeleton={skeleton} />;
   const quickActions = [
     { key: 'users', href: '/admin/users', icon: UserRoundPlus }, { key: 'workspaces', href: '/admin/workspaces', icon: Building2 },
     { key: 'observability', href: '/admin/observability', icon: BarChart3 }, { key: 'billing', href: '/admin/billing', icon: CreditCard },
@@ -152,7 +156,8 @@ export default function AdminDashboardPage() {
         <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-bold tracking-tight text-foreground">{t('admin.dashboard.title' as TranslationKey)}</h1>
-            <PlatformStatus state={platformState} t={t} />
+            {/* "Healthy" is said from the alerts and the workspaces' health, not before they are read. */}
+            {(platformState !== 'healthy' || (alertsQ.data && workspaceHealth)) && <PlatformStatus state={platformState} t={t} />}
           </div>
           <p className="text-sm text-muted-foreground">{t('admin.dashboard.subtitle' as TranslationKey)}</p>
         </div>
@@ -186,8 +191,8 @@ export default function AdminDashboardPage() {
       <section className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <KpiCard href="/admin/users" icon={Users} tone="primary" label={t('admin.dashboard.stats.users' as TranslationKey)} value={fmt(userCountQ.data)} loading={userCountQ.isLoading} foot={t('admin.dashboard.kpi.allTime' as TranslationKey)} />
         <KpiCard href="/admin/workspaces" icon={Building2} tone="violet" label={t('admin.dashboard.stats.workspaces' as TranslationKey)} value={fmt(workspaceCountQ.data)} loading={workspaceCountQ.isLoading} foot={t('admin.dashboard.kpi.allTime' as TranslationKey)} />
-        <KpiCard icon={MessageSquare} tone="sky" label={t('admin.dashboard.business.conversations' as TranslationKey)} value={fmt(business?.new_conversations ?? 0)} loading={businessQ.isLoading} foot={t(`admin.dashboard.ranges.${range}` as TranslationKey)} />
-        <KpiCard icon={CheckCircle2} tone="emerald" label={t('admin.dashboard.business.resolutionRate' as TranslationKey)} value={`${percent.format(resolutionRate)}%`} loading={businessQ.isLoading} foot={t('admin.dashboard.business.resolvedCount' as TranslationKey, { count: number.format(business?.resolved_conversations ?? 0) })} progress={resolutionRate} />
+        <KpiCard icon={MessageSquare} tone="sky" label={t('admin.dashboard.business.conversations' as TranslationKey)} value={fmt(businessQ.data ? business?.new_conversations ?? 0 : null)} loading={businessQ.isLoading} foot={t(`admin.dashboard.ranges.${range}` as TranslationKey)} />
+        <KpiCard icon={CheckCircle2} tone="emerald" label={t('admin.dashboard.business.resolutionRate' as TranslationKey)} value={businessQ.data ? `${percent.format(resolutionRate)}%` : '—'} loading={businessQ.isLoading} foot={t('admin.dashboard.business.resolvedCount' as TranslationKey, { count: fmt(businessQ.data ? business?.resolved_conversations ?? 0 : null) })} progress={businessQ.data ? resolutionRate : undefined} />
       </section>
 
       {/* Activity and health */}
@@ -204,7 +209,7 @@ export default function AdminDashboardPage() {
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-primary" />{t('admin.dashboard.activity.newConversations' as TranslationKey)}</span>
             <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-violet-500" />{t('admin.dashboard.activity.resolved' as TranslationKey)}</span>
           </div>
-          {businessQ.isLoading ? <Skeleton className="h-[260px] w-full rounded-xl" /> : chartData.length ? (
+          {!businessQ.data ? unread(businessQ, <Skeleton className="h-[260px] w-full rounded-xl" />) : chartData.length ? (
             <div className="h-[260px] w-full" dir="ltr">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartData} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
@@ -223,14 +228,14 @@ export default function AdminDashboardPage() {
             </div>
           ) : <EmptyState icon={BarChart3} text={t('admin.dashboard.activity.empty' as TranslationKey)} />}
           <div className="mt-4 grid grid-cols-3 divide-x rounded-xl border bg-muted/30 rtl:divide-x-reverse">
-            <Figure label={t('admin.dashboard.business.messages' as TranslationKey)} value={fmt(business?.messages_sent ?? 0)} />
+            <Figure label={t('admin.dashboard.business.messages' as TranslationKey)} value={fmt(businessQ.data ? business?.messages_sent ?? 0 : null)} />
             <Figure label={t('admin.dashboard.business.firstResponse' as TranslationKey)} value={formatDuration(business?.avg_first_response_p50, locale, t)} />
             <Figure label={t('admin.dashboard.kpi.firstResponseP95' as TranslationKey)} value={formatDuration(business?.avg_first_response_p95, locale, t)} />
           </div>
         </Panel>
 
         <Panel icon={HeartPulse} tone="emerald" title={t('admin.dashboard.health.title' as TranslationKey)} description={t('admin.dashboard.health.description' as TranslationKey)}>
-          {healthQ.isLoading ? <Skeleton className="mx-auto h-[180px] w-[180px] rounded-full" /> : trackedHealth > 0 ? (
+          {!workspaceHealth ? unread(healthQ, <Skeleton className="mx-auto h-[180px] w-[180px] rounded-full" />) : trackedHealth > 0 ? (
             <div className="relative mx-auto h-[190px] max-w-[240px]" dir="ltr">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
@@ -251,7 +256,7 @@ export default function AdminDashboardPage() {
               <li key={item.name} className="flex items-center gap-2.5 text-sm">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: HEALTH_COLORS[index] }} />
                 <span className="flex-1 text-muted-foreground">{item.name}</span>
-                <span className="font-semibold tabular-nums">{number.format(item.value)}</span>
+                <span className="font-semibold tabular-nums">{workspaceHealth ? number.format(item.value) : '—'}</span>
                 <span className="w-12 text-end text-xs text-muted-foreground tabular-nums">{trackedHealth ? `${percent.format((item.value / trackedHealth) * 100)}%` : '—'}</span>
               </li>
             ))}
@@ -266,10 +271,10 @@ export default function AdminDashboardPage() {
           tone={criticalAlerts ? 'rose' : 'amber'}
           title={t('admin.dashboard.alerts.title' as TranslationKey)}
           description={t('admin.dashboard.alerts.description' as TranslationKey)}
-          action={<Badge variant={criticalAlerts ? 'destructive' : 'secondary'} className="tabular-nums">{number.format(activeAlerts.length)}</Badge>}
+          action={<Badge variant={criticalAlerts ? 'destructive' : 'secondary'} className="tabular-nums">{alertsQ.data ? number.format(activeAlerts.length) : '—'}</Badge>}
           footer={<PanelLink to="/admin/observability">{t('admin.dashboard.alerts.manage' as TranslationKey)}</PanelLink>}
         >
-          {alertsQ.isLoading ? <ListSkeleton /> : activeAlerts.length ? (
+          {!alertsQ.data ? unread(alertsQ, <ListSkeleton />) : activeAlerts.length ? (
             <ul className="divide-y">
               {activeAlerts.slice(0, 5).map((alert) => (
                 <li key={alert.id} className="flex items-center gap-3 py-2.5">
@@ -289,7 +294,7 @@ export default function AdminDashboardPage() {
           <div className="grid grid-cols-3 gap-2">
             <PerformanceMetric label={t('admin.dashboard.performance.uptime' as TranslationKey)} value={sla?.uptime_pct == null ? '—' : `${percent.format(sla.uptime_pct)}%`} state={sla?.uptime_pct == null ? 'none' : sla.uptime_pct >= 99 ? 'good' : 'bad'} />
             <PerformanceMetric label={t('admin.dashboard.performance.p95' as TranslationKey)} value={perfTotals.p95 == null ? '—' : `${number.format(Math.round(perfTotals.p95))} ms`} state={perfTotals.p95 == null ? 'none' : perfTotals.p95 < 500 ? 'good' : 'bad'} />
-            <PerformanceMetric label={t('admin.dashboard.performance.errorRate' as TranslationKey)} value={`${percent.format(perfTotals.errorRate)}%`} state={perfTotals.requestCount === 0 ? 'none' : perfTotals.errorRate < 1 ? 'good' : 'bad'} />
+            <PerformanceMetric label={t('admin.dashboard.performance.errorRate' as TranslationKey)} value={perfQ.data ? `${percent.format(perfTotals.errorRate)}%` : '—'} state={perfTotals.requestCount === 0 ? 'none' : perfTotals.errorRate < 1 ? 'good' : 'bad'} />
           </div>
           <div className="mt-4">
             <div className="mb-1.5 flex items-center justify-between text-xs">
@@ -299,8 +304,8 @@ export default function AdminDashboardPage() {
             <Progress value={sla?.realtime_availability_pct ?? 0} className="h-1.5" />
           </div>
           <dl className="mt-4 grid grid-cols-3 gap-2 border-t pt-3 text-center">
-            <SmallMetric label={t('admin.dashboard.performance.requests' as TranslationKey)} value={number.format(perfTotals.requestCount)} />
-            <SmallMetric label={t('admin.dashboard.performance.failovers' as TranslationKey)} value={number.format(sla?.failover_count ?? 0)} />
+            <SmallMetric label={t('admin.dashboard.performance.requests' as TranslationKey)} value={fmt(perfQ.data ? perfTotals.requestCount : null)} />
+            <SmallMetric label={t('admin.dashboard.performance.failovers' as TranslationKey)} value={fmt(slaQ.data ? sla?.failover_count ?? 0 : null)} />
             <SmallMetric label={t('admin.dashboard.performance.recovery' as TranslationKey)} value={formatDuration(sla?.mean_failover_recovery_seconds, locale, t)} />
           </dl>
         </Panel>
@@ -308,7 +313,7 @@ export default function AdminDashboardPage() {
         <Panel icon={Settings2} tone="violet" className="lg:col-span-2 xl:col-span-1" title={t('admin.dashboard.setup.title' as TranslationKey)} description={t('admin.dashboard.setup.description' as TranslationKey)}>
           <div className="grid grid-cols-2 gap-2">
             <SetupTile to="/admin/providers" icon={Plug} label={t('admin.dashboard.stats.activeProviders' as TranslationKey)} value={providersQ.isLoading ? '…' : `${fmt(providerStates.configured)} / ${number.format(providerStates.total)}`} />
-            <SetupTile to="/admin/feature-flags" icon={Flag} label={t('admin.dashboard.stats.enabledFlags' as TranslationKey)} value={flagsQ.isLoading ? '…' : `${number.format(enabledFlags)} / ${number.format(flags.length)}`} />
+            <SetupTile to="/admin/feature-flags" icon={Flag} label={t('admin.dashboard.stats.enabledFlags' as TranslationKey)} value={!flagsQ.data ? (flagsQ.isLoading ? '…' : '—') : `${number.format(enabledFlags)} / ${number.format(flags.length)}`} />
           </div>
           <p className="mb-2 mt-4 text-xs font-medium text-muted-foreground">{t('admin.dashboard.quick.title' as TranslationKey)}</p>
           <div className="grid grid-cols-2 gap-1.5">
@@ -332,7 +337,7 @@ export default function AdminDashboardPage() {
           action={<PanelLink to="/admin/users">{t('admin.dashboard.viewAll' as TranslationKey)}</PanelLink>}
           flush
         >
-          {usersQ.isLoading ? <div className="px-5 pb-5"><ListSkeleton /></div> : usersQ.data?.length ? (
+          {!usersQ.data ? unread(usersQ, <div className="px-5 pb-5"><ListSkeleton /></div>) : usersQ.data?.length ? (
             <ul className="divide-y">
               {usersQ.data.map((user) => (
                 <li key={user.id}>
@@ -365,7 +370,7 @@ export default function AdminDashboardPage() {
           action={<PanelLink to="/admin/workspaces">{t('admin.dashboard.viewAll' as TranslationKey)}</PanelLink>}
           flush
         >
-          {workspacesQ.isLoading ? <div className="px-5 pb-5"><ListSkeleton /></div> : workspacesQ.data?.length ? (
+          {!workspacesQ.data ? unread(workspacesQ, <div className="px-5 pb-5"><ListSkeleton /></div>) : workspacesQ.data?.length ? (
             <ul className="divide-y">
               {workspacesQ.data.map((workspace) => (
                 <li key={workspace.id}>
@@ -398,7 +403,7 @@ export default function AdminDashboardPage() {
         action={<PanelLink to="/admin/audit-logs">{t('admin.dashboard.viewAll' as TranslationKey)}</PanelLink>}
         flush
       >
-        {auditQ.isLoading ? <div className="px-5 pb-5"><ListSkeleton /></div> : auditQ.data?.logs.length ? (
+        {!auditQ.data ? unread(auditQ, <div className="px-5 pb-5"><ListSkeleton /></div>) : auditQ.data?.logs.length ? (
           <ol className="divide-y">
             {auditQ.data.logs.slice(0, 8).map((log) => (
               <li key={log.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-5 py-2.5 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,14rem)_auto]">

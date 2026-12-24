@@ -412,3 +412,14 @@ it('every button of the chat header has a name', () => {
   const nameless = [...header.querySelectorAll('button')].filter((b) => !b.getAttribute('aria-label') && !b.textContent?.trim());
   expect(nameless).toEqual([]);
 });
+
+it('the mark of an assistant-held chat says its words by name and tooltip, icon alone or not', async () => {
+  cleanup();
+  net.rows = [{ ...row('A'), metadata: { ai_state: 'ai_managed' } }];
+  mount();
+  await open('A');
+  const mark = container.querySelector('[data-inbox="chat-header"] [data-inbox="ai-managed"]') as HTMLElement;
+  expect(mark.title).toBe('inbox.aiManaged');
+  expect(mark.textContent).toBe('inbox.aiManaged');
+  expect(mark.querySelector('span')!.className).toContain('sr-only');
+});

@@ -64,6 +64,7 @@ const FIELDS: Record<string, TranslationKey> = {
   shortcut: 'canned.form.shortcut',
   title: 'canned.form.titleLabel',
   body: 'canned.form.body',
+  full_name: 'account.fullName',
   first_name: 'account.firstName',
   last_name: 'account.lastName',
   support_email: 'workspaceInfo.email',

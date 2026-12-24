@@ -64,6 +64,10 @@ export class GscError extends Error {
   }
 }
 
+/** A resource API answered 401: it no longer takes the access token, whatever time that had left. */
+export class GscAccessTokenRefusedError extends GscError {
+  constructor(detail?: string) { super('gsc_auth_failed', undefined, detail); }
+}
 
 export function isGscError(value: unknown): value is GscError {
   return value instanceof GscError;

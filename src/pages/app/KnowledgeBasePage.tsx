@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ReadPending } from '@/components/common/ReadPending';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
@@ -16,6 +17,7 @@ import KnowledgeQnaTab from '@/components/app/knowledge/KnowledgeQnaTab';
 import KnowledgeFilesTab from '@/components/app/knowledge/KnowledgeFilesTab';
 import { useKnowledgeAiTabs } from '@/components/app/knowledge/useKnowledgeAiTabs';
 import { isKbAiTab, kbTabFromParam, type KbTab } from '@/components/app/knowledge/knowledgeBaseTabs';
+import { askFirst } from '@/features/unsaved/unsavedChanges';
 import { searchable, textMatcher } from '@/lib/searchText';
 import {
   Plus, Trash2, BookOpen, Search, Eye, ThumbsUp, Globe,
@@ -83,7 +85,8 @@ export default function KnowledgeBasePage() {
   const listLocale = canSwitchLanguage ? locale : undefined;
   // Every status at once: the counts on top are of all of them, whatever the
   // list below is narrowed to.
-  const { data: articles, isLoading, refetch: refetchArticles } = useKBArticles(workspace?.id, listLocale);
+  const articleList = useKBArticles(workspace?.id, listLocale);
+  const { data: articles, refetch: refetchArticles } = articleList;
 
   const setActiveTab = (value: string) => {
     const next = new URLSearchParams(params);
@@ -121,8 +124,8 @@ export default function KnowledgeBasePage() {
   );
 
   // Visitors' votes from the widget and the help center, on the articles listed.
-  const helpfulVotes = articles?.reduce((sum, a) => sum + (a.feedback?.helpful ?? 0), 0) ?? 0;
-  const publishedCount = articles?.filter((a) => a.status === 'published').length ?? 0;
+  const helpfulVotes = articles?.reduce((sum, a) => sum + (a.feedback?.helpful ?? 0), 0) ?? '—';
+  const publishedCount = articles?.filter((a) => a.status === 'published').length ?? '—';
 
   const statusBadge: Record<string, string> = {
     draft: 'bg-muted text-muted-foreground',
@@ -171,7 +174,7 @@ export default function KnowledgeBasePage() {
       {/* Big, unmistakable section switch — Articles vs Q&A are different
           content types with different consumers; this must never read as
           a minor filter toggle. */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+      <Tabs value={activeTab} onValueChange={(next) => askFirst(() => setActiveTab(next))} activationMode="manual" className="space-y-6">
         <TabsList data-kb-tabs className="h-auto w-full flex-wrap sm:w-auto gap-2 rounded-2xl bg-muted/60 p-2">
           <TabsTrigger value="articles" data-kb-tab="articles" className={TAB_TRIGGER}>
             <BookOpen className="w-5 h-5" /> {t('knowledgeBase.tabs.articles')}
@@ -204,7 +207,7 @@ export default function KnowledgeBasePage() {
           <div data-kb-stats className="grid grid-cols-3 gap-2.5">
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
               <BookOpen className="w-4 h-4 text-primary mb-1" />
-              <div className="text-lg font-bold text-foreground">{articles?.length ?? 0}</div>
+              <div className="text-lg font-bold text-foreground">{articles?.length ?? '—'}</div>
               <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.articles')}</div>
             </div>
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
@@ -256,27 +259,32 @@ export default function KnowledgeBasePage() {
             <div className="px-5 py-4 border-b border-border">
               <h2 data-card-title className="text-sm font-semibold text-foreground">{t('knowledgeBase.allArticles')}</h2>
             </div>
-            {isLoading ? (
-              <div className="p-8 space-y-3">
-                {[1, 2, 3].map((i) => (
-                  <div key={i} className="animate-pulse flex items-center gap-3 px-5 py-3">
-                    <div className="w-8 h-8 rounded-lg bg-muted" />
-                    <div className="flex-1 space-y-2">
-                      <div className="h-3.5 bg-muted rounded w-48" />
-                      <div className="h-2.5 bg-muted rounded w-32" />
-                    </div>
+            {!articles || !filtered ? (
+              <ReadPending
+                query={articleList}
+                skeleton={
+                  <div className="p-8 space-y-3">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="animate-pulse flex items-center gap-3 px-5 py-3">
+                        <div className="w-8 h-8 rounded-lg bg-muted" />
+                        <div className="flex-1 space-y-2">
+                          <div className="h-3.5 bg-muted rounded w-48" />
+                          <div className="h-2.5 bg-muted rounded w-32" />
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            ) : !filtered?.length ? (
+                }
+              />
+            ) : !filtered.length ? (
               <div className="py-16 px-4 text-center">
                 <BookOpen className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
                 <p className="text-sm font-medium text-foreground mb-1 [overflow-wrap:anywhere]">
-                  {!articles?.length
+                  {!articles.length
                     ? t('knowledgeBase.noArticles')
                     : query ? t('knowledgeBase.noMatch', { query }) : t('knowledgeBase.noneInStatus')}
                 </p>
-                {!articles?.length && may.manage && <p className="text-xs text-muted-foreground">{t('knowledgeBase.noArticlesHint')}</p>}
+                {!articles.length && may.manage && <p className="text-xs text-muted-foreground">{t('knowledgeBase.noArticlesHint')}</p>}
               </div>
             ) : (
               <div className="divide-y divide-border/50">

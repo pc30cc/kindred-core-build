@@ -8,6 +8,7 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/hooks/use-toast';
 import { Check, Clock, Globe, Pencil, ShieldCheck, Star, X } from 'lucide-react';
 import { AdminPageHeader, AdminPanel, StatTile, StatusPill } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 
 /** A row of GET /api/admin/management/domains. */
 interface AdminDomainRow {
@@ -27,7 +28,7 @@ export default function AdminDomainsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
 
-  const { data: domains, isLoading } = useQuery({
+  const { data: domains, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin-all-domains'],
     queryFn: async () => {
       const body = await adminFetch<{ domains: AdminDomainRow[] }>('/api/admin/management/domains');
@@ -59,19 +60,22 @@ export default function AdminDomainsPage() {
   const list = domains ?? [];
   const verifiedCount = list.filter((d) => d.verified).length;
   const primaryCount = list.filter((d) => d.is_primary).length;
+  /** A figure is counted from the list; without one there is no zero to show. */
+  const shown = (n: number) => (domains ? n : '—');
 
   return (
     <div className="space-y-6">
       <AdminPageHeader icon={Globe} title={t('admin.domains.title')} description={t('admin.domains.subtitle')} />
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatTile icon={Globe} label={t('adminPages.lookSettings.domains.total')} value={list.length} loading={isLoading} />
-        <StatTile icon={ShieldCheck} tone="success" label={t('adminPages.lookSettings.domains.verified')} value={verifiedCount} loading={isLoading} />
-        <StatTile icon={Clock} tone="warning" label={t('adminPages.lookSettings.domains.pending')} value={list.length - verifiedCount} loading={isLoading} />
-        <StatTile icon={Star} tone="violet" label={t('adminPages.lookSettings.domains.primary')} value={primaryCount} loading={isLoading} />
+        <StatTile icon={Globe} label={t('adminPages.lookSettings.domains.total')} value={shown(list.length)} loading={isLoading} />
+        <StatTile icon={ShieldCheck} tone="success" label={t('adminPages.lookSettings.domains.verified')} value={shown(verifiedCount)} loading={isLoading} />
+        <StatTile icon={Clock} tone="warning" label={t('adminPages.lookSettings.domains.pending')} value={shown(list.length - verifiedCount)} loading={isLoading} />
+        <StatTile icon={Star} tone="violet" label={t('adminPages.lookSettings.domains.primary')} value={shown(primaryCount)} loading={isLoading} />
       </div>
 
       <AdminPanel icon={Globe} title={t('adminPages.lookSettings.domains.listTitle')} description={t('adminPages.lookSettings.domains.listHint')} flush>
+        {isError && !domains ? <div className="p-4"><LoadFailed onRetry={() => void refetch()} /></div> : (
         <Table className="admin-table-cards">
           <TableHeader>
             <TableRow>
@@ -83,10 +87,10 @@ export default function AdminDomainsPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {isLoading && (
+            {!domains && (
               <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t('admin.common.loading')}</TableCell></TableRow>
             )}
-            {(!isLoading && list.length === 0) && (
+            {domains?.length === 0 && (
               <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t('admin.domains.empty')}</TableCell></TableRow>
             )}
             {list.map((d) => (
@@ -156,6 +160,7 @@ export default function AdminDomainsPage() {
             ))}
           </TableBody>
         </Table>
+        )}
       </AdminPanel>
     </div>
   );

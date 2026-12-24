@@ -24,7 +24,7 @@ import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
 import { billingRecipient, formatBillingMoney } from '../billing/account/notify.js';
 import { operatorLocales, operatorMailLocale, type OperatorLocale } from '../operatorLocale.js';
-import { operatorSystemText } from '../operatorSystemText.js';
+import { operatorErasedText, operatorSystemText } from '../operatorSystemText.js';
 import { blockedAccounts } from '../auth/blockedAccounts.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
 import { ANON_CONTACT_NAME } from '../widget/anonymousContact.js';
@@ -764,7 +764,7 @@ async function renderTranscript(config: ServerConfig, conversationId: string, lo
   const rows = ((data ?? []) as Array<{ sender_type: string; body: string | null; created_at: string | null; metadata?: unknown }>).reverse();
   const lines: string[] = [];
   for (const m of rows) {
-    const text = m.sender_type === 'system' ? operatorSystemText(m.metadata, locale) : String(m.body ?? '');
+    const text = m.sender_type === 'system' ? operatorSystemText(m.metadata, locale) : operatorErasedText(m, locale) ?? String(m.body ?? '');
     if (text === null) continue;
     const mark = m.sender_type === 'contact' ? '←' : m.sender_type === 'system' ? '·' : '→';
     lines.push(`${mark} ${text.slice(0, 2000)}`);

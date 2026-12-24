@@ -3,7 +3,7 @@
  *
  * Architecture:
  *   - Reads the merged auth+profile via GET /api/account/me (self-hosted)
- *   - Writes via PATCH /api/account/me (full_name / first/last / preferred_locale / phone)
+ *   - Writes via PATCH /api/account/me (full_name / preferred_locale / phone)
  *   - Avatar upload routes through POST /api/account/avatar which uses the
  *     active storage provider for the user's primary workspace; the file is
  *     persisted under `avatars/<userId>/...` on whichever provider is active
@@ -64,19 +64,11 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react';
+import { ReadPending } from '@/components/common/ReadPending';
 import { SkeletonAvatar, SkeletonForm, SkeletonCard, Skeleton } from '@/components/common/Skeletons';
 
-function splitName(full: string | null | undefined): { first: string; last: string } {
-  if (!full) return { first: '', last: '' };
-  const parts = full.trim().split(/\s+/);
-  if (parts.length === 1) return { first: parts[0], last: '' };
-  return { first: parts[0], last: parts.slice(1).join(' ') };
-}
-
-/** The one stored name two fields make, blanks as splitName reads them. */
-function joinName(first: string, last: string): string {
-  return `${first} ${last}`.trim().replace(/\s+/g, ' ');
-}
+/** The name as it is stored: no blanks around it, single ones inside. */
+const tidyName = (name: string | null | undefined): string => (name ?? '').trim().replace(/\s+/g, ' ');
 
 const SUPPORTED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
@@ -89,43 +81,28 @@ export default function SettingsProfilePage() {
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { data: me, isLoading } = useQuery({
+  const account = useQuery({
     queryKey: ['account', 'me'],
     queryFn: fetchAccountMe,
   });
+  const me = account.data;
 
   // Local form state — initialized from server, autosaved on blur/change.
-  const initial = useMemo(() => {
-    const split = splitName(me?.profile?.full_name ?? null);
-    return {
-      first_name: split.first,
-      last_name: split.last,
-      name: joinName(split.first, split.last),
-      phone: me?.phone ?? '',
-    };
-  }, [me]);
+  const initial = useMemo(() => ({ name: tidyName(me?.profile?.full_name), phone: me?.phone ?? '' }), [me]);
 
-  const [firstName, setFirstName] = useState(initial.first_name);
-  const [lastName, setLastName] = useState(initial.last_name);
+  const [name, setName] = useState(initial.name);
   const [phone, setPhone] = useState(initial.phone);
   const [nameRefused, setNameRefused] = useState(false);
   const [phoneRefused, setPhoneRefused] = useState(false);
 
   // A stored value that changed reaches its own field only, and only while
   // nobody has edited it: one field's save answers while the next is typed.
-  // The server keeps one name, so the split the person typed ("Mary Jane" /
-  // "Smith") stays as long as it makes the stored name.
   const syncedName = useRef(initial.name);
   const syncedPhone = useRef(initial.phone);
   useEffect(() => {
-    const typed = joinName(firstName, lastName);
-    if (typed === initial.name) {
-      syncedName.current = initial.name;
-    } else if (typed === syncedName.current) {
-      syncedName.current = initial.name;
-      setFirstName(initial.first_name);
-      setLastName(initial.last_name);
-    }
+    if (tidyName(name) !== syncedName.current && tidyName(name) !== initial.name) return;
+    syncedName.current = initial.name;
+    setName(initial.name);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the stored name changes, not on typing
   }, [initial.name]);
   useEffect(() => {
@@ -226,13 +203,11 @@ export default function SettingsProfilePage() {
 
   // Save handlers
   const saveName = () => {
-    const unchanged = joinName(firstName, lastName) === initial.name;
-    // Both are required: an emptied one is not saved, and the page says so.
-    // (An account that never had a last name may keep it empty.)
-    const emptied = !firstName.trim() || (!lastName.trim() && Boolean(initial.last_name));
-    setNameRefused(emptied && !unchanged);
-    if (unchanged || emptied) return;
-    update.mutate({ first_name: firstName, last_name: lastName });
+    const next = tidyName(name);
+    // Required: an emptied one is not saved, and the page says so.
+    setNameRefused(!next && Boolean(initial.name));
+    if (!next || next === initial.name) return;
+    update.mutate({ full_name: next });
   };
   const savePhone = () => {
     const typed = phone.trim();
@@ -277,21 +252,28 @@ export default function SettingsProfilePage() {
 
   const [pwOpen, setPwOpen] = useState(false);
 
-  if (isLoading) {
+  // The fields save themselves: they open once what is stored is read, never
+  // empty after a read that failed.
+  if (!me) {
     return (
-      <div className="space-y-5">
-        <div className="rounded-xl border border-border/60 bg-card p-5">
-          <div className="flex items-center gap-4">
-            <SkeletonAvatar size={72} />
-            <div className="min-w-0 flex-1 space-y-2">
-              <Skeleton className="h-4 w-40" />
-              <Skeleton className="h-3 w-56" />
+      <ReadPending
+        query={account}
+        skeleton={
+          <div className="space-y-5">
+            <div className="rounded-xl border border-border/60 bg-card p-5">
+              <div className="flex items-center gap-4">
+                <SkeletonAvatar size={72} />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-56" />
+                </div>
+              </div>
             </div>
+            <SkeletonForm fields={4} />
+            <SkeletonCard lines={3} />
           </div>
-        </div>
-        <SkeletonForm fields={4} />
-        <SkeletonCard lines={3} />
-      </div>
+        }
+      />
     );
   }
 
@@ -426,38 +408,23 @@ export default function SettingsProfilePage() {
           <h2 className="text-base font-semibold text-foreground">{t('account.personalDetails')}</h2>
         </div>
         <div className="grid gap-6 p-6 md:grid-cols-2">
-          <div className="space-y-2 md:col-span-1">
-            <Label htmlFor="firstName" className="text-xs font-medium text-muted-foreground">
-              {t('account.firstName')} *
+          <div className="space-y-2 md:col-span-2">
+            <Label htmlFor="fullName" className="text-xs font-medium text-muted-foreground">
+              {t('account.fullName')} *
             </Label>
             <Input
-              id="firstName"
-              value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
+              id="fullName"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               onBlur={saveName}
-              maxLength={60}
-              aria-invalid={nameRefused && !firstName.trim()}
+              autoComplete="name"
+              maxLength={120}
+              aria-invalid={nameRefused}
             />
-            {nameRefused && !firstName.trim() && (
+            {nameRefused && (
               <p className="text-xs text-destructive" role="alert">{t('account.nameRequired')}</p>
             )}
-            <p className="text-xs text-muted-foreground">{t('account.firstNameHelper')}</p>
-          </div>
-          <div className="space-y-2 md:col-span-1">
-            <Label htmlFor="lastName" className="text-xs font-medium text-muted-foreground">
-              {t('account.lastName')} *
-            </Label>
-            <Input
-              id="lastName"
-              value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
-              onBlur={saveName}
-              maxLength={60}
-              aria-invalid={nameRefused && !lastName.trim()}
-            />
-            {nameRefused && !lastName.trim() && (
-              <p className="text-xs text-destructive" role="alert">{t('account.nameRequired')}</p>
-            )}
+            <p className="text-xs text-muted-foreground">{t('account.fullNameHelper')}</p>
           </div>
           <div className="space-y-2 md:col-span-1">
             <Label htmlFor="email" className="text-xs font-medium text-muted-foreground">

@@ -83,6 +83,19 @@ describe('the Q&A list', () => {
     expect(questions(await list({ q: '\\temp *.txt "quoted"' }))).toEqual(['C:\\temp *.txt "quoted"']);
   });
 
+  it('Arabic letters, half spaces, vowel marks and any digits find the same words', async () => {
+    db.table('ai_agent_qna').push(
+      { ...entry(1), id: 'a', question: 'هزینهٔ ارسال چقدر است؟', answer: 'برای پیگیری، می‌توانید با شمارهٔ ۲۱۵ تماس بگیرید' },
+      { ...entry(1), id: 'b', question: 'İade koşulları', answer: 'كتاب الشحن (٣٠ يوم) [a^b]' },
+    );
+    const found = async (q: string) => ((await list({ q })).body.items as Row[]).map((r) => r.id);
+    for (const q of ['پيگيري', 'هزینه ارسال', 'هزينه‌ٔ  '.trim(), 'میتوانید', 'شماره 215', '٢١٥ تماس']) expect([q, await found(q)]).toEqual([q, ['a']]);
+    for (const q of ['iade', 'İADE', 'کتاب', '(30 یوم) [a^b]']) expect([q, await found(q)]).toEqual([q, ['b']]);
+    expect(await found('هزینه‌ها')).toEqual([]);
+    // Only a joiner: nothing to look for, so the whole list.
+    expect((await list({ q: '\u200c' })).body.total).toBe(1202);
+  });
+
   it('of one language', async () => {
     const res = await list({ locale: 'fa', limit: 2 });
     expect(questions(res)).toEqual(['Question 1199', 'Question 1197']);

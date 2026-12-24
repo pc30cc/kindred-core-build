@@ -461,6 +461,9 @@ same contact never counts). The widget section of these notes describes how Core
   30 minutes (±25%, only in a visible tab), one try and one socket at a time. The loop and every send go on until the
   new connection is live on the conversation on screen, whose thread is then read once. Polling the platform chose
   (`source: 'global_default'`) and the strict policy are left as they are (`retryRealtime` in runtime.js).
+- **A message does not wait for the live connection**: it is a plain request, sent over HTTP once the connection has
+  been in the making for 3 seconds, one at a time in the order written; its thread is polled beside the driver until the
+  driver is live (`docs/REALTIME_REGRESSION_CHECKLIST.md`, point 8).
 - **POST /api/widget/offline-messages**, the away thread's first message (`client_message_id`): while the visitor has
   a live conversation it is written there as that conversation's next visitor message (lifecycle, the platform-off
   restore, routing, the AI's turn, push, the owners' mail; routing posts no notice for it, `quiet`, since the away

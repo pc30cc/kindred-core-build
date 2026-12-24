@@ -1,4 +1,5 @@
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Link, useParams } from 'react-router-dom';
 import { aiAgentApi, type TestRunMetadata } from '@/lib/ai-agent-api';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
@@ -40,6 +41,7 @@ export default function TestRunDetailPage() {
   });
   // Before the early returns below: a hook after them broke the page the
   // moment its run arrived (React's rules of hooks).
+  const { run: suggestOnce } = useOneAtATime();
   const suggestMut = useMutation({
     mutationFn: (runId: string) => aiAgentApi.suggestTestCaseFromTestRun(runId),
     onSuccess: () => toast({ title: t('aiAgent.adv.testRun.toast.suggestedTitle'), description: t('aiAgent.adv.testRun.toast.suggestedDesc') }),
@@ -89,7 +91,7 @@ export default function TestRunDetailPage() {
           <span className="text-sm text-muted-foreground">{t('aiAgent.adv.testRun.confidence', { value: Number(run.confidence).toFixed(2) })}</span>
         )}
         {canSuggest && (
-          <Button size="sm" variant="outline" disabled={suggestMut.isPending} onClick={() => suggestMut.mutate(run.id)}>
+          <Button size="sm" variant="outline" disabled={suggestMut.isPending} onClick={() => void suggestOnce(() => suggestMut.mutateAsync(run.id)).catch(() => {})}>
             {suggestMut.isPending ? t('aiAgent.adv.testRun.suggesting') : t('aiAgent.adv.testRun.suggest')}
           </Button>
         )}

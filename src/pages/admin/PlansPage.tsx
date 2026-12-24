@@ -95,6 +95,7 @@ import { isChannelAllowedInEdition, type Edition } from '../../../shared/edition
 import BillingSettingsPanel from '@/components/admin/BillingSettingsPanel';
 import AiPacksPanel from '@/components/admin/AiPacksPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import {
   capabilityLabel,
   capabilityDescription,
@@ -1168,16 +1169,17 @@ function typedLimitValue(limitKey: string, text: string, isIran: boolean, usdRat
 function useAiCreditRate(editing = false): { usdRate: number | null; loading: boolean; note: string } {
   const { t, locale } = useTranslation();
   const { isIran } = useEdition();
-  const { data, isLoading } = useSimpleBillingSettings();
+  const { data, isError } = useSimpleBillingSettings();
   const published = isIran ? null : data?.ai_usd_rate ?? null;
   const [held, setHeld] = useState(published);
   if (!editing && (held?.rate !== published?.rate || held?.since !== published?.since)) setHeld(published);
   const rate = editing ? held : published;
   if (isIran) return { usdRate: null, loading: false, note: '' };
-  const note = isLoading ? '' : rate
+  // Without the settings the rate is not known, which is not "no rate": the field waits.
+  const note = !data ? (isError ? t('admin.simpleBilling.common.loadFailed') : '') : rate
     ? t('admin.plans.form.creditUsd', { date: rate.since ? formatDate(rate.since, undefined, locale) : '—' })
     : t('admin.plans.form.creditNoRate');
-  return { usdRate: rate?.rate ?? null, loading: isLoading, note };
+  return { usdRate: rate?.rate ?? null, loading: !data, note };
 }
 
 /**
@@ -1241,7 +1243,7 @@ function WorkspacePicker({
 }) {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
-  const { data, isLoading } = useAdminWorkspaces(50, 0, useDeferredValue(search.trim()));
+  const { data, isError, refetch } = useAdminWorkspaces(50, 0, useDeferredValue(search.trim()));
   const workspaces = data ?? [];
   const labelOf = (w: { name: string; slug: string }) => `${w.name} (${w.slug})`;
   const [picked, setPicked] = useState<{ id: string; label: string } | null>(null);
@@ -1276,7 +1278,8 @@ function WorkspacePicker({
           ))}
         </SelectContent>
       </Select>
-      {!isLoading && data && workspaces.length === 0 && (
+      {isError && !data && <LoadFailed onRetry={() => void refetch()} />}
+      {data && workspaces.length === 0 && (
         <p className="text-xs text-muted-foreground">{t('admin.workspacesPage.empty')}</p>
       )}
     </div>
@@ -2231,7 +2234,7 @@ export default function AdminPlansPage() {
   // The Rial (Toman) price is shown and edited in the Iranian edition only.
   const edition = useEdition();
   const shownCurrencies = CURRENCIES.filter((cur) => edition.allowsCurrency(cur));
-  const { data: plans, isLoading } = useAdminPlans();
+  const { data: plans, isLoading, isError: plansFailed, refetch: readPlans } = useAdminPlans();
   const { data: subscriptions, isError: subscriptionsFailed, refetch: readSubscriptions } = useAdminSubscriptions();
   const { data: workspaces } = useAdminWorkspaces();
   const { data: platformConfig } = usePlatformLocales();
@@ -2513,22 +2516,22 @@ export default function AdminPlansPage() {
           icon={Crown}
           tone="info"
           label={t('admin.plans.overview.plans')}
-          value={planList.length.toLocaleString(locale)}
-          hint={t('admin.plans.overview.plansHint', { active: activePlans, hidden: hiddenPlans })}
+          value={plans ? planList.length.toLocaleString(locale) : '—'}
+          hint={plans && t('admin.plans.overview.plansHint', { active: activePlans, hidden: hiddenPlans })}
         />
         <StatTile
           icon={Wallet}
           tone="success"
           label={t('admin.plans.overview.paid')}
-          value={paidPlans.toLocaleString(locale)}
-          hint={t('admin.plans.overview.paidHint', { count: planList.length - paidPlans })}
+          value={plans ? paidPlans.toLocaleString(locale) : '—'}
+          hint={plans && t('admin.plans.overview.paidHint', { count: planList.length - paidPlans })}
         />
         <StatTile
           icon={Users}
           tone="violet"
           label={t('admin.plans.overview.subscriptions')}
-          value={subList.length.toLocaleString(locale)}
-          hint={t('admin.plans.overview.subscriptionsHint', { trialing, pastDue })}
+          value={subscriptions ? subList.length.toLocaleString(locale) : '—'}
+          hint={subscriptions && t('admin.plans.overview.subscriptionsHint', { trialing, pastDue })}
         />
         <StatTile
           icon={TrendingUp}
@@ -2543,11 +2546,11 @@ export default function AdminPlansPage() {
         <AdminTabsList>
           <AdminTabsTrigger value="plans">
             <CreditCard className="h-4 w-4" aria-hidden />
-            {t('admin.plans.tabs.plans', { count: planList.length })}
+            {t('admin.plans.tabs.plans', { count: plans ? planList.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="subscriptions">
             <Users className="h-4 w-4" aria-hidden />
-            {t('admin.plans.tabs.subscriptions', { count: subList.length })}
+            {t('admin.plans.tabs.subscriptions', { count: subscriptions ? subList.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="assign">
             <Shield className="h-4 w-4" aria-hidden />
@@ -2574,7 +2577,7 @@ export default function AdminPlansPage() {
 
         {/* ─── Plans Tab (registry-aware cards) ─── */}
         <TabsContent value="plans" className="space-y-4">
-          {planList.length === 0 ? (
+          {plansFailed && !plans ? <LoadFailed onRetry={() => void readPlans()} /> : planList.length === 0 ? (
             <Card className="border-dashed shadow-none">
               <CardContent className="py-16 text-center text-muted-foreground">
                 <CreditCard className="w-10 h-10 mx-auto mb-3 opacity-30" />
@@ -2637,7 +2640,7 @@ export default function AdminPlansPage() {
             icon={Users}
             tone="violet"
             title={t('admin.plans.overview.subscriptions')}
-            description={t('admin.plans.overview.count', { count: shownSubs.length })}
+            description={t('admin.plans.overview.count', { count: subscriptions ? shownSubs.length : '—' })}
             flush
           >
             <div className="flex flex-col gap-2 border-b bg-muted/20 p-3 sm:flex-row sm:items-center sm:p-4">
@@ -2662,7 +2665,11 @@ export default function AdminPlansPage() {
                 </SelectContent>
               </Select>
             </div>
-            {shownSubs.length === 0 ? (
+            {!subscriptions ? (
+              subscriptionsFailed
+                ? <div className="p-4"><LoadFailed onRetry={() => void readSubscriptions()} /></div>
+                : <Loader2 className="mx-auto my-14 h-6 w-6 animate-spin text-muted-foreground" />
+            ) : shownSubs.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-14 text-center text-sm text-muted-foreground">
                 <Users className="h-8 w-8 opacity-30" aria-hidden />
                 {subList.length === 0 ? t('admin.plans.noSubscriptions') : t('admin.plans.overview.noMatch')}

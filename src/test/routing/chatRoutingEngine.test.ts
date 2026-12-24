@@ -250,6 +250,52 @@ describe('R-01 a conversation no AI will answer is routed at the visitor\'s mess
     expect(c.assigned_to).toBeNull();
   });
 
+  it('the team comes back in the middle of an AI chat: the next message is routed at once, form or not', async () => {
+    settings({ enabled: true, mode: 'auto_reply_when_offline' });
+    state.db.tables.widget_prechat_settings = [{ workspace_id: WS, ask_name: true, ask_email: true, ask_phone: false, prechat_timing: 'after_handoff' }];
+    const write = (c: Row, sender_type: string, metadata: Row = {}) => (state.db.tables.conversation_messages ||= []).push({
+      id: `m-${Math.random()}`, conversation_id: c.id, sender_type, sender_id: sender_type === 'agent' ? BAHAR : null, body: 'text', metadata, created_at: new Date().toISOString(),
+    });
+    const route = (c: Row) => routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: c.id as string });
+
+    // Someone can take it: they have it at once ("X joined" follows with their first reply).
+    state.presence.set(ALI, here());
+    const answered = conversation({ ai_state: 'ai_managed' });
+    write(answered, 'ai', { source: 'ai_agent_intro' });
+    write(answered, 'contact');
+    write(answered, 'ai', { source: 'ai_agent' });
+    write(answered, 'contact');
+    expect(await route(answered)).toEqual({ outcome: 'assigned_auto', assignedTo: ALI });
+    expect(answered.metadata).toMatchObject({ ai_state: null, routing_outcome: 'assigned_auto' });
+    expect(answered.metadata).not.toHaveProperty('routing_pending');
+
+    // Nobody can (all busy): the queue's line, at once. The team leaves
+    // again: the AI answers the next question, routing leaves it alone.
+    state.claimAnswer = () => ({ outcome: 'all_busy', picked_user_id: null });
+    const queued = conversation({ ai_state: 'ai_managed' });
+    write(queued, 'ai', { source: 'ai_agent' });
+    expect((await route(queued))?.outcome).toBe('all_agents_busy');
+    expect(notices(queued.id)).toEqual(['routing_in_queue']);
+    state.claimAnswer = null;
+    state.teamOffline = true;
+    expect(await route(queued)).toBeNull();
+    expect(await routing.aiWillAnswer(config, WS, queued.metadata as Row)).toBe(true);
+    state.teamOffline = false;
+
+    // A person has written in it.
+    const talked = conversation({});
+    write(talked, 'agent');
+    expect((await route(talked))?.outcome).not.toBe('routing_deferred');
+
+    // Only the greeting, or the line that hands over: the form still comes.
+    for (const meta of [{ source: 'ai_agent_intro' }, { source: 'ai_agent', handoff: true }]) {
+      const c = conversation({});
+      write(c, 'ai', meta);
+      write(c, 'contact');
+      expect(await route(c), JSON.stringify(meta)).toEqual({ outcome: 'routing_deferred', assignedTo: null });
+    }
+  });
+
   it('an AI-held thread routing gives to a person leaves the AI\'s queue (it would be hidden from the Inbox)', async () => {
     state.presence.set(ALI, here());
     settings({ enabled: true, mode: 'auto_reply_when_offline' });

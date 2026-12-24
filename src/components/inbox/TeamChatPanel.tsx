@@ -118,14 +118,20 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
     onPeerOpened?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openPeerId]);
-  // No notice for the thread in front of the member.
-  useEffect(() => {
-    setOpenTeamThread(peerId);
-    return () => setOpenTeamThread(null);
-  }, [peerId]);
-
   const colleagues = dirData?.colleagues ?? [];
   const peer: Colleague | undefined = colleagues.find(c => c.user_id === peerId);
+  // The list names who can be written to. Until it answers the chosen thread
+  // waits for it; a colleague it does not name has no thread to show, and a
+  // list that could not be read is shown with its retry.
+  const awaitingList = !!peerId && !dirData && !listFailed;
+  const threadOpen = !!peer || awaitingList;
+  // No notice for the thread in front of the member.
+  const openThreadId = threadOpen ? peerId : null;
+  useEffect(() => {
+    setOpenTeamThread(openThreadId);
+    return () => setOpenTeamThread(null);
+  }, [openThreadId]);
+
   // The kinds of colleague call the plan offers with this colleague (never oneself).
   const callKinds: TeamCallKind[] = teamCall && workspace?.id && user?.id && peer && peer.user_id !== user.id
     ? (['audio', 'video'] as TeamCallKind[]).filter((kind) => teamCallAllowed(plan, kind))
@@ -166,7 +172,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
 
   // Switching colleague drops a voice note still being recorded.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { recorder.cancel(); }, [peerId]);
+  useEffect(() => { recorder.cancel(); }, [openThreadId]);
   // A microphone that was refused or is missing: said, or the button would seem dead.
   useEffect(() => {
     if (recorder.error) toast({ title: t('inbox.micUnavailable'), variant: 'destructive' });
@@ -238,14 +244,14 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
       <div data-inbox="list" className={cn(
         'shrink-0 border-e border-border flex flex-col bg-card',
         onePane ? 'w-full' : 'w-[300px] lg:w-[340px]',
-        onePane && peerId && 'hidden',
+        onePane && threadOpen && 'hidden',
       )}>
         <div data-inbox="list-header" className="p-3 border-b border-border space-y-2.5">
           <div className="flex items-center gap-2">
             <Users data-inbox="list-icon" className="w-[18px] h-[18px] text-primary" />
             <h2 className="text-[15px] font-bold text-foreground">{t('inbox.colleagues') || 'Colleagues'}</h2>
             <span data-inbox="list-count" className="text-[11px] bg-primary/15 text-primary px-1.5 py-0.5 rounded-full font-semibold tabular-nums">
-              {colleagues.length}
+              {dirData ? colleagues.length : '—'}
             </span>
           </div>
           <div data-inbox="search" className="relative">
@@ -361,8 +367,12 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
       </div>
 
       {/* ─── Thread ─── */}
-      <div data-inbox="thread" className={cn('flex-1 flex flex-col bg-background min-w-0', onePane && !peerId ? 'hidden' : 'flex')}>
-        {!peer ? (
+      <div data-inbox="thread" className={cn('flex-1 flex flex-col bg-background min-w-0', onePane && !threadOpen ? 'hidden' : 'flex')}>
+        {awaitingList ? (
+          <div role="status" aria-label={t('common.loading')} className="flex-1 flex items-center justify-center">
+            <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : !peer ? (
           <div className="flex-1 flex flex-col items-center justify-center gap-3 text-center px-6">
             <div data-inbox="list-empty" className="w-16 h-16 rounded-2xl bg-secondary/40 flex items-center justify-center">
               <MessageSquare className="w-8 h-8 text-muted-foreground/40" />

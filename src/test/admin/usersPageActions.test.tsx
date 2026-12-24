@@ -40,7 +40,7 @@ const PLANS = [{ id: 'p', name: 'Startup', slug: 'startup' }, { id: 'f', name: '
 const PROFILE = { id: ID, email: 'user@test.local', full_name: 'Some User', company_name: null, website_domain: null, preferred_locale: 'en', created_at: '2026-01-01T00:00:00Z' };
 
 let calls: string[] = [];
-let subscriptions: () => Response;
+let subscriptions: () => Response | Promise<Response>;
 let phone: Promise<unknown>;
 let plan: () => Response;
 let saved: () => Response;
@@ -371,6 +371,36 @@ describe('assigning and revoking over a running period', () => {
     expect(ask).toHaveTextContent(u.revokeConfirm);
     await waitFor(() => expect(ask).toHaveTextContent(a.confirmPaid));
     expect(calls).toEqual([]);
+  });
+
+  it('a revoke waits for that answer, and goes with the period it was asked about', async () => {
+    runs(inDays(200), 'renewal');
+    const listed = subscriptions;
+    let arrive = (_: Response) => {};
+    subscriptions = () => new Promise<Response>((r) => { arrive = r; });
+    await card();
+    fireEvent.click(screen.getByRole('button', { name: u.revokePlan }));
+    const ask = await screen.findByRole('alertdialog');
+    const confirm = within(ask).getByRole('button', { name: u.confirmAction });
+    fireEvent.click(confirm);
+    expect(confirm).toBeDisabled();
+    expect(calls).toEqual([]);
+    arrive(await listed());
+    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(ask).toHaveTextContent(a.confirmPaid);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.planRevoked));
+    expect(sent).toEqual([{ workspaceId: WS, seen: expect.any(String) }]);
+  });
+
+  it('a list that cannot be read is said, and the revoke can still be answered', async () => {
+    runs(inDays(200), 'renewal');
+    subscriptions = () => json({ error: 'Request failed' }, 500);
+    await card();
+    fireEvent.click(screen.getByRole('button', { name: u.revokePlan }));
+    const ask = await screen.findByRole('alertdialog');
+    await waitFor(() => expect(ask).toHaveTextContent(a.unknown));
+    expect(within(ask).getByRole('button', { name: u.confirmAction })).toBeEnabled();
   });
 });
 

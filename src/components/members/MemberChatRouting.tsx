@@ -42,8 +42,8 @@ export interface MemberChatRoutingControlsProps {
   name: string;
   receivesChats: boolean;
   maxConcurrentChats: number | null;
-  /** The workspace default (widget_settings.default_max_concurrent_chats). */
-  defaultMax: number;
+  /** The workspace default (widget_settings.default_max_concurrent_chats); null while it is not read. */
+  defaultMax: number | null;
   /** The row as the server stored it, after each saved change. */
   onSaved?: (row: MemberChatRoutingRow) => void;
 }
@@ -122,9 +122,9 @@ export function MemberChatRoutingControls({
             inputMode="numeric"
             dir="ltr"
             className="h-7 w-14 px-1 text-center text-xs"
-            aria-label={t('teamDept.chatRouting.maxAria', { name, n: defaultMax })}
-            title={t('teamDept.chatRouting.maxDefault', { n: defaultMax })}
-            placeholder={String(defaultMax)}
+            aria-label={t('teamDept.chatRouting.maxAria', { name, n: defaultMax ?? '—' })}
+            title={t('teamDept.chatRouting.maxDefault', { n: defaultMax ?? '—' })}
+            placeholder={String(defaultMax ?? '—')}
             value={text}
             disabled={!receives}
             aria-invalid={invalid || undefined}

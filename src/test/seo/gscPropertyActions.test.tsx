@@ -2,6 +2,8 @@
  * Linking a Search Console site and disconnecting the account each say when
  * they did not happen, from the first link and from the bar above the report.
  * A full plan changes its property in one step; permissions are words.
+ * A report refused because the access was withdrawn brings the connect button
+ * back, and one that was not read offers to read it again.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -14,7 +16,7 @@ const text = (key: string): string =>
   key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], en) as string ?? key;
 const { toast, api } = vi.hoisted(() => ({
   toast: { success: vi.fn(), error: vi.fn() },
-  api: { link: vi.fn(), disconnect: vi.fn(), properties: [] as unknown[], max: 3 },
+  api: { link: vi.fn(), disconnect: vi.fn(), properties: [] as unknown[], max: 3, connected: true, report: vi.fn() },
 }));
 
 vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: text, dir: 'ltr', locale: 'en' }) }));
@@ -37,25 +39,27 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
   linkGscProperty: api.link,
   disconnectGsc: api.disconnect,
   getGscLimits: async () => ({ limits: { seo_gsc_max_properties: api.max } }),
-  getGscConnection: async () => ({ connection: { connected: true, status: 'active', lastError: null, googleAccountEmail: null }, platformConfigured: true }),
+  getGscConnection: async () => ({ connection: { connected: api.connected, status: api.connected ? 'active' : 'revoked', lastError: null, googleAccountEmail: null }, platformConfigured: true }),
   listGscProperties: async () => ({ properties: api.properties }),
   listGscAvailableSites: async () => ({ sites: [{ siteUrl: 'https://one.example/', permissionLevel: 'siteOwner' }, { siteUrl: 'https://two.example/', permissionLevel: 'siteNewLevel' }] }),
-  queryGscSearchAnalytics: async () => ({ rows: [] }),
+  queryGscSearchAnalytics: api.report,
 }));
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 
 const { SeoApiError } = await import('@/lib/seo-api');
 const { GscInsightsSection } = await import('@/pages/app/seo/GscInsightsSection');
-const open = () => render(
+const open = (page = 'overview') => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter><GscInsightsSection workspaceId="ws-1" subsectionKey="overview" /></MemoryRouter>
+    <MemoryRouter><GscInsightsSection workspaceId="ws-1" subsectionKey={page} /></MemoryRouter>
   </QueryClientProvider>,
 );
 const linked = [{ id: 'p1', siteUrl: 'https://one.example/', isPrimary: true }];
 const errors = en.seo.gsc.errors;
 
 beforeEach(() => {
-  for (const spy of [toast.success, toast.error, api.link, api.disconnect]) spy.mockReset();
+  for (const spy of [toast.success, toast.error, api.link, api.disconnect, api.report]) spy.mockReset();
+  api.report.mockResolvedValue({ rows: [] });
+  api.connected = true;
   api.properties = [];
   api.max = 3;
 });
@@ -104,12 +108,38 @@ describe('Search Console actions', () => {
   it.each([['the first link', [], false], ['the report', linked, true]])('a disconnect that failed says so, from %s', async (_from, properties, asks) => {
     api.properties = properties;
     api.disconnect.mockRejectedValue(new SeoApiError(502, { error: 'gsc_provider_error' }));
-    const { container } = open();
-    if (asks) {
-      await screen.findByRole('button', { name: 'pick https://two.example/' });
-      fireEvent.click(container.querySelector('button.hover\\:text-destructive')!);
-    }
+    open();
+    if (asks) fireEvent.click(await screen.findByRole('button', { name: en.seo.gsc.disconnect }));
     fireEvent.click(await screen.findByRole('button', { name: en.seo.gsc.disconnect }));
     await waitFor(() => expect(toast.error.mock.calls).toEqual([[errors.gsc_provider_error]]));
+  });
+
+  it('a report refused for a withdrawn access brings the connect button back', async () => {
+    api.properties = linked;
+    api.report.mockImplementation(async () => { api.connected = false; throw new SeoApiError(502, { error: 'gsc_token_revoked' }); });
+    open();
+    expect(await screen.findByRole('button', { name: en.seo.gsc.connect.cta })).toBeInTheDocument();
+    expect(screen.getByText(en.seo.gsc.connect.revoked)).toBeInTheDocument();
+  });
+
+  it.each(['overview', 'performance', 'queries', 'devices', 'opportunities'])('%s: a report that was not read says why and is read again', async (page) => {
+    api.properties = linked;
+    api.report.mockRejectedValue(new SeoApiError(502, { error: 'gsc_timeout' }));
+    open(page);
+    expect(await screen.findByText(errors.gsc_timeout)).toBeInTheDocument();
+    api.report.mockResolvedValue({ rows: [] });
+    fireEvent.click(screen.getByRole('button', { name: en.common.retry }));
+    await waitFor(() => expect(screen.queryByText(errors.gsc_timeout)).toBeNull());
+  });
+
+  it('a list of the overview that was not read is no empty one', async () => {
+    api.properties = linked;
+    api.report.mockImplementation(async (_ws: string, _property: string, { dimensions }: { dimensions: string[] }) => {
+      if (dimensions[0] === 'query') throw new SeoApiError(502, { error: 'gsc_timeout' });
+      return { rows: [] };
+    });
+    open();
+    expect(await screen.findByText(errors.gsc_timeout)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText(en.seo.gsc.empty.noData)).toHaveLength(1));
   });
 });

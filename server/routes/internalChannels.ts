@@ -58,7 +58,7 @@ import {
   type TelegramMediaOutcome,
 } from '../services/channels/telegram/mediaIngest.js';
 import { applyLookedUpName } from '../services/channels/contactName.js';
-import { markAvatarChecked } from '../services/channels/telegram/avatarSync.js';
+import { markAvatarChecked, markAvatarLookupFailed } from '../services/channels/telegram/avatarSync.js';
 import { botJobType, enqueueChannelJob, enqueueNextPoll, queueMetrics } from '../services/channels/jobs.js';
 import { BOT_PROVIDER_IDS } from '../../shared/channels/botProviders.js';
 import { processInboundMessage } from '../services/channels/inboundProcessing.js';
@@ -1654,8 +1654,10 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
 
     const payload = (parsed.data.result ?? {}) as unknown as OperationResultPayload;
 
-    // A profile lookup gives the name whether or not the photo came with it.
-    if (operation.operation === 'avatar_fetch' && operation.request.contact_id) {
+    // A profile lookup gives the name whether or not the photo came with it;
+    // one that failed before it had an answer looked nothing up.
+    if (operation.operation === 'avatar_fetch' && operation.request.contact_id
+      && (parsed.data.status === 'succeeded' || payload.profile)) {
       await applyLookedUpName(config, {
         workspaceId: operation.workspace_id,
         contactId: String(operation.request.contact_id),
@@ -1792,6 +1794,9 @@ async function applyOperationFailure(
       }
       break;
     }
+    case 'avatar_fetch':
+      if (operation.request.contact_id) await markAvatarLookupFailed(config, operation.workspace_id, String(operation.request.contact_id));
+      break;
     default:
   }
   await completeOperation(config, operation.id, {
@@ -1826,12 +1831,13 @@ internalChannelsRouter.post(
       if (String(req.query.kind || '') === 'avatar') {
         const contactId = String(operation.request.contact_id ?? '');
         if (!contactId) return res.status(400).json({ error: 'unknown_contact' });
-        await persistContactAvatar(config, {
+        const kept = await persistContactAvatar(config, {
           workspaceId: operation.workspace_id,
           contactId,
           fileKeyHint: String(req.query.file_key_hint || 'photo').replace(/[^\w.-]+/g, '_').slice(0, 120),
           bytes,
         });
+        if (!kept) await markAvatarLookupFailed(config, operation.workspace_id, contactId);
         return res.json({ ok: true });
       }
 

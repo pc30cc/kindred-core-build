@@ -74,9 +74,11 @@ class Query implements PromiseLike<Answer> {
     const prefix = pattern.replace(/%$/, '');
     return this.where((r) => String(r[column]).startsWith(prefix));
   }
-  /** `column.ilike.pattern` filters, any of them. */
+  /** `column.ilike.pattern` and `column.imatch."pattern"` filters, any of them. */
   or(filter: string) {
-    const parts = filter.split(',').map((part) => {
+    const parts = filter.split(/,(?=\w+\.i(?:like|match)\.)/).map((part) => {
+      const [, matched, expression] = part.match(/^(\w+)\.imatch\."([^"\\]*)"$/) ?? [];
+      if (matched) return { column: matched, matches: new RegExp(expression, 'is') };
       const [, column, pattern] = part.match(/^(\w+)\.ilike\.([^,()"]*)$/) ?? [];
       if (!column) throw new Error(`not a filter this helper reads: ${part}`);
       const like = pattern.replace(/[.+^$*?{}|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');

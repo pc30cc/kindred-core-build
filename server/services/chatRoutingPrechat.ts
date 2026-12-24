@@ -17,6 +17,7 @@
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { patchConversationMetadata } from './conversationMetadata.js';
+import { answeredBy } from './conversationRatings.js';
 
 /** How long routing waits for the visitor's pre-chat form before routing anyway. */
 export const PRECHAT_ROUTING_GRACE_MS = 2 * 60_000;
@@ -75,6 +76,20 @@ export async function shouldDeferRoutingForPrechat(
     return !hasReal;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Whether the visitor was already answered here, by the assistant (never its
+ * greeting nor its hand-over line) or by a person: their page shows a
+ * conversation under way, not a form about to come, so their next message is
+ * routed at once. An unreadable answer routes too, as above.
+ */
+export async function visitorAlreadyAnswered(config: ServerConfig, conversationId: string): Promise<boolean> {
+  try {
+    return (await answeredBy(getServiceClient(config), conversationId)) !== null;
+  } catch {
+    return true;
   }
 }
 

@@ -39,6 +39,7 @@ import { SeatLockedBadge, SeatLockedSummary } from '@/components/members/SeatLoc
 import { MemberActionConfirm, type MemberAction } from '@/components/members/MemberActionConfirm';
 import { isSeatLocked, type SeatLockable } from '@/hooks/useOwnSeat';
 import { useAuth } from '@/features/auth/AuthContext';
+import { ReadPending } from '@/components/common/ReadPending';
 import { useTranslation } from '@/i18n';
 import { useTeamPresence, presenceMap } from '@/hooks/useTeamPresence';
 import { PhoneCall } from 'lucide-react';
@@ -146,11 +147,12 @@ export default function TeamDepartmentsPage() {
   const requestIds = useRequestIdBook();
 
   /* ─── Departments ─── */
-  const { data: departments = [], isLoading: loadingDepts } = useQuery({
+  const departmentList = useQuery({
     queryKey: ['workspace-departments', wsId],
     queryFn: () => listDepartments(wsId!),
     enabled: !!wsId,
   });
+  const departments = departmentList.data ?? [];
 
   const [showCreateDept, setShowCreateDept] = useState(false);
   const [editingDept, setEditingDept] = useState<Department | null>(null);
@@ -174,7 +176,7 @@ export default function TeamDepartmentsPage() {
   });
 
   /* ─── Members (customer-facing only) ─── */
-  const { data: allMembers = [], isLoading: loadingMembers } = useQuery({
+  const memberList = useQuery({
     queryKey: ['ws-members', wsId],
     queryFn: async () => {
       const { members } = await teamApi<{ members: WorkspaceMemberRow[] }>(`/api/workspace-members?workspaceId=${wsId}`);
@@ -182,6 +184,8 @@ export default function TeamDepartmentsPage() {
     },
     enabled: !!wsId,
   });
+
+  const allMembers = useMemo(() => memberList.data ?? [], [memberList.data]);
 
   const customerMembers = useMemo(
     () => allMembers.filter((m) => isCustomerFacingRole(m.role)),
@@ -200,7 +204,8 @@ export default function TeamDepartmentsPage() {
   /* ─── Chat routing: the workspace default maximum, the mode, the platform's rules ─── */
   const { data: widgetSettings } = useWidgetSettings(wsId);
   const { data: routingPolicy } = useChatRoutingPolicy(wsId);
-  const defaultMaxChats = widgetSettings?.default_max_concurrent_chats ?? DEFAULT_CHAT_CAPACITY;
+  // Null while the workspace's settings are not read: no number is told then.
+  const defaultMaxChats = widgetSettings === undefined ? null : widgetSettings?.default_max_concurrent_chats ?? DEFAULT_CHAT_CAPACITY;
   const onChatRoutingSaved = (row: MemberChatRoutingRow) => {
     qc.setQueryData<WorkspaceMemberRow[]>(['ws-members', wsId], (rows) =>
       rows?.map((r) => (r.id === row.id
@@ -345,8 +350,8 @@ export default function TeamDepartmentsPage() {
         </div>
 
         <Card className="p-0 overflow-hidden border-border/60">
-          {loadingDepts ? (
-            <div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>
+          {!departmentList.data ? (
+            <ReadPending query={departmentList} skeleton={<div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>} />
           ) : departments.length === 0 ? (
             <div className="p-12 text-center">
               <div className="mx-auto mb-4 w-12 h-12 rounded-full bg-muted/50 flex items-center justify-center">
@@ -423,17 +428,19 @@ export default function TeamDepartmentsPage() {
           </div>
         </div>
 
-        <ChatReceiversNote
-          generalPoolEnabled={routingPolicy?.general_pool_enabled !== false}
-          manual={manualAssignment}
-          defaultMax={defaultMaxChats}
-          behaviourPath={wsPath('/widget')}
-        />
+        {defaultMaxChats !== null && (
+          <ChatReceiversNote
+            generalPoolEnabled={routingPolicy?.general_pool_enabled !== false}
+            manual={manualAssignment}
+            defaultMax={defaultMaxChats}
+            behaviourPath={wsPath('/widget')}
+          />
+        )}
 
         <Card className="overflow-hidden border-border/60">
           <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
             <div className="text-xs text-muted-foreground">
-              {t('teamDept.memberCount', { count: String(customerMembers.length) })}
+              {t('teamDept.memberCount', { count: memberList.data ? String(customerMembers.length) : '—' })}
             </div>
             <div className="relative w-full max-w-xs">
               <Search className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -448,8 +455,8 @@ export default function TeamDepartmentsPage() {
 
           <SeatLockedSummary count={customerMembers.filter(isSeatLocked).length} />
 
-          {loadingMembers ? (
-            <div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>
+          {!memberList.data ? (
+            <ReadPending query={memberList} skeleton={<div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>} />
           ) : visibleMembers.length === 0 ? (
             <div className="py-12 text-center">
               {search ? (

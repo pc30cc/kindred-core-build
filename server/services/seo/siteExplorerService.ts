@@ -21,6 +21,7 @@ import { normalizeExplorerDomain } from './siteResolver.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { resolveExplorerLimits, type SeoExplorerLimits } from './explorerLimits.js';
 import { startSeoRun, type SeoRunKind } from './startRun.js';
+import { readLatestRuns, type LatestRuns } from './latestRun.js';
 import { readCountedPage } from '../../lib/pageParams.js';
 
 export type ExplorerScanLimitReason = 'invalid_domain' | 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available';
@@ -84,6 +85,13 @@ export interface SeoExplorerKeywordScanRow {
   updated_at: string;
 }
 
+/** A domain's newest lookup and the last one that completed; neither for what is no domain. */
+async function latestOfDomain<Row extends { status: string }>(config: ServerConfig, table: string, workspaceId: string, domain: string): Promise<LatestRuns<Row>> {
+  const resolved = normalizeExplorerDomain(domain);
+  if (!resolved) return { latest: null, completed: null };
+  return readLatestRuns<Row>(config, table, { workspace_id: workspaceId, target_domain: resolved.canonicalHost });
+}
+
 /** Starts a lookup within the plan's number of open lookups and the domain's cooldown (startRun.ts). */
 async function startExplorerScan<Row>(
   config: ServerConfig,
@@ -133,19 +141,8 @@ export async function getExplorerBacklinkScan(config: ServerConfig, workspaceId:
   return (data as SeoExplorerBacklinkScanRow | null) ?? null;
 }
 
-export async function getLatestExplorerBacklinkScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<SeoExplorerBacklinkScanRow | null> {
-  const resolved = normalizeExplorerDomain(domain);
-  if (!resolved) return null;
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_explorer_backlink_scans')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('target_domain', resolved.canonicalHost)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoExplorerBacklinkScanRow | null) ?? null;
+export function getLatestExplorerBacklinkScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<LatestRuns<SeoExplorerBacklinkScanRow>> {
+  return latestOfDomain<SeoExplorerBacklinkScanRow>(config, 'seo_explorer_backlink_scans', workspaceId, domain);
 }
 
 export interface ExplorerBacklinkListFilters {
@@ -290,19 +287,8 @@ export async function getExplorerKeywordScan(config: ServerConfig, workspaceId: 
   return (data as SeoExplorerKeywordScanRow | null) ?? null;
 }
 
-export async function getLatestExplorerKeywordScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<SeoExplorerKeywordScanRow | null> {
-  const resolved = normalizeExplorerDomain(domain);
-  if (!resolved) return null;
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_explorer_keyword_scans')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('target_domain', resolved.canonicalHost)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoExplorerKeywordScanRow | null) ?? null;
+export function getLatestExplorerKeywordScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<LatestRuns<SeoExplorerKeywordScanRow>> {
+  return latestOfDomain<SeoExplorerKeywordScanRow>(config, 'seo_explorer_keyword_scans', workspaceId, domain);
 }
 
 export interface ExplorerKeywordResultFilters {
@@ -388,19 +374,8 @@ export async function getExplorerCompetitorScan(config: ServerConfig, workspaceI
   return (data as SeoExplorerCompetitorScanRow | null) ?? null;
 }
 
-export async function getLatestExplorerCompetitorScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<SeoExplorerCompetitorScanRow | null> {
-  const resolved = normalizeExplorerDomain(domain);
-  if (!resolved) return null;
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_explorer_competitor_scans')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('target_domain', resolved.canonicalHost)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoExplorerCompetitorScanRow | null) ?? null;
+export function getLatestExplorerCompetitorScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<LatestRuns<SeoExplorerCompetitorScanRow>> {
+  return latestOfDomain<SeoExplorerCompetitorScanRow>(config, 'seo_explorer_competitor_scans', workspaceId, domain);
 }
 
 export interface ExplorerCompetitorResultFilters {

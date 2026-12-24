@@ -34,6 +34,7 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
 import { downloadCsvText } from '@/lib/csvDownload';
 import { toast } from '@/hooks/use-toast';
+import { useRowWindow, WHOLE_LIST } from '@/features/contacts/useRowWindow';
 import { ContactImportWizard } from '@/features/contacts/ContactImportWizard';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { ChannelBadge, resolveChannelKey } from '@/components/inbox/ChannelBadge';
@@ -42,12 +43,22 @@ import { Skeleton } from '@/components/ui/skeleton';
 import {
   contactSaveError, getDisplayName, timeAgo,
   getCompanyFromMetadata, getLocalizedLocation, getScoreFromMetadata,
-  exportContactsToCSV, matchContacts,
+  exportContactsToCSV, matchContacts, phoneRefused,
 } from '@/features/contacts/utils';
 
 import { NETWORK_BATCH_MAX, useVisitorNetworkBatchByContact } from '@/hooks/useVisitorNetwork';
 
 type SortKey = 'name' | 'email' | 'company' | 'last_active' | 'score';
+
+/**
+ * The list as it stood when a contact was opened from it: coming back finds
+ * the same search, filters, order and place.
+ */
+interface ListView {
+  search: string; filterTag: string | null; filterHasEmail: boolean; filterHasPhone: boolean;
+  sortBy: SortKey; sortDir: 'asc' | 'desc';
+}
+let leftAt: { slug: string | undefined; contact: string; view: ListView } | null = null;
 
 export default function ContactsPage() {
   const { t, dir, locale } = useTranslation();
@@ -82,14 +93,16 @@ export default function ContactsPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [filterTag, setFilterTag] = useState<string | null>(null);
-  const [filterHasEmail, setFilterHasEmail] = useState(false);
-  const [filterHasPhone, setFilterHasPhone] = useState(false);
-  const [sortBy, setSortBy] = useState<SortKey>('last_active');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [came] = useState(() => (leftAt?.slug === wsSlug ? leftAt : null));
+  const [search, setSearch] = useState(came?.view.search ?? '');
+  const [filterTag, setFilterTag] = useState(came?.view.filterTag ?? null);
+  const [filterHasEmail, setFilterHasEmail] = useState(came?.view.filterHasEmail ?? false);
+  const [filterHasPhone, setFilterHasPhone] = useState(came?.view.filterHasPhone ?? false);
+  const [sortBy, setSortBy] = useState<SortKey>(came?.view.sortBy ?? 'last_active');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>(came?.view.sortDir ?? 'desc');
   const [picked, setSelected] = useState<Set<string>>(new Set());
   const [createForm, setCreateForm] = useState({ name: '', email: '', phone: '' });
+  const [createPressed, setCreatePressed] = useState(false);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -193,6 +206,33 @@ export default function ContactsPage() {
   const identityLoading = (id: string) =>
     asked.has(id) && (networkPending || (networkStale && !networkByContact?.[id]));
 
+  // A long list draws the rows near the window. The row with the keyboard's
+  // focus is one of them, wherever the page is scrolled to; so is the one
+  // the person comes back from.
+  const [focusedId, setFocusedId] = useState<string | null>(came?.contact ?? null);
+  const rows = useRowWindow({
+    count: filtered.length,
+    body: rowsRef,
+    focused: useMemo(() => (focusedId ? filtered.findIndex((c) => c.id === focusedId) : -1), [filtered, focusedId]),
+    columnsOf: [locale, canBulk, canTags, networkPending].join(),
+  });
+  const windowed = filtered.length > WHOLE_LIST;
+
+  // Back from a contact: its row stands in the window again.
+  const listed = !!contacts?.length;
+  useEffect(() => {
+    if (!listed) return;
+    leftAt = null;
+    if (!came) return;
+    // In the next frame: the rows drawn first say how tall the others are.
+    const frame = requestAnimationFrame(() => {
+      const row = Array.from(rowsRef.current?.children ?? []).find((r) => r instanceof HTMLElement && r.dataset.contact === came.contact);
+      const box = row?.getBoundingClientRect();
+      if (box && (box.top < 0 || box.bottom > window.innerHeight)) row.scrollIntoView({ block: 'center', inline: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [listed, came]);
+
   const toggleSort = (key: SortKey) => {
     if (sortBy === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     else { setSortBy(key); setSortDir('desc'); }
@@ -214,10 +254,15 @@ export default function ContactsPage() {
 
   const openContact = (id: string) => {
     if (contacts?.find((c) => c.id === id)?.locked) return;
+    leftAt = { slug: wsSlug, contact: id, view: { search, filterTag, filterHasEmail, filterHasPhone, sortBy, sortDir } };
     navigate(`/${wsSlug}/contacts/${id}`);
   };
 
+  // A phone the server would refuse is said once the button was pressed.
+  const badPhone = phoneRefused(createForm.phone);
   const handleCreate = async () => {
+    setCreatePressed(badPhone);
+    if (badPhone) return;
     try {
       await createContact.mutateAsync(createForm);
       setCreateForm({ name: '', email: '', phone: '' });
@@ -255,8 +300,8 @@ export default function ContactsPage() {
   };
 
   const activeFilters = (filterTag ? 1 : 0) + (filterHasEmail ? 1 : 0) + (filterHasPhone ? 1 : 0);
-  const withEmail = contacts?.filter((c) => c.email).length || 0;
-  const withPhone = contacts?.filter((c) => c.phone).length || 0;
+  const withEmail = contacts?.filter((c) => c.email).length ?? '—';
+  const withPhone = contacts?.filter((c) => c.phone).length ?? '—';
 
   return (
     <div data-page="contacts" className="flex flex-col h-full bg-background" dir={dir}>
@@ -270,7 +315,7 @@ export default function ContactsPage() {
                 {t('contacts.title')}
               </h1>
             </div>
-            <Badge variant="secondary" className="text-xs">{filtered.length}</Badge>
+            <Badge variant="secondary" className="text-xs">{contacts ? filtered.length : '—'}</Badge>
           </div>
 
           <div data-page-actions className="flex items-center gap-2 flex-wrap">
@@ -387,7 +432,8 @@ export default function ContactsPage() {
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-xs">{t('contacts.phone')}</Label>
-                    <Input value={createForm.phone} onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))} />
+                    <Input value={createForm.phone} aria-invalid={(createPressed && badPhone) || undefined} onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))} />
+                    {createPressed && badPhone && <p role="alert" className="text-xs text-destructive">{t('contacts.phoneInvalid')}</p>}
                   </div>
                 </div>
                 <DialogFooter>
@@ -432,7 +478,7 @@ export default function ContactsPage() {
         {/* Stat strip */}
         <div data-page-stats className="flex items-center gap-4 mt-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5" /><span>{t('contacts.statTotal', { count: String(contacts?.length || 0) })}</span>
+            <Users className="w-3.5 h-3.5" /><span>{t('contacts.statTotal', { count: String(contacts?.length ?? '—') })}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <Mail className="w-3.5 h-3.5" /><span>{t('contacts.statWithEmail', { count: String(withEmail) })}</span>
@@ -499,7 +545,12 @@ export default function ContactsPage() {
         ) : (
           // The whole table fits a laptop; narrower screens keep the columns that
           // say who a contact is; on a phone the address is under the name.
-          <table className="w-full text-sm max-md:table-fixed max-2xl:[&_td]:px-2 max-2xl:[&_th]:px-2">
+          <table
+            className="w-full text-sm max-md:table-fixed max-2xl:[&_td]:px-2 max-2xl:[&_th]:px-2"
+            style={rows.columns ? { tableLayout: 'fixed' } : undefined}
+            aria-rowcount={windowed ? filtered.length + 1 : undefined}
+          >
+            {rows.columns && <colgroup>{rows.columns.map((width, i) => <col key={i} style={{ width }} />)}</colgroup>}
             <thead className="bg-card sticky top-0 z-10 border-b border-border">
               <tr className="text-[11px] uppercase tracking-wide text-muted-foreground font-semibold">
                 {canBulk && (
@@ -521,13 +572,23 @@ export default function ContactsPage() {
                 <th data-col="preview" className="max-md:hidden w-16 text-center p-3 font-semibold">{t('contacts.colPreview')}</th>
               </tr>
             </thead>
-            <tbody ref={rowsRef}>
-              {filtered.map((c) => {
+            <tbody
+              ref={rowsRef}
+              onFocus={windowed ? (e) => setFocusedId(e.target.closest('tr')?.dataset.contact ?? null) : undefined}
+              onBlur={windowed ? () => setFocusedId(null) : undefined}
+            >
+              {rows.parts.flatMap((part) => ('space' in part ? [
+                <tr key={`space-${part.from}`} aria-hidden data-row-space style={{ height: part.space, padding: 0, background: 'none', boxShadow: 'none' }}>
+                  <td style={{ height: part.space, padding: 0, border: 0, background: 'none' }} />
+                </tr>,
+              ] : filtered.slice(part.from, part.to).map((c, i) => {
+                const rowIndex = windowed ? part.from + i + 2 : undefined;
                 if (c.locked) {
                   return (
                     <LockedContactRow
                       key={c.id}
                       id={c.id}
+                      rowIndex={rowIndex}
                       canBulk={canBulk}
                       canTags={canTags}
                       label={t('contacts.locked.name')}
@@ -546,6 +607,8 @@ export default function ContactsPage() {
                 return (
                   <tr
                     key={c.id}
+                    data-contact={c.id}
+                    aria-rowindex={rowIndex}
                     className={cn(
                       'border-b border-border/50 transition-colors cursor-pointer',
                       isSel ? 'bg-primary/5' : 'hover:bg-secondary/30',
@@ -591,7 +654,7 @@ export default function ContactsPage() {
                       <span dir="ltr" className="block truncate rtl:text-right" data-latin-digits="">{c.email || '—'}</span>
                     </td>
                     <td data-col="source" className="max-lg:hidden p-3">
-                      <SourceBadge info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
+                      <SourceBadge read={!!channels} info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
                     </td>
                     <td data-col="location" className="max-md:hidden p-3 text-muted-foreground">
                       {identityLoading(c.id) ? (
@@ -609,7 +672,7 @@ export default function ContactsPage() {
                       )}
                     </td>
 
-                    <td data-col="company" className="max-lg:hidden p-3 text-muted-foreground">
+                    <td data-col="company" className="max-lg:hidden p-3 text-muted-foreground break-words">
                       {company || <span className="text-muted-foreground/50 italic text-xs">{t('contacts.unknown')}</span>}
                     </td>
                     {canTags && (
@@ -649,7 +712,7 @@ export default function ContactsPage() {
                     </td>
                   </tr>
                 );
-              })}
+              })))}
             </tbody>
           </table>
         )}
@@ -685,8 +748,10 @@ export default function ContactsPage() {
  * clickable and has no checkbox. Deleting older contacts or upgrading
  * unlocks it.
  */
-function LockedContactRow({ id, canBulk, canTags, label, badge, tooltip, since }: {
+function LockedContactRow({ id, rowIndex, canBulk, canTags, label, badge, tooltip, since }: {
   id: string;
+  /** Its place in a list that is not drawn whole. */
+  rowIndex: number | undefined;
   canBulk: boolean;
   canTags: boolean;
   label: string;
@@ -698,6 +763,7 @@ function LockedContactRow({ id, canBulk, canTags, label, badge, tooltip, since }
   return (
     <tr
       data-contact-locked={id}
+      aria-rowindex={rowIndex}
       aria-disabled="true"
       title={tooltip}
       className="border-b border-border/50 cursor-not-allowed select-none"
@@ -798,10 +864,13 @@ function EmptyState({ t, hasContacts, readOnly, canCreate, canImport, onAdd, onI
 }
 
 function SourceBadge({
+  read,
   info,
   metadata,
   t,
 }: {
+  /** Whether the origins are read: until then none is called unknown. */
+  read: boolean;
   info?: { chat: boolean; call: boolean; calls: number };
   metadata?: Record<string, unknown> | null;
   t: (k: TranslationKey, v?: Record<string, string | number>) => string;
@@ -812,6 +881,7 @@ function SourceBadge({
   if (channel !== 'widget') {
     return <ChannelBadge channel={channel} t={t as (k: string) => string} clientPlatform={resolveClientPlatform(metadata)} />;
   }
+  if (!read) return <span className="text-muted-foreground/50 text-xs">—</span>;
   if (!info || (!info.chat && !info.call)) {
     return <span className="text-muted-foreground/50 italic text-xs">{t('contacts.sourceUnknown')}</span>;
   }

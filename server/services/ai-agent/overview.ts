@@ -319,9 +319,9 @@ export async function runDryRun(
 ) {
   const sb = getServiceClient(config);
   const { detectInputLanguageDetailed } = await import('./language.js');
-  const { visitorAllowList, visitorReplyLocale } = await import('./replyLanguage.js');
+  const { visitorAllowList, firstMessageReplyLocale } = await import('./replyLanguage.js');
   const { getPlatformAllowedLocales } = await import('../platformRegion.js');
-  const { detectTopics } = await import('./topics/detector.js');
+  const { detectTopics, topicEvidence } = await import('./topics/detector.js');
   const { loadAiAgentRuntimeConfig } = await import('./runtimeConfig.js');
   const { evaluateRoutingRules, buildRoutingMetadata } = await import('./runtime/routingRuntime.js');
   const { evaluateMessageTriggers, buildTriggerMetadata } = await import('./runtime/triggerRuntime.js');
@@ -334,7 +334,7 @@ export async function runDryRun(
   const langDetail = detectInputLanguageDetailed(input.message, { allowedLocales: allowList });
   const detectedLang = langDetail.language;
   const responseLanguage = input.visitorLocale
-    || (await visitorReplyLocale(config, input.workspaceId, [input.message], allowList)).locale;
+    || await firstMessageReplyLocale(config, input.workspaceId, settings, input.message);
   const decisionTimeline: string[] = ['runtime_config_loaded', 'conversation_state_loaded'];
 
   // Load full runtime config (cached) so the dry-run uses the same evaluators.
@@ -452,7 +452,7 @@ export async function runDryRun(
     ? { action: 'handoff' as const, reason: 'routing_handoff', confidence: 0.95 }
     : decidePreview({
         settings, question: input.message, sources, hybridUsed,
-        topicMatched: (topicResult.detectedTopics || []).length > 0,
+        topicMatched: topicEvidence(topicResult.detectedTopics || []).length > 0,
       });
   decisionTimeline.push('answer_strategy_selected');
 

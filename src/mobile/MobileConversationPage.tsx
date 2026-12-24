@@ -61,7 +61,7 @@ import { ChannelDeliveryFailed } from '@/components/inbox/ChannelDelivery';
 import type { MissingFile } from '../../shared/channels/missingFile';
 import { contactDisplayName, type ContactDisplayT } from '@/lib/contact-display';
 import { formatTime, formatDate } from '@/lib/date';
-import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
+import { erasedMessageText, systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
@@ -471,6 +471,7 @@ export default function MobileConversationPage() {
               );
             }
 
+            const body = erasedMessageText(m, displayT) ?? m.body;
             const atts = m.attachments ?? (m.attachment ? [m.attachment] : []);
             return (
               <div key={m.id}>
@@ -505,9 +506,9 @@ export default function MobileConversationPage() {
                       </div>
                     )}
                     <MissingFiles files={m.missing_files} t={displayT} locale={locale} dir={dir as 'ltr' | 'rtl'} />
-                    {m.body && (
+                    {body && (
                       <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
-                        {m.body}
+                        {body}
                       </p>
                     )}
                     <span className="mt-1 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">

@@ -131,6 +131,32 @@ export function kbFoldIndexed(text: string): { text: string; at: number[] } {
   return { text: out, at };
 }
 
+/** Each folded character with the ones that fold to it («ی» with «ي ى», 5 with «۵ ٥»; «İ» lower-cases to «i»). */
+const KB_FOLD_SOURCES: ReadonlyMap<string, string> = (() => {
+  const sources = new Map([['i', 'i\u0130']]);
+  for (const [from, to] of Object.entries(KB_FOLD_MAP)) sources.set(to, (sources.get(to) ?? to) + from);
+  return sources;
+})();
+/** What kbFoldDrops takes out, as it may stand between two letters of a stored text. */
+const KB_FOLD_DROPPED = '[\u200c\u200d\u0640\u064b-\u065f\u0670]*';
+
+/**
+ * A regular expression (without case, `~*`) that finds in a stored text what
+ * kbFold finds in the folded one: for a table kb_search_folded does not read.
+ * Null when nothing is left to look for. Punctuation is itself; it holds no
+ * quote and no backslash, so it stands between quotes in a PostgREST filter.
+ */
+export function kbFoldPattern(text: string): string | null {
+  const letters = Array.from(kbFold(text).trim());
+  if (!letters.length) return null;
+  return letters.map((ch) => {
+    const sources = KB_FOLD_SOURCES.get(ch);
+    if (sources) return `[${sources}]`;
+    if (/["\\^\]]/.test(ch)) return '.';
+    return /[\p{P}\p{S}]/u.test(ch) ? `[${ch}]` : ch;
+  }).join(KB_FOLD_DROPPED);
+}
+
 /**
  * The words of a draft to search: every punctuation mark, symbol and
  * control character taken out (a draft is a sentence: «کفش؟», «سلام،» and

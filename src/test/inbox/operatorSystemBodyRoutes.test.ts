@@ -241,6 +241,33 @@ describe('GET /api/contacts/:id/conversations', () => {
   });
 });
 
+describe('a message erased at the visitor\'s request', () => {
+  const STORED = '[deleted by user request]';
+  const ERASED = { anonymized: true };
+
+  it("says so in the operator's language in the thread, the list and the contact's page; the stored text stays", async () => {
+    const cid = conversation();
+    message(cid, 'contact', STORED, ERASED);
+    const [thread] = (await get(`/api/conversations/${cid}/messages`)).body.messages as Json[];
+    expect([thread.body, thread.metadata]).toEqual(['این پیام به درخواست بازدیدکننده پاک شده است', ERASED]);
+    const listed = ((await get(`/api/conversations?workspace_id=${WS}&queue=main&scope=all`)).body.conversations as Json[]).find((c) => c.id === cid)!;
+    expect(listed.last_message).toMatchObject({ body: thread.body, erased: true });
+    const [ofContact] = (await get(`/api/contacts/${CONTACT}/conversations`)).body.conversations as Json[];
+    expect(ofContact).toMatchObject({ last_message_body: thread.body, last_message_erased: true });
+    expect(state.db.tables.conversation_messages[0].body).toBe(STORED);
+  });
+
+  it('is not said of any other message', async () => {
+    const cid = conversation();
+    message(cid, 'agent', STORED);
+    message(cid, 'contact', 'سلام');
+    const rows = (await get(`/api/conversations/${cid}/messages`)).body.messages as Json[];
+    expect(rows.map((m) => m.body)).toEqual([STORED, 'سلام']);
+    const listed = ((await get(`/api/conversations?workspace_id=${WS}&queue=main&scope=all`)).body.conversations as Json[]).find((c) => c.id === cid)!;
+    expect(listed.last_message).not.toHaveProperty('erased');
+  });
+});
+
 describe('a customer\'s file that did not come', () => {
   const REFUSED = { fileId: 'f1', kind: 'document', status: 'failed', fileName: 'report.docx', error: 'mime_type_not_allowed:application/zip' };
   const TOLD = [{ name: 'report.docx', kind: 'file', reason: 'kind', limit_mb: null }];

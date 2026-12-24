@@ -65,6 +65,12 @@ describe('the contacts import', () => {
     expect(sent[0].contacts.map((c) => c.name)).toEqual(['Sara']);
   });
 
+  it('a tag cell is divided at any comma, semicolon or bar', async () => {
+    const sent = await importFile('name,tags\nSara,"عمده، VIP; a|b,عمده؛"\n', 200, { ok: true, inserted: 1, skipped_duplicates: 0 });
+    expect(await screen.findByText(en.contacts.importDoneTitle)).toBeTruthy();
+    expect((sent[0].contacts as Array<{ tags?: string[] }>)[0].tags).toEqual(['عمده', 'VIP', 'a', 'b']);
+  });
+
   it('names the refused rows before the import', async () => {
     const w = en.contacts.importWizard;
     // Every row is refused, so the import button stays off and the preview is what is left.
@@ -95,10 +101,11 @@ describe('the contacts import', () => {
     ]) {
       expect([email, refusedContactField({ email }) === null]).toEqual([email, z.string().email().safeParse(email).success]);
     }
+    expect(refusedContactField({ name: 'Sara', phone: '۱۲' })).toBe('phone');
     expect(refusedContactField({ name: 'x'.repeat(201) })).toBe('name');
     expect(refusedContactField({ tags: ['x'.repeat(65)] })).toBe('tags');
     expect(refusedContactField({ notes: 'x'.repeat(10_001) })).toBe('notes');
-    expect(refusedContactField({ name: 'Sara', email: '  ', phone: '0912', tags: ['a'], notes: 'n' })).toBeNull();
+    expect(refusedContactField({ name: 'Sara', email: '  ', phone: '0912 345', tags: ['a'], notes: 'n' })).toBeNull();
   });
 
   it('shows a failure in words', async () => {
@@ -127,8 +134,8 @@ describe('the contacts import', () => {
 describe('a file from Excel', () => {
   // Excel on a Persian (or Turkish) Windows writes `;` between the cells, in the letters of that Windows.
   const bytes = (hex: string) => new Uint8Array(hex.split(' ').map((b) => parseInt(b, 16)));
-  // \u0646\u0627\u0645;\u062A\u0644\u0641\u0646 / \u0639\u0644\u064A;0912, in Windows-1256.
-  const PERSIAN = bytes('e4 c7 e3 3b ca e1 dd e4 0d 0a da e1 ed 3b 30 39 31 32');
+  // \u0646\u0627\u0645;\u062A\u0644\u0641\u0646 / \u0639\u0644\u064A;0912345, in Windows-1256.
+  const PERSIAN = bytes('e4 c7 e3 3b ca e1 dd e4 0d 0a da e1 ed 3b 30 39 31 32 33 34 35');
   // Müşteri;Şehir / Işık;İzmir, in Windows-1254.
   const TURKISH = bytes('4d fc fe 74 65 72 69 3b de 65 68 69 72 0d 0a 49 fe fd 6b 3b dd 7a 6d 69 72');
   const pick = (locale: 'fa' | 'tr' | 'en', dict: typeof en, content: BlobPart) => {

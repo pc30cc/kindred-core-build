@@ -50,6 +50,7 @@ import {
   Moon,
   Smartphone,
 } from 'lucide-react';
+import { ReadPending } from '@/components/common/ReadPending';
 import { SkeletonCard } from '@/components/common/Skeletons';
 
 type PermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
@@ -210,10 +211,11 @@ function EmailSection() {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const { data } = useQuery({
+  const emailPrefs = useQuery({
     queryKey: ['notification-email-prefs'],
     queryFn: fetchNotificationEmailPrefs,
   });
+  const { data } = emailPrefs;
 
   const mutation = useMutation({
     mutationFn: updateNotificationEmailPrefs,
@@ -224,7 +226,7 @@ function EmailSection() {
     },
   });
 
-  if (!data) return null;
+  if (!data) return <ReadPending query={emailPrefs} skeleton={null} />;
 
   const LABELS: Record<NotificationEmailType, { label: string; description?: string }> = {
     unread_messages: {

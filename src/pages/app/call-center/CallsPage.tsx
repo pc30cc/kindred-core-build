@@ -12,7 +12,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { callCenterApi } from '@/lib/call-center-api';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Phone, Video, Search, Copy, Star, Play, Download, Mic, Link as LinkIcon } from 'lucide-react';
+import { Phone, Video, Search, Copy, Star, Play, Download, Mic, Link as LinkIcon } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { useAuth } from '@/features/auth/AuthContext';
 import { cn } from '@/lib/utils';
@@ -20,6 +20,8 @@ import { copyText } from '@/lib/clipboard';
 import { RecordingTimeline } from '@/components/recordings/RecordingTimeline';
 import { useTranslation } from '@/i18n';
 import { readableError } from '@/lib/errorText';
+import { pollState } from '@/lib/queryRetry';
+import { ReadPending } from '@/components/common/ReadPending';
 import {
   callActionErrorMessage, callEventLabel, callStateLabel, endReasonLabel, isVideoRecording, recordingStateLabel, recordingTypeLabel,
 } from '@/features/calls/callLabels';
@@ -463,7 +465,8 @@ export default function CallsPage() {
   // The ticked calls on screen: what the button counts is what it exports.
   // One the filter hides stays ticked for when it is shown again.
   const exportable = filtered.filter((c) => pickedCalls.has(c.id)).map((c) => c.id);
-  const { data: detail } = useCallCenterCall(workspace?.id, selected);
+  const selectedCall = useCallCenterCall(workspace?.id, selected);
+  const { data: detail } = selectedCall;
 
   const [ending, setEnding] = useState(false);
   /** A colleague's call a lead asked to end: the question names the colleague first. */
@@ -520,6 +523,9 @@ export default function CallsPage() {
     }
     return { answered, missed, rejected, avg: durCount ? Math.round(totalDur / durCount) : null };
   }, [filtered]);
+
+  /** Totals of calls nobody could read are a dash: 0 is an answer. */
+  const shown = (n: number) => (log.data ? n : '—');
 
   function toggleCallPick(id: string, next: boolean) {
     setPickedCalls((prev) => {
@@ -646,15 +652,15 @@ export default function CallsPage() {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <MetricTile
-          label={t('callCenter.calls.summary.answered')} value={summary.answered}
+          label={t('callCenter.calls.summary.answered')} value={shown(summary.answered)}
           tone={summary.answered > 0 ? 'success' : 'neutral'} size="sm"
         />
         <MetricTile
-          label={t('callCenter.calls.summary.missed')} value={summary.missed}
+          label={t('callCenter.calls.summary.missed')} value={shown(summary.missed)}
           tone={summary.missed > 0 ? 'danger' : 'neutral'} size="sm"
         />
         <MetricTile
-          label={t('callCenter.calls.summary.rejectedCancelled')} value={summary.rejected}
+          label={t('callCenter.calls.summary.rejectedCancelled')} value={shown(summary.rejected)}
           tone={summary.rejected > 0 ? 'warning' : 'neutral'} size="sm"
         />
         <MetricTile
@@ -788,12 +794,10 @@ export default function CallsPage() {
             {filtered.length === 0 && (
               <tr>
                 <td colSpan={8}>
-                  {log.isError ? (
-                    <EmptyState icon={AlertTriangle} title={t('callCenter.calls.loadFailed')} />
-                  ) : log.data ? (
+                  {log.data ? (
                     <EmptyState icon={Search} title={t('callCenter.calls.noMatches')} />
                   ) : (
-                    <PanelSkeleton rows={3} className="p-3" />
+                    <ReadPending query={log} title={t('callCenter.calls.loadFailed')} skeleton={<PanelSkeleton rows={3} className="p-3" />} />
                   )}
                 </td>
               </tr>
@@ -822,6 +826,7 @@ export default function CallsPage() {
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
         <SheetContent className="w-[480px] sm:max-w-[480px] overflow-y-auto">
           <SheetHeader><SheetTitle>{t('callCenter.calls.callDetail')}</SheetTitle></SheetHeader>
+          {!detail && <ReadPending query={pollState(selectedCall)} skeleton={<PanelSkeleton rows={3} className="mt-4" />} />}
           {detail && (
             <div className="space-y-4 mt-4">
               <div className="space-y-2">

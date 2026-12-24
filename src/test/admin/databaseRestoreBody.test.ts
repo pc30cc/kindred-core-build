@@ -28,7 +28,7 @@ vi.mock('../../../server/supabase.js', () => ({
       return { data: fn === 'admin_restore_backup' ? { restored: { visits: 2 } } : null, error: null };
     },
     from: (table: string) => {
-      const q: Record<string, unknown> = { maybeSingle: async () => ({ data: null, error: null }), insert: async (row: Record<string, unknown>) => { if (table === 'audit_logs') trail.push(row); return { error: null }; } };
+      const q: Record<string, unknown> = { maybeSingle: async () => ({ data: null, error: null }), insert: (row: Record<string, unknown>) => { if (table === 'audit_logs') trail.push(row); return Object.assign(Promise.resolve({ error: null }), { select: () => q }); } };
       for (const m of ['select', 'eq', 'is', 'order', 'limit']) q[m] = () => q;
       return q;
     },
@@ -38,6 +38,12 @@ vi.mock('../../../server/services/auth/sessions.js', async (importOriginal) => (
   ...(await importOriginal<typeof import('../../../server/services/auth/sessions.js')>()),
   validateSessionToken: async (_c: unknown, token: string | undefined) =>
     token ? { sessionId: 's', userId: token, email: `${token}@example.com` } : null,
+}));
+
+vi.mock('../../../server/services/storage/index.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/storage/index.js')>()),
+  resolveGlobalStorageConfig: async () => ({ provider: 'local' }),
+  uploadPlatformFile: async () => ({ success: true }),
 }));
 
 const { jsonBodyGate } = await import('../../../server/middleware/bodyGate.js');
@@ -112,6 +118,44 @@ describe('the change trail after a purge or a restore', () => {
       new_value: { backup_taken_at: '2026-12-01T00:00:00Z', with_structure: false, rows: 2, rows_by_table: { visits: 2 } },
     })]);
     expect(JSON.stringify(trail)).not.toContain('private');
+  });
+
+  /** The body in pieces, as a file arrives: its parser goes on from the connection's own events. */
+  const inPieces = (path: string, body: unknown) => new Promise<number>((done, reject) => {
+    const bytes = Buffer.from(JSON.stringify(body));
+    const req = http.request({
+      host: '127.0.0.1', port: (server.address() as AddressInfo).port, path, method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': bytes.length, authorization: 'Bearer admin' },
+    }, (res) => { res.resume().on('end', () => done(res.statusCode ?? 0)); });
+    req.on('error', reject);
+    const size = Math.ceil(bytes.length / 4);
+    [0, 1, 2, 3].forEach((i) => setTimeout(() => {
+      req.write(bytes.subarray(i * size, (i + 1) * size));
+      if (i === 3) req.end();
+    }, i * 20));
+  });
+  const oneRow = async () => {
+    await vi.waitFor(() => expect(trail.filter((row) => typeof row === 'object')).not.toHaveLength(0));
+    await new Promise((r) => setTimeout(r, 60)); // a second one would come once the answer is sent
+    return trail.filter((row) => typeof row === 'object');
+  };
+
+  it('a file read by the route’s own parser leaves the handler’s row, and only it', async () => {
+    const visits = Array.from({ length: 20_000 }, (_, id) => ({ id, a: 1 }));
+    expect(await inPieces('/api/admin/database/restore', { confirm: 'RESTORE', payload: { tables: { visits } } })).toBe(200);
+    expect(await oneRow()).toEqual([expect.objectContaining({ action: 'admin.database.restored' })]);
+  });
+
+  it('an upload whose handler writes no row of its own leaves the general one, and only it', async () => {
+    const png = Buffer.alloc(200_000);
+    Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').copy(png);
+    png.writeUInt32BE(360, 16);
+    png.writeUInt32BE(120, 20);
+    const data = png.toString('base64');
+    expect(await inPieces('/api/admin/management/platform-branding/assets/logo-light', { contentType: 'image/png', data, png: data })).toBe(200);
+    expect(await oneRow()).toEqual([expect.objectContaining({
+      action: 'admin.brand_file.changed', new_value: expect.objectContaining({ fields: ['contentType', 'data', 'png'], ids: { variant: 'logo-light' } }),
+    })]);
   });
 
   it('one that failed changed nothing and leaves none', async () => {

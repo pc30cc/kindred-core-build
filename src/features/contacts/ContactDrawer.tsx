@@ -22,13 +22,15 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { isPlanLockedError } from '@/lib/contacts-api';
-import { contactSaveError, getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier } from './utils';
+import { contactSaveError, getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier, phoneRefused } from './utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { useVisitorNetwork } from '@/hooks/useVisitorNetwork';
+import { ReadPending } from '@/components/common/ReadPending';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { formatDateTime } from '@/lib/date';
+import { typedTags } from '@/lib/typedTags';
 import { CONVERSATION_STATUS_BADGE, conversationStatusLabel, normalizeConversationStatus } from '@/lib/conversationStatus';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 
@@ -51,13 +53,17 @@ function conversationTitle(conv: { subject?: string | null } | null | undefined,
   return subject;
 }
 
+/** A contact's tags as the form's one line. */
+const tagsText = (tags: string[] | null | undefined) => (tags ?? []).join(', ');
+
 export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
   const navigate = useNavigate();
   const { t, dir, locale } = useTranslation();
   const params = useParams();
   const wsSlug = params.wsSlug ?? params.slug;
   const { data: contact, isLoading, error, refetch } = useContact(contactId ?? undefined);
-  const { data: conversations } = useContactConversations(contactId ?? undefined);
+  const chatList = useContactConversations(contactId ?? undefined);
+  const conversations = chatList.data;
   // Live session-based city (same canonical source Inbox reads) — see the
   // identical note in ContactDetailPage.tsx. Scoped by the contact's own
   // workspace_id rather than useCurrentWorkspace() since that's already on
@@ -77,6 +83,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', phone: '', notes: '', tags: '' });
+  const [pressed, setPressed] = useState(false);
 
   // The form belongs to the contact it was opened for. The Inbox keeps one
   // drawer mounted for every contact, so closing it or showing another
@@ -92,13 +99,19 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
       email: contact.email ?? '',
       phone: contact.phone ?? '',
       notes: contactNotes ?? '',
-      tags: (contact.tags ?? []).join(', '),
+      tags: tagsText(contact.tags),
     });
+    setPressed(false);
     setEditing(true);
   };
 
+  // A phone the server would refuse is said once the save was pressed.
+  const badPhone = phoneRefused(form.phone, contact?.phone);
+
   const handleSave = async () => {
     if (!contact) return;
+    setPressed(badPhone);
+    if (badPhone) return;
     try {
       const patch: Parameters<typeof updateMutation.mutateAsync>[0] & { notes?: string | null } = {
         id: contact.id,
@@ -106,7 +119,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
         email: form.email || null,
         phone: form.phone || null,
         ...(canNotes ? { notes: form.notes || null } : {}),
-        ...(canTags ? { tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : [] } : {}),
+        ...(canTags ? { tags: form.tags === tagsText(contact.tags) ? contact.tags ?? [] : typedTags(form.tags) } : {}),
       };
       await updateMutation.mutateAsync(patch);
       toast({ title: t('contacts.toastUpdated') });
@@ -232,7 +245,8 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-xs">{t('contacts.phone')}</Label>
-                        <Input value={form.phone} onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))} className="h-9" />
+                        <Input value={form.phone} aria-invalid={(pressed && badPhone) || undefined} onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))} className="h-9" />
+                        {pressed && badPhone && <p role="alert" className="text-[11px] text-destructive">{t('contacts.phoneInvalid')}</p>}
                       </div>
                       {canTags && (
                         <div className="space-y-1.5">
@@ -311,7 +325,9 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                 </TabsContent>
 
                 <TabsContent value="conversations" className="p-5 space-y-2 mt-0 text-start">
-                  {!conversations?.length ? (
+                  {!conversations ? (
+                    <ReadPending query={chatList} skeleton={<div className="flex justify-center py-12"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>} />
+                  ) : !conversations.length ? (
                     <div className="text-center py-12 text-sm text-muted-foreground">
                       <MessageSquare className="w-10 h-10 mx-auto mb-2 text-muted-foreground/30" />
                       {t('contacts.noConversations')}

@@ -380,7 +380,8 @@ export async function recordMediaOutcomes(
 }
 
 /**
- * Persists a contact avatar delivered by the worker. Never throws.
+ * Persists a contact avatar delivered by the worker; false when it was not
+ * kept. Never throws.
  *
  * TWO OWNERSHIP RULES, both fail-closed.
  *
@@ -405,9 +406,9 @@ export async function recordMediaOutcomes(
 export async function persistContactAvatar(
   config: ServerConfig,
   input: { workspaceId: string; contactId: string; fileKeyHint: string; bytes: Buffer },
-): Promise<void> {
+): Promise<boolean> {
   try {
-    if (input.bytes.byteLength > MAX_AVATAR_BYTES) return;
+    if (input.bytes.byteLength > MAX_AVATAR_BYTES) return false;
     const sb = getServiceClient(config);
     const { data: contact, error: lookupError } = await sb
       .from('contacts')
@@ -417,9 +418,9 @@ export async function persistContactAvatar(
       .maybeSingle();
     if (lookupError) {
       console.warn('[telegram-avatar] contact lookup failed, avatar not persisted:', redactToken(lookupError.message));
-      return;
+      return false;
     }
-    if (!contact) return;
+    if (!contact) return false;
 
     // Workspace-first storage audit: already workspace-scoped (compliant
     // with the core invariant) but deliberately NOT routed through
@@ -437,7 +438,7 @@ export async function persistContactAvatar(
       data: input.bytes,
       contentType: 'image/jpeg',
     });
-    if (!uploaded.success) return;
+    if (!uploaded.success) return false;
 
     const { error: writeError } = await sb
       .from('contacts')
@@ -456,7 +457,9 @@ export async function persistContactAvatar(
     if (writeError) {
       console.warn('[telegram-avatar] contact update failed:', redactToken(writeError.message));
     }
+    return !writeError;
   } catch (err) {
     console.warn('[telegram-avatar] persist skipped:', redactToken(err instanceof Error ? err.message : String(err)));
+    return false;
   }
 }

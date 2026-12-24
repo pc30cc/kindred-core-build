@@ -536,7 +536,8 @@ export function getPerformanceLimits(workspaceId: string) {
 }
 
 export function getLatestPerformanceAudit(workspaceId: string, crawlId: string) {
-  return api<LatestRun<'audit', SeoPerformanceAudit>>(`/api/seo/${workspaceId}/crawls/${crawlId}/performance-audits/latest`);
+  // `ofAnotherCrawl`: this crawl was not measured yet; the site's last completed audit and when the crawl it measured began.
+  return api<LatestRun<'audit', SeoPerformanceAudit> & { ofAnotherCrawl?: (SeoPerformanceAudit & { crawl_created_at: string }) | null }>(`/api/seo/${workspaceId}/crawls/${crawlId}/performance-audits/latest`);
 }
 
 export function startPerformanceAudit(workspaceId: string, crawlId: string) {
@@ -758,7 +759,7 @@ export function getExplorerHistory(workspaceId: string) {
 }
 
 export function getLatestExplorerBacklinkScan(workspaceId: string, domain: string) {
-  return api<{ scan: SeoExplorerBacklinkScan | null }>(`/api/seo/${workspaceId}/explorer/backlink-scans/latest${qs({ domain })}`);
+  return api<{ scan: SeoExplorerBacklinkScan | null; completed?: SeoExplorerBacklinkScan | null }>(`/api/seo/${workspaceId}/explorer/backlink-scans/latest${qs({ domain })}`);
 }
 
 export function startExplorerBacklinkScan(workspaceId: string, domain: string) {
@@ -799,7 +800,7 @@ export function listExplorerTopPages(workspaceId: string, scanId: string, opts: 
 }
 
 export function getLatestExplorerKeywordScan(workspaceId: string, domain: string) {
-  return api<{ scan: SeoExplorerKeywordScan | null }>(`/api/seo/${workspaceId}/explorer/keyword-scans/latest${qs({ domain })}`);
+  return api<{ scan: SeoExplorerKeywordScan | null; completed?: SeoExplorerKeywordScan | null }>(`/api/seo/${workspaceId}/explorer/keyword-scans/latest${qs({ domain })}`);
 }
 
 export function startExplorerKeywordScan(workspaceId: string, domain: string) {
@@ -841,7 +842,7 @@ export interface SeoExplorerCompetitor {
 }
 
 export function getLatestExplorerCompetitorScan(workspaceId: string, domain: string) {
-  return api<{ scan: SeoExplorerCompetitorScan | null }>(`/api/seo/${workspaceId}/explorer/competitor-scans/latest${qs({ domain })}`);
+  return api<{ scan: SeoExplorerCompetitorScan | null; completed?: SeoExplorerCompetitorScan | null }>(`/api/seo/${workspaceId}/explorer/competitor-scans/latest${qs({ domain })}`);
 }
 
 export function startExplorerCompetitorScan(workspaceId: string, domain: string) {

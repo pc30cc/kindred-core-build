@@ -19,6 +19,7 @@ import {
   useAiNudgeSettings, useSaveAiNudgeSettings, useAiNudgeStats, useAiNudgePreview,
   type AiNudgeStats, type AiProactiveMode,
 } from '@/hooks/useAiNudgeSettings';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { toast } from '@/hooks/use-toast';
 import { formatAmountForEdition } from '@/lib/money';
 import { isRialCurrency } from '../../../../../shared/edition';
@@ -39,7 +40,7 @@ function chargeText({ charge, currency }: AiNudgeStats['aiUsage'], locale: strin
 
 export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: AiProactiveNudgeCardProps) {
   const { t, dir, locale } = useTranslation();
-  const { data, isLoading } = useAiNudgeSettings(workspaceId);
+  const { data, isError, refetch } = useAiNudgeSettings(workspaceId);
   const save = useSaveAiNudgeSettings(workspaceId);
   const { data: stats } = useAiNudgeStats(workspaceId);
   const preview = useAiNudgePreview(workspaceId);
@@ -79,8 +80,11 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
             <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted-foreground">{t('widgetPage.smart.ai.description')}</p>
           </div>
         </div>
-        <Switch checked={enabled} disabled={isLoading || save.isPending} onCheckedChange={(v) => patch({ enabled: v })} />
+        <Switch checked={enabled} disabled={!settings || save.isPending} onCheckedChange={(v) => patch({ enabled: v })} />
       </CardHeader>
+
+      {/* Not read: whether it is on is not known, so nothing here is switched. */}
+      {isError && !settings && <LoadFailed compact title={t('common.loadFailed')} onRetry={refetch} />}
 
       {enabled && settings && (
         <CardContent className="space-y-4 pt-0" dir={dir}>
@@ -286,6 +290,7 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
 function NumberField({ label, value, min, max, onSave }: {
   label: string; value: number; min: number; max: number; onSave: (value: number) => Promise<unknown>;
 }) {
+  const { t } = useTranslation();
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const within = (n: number) => Math.min(max, Math.max(min, Math.round(n)));
@@ -309,8 +314,10 @@ function NumberField({ label, value, min, max, onSave }: {
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        aria-describedby={`${id}-range`}
         className="h-8 text-xs"
       />
+      <p id={`${id}-range`} className="text-[10px] text-muted-foreground">{t('widgetPage.smart.ai.range', { min: String(min), max: String(max) })}</p>
     </div>
   );
 }

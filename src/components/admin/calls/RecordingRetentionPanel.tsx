@@ -988,7 +988,7 @@ export function RecordingRetentionPanel() {
           <div className="ms-auto text-[11px] text-muted-foreground">
             {q.isFetching
               ? t('admin.voiceVideo.recordings.loading' as TranslationKey)
-              : t('admin.voiceVideo.recordings.total' as TranslationKey, { count: String(total) })}
+              : t('admin.voiceVideo.recordings.total' as TranslationKey, { count: q.data ? String(total) : '—' })}
           </div>
         </div>
 

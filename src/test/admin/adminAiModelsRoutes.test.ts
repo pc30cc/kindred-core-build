@@ -40,6 +40,8 @@ const state = vi.hoisted(() => ({
   seq: 0,
   /** Reads of the legacy row that still answer; the ones after them fail. */
   legacyReads: Infinity,
+  /** The table whose reads fail. */
+  unreadable: '',
   /** What the provider says when it does not list its models. */
   listRefused: '',
 }));
@@ -86,7 +88,7 @@ function fakeClient() {
         return { data: structuredClone(matched().slice(window[0], window[1] + 1)), error: null };
       };
       const b: Record<string, unknown> = {
-        select: (c?: string) => { cols = c ?? cols; err = err ?? missingError(table, c); return b; },
+        select: (c?: string) => { cols = c ?? cols; err = err ?? missingError(table, c) ?? (table === state.unreadable ? { message: 'statement timeout' } : null); return b; },
         eq: (col: string, val: unknown) => {
           if (table === 'app_runtime_config' && val === 'default_ai_provider' && mode === 'select' && state.legacyReads-- <= 0) {
             err = { message: 'connection terminated' };
@@ -271,6 +273,7 @@ beforeEach(() => {
   state.rpcCalls = [];
   state.tests = [];
   state.legacyReads = Infinity;
+  state.unreadable = '';
   state.listRefused = '';
   serverConfig.pluginSecretsMasterKey = MASTER;
   resetCatalogSnapshot();
@@ -511,6 +514,15 @@ describe('before migration 307', () => {
 });
 
 describe('overview prices per edition', () => {
+  it.each(['ai_exchange_rates', 'ai_sell_policies', 'billing_plans'])('%s that cannot be read is an error, not a missing price', async (table) => {
+    // The rate is kept for a minute; without it, it is read.
+    (await import('../../../server/services/ai-billing/rates.js')).resetRateCache();
+    state.unreadable = table;
+    expect((await call('GET', '/api/admin/ai/overview')).status).toBe(500);
+    state.unreadable = '';
+    expect((await call('GET', '/api/admin/ai/overview')).status).toBe(200);
+  });
+
   it('Iran: customer prices in the wallet unit (shown as Toman), sorted by cost per conversation', async () => {
     const res = await call('GET', '/api/admin/ai/overview');
     expect(res.body).toMatchObject({ edition: 'iran', currency: 'IRR', multiplier: '4', priceComplete: true, aiBillingMode: 'ENFORCED' });

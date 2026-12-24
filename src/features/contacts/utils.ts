@@ -4,6 +4,7 @@ import { contactDisplayName, type ContactDisplayT, type DisplayGeoInfo } from '@
 import { localizedLocationLabel } from '@/lib/geo/localizedGeo';
 import { flagEmoji } from '@/hooks/useVisitorNetwork';
 import { csvFile, readCsvText } from '../../../shared/csv';
+import { isContactPhone } from '../../../shared/contactRow';
 import { isContactExistsError } from '@/lib/contacts-api';
 import { phoneMatcher, searchable, textMatcher, type SearchableText } from '@/lib/searchText';
 import { settingsErrorMessage } from '@/lib/settingsErrors';
@@ -13,6 +14,12 @@ import type { TranslationKey } from '@/i18n';
 export function contactSaveError(err: unknown, t: (key: TranslationKey, params?: Record<string, string | number>) => string): string {
   if (isContactExistsError(err)) return t('contacts.alreadyExists');
   return settingsErrorMessage(err, t);
+}
+
+/** Whether the server would refuse a phone typed on a contact's form; the number the contact has (`held`) is saved as it is. */
+export function phoneRefused(typed: string, held?: string | null): boolean {
+  const phone = typed.trim();
+  return !!phone && phone !== (held ?? '').trim() && !isContactPhone(phone);
 }
 
 export function getInitials(name?: string | null, email?: string | null): string {

@@ -133,7 +133,8 @@ async function runGuarded(
         metadata: { error: String(err?.message || caught), stack: String((caught as { stack?: string } | null)?.stack || '').slice(0, 2000) },
       });
     } catch { /* logging must never mask the original failure */ }
-    return { ran: false, action: 'failed', reason: err?.message || 'engine_error' };
+    // A code, as every other reason (runReason.ts): the message is in the run.
+    return { ran: false, action: 'failed', reason: detectLimitErrorReason(caught) ?? (caught instanceof AiBillingError ? 'no_ai_provider' : 'engine_error') };
   }
 }
 

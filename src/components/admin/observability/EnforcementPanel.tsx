@@ -29,6 +29,8 @@ import {
 } from '@/lib/admin-enforcement-api';
 import { AlertTriangle, GitMerge, History, ListChecks, Play, Power, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 import { refusalText } from '@/lib/refusedFields';
 
 function fmtTime(iso: string, locale: string): string {
@@ -237,24 +239,24 @@ export default function EnforcementPanel() {
       <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="space-y-4">
         <AdminTabsList>
           <AdminTabsTrigger value="overview">
-            {t('admin.observability.enforcement.tabs.active' as TranslationKey, { count: active.length })}
+            {t('admin.observability.enforcement.tabs.active' as TranslationKey, { count: activeQ.data ? active.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="rules">
-            {t('admin.observability.enforcement.tabs.rules' as TranslationKey, { count: rules.length })}
+            {t('admin.observability.enforcement.tabs.rules' as TranslationKey, { count: rulesQ.data ? rules.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="breaches">
-            {t('admin.observability.enforcement.tabs.breaches' as TranslationKey, { count: openBreaches.length })}
+            {t('admin.observability.enforcement.tabs.breaches' as TranslationKey, { count: breachesQ.data ? openBreaches.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="history">{t('admin.observability.enforcement.tabs.history' as TranslationKey)}</AdminTabsTrigger>
           <AdminTabsTrigger value="normalizations">
-            {t('admin.observability.enforcement.tabs.normalizations' as TranslationKey, { count: norms.length })}
+            {t('admin.observability.enforcement.tabs.normalizations' as TranslationKey, { count: normsQ.data ? norms.length : '—' })}
           </AdminTabsTrigger>
         </AdminTabsList>
 
         {/* Active enforcement actions */}
         <TabsContent value="overview" className="mt-0">
           <AdminPanel icon={ShieldCheck} tone="warning" title={t('admin.observability.enforcement.active.title' as TranslationKey)} description={t('admin.observability.enforcement.active.description' as TranslationKey)}>
-              {active.length === 0 ? (
+              {!activeQ.data ? <ReadPending query={pollState(activeQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /> : active.length === 0 ? (
                 <p className="text-muted-foreground text-sm">
                   {t('admin.observability.enforcement.active.empty' as TranslationKey)}
                 </p>
@@ -396,7 +398,8 @@ export default function EnforcementPanel() {
                   </div>
                 </div>
               ))}
-              {rules.length === 0 && (
+              {!rulesQ.data && <ReadPending query={pollState(rulesQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
+              {rulesQ.data && rules.length === 0 && (
                 <p className="text-muted-foreground text-sm">
                   {t('admin.observability.enforcement.rules.empty' as TranslationKey)}
                 </p>
@@ -442,7 +445,12 @@ export default function EnforcementPanel() {
                       <TableCell data-label={t('admin.observability.enforcement.breaches.lastBreach' as TranslationKey)} className="text-xs">{fmtTime(b.last_breach_at, locale)}</TableCell>
                     </TableRow>
                   ))}
-                  {breaches.length === 0 && (
+                  {!breachesQ.data && (
+                    <TableRow>
+                      <TableCell colSpan={5}><ReadPending query={pollState(breachesQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /></TableCell>
+                    </TableRow>
+                  )}
+                  {breachesQ.data && breaches.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={5} className="text-muted-foreground text-center text-sm">
                         {t('admin.observability.enforcement.breaches.empty' as TranslationKey)}
@@ -489,7 +497,12 @@ export default function EnforcementPanel() {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {actions.length === 0 && (
+                  {!actionsQ.data && (
+                    <TableRow>
+                      <TableCell colSpan={5}><ReadPending query={pollState(actionsQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /></TableCell>
+                    </TableRow>
+                  )}
+                  {actionsQ.data && actions.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={5} className="text-muted-foreground text-center text-sm">
                         {t('admin.observability.enforcement.history.empty' as TranslationKey)}
@@ -505,7 +518,8 @@ export default function EnforcementPanel() {
         <TabsContent value="normalizations" className="mt-0">
           <AdminPanel icon={GitMerge} title={t('admin.observability.enforcement.normalizations.title' as TranslationKey)} description={t('admin.observability.enforcement.normalizations.description' as TranslationKey)}>
             <div className="space-y-3">
-              {norms.length === 0 && (
+              {!normsQ.data && <ReadPending query={pollState(normsQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
+              {normsQ.data && norms.length === 0 && (
                 <p className="text-muted-foreground text-sm">
                   {t('admin.observability.enforcement.normalizations.empty' as TranslationKey)}
                 </p>

@@ -24,7 +24,7 @@ vi.mock('@/lib/webAnalytics-api', async (original) => ({
     sessions: 1500, uniqueVisitors: 12, pageviews: 2600, avgPagesPerSession: 1.7, avgVisitDurationSeconds: 184, bounceRate: 41.5, trend: [], truncated: false,
   }),
   getLiveVisitorCount: async () => ({ count: 7 }),
-  getTrafficSources: async () => ({ rows: [row('organic_search', 'Organic Search'), row('(unknown)')], truncated: false }),
+  getTrafficSources: async (_ws: string, dimension: string) => ({ rows: dimension === 'source' ? [row('host-2026.example')] : [row('organic_search', 'Organic Search'), row('(unknown)')], truncated: false }),
   getGeography: async (_ws: string, dimension: string) => ({
     rows: dimension === 'continent' ? [row('EU', 'Europe'), row('NA', 'North America'), row('(unknown)')]
       : dimension === 'country' ? [{ ...row('United States'), code: 'US' }, row('Elbonia')] : [row('fa'), row('(unknown)')], truncated: false,
@@ -106,6 +106,13 @@ describe('web analytics in the panel\'s language', () => {
   it('a page\'s address keeps its own digits', async () => {
     open('fa', <WebAnalyticsSection workspaceId="ws-1" subsectionKey="topPages" />);
     expect((await screen.findByText('/trail-backpack-45l')).closest('[data-latin-digits]')).not.toBeNull();
+  });
+
+  it('a source is an address: cut at its end, with its own digits', async () => {
+    open('fa', <WebAnalyticsSection workspaceId="ws-1" subsectionKey="sources" />);
+    const source = await screen.findByText('host-2026.example');
+    expect(source).toHaveAttribute('dir', 'ltr');
+    expect(source).toHaveAttribute('data-latin-digits');
   });
 
   it.each([

@@ -140,7 +140,10 @@ export function useOperatorRecording(
   let reason: string | null = null;
   /** The recorder's own words, for whoever looks into it: a tooltip, never the sentence. */
   let detail: string | null = null;
-  if (!effective) {
+  if (!status) {
+    // Not read yet, or not readable: neither on nor off.
+    label = '—';
+  } else if (!effective) {
     label = recordingStateLabel(t, 'disabled');
     reason = recordingReasonLabel(t, cap?.reason || status?.reason);
   } else if (!consentOk) {

@@ -1,9 +1,10 @@
 /**
  * BRAND RADAR — name-mention detection over free text (AI answers, search
- * queries). Pure, dependency-free string matching for WHOLE names: "Loop" is
+ * queries). Pure string matching for WHOLE names: "Loop" is
  * not in "Cloopik", nor اسنپ in اسنپ‌فود, though Persian writes the compound
  * with a half space (ZWNJ) that is no word end.
  */
+import { oneSpelling } from '../../../shared/sameWord.js';
 
 const ARABIC_SCRIPT = /\p{Script=Arabic}/u;
 const SPACED_SCRIPT = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}]/u;
@@ -24,7 +25,7 @@ function escapeRegExp(s: string): string {
 
 /** One spelling: the Arabic ي and ك typed for ی and ک, and the Turkish İ and ı, which no case rule pairs with i and I. */
 function fold(text: string): string {
-  return text.normalize('NFC').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[İı]/g, 'i');
+  return oneSpelling(text).replace(/[İı]/g, 'i');
 }
 
 /** Finds a name in texts: the index of its first mention, or -1. */

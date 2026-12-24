@@ -106,6 +106,13 @@ function invalidInput(res: Response, error: z.ZodError) {
   return res.status(400).json({ error: 'invalid_input', fields: error.flatten().fieldErrors });
 }
 
+/**
+ * A read that failed is an error, never an empty list or a zero: the pages
+ * keep what they showed, and nobody publishes a second rate for one that is there.
+ */
+const anyFailed = (reads: ReadonlyArray<{ error: unknown }>): boolean => reads.some((read) => read.error);
+const readsFailed = (res: Response) => res.status(500).json({ error: 'billing_rows_read_failed' });
+
 /** The current UTC calendar month, the cycle the admin health counts read. */
 function cycleStart(): string {
   const d = new Date();
@@ -184,21 +191,23 @@ aiBillingRouter.get('/admin/overview', async (req, res) => {
   const margin = totals.customerChargeIrr - totals.internalCostIrr;
   const marginPct = totals.customerChargeIrr > 0 ? (margin / totals.customerChargeIrr) * 100 : 0;
 
-  const { count: runs } = await sb.from('ai_runs').select('id', { count: 'exact', head: true });
-  const { count: unresolved } = await sb
-    .from('ai_runs')
-    .select('id', { count: 'exact', head: true })
-    .eq('billing_quality', 'UNRESOLVED');
+  const counts = await Promise.all([
+    sb.from('ai_runs').select('id', { count: 'exact', head: true }),
+    sb.from('ai_runs').select('id', { count: 'exact', head: true }).eq('billing_quality', 'UNRESOLVED'),
+  ]);
+  if (anyFailed(counts)) return readsFailed(res);
+  const [{ count: runs }, { count: unresolved }] = counts;
 
   // ALL-TIME provider spend in USD — what AI has actually cost us since day one.
   // Paged so the total stays exact as settlement volume grows.
   let providerCostUsdAllTime = 0;
   for (let from = 0; ; from += 1000) {
-    const { data: page } = await sb
+    const { data: page, error: pageError } = await sb
       .from('ai_run_settlements')
       .select('provider_cost_usd')
       .order('id', { ascending: true })
       .range(from, from + 999);
+    if (pageError) return readsFailed(res);
     if (!page || page.length === 0) break;
     for (const r of page as Pick<SettlementCostRow, 'provider_cost_usd'>[]) providerCostUsdAllTime += Number(r.provider_cost_usd) || 0;
     if (page.length < 1000) break;
@@ -220,7 +229,7 @@ aiBillingRouter.get('/admin/overview', async (req, res) => {
 
 aiBillingRouter.get('/admin/pricing', async (req, res) => {
   const sb = getServiceClient(cfg(req));
-  const [cards, fx, policies] = await Promise.all([
+  const reads = await Promise.all([
     sb
       .from('ai_rate_cards')
       .select('id, provider, model_key, currency, version, effective_from, effective_to, ai_rate_card_components(component_type, unit, unit_amount, per_units)')
@@ -230,6 +239,8 @@ aiBillingRouter.get('/admin/pricing', async (req, res) => {
     sb.from('ai_exchange_rates').select('*').order('effective_from', { ascending: false }).limit(200),
     sb.from('ai_sell_policies').select('*').order('effective_from', { ascending: false }).limit(200),
   ]);
+  if (anyFailed(reads)) return readsFailed(res);
+  const [cards, fx, policies] = reads;
   res.json({ rateCards: cards.data || [], exchangeRates: fx.data || [], sellPolicies: policies.data || [] });
 });
 
@@ -323,9 +334,7 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
     sb.from('billing_plans').select('id, name, limits, ai_allowance'),
   ]);
   // "Everything is priced" is only said of what was read in full.
-  if (reads.some((r) => r.error)) {
-    return res.status(500).json({ error: 'billing_rows_read_failed' });
-  }
+  if (anyFailed(reads)) return readsFailed(res);
   const [cards, fx, policies, models, routingRow, used, plans] = reads;
 
   const cardRows = (cards.data || []) as RateCardRow[];
@@ -605,7 +614,8 @@ aiBillingRouter.get('/admin/runs', async (req, res) => {
     .limit(limit);
   if (typeof req.query.workspaceId === 'string') q = q.eq('workspace_id', req.query.workspaceId);
   if (typeof req.query.quality === 'string') q = q.eq('billing_quality', req.query.quality);
-  const { data } = await q;
+  const { data, error } = await q;
+  if (error) return readsFailed(res);
   const rows = data || [];
   const wsIds = Array.from(new Set(rows.map((r: AiRunListRow) => r.workspace_id).filter(Boolean)));
   let nameById = new Map<string, string>();
@@ -619,12 +629,14 @@ aiBillingRouter.get('/admin/runs', async (req, res) => {
 
 aiBillingRouter.get('/admin/runs/:runId', async (req, res) => {
   const sb = getServiceClient(cfg(req));
-  const [run, steps, events, settlement] = await Promise.all([
+  const reads = await Promise.all([
     sb.from('ai_runs').select('*').eq('id', req.params.runId).maybeSingle(),
     sb.from('ai_run_steps').select('*').eq('run_id', req.params.runId).order('step_seq'),
     sb.from('ai_usage_events').select('*').eq('run_id', req.params.runId).order('created_at'),
     sb.from('ai_run_settlements').select('*').eq('run_id', req.params.runId).maybeSingle(),
   ]);
+  if (anyFailed(reads)) return readsFailed(res);
+  const [run, steps, events, settlement] = reads;
   if (!run.data) return res.status(404).json({ error: 'not_found' });
   res.json({ run: run.data, steps: steps.data || [], events: events.data || [], settlement: settlement.data || null });
 });
@@ -649,7 +661,7 @@ interface WalletRow {
 
 aiBillingRouter.get('/admin/health', async (req, res) => {
   const sb = getServiceClient(cfg(req));
-  const [conflicts, unresolved, staleRes, alerts] = await Promise.all([
+  const lists = await Promise.all([
     sb.from('ai_usage_event_conflicts').select('*').eq('resolved', false).order('created_at', { ascending: false }).limit(100),
     sb
       .from('ai_runs')
@@ -660,31 +672,27 @@ aiBillingRouter.get('/admin/health', async (req, res) => {
     sb.from('workspace_ai_reservations').select('id, workspace_id, amount, expires_at').eq('state', 'ACTIVE').lt('expires_at', new Date().toISOString()).limit(100),
     sb.from('ai_billing_audit_log').select('*').eq('action', 'idempotency_conflict').order('created_at', { ascending: false }).limit(50),
   ]);
+  if (anyFailed(lists)) return readsFailed(res);
+  const [conflicts, unresolved, staleRes, alerts] = lists;
   // METER_ONLY validation metrics — coverage/quality of the current cycle.
   // ai_runs has no billing_cycle_id column (asking for it failed every count,
   // so these read 0): a run's cycle is the UTC month it began in
   // (billingCycleId at beginRun), so the cycle's runs are those created in it.
   const cycle = billingCycleId();
   const inCycle = <Q extends CreatedAtRangeQuery<Q>>(qb: Q): Q => qb.gte('created_at', cycleStart()).lt('created_at', cycleEnd());
-  const [{ count: runsTotal }, { count: runsEstimated }, { count: runsUnresolved }, { count: settledTotal }] =
-    await Promise.all([
-      inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })),
-      inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })).eq('billing_quality', 'ESTIMATED'),
-      inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })).eq('billing_quality', 'UNRESOLVED'),
-      sb.from('ai_run_settlements').select('run_id', { count: 'exact', head: true }).eq('billing_cycle_id', cycle),
-    ]);
+  const cycleCounts = await Promise.all([
+    inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })),
+    inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })).eq('billing_quality', 'ESTIMATED'),
+    inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })).eq('billing_quality', 'UNRESOLVED'),
+    sb.from('ai_run_settlements').select('run_id', { count: 'exact', head: true }).eq('billing_cycle_id', cycle),
+  ]);
+  if (anyFailed(cycleCounts)) return readsFailed(res);
+  const [{ count: runsTotal }, { count: runsEstimated }, { count: runsUnresolved }, { count: settledTotal }] = cycleCounts;
 
   // Live-meter validation checklist — the numbers an operator compares before
   // any ENFORCED decision. All monetary values are IRR (displayed as Toman).
   const nowIso = new Date().toISOString();
-  const [
-    { count: orphanUsage },
-    { count: settlementPending },
-    { count: staleReservationCount },
-    { count: openConflicts },
-    settlements,
-    wallets,
-  ] = await Promise.all([
+  const checks = await Promise.all([
     sb.from('ai_usage_events').select('id', { count: 'exact', head: true }).is('run_id', null),
     sb.from('ai_runs').select('id', { count: 'exact', head: true }).in('status', ['USAGE_RECORDED', 'SETTLEMENT_PENDING']),
     sb.from('workspace_ai_reservations').select('id', { count: 'exact', head: true }).eq('state', 'ACTIVE').lt('expires_at', nowIso),
@@ -705,9 +713,15 @@ aiBillingRouter.get('/admin/health', async (req, res) => {
     .in('state', ['ACTIVE', 'EXPIRING']), 'id', after, size));
   // Totals and the drift check on a partial set would be wrong numbers (a
   // missing lot reads as a wallet mismatch): refuse rather than guess.
-  if (settlements.error || wallets.error || lotsError) {
-    return res.status(500).json({ error: 'billing_rows_read_failed' });
-  }
+  if (lotsError || anyFailed(checks)) return readsFailed(res);
+  const [
+    { count: orphanUsage },
+    { count: settlementPending },
+    { count: staleReservationCount },
+    { count: openConflicts },
+    settlements,
+    wallets,
+  ] = checks;
   const sum = (rows: SettlementCostRow[], key: keyof SettlementCostRow) => rows.reduce((a, r) => a + Number(r?.[key] ?? 0), 0);
   const settlementRows = settlements.data || [];
   // Wallet projection vs. lot truth — any nonzero drift needs ai_reconcile_wallet.

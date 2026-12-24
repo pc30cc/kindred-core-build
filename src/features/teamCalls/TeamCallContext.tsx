@@ -53,6 +53,7 @@ import { keepSubscribed } from '@/realtime/keepSubscribed';
 import { usePlanAccess } from '@/hooks/useEntitlements';
 import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
+import { beforeSignOut } from '@/features/auth/beforeSignOut';
 import {
   teamCallsApi,
   TeamCallApiError,
@@ -175,6 +176,8 @@ export function TeamCallProvider({
   const [rangPending, setRangPending] = useState<string | null>(null);
   /** A hang-up asked for while this tab's answer was in flight. */
   const hangUpAfterAnswerRef = useRef(false);
+  /** This tab's placement or answer still on its way to the server. */
+  const inFlightRef = useRef<Promise<void> | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
 
@@ -545,12 +548,6 @@ export function TeamCallProvider({
     return () => window.removeEventListener('pagehide', onExit);
   }, [callId, phase]);
 
-  // Signing out or leaving the workspace: nothing keeps ringing.
-  useEffect(() => () => {
-    stopRingtone('unmount');
-    stopTeamRingback('unmount');
-  }, []);
-
   // ─── The caller's ringback: only once the callee's phone or tab rang ───
   // Until a phone or a tab of the callee says it rang (`rang_at`), the
   // caller's window says "Calling…" and plays nothing (owner, 2026-11-04).
@@ -562,7 +559,7 @@ export function TeamCallProvider({
   }, [callerRinging]);
 
   // ─── Actions ───
-  const placeCall = useCallback(async (input: { workspaceId: string; peer: TeamCallPeer; channel: TeamCallChannel }) => {
+  const place = useCallback(async (input: { workspaceId: string; peer: TeamCallPeer; channel: TeamCallChannel }) => {
     const current = sessionRef.current;
     if (current && current.phase !== 'ended') return;
     askNotificationPermissionOnce();
@@ -591,7 +588,7 @@ export function TeamCallProvider({
       if (!s || s.key !== key) {
         // Hung up while it was being placed.
         doneRef.current.add(call.id);
-        void teamCallsApi.hangup(call.id).catch(() => { /* the ring times out */ });
+        await teamCallsApi.hangup(call.id).catch(() => { /* the ring times out */ });
         return;
       }
       const peer = call.peer?.name || call.peer?.avatar_url ? call.peer : input.peer;
@@ -608,7 +605,7 @@ export function TeamCallProvider({
     }
   }, [apply, setSession, fallbackName]);
 
-  const answer = useCallback(async (withCamera: boolean) => {
+  const accept = useCallback(async (withCamera: boolean) => {
     const s = sessionRef.current;
     if (!s || s.phase !== 'incoming' || !s.call) return;
     const callId = s.call.id;
@@ -660,7 +657,7 @@ export function TeamCallProvider({
       // The member hung up while the answer was in flight, and this tab won.
       hangUpAfterAnswerRef.current = false;
       finish(current, call, null);
-      void teamCallsApi.hangup(callId).catch(() => { /* the room check ends it */ });
+      await teamCallsApi.hangup(callId).catch(() => { /* the room check ends it */ });
       return;
     }
     setSession({ ...current, call, phase: 'connecting' });
@@ -699,6 +696,40 @@ export function TeamCallProvider({
       await teamCallsApi.hangup(id);
     } catch { /* idempotent; the webhook or the room check ends it */ }
   }, [decline, finish, setSession, silence]);
+
+  const placeCall = useCallback((input: Parameters<typeof place>[0]) => {
+    const placing = place(input);
+    inFlightRef.current = placing;
+    return placing;
+  }, [place]);
+
+  const answer = useCallback((withCamera: boolean) => {
+    const answering = accept(withCamera);
+    inFlightRef.current = answering;
+    return answering;
+  }, [accept]);
+
+  // ─── Leaving the panel (signing out, or a page outside it) ───
+  // The page itself stays, so no pagehide comes: this tab's call is hung up
+  // here, one still being placed or answered as soon as the server says it
+  // is. A ring here is left to the member's other tabs and phones. A sign-out
+  // waits for it, because the hang-up needs the session (beforeSignOut.ts).
+  const leaveRef = useRef<() => Promise<void>>(async () => undefined);
+  leaveRef.current = async () => {
+    const s = sessionRef.current;
+    if (!s || s.phase === 'incoming' || s.phase === 'ended') return;
+    await hangUp();
+    await inFlightRef.current;
+  };
+  useEffect(() => {
+    const off = beforeSignOut(() => leaveRef.current());
+    return () => {
+      off();
+      stopRingtone('unmount');
+      stopTeamRingback('unmount');
+      void leaveRef.current();
+    };
+  }, []);
 
   const markJoined = useCallback(() => {
     const s = sessionRef.current;

@@ -105,6 +105,7 @@ const { useTeamCall } = await import('@/features/teamCalls/teamCallState');
 const { teamCallDeviceId, __resetTeamCallDeviceIdForTests } = await import('@/features/teamCalls/deviceId');
 const { teamCallErrorKey } = await import('@/features/teamCalls/teamCallErrors');
 const { TeamCallApiError } = await import('@/lib/team-calls-api');
+const { runBeforeSignOut } = await import('@/features/auth/beforeSignOut');
 const { I18nProvider } = await import('@/i18n');
 const { default: en } = await import('@/i18n/locales/en');
 const { default: fa } = await import('@/i18n/locales/fa');
@@ -803,6 +804,66 @@ describe('placing a call', () => {
     mount('fa');
     fireEvent.click(screen.getByTestId('place'));
     await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith('دقیقه‌های تماس این ماه پلن شما تمام شده است.'));
+  });
+});
+
+describe('leaving the panel while a call is on', () => {
+  const placedCall = () => {
+    h.route = (r) => (r.method === 'POST' && r.path === '/api/team-calls'
+      ? { status: 201, body: { call: call({ role: 'caller' }) } }
+      : { status: 200, body: { call: call({ role: 'caller' }) } });
+  };
+  const hangups = () => sent('POST', '/api/team-calls/c1/hangup');
+
+  it('hangs up a call that rings, so the colleague\'s phone stops', async () => {
+    placedCall();
+    const view = mount();
+    fireEvent.click(screen.getByTestId('place'));
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent('outgoing'));
+    view.unmount();
+    await waitFor(() => expect(hangups()).toHaveLength(1));
+  });
+
+  it('hangs up one still being placed once its answer comes', async () => {
+    placedCall();
+    const view = mount();
+    fireEvent.click(screen.getByTestId('place'));
+    expect(screen.getByTestId('place')).toHaveTextContent('placing');
+    view.unmount();
+    await waitFor(() => expect(hangups()).toHaveLength(1));
+  });
+
+  it('hangs up one whose answer from this tab was on its way', async () => {
+    h.route = (r) => (r.path.endsWith('/accept')
+      ? { status: 200, body: { call: call({ state: 'connecting', answered_device_id: teamCallDeviceId() }) } }
+      : { status: 200, body: { call: call() } });
+    const view = mount();
+    await emit('ringing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer' }));
+    expect(screen.getByTestId('place')).toHaveTextContent('answering');
+    view.unmount();
+    await waitFor(() => expect(hangups()).toHaveLength(1));
+  });
+
+  it('leaves a ring to the member\'s other tabs and phones', async () => {
+    h.route = () => ({ status: 200, body: { call: call() } });
+    const view = mount();
+    await emit('ringing');
+    await screen.findByRole('alertdialog');
+    view.unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent('POST', '/api/team-calls/c1/decline')).toHaveLength(0);
+    expect(hangups()).toHaveLength(0);
+  });
+
+  it('a sign-out waits for the hang-up, which needs the session', async () => {
+    placedCall();
+    mount();
+    fireEvent.click(screen.getByTestId('place'));
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent('outgoing'));
+    await act(async () => { await runBeforeSignOut(); });
+    expect(hangups()).toHaveLength(1);
+    expect(screen.getByTestId('place')).toHaveTextContent('none');
   });
 });
 

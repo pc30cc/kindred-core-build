@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import type { AuthProvider, AuthSession, AuthUser } from '@/types/providers';
 import { selfHostedAuthProvider } from '@/providers/selfHosted/auth';
+import { runBeforeSignOut } from '@/features/auth/beforeSignOut';
 import { unregisterNativePush } from '@/lib/push/nativePush';
 import { toast } from '@/lib/toast';
 import { clearEmailCache } from '@/lib/emailCache';
@@ -57,6 +58,7 @@ export function AuthContextProvider({
     // Native only: retire THIS device's push token first, while the session
     // is still valid, so a signed-out phone stops receiving notifications.
     await unregisterNativePush();
+    await runBeforeSignOut();
 
     // Only clear local session state when the provider actually confirms
     // the server-side session is gone — otherwise a real gs_session cookie

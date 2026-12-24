@@ -745,11 +745,12 @@ async function platformTemplateRow(config: ServerConfig, id: string, edition: Ed
 
 /**
  * A template is saved only as the platform may send it: without what would
- * run or load anything once the mail is opened, or hide from its reader
+ * run or load anything once the mail is opened, or hide from its reader,
+ * and with the link or code its mail is for
  * (refusedTemplateContent; the preview shows the same codes in words). True
  * when the save was refused here.
  */
-async function refuseTemplateContent(res: Response, config: ServerConfig, input: { edition: Edition; locale: string; html_body: string }): Promise<boolean> {
+async function refuseTemplateContent(res: Response, config: ServerConfig, input: { edition: Edition; slug: string; locale: string; subject: string; html_body: string }): Promise<boolean> {
   const problems = await refusedTemplateContent(config, input);
   if (!problems.length) return false;
   res.status(422).json({ error: 'template_content_refused', problems });
@@ -770,7 +771,7 @@ adminManagementRouter.post('/email-templates', async (req, res) => {
     if (!respondEditionUnavailable(res, e)) res.status(500).json({ error: 'EDITION_READ_FAILED' });
     return;
   }
-  if (await refuseTemplateContent(res, config, { edition, locale: parsed.data.locale, html_body: parsed.data.html_body })) return;
+  if (await refuseTemplateContent(res, config, { ...parsed.data, edition })) return;
   // One platform row per (edition, slug, locale): a second save of the same
   // template updates it instead of adding a twin.
   const { data: existing } = await sb
@@ -821,7 +822,7 @@ adminManagementRouter.put('/email-templates/:id', async (req, res) => {
   if ('error' in row) return res.status(500).json({ error: row.error });
   if (!parsed.data.is_active && isSentTemplate(row.slug)) return refuseSentTemplateRemoval(res);
   // No such row: the update below finds nothing, and says so.
-  if (row.slug && await refuseTemplateContent(res, config, { edition, locale: row.locale, html_body: parsed.data.html_body })) return;
+  if (row.slug && await refuseTemplateContent(res, config, { ...parsed.data, edition, slug: row.slug, locale: row.locale })) return;
   const { data, error } = await sb
     .from('email_templates')
     .update(parsed.data)

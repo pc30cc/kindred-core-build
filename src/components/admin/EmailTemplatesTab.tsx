@@ -282,6 +282,10 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
   const problemText = (code: string) => {
     const [base, element] = code.split(':');
     if (base === 'forbidden_element' && element) return t('admin.brandingPage.emailTemplates.problems.forbidden_element' as TranslationKey, { element });
+    if ((base === 'missing_variable' || base === 'unknown_variable') && element) {
+      // Kept left to right, and in one piece, inside Persian text.
+      return t(`admin.brandingPage.emailTemplates.problems.${base}` as TranslationKey, { variable: `\u2066${element}\u2069` });
+    }
     if (PROBLEM_CODES.has(base)) return t(`admin.brandingPage.emailTemplates.problems.${base}` as TranslationKey);
     return t('admin.brandingPage.emailTemplates.problems.unknown' as TranslationKey, { code });
   };

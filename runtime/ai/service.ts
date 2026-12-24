@@ -8,6 +8,7 @@
  */
 import {
   executeProviderCompletion,
+  limitsFor,
   testAIConnection,
   isSupportedProvider,
   listProviderModels,
@@ -76,7 +77,7 @@ export function providerFailureDetail(err: unknown): ProviderFailureDetail {
 }
 
 /** Untrusted JSON body posted to the runtime; every field is validated before use. */
-type RuntimeRequestBody = { config?: unknown; request?: unknown; texts?: unknown } | null | undefined;
+type RuntimeRequestBody = { config?: unknown; request?: unknown; texts?: unknown; timeoutMs?: unknown } | null | undefined;
 
 function errorMessage(err: unknown): string | undefined {
   return (err as { message?: string } | null | undefined)?.message;
@@ -129,7 +130,9 @@ export async function handleComplete(body: unknown): Promise<RuntimeResult<{ res
   }
   try {
     const fetchImpl = providerFetchFor(config);
-    const response = await executeProviderCompletion(withDefaultBaseUrl(config), request, fetchImpl);
+    const response = await executeProviderCompletion(
+      withDefaultBaseUrl(config), request, fetchImpl, limitsFor((body as RuntimeRequestBody)?.timeoutMs),
+    );
     // Echo the logical execution id so Core can correlate one request with one
     // usage/accounting row even across transport replays.
     return { ok: true, data: { response: { ...response, requestId: request.requestId } } };

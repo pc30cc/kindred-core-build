@@ -27,9 +27,9 @@ const continuityCookies: string[] = [];
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client }));
 
-// The real ownership rule, for the request that asks it (`owns` below).
+// The ownership rule is the real one, for the routes and for `owns` below.
 vi.mock('../../../server/services/widget/security.js', async (importOriginal) => ({
-  realOwnership: (await importOriginal<typeof import('../../../server/services/widget/security.js')>()).verifyConversationOwnership,
+  verifyConversationOwnership: (await importOriginal<typeof import('../../../server/services/widget/security.js')>()).verifyConversationOwnership,
   createSessionToken: () => 'wss_test',
   verifySessionToken: () => ({ valid: true, workspaceId: WS }),
   verifyTokenForRefresh: () => ({ valid: true, workspaceId: WS }),
@@ -37,7 +37,6 @@ vi.mock('../../../server/services/widget/security.js', async (importOriginal) =>
   enforceOrigin: (_req: Request, _res: Response, next: NextFunction) => next(),
   widgetRateLimit: () => (_req: Request, _res: Response, next: NextFunction) => next(),
   resolveWorkspaceId: (_req: Request, _res: Response, bodyWsId?: string) => bodyWsId || WS,
-  verifyConversationOwnership: async () => ({ valid: false, conversation: null }),
   getClientIp: () => '127.0.0.1',
   getRequestOrigin: () => 'https://example.com',
 }));
@@ -96,9 +95,7 @@ vi.mock('../../../server/services/conversationLifecycle.js', () => ({
 
 const { widgetRouter } = await import('../../../server/routes/widget.js');
 const { syncStoreContact } = await import('../../../server/services/commerce/storeContact.js');
-const { realOwnership } = await import('../../../server/services/widget/security.js') as unknown as {
-  realOwnership: typeof import('../../../server/services/widget/security.js').verifyConversationOwnership;
-};
+const { verifyConversationOwnership } = await import('../../../server/services/widget/security.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -240,7 +237,7 @@ describe('C6 — POST /offline-messages with another customer\'s email', () => {
 });
 
 describe('a customer the store signed in on a second device', () => {
-  const owns = async (visitor: string, conversationId: string) => (await realOwnership(
+  const owns = async (visitor: string, conversationId: string) => (await verifyConversationOwnership(
     {} as never, conversationId, WS, null, null, { headers: { 'x-test-visitor': visitor } } as unknown as Request,
   )).valid;
   // The shop knows them as customer 10, and their contact carries that id.

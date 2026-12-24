@@ -120,6 +120,8 @@ export interface ChatRoutingSettings {
   generalPoolEnabled: boolean;
   /** Super Admin → Advanced routing: owner fallback for chats. */
   ownerFallback: boolean;
+  /** The plan could not be read this time: `mode` is the stored one, not checked against it. */
+  planUnreadable: boolean;
 }
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -175,6 +177,7 @@ export async function loadRoutingSettings(
     lastAgentWindowDays: clampInt(row?.last_agent_window_days, 1, 365, 30),
     generalPoolEnabled: global.general_pool_enabled !== false,
     ownerFallback: ownerFallbackAllowedGlobal(global, 'chat'),
+    planUnreadable,
   };
   cache?.settings.set(workspaceId, settings);
   return settings;

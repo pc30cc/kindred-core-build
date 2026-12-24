@@ -186,6 +186,7 @@ image). Env vars: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (required),
   `error_category` names the kind, which the page puts in words
   (`seo.empty.failedReason`). The addresses the site had stay as they were.
   Only a site that did not answer, or answered 5xx, 408 or 429, is tried again.
+  Any other failure is one on our side: the page says so, never its message.
 - **A crawl is completed once all of it was read and stored.** Every read of
   what it stored goes to the end of the rows (`readEveryRow`: one read returns
   1000 at most), and a read or write that the database refuses ends the attempt

@@ -13039,6 +13039,7 @@ const en = {
         redirect: 'The site sends visitors to another site, or redirects without end, so no page could be read.',
         unreadable_page: 'The home page is empty, too large or not a web page, so it could not be read.',
         other: 'No page of the site could be read.',
+        internal: 'The audit stopped because of a problem on our side. Please try again in a moment.',
       },
       cancelledTitle: 'The last audit was cancelled',
       cancelledDescription: 'You cancelled this audit before it finished. Start a new one whenever you\'re ready.',

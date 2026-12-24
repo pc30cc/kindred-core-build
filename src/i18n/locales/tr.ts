@@ -13020,6 +13020,7 @@ const tr: TranslationKeys = {
         redirect: 'Site ziyaretçileri başka bir siteye gönderiyor ya da durmadan yönlendiriyor, hiçbir sayfa okunamadı.',
         unreadable_page: 'Ana sayfa boş, çok büyük ya da bir web sayfası değil, bu yüzden okunamadı.',
         other: 'Sitenin hiçbir sayfası okunamadı.',
+        internal: 'Denetim bizden kaynaklanan bir sorun nedeniyle yarıda kaldı. Lütfen biraz sonra tekrar deneyin.',
       },
       cancelledTitle: 'Son denetim iptal edildi',
       cancelledDescription: 'Bu denetimi tamamlanmadan önce iptal ettiniz. Hazır olduğunuzda yeni bir denetim başlatabilirsiniz.',

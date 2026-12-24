@@ -2,7 +2,7 @@
  * What the Site Audit page says of an audit that did not go the whole way, in
  * the panel's three languages:
  *   · a site no page of which could be read: why, in words;
- *   · any other failure keeps its own message;
+ *   · any other failure is one on our side, and shows no internal message;
  *   · a report on a part of the site says so, and which limit it met;
  *   · a site has a sitemap when one could be read.
  */
@@ -76,9 +76,10 @@ describe.each(['en', 'fa', 'tr'] as const)('an audit that failed (%s)', (languag
     expect(screen.getByText(words.other)).toBeInTheDocument();
   });
 
-  it('keeps the message of any other failure', () => {
-    show(language, { status: 'failed', error_category: 'timeout', error_message: 'statement timeout' });
-    expect(screen.getByText('statement timeout')).toBeInTheDocument();
+  it('says of any other failure that it was on our side, without its internal message', () => {
+    show(language, { status: 'failed', error_category: 'timeout', error_message: 'seo_storage_failed: seo_urls: statement timeout' });
+    expect(screen.getByText(words.internal)).toBeInTheDocument();
+    expect(screen.queryByText(/seo_storage_failed/)).toBeNull();
   });
 });
 

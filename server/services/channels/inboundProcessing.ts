@@ -23,6 +23,7 @@ import { notifyInboundMessage } from '../push/index.js';
 import { maybeRunAiAssistantAfterVisitorMessage } from '../ai-agent/engine.js';
 import { routeHumanBoundConversation } from '../chatRouting.js';
 import { handleTelegramInboundFlow, isTelegramMenuInput } from './telegram/runtime.js';
+import { channelThreadKey } from './threadKey.js';
 import { insertContactWithVisitorCode } from '../widget/visitorCode.js';
 import { anonCodeFrom } from '../widget/anonymousContact.js';
 import { justClosedForInactivity, reopenAfterIdleCloseRace } from '../idleCloseRace.js';
@@ -222,7 +223,7 @@ async function ensureChannelConversation(
   contactId: string | null,
   extraMetadata: Record<string, unknown> = {},
 ): Promise<{ id: string; created: boolean }> {
-  const threadKey = `${input.provider}:${input.integrationId}:${input.externalChatId}`;
+  const threadKey = channelThreadKey(input.provider, input.integrationId, input.externalChatId);
 
   await reopenThreadAfterIdleCloseRace(config, sb, input, threadKey, contactId);
 
@@ -468,7 +469,10 @@ export async function processInboundMessage(
           channel_message_id: input.providerEventId,
           // Guard for the outbound outbox trigger: never echo inbound back.
           channel_inbound: 'true',
-          attachments: input.attachments?.length ? input.attachments : undefined,
+          // On their way until the Channels Worker reports (telegram/mediaIngest.ts).
+          attachments: input.attachments?.length
+            ? input.attachments.map(({ fileId, kind }) => ({ fileId, kind, status: 'pending' }))
+            : undefined,
         },
       })
       .select('id, conversation_id, sender_type, body, created_at, metadata, seen_at')
@@ -501,11 +505,11 @@ export async function processInboundMessage(
 
     // Media persistence — provider-specific, best-effort, non-fatal. The
     // DOWNLOAD happens in the Channels Worker (Core performs no provider
-    // network I/O); attachments show as `pending` until it reports back.
+    // network I/O).
     if (isBotProvider(input.provider) && input.attachments?.length) {
       try {
         const { requestTelegramMediaFetch } = await import('./telegram/mediaIngest.js');
-        const { outcomes } = await requestTelegramMediaFetch(config, {
+        await requestTelegramMediaFetch(config, {
           provider: input.provider,
           workspaceId: input.workspaceId,
           integrationId: input.integrationId,
@@ -513,17 +517,8 @@ export async function processInboundMessage(
           messageId: insertedMsg.id,
           attachments: input.attachments,
         });
-        await sb
-          .from('conversation_messages')
-          .update({
-            metadata: {
-              ...insertedMsg.metadata,
-              attachments: outcomes,
-            },
-          })
-          .eq('id', insertedMsg.id);
       } catch (mediaErr) {
-        console.warn('[channels] telegram media fetch enqueue error:', mediaErr?.message || mediaErr);
+        console.warn('[channels] media fetch enqueue error:', mediaErr?.message || mediaErr);
       }
     }
 

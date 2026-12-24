@@ -16,6 +16,7 @@ import { commerceHttpRequest } from './httpClient.js';
 import { buildSignedHeaders } from './signing.js';
 import { dialectForProtocol } from './pluginDialect.js';
 import { catalogExportPaths } from './catalogPaths.js';
+import { isSwitchedOff, type InstallationStatus } from './storeSwitch.js';
 
 const MAX_PAGES_PER_RUN = 20; // bounds one worker tick to <= 1000 products
 const MAX_ATTEMPTS = 5;
@@ -86,6 +87,8 @@ async function fetchProductPage(
   const { signedPath, requestPath } = catalogExportPaths(page, modifiedAfter, dialect);
   const headers = buildSignedHeaders(secret, installationId, 'GET', signedPath, '', dialect);
   const res = await commerceHttpRequest({ url: `${origin}${requestPath}`, method: 'GET', headers, retryable: true });
+  if (res.status === 401 || res.status === 403) throw new CommerceError('commerce_permission_denied', 'the store refused our key');
+  if (res.status === 404) throw new CommerceError('product_not_found', 'the store has no such route: its plugin is not active');
   if (res.status >= 400) throw new CommerceError('commerce_live_unavailable', `catalog export failed: ${res.status}`);
   const body = (res.json && typeof res.json === 'object' ? res.json : {}) as { products?: unknown; has_more?: unknown };
   return { products: Array.isArray(body.products) ? body.products : [], hasMore: body.has_more === true };
@@ -108,8 +111,14 @@ export async function runSyncJobOnce(config: ServerConfig, job: SyncJobRow): Pro
 }
 
 export interface SyncLease {
-  /** True once a renewal found the job no longer ours (reclaimed, retried or finished elsewhere). */
+  /** True once a renewal found the job no longer ours (reclaimed, retried or finished elsewhere, or taken away). */
   readonly lost: boolean;
+  /**
+   * Renews now and says whether the job is still ours. Asked right before a
+   * run writes: a store that was switched off, disconnected or replaced while
+   * a page was on its way must not get that page into the index.
+   */
+  confirm(): Promise<boolean>;
   stop(): void;
 }
 
@@ -125,9 +134,7 @@ export interface SyncLease {
  */
 export function holdSyncLease(config: ServerConfig, job: SyncJobRow, renewMs: number = SYNC_LEASE_RENEW_MS): SyncLease {
   const state = { lost: false, stopped: false };
-  if (!job.leased_by) {
-    return { get lost() { return state.lost; }, stop() { state.stopped = true; } };
-  }
+  if (!job.leased_by) return { lost: false, confirm: async () => true, stop() {} };
   const sb = getServiceClient(config);
   const renew = async () => {
     if (state.stopped || state.lost) return;
@@ -147,6 +154,10 @@ export function holdSyncLease(config: ServerConfig, job: SyncJobRow, renewMs: nu
   timer.unref?.();
   return {
     get lost() { return state.lost; },
+    async confirm() {
+      await renew().catch(() => {});
+      return !state.lost;
+    },
     stop() { state.stopped = true; clearInterval(timer); },
   };
 }
@@ -161,16 +172,32 @@ function updateOwnJob(config: ServerConfig, job: SyncJobRow, patch: Record<strin
   return job.leased_by ? q.eq('status', 'running').eq('leased_by', job.leased_by) : q;
 }
 
+interface SyncedConnection extends InstallationStatus {
+  id: string;
+  workspace_id: string;
+  installation_id: string;
+  approved_origin: string;
+  revoked_at: string | null;
+  provider_type: string | null;
+  protocol_version: string | null;
+}
+
 async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: SyncLease): Promise<void> {
   const sb = getServiceClient(config);
-  const { data: connection, error: connError } = await sb
+  const { data, error: connError } = await sb
     .from('commerce_connections')
-    .select('id, workspace_id, installation_id, approved_origin, revoked_at, provider_type, protocol_version')
+    .select('id, workspace_id, installation_id, approved_origin, revoked_at, provider_type, protocol_version, installation:workspace_plugin_installations(status)')
     .eq('id', job.connection_id)
     .maybeSingle();
   if (connError) throw new Error(connError.message);
+  const connection = data as unknown as SyncedConnection | null;
   if (!connection || connection.revoked_at) {
     await failJob(config, job, 'commerce_not_connected', true);
+    return;
+  }
+  // Switching it on again queues a full resync (lifecycle.ts, followStoreSwitch).
+  if (isSwitchedOff(connection)) {
+    await failJob(config, job, 'plugin_paused', true);
     return;
   }
   // Only a catalogue-indexed provider is ever synced. A live-queried billing
@@ -277,17 +304,19 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
 
   let pagesThisRun = 0;
   let hasMore = true;
+  const stillOurs = async () => {
+    if (await lease.confirm()) return true;
+    console.warn('[commerce.sync] lease lost, run stopped', { jobId: job.id, page });
+    return false;
+  };
 
   try {
     while (hasMore && pagesThisRun < MAX_PAGES_PER_RUN) {
-      if (lease.lost) {
-        console.warn('[commerce.sync] lease lost, run stopped', { jobId: job.id, page });
-        return;
-      }
       const { products, hasMore: more } = await fetchProductPage(
         config, job.connection_id, connection.installation_id, connection.approved_origin, secret, page, modifiedAfter,
-        (connection as { protocol_version?: string | null }).protocol_version ?? null,
+        connection.protocol_version ?? null,
       );
+      if (!(await stillOurs())) return;
 
       const seen: string[] = [];
       for (const raw of products) {
@@ -312,6 +341,9 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
       // cursor just below. A pass that finds nothing new — most periodic
       // reconciliations — saves a write this way.
       if (more) {
+        // Asked again: the products above took a while, and a cursor left in
+        // the place of one that was reset would make the next walk skip pages.
+        if (!(await stillOurs())) return;
         await sb.from('commerce_sync_cursors').upsert(
           { connection_id: job.connection_id, cursor_type: cursorType, page: page + 1, modified_after: modifiedAfter, after_cursor: walkStartedAt, ...(sweepSupported ? { sweep_epoch: sweepEpoch } : {}), updated_at: new Date().toISOString() },
           { onConflict: 'connection_id,cursor_type' },
@@ -342,10 +374,7 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
     // the next sync simply because it rewrites what it finds — so without this
     // a missed `product.deleted` is permanent, and the assistant keeps
     // recommending a product whose page 404s.
-    if (lease.lost) {
-      console.warn('[commerce.sync] lease lost before completion', { jobId: job.id });
-      return;
-    }
+    if (!(await stillOurs())) return;
     if (isFullSync && sweepEpoch) {
       await sweepUnseenProducts(config, job.connection_id, sweepEpoch);
     }
@@ -446,12 +475,11 @@ const MAX_PRUNE_BATCHES = 10;
  *
  * Every reconciliation pass enqueues a job per connected store — 96 a day
  * each — and nothing ever removed one, so the table only grew. Succeeded
- * jobs are kept a week; dead-lettered ones a month, since the admin
- * diagnostics list them for retrying. Queued and running jobs are never
- * touched. `updated_at` is set by every claim, so for a finished job it is
- * when its last run started. Bounded per call: at most
- * MAX_PRUNE_BATCHES × PRUNE_BATCH rows per status, and any error just stops
- * this pass.
+ * jobs are kept a week; dead-lettered ones a month, for whoever looks into
+ * what went wrong. Queued and running jobs are never touched. `updated_at`
+ * is set by every claim, so for a finished job it is when its last run
+ * started. Bounded per call: at most MAX_PRUNE_BATCHES × PRUNE_BATCH rows per
+ * status, and any error just stops this pass.
  */
 export async function pruneFinishedSyncJobs(config: ServerConfig, now: number = Date.now()): Promise<number> {
   const sb = getServiceClient(config);
@@ -478,28 +506,4 @@ export async function pruneFinishedSyncJobs(config: ServerConfig, now: number = 
     }
   }
   return removed;
-}
-
-/** Admin diagnostics — failed jobs without PII/secrets (spec §17). */
-export async function listFailedSyncJobs(config: ServerConfig, workspaceId: string) {
-  const sb = getServiceClient(config);
-  const { data, error } = await sb
-    .from('commerce_sync_jobs')
-    .select('id, connection_id, job_type, status, attempts, last_error_code, last_error_at, created_at')
-    .eq('workspace_id', workspaceId)
-    .eq('status', 'dead_letter')
-    .order('created_at', { ascending: false })
-    .limit(20);
-  if (error) throw new Error(error.message);
-  return data ?? [];
-}
-
-export async function retrySyncJob(config: ServerConfig, workspaceId: string, jobId: string): Promise<void> {
-  const sb = getServiceClient(config);
-  const { error } = await sb
-    .from('commerce_sync_jobs')
-    .update({ status: 'queued', attempts: 0, last_error_code: null, last_error_at: null })
-    .eq('id', jobId)
-    .eq('workspace_id', workspaceId);
-  if (error) throw new Error(error.message);
 }

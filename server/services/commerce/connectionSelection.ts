@@ -24,6 +24,11 @@
  *
  * Anything else is `ambiguous` and selects nothing.
  *
+ * A store that is switched off in Plugins, or was disconnected, is never
+ * selected, but it stays in the list: the chat is usually still on its pages,
+ * and those visitors must not be answered from the workspace's other store
+ * (`switched_off`).
+ *
  * One SELECT per turn (listWorkspaceConnections) feeds every stage; the
  * selection itself is pure and unit-tested (src/test/commerce/connectionSelection.test.ts).
  */
@@ -31,17 +36,18 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import type { CommerceConnectionRow } from './gateway.js';
 import { getProviderDescriptor, type ProviderFamily } from './connectors/registry.js';
+import { isSwitchedOff, type InstallationStatus } from './storeSwitch.js';
 
 // external_store_id / platform_version / last_error_at: a direct store
 // (OpenCart) is called with its store scope, version and last error straight
 // from the selected row. One literal, so the typed client can parse it.
 export const CONNECTION_SELECT_FIELDS =
-  'id, workspace_id, installation_id, provider_type, store_id, store_name, approved_origin, capabilities, permissions, health, catalog_ready, revoked_at, protocol_version, created_at, external_store_id, platform_version, last_error_at';
+  'id, workspace_id, installation_id, provider_type, store_id, store_name, approved_origin, capabilities, permissions, health, catalog_ready, revoked_at, protocol_version, created_at, external_store_id, platform_version, last_error_at, installation:workspace_plugin_installations(status)';
 
-/** More than this many live connections in one workspace is not a real configuration. */
-const MAX_CONNECTIONS = 10;
+/** Live ones come first, so only stores left long ago can be cut off. */
+const MAX_CONNECTIONS = 25;
 
-export type SelectionReason = 'bound' | 'page_origin' | 'only_one' | 'other_site' | 'ambiguous' | 'none';
+export type SelectionReason = 'bound' | 'page_origin' | 'only_one' | 'other_site' | 'switched_off' | 'ambiguous' | 'none';
 
 export interface SelectionInput {
   family: ProviderFamily;
@@ -58,16 +64,22 @@ export interface SelectionResult {
   reason: SelectionReason;
 }
 
+/** A row of CONNECTION_SELECT_FIELDS, with the switch as `paused`. */
+export function toConnectionRow({ installation, ...row }: CommerceConnectionRow & InstallationStatus): CommerceConnectionRow {
+  return isSwitchedOff({ installation }) ? { ...row, paused: true } : row;
+}
+
+/** Every connection the workspace has or had, working or not (isConnectionOn), live ones first. */
 export async function listWorkspaceConnections(config: ServerConfig, workspaceId: string): Promise<CommerceConnectionRow[]> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('commerce_connections')
     .select(CONNECTION_SELECT_FIELDS)
     .eq('workspace_id', workspaceId)
-    .is('revoked_at', null)
+    .order('revoked_at', { ascending: false, nullsFirst: true })
     .limit(MAX_CONNECTIONS);
   if (error) throw new Error(`commerce connection read failed: ${error.message}`);
-  return (data as CommerceConnectionRow[] | null) ?? [];
+  return ((data ?? []) as unknown as Array<CommerceConnectionRow & InstallationStatus>).map(toConnectionRow);
 }
 
 function originOf(value: string | null | undefined): string | null {
@@ -92,26 +104,59 @@ function familyOf(row: CommerceConnectionRow): ProviderFamily | null {
   return getProviderDescriptor(row.provider_type)?.family ?? null;
 }
 
-function usable(row: CommerceConnectionRow): boolean {
-  return !row.revoked_at && row.health !== 'disconnected';
+function isDisconnected(row: Pick<CommerceConnectionRow, 'revoked_at' | 'health'>): boolean {
+  return !!row.revoked_at || row.health === 'disconnected';
 }
 
-/** The connection a page belongs to, or null when no connection claims that site. */
+/** Connected and switched on: the only connections anything may be read from. */
+export function isConnectionOn(row: Pick<CommerceConnectionRow, 'revoked_at' | 'health' | 'paused'>): boolean {
+  return !isDisconnected(row) && row.paused !== true;
+}
+
+/** Whether a page lies under the connection's own address (all of the host, for one at its root). */
+function covers(row: CommerceConnectionRow, pagePath: string | null | undefined): boolean {
+  const base = basePathOf(row);
+  return base === '' || pagePath === base || !!pagePath?.startsWith(`${base}/`);
+}
+
+/**
+ * The connections a page can belong to: those of its host. One that no longer
+ * works gives way to a working one of its family at the same address (the
+ * site was connected again). A disconnected one keeps only the pages under
+ * its own address, and only from its own family: a billing system on the host
+ * of a shop that is gone answers as if the shop had never been there.
+ */
+function claimsOf(
+  rows: readonly CommerceConnectionRow[],
+  pageOrigin: string | null | undefined,
+  pagePath: string | null | undefined,
+): CommerceConnectionRow[] {
+  const origin = originOf(pageOrigin);
+  if (!origin) return [];
+  const onHost = rows.filter((r) => originOf(r.approved_origin) === origin);
+  const working = onHost.filter(isConnectionOn);
+  return onHost.filter((r) => {
+    if (isConnectionOn(r)) return true;
+    const gone = isDisconnected(r);
+    if (gone && !covers(r, pagePath)) return false;
+    return !working.some((o) => (familyOf(o) === familyOf(r) ? basePathOf(o) === basePathOf(r) : gone));
+  });
+}
+
+/** The connection a page belongs to, working or not, or null when no connection claims that site. */
 export function connectionForPage(
   rows: readonly CommerceConnectionRow[],
   pageOrigin: string | null | undefined,
   pagePath: string | null | undefined,
 ): { row: CommerceConnectionRow | null; ambiguous: boolean } {
-  const origin = originOf(pageOrigin);
-  if (!origin) return { row: null, ambiguous: false };
-  const onHost = rows.filter((r) => usable(r) && originOf(r.approved_origin) === origin);
-  if (!onHost.length) return { row: null, ambiguous: false };
-  if (onHost.length === 1) return { row: onHost[0], ambiguous: false };
+  const claims = claimsOf(rows, pageOrigin, pagePath);
+  if (!claims.length) return { row: null, ambiguous: false };
+  if (claims.length === 1) return { row: claims[0], ambiguous: false };
 
   if (typeof pagePath === 'string' && pagePath.startsWith('/')) {
-    const matching = onHost
+    const matching = claims
+      .filter((r) => covers(r, pagePath))
       .map((r) => ({ r, base: basePathOf(r) }))
-      .filter(({ base }) => base === '' || pagePath === base || pagePath.startsWith(`${base}/`))
       .sort((a, z) => z.base.length - a.base.length);
     if (matching.length && (matching.length === 1 || matching[0].base.length > matching[1].base.length)) {
       return { row: matching[0].r, ambiguous: false };
@@ -120,8 +165,13 @@ export function connectionForPage(
   return { row: null, ambiguous: true };
 }
 
+/** The page's own connection settles the turn, whether or not it can answer. */
+function ofPage(row: CommerceConnectionRow): SelectionResult {
+  return isConnectionOn(row) ? { connection: row, reason: 'page_origin' } : { connection: null, reason: 'switched_off' };
+}
+
 export function selectConnection(rows: readonly CommerceConnectionRow[], input: SelectionInput): SelectionResult {
-  const candidates = rows.filter((r) => usable(r) && familyOf(r) === input.family);
+  const candidates = rows.filter((r) => isConnectionOn(r) && familyOf(r) === input.family);
 
   if (input.boundConnectionId) {
     const bound = candidates.find((r) => r.id === input.boundConnectionId);
@@ -129,18 +179,12 @@ export function selectConnection(rows: readonly CommerceConnectionRow[], input: 
   }
 
   const page = connectionForPage(rows, input.pageOrigin, input.pagePath);
-  if (page.row) {
-    return familyOf(page.row) === input.family
-      ? { connection: page.row, reason: 'page_origin' }
-      : { connection: null, reason: 'other_site' };
-  }
+  if (page.row) return familyOf(page.row) === input.family ? ofPage(page.row) : { connection: null, reason: 'other_site' };
   if (page.ambiguous) {
     // Two connections on this host and the path did not settle it: only a
     // family with exactly one of them there is unambiguous.
-    const origin = originOf(input.pageOrigin);
-    const sameFamilyOnHost = candidates.filter((r) => originOf(r.approved_origin) === origin);
-    if (sameFamilyOnHost.length === 1) return { connection: sameFamilyOnHost[0], reason: 'page_origin' };
-    return { connection: null, reason: 'ambiguous' };
+    const sameFamily = claimsOf(rows, input.pageOrigin, input.pagePath).filter((r) => familyOf(r) === input.family);
+    return sameFamily.length === 1 ? ofPage(sameFamily[0]) : { connection: null, reason: 'ambiguous' };
   }
 
   if (candidates.length === 1) return { connection: candidates[0], reason: 'only_one' };

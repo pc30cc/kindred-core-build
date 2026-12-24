@@ -18,6 +18,7 @@
  */
 
 import type { XDmEvent } from '../../../../shared/channels/xDmEvent.js';
+import { sameAccountId } from '../../../../shared/channels/accountId.js';
 
 type BotUpdate = Record<string, any>;
 
@@ -38,7 +39,7 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
 
   for (const event of events) {
     if (!event.dmConversationId || !event.senderId) continue;
-    if (selfUserId && event.senderId === selfUserId) continue;
+    if (sameAccountId(event.senderId, selfUserId)) continue;
 
     const attachments: Record<string, any> = {};
     for (const media of event.mediaUrls) {

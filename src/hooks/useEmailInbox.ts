@@ -1,16 +1,17 @@
 /**
- * React Query hooks for the Email Inbox feature (Gmail today, Yahoo Mail
- * planned) — mirrors useSeo.ts's shape.
+ * React Query hooks for the Email Inbox (Gmail, read live, and Yahoo Mail,
+ * read from our tables). Which mailbox is connected is the plugins'
+ * catalogue's answer (src/features/plugins/usePlugins.ts).
  */
 import { useEffect, useRef } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
+import { pluginCatalogKey } from '@/features/plugins/usePlugins';
 import { resolveClientRealtimeProvider } from '@/realtime';
 import type { RealtimeSubscription } from '@/realtime/types';
 import {
   asLeader,
   cacheEpoch,
   clearEmailCache,
-  clearWorkspaceEmailCache,
   coordinatedFetch,
   cursorKey,
   dropEntries,
@@ -24,8 +25,8 @@ import {
   threadKey,
   writeEntry,
 } from '@/lib/emailCache';
+import { PluginApiError } from '@/lib/plugins-api';
 import {
-  EmailInboxApiError,
   listEmailThreads,
   getEmailThread,
   getEmailChanges,
@@ -34,12 +35,6 @@ import {
   setEmailThreadRead,
   setEmailThreadStarred,
   sendEmail,
-  getGmailConnection,
-  startGmailOAuth,
-  disconnectGmail,
-  getYahooConnection,
-  startYahooOAuth,
-  disconnectYahoo,
   type SendEmailInput,
   type EmailMailbox,
 } from '@/lib/emailInbox-api';
@@ -68,9 +63,15 @@ export function threadBodyVersion(thread: Pick<EmailThreadSummary, 'messageCount
   return thread.messageCount != null ? `${thread.messageCount}|${thread.lastMessageAt ?? ''}` : null;
 }
 
-/** The server says this mailbox is gone (disconnected / revoked): drop what this device kept. */
-function forgetOnRevoked(err: unknown, scope: string | null): void {
-  if (scope && err instanceof EmailInboxApiError && err.code === 'email_not_connected') void clearEmailCache(scope);
+/**
+ * The server says this mailbox is not open now (switched off, disconnected,
+ * revoked): drop what this device kept, and ask what became of it, so the
+ * page can say it.
+ */
+function onNotConnected(qc: QueryClient, workspaceId: string | undefined, scope: string | null, err: unknown): void {
+  if (!(err instanceof PluginApiError) || err.code !== 'email_not_connected') return;
+  if (scope) void clearEmailCache(scope);
+  void qc.invalidateQueries({ queryKey: pluginCatalogKey(workspaceId) });
 }
 
 /**
@@ -84,6 +85,7 @@ function forgetOnRevoked(err: unknown, scope: string | null): void {
  * Table-backed (Yahoo, `scope` null): read from the server and polled, as before.
  */
 export function useEmailThreads(workspaceId: string | undefined, scope: string | null, opts: ThreadFilter = {}, mailbox?: EmailMailbox) {
+  const qc = useQueryClient();
   const filter = filterKeyOf(opts);
   const firstKey = scope ? listKey(scope, `${filter}|`) : null;
 
@@ -113,7 +115,7 @@ export function useEmailThreads(workspaceId: string | undefined, scope: string |
         }
         return page;
       } catch (err) {
-        forgetOnRevoked(err, scope);
+        onNotConnected(qc, workspaceId, scope, err);
         throw err;
       }
     },
@@ -140,6 +142,7 @@ export function useEmailThread(
   row: (ThreadFlags & { version: string | null }) | null = null,
   mailbox?: EmailMailbox,
 ) {
+  const qc = useQueryClient();
   const expectVersion = row?.version ?? null;
   // Read by the query function at fetch time: the key stays stable when the
   // row changes, so an open thread (and a reply being typed under it) is never
@@ -173,7 +176,7 @@ export function useEmailThread(
           staleVersion: shownVersionRef.current,
         });
       } catch (err) {
-        forgetOnRevoked(err, scope);
+        onNotConnected(qc, workspaceId, scope, err);
         throw err;
       }
     },
@@ -230,7 +233,7 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
         if (msg.type === 'cleared') {
           // Another tab found the mailbox disconnected or revoked: re-ask
           // whether it is connected rather than re-reading a gone inbox.
-          void qc.invalidateQueries({ queryKey: ['gmail-connection', workspaceId] });
+          void qc.invalidateQueries({ queryKey: pluginCatalogKey(workspaceId) });
           refreshThreads(null);
         }
         if (msg.type === 'dropped') {
@@ -282,7 +285,7 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
               refreshLists();
             }
           } catch (err) {
-            forgetOnRevoked(err, scope);
+            onNotConnected(qc, workspaceId, scope, err);
           }
         });
       }, 1_500);
@@ -329,7 +332,7 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
 
 /** Applies a label change in memory and in this device's cached copy, without refetching. */
 function patchThreadEverywhere(
-  qc: ReturnType<typeof useQueryClient>,
+  qc: QueryClient,
   workspaceId: string | undefined,
   scope: string | null,
   threadId: string,
@@ -380,6 +383,7 @@ export function useSendEmail(workspaceId?: string, scope: string | null = null, 
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: SendEmailInput) => sendEmail(workspaceId!, input, mailbox),
+    onError: (err) => onNotConnected(qc, workspaceId, scope, err),
     onSuccess: async (_data, variables) => {
       // The sent reply exists only in Gmail: drop this device's copies so the
       // next read picks it up.
@@ -391,56 +395,6 @@ export function useSendEmail(workspaceId?: string, scope: string | null = null, 
       if (variables.threadId) {
         qc.invalidateQueries({ queryKey: ['email-inbox-thread', workspaceId, variables.threadId] });
       }
-    },
-  });
-}
-
-export function useGmailConnection(workspaceId?: string) {
-  return useQuery({
-    queryKey: ['gmail-connection', workspaceId],
-    queryFn: () => getGmailConnection(workspaceId!),
-    enabled: !!workspaceId,
-  });
-}
-
-export function useStartGmailOAuth(workspaceId?: string) {
-  return useMutation({
-    mutationFn: () => startGmailOAuth(workspaceId!),
-  });
-}
-
-export function useDisconnectGmail(workspaceId?: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => disconnectGmail(workspaceId!),
-    onSuccess: () => {
-      if (workspaceId) void clearWorkspaceEmailCache(workspaceId);
-      qc.invalidateQueries({ queryKey: ['gmail-connection', workspaceId] });
-    },
-  });
-}
-
-export function useYahooConnection(workspaceId?: string) {
-  return useQuery({
-    queryKey: ['yahoo-connection', workspaceId],
-    queryFn: () => getYahooConnection(workspaceId!),
-    enabled: !!workspaceId,
-  });
-}
-
-export function useStartYahooOAuth(workspaceId?: string) {
-  return useMutation({
-    mutationFn: () => startYahooOAuth(workspaceId!),
-  });
-}
-
-export function useDisconnectYahoo(workspaceId?: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => disconnectYahoo(workspaceId!),
-    onSuccess: () => {
-      if (workspaceId) void clearWorkspaceEmailCache(workspaceId);
-      qc.invalidateQueries({ queryKey: ['yahoo-connection', workspaceId] });
     },
   });
 }

@@ -167,13 +167,18 @@ export async function enqueueNextPoll(sb: SupabaseClient, input: PollLoopJobInpu
  * when it asks for its successor (enqueueNextPoll), and ends.
  */
 export async function seedPollLoop(sb: SupabaseClient, input: PollLoopJobInput): Promise<string> {
+  await stopPollLoop(sb, input.integrationId, input.jobType);
+  return enqueueChannelJob(sb, input);
+}
+
+/** Cancels the waiting run of a poll loop: switched off, disconnected, or started afresh. */
+export async function stopPollLoop(sb: SupabaseClient, integrationId: string, jobType: PollLoopJobType): Promise<void> {
   await sb
     .from('channel_jobs')
     .update({ status: 'cancelled', updated_at: new Date().toISOString() })
-    .eq('integration_id', input.integrationId)
-    .eq('job_type', input.jobType)
+    .eq('integration_id', integrationId)
+    .eq('job_type', jobType)
     .eq('status', 'pending');
-  return enqueueChannelJob(sb, input);
 }
 
 /** Chat replies to a customer: the job types that carry a conversation_messages id. */
@@ -196,6 +201,47 @@ export async function cancelWorkspaceChatReplies(sb: SupabaseClient, workspaceId
     .eq('status', 'pending')
     .in('job_type', [...CHAT_OUTBOUND_JOB_TYPES]);
   if (error) throw new Error(`channel job cancel failed: ${error.message}`);
+}
+
+/**
+ * Marks in a job's payload that say an earlier run already handed its delivery
+ * to the provider (written by worker/channels/index.ts). The next run of such
+ * a job reports what happened and never sends again.
+ */
+export const OUTBOUND_SENT = 'outbound_sent_at';
+export const MAIL_SEND_STARTED = 'mail_send_started_at';
+export const MAIL_SEND_ACCEPTED = 'mail_send_accepted_at';
+
+/** Everything that goes out to a customer: chat replies, bot screens and mail. */
+const DELIVERY_JOB_TYPES: readonly ChannelJobType[] = [
+  ...CHAT_OUTBOUND_JOB_TYPES,
+  'provider_outbound_action',
+  'gmail_outbound_message',
+  'yahoo_outbound_message',
+];
+
+/**
+ * Cancels what one connected account still has waiting to go out, and returns
+ * it. A job whose delivery the provider already has stays: its report is all
+ * that is missing.
+ */
+export async function cancelWaitingDeliveries(
+  sb: SupabaseClient,
+  input: { workspaceId: string; integrationId: string; reason: string },
+): Promise<Array<Pick<ChannelJob, 'id' | 'job_type' | 'payload'>>> {
+  const { data, error } = await sb
+    .from('channel_jobs')
+    .update({ status: 'cancelled', last_error: input.reason, updated_at: new Date().toISOString() })
+    .eq('workspace_id', input.workspaceId)
+    .eq('integration_id', input.integrationId)
+    .eq('status', 'pending')
+    .in('job_type', [...DELIVERY_JOB_TYPES])
+    .is(`payload->>${OUTBOUND_SENT}`, null)
+    .is(`payload->>${MAIL_SEND_STARTED}`, null)
+    .is(`payload->>${MAIL_SEND_ACCEPTED}`, null)
+    .select('id, job_type, payload');
+  if (error) throw new Error(`channel job cancel failed: ${error.message}`);
+  return (data ?? []) as Array<Pick<ChannelJob, 'id' | 'job_type' | 'payload'>>;
 }
 
 export async function claimChannelJobs(

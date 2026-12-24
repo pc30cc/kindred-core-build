@@ -28,6 +28,7 @@ import { replyNowWithGuidance, checkReplyNowEligibility } from '../../services/a
 import { operatorSayNow, MAX_SAY_NOW_BODY } from '../../services/ai-agent/sayNow.js';
 import { authorizeInboxAccess } from '../../lib/inboxAccess.js';
 import { conversationLockedBody, conversationLockedNow } from '../../services/contactChatLocks.js';
+import { channelOutboundStop, channelStoppedBody } from '../../services/channels/outbound.js';
 
 
 export const humanGuidanceRouter: Router = express.Router();
@@ -77,6 +78,23 @@ async function authorizeConversation(
     return null;
   }
   return { workspaceId: conv.workspace_id, userId: auth.userId };
+}
+
+/**
+ * A channel the plan stopped or the workspace switched off sends nothing: an
+ * operator who asks the AI to answer there is refused before anything is
+ * written or billed, as their own reply is (conversations.ts /send-message).
+ */
+async function refuseStoppedChannel(
+  res: Response,
+  config: ServerConfig,
+  workspaceId: string,
+  conversationId: string,
+): Promise<boolean> {
+  const stopped = await channelOutboundStop(config, { workspaceId, conversationId });
+  if (!stopped) return false;
+  res.status(403).json(channelStoppedBody(stopped));
+  return true;
 }
 
 const idSchema = z.string().uuid();
@@ -168,6 +186,7 @@ humanGuidanceRouter.post('/conversations/:id/ai-reply-now', async (req: Request,
   if (!parsed.success) {
     return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
   }
+  if (await refuseStoppedChannel(res, config, ctx.workspaceId, parsedId.data)) return;
 
   const sb = getServiceClient(config);
   const { data: profile } = await sb
@@ -240,6 +259,7 @@ humanGuidanceRouter.post('/conversations/:id/ai-say-now', async (req: Request, r
 
   const parsed = sayNowSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
+  if (await refuseStoppedChannel(res, config, ctx.workspaceId, parsedId.data)) return;
 
   const sb = getServiceClient(config);
   const { data: profile } = await sb

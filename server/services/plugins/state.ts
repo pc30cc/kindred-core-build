@@ -9,7 +9,9 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { publishCacheInvalidation } from '../../lib/cacheBus.js';
 import { PLUGIN_REGISTRY, getPluginDefinition, type PluginDefinition } from '../../plugins/registry.js';
+import { auditPluginAction } from './audit.js';
 
 export type PluginPlatformState = {
   plugin_id: string;
@@ -96,12 +98,19 @@ export async function updatePlatformState(
 
 // ── Workspace installations ───────────────────────────────────────────
 
+/**
+ * `installed`: on. `disabled`: switched off by the workspace, its credential
+ * and settings kept (pause.ts). `uninstalled`: removed; the row stays, so
+ * setting the plugin up again finds its settings.
+ */
+export type PluginInstallationStatus = 'installed' | 'disabled' | 'uninstalled';
+
 export type PluginInstallation = {
   id: string;
   workspace_id: string;
   plugin_id: string;
   instance_key: string;
-  status: 'installed' | 'disabled' | 'uninstalled';
+  status: PluginInstallationStatus;
   settings: Record<string, unknown>;
   installed_by: string | null;
   installed_at: string;
@@ -166,7 +175,11 @@ export async function installPlugin(
     .select('*')
     .single();
   if (error) throw new Error(`install failed: ${error.message}`);
-  return data as PluginInstallation;
+  // Which plugins are switched off is cached per process (pause.ts).
+  publishCacheInvalidation([`plugins:${workspaceId}`]);
+  const installation = data as PluginInstallation;
+  await auditPluginAction(config, { workspaceId, userId, action: 'plugin.installed', pluginId, installationId: installation.id });
+  return installation;
 }
 
 export async function setInstallationStatus(
@@ -180,6 +193,9 @@ export async function setInstallationStatus(
     .update({ status, updated_at: new Date().toISOString() })
     .eq('id', installationId);
   if (error) throw new Error(`installation status update failed: ${error.message}`);
+  // The caller holds the installation, not always its workspace: every
+  // workspace's switches (a few rows, kept 15 s) are read again.
+  publishCacheInvalidation(['plugins']);
 }
 
 export async function updateInstallationSettings(

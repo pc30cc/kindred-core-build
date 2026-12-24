@@ -8,7 +8,15 @@
  * socket to a provider).
  */
 
-/** Redacts any Telegram-shaped bot token accidentally present in a string. */
+const BOT_TOKEN = /\d{6,}:[A-Za-z0-9_-]{20,}/g;
+
+/**
+ * Meta's access tokens: `EA…` (Page, system user) and `IG…` (Instagram Login),
+ * 100 characters and more. An id that happens to begin the same is shorter.
+ */
+const META_TOKEN = /(?<![A-Za-z0-9_-])(?:EA|IG)[A-Za-z0-9]{60,}/g;
+
+/** Redacts any bot token or Meta access token accidentally present in a string. */
 export function redactToken(text: string): string {
-  return String(text).replace(/\d{6,}:[A-Za-z0-9_-]{20,}/g, '[REDACTED_BOT_TOKEN]');
+  return String(text).replace(BOT_TOKEN, '[REDACTED_BOT_TOKEN]').replace(META_TOKEN, '[REDACTED_ACCESS_TOKEN]');
 }

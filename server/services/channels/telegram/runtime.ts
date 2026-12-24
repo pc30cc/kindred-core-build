@@ -18,8 +18,10 @@ import { botProvider } from '../../../../shared/channels/botProviders.js';
 import { getIntegrationForInstallation } from '../integrations.js';
 import { enqueueProviderActions, type ProviderAction } from '../providerActions.js';
 import {
+  channelHasMenu,
   commandKeyFromText,
   isTelegramMenuEntryEnabled,
+  locksWritingWhenAway,
   messageKeyForCommand,
   parseTelegramSettings,
   resolveLocalizedMessage,
@@ -37,6 +39,7 @@ import {
   listFaqItems,
   listHelpArticles,
   matchReplyKeyboardCommand,
+  TELEGRAM_CALLBACK_PREFIX,
 } from './menu.js';
 import {
   applyDepartmentChoice,
@@ -160,9 +163,11 @@ export function renderCommandScreen(
 /**
  * The menu command a message is (a slash command, or the label of a reply
  * keyboard button), or null when it is content: one reading for the flow
- * below and for isTelegramMenuInput.
+ * below and for isTelegramMenuInput. Where there is no menu (X), every
+ * message is content.
  */
-function menuCommandOf(settings: TelegramSettings, text: string): TelegramCommandKey | null {
+function menuCommandOf(provider: string, settings: TelegramSettings, text: string): TelegramCommandKey | null {
+  if (!channelHasMenu(provider)) return null;
   return commandKeyFromText(text) ?? matchReplyKeyboardCommand(settings, text);
 }
 
@@ -180,9 +185,10 @@ export async function isTelegramMenuInput(
   input: Pick<NormalizedInboundMessage, 'provider' | 'workspaceId' | 'text'>,
 ): Promise<boolean> {
   try {
-    const installation = await getInstallation(config, input.workspaceId, input.provider || 'telegram');
+    const provider = input.provider || 'telegram';
+    const installation = await getInstallation(config, input.workspaceId, provider);
     if (!installation) return false;
-    return menuCommandOf(parseTelegramSettings(installation.settings), input.text) !== null;
+    return menuCommandOf(provider, parseTelegramSettings(installation.settings), input.text) !== null;
   } catch (err) {
     console.warn('[telegram] menu check failed:', err instanceof Error ? err.message : err);
     return true;
@@ -217,7 +223,7 @@ export async function handleTelegramInboundFlow(
     // Menu visibility follows the RESOLVED mode, not the stored request.
     const settings = { ...parsed, handlingMode: mode };
 
-    const command = menuCommandOf(settings, input.text);
+    const command = menuCommandOf(provider, settings, input.text);
     if (!installation) return { aiAllowed, handled: false, locale, command: null };
 
     if (!command) {
@@ -236,9 +242,10 @@ export async function handleTelegramInboundFlow(
       // Department routing — a workspace with several chat departments asks the
       // visitor once, on the first real message, so the thread reaches the right
       // team. Skipped while writing is closed (a locked bot must not ask).
-      const locked = settings.menu?.lockWhenOffline === true;
+      const locked = locksWritingWhenAway(settings, provider);
       if (!aiAllowed && !(away && locked)) {
         const picker = await resolveDepartmentPickerScreen(config, {
+          provider,
           settings,
           workspaceId: input.workspaceId,
           conversationId,
@@ -295,7 +302,12 @@ export async function handleTelegramInboundFlow(
 
 }
 
-/** The part of a callback update (Telegram, Bale; WhatsApp's and Instagram's as toBotUpdate.ts maps them) read below. */
+/**
+ * The part of a callback update (Telegram, Bale; WhatsApp's and Instagram's
+ * as toBotUpdate.ts maps them) read below. There, a button that is not one of
+ * our menu's never gets this far: it is a message (normalize.ts,
+ * pressedButtonAsMessage).
+ */
 type TelegramCallbackUpdate = {
   callback_query?: {
     id?: string | number;
@@ -339,23 +351,24 @@ export async function handleTelegramCallbackQuery(
         actions,
       });
 
-    if (chatId === undefined || chatId === null || !messageId || !data.startsWith('tg:')) {
+    if (chatId === undefined || chatId === null || !messageId || !data.startsWith(TELEGRAM_CALLBACK_PREFIX)) {
       await flush();
       return true;
     }
 
     const parsedSettings = parseTelegramSettings(installation.settings);
-    const { mode } = await resolveTelegramHandlingMode(config, ctx.workspaceId, parsedSettings.handlingMode, ctx.provider ?? 'telegram');
+    const { mode } = await resolveTelegramHandlingMode(config, ctx.workspaceId, parsedSettings.handlingMode, provider);
     const settings = { ...parsedSettings, handlingMode: mode };
     const { locale, fallbackLocale } = await resolveTelegramReplyLocale(config, query.from?.language_code);
 
-    const payload = data.slice('tg:'.length);
+    const payload = data.slice(TELEGRAM_CALLBACK_PREFIX.length);
     let screen: { text: string; replyMarkup: Record<string, unknown> } | null;
     if (payload === 'dept' || payload.startsWith('dept:')) {
       screen = await resolveDepartmentCallback(config, {
+        provider,
         settings,
         workspaceId: ctx.workspaceId,
-        installationId: installation.id,
+        integrationId: integration.id,
         chatId: String(chatId),
         payload,
         locale,
@@ -404,15 +417,16 @@ export async function handleTelegramCallbackQuery(
 
 /**
  * `tg:dept` (re-open picker) and `tg:dept:<id>` (choose department) taps.
- * The conversation is resolved from the Telegram chat id so the choice is
- * stored on the very thread the operator sees in the Inbox.
+ * The conversation is resolved from the chat's id so the choice is stored on
+ * the very thread the operator sees in the Inbox.
  */
 async function resolveDepartmentCallback(
   config: ServerConfig,
   args: {
+    provider: string;
     settings: TelegramSettings;
     workspaceId: string;
-    installationId: string;
+    integrationId: string;
     chatId: string;
     payload: string;
     locale: string;
@@ -429,14 +443,12 @@ async function resolveDepartmentCallback(
   }
   const departmentId = args.payload.slice('dept:'.length);
   if (!departmentId) return null;
-  const integration = await getIntegrationForInstallation(config, args.installationId);
-  const conversationId = integration
-    ? await findTelegramConversationId(config, {
-        workspaceId: args.workspaceId,
-        integrationId: integration.id,
-        chatId: args.chatId,
-      })
-    : null;
+  const conversationId = await findTelegramConversationId(config, {
+    provider: args.provider,
+    workspaceId: args.workspaceId,
+    integrationId: args.integrationId,
+    chatId: args.chatId,
+  });
   return applyDepartmentChoice(config, {
     settings: args.settings,
     workspaceId: args.workspaceId,
@@ -457,7 +469,7 @@ async function resolveCallbackScreen(
   locale: string,
   fallbackLocale: string,
 ): Promise<{ text: string; replyMarkup: Record<string, unknown> } | null> {
-  const payload = data.slice('tg:'.length);
+  const payload = data.slice(TELEGRAM_CALLBACK_PREFIX.length);
 
   if (payload === 'menu') return buildMainMenu(settings, locale, fallbackLocale);
 

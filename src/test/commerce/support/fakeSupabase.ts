@@ -16,6 +16,10 @@ function column(row: Row, name: string): unknown {
   return path ? (row[key] as Row | undefined)?.[path] : row[key];
 }
 
+/** `alias:table(columns)`, PostgREST's embed of the row that `<alias>_id` points to. */
+const EMBED = /(\w+):(\w+)\(([^()]*)\)/g;
+interface Embed { alias: string; table: string; columns: string[] }
+
 export interface OpLog {
   table: string;
   verb: Verb;
@@ -39,11 +43,15 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
   private max: number | null = null;
   private returning = false;
   private onConflict: string[] | null = null;
+  private embeds: Embed[] = [];
 
   constructor(private readonly db: FakeDb, private readonly table: string) {}
 
-  select(_cols?: string, _opts?: unknown): this {
+  select(cols?: string, _opts?: unknown): this {
     if (this.verb !== 'select') this.returning = true;
+    this.embeds = [...(cols ?? '').matchAll(EMBED)].map(([, alias, table, columns]) => ({
+      alias, table, columns: columns.split(',').map((c) => c.trim()),
+    }));
     return this;
   }
   insert(rows: Row | Row[]): this { this.verb = 'insert'; this.payload = rows; return this; }
@@ -60,6 +68,7 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
   neq(col: string, val: unknown): this { this.filters.push((r) => r[col] !== val); return this; }
   is(col: string, val: unknown): this { this.filters.push((r) => (column(r, col) ?? null) === val); return this; }
   in(col: string, vals: unknown[]): this { this.filters.push((r) => vals.includes(r[col])); return this; }
+  gt(col: string, val: unknown): this { this.filters.push((r) => String(r[col]) > String(val)); return this; }
   gte(col: string, val: unknown): this { this.filters.push((r) => String(r[col]) >= String(val)); return this; }
   lt(col: string, val: unknown): this { this.filters.push((r) => String(r[col]) < String(val)); return this; }
   not(col: string, op: string, val: unknown): this {
@@ -89,6 +98,15 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
     return this.max !== null ? out.slice(0, this.max) : out;
   }
 
+  /** The row with what its embeds point to: null where there is none. */
+  private read(row: Row): Row {
+    const embedded = this.embeds.map(({ alias, table, columns }) => {
+      const parent = (this.db.tables[table] ?? []).find((r) => r.id === row[`${alias}_id`]);
+      return [alias, parent ? Object.fromEntries(columns.map((c) => [c, parent[c]])) : null];
+    });
+    return { ...row, ...Object.fromEntries(embedded) };
+  }
+
   private violates(row: Row, except?: Row): boolean {
     for (const cols of this.db.unique[this.table] ?? []) {
       if (this.rows().some((r) => r !== except && cols.every((c) => r[c] !== undefined && r[c] === row[c]))) return true;
@@ -101,7 +119,7 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
     switch (this.verb) {
       case 'select': {
         const rows = this.matching();
-        return { data: rows.map((r) => ({ ...r })), error: null, count: rows.length };
+        return { data: rows.map((r) => this.read(r)), error: null, count: rows.length };
       }
       case 'insert': {
         const list = Array.isArray(this.payload) ? this.payload : [this.payload as Row];

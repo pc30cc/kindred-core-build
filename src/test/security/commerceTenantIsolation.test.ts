@@ -2,10 +2,11 @@
  * Commerce Integration Platform — tenant isolation (spec §20/§72).
  *
  * Hard invariant under test: a connection id from Workspace B must never be
- * readable through Workspace A's URL, even by a legitimate, authenticated
+ * reachable through Workspace A's URL, even by a legitimate, authenticated
  * member of Workspace A. server/routes/commerce/connections.ts scopes every
- * lookup on BOTH `id` AND `workspace_id` — this proves a mismatched pair
- * resolves to "not found", never "found, wrong tenant".
+ * lookup on BOTH `id` AND `workspace_id` — this proves that a mismatched pair
+ * is "no such connection here" on every route that takes an id, and that
+ * nothing is written.
  *
  * Same fake-client + real-router harness pattern as
  * src/test/security/workspaceUsageIsolation.test.ts.
@@ -18,6 +19,8 @@ import crypto from 'node:crypto';
 
 type Row = Record<string, any>;
 const db: Record<string, Row[]> = {};
+/** Every write, by table: what a request that must not get through is measured by. */
+const writes: Array<{ table: string; verb: string; payload?: Row }> = [];
 
 function fakeClient() {
   return {
@@ -28,9 +31,15 @@ function fakeClient() {
       const project = (r: Row) => (projection ? Object.fromEntries(projection.map((c) => [c, r[c]])) : r);
       const builder: any = {
         select(cols?: string) {
-          if (cols && cols !== '*') projection = cols.split(',').map((c) => c.trim());
+          if (cols && !cols.startsWith('*')) projection = cols.split(',').map((c) => c.trim());
           return builder;
         },
+        insert(payload: Row) {
+          writes.push({ table, verb: 'insert', payload });
+          return { select: () => ({ maybeSingle: async () => ({ data: { id: 'job-1' }, error: null }) }) };
+        },
+        update(payload: Row) { writes.push({ table, verb: 'update', payload }); return builder; },
+        delete() { writes.push({ table, verb: 'delete' }); return builder; },
         eq(col: string, val: any) { filters.push((r: Row) => r[col] === val); return builder; },
         neq(col: string, val: any) { filters.push((r: Row) => r[col] !== val); return builder; },
         is(col: string, val: null) { filters.push((r: Row) => (r[col] ?? null) === val); return builder; },
@@ -90,11 +99,12 @@ app.use('/api/workspaces', commerceConnectionsRouter);
 const server = http.createServer(app).listen(0);
 const port = () => (server.address() as any).port;
 
-function call(p: string, token: string | null): Promise<{ status: number; json: any }> {
+function call(p: string, token: string | null, method = 'GET', body?: Row): Promise<{ status: number; json: any }> {
   const headers: Record<string, string> = {};
   if (token) headers.cookie = `gs_session=${token}`;
+  if (body) headers['content-type'] = 'application/json';
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: port(), path: p, method: 'GET', headers }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: port(), path: p, method, headers }, (res) => {
       let d = '';
       res.on('data', (c) => (d += c));
       res.on('end', () => {
@@ -104,7 +114,7 @@ function call(p: string, token: string | null): Promise<{ status: number; json: 
       });
     });
     req.on('error', reject);
-    req.end();
+    req.end(body ? JSON.stringify(body) : undefined);
   });
 }
 
@@ -116,6 +126,7 @@ const CONN_B = crypto.randomUUID();
 
 beforeEach(() => {
   for (const k of Object.keys(db)) delete db[k];
+  writes.length = 0;
   db.__sessions = [{ token: 'a-token', userId: USER_A }];
   db.workspace_members = [{ workspace_id: WS_A, user_id: USER_A, role: 'owner' }];
   db.commerce_connections = [
@@ -138,16 +149,22 @@ describe('commerce connections — tenant isolation', () => {
     expect(res.status).toBe(403);
   });
 
-  it('CRITICAL: workspace A + workspace B connection id resolves to not_found, never the B row', async () => {
-    const res = await call(`/api/workspaces/${WS_A}/commerce/connections/${CONN_B}`, 'a-token');
-    expect(res.status).toBe(404);
-    expect(res.json.connection).toBeUndefined();
+  it.each([
+    ['test', 'POST', undefined, 404, { error: 'not_connected' }],
+    ['sync', 'POST', undefined, 404, { error: 'not_connected' }],
+    ['permissions', 'PATCH', { orders: true }, 400, { error: 'update_failed' }],
+    // Idempotent: there is nothing here to disconnect.
+    ['disconnect', 'POST', undefined, 200, { ok: true }],
+  ])('CRITICAL: %s through workspace A does not reach a connection of workspace B', async (action, method, body, status, json) => {
+    const res = await call(`/api/workspaces/${WS_A}/commerce/connections/${CONN_B}/${action}`, 'a-token', method, body);
+    expect(res).toEqual({ status, json });
+    expect(writes).toEqual([]);
   });
 
-  it('a member correctly reads their OWN connection by id', async () => {
-    const res = await call(`/api/workspaces/${WS_A}/commerce/connections/${CONN_A}`, 'a-token');
-    expect(res.status).toBe(200);
-    expect(res.json.connection.id).toBe(CONN_A);
+  it('a member reaches their OWN connection by id', async () => {
+    const res = await call(`/api/workspaces/${WS_A}/commerce/connections/${CONN_A}/sync`, 'a-token', 'POST');
+    expect(res).toEqual({ status: 200, json: { ok: true, jobId: 'job-1' } });
+    expect(writes).toEqual([{ table: 'commerce_sync_jobs', verb: 'insert', payload: expect.objectContaining({ workspace_id: WS_A, connection_id: CONN_A }) }]);
   });
 
   it('an unauthenticated caller is rejected', async () => {

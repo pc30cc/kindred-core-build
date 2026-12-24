@@ -1,12 +1,10 @@
 /**
  * Operator → channel media delivery.
  *
- * The DB trigger only enqueues an outbound job when the message carries text
- * (or a pre-built `metadata.attachments` array). An operator reply that is
- * ONLY a file/image/voice note therefore never reached Telegram / Bale /
- * WhatsApp / Instagram.
- *
- * This module closes that gap on the request path:
+ * The DB trigger queues the text of a reply, never its file. A message has
+ * one delivery job, so the send route keeps the trigger away from a reply
+ * with a file (`channel_delivery_skip` at the insert) and this module makes
+ * that one job on the request path, the text as the file's caption:
  *   1. resolve the channel routing metadata of the conversation,
  *   2. mint a short-lived, signed, PUBLIC download URL for the attachment
  *      (providers fetch media by URL — they cannot present our session
@@ -21,6 +19,7 @@ import crypto from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { botJobType, enqueueChannelJob } from './jobs.js';
+import { dispatchOutboundIfChannelConversation } from './outbound.js';
 import { isBotProvider } from '../../../shared/channels/botProviders.js';
 import { resolveSelfApiBaseUrl } from '../calls/rtcResolver.js';
 import { platformSigningSecret } from '../../lib/platformSecret.js';
@@ -66,17 +65,16 @@ export type MediaIntentResult =
   | 'already_enqueued'
   | 'enqueued';
 
-export async function enqueueOutboundMediaIfChannelConversation(
-  config: ServerConfig,
-  input: {
-    workspaceId: string;
-    conversationId: string;
-    messageId: string;
-    attachmentId: string;
-    caption?: string;
-    req?: { headers?: Record<string, unknown>; protocol?: string };
-  },
-): Promise<MediaIntentResult> {
+type OutboundFileInput = {
+  workspaceId: string;
+  conversationId: string;
+  messageId: string;
+  attachmentId: string;
+  caption: string;
+  req?: { headers?: Record<string, unknown>; protocol?: string };
+};
+
+async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInput): Promise<MediaIntentResult> {
   const sb = getServiceClient(config);
 
   const { data: conversation } = await sb
@@ -130,7 +128,7 @@ export async function enqueueOutboundMediaIfChannelConversation(
       integrationId,
       payload: {
         chat_id: chatId,
-        text: input.caption ?? '',
+        text: input.caption,
         message_id: input.messageId,
         conversation_id: input.conversationId,
         attachments: [
@@ -149,4 +147,25 @@ export async function enqueueOutboundMediaIfChannelConversation(
     if ((err as { message?: string } | null)?.message?.includes('duplicate key')) return 'already_enqueued';
     throw err;
   }
+}
+
+/**
+ * Awaitable dispatch of a reply that carries a file (the file's side of
+ * outbound.ts dispatchOutboundIfChannelConversation). Never throws. When the
+ * file cannot go, what was written with it still does, and the reply is not
+ * reported as accepted.
+ */
+export async function dispatchOutboundFileIfChannelConversation(
+  config: ServerConfig,
+  input: OutboundFileInput,
+): Promise<{ accepted: boolean; result: MediaIntentResult | 'failed' }> {
+  let result: MediaIntentResult | 'failed' = 'failed';
+  try {
+    result = await enqueueOutboundMedia(config, input);
+  } catch (err) {
+    console.warn('[channels] outbound media enqueue failed:', (err as Error).message);
+  }
+  const accepted = result === 'enqueued' || result === 'already_enqueued' || result === 'not_a_channel_conversation';
+  if (!accepted) await dispatchOutboundIfChannelConversation(config, { ...input, body: input.caption });
+  return { accepted, result };
 }

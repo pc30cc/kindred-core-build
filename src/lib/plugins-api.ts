@@ -7,29 +7,52 @@
  */
 
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import type { PluginAccount, PluginBlockReason, PluginState } from '../../shared/plugins/state';
 
 const API_BASE = RESOLVED_API_BASE || '';
 
-async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    credentials: 'include',
-    ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-  });
+/**
+ * A refused or failed plugin request. `code` is the server's own word for it
+ * (its `reason`, else its `error`); src/features/plugins/pluginErrors.ts has
+ * the sentence people read. `network` is ours: no answer came at all.
+ */
+export class PluginApiError extends Error {
+  readonly code: string | null;
+  readonly status: number;
+  constructor(code: string | null, status: number, message?: string) {
+    super(message || code || `HTTP ${status}`);
+    this.name = 'PluginApiError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+const textOf = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+
+/** One JSON request to our API, with the session's cookie. Throws a PluginApiError. */
+export async function pluginFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      credentials: 'include',
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    });
+  } catch (err) {
+    throw new PluginApiError('network', 0, err instanceof Error ? err.message : undefined);
+  }
   const text = await res.text();
-  let body: { details?: unknown; error?: unknown; reason?: unknown; raw?: string } | null = null;
-  try { body = text ? JSON.parse(text) : null; } catch { body = { raw: text }; }
+  let body: { details?: unknown; error?: unknown; reason?: unknown; upgrade_required?: unknown } | null = null;
+  try { body = text ? JSON.parse(text) : null; } catch { body = null; }
   if (!res.ok) {
-    const err = new Error((body?.details || body?.error || `HTTP ${res.status}`) as string) as Error & {
-      code?: unknown;
-      status?: number;
-    };
-    err.code = body?.reason || body?.error || null;
-    err.status = res.status;
-    throw err;
+    // A module the plan does not have answers with this flag and an English sentence, no code.
+    const code = textOf(body?.reason) ?? (body?.upgrade_required === true ? 'plan_locked' : textOf(body?.error));
+    throw new PluginApiError(code, res.status, textOf(body?.details) ?? textOf(body?.error) ?? undefined);
   }
   return body as T;
 }
+
+const jsonFetch = pluginFetch;
 
 export type PluginRolloutStatus = 'hidden' | 'coming_soon' | 'beta' | 'public';
 
@@ -63,6 +86,14 @@ export interface PluginCatalogItem {
    * (phase 4): nothing is received or sent, the settings are kept.
    */
   stopped?: boolean;
+  /** What it is in this workspace, in one word (shared/plugins/state.ts). */
+  state: PluginState;
+  /** Why it cannot be set up or connected again now; null when it can. */
+  blockedReason: PluginBlockReason | null;
+  /** What is connected: one entry, or one per store. */
+  accounts: PluginAccount[];
+  /** What a plan must have for it. */
+  planKeys: { channel: string | null; modules: string[] };
 }
 
 export type TelegramLocale = 'en' | 'fa' | 'tr';
@@ -118,6 +149,8 @@ export interface TelegramStatus {
   installed: boolean;
   status?: string;
   settings?: TelegramSettings;
+  /** The texts and labels a bot starts with, for "back to the original text". */
+  defaults?: TelegramSettings;
   aiAvailable?: boolean;
   aiAgent?: {
     platformAllowed: boolean;
@@ -126,6 +159,10 @@ export interface TelegramStatus {
     agentMode: string | null;
   } | null;
   hasToken?: boolean;
+  /** A connect the server has not finished yet: ask for its result (operation()). */
+  connecting?: { operationId: string } | null;
+  /** Channels connected on the provider's own sign-in page (X): what the owner's app there needs, and what we have of it. */
+  signIn?: { callbackUrl: string | null; clientId: string | null } | null;
 
   integration?: {
     status: string;
@@ -138,12 +175,70 @@ export interface TelegramStatus {
     lastErrorCode: string | null;
     lastErrorAt: string | null;
     webhookUrl: string | null;
-    /** Cloud API providers (WhatsApp) register the callback themselves. */
+    /** WhatsApp and Instagram: what the owner enters beside the callback address. */
     verifyToken?: string | null;
     managesWebhookExternally?: boolean;
-
+    /** Something the owner still has to do or put right (shared/plugins/errorCodes.ts); null while all is well. */
+    problem?: string | null;
+    /** Meta signs what it sends and we check it: the App secret was given. */
+    signatureChecked?: boolean;
   } | null;
 }
+
+/** One piece of work the channels service does for a page: a connect, a repair, a check. */
+export interface PluginOperation {
+  id: string;
+  operation: string;
+  status: 'pending' | 'running' | 'succeeded' | 'failed';
+  errorCode: string | null;
+}
+
+/** The channels service has not finished yet (HTTP 202): ask for its result (waitForOperation). */
+export type PendingOperation = { ok: false; pending: true; operationId: string };
+
+/** What a check of a messenger's connection found (server: telegramDiagnosticsView). */
+export interface BotDiagnostics {
+  connected: boolean;
+  /** Not connected: which part is missing. */
+  reason?: string;
+  /** Whether the provider answered to our credential; anything but succeeded or failed means "not yet". */
+  probeStatus?: string;
+  probeError?: string | null;
+  /** The provider sends messages to our address (Telegram, Bale: registered by us). */
+  webhookMatches?: boolean;
+  /** Messages that wait at the provider for that address. */
+  pendingUpdateCount?: number;
+  /** The owner's own step at the provider (WhatsApp, Instagram). */
+  webhookVerifiedAt?: string | null;
+  /** WhatsApp, Instagram; null when Meta did not say or it does not apply. */
+  numberRegistered?: boolean | null;
+  accountSubscribed?: boolean | null;
+  lastInboundAt?: string | null;
+}
+
+/** What a connect answers: done, or still being worked on (HTTP 202). */
+export type BotConnectResult =
+  | {
+      ok: true;
+      operationId: string;
+      bot: { id: string | number; username: string | null; name: string | null };
+      /** Connected, but one step at the provider is still open (e.g. account_not_subscribed). */
+      setupWarning?: string | null;
+    }
+  | PendingOperation;
+
+/** The credential each messaging channel connects with. */
+export type BotCredentialInput = {
+  telegram: { bot_token: string };
+  bale: { bot_token: string };
+  whatsapp: { phone_number_id: string; business_account_id: string; access_token: string; app_secret?: string; pin?: string };
+  instagram: { ig_account_id: string; access_token: string; page_id?: string; app_secret?: string };
+};
+/** Channels connected by pasting a credential. X is connected on its own sign-in page (startXSignIn). */
+export type BotProviderId = keyof BotCredentialInput;
+
+/** The providers whose consent page sends the browser back to the panel. */
+export type ConsentProvider = 'gmail' | 'yahoo' | 'x';
 
 export interface TelegramProfilePatch {
   name?: string;
@@ -194,6 +289,27 @@ export interface ChannelsHealth {
 }
 
 
+const OPERATION_POLL_MS = 2_000;
+
+/**
+ * Waits for an operation the server is still working on. The channels
+ * service picks work up within seconds, or within half a minute after a
+ * quiet spell; past `timeoutMs` it is answered as it stands, never guessed.
+ */
+export async function waitForOperation(
+  workspaceId: string,
+  operationId: string,
+  { timeoutMs = 90_000, signal }: { timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<PluginOperation> {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const operation = await pluginsApi.operation(workspaceId, operationId);
+    if (operation.status === 'succeeded' || operation.status === 'failed') return operation;
+    if (Date.now() >= until || signal?.aborted) return operation;
+    await new Promise((resolve) => window.setTimeout(resolve, OPERATION_POLL_MS));
+  }
+}
+
 export const pluginsApi = {
   catalog: (workspaceId: string) =>
     jsonFetch<{ items: PluginCatalogItem[] }>(
@@ -212,6 +328,46 @@ export const pluginsApi = {
       body: JSON.stringify({ workspace_id: workspaceId, plugin_id: pluginId }),
     }),
 
+  /** Switches a connected plugin on or off; `connectionId` is one store of a plugin that holds several. */
+  setEnabled: (workspaceId: string, pluginId: string, enabled: boolean, connectionId?: string | null) =>
+    jsonFetch<{ ok: true }>(enabled ? '/api/plugins/enable' : '/api/plugins/disable', {
+      method: 'POST',
+      body: JSON.stringify({ workspace_id: workspaceId, plugin_id: pluginId, ...(connectionId ? { connection_id: connectionId } : {}) }),
+    }),
+
+  /** How a connect, a repair or a check that is still running is doing. */
+  operation: (workspaceId: string, operationId: string) =>
+    jsonFetch<PluginOperation>(
+      `/api/plugins/operations/${encodeURIComponent(operationId)}?workspace_id=${encodeURIComponent(workspaceId)}`,
+    ),
+
+  /** Connects a messaging channel, or replaces its credential. */
+  botConnect: <P extends BotProviderId>(workspaceId: string, provider: P, credential: BotCredentialInput[P]) =>
+    jsonFetch<BotConnectResult>(`/api/plugins/bot/${provider}/connect`, {
+      method: 'POST',
+      body: JSON.stringify({ workspace_id: workspaceId, ...credential }),
+    }),
+
+  /**
+   * Where to send the browser to sign in to X with the owner's own app there.
+   * Without `app`, the one already stored is used (reconnect).
+   */
+  startXSignIn: (workspaceId: string, app?: { clientId: string; clientSecret: string }) =>
+    jsonFetch<{ url: string }>('/api/plugins/x/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        workspace_id: workspaceId,
+        ...(app ? { client_id: app.clientId, client_secret: app.clientSecret } : {}),
+      }),
+    }),
+
+  /** Finishes a consent as the signed-in member who started it. X answers like a connect, mailboxes with `ok` only. */
+  completeConsent: (provider: ConsentProvider, state: string, code: string) =>
+    jsonFetch<{ workspace_id: string } & (BotConnectResult | { ok: true })>(`/api/plugins/${provider}/oauth/complete`, {
+      method: 'POST',
+      body: JSON.stringify({ state, code }),
+    }),
+
   // Telegram and Bale share one bot implementation; `provider` selects the
   // API namespace (`/api/plugins/bot/:provider/*`).
   telegramStatus: (workspaceId: string, provider = 'telegram') =>
@@ -219,87 +375,14 @@ export const pluginsApi = {
       `/api/plugins/bot/${provider}/status?workspace_id=${encodeURIComponent(workspaceId)}`,
     ),
 
-  telegramConnect: (workspaceId: string, botToken: string, provider = 'telegram') =>
-    jsonFetch<{ ok: true; bot: { id: number; username: string | null; firstName: string | null }; webhookUrl: string }>(
-      `/api/plugins/bot/${provider}/connect`,
-      { method: 'POST', body: JSON.stringify({ workspace_id: workspaceId, bot_token: botToken }) },
-    ),
-
-  /**
-   * WhatsApp Cloud connects with a phone number id + permanent access token
-   * instead of a bot token; the server stores both in the same encrypted slot.
-   */
-  whatsappConnect: (
-    workspaceId: string,
-    input: { phoneNumberId: string; accessToken: string; businessAccountId?: string; appSecret?: string },
-  ) =>
-    jsonFetch<{ ok: true; bot: { id: number; username: string | null; firstName: string | null }; webhookUrl: string }>(
-      '/api/plugins/bot/whatsapp/connect',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          workspace_id: workspaceId,
-          phone_number_id: input.phoneNumberId,
-          access_token: input.accessToken,
-          business_account_id: input.businessAccountId || null,
-          ...(input.appSecret ? { app_secret: input.appSecret } : {}),
-        }),
-      },
-    ),
-
-  /**
-   * Instagram Messaging connects with the IG professional account id + a
-   * long-lived access token; stored in the same encrypted slot.
-   */
-  instagramConnect: (
-    workspaceId: string,
-    input: { igAccountId: string; accessToken: string; pageId?: string; appSecret?: string },
-  ) =>
-    jsonFetch<{ ok: true; bot: { id: number; username: string | null; firstName: string | null }; webhookUrl: string }>(
-      '/api/plugins/bot/instagram/connect',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          workspace_id: workspaceId,
-          ig_account_id: input.igAccountId,
-          access_token: input.accessToken,
-          page_id: input.pageId || null,
-          ...(input.appSecret ? { app_secret: input.appSecret } : {}),
-        }),
-      },
-    ),
-
-  /**
-   * X (Twitter) Direct Messages connects with OAuth 1.0a User Context: an
-   * app key/secret plus a per-account access token/secret, stored in the
-   * same encrypted slot as every other channel's credential.
-   */
-  xConnect: (
-    workspaceId: string,
-    input: { apiKey: string; apiSecret: string; accessToken: string; accessTokenSecret: string },
-  ) =>
-    jsonFetch<{ ok: true; bot: { id: number; username: string | null; firstName: string | null }; webhookUrl: string }>(
-      '/api/plugins/bot/x/connect',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          workspace_id: workspaceId,
-          api_key: input.apiKey,
-          api_secret: input.apiSecret,
-          access_token: input.accessToken,
-          access_token_secret: input.accessTokenSecret,
-        }),
-      },
-    ),
-
   telegramDiagnostics: (workspaceId: string, provider = 'telegram') =>
-    jsonFetch<Record<string, unknown>>(`/api/plugins/bot/${provider}/diagnostics`, {
+    jsonFetch<BotDiagnostics>(`/api/plugins/bot/${provider}/diagnostics`, {
       method: 'POST',
       body: JSON.stringify({ workspace_id: workspaceId }),
     }),
 
   telegramReconnect: (workspaceId: string, provider = 'telegram') =>
-    jsonFetch<{ ok: true }>(`/api/plugins/bot/${provider}/reconnect`, {
+    jsonFetch<{ ok: true } | PendingOperation>(`/api/plugins/bot/${provider}/reconnect`, {
       method: 'POST',
       body: JSON.stringify({ workspace_id: workspaceId }),
     }),
@@ -311,7 +394,7 @@ export const pluginsApi = {
     }),
 
   telegramProfile: (workspaceId: string, patch: TelegramProfilePatch, provider = 'telegram') =>
-    jsonFetch<{ ok: true }>(`/api/plugins/bot/${provider}/profile`, {
+    jsonFetch<{ ok: true } | PendingOperation>(`/api/plugins/bot/${provider}/profile`, {
       method: 'POST',
       body: JSON.stringify({ workspace_id: workspaceId, ...patch }),
     }),
@@ -321,14 +404,18 @@ export const pluginsApi = {
       `/api/plugins/logs?workspace_id=${encodeURIComponent(workspaceId)}&plugin_id=${encodeURIComponent(pluginId)}`,
     ),
 
-  updateSettings: (workspaceId: string, pluginId: string, settings: Record<string, unknown>) =>
-    jsonFetch<{ ok: true }>('/api/plugins/settings', {
+  /** Answers a messenger's settings as they were kept: AI first falls back to the team where the AI cannot answer. */
+  updateSettings: (workspaceId: string, pluginId: string, settings: Partial<TelegramSettings>) =>
+    jsonFetch<{ ok: true; settings?: TelegramSettings }>('/api/plugins/settings', {
       method: 'PUT',
       body: JSON.stringify({ workspace_id: workspaceId, plugin_id: pluginId, settings }),
     }),
 };
 
-export interface AdminPluginItem extends Omit<PluginCatalogItem, 'planAllowed' | 'installed' | 'installationStatus' | 'installationId'> {
+export interface AdminPluginItem extends Omit<
+  PluginCatalogItem,
+  'planAllowed' | 'installed' | 'installationStatus' | 'installationId' | 'stopped' | 'state' | 'blockedReason' | 'accounts' | 'planKeys'
+> {
   policy: Record<string, unknown>;
 }
 

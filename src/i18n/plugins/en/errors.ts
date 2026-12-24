@@ -1,0 +1,307 @@
+/**
+ * What went wrong with a plugin, and what to do about it: one entry per key of
+ * shared/plugins/errorCodes.ts, plus `generic` for a code nobody has words
+ * for. `{{provider}}` is the plugin's own name. Mounted in `plugins.errors`.
+ */
+import type { PluginErrorKey } from '../../../../shared/plugins/errorCodes';
+
+export const pluginsErrorsEn = {
+  generic: {
+    title: 'That did not work',
+    body: 'Try again in a moment. If it keeps happening, contact support.',
+  },
+  network: {
+    title: 'Our service did not answer',
+    body: 'Check your internet connection and try again.',
+  },
+  not_allowed: {
+    title: 'Only an owner or admin can do this',
+    body: 'Ask the owner or an admin of this workspace to do it.',
+  },
+  rate_limited: {
+    title: 'Too many requests in a short time',
+    body: 'Wait a few minutes, then try again.',
+  },
+  service_not_ready: {
+    title: 'This is not ready on our side',
+    body: 'There is nothing you need to change. Contact support and we will look into it.',
+  },
+
+  unknown_plugin: {
+    title: 'This plugin was not found',
+    body: 'Go back to Plugins and choose it from the list.',
+  },
+  coming_soon: {
+    title: '{{provider}} is coming soon',
+    body: 'It cannot be connected yet. Once it is ready, you can install it from this page.',
+  },
+  disabled_by_platform: {
+    title: '{{provider}} is not available right now',
+    body: 'It cannot be connected at the moment. If you need it, contact support.',
+  },
+  maintenance_mode: {
+    title: '{{provider}} is under maintenance',
+    body: 'Try again a little later. There is nothing you need to change.',
+  },
+  not_installable: {
+    title: '{{provider}} cannot be installed right now',
+    body: 'New accounts cannot be connected at the moment. If you need it, contact support.',
+  },
+  not_configured: {
+    title: '{{provider}} is not ready to be connected yet',
+    body: 'This has to be finished on our side, not yours. If you need it, contact support.',
+  },
+  not_available_in_edition: {
+    title: '{{provider}} is not offered here',
+    body: 'You can connect one of the other plugins in the list instead.',
+  },
+  plan_locked: {
+    title: '{{provider}} is not in your plan',
+    body: 'To use it, choose a plan that includes it.',
+  },
+  plan_unreadable: {
+    title: 'We could not read your plan just now',
+    body: 'Open this page again in a moment. Your plan and settings have not changed.',
+  },
+  plugin_paused: {
+    title: '{{provider}} is switched off',
+    body: 'Nothing is received or sent while it is off. Switch it on first.',
+  },
+  not_connected: {
+    title: '{{provider}} is not connected',
+    body: 'Connect it on this plugin’s page, then try again.',
+  },
+
+  invalid_token: {
+    title: 'The token was not accepted',
+    body: 'Usually part of it is missing. Go back to where you created it and copy all of it again.',
+  },
+  invalid_credentials: {
+    title: 'One of the values does not look right',
+    body: 'Copy each value again and check that it is in the right field.',
+  },
+  credential_rejected: {
+    title: 'Access to {{provider}} is no longer valid',
+    body: 'Its token or key was changed or revoked. In the Connection section, enter a new token or sign in again.',
+  },
+  duplicate_account: {
+    title: 'This account is connected in another workspace',
+    body: 'Disconnect it there first, or connect a different account here.',
+  },
+  different_account: {
+    title: 'This is not the account that is connected',
+    body: 'To connect another account, disconnect the current one first. Your earlier chats stay.',
+  },
+  provider_unreachable: {
+    title: '{{provider}} did not answer',
+    body: 'This usually passes. Try again in a few minutes.',
+  },
+  provider_refused: {
+    title: '{{provider}} refused this request',
+    body: 'If it is only one customer, they may have blocked you. Otherwise check at {{provider}} that your account is not restricted.',
+  },
+  webhook_failed: {
+    title: 'Messages from {{provider}} could not be switched on',
+    body: 'Try again in a moment. If the account was already connected, repair it in the Connection section.',
+  },
+  webhook_delete_failed: {
+    title: 'Disconnected here, but {{provider}} did not confirm it',
+    body: 'You do not need to do anything. No more messages arrive here.',
+  },
+  webhook_not_confirmed: {
+    title: 'Meta does not have the callback address yet',
+    body: 'Until it does, no messages arrive. Copy the address and the verify token from the Connection section into your app at Meta.',
+  },
+  invalid_signature: {
+    title: 'The App secret does not match your app at Meta',
+    body: 'That is why messages are refused. Copy the App secret from your app’s Basic settings and enter it again in the Connection section.',
+  },
+  operation_in_flight: {
+    title: 'The previous attempt is still running',
+    body: 'Wait a minute, then try again.',
+  },
+  operation_abandoned: {
+    title: 'This was not finished',
+    body: 'Try again. If it keeps happening, contact support.',
+  },
+  worker_pending: {
+    title: 'Still connecting',
+    body: 'It goes on by itself, so there is no need to press anything again. You see the result on this page in a minute or two.',
+  },
+  channels_worker_offline: {
+    title: 'Our connection service is not answering',
+    body: 'The problem is on our side. Try again in a few minutes, and contact support if it keeps happening.',
+  },
+  delivery_failed: {
+    title: 'This message did not reach the customer',
+    body: 'Their last message may be more than 24 hours old, or they no longer accept messages from you. Answer when they write again.',
+  },
+
+  permission_missing: {
+    title: 'The token is missing a permission',
+    body: 'Create a new token with the permissions named in the guide and replace it in the Connection section.',
+  },
+  account_not_subscribed: {
+    title: 'Meta is not sending this account’s messages yet',
+    body: 'Repair it in the Connection section. If that does not help, check that the token has access to this account.',
+  },
+  number_not_registered: {
+    title: 'This number is not registered yet',
+    body: 'Enter a six-digit PIN and connect again, and we register it for you. If the number already has a PIN, enter that one.',
+  },
+  number_not_verified: {
+    title: 'This number is not verified at Meta',
+    body: 'Verify it in Meta’s dashboard with the code that comes by SMS or call, then connect again here.',
+  },
+  registration_pin_invalid: {
+    title: 'This PIN was not accepted',
+    body: 'The number already has a PIN. Enter that one, or change it in WhatsApp Manager and try again.',
+  },
+  registration_rate_limited: {
+    title: 'Meta has paused registering this number',
+    body: 'There were too many attempts. Wait up to 72 hours, then connect again with the right PIN.',
+  },
+  registration_failed: {
+    title: 'The number could not be registered at Meta',
+    body: 'Check in Meta’s dashboard that it is verified, and that it is not active in the WhatsApp app. Then try again.',
+  },
+  instagram_login_token: {
+    title: 'This token was created another way',
+    body: 'In your app at Meta, open the tab API setup with Unified login, create the token there and enter it again.',
+  },
+  x_dm_permission_missing: {
+    title: 'Your X app has no permission for direct messages',
+    body: 'In the app’s settings at X, choose Read and write and Direct message, save, and sign in with X again.',
+  },
+  x_credits_exhausted: {
+    title: 'Your X credits have run out',
+    body: 'Buy credits under Billing in X’s console, or raise your spending limit. After that, messages come in again.',
+  },
+  x_poll_failed: {
+    title: 'New messages on X could not be read',
+    body: 'This usually passes, and we keep trying. If it does not, check the connection in the Connection section.',
+  },
+
+  x_app_rejected: {
+    title: 'X did not accept your app’s details',
+    body: 'Copy the Client ID and Client Secret again, and check that the callback address in your X app is exactly the one on this page.',
+  },
+  x_access_denied: {
+    title: 'Access was not approved on X',
+    body: 'To connect, approve the access on X’s page. Start again whenever you are ready.',
+  },
+  x_sign_in_expired: {
+    title: 'The time to sign in with X ran out',
+    body: 'It has to be finished within 15 minutes and in the same browser. Start again from this page.',
+  },
+  x_access_withdrawn: {
+    title: 'Access to the X account was withdrawn',
+    body: 'Sign in with X again in the Connection section. Your chats and settings are still here.',
+  },
+  x_keys_retiring: {
+    title: 'This account is connected with X’s older keys',
+    body: 'X switches them off on 31 March 2027. Before then, sign in with X in the Connection section.',
+  },
+
+  mail_auth_failed: {
+    title: 'The sign-in to {{provider}} was not accepted',
+    body: 'Sign in again and go through all the steps to the end.',
+  },
+  mail_access_denied: {
+    title: 'Access to {{provider}} was not approved',
+    body: 'A mailbox is only connected with your approval. Start again whenever you are ready, and approve the access.',
+  },
+  mail_admin_blocked: {
+    title: 'Your organization does not allow this connection',
+    body: 'A company or school manages this account. Ask its administrator to allow our app, or connect another mailbox.',
+  },
+  mail_link_expired: {
+    title: 'The time to sign in ran out',
+    body: 'It has to be finished within 15 minutes and in the same browser. Start again from this page.',
+  },
+  mail_permission_missing: {
+    title: 'One of the permissions was not given',
+    body: 'Reading and sending email both need your permission. Sign in again and keep both boxes ticked.',
+  },
+  mail_token_revoked: {
+    title: 'Access to {{provider}} was withdrawn',
+    body: 'This usually happens after a password change, or when the access was removed. Sign in again to open the mailbox here.',
+  },
+  mail_account_in_use: {
+    title: 'This mailbox is connected in another workspace',
+    body: 'Disconnect it there first, or connect a different mailbox here.',
+  },
+  mail_provider_error: {
+    title: '{{provider}} did not answer properly',
+    body: 'This usually passes. Try again in a few minutes.',
+  },
+  mail_watch_failed: {
+    title: 'Alerts for new email are not arriving',
+    body: 'Your emails are still there, and you see them when you open the Email Inbox. We keep trying. If it does not pass, connect the mailbox again.',
+  },
+  mail_send_failed: {
+    title: 'The email was not sent',
+    body: 'Check the recipient’s address and the size of the attachments, then send it again.',
+  },
+  mail_outcome_unknown: {
+    title: 'We cannot tell whether this email was sent',
+    body: 'Before you send it again, look in the Sent folder at {{provider}}. If it is not there, send it again.',
+  },
+  mail_attachment_unreadable: {
+    title: 'One of the attachments could not be read',
+    body: 'That is why the email was not sent. Attach the file again and send it.',
+  },
+
+  store_offline: {
+    title: 'Your site did not answer',
+    body: 'Check that it opens and that its address starts with https. If it does, a firewall or a security plugin may be blocking us.',
+  },
+  store_authentication_error: {
+    title: 'Your site’s connection key was not accepted',
+    body: 'This usually happens after our plugin was reinstalled or a backup was restored. Connect it again from your site’s admin.',
+  },
+  store_plugin_outdated: {
+    title: 'Our plugin on your site is out of date',
+    body: 'Download the latest version from this page and install it on your site. The connection stays.',
+  },
+  store_plugin_inactive: {
+    title: 'Our plugin is not active on your site',
+    body: 'Activate it in your site’s admin, then check the connection again.',
+  },
+  store_protocol_mismatch: {
+    title: 'The plugin version on your site does not fit',
+    body: 'Download the latest version from this page and install it on your site.',
+  },
+  store_stale_origin: {
+    title: 'Your site’s address has changed',
+    body: 'We stopped reading it, so that nobody sees another site’s data. Connect our plugin again from this site’s admin.',
+  },
+  store_invalid_response: {
+    title: 'Your site’s answer could not be read',
+    body: 'Another plugin, a cache or a firewall may be changing it. Check those, or contact support.',
+  },
+  store_timeout: {
+    title: 'Your site took too long to answer',
+    body: 'Try again in a few minutes. If it happens often, ask your hosting company to check the site’s speed.',
+  },
+  store_schema_unsupported: {
+    title: 'Our plugin is not completely installed on your site',
+    body: 'In your site’s admin, deactivate it and activate it again, then check the connection.',
+  },
+  store_switched_off: {
+    title: 'The connection is switched off on your site',
+    body: 'Switch our plugin on in your site’s admin. If it is on already, connect it again.',
+  },
+  store_catalog_syncing: {
+    title: 'We are still reading your products',
+    body: 'Give it a little time. Until it is done, the AI assistant may not know all of them.',
+  },
+  store_check_rate_limited: {
+    title: 'The connection was checked just now',
+    body: 'Wait a minute, then check it again.',
+  },
+  store_sync_running: {
+    title: 'The product sync is already running',
+    body: 'There is no need to start it again. Wait until it has finished.',
+  },
+} satisfies Record<PluginErrorKey | 'generic', { title: string; body: string }>;

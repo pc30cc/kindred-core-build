@@ -73,6 +73,7 @@ export function whatsappToBotUpdates(payload: Record<string, any>): BotUpdate[] 
               id: wamid || String(messageId),
               from,
               data: String(buttonReplyId),
+              title: interactive?.button_reply?.title ?? interactive?.list_reply?.title ?? message?.button?.text,
               message: { message_id: messageId, chat, date },
             },
           });

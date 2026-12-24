@@ -4,7 +4,7 @@
  * Order of operations for every read (cheapest refusal first, nothing sent
  * to WHMCS that a local rule already forbids):
  *
- *   1. connection usable (not revoked / disconnected / incompatible)
+ *   1. connection usable (not revoked / disconnected / switched off / incompatible)
  *   2. capability negotiated by the addon
  *   3. owner permission on the connection (Settings → WHMCS)
  *   4. plan entitlement (existing, in-process cached)
@@ -35,6 +35,7 @@ import type {
 } from '../../../../shared/commerce/whmcs.js';
 import { checkEntitlementFromDB } from '../../../middleware/featureGating.js';
 import { readInstallationSecret } from '../credentials.js';
+import { isConnectionOn } from '../connectionSelection.js';
 import type { CommerceConnectionRow } from '../gateway.js';
 import { WhmcsConnector, WhmcsHttpError, type WhmcsTransport } from '../connectors/whmcs.js';
 import { BoundedTtlCache } from './cache.js';
@@ -163,7 +164,7 @@ export function linkScopeOf(connection: CommerceConnectionRow): LinkScope {
 
 // ── Gates ─────────────────────────────────────────────────────────────────
 function assertConnectionUsable(connection: CommerceConnectionRow): void {
-  if (connection.revoked_at || connection.health === 'disconnected') throw new CommerceError('commerce_not_connected', 'not connected');
+  if (!isConnectionOn(connection)) throw new CommerceError('commerce_not_connected', 'disconnected, or switched off by the workspace');
   if (connection.health === 'protocol_mismatch') throw new CommerceError('protocol_mismatch', 'incompatible protocol version');
   if (connection.health === 'plugin_outdated') throw new CommerceError('connector_outdated', 'addon too old');
 }
@@ -251,7 +252,7 @@ function noteSuccess(ctx: WhmcsTurnContext): void {
   void writeHealth(ctx, {
     last_seen_at: iso,
     last_success_at: iso,
-    ...(healthChanged ? { health: 'connected' } : {}),
+    ...(healthChanged ? { health: 'connected', last_error_code: null, last_error_at: null } : {}),
   });
 }
 

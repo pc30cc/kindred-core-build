@@ -13,9 +13,11 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { checkOutboundUrl } from '../../../shared/net/hostGuard.js';
 import { CommerceError } from '../../../shared/commerce/types.js';
+import { resolvePluginAvailability } from '../plugins/availability.js';
 import { installPlugin, setInstallationStatus } from '../plugins/state.js';
-import { revokeInstallationSecrets, storeInstallationSecret } from './credentials.js';
-import { getProviderDescriptor, isKnownProvider } from './connectors/registry.js';
+import { deleteConnection, deleteSyncJobs } from './connectionData.js';
+import { readInstallationSecret, revokeInstallationSecrets, storeInstallationSecret } from './credentials.js';
+import { getProviderDescriptor, isKnownProvider, type ProviderDescriptor } from './connectors/registry.js';
 import { OpenCartConnector, claimUpdateNudge, isOlderConnector } from './connectors/opencart.js';
 import { writeCommerceAudit } from './audit.js';
 import { dialectFromRedirectUri, isKnownProtocolVersion } from './pluginDialect.js';
@@ -28,6 +30,14 @@ export class PairingError extends Error {
   constructor(readonly code: string, message: string) {
     super(message);
     this.name = 'PairingError';
+  }
+}
+
+/** The plugin cannot be connected to this workspace: the plan does not have it, or the platform stopped it. */
+export class PairingUnavailableError extends PairingError {
+  constructor(reason: string) {
+    super(reason, 'this plugin cannot be connected to this workspace now');
+    this.name = 'PairingUnavailableError';
   }
 }
 
@@ -143,9 +153,13 @@ export interface PairingRequestView {
   redirectUri: string;
   requestedOrigin: string;
   providerType: string;
+  /** The plugin's id in Plugins. */
+  pluginId: string | null;
   storeUrl?: string | null;
   expiresAt: string;
+  /** Too late, or used: `used` tells the two apart. */
   expired: boolean;
+  used: boolean;
   alreadyAuthorized: boolean;
 }
 
@@ -163,14 +177,85 @@ export async function getPairingRequest(config: ServerConfig, state: string): Pr
     redirectUri: data.redirect_uri,
     requestedOrigin: data.requested_origin,
     providerType: data.provider_type,
+    pluginId: getProviderDescriptor(String(data.provider_type))?.pluginId ?? null,
     storeUrl: (data as { requested_base_url?: string | null }).requested_base_url ?? null,
     expiresAt: data.expires_at,
     expired: new Date(data.expires_at).getTime() < Date.now() || !!data.consumed_at,
+    used: !!data.consumed_at,
     alreadyAuthorized: !!data.authorized_at,
   };
 }
 
-const PERMISSION_KEYS = ['products', 'prices', 'stock', 'orders', 'order_status', 'tracking', 'customer_history', 'coupons', 'reviews'] as const;
+/**
+ * The store a request is for: `store_id` of the connection it will make.
+ * The approved origin itself is stable, unique per site, and needs no
+ * identifier from the plugin. A provider without a catalogue index (WHMCS,
+ * OpenCart) uses its base URL instead, which is still on — and re-checked
+ * against — that origin; for OpenCart that keeps two stores of one install on
+ * one host apart, with the numeric OpenCart store id alongside.
+ */
+function claimedStoreId(descriptor: ProviderDescriptor, request: { requested_origin: string; requested_base_url?: string | null }): string {
+  return String(descriptor.usesCatalogIndex ? request.requested_origin : request.requested_base_url || request.requested_origin);
+}
+
+/**
+ * WooCommerce and WHMCS: one site per workspace (instance 'default'), so
+ * connecting another one takes the place of the first. OpenCart: one
+ * installation PER STORE — a multi-store shop connecting two stores to one
+ * workspace must get two installations, two secrets and two connections.
+ */
+function installationKeyOf(descriptor: ProviderDescriptor, storeId: string): string {
+  return descriptor.providerType === 'opencart' ? `store:${createHash('sha256').update(storeId).digest('hex').slice(0, 24)}` : 'default';
+}
+
+/** What approving a request does in one workspace, for the page to say before anyone presses the button. */
+export interface PairingTarget {
+  /** Why the plugin cannot be connected there now (shared/plugins/errorCodes.ts); null when it can. */
+  blocked: string | null;
+  /** The connected store this one takes the place of. */
+  replaces: { name: string | null; url: string } | null;
+  /** This very store is, or was, connected there: what the assistant may use stays as it was set. */
+  reconnects: boolean;
+}
+
+async function pairingTargetOf(
+  config: ServerConfig,
+  workspaceId: string,
+  request: { provider_type: string; requested_origin: string; requested_base_url?: string | null },
+): Promise<PairingTarget> {
+  const descriptor = getProviderDescriptor(String(request.provider_type ?? 'woocommerce'));
+  if (!descriptor) throw new PairingError('invalid_provider', 'unknown provider');
+  const storeId = claimedStoreId(descriptor, request);
+  const [availability, { data, error }] = await Promise.all([
+    resolvePluginAvailability(config, workspaceId, descriptor.pluginId),
+    getServiceClient(config)
+      .from('commerce_connections')
+      .select('store_id, store_name, revoked_at')
+      .eq('workspace_id', workspaceId)
+      .eq('provider_type', descriptor.providerType),
+  ]);
+  if (error) throw new Error(`commerce connection read failed: ${error.message}`);
+  const stores = (data ?? []) as Array<{ store_id: string; store_name: string | null; revoked_at: string | null }>;
+  const onlyOne = installationKeyOf(descriptor, storeId) === 'default';
+  const replaced = onlyOne ? stores.find((store) => !store.revoked_at && store.store_id !== storeId) : undefined;
+  return {
+    blocked: availability.ok === false ? availability.reason : null,
+    replaces: replaced ? { name: replaced.store_name ?? null, url: replaced.store_id } : null,
+    reconnects: stores.some((store) => store.store_id === storeId),
+  };
+}
+
+export async function describePairingTarget(config: ServerConfig, state: string, workspaceId: string): Promise<PairingTarget | null> {
+  const { data, error } = await getServiceClient(config)
+    .from('commerce_pairing_requests')
+    .select('provider_type, requested_origin, requested_base_url')
+    .eq('state', state)
+    .maybeSingle();
+  if (error) throw new Error(`pairing lookup failed: ${error.message}`);
+  return data ? pairingTargetOf(config, workspaceId, data) : null;
+}
+
+const PERMISSION_KEYS = ['products', 'prices', 'stock', 'orders', 'order_status', 'tracking', 'customer_history', 'reviews'] as const;
 
 /** Only known keys, only booleans — the consent screen's body is user input. */
 export function sanitizePermissions(raw: Record<string, unknown> | null | undefined): Record<string, boolean> {
@@ -183,17 +268,20 @@ export function sanitizePermissions(raw: Record<string, unknown> | null | undefi
 export async function approvePairingRequest(
   config: ServerConfig,
   input: { state: string; workspaceId: string; userId: string; permissions: Record<string, boolean> },
-): Promise<{ redirectUrl: string }> {
+): Promise<{ redirectUrl: string; replaces: PairingTarget['replaces'] }> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('commerce_pairing_requests')
-    .select('state, redirect_uri, expires_at, consumed_at, authorized_at')
+    .select('state, redirect_uri, expires_at, consumed_at, provider_type, requested_origin, requested_base_url')
     .eq('state', input.state)
     .maybeSingle();
   if (error) throw new Error(`pairing lookup failed: ${error.message}`);
   if (!data) throw new PairingError('not_found', 'pairing request not found');
   if (data.consumed_at) throw new PairingError('already_used', 'this pairing request was already completed');
   if (new Date(data.expires_at).getTime() < Date.now()) throw new PairingError('expired', 'pairing request expired');
+  // Refused here, on the page, rather than after the shop's admin was told it is connected.
+  const target = await pairingTargetOf(config, input.workspaceId, data);
+  if (target.blocked) throw new PairingUnavailableError(target.blocked);
 
   const authorizationCode = base64url(randomBytes(32));
   const codeHash = createHash('sha256').update(authorizationCode).digest('hex');
@@ -222,7 +310,7 @@ export async function approvePairingRequest(
   const redirect = new URL(data.redirect_uri);
   redirect.searchParams.set('code', authorizationCode);
   redirect.searchParams.set('state', input.state);
-  return { redirectUrl: redirect.toString() };
+  return { redirectUrl: redirect.toString(), replaces: target.replaces };
 }
 
 export interface ExchangeResult {
@@ -305,6 +393,17 @@ export async function clearUnprovenStoreClaims(
   return { revoked };
 }
 
+/**
+ * What the assistant may use of a store connected for the first time. A
+ * provider with its own permission model (WHMCS) starts from its defaults.
+ * Otherwise the owner's consent-screen choice, when one was made; otherwise
+ * the column default. The same store connected again keeps what was set.
+ */
+function firstPermissionsOf(descriptor: ProviderDescriptor, chosen: unknown): { permissions?: Record<string, boolean> } {
+  if (descriptor.defaultPermissions) return { permissions: descriptor.defaultPermissions };
+  return chosen && typeof chosen === 'object' && Object.keys(chosen).length ? { permissions: chosen as Record<string, boolean> } : {};
+}
+
 /** Step 3 — server-to-server code exchange using the PKCE verifier. */
 export async function exchangePairingCode(
   config: ServerConfig,
@@ -335,15 +434,13 @@ export async function exchangePairingCode(
   const computedChallenge = sha256Base64Url(input.codeVerifier);
   if (computedChallenge !== data.code_challenge) throw new PairingError('invalid_verifier', 'PKCE verification failed');
 
-  // The store this pairing claims (see storeId below), checked before the
-  // code is consumed: a store another workspace holds and has proven is
-  // refused here, and a claim nobody ever proved is lifted.
-  const claimedStoreId = descriptor.usesCatalogIndex
-    ? String(data.requested_origin)
-    : String(data.requested_base_url || data.requested_origin);
+  // The store this pairing claims, checked before the code is consumed: a
+  // store another workspace holds and has proven is refused here, and a claim
+  // nobody ever proved is lifted.
+  const storeId = claimedStoreId(descriptor, data);
   await clearUnprovenStoreClaims(config, {
     providerType: descriptor.providerType,
-    storeId: claimedStoreId,
+    storeId,
     workspaceId: String(data.workspace_id),
   });
 
@@ -359,24 +456,25 @@ export async function exchangePairingCode(
   if (consumeError) throw new Error(`pairing consume failed: ${consumeError.message}`);
   if (!consumed) throw new PairingError('already_used', 'authorization code already used');
 
-  // WooCommerce: one site per workspace installation (instance 'default').
-  // OpenCart: one installation PER STORE — a multi-store shop connecting two
-  // stores to one workspace must get two installations, two secrets and two
-  // connections, or the second pairing would silently take over the first.
-  const instanceKey = descriptor.providerType === 'opencart'
-    ? `store:${createHash('sha256').update(String(data.requested_base_url ?? data.requested_origin)).digest('hex').slice(0, 24)}`
-    : 'default';
-  const installation = await installPlugin(config, data.workspace_id, descriptor.pluginId, data.authorized_by, instanceKey);
+  const installation = await installPlugin(config, data.workspace_id, descriptor.pluginId, data.authorized_by, installationKeyOf(descriptor, storeId));
+  // The connection this installation already has, working or not. It is only
+  // kept for the same store, minus a sync waiting for its next try, which
+  // would keep the first one after this from being queued. Another store
+  // starts on a row of its own.
+  const { data: previous, error: previousError } = await sb
+    .from('commerce_connections')
+    .select('id, store_id')
+    .eq('workspace_id', data.workspace_id)
+    .eq('installation_id', installation.id)
+    .maybeSingle();
+  if (previousError) throw new Error(`commerce connection read failed: ${previousError.message}`);
+  const sameStore = previous?.store_id === storeId;
+  if (previous) {
+    await (sameStore ? deleteSyncJobs : deleteConnection)(config, { workspaceId: data.workspace_id, connectionId: previous.id });
+  }
   const installationSecret = base64url(randomBytes(32));
-  await storeInstallationSecret(config, installation.id, installationSecret, 'live');
+  await storeInstallationSecret(config, installation.id, installationSecret);
 
-  // One store (origin) = one active connection. store_id is the approved
-  // origin itself — stable, unique per site, and requires no plugin-side
-  // identifier generation. A provider without a catalogue index (WHMCS,
-  // OpenCart) uses its base URL instead, which is still on — and re-checked
-  // against — that origin; for OpenCart that keeps two stores of one install
-  // on one host apart, with the numeric OpenCart store id alongside.
-  const storeId = claimedStoreId;
   // Which build of the plugin is pairing (pluginDialect.ts): its callback URL
   // names its module code. Every later call to the store uses that dialect;
   // the handshake then records the protocol the store itself reports.
@@ -393,17 +491,12 @@ export async function exchangePairingCode(
         protocol_version: protocolVersion,
         capabilities: [],
         health: 'reconnecting',
+        last_error_code: null,
+        last_error_at: null,
         catalog_ready: false,
         revoked_at: null,
         ...(descriptor.providerType === 'opencart' ? { external_store_id: data.external_store_id, platform_version: data.platform_version ?? null } : {}),
-        // A provider with its own permission model (WHMCS) starts from its
-        // defaults. Otherwise the owner's consent-screen choice, when one was
-        // made; otherwise the column default.
-        ...(descriptor.defaultPermissions
-          ? { permissions: descriptor.defaultPermissions }
-          : data.permissions && typeof data.permissions === 'object' && Object.keys(data.permissions).length
-            ? { permissions: data.permissions }
-            : {}),
+        ...(sameStore ? {} : firstPermissionsOf(descriptor, data.permissions)),
       },
       { onConflict: 'installation_id' },
     )
@@ -420,6 +513,7 @@ export async function exchangePairingCode(
     action: 'commerce.pairing.exchanged',
     entityType: 'commerce_connection',
     entityId: installation.id,
+    newValue: { store_id: storeId, ...(previous && !sameStore ? { replaced_store_id: previous.store_id } : {}) },
   });
 
   return {
@@ -434,17 +528,54 @@ export async function exchangePairingCode(
   };
 }
 
+/** What a check of the store found. */
+export interface StoreCheck {
+  health: string;
+  /** Why the store cannot be used as it is (shared/plugins/errorCodes.ts); null while it works. */
+  error: string | null;
+}
+
+/** The store did not answer, or refused. */
+function failedCheck(err: unknown): StoreCheck {
+  const code = err instanceof CommerceError ? err.code : 'commerce_live_unavailable';
+  // Refused outright: the key is wrong, which waiting does not repair.
+  if (code === 'commerce_permission_denied') return { health: 'authentication_error', error: code };
+  // The site is there and our address on it is not: the plugin is switched off or was removed.
+  if (code === 'product_not_found' || code === 'resource_not_found') return { health: 'offline', error: 'store_plugin_inactive' };
+  return { health: 'offline', error: code };
+}
+
+/** An error is kept only as long as the state it explains. */
+function checkFields(check: StoreCheck, now: string) {
+  return { health: check.health, last_error_code: check.error, last_error_at: check.error ? now : null };
+}
+
+interface CheckedConnection {
+  id: string;
+  installation_id: string;
+  approved_origin: string;
+  store_id: string;
+  provider_type: string | null;
+  workspace_id: string;
+  revoked_at: string | null;
+  health: string;
+  external_store_id: string | null;
+  platform_version: string | null;
+  protocol_version: string | null;
+}
+
 /**
- * Runs the capability handshake and flips the connection to a usable state.
- * Called once right after exchange, and periodically by the sync worker's
- * heartbeat reconciliation. Never throws — a failed handshake just leaves
- * the connection in a non-connected health state for the next attempt.
+ * Runs the capability handshake and writes what it found to the connection.
+ * Called once right after exchange, by "Check connection" on either side, and
+ * periodically by the sync worker's heartbeat reconciliation. Never throws —
+ * a failed handshake just leaves the connection in a non-connected health
+ * state for the next attempt. Null: there is no such live connection.
  */
 export async function runCapabilityHandshake(
   config: ServerConfig,
   connectionId: string,
   opts: { workspaceId?: string } = {},
-): Promise<void> {
+): Promise<StoreCheck | null> {
   const sb = getServiceClient(config);
   let query = sb
     .from('commerce_connections')
@@ -453,31 +584,28 @@ export async function runCapabilityHandshake(
   // A dashboard caller names the workspace it is authorized for; the handshake
   // must then only ever touch that workspace's own connection.
   if (opts.workspaceId) query = query.eq('workspace_id', opts.workspaceId);
-  const { data: connection, error } = await query.maybeSingle();
-  if (error || !connection || connection.revoked_at) return;
+  const { data, error } = await query.maybeSingle();
+  const connection = data as CheckedConnection | null;
+  if (error || !connection || connection.revoked_at) return null;
+  const descriptor = getProviderDescriptor(String(connection.provider_type ?? 'woocommerce'));
+  if (!descriptor) return null;
+
+  const check = descriptor.providerType === 'opencart'
+    ? await checkOpenCartStore(config, connection)
+    : await checkStore(config, descriptor, connection);
   // A store whose health this handshake changed may gain or lose the
   // widget's track-order row (configSnapshot.ts getStoreOrders): drop that
   // answer now. An unchanged health (every periodic heartbeat) publishes
   // nothing.
-  const healthWritten = (health: string, family: string | undefined) => {
-    if (family === 'store' && health !== connection.health) publishCacheInvalidation([`widget:${connection.workspace_id}`]);
-  };
-  if (connection.provider_type === 'opencart') {
-    healthWritten(await runOpenCartHandshake(config, connection as Parameters<typeof runOpenCartHandshake>[1]), 'store');
-    return;
-  }
+  if (descriptor.family === 'store' && check.health !== connection.health) publishCacheInvalidation([`widget:${connection.workspace_id}`]);
+  return check;
+}
 
-  const descriptor = getProviderDescriptor(String(connection.provider_type ?? 'woocommerce'));
-  if (!descriptor) return;
-
+async function checkStore(config: ServerConfig, descriptor: ProviderDescriptor, connection: CheckedConnection): Promise<StoreCheck> {
+  const sb = getServiceClient(config);
   try {
-    const { readInstallationSecret } = await import('./credentials.js');
     const secret = await readInstallationSecret(config, connection.installation_id);
-    if (!secret) {
-      await sb.from('commerce_connections').update({ health: 'authentication_error' }).eq('id', connectionId);
-      healthWritten('authentication_error', descriptor.family);
-      return;
-    }
+    if (!secret) throw new CommerceError('commerce_permission_denied', 'no installation credential on file');
 
     const handshake = await descriptor.handshake(
       {
@@ -485,34 +613,22 @@ export async function runCapabilityHandshake(
         baseUrl: String(connection.store_id || connection.approved_origin),
         installationId: connection.installation_id,
         secret,
-        protocolVersion: (connection as { protocol_version?: string | null }).protocol_version ?? null,
+        protocolVersion: connection.protocol_version ?? null,
       },
       {
         workspaceId: connection.workspace_id,
         connectionId: connection.id,
         installationId: connection.installation_id,
         capabilities: [],
-        correlationId: `handshake-${connectionId}`,
+        correlationId: `handshake-${connection.id}`,
         deadlineAt: Date.now() + 8000,
       },
     );
 
-    const health = !isKnownProtocolVersion(handshake.protocolVersion)
-      ? 'protocol_mismatch'
-      : handshake.schemaOk === false ? 'degraded' : 'connected';
+    const check: StoreCheck = !isKnownProtocolVersion(handshake.protocolVersion)
+      ? { health: 'protocol_mismatch', error: 'protocol_mismatch' }
+      : handshake.schemaOk === false ? { health: 'degraded', error: 'schema_unsupported' } : { health: 'connected', error: null };
     const now = new Date().toISOString();
-    const common = {
-      connector_version: handshake.connectorVersion,
-      capabilities: handshake.capabilities,
-      protocol_version: handshake.protocolVersion,
-      health,
-      last_seen_at: now,
-      last_success_at: now,
-      ...(handshake.storeName !== undefined ? { store_name: handshake.storeName } : {}),
-      ...(health === 'connected'
-        ? { last_error_code: null, last_error_at: null }
-        : handshake.schemaOk === false ? { last_error_code: 'schema_unsupported', last_error_at: now } : {}),
-    };
     const providerFields = descriptor.usesCatalogIndex
       ? {
           woocommerce_version: handshake.woocommerceVersion ?? null,
@@ -536,24 +652,22 @@ export async function runCapabilityHandshake(
       : { platform_version: handshake.platformVersion };
     await sb
       .from('commerce_connections')
-      .update({ ...common, ...providerFields })
-      .eq('id', connectionId);
-    healthWritten(health, descriptor.family);
-  } catch (err) {
-    const code = err instanceof CommerceError ? err.code : 'commerce_live_unavailable';
-    // A billing connection that is refused outright has a credential
-    // problem, not an outage; the store family keeps its original
-    // `offline` so nothing about WooCommerce health reporting changes.
-    const health = descriptor.family === 'billing' && code === 'commerce_permission_denied' ? 'authentication_error' : 'offline';
-    await sb
-      .from('commerce_connections')
       .update({
-        health,
-        last_error_code: code,
-        last_error_at: new Date().toISOString(),
+        connector_version: handshake.connectorVersion,
+        capabilities: handshake.capabilities,
+        protocol_version: handshake.protocolVersion,
+        last_seen_at: now,
+        last_success_at: now,
+        ...(handshake.storeName !== undefined ? { store_name: handshake.storeName } : {}),
+        ...providerFields,
+        ...checkFields(check, now),
       })
-      .eq('id', connectionId);
-    healthWritten(health, descriptor.family);
+      .eq('id', connection.id);
+    return check;
+  } catch (err) {
+    const check = failedCheck(err);
+    await sb.from('commerce_connections').update(checkFields(check, new Date().toISOString())).eq('id', connection.id);
+    return check;
   }
 }
 
@@ -564,19 +678,12 @@ export async function runCapabilityHandshake(
  * reports a different base URL or store id than the one paired is marked
  * `stale_origin` and must be reconnected.
  */
-async function runOpenCartHandshake(
-  config: ServerConfig,
-  connection: { id: string; installation_id: string; approved_origin: string; workspace_id: string; store_id: string; external_store_id: string | null; platform_version: string | null; protocol_version?: string | null },
-): Promise<string> {
+async function checkOpenCartStore(config: ServerConfig, connection: CheckedConnection): Promise<StoreCheck> {
   const sb = getServiceClient(config);
   const now = new Date().toISOString();
   try {
-    const { readInstallationSecret } = await import('./credentials.js');
     const secret = await readInstallationSecret(config, connection.installation_id);
-    if (!secret) {
-      await sb.from('commerce_connections').update({ health: 'authentication_error', last_health_check_at: now }).eq('id', connection.id);
-      return 'authentication_error';
-    }
+    if (!secret) throw new CommerceError('commerce_permission_denied', 'no installation credential on file');
     const tryVersion = async (platformVersion: string | null) => new OpenCartConnector({
       origin: connection.approved_origin,
       storeUrl: connection.store_id,
@@ -604,38 +711,36 @@ async function runOpenCartHandshake(
 
     const sameStore = handshake.storeId === String(connection.external_store_id ?? '')
       && !!handshake.storeUrl && normalizeBase(handshake.storeUrl) === normalizeBase(connection.store_id);
-    const health = !isKnownProtocolVersion(handshake.protocolVersion) ? 'protocol_mismatch' : sameStore ? 'connected' : 'stale_origin';
+    const check: StoreCheck = !isKnownProtocolVersion(handshake.protocolVersion)
+      ? { health: 'protocol_mismatch', error: 'protocol_mismatch' }
+      : sameStore ? { health: 'connected', error: null } : { health: 'stale_origin', error: 'store_stale_origin' };
     await sb.from('commerce_connections').update({
       connector_version: handshake.connectorVersion,
       platform_version: handshake.platformVersion,
       capabilities: handshake.capabilities,
       protocol_version: handshake.protocolVersion,
-      health,
       last_seen_at: now,
       last_success_at: now,
       last_health_check_at: now,
+      ...checkFields(check, now),
     }).eq('id', connection.id);
 
     // An older extension that can update itself is asked to (in the
     // background; the store checks the signed release on its own).
-    if (health === 'connected' && handshake.capabilities.includes('connector.update') && isOlderConnector(handshake.connectorVersion) && claimUpdateNudge(connection.installation_id)) {
+    if (check.health === 'connected' && handshake.capabilities.includes('connector.update') && isOlderConnector(handshake.connectorVersion) && claimUpdateNudge(connection.installation_id)) {
       void requestOpenCartUpdate(sb, connection, secret, handshake.platformVersion ?? connection.platform_version);
     }
-    return health;
+    return check;
   } catch (err) {
-    await sb.from('commerce_connections').update({
-      health: 'offline',
-      last_error_code: err instanceof CommerceError ? err.code : 'commerce_live_unavailable',
-      last_error_at: now,
-      last_health_check_at: now,
-    }).eq('id', connection.id);
-    return 'offline';
+    const check = failedCheck(err);
+    await sb.from('commerce_connections').update({ ...checkFields(check, now), last_health_check_at: now }).eq('id', connection.id);
+    return check;
   }
 }
 
 async function requestOpenCartUpdate(
   sb: ReturnType<typeof getServiceClient>,
-  connection: { id: string; installation_id: string; approved_origin: string; workspace_id: string; store_id: string; external_store_id: string | null; protocol_version?: string | null },
+  connection: CheckedConnection,
   secret: string,
   platformVersion: string | null,
 ): Promise<void> {

@@ -19,6 +19,7 @@ vi.mock('../../../server/lib/cacheBus.js', async (orig) => ({
   publishCacheInvalidation: (scopes: string[]) => { published.push([...scopes]); },
 }));
 vi.mock('../../../shared/net/hostGuard.js', () => ({ checkOutboundUrl: async () => ({ ok: true }) }));
+vi.mock('../../../server/services/plugins/availability.js', () => ({ resolvePluginAvailability: async () => ({ ok: true }) }));
 vi.mock('../../../server/services/plugins/state.js', () => ({
   installPlugin: async () => ({ id: 'inst-1' }),
   setInstallationStatus: async () => {},
@@ -27,7 +28,6 @@ vi.mock('../../../server/services/commerce/credentials.js', () => ({
   storeInstallationSecret: async () => {},
   readInstallationSecret: async () => null,
   revokeInstallationSecrets: async () => {},
-  rotateInstallationSecret: async () => 'x',
 }));
 vi.mock('../../../server/services/commerce/audit.js', () => ({ writeCommerceAudit: async () => {} }));
 

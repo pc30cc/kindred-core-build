@@ -15,11 +15,13 @@ import {
   siMessenger,
   siDiscord,
   siShopify,
-  siWoocommerce,
   siHubspot,
   siGmail,
+  siHtml5,
+  siWordpress,
+  siPrestashop,
 } from 'simple-icons';
-import { Plug, Webhook, MessageSquare, Mail, Smartphone, ShoppingCart } from 'lucide-react';
+import { Plug, Webhook, MessageSquare, Smartphone } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type SimpleIcon = { path: string; hex: string; title: string };
@@ -27,6 +29,8 @@ type SimpleIcon = { path: string; hex: string; title: string };
 type Mark = {
   /** Official brand colour (hex, no `#`). */
   hex: string;
+  /** A black mark: drawn in the panel's own ink, so it shows in the dark too. */
+  ink?: boolean;
   /** Single-path official glyph. */
   path?: string;
   /** Multi-element hand-rolled glyph. */
@@ -62,7 +66,7 @@ const MARKS: Record<string, Mark> = {
   },
   whatsapp: si(siWhatsapp),
   instagram: si(siInstagram, 'E1306C'),
-  x: si(siX),
+  x: { ...si(siX), ink: true },
   messenger: si(siMessenger),
   discord: si(siDiscord),
   // Slack's official mark is four-colour; simple-icons doesn't ship it.
@@ -87,22 +91,55 @@ const MARKS: Record<string, Mark> = {
   // export), so hand-rolled like Bale/Slack above: Yahoo's current brand
   // purple with a simple "Y!" wordmark rather than a traced glyph.
   yahoomail: {
-    hex: '6001D2',
+    hex: '7E1FFF',
     svg: (
-      <text x="12" y="16.5" textAnchor="middle" fontSize="13" fontWeight="700" fontFamily="Arial, Helvetica, sans-serif" fill="currentColor">
+      <text
+        x="12" y="17" textAnchor="middle" direction="ltr" fontSize="15" fontWeight="700"
+        fontFamily="Arial, Helvetica, sans-serif" fill="currentColor"
+      >
         Y!
       </text>
     ),
   },
   sms: { hex: '0EA5E9', fallback: Smartphone },
   shopify: si(siShopify),
-  woocommerce: si(siWoocommerce),
-  // Not in simple-icons; the same hand-drawn mark BrandIcon uses.
+  // simple-icons ships the long wordmark, unreadable at this size: Woo's
+  // speech bubble, drawn by hand.
+  woocommerce: {
+    hex: '873EFF',
+    svg: (
+      <>
+        <path
+          fill="currentColor"
+          d="M2.4 3.9h19.2c1.3 0 2.4 1.1 2.4 2.4v8.1c0 1.3-1.1 2.4-2.4 2.4h-6.9l1.2 3.4-5-3.4H2.4C1.1 16.8 0 15.7 0 14.4V6.3c0-1.3 1.1-2.4 2.4-2.4Z"
+        />
+        <g fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m2.9 7.3 1.4 6 2.6-4.7 1.2 4.7 2-6" />
+          <ellipse cx="14.2" cy="10.3" rx="1.8" ry="2.9" transform="rotate(10 14.2 10.3)" />
+          <ellipse cx="19.8" cy="10.3" rx="1.8" ry="2.9" transform="rotate(10 19.8 10.3)" />
+        </g>
+      </>
+    ),
+  },
+  // Not in simple-icons.
   whmcs: { hex: '1F75BC', path: 'M2 5l3.2 14h3l2.3-9.4L12.8 19h3L19 5h-3l-1.7 9.5L11.9 5H9.1L6.7 14.5 5 5H2z' },
-  // simple-icons ships no OpenCart mark; a generic cart in OpenCart's blue.
-  opencart: { hex: '23A1D1', fallback: ShoppingCart },
+  // Not in simple-icons either: OpenCart's cart, a swoosh over two wheels.
+  opencart: {
+    hex: '23A1D1',
+    svg: (
+      <g fill="currentColor">
+        <path d="M1 4.1c2.4 3 6.3 3.7 14.3 3.6 8.6-.1 9.3 1.9 4 8.1 2-4.3.9-5.6-4.8-5.6C6.7 10.2 2.7 8.5 1 4.1Z" />
+        <circle cx="8.3" cy="18.7" r="1.85" />
+        <circle cx="15.7" cy="18.7" r="1.85" />
+      </g>
+    ),
+  },
   hubspot: si(siHubspot),
   webhooks: { hex: '475569', fallback: Webhook },
+  // Settings → Integrations: where the chat can be installed without a plugin.
+  html: si(siHtml5),
+  wordpress: si(siWordpress),
+  prestashop: si(siPrestashop),
   default: { hex: '64748B', fallback: Plug },
 };
 
@@ -122,7 +159,7 @@ export function PluginLogo({
   const Fallback = mark.fallback ?? MessageSquare;
   const box = size === 'lg' ? 'h-14 w-14 rounded-2xl' : size === 'sm' ? 'h-9 w-9 rounded-lg' : 'h-12 w-12 rounded-xl';
   const glyph = size === 'lg' ? 'h-7 w-7' : size === 'sm' ? 'h-[18px] w-[18px]' : 'h-6 w-6';
-  const brand = `#${mark.hex}`;
+  const brand = mark.ink ? 'hsl(var(--foreground))' : `#${mark.hex}`;
   const multi = MULTICOLOUR.has(id);
 
   return (
@@ -132,13 +169,17 @@ export function PluginLogo({
         box,
         className,
       )}
-      style={{
-        backgroundColor: multi ? undefined : `${brand}14`,
-        backgroundImage: multi
+      style={
+        multi
           ? undefined
-          : `linear-gradient(160deg, ${brand}1F, ${brand}0A)`,
-        color: brand,
-      }}
+          : mark.ink
+            ? { backgroundColor: 'hsl(var(--foreground) / 0.07)', color: brand }
+            : {
+                backgroundColor: `${brand}14`,
+                backgroundImage: `linear-gradient(160deg, ${brand}1F, ${brand}0A)`,
+                color: brand,
+              }
+      }
       aria-hidden
     >
       {multi || mark.path ? (

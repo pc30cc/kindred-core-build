@@ -335,13 +335,16 @@ export async function pollYahooInbox(
     await client.connect();
     const lock = await client.getMailboxLock('INBOX');
     try {
-      for (const uid of await newUids(client, opts.sinceUid, maxMessages)) {
+      // Oldest first and no more than `maxMessages`: after a long break (the
+      // mailbox was switched off, the worker was down) the backlog comes in
+      // over several polls, each from where the last one stopped.
+      const uids = (await newUids(client, opts.sinceUid, maxMessages)).sort((a, b) => a - b);
+      for (const uid of uids.slice(0, maxMessages)) {
+        if (lastUid === null || uid > lastUid) lastUid = uid;
         const message = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
         const source = message ? (message as { source?: Buffer }).source : undefined;
         if (!source) continue;
-        const parsed = await simpleParser(source);
-        messages.push(toYahooParsedMessage(uid, parsed));
-        if (lastUid === null || uid > lastUid) lastUid = uid;
+        messages.push(toYahooParsedMessage(uid, await simpleParser(source)));
       }
     } finally {
       lock.release();

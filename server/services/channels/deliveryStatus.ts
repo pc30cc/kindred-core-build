@@ -19,7 +19,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { publishOperatorEvent } from '../realtime/publish.js';
-import { updateIntegration } from './integrations.js';
+import { recordOutboundRefusal } from './integrations.js';
 import {
   resolveDeliveryTransition,
   type WhatsAppDeliveryStatus,
@@ -47,7 +47,6 @@ export async function applyProviderDeliveryStatuses(
   if (!input.statuses.length) return outcomes;
 
   const sb = getServiceClient(config);
-  let sawFailure = false;
 
   for (const status of input.statuses) {
     try {
@@ -115,7 +114,6 @@ export async function applyProviderDeliveryStatuses(
       if (writeError) throw new Error(writeError.message);
 
       if (transition.terminalFailure) {
-        sawFailure = true;
         outcomes.push('terminal_failure');
         // Needs Reply is derived on read, so the Inbox only needs to know it
         // must recompute this conversation. Success-ladder moves publish
@@ -130,19 +128,13 @@ export async function applyProviderDeliveryStatuses(
           message_id: message.id,
           updated_at: new Date().toISOString(),
         } as any);
+        await recordOutboundRefusal(config, input.integrationId, `${input.provider}_${status.errorCode}`);
       } else {
         outcomes.push('applied');
       }
     } catch (err) {
       console.error('[channels] delivery status apply failed:', (err as Error).message);
     }
-  }
-
-  if (sawFailure) {
-    await updateIntegration(config, input.integrationId, {
-      last_error_code: 'whatsapp_delivery_failed',
-      last_error_at: new Date().toISOString(),
-    }).catch(() => undefined);
   }
 
   return outcomes;

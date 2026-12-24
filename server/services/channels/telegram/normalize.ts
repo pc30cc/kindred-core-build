@@ -11,6 +11,8 @@
  */
 
 import type { NormalizedInboundMessage } from '../inboundProcessing.js';
+import { botProvider } from '../../../../shared/channels/botProviders.js';
+import { TELEGRAM_CALLBACK_PREFIX } from './menu.js';
 
 const MAX_TEXT_LENGTH = 8000;
 const MAX_NAME_LENGTH = 120;
@@ -22,6 +24,33 @@ export function sanitizeText(input: unknown, max = MAX_TEXT_LENGTH): string {
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
     .trim()
     .slice(0, max);
+}
+
+/** A pressed button as whatsapp/ and instagram/toBotUpdate.ts report it. */
+type PressedButton = { data?: unknown; title?: unknown; from?: unknown; message?: Record<string, unknown> };
+
+/**
+ * A button of WhatsApp or Instagram that is not one of our menu screens'
+ * (`tg:…`), as the message it stands for.
+ *
+ * The main menu is a reply keyboard, whose buttons come back there as a press
+ * carrying their own label; and a template's quick reply or an ice breaker
+ * set up at Meta carries whatever its author put behind it. Both are what
+ * the customer says, so they go the way of a written message: a label of the
+ * menu opens its screen (runtime.ts), anything else reaches the AI or the
+ * team. Telegram and Bale send a keyboard button as text already, and a press
+ * only for a button of ours.
+ */
+export function pressedButtonAsMessage(update: Record<string, unknown>, provider: string): Record<string, unknown> {
+  const pressed = update.callback_query as PressedButton | null | undefined;
+  if (!pressed || botProvider(provider).keyboardStyle === 'telegram') return update;
+  const data = sanitizeText(pressed.data);
+  if (data.startsWith(TELEGRAM_CALLBACK_PREFIX)) return update;
+  // What the button said. Its label is cut to 20 characters on the way out,
+  // and is then the beginning of the whole one.
+  const title = sanitizeText(pressed.title);
+  const text = title && !data.startsWith(title) ? title : data;
+  return { update_id: update.update_id, message: { ...pressed.message, from: pressed.from, text } };
 }
 
 type Ctx = { workspaceId: string; integrationId: string; provider?: string };

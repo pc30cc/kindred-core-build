@@ -1,0 +1,328 @@
+/**
+ * How a messenger is connected. Before: the set-up steps with the form
+ * inside them. After: the account and its address for customers, what is
+ * still open at the provider, a problem beside what puts it right, and
+ * looking after the connection.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { Activity, ExternalLink, KeyRound, ListChecks, Loader2, LogIn, Plug, ShieldAlert, ShieldCheck, Unplug, Webhook, Wrench } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Panel, SectionHeading } from '@/features/calls/callCenterUi';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { formatDateTime } from '@/lib/date';
+import { PluginApiError, pluginsApi, waitForOperation, type BotProviderId, type TelegramStatus } from '@/lib/plugins-api';
+import { toast } from '@/lib/toast';
+import { cn } from '@/lib/utils';
+import { botProvider, type BotProviderDescriptor } from '../../../../shared/channels/botProviders';
+import { pluginErrorKeyOf, type PluginErrorKey } from '../../../../shared/plugins/errorCodes';
+import { WEBHOOK_NOT_CONFIRMED, isPluginConnected } from '../../../../shared/plugins/state';
+import { GuideList } from '../GuideText';
+import { usePluginGuide } from '../guides';
+import { useGuideParams } from '../guides/params';
+import type { PluginPanelProps } from '../panel';
+import { usePluginErrors } from '../pluginErrors';
+import { SetupGuide, SetupSteps } from '../SetupGuide';
+import { ConfirmDialog, CopyField, FactList } from '../ui';
+import { CheckResult } from './CheckResult';
+import { ConnectProgress, CredentialForm } from './CredentialForm';
+import { accountLabel, accountLink, hasManualWebhook, webhookWorks } from './messenger';
+import { RefusalNotice } from './RefusalNotice';
+import { useBotConnect, type BotConnect } from './useBotConnect';
+import { WebhookAddress } from './WebhookAddress';
+import { XCallbackAddress, XSignIn } from './XSignIn';
+
+type SectionProps = Omit<PluginPanelProps, 'section'> & { name: string; status: TelegramStatus };
+type ViewProps = SectionProps & { bot: BotProviderDescriptor; connect: BotConnect };
+
+export function ConnectionSection(props: SectionProps) {
+  const { workspaceId, plugin, name, status, onChanged } = props;
+  const bot = botProvider(plugin.id);
+  // Here, above both views: a connect that succeeds changes the view while it is still being finished.
+  const connect = useBotConnect({
+    workspaceId,
+    provider: bot.id,
+    name,
+    runningOperationId: status.connecting?.operationId ?? null,
+    onChanged,
+  });
+  const View = isPluginConnected(plugin.state) ? Connected : SetUp;
+  return <View {...props} bot={bot} connect={connect} />;
+}
+
+/** X is connected on its own sign-in page; the others with what their dashboard shows. */
+const signsInThere = (bot: BotProviderDescriptor) => bot.credentialKind === 'x_dm';
+
+function SetUp({ workspaceId, name, status, canSetUp, bot, connect }: ViewProps) {
+  const { t } = useTranslation();
+  const { words } = usePluginErrors(name);
+  const params = useGuideParams(bot.id);
+  const integration = status.integration;
+  // An attempt that failed while nobody was looking.
+  const refusal = connect.refusal ?? (integration?.lastErrorCode ? words(integration.lastErrorCode) : null);
+
+  return (
+    <SetupGuide
+      pluginId={bot.id}
+      params={params}
+      done={{ webhook: webhookWorks(integration) }}
+      slots={
+        signsInThere(bot)
+          ? {
+              address: <XCallbackAddress signIn={status.signIn} />,
+              connect: (
+                <div className="space-y-4">
+                  <ConnectProgress name={name} connect={connect} />
+                  <XSignIn workspaceId={workspaceId} name={name} signIn={status.signIn} disabled={!canSetUp || connect.step !== 'idle'} />
+                </div>
+              ),
+            }
+          : {
+              connect: (
+                <CredentialForm
+                  provider={bot.id as BotProviderId}
+                  name={name}
+                  connect={{ ...connect, refusal }}
+                  submitLabel={t('plugins.messenger.connect.submit')}
+                  disabled={!canSetUp}
+                />
+              ),
+              webhook: hasManualWebhook(bot) && <WebhookAddress integration={integration} />,
+            }
+      }
+    />
+  );
+}
+
+/** Problems the owner puts right with a new credential, and those we put right ourselves; any other is checked first. */
+const NEEDS_CREDENTIAL: ReadonlySet<PluginErrorKey> = new Set<PluginErrorKey>([
+  'credential_rejected', 'invalid_token', 'invalid_credentials', 'permission_missing', 'number_not_registered',
+  'instagram_login_token', 'invalid_signature', 'x_access_withdrawn', 'x_keys_retiring', 'x_dm_permission_missing',
+]);
+const NEEDS_REPAIR: ReadonlySet<PluginErrorKey> = new Set<PluginErrorKey>(['account_not_subscribed', 'webhook_failed']);
+
+function Connected({ workspaceId, plugin, name, status, canSetUp, onChanged, bot, connect }: ViewProps) {
+  const { t, dir } = useTranslation();
+  const { words, toastError } = usePluginErrors(name);
+  const [replacing, setReplacing] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const integration = status.integration;
+  const account = plugin.accounts[0];
+
+  const check = useMutation({
+    mutationFn: () => pluginsApi.telegramDiagnostics(workspaceId, bot.id),
+    onSettled: () => void onChanged(),
+  });
+  const repair = useMutation({
+    mutationFn: async () => {
+      const result = await pluginsApi.telegramReconnect(workspaceId, bot.id);
+      if (!('pending' in result)) return;
+      const operation = await waitForOperation(workspaceId, result.operationId);
+      if (operation.status !== 'succeeded') throw new PluginApiError(operation.errorCode ?? 'worker_pending', 0);
+    },
+    onSuccess: () => {
+      check.reset();
+      toast.success(t('plugins.messenger.care.repaired', { provider: name }));
+    },
+    onError: toastError,
+    onSettled: () => void onChanged(),
+  });
+  const disconnect = useMutation({
+    mutationFn: async () => {
+      await pluginsApi.telegramDisconnect(workspaceId, bot.id);
+      await onChanged();
+    },
+    onSuccess: () => toast.success(t('plugins.messenger.disconnect.done', { provider: name })),
+    onError: (error) => {
+      setDisconnecting(false);
+      toastError(error);
+    },
+  });
+
+  // The owner finishes the step in Meta's dashboard: the page's state follows.
+  const receives = webhookWorks(integration);
+  const received = useRef(receives);
+  useEffect(() => {
+    if (receives && !received.current) void onChanged();
+    received.current = receives;
+  }, [receives, onChanged]);
+
+  const busy = check.isPending || repair.isPending || disconnect.isPending || connect.step !== 'idle';
+  const signIn = signsInThere(bot);
+  const ReplaceIcon = signIn ? LogIn : KeyRound;
+  const replacement = signIn ? 'signIn' : bot.credentialKind === 'bot_token' ? 'token' : 'details';
+  const replaceLabel = t(`plugins.messenger.replace.${replacement}`, { provider: name });
+  const openReplacement = (open: boolean) => {
+    if (connect.step === 'checking') return;
+    connect.clearRefusal();
+    setReplacing(open);
+  };
+
+  const problem = integration?.problem !== undefined ? integration.problem : account?.problem ?? null;
+  const problemKey = pluginErrorKeyOf(problem);
+  const remedy = () => {
+    if (!canSetUp || problem === WEBHOOK_NOT_CONFIRMED) return null;
+    if (NEEDS_CREDENTIAL.has(problemKey)) return <Button size="sm" disabled={busy} onClick={() => openReplacement(true)}>{replaceLabel}</Button>;
+    const [work, label] = NEEDS_REPAIR.has(problemKey)
+      ? ([repair, t('plugins.messenger.care.repair')] as const)
+      : ([check, t('plugins.messenger.care.check')] as const);
+    return (
+      <Button size="sm" disabled={busy} onClick={() => work.mutate()}>
+        {work.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
+        {label}
+      </Button>
+    );
+  };
+
+  const link = accountLink(bot.id, integration?.botUsername);
+  const handle = accountLabel(bot.id, integration?.botUsername, null);
+  const when = (time: string | null | undefined) => (time ? formatDateTime(time) : t('plugins.page.noActivityYet'));
+
+  return (
+    <div className="space-y-4">
+      {!replacing && <ConnectProgress name={name} connect={connect} />}
+      {problem && <RefusalNotice tone="warning" refusal={words(problem)} action={remedy()} />}
+      {hasManualWebhook(bot) && !receives && <OpenSteps pluginId={bot.id} integration={integration} />}
+
+      <Panel className="space-y-5 sm:p-5">
+        <SectionHeading
+          icon={Plug}
+          title={t('plugins.messenger.account.title')}
+          tone="success"
+          action={
+            link && (
+              <Button asChild variant="outline" size="sm">
+                <a href={link} target="_blank" rel="noopener noreferrer">
+                  {t('plugins.messenger.account.open')}
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                </a>
+              </Button>
+            )
+          }
+        />
+        <FactList
+          facts={[
+            handle && { label: t('plugins.page.account'), value: handle, code: true },
+            integration?.botName && { label: t('plugins.messenger.account.name'), value: <bdi>{integration.botName}</bdi> },
+            account?.connectedAt && { label: t('plugins.page.connectedAt'), value: formatDateTime(account.connectedAt) },
+            { label: t('plugins.telegram.lastInbound'), value: when(integration?.lastInboundAt) },
+            { label: t('plugins.messenger.account.lastOutbound'), value: when(integration?.lastOutboundAt) },
+          ]}
+        />
+        {link && <CopyField label={t('plugins.messenger.account.link')} value={link} hint={t('plugins.messenger.account.linkHint')} />}
+      </Panel>
+
+      {hasManualWebhook(bot) && receives && (
+        <Panel className="space-y-5 sm:p-5">
+          <SectionHeading icon={Webhook} title={t('plugins.messenger.webhook.title')} />
+          <WebhookAddress integration={integration} />
+          {integration?.signatureChecked !== undefined && <SignatureLine checked={integration.signatureChecked} />}
+        </Panel>
+      )}
+
+      <Panel className="space-y-4 sm:p-5">
+        <SectionHeading icon={Wrench} title={t('plugins.messenger.care.title')} />
+        {canSetUp && (
+          <>
+            <p className="text-sm leading-relaxed text-muted-foreground">{t('plugins.messenger.care.hint')}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => check.mutate()}>
+                {check.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Activity className="h-4 w-4" aria-hidden />}
+                {t('plugins.messenger.care.check')}
+              </Button>
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => repair.mutate()}>
+                {repair.isPending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Wrench className="h-4 w-4" aria-hidden />}
+                {t('plugins.messenger.care.repair')}
+              </Button>
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => openReplacement(true)}>
+                <ReplaceIcon className="h-4 w-4" aria-hidden />
+                {replaceLabel}
+              </Button>
+            </div>
+            {check.error && <RefusalNotice refusal={words(check.error)} />}
+            {check.data && <CheckResult result={check.data} bot={bot} name={name} lastInboundAt={integration?.lastInboundAt} words={words} />}
+          </>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-4 first-of-type:border-t-0 first-of-type:pt-0">
+          <p className="min-w-0 flex-1 basis-56 text-sm leading-relaxed text-muted-foreground">{t('plugins.messenger.disconnect.hint', { provider: name })}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="text-destructive hover:text-destructive"
+            disabled={disconnect.isPending}
+            onClick={() => setDisconnecting(true)}
+          >
+            <Unplug className="h-4 w-4" aria-hidden />
+            {t('plugins.messenger.disconnect.action')}
+          </Button>
+        </div>
+      </Panel>
+
+      <Dialog open={replacing} onOpenChange={openReplacement}>
+        <DialogContent dir={dir} className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-xl">
+          <DialogHeader className="text-start">
+            <DialogTitle className="leading-snug">{replaceLabel}</DialogTitle>
+            <DialogDescription className="leading-relaxed">{t(`plugins.messenger.replace.${replacement}Hint`, { provider: name })}</DialogDescription>
+          </DialogHeader>
+          {signIn ? (
+            <XSignIn workspaceId={workspaceId} name={name} signIn={status.signIn} withAddress />
+          ) : (
+            <CredentialForm
+              provider={bot.id as BotProviderId}
+              name={name}
+              connect={connect}
+              submitLabel={t('plugins.messenger.replace.submit')}
+              onConnected={() => setReplacing(false)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={disconnecting}
+        onOpenChange={setDisconnecting}
+        title={t('plugins.messenger.disconnect.title', { provider: name })}
+        description={t('plugins.messenger.disconnect.body', { provider: name })}
+        confirmLabel={t('plugins.messenger.disconnect.action')}
+        cancelLabel={t('plugins.messenger.disconnect.cancel')}
+        destructive
+        busy={disconnect.isPending}
+        onConfirm={() => disconnect.mutate()}
+      >
+        <GuideList
+          items={[
+            t('plugins.messenger.disconnect.secret'),
+            t('plugins.messenger.disconnect.kept'),
+            t(`plugins.${bot.id}.afterDisconnect` as TranslationKey),
+          ]}
+        />
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+/** What is still open in the owner's Meta app: the address to enter, and what the guide says after it. */
+function OpenSteps({ pluginId, integration }: { pluginId: string; integration: TelegramStatus['integration'] }) {
+  const { t } = useTranslation();
+  const { guide } = usePluginGuide(pluginId, useGuideParams(pluginId));
+  const address = <WebhookAddress integration={integration} />;
+  const from = guide ? guide.steps.findIndex((step) => step.slot === 'webhook') : -1;
+  return (
+    <Panel glow className="space-y-5 sm:p-5">
+      <SectionHeading icon={ListChecks} title={t('plugins.messenger.webhook.openTitle')} tone="warning" />
+      {from >= 0 ? <SetupSteps steps={guide.steps.slice(from)} slots={{ webhook: address }} /> : address}
+    </Panel>
+  );
+}
+
+function SignatureLine({ checked }: { checked: boolean }) {
+  const { t } = useTranslation();
+  const Icon = checked ? ShieldCheck : ShieldAlert;
+  return (
+    <p className="flex items-start gap-2 text-sm leading-relaxed text-muted-foreground">
+      <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', checked ? 'text-success' : 'text-warning')} aria-hidden />
+      {t(checked ? 'plugins.messenger.webhook.signed' : 'plugins.messenger.webhook.unsigned')}
+    </p>
+  );
+}

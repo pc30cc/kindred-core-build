@@ -72,7 +72,10 @@ export function isGmailGrantRevoked(err: unknown): err is GmailError {
 }
 
 export interface GmailConnectionInfo {
+  /** Connected and switched on: its mail is read and sent. */
   connected: boolean;
+  /** Connected, but switched off in Plugins; `emailAddress` still names it. */
+  paused?: boolean;
   emailAddress: string | null;
   status: 'pending' | 'connected' | 'disconnected' | 'error' | null;
   lastErrorCode: string | null;

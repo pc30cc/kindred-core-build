@@ -1,0 +1,46 @@
+/**
+ * The mailbox plugins (Gmail, Yahoo Mail) and what their connection panel
+ * says (`mailbox`: the same for both). Mounted in `plugins`.
+ */
+import type { pluginsMailEn } from '../en/mail';
+
+export const pluginsMailTr: typeof pluginsMailEn = {
+  gmail: {
+    name: 'Gmail',
+    description: 'Gmail’inizi paneldeki E-posta Kutusu’nda okuyun, kendi adresinizden yanıtlayın. E-postalarınız Gmail’de kalır.',
+    connect: 'Google ile bağlan',
+    beforeConnect: {
+      mailbox: 'Müşterilerinizin yazdığı Gmail adresiyle oturum açın. Yanıtlarınız bu adresten gönderilir.',
+      permissions: 'Google iki izin ister: e-postalarınızı okumak ve göndermek. İkisini de işaretleyin; aksi hâlde posta kutusu bağlanmaz.',
+    },
+    afterDisconnect: {
+      stops: 'Bu posta kutusu E-posta Kutusu’ndan çıkar; e-postaları artık burada okunmaz ve yanıtlanmaz.',
+      access: 'Gmail’inize erişimimiz silinir.',
+      kept: 'E-postalarınız Gmail’de kalır. Orada hiçbir şey silinmez veya taşınmaz.',
+    },
+  },
+  yahoomail: {
+    name: 'Yahoo Mail',
+    description: 'Yahoo Mail’inizi paneldeki E-posta Kutusu’nda okuyun, kendi adresinizden yanıtlayın.',
+    connect: 'Yahoo ile bağlan',
+    beforeConnect: {
+      mailbox: 'Müşterilerinizin yazdığı Yahoo adresiyle oturum açın. Yanıtlarınız bu adresten gönderilir.',
+      permissions: 'Yahoo, e-postalarınızı okumak ve göndermek için izin ister. İkisini de onaylayın; aksi hâlde posta kutusu çalışmaz.',
+    },
+    afterDisconnect: {
+      stops: 'Bu posta kutusu E-posta Kutusu’ndan çıkar; e-postaları artık burada okunmaz, yanıtlanmaz ve yeni e-postalar kopyalanmaz.',
+      access: 'Yahoo Mail’inize erişimimiz silinir.',
+      kept: 'E-postalarınız Yahoo’da kalır. Buraya bugüne kadar kopyalananlar da saklanır ve planınızın depolama alanında yer kaplamaya devam eder.',
+    },
+  },
+  mailbox: {
+    openInbox: 'E-posta Kutusu’nu aç',
+    reconnect: 'Yeniden bağlan',
+    reconnectHint: 'Oturum açma sayfasında yine aynı posta kutusunu seçin.',
+    disconnect: 'Bağlantıyı kes',
+    disconnectTitle: '{{name}} bağlantısı kesilsin mi?',
+    disconnectBody: 'Burada yeniden kullanmak için tekrar bağlamanız gerekir. Yalnızca bir süre durdurmak istiyorsanız kapatmanız yeterli.',
+    cancel: 'Vazgeç',
+    disconnected: '{{name}} bağlantısı kesildi.',
+  },
+};

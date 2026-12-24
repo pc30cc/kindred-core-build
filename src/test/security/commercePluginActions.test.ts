@@ -29,7 +29,8 @@ function fakeClient() {
       const rows: Row[] = db[table] || (db[table] = []);
       const filters: Array<(r: Row) => boolean> = [];
       let projection: string[] | null = null;
-      const project = (r: Row) => (projection ? Object.fromEntries(projection.map((c) => [c, r[c]])) : r);
+      // An embed (`installation:table(columns)`) is asked for by its first name.
+      const project = (r: Row) => (projection ? Object.fromEntries(projection.map((c) => [c.split(':')[0], r[c.split(':')[0]]])) : r);
       // A chainable stand-in for the Supabase query builder: every method returns it.
       const builder: Record<string, unknown> = {
         select(cols?: string) {
@@ -64,7 +65,10 @@ function fakeClient() {
 
 const SECRET_A = 'secret-for-store-a';
 const handshakes: string[] = [];
+let found: { health: string; error: string | null } | null = null;
 const syncs: Array<{ workspaceId: string; connectionId: string }> = [];
+let queued: () => { id: string } | null = () => ({ id: 'job-1' });
+const disconnected: string[] = [];
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
 vi.mock('../../../server/services/commerce/credentials.js', () => ({
@@ -72,16 +76,16 @@ vi.mock('../../../server/services/commerce/credentials.js', () => ({
     installationId === 'inst-a' ? SECRET_A : null,
 }));
 vi.mock('../../../server/services/commerce/pairing.js', () => ({
-  runCapabilityHandshake: async (_c: unknown, connectionId: string) => { handshakes.push(connectionId); },
+  runCapabilityHandshake: async (_c: unknown, connectionId: string) => { handshakes.push(connectionId); return found; },
 }));
 vi.mock('../../../server/services/commerce/sync.js', () => ({
   enqueueSyncJob: async (_c: unknown, workspaceId: string, connectionId: string) => {
     syncs.push({ workspaceId, connectionId });
-    return { id: 'job-1' };
+    return queued();
   },
 }));
 vi.mock('../../../server/services/commerce/lifecycle.js', () => ({
-  disconnectConnection: async () => {},
+  disconnectConnection: async (_c: unknown, _workspaceId: string, connectionId: string) => { disconnected.push(connectionId); },
 }));
 // The real verifier writes nonces through the service client; the fake above
 // returns "no row", which is exactly "nonce unseen".
@@ -139,6 +143,9 @@ beforeEach(() => {
   for (const k of Object.keys(db)) delete db[k];
   handshakes.length = 0;
   syncs.length = 0;
+  disconnected.length = 0;
+  found = { health: 'connected', error: null };
+  queued = () => ({ id: 'job-1' });
   db.commerce_connections = [
     { id: 'conn-a', workspace_id: 'ws-a', installation_id: 'inst-a', revoked_at: null },
     { id: 'conn-b', workspace_id: 'ws-b', installation_id: 'inst-b', revoked_at: null },
@@ -209,6 +216,43 @@ describe('plugin-triggered connection actions', () => {
     // unreachable by construction.
     await post('/api/commerce/connection/sync', sign(SECRET_A, '/api/commerce/connection/sync'));
     expect(syncs.every((s) => s.connectionId === 'conn-a' && s.workspaceId === 'ws-a')).toBe(true);
+  });
+});
+
+describe('what the store’s own admin page is told', () => {
+  const act = (action: string) => post(`/api/commerce/connection/${action}`, sign(SECRET_A, `/api/commerce/connection/${action}`));
+
+  // WHMCS and OpenCart say "connected" for a 200 and "failed" for the rest.
+  it.each(['whmcs', 'opencart'])('%s hears that its check failed, and why', async (provider) => {
+    db.commerce_connections[0].provider_type = provider;
+    expect(await act('test')).toEqual({ status: 200, body: { ok: true } });
+    found = { health: 'offline', error: 'commerce_live_unavailable' };
+    expect(await act('test')).toEqual({ status: 424, body: { error: 'commerce_live_unavailable' } });
+  });
+
+  // WordPress only announces that a test was requested; another status would
+  // read as "your request was refused".
+  it('WooCommerce has its request accepted either way', async () => {
+    db.commerce_connections[0].provider_type = 'woocommerce';
+    found = { health: 'offline', error: 'commerce_live_unavailable' };
+    expect(await act('test')).toEqual({ status: 200, body: { ok: true } });
+  });
+
+  it('a sync that is on its way already is what the store asked for; one that could not be queued is not', async () => {
+    queued = () => null;
+    expect(await act('sync')).toEqual({ status: 200, body: { ok: true, jobId: null } });
+    queued = () => { throw new Error('database away'); };
+    expect(await act('sync')).toEqual({ status: 500, body: { error: 'internal_error' } });
+  });
+
+  it('a store switched off in Plugins is neither checked nor synced, and can still leave', async () => {
+    db.commerce_connections[0].installation = { status: 'disabled' };
+    expect(await act('test')).toEqual({ status: 409, body: { error: 'plugin_paused' } });
+    expect(await act('sync')).toEqual({ status: 409, body: { error: 'plugin_paused' } });
+    expect(handshakes).toEqual([]);
+    expect(syncs).toEqual([]);
+    expect(await act('disconnect')).toEqual({ status: 200, body: { ok: true } });
+    expect(disconnected).toEqual(['conn-a']);
   });
 });
 

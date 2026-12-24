@@ -70,8 +70,8 @@ import {
 import { patchConversationMetadata } from '../services/conversationMetadata.js';
 import { clearedClosedMarkers, operatorCloseMarkers } from '../../shared/inactivityClose.js';
 import { readVisitorLastRead } from '../services/visitorReadReceipts.js';
-import { channelOutboundStopped, channelStoppedBody, dispatchOutboundIfChannelConversation } from '../services/channels/outbound.js';
-import { enqueueOutboundMediaIfChannelConversation } from '../services/channels/mediaOutbound.js';
+import { channelOutboundStop, channelStoppedBody, dispatchOutboundIfChannelConversation } from '../services/channels/outbound.js';
+import { dispatchOutboundFileIfChannelConversation } from '../services/channels/mediaOutbound.js';
 import { sanitizeClientMessageMetadata } from '../services/channels/clientMessageMetadata.js';
 import { cancelWorkspaceChatReplies } from '../services/channels/jobs.js';
 
@@ -88,6 +88,7 @@ import {
   type ConversationReactions,
 } from '../services/messageReactions.js';
 import { isWidgetChannel, normalizeReactionEmoji, reactableByOperator, reactionEmojiToTakeBack } from '../../shared/messageReactions.js';
+import { isBotProvider } from '../../shared/channels/botProviders.js';
 
 /** The public-safe attachment shape a message is enriched with. No URLs. */
 type MessageAttachment = {
@@ -491,16 +492,15 @@ conversationsRouter.post('/send-message', async (req, res) => {
     }
     // A reply would move updated_at and so reopen a chat the plan locked.
     if (await refuseLockedConversation(res, config, conv.workspace_id, conv)) return;
-    // A channel the plan stopped sends nothing: refuse before the reply is
-    // written (the DB trigger would otherwise queue it). Only while billing
-    // locks are on; an unreadable plan stops nothing.
-    if (await channelOutboundStopped(config, {
+    // A channel the plan stopped, or the workspace switched off, sends
+    // nothing: refuse before the reply is written (the DB trigger would
+    // otherwise queue it). What cannot be read stops nothing.
+    const stopped = await channelOutboundStop(config, {
       workspaceId: conv.workspace_id,
       conversationId: conv.id,
       provider: (conv as { channel?: string | null }).channel ?? null,
-    })) {
-      return res.status(403).json(channelStoppedBody());
-    }
+    });
+    if (stopped) return res.status(403).json(channelStoppedBody(stopped));
 
     // Insert message. body may be empty when only an attachment is sent.
     const messageBody = parsed.data.body || '';
@@ -516,6 +516,11 @@ conversationsRouter.post('/send-message', async (req, res) => {
     };
     if (parsed.data.attachment_id) baseMetadata.attachment_id = parsed.data.attachment_id;
     if (clientMessageId) baseMetadata.client_message_id = clientMessageId;
+    // A message leaves for a messenger as one job. With a file, that job is
+    // made below, once the file is bound; the DB trigger would queue the text
+    // alone at the insert, and the file would then never be sent.
+    const heldForFile = !!parsed.data.attachment_id && isBotProvider((conv as { channel?: string | null }).channel);
+    if (heldForFile) baseMetadata.channel_delivery_skip = 'true';
 
     const MESSAGE_COLUMNS =
       'id, conversation_id, sender_type, sender_id, body, created_at, metadata, seen_at';
@@ -628,15 +633,19 @@ conversationsRouter.post('/send-message', async (req, res) => {
       if (!ok) {
         console.warn('[conversations/send-message] failed to attach',
           parsed.data.attachment_id, 'to', inserted.id);
+      }
+      if (!ok || heldForFile) {
         // The message names only a file that is its own: an id that did not
         // bind (another workspace's, already used, gone) is taken back out.
-        const { attachment_id: _unbound, ...kept } = (inserted.metadata ?? {}) as Record<string, unknown>;
-        const { error: unbindErr } = await sb
+        // It is no longer held back either: its job is made next.
+        const { attachment_id: fileId, channel_delivery_skip: _held, ...kept } = (inserted.metadata ?? {}) as Record<string, unknown>;
+        const metadata = ok ? { ...kept, attachment_id: fileId } : kept;
+        const { error: metadataErr } = await sb
           .from('conversation_messages')
-          .update({ metadata: kept })
+          .update({ metadata })
           .eq('id', inserted.id);
-        if (unbindErr) console.warn('[conversations/send-message] could not drop the unbound attachment_id:', unbindErr.message);
-        else inserted = { ...inserted, metadata: kept };
+        if (metadataErr) console.warn('[conversations/send-message] could not settle the attachment on the message:', metadataErr.message);
+        else inserted = { ...inserted, metadata };
       }
     }
 
@@ -689,27 +698,19 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // durable. No-op for widget conversations. AWAITED, because Split Send may
     // only change the status once the transport accepted the reply.
     //
-    // An attachment reply takes the MEDIA path: the DB trigger only enqueues
-    // text, so a file-only (or file+caption) reply would otherwise never leave
-    // the platform.
+    // An attachment reply takes the MEDIA path (heldForFile above).
     let dispatch: { accepted: boolean; result: string };
     if (duplicate) {
       dispatch = { accepted: true, result: 'already_enqueued' };
     } else if (attachmentBound && parsed.data.attachment_id) {
-      try {
-        const mediaResult = await enqueueOutboundMediaIfChannelConversation(config, {
-          workspaceId: parsed.data.workspace_id,
-          conversationId: parsed.data.conversation_id,
-          messageId: inserted.id,
-          attachmentId: parsed.data.attachment_id,
-          caption: messageBody,
-          req,
-        });
-        dispatch = { accepted: true, result: mediaResult };
-      } catch (err) {
-        console.warn('[conversations/send-message] outbound media enqueue failed:', err?.message);
-        dispatch = { accepted: false, result: 'failed' };
-      }
+      dispatch = await dispatchOutboundFileIfChannelConversation(config, {
+        workspaceId: parsed.data.workspace_id,
+        conversationId: parsed.data.conversation_id,
+        messageId: inserted.id,
+        attachmentId: parsed.data.attachment_id,
+        caption: messageBody,
+        req,
+      });
     } else {
       dispatch = await dispatchOutboundIfChannelConversation(config, {
         workspaceId: parsed.data.workspace_id,

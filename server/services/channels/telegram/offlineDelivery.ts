@@ -1,5 +1,6 @@
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { channelStopReason } from '../../plugins/pause.js';
 import { getInstallation } from '../../plugins/state.js';
 import { hasPluginSecret } from '../../plugins/secrets.js';
 import { botProvider, isBotProvider } from '../../../../shared/channels/botProviders.js';
@@ -8,7 +9,7 @@ import { anyCustomerAvailableOperator } from '../../widget/customerAvailability.
 import { enqueueProviderActions } from '../providerActions.js';
 import { getIntegrationForInstallation } from '../integrations.js';
 import { buildOfflineScreen } from './menu.js';
-import { parseTelegramSettings } from './settings.js';
+import { locksWritingWhenAway, parseTelegramSettings } from './settings.js';
 import { getPlatformAllowedLocales } from '../../platformRegion.js';
 
 const OFFLINE_NOTICE_COOLDOWN_MS = 10 * 60 * 1000;
@@ -91,7 +92,7 @@ export async function maybeQueueTelegramOfflineScreen(
      */
     resolvedVisitorBody?: string | null;
     /**
-     * Bot provider that owns the thread (telegram | bale). Omitted by generic
+     * Bot provider that owns the thread (telegram | bale | …). Omitted by generic
      * callers (routing, AI handoff), in which case it is read from the
      * conversation itself.
      */
@@ -101,6 +102,9 @@ export async function maybeQueueTelegramOfflineScreen(
   // Not a bot conversation (every widget hand-over asks): nothing else is read.
   const provider = await resolveConversationProvider(config, args);
   if (!provider) return false;
+  // Asked before the notice is claimed, or its cooldown would start for a
+  // screen that a stopped channel never sends.
+  if (await channelStopReason(config, args.workspaceId, provider)) return false;
 
   const platformLocales = await getPlatformAllowedLocales(config).catch(() => ['en']);
   // A caller that does not know the user's language (routing, the AI
@@ -114,7 +118,7 @@ export async function maybeQueueTelegramOfflineScreen(
   const installation = await getInstallation(config, args.workspaceId, provider);
   if (!installation) return false;
   const settings = parseTelegramSettings(installation.settings);
-  const locked = settings.menu.lockWhenOffline === true;
+  const locked = locksWritingWhenAway(settings, provider);
   if (settings.menu.offlineNoticeEnabled === false && !locked) return false;
   const screen = buildOfflineScreen(settings, locale, fallbackLocale, { locked });
   const bodyConfirmsOffline = typeof args.resolvedVisitorBody === 'string'

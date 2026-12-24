@@ -21,16 +21,17 @@ import {
 } from '../../../shared/commerce/types.js';
 import { readInstallationSecret } from './credentials.js';
 import { getProviderDescriptor, resolveConnector, type ProviderFamily } from './connectors/registry.js';
-import { listWorkspaceConnections, selectConnection } from './connectionSelection.js';
+import { CONNECTION_SELECT_FIELDS, isConnectionOn, listWorkspaceConnections, selectConnection, toConnectionRow } from './connectionSelection.js';
 import { recordCommerceToolAudit, type CommerceToolAuditRow } from './audit.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { providerProfile } from './providers.js';
 import { assertOpenCartPolicy } from './opencartPolicy.js';
 import { connectionGuard } from './liveGuard.js';
+import type { InstallationStatus } from './storeSwitch.js';
 
 export type CommercePermissionKey =
   | 'products' | 'prices' | 'stock' | 'orders'
-  | 'order_status' | 'tracking' | 'customer_history' | 'coupons' | 'reviews';
+  | 'order_status' | 'tracking' | 'customer_history' | 'reviews';
 
 export interface CommerceConnectionRow {
   id: string;
@@ -51,11 +52,11 @@ export interface CommerceConnectionRow {
   external_store_id?: string | null;
   platform_version?: string | null;
   last_error_at?: string | null;
+  /** Switched off in Plugins (storeSwitch.ts): its pages are still known, nothing is read from it. */
+  paused?: boolean;
 }
 
 const CALL_DEADLINE_MS = 5_000;
-
-export const CONNECTION_COLUMNS = 'id, workspace_id, installation_id, provider_type, store_id, store_name, approved_origin, capabilities, permissions, health, catalog_ready, revoked_at, protocol_version, external_store_id, platform_version, last_error_at';
 
 export async function getConnectionForWorkspace(
   config: ServerConfig,
@@ -65,12 +66,12 @@ export async function getConnectionForWorkspace(
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('commerce_connections')
-    .select(CONNECTION_COLUMNS)
+    .select(CONNECTION_SELECT_FIELDS)
     .eq('id', connectionId)
     .eq('workspace_id', workspaceId) // tenant scoping — never trust connectionId alone
     .maybeSingle();
   if (error) throw new Error(`commerce connection read failed: ${error.message}`);
-  return (data as CommerceConnectionRow | null) ?? null;
+  return data ? toConnectionRow(data as unknown as CommerceConnectionRow & InstallationStatus) : null;
 }
 
 /**
@@ -95,8 +96,9 @@ export async function getActiveConnectionForWorkspace(
 }
 
 function assertUsable(connection: CommerceConnectionRow): void {
-  if (connection.revoked_at) throw new CommerceError('commerce_not_connected', 'installation revoked');
-  if (connection.health === 'disconnected') throw new CommerceError('commerce_not_connected', 'not connected');
+  if (!isConnectionOn(connection)) throw new CommerceError('commerce_not_connected', 'disconnected, or switched off by the workspace');
+  // A copy of the shop, or a shop that moved: whose data this is, is unknown until it is connected again.
+  if (connection.health === 'stale_origin') throw new CommerceError('commerce_not_connected', 'the store reports another address');
   if (connection.health === 'protocol_mismatch') throw new CommerceError('protocol_mismatch', 'incompatible protocol version');
   if (connection.health === 'plugin_outdated') throw new CommerceError('connector_outdated', 'plugin version too old');
 }
@@ -272,9 +274,14 @@ export async function observeDirectHealth(config: ServerConfig, connection: Comm
     const now = new Date();
     if (errorCode === null) {
       if (connection.health === 'connected') return;
-      if (!['degraded', 'offline', 'reconnecting'].includes(connection.health)) return;
-      await sb.from('commerce_connections').update({ health: 'connected', last_success_at: now.toISOString(), last_seen_at: now.toISOString() }).eq('id', connection.id).eq('health', connection.health);
+      if (!['degraded', 'offline', 'reconnecting', 'authentication_error'].includes(connection.health)) return;
+      await sb
+        .from('commerce_connections')
+        .update({ health: 'connected', last_success_at: now.toISOString(), last_seen_at: now.toISOString(), last_error_code: null, last_error_at: null })
+        .eq('id', connection.id)
+        .eq('health', connection.health);
       connection.health = 'connected';
+      connection.last_error_at = null;
       return;
     }
     if (errorCode !== 'commerce_live_unavailable' && errorCode !== 'commerce_timeout') return;

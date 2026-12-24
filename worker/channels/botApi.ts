@@ -1,9 +1,11 @@
 /**
  * PROVIDER DIALECT DISPATCHER — Channels Worker.
  *
- * One protocol-neutral surface, two implementations:
- *   - `telegram-bot`   → Telegram Bot API (Telegram, Bale)
- *   - `whatsapp-cloud` → Meta Graph API (WhatsApp Cloud)
+ * One protocol-neutral surface, one implementation per dialect:
+ *   - `telegram-bot`    → Telegram Bot API (Telegram, Bale)
+ *   - `whatsapp-cloud`  → Meta Graph API (WhatsApp Cloud API)
+ *   - `instagram-graph` → Meta Graph API (Instagram Messaging)
+ *   - `x-dm`            → X API v2 (Direct Messages)
  *
  * Job handlers and the provider-operation executor talk ONLY to this
  * interface, so adding a dialect never touches business logic and Core stays
@@ -19,6 +21,18 @@ import type { BotCredential } from '../../channels/providers/telegram/client.js'
 
 export type BotApi = {
   getMe(credential: BotCredential): Promise<{ id: number | string; username: string | null; firstName: string | null }>;
+  /**
+   * What a valid credential still lacks where the callback is entered by hand
+   * (Meta): the number's registration, the account's subscription. Throws when
+   * the channel cannot be used without it; `warning` names a step that stays
+   * open. Safe to repeat.
+   */
+  finishSetup?(
+    credential: BotCredential,
+    options: { registrationPin: string | null },
+  ): Promise<{ warning: string | null }>;
+  /** The same facts, only read; null where the provider does not say. */
+  inspectSetup?(credential: BotCredential): Promise<{ registered: boolean | null; subscribed: boolean | null }>;
   setWebhook(
     credential: BotCredential,
     url: string,
@@ -110,6 +124,8 @@ const TELEGRAM_API: BotApi = {
 
 const WHATSAPP_API: BotApi = {
   getMe: whatsapp.getMe,
+  finishSetup: whatsapp.finishSetup,
+  inspectSetup: whatsapp.inspectSetup,
   setWebhook: async () => whatsapp.setWebhook(),
   deleteWebhook: async () => whatsapp.deleteWebhook(),
   getWebhookInfo: async () => whatsapp.getWebhookInfo(),
@@ -129,6 +145,8 @@ const WHATSAPP_API: BotApi = {
 
 const INSTAGRAM_API: BotApi = {
   getMe: instagram.getMe,
+  finishSetup: instagram.finishSetup,
+  inspectSetup: instagram.inspectSetup,
   setWebhook: async () => instagram.setWebhook(),
   deleteWebhook: async () => instagram.deleteWebhook(),
   getWebhookInfo: async () => instagram.getWebhookInfo(),
@@ -164,6 +182,14 @@ const X_API: BotApi = {
   setMyCommands: async () => x.setMyCommands(),
   getUserProfilePhotoFileId: x.getUserProfilePhotoFileId,
 };
+
+/**
+ * The code a refusal is stored and shown under (shared/plugins/errorCodes.ts):
+ * the one its client gave it, else the provider's HTTP status.
+ */
+export function providerErrorCode(provider: string, err: telegram.TelegramApiError): string {
+  return err.reason ?? `${provider}_${err.httpStatus}`;
+}
 
 export function botApiFor(provider: string | BotProviderDescriptor): BotApi {
   const descriptor = typeof provider === 'string' ? botProvider(provider) : provider;

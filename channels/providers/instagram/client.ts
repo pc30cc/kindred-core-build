@@ -9,11 +9,24 @@
  * - The credential is a JSON envelope
  *   `{ ig_account_id, access_token, page_id? }`, decrypted by the worker and
  *   NEVER logged or forwarded to Core.
+ * - Two kinds of token work, each on its own edges (see `sendingAccount`): a
+ *   Page token on the Page's, a user or system-user token on the Instagram
+ *   account's. A token of Instagram Login (`IG…`) belongs to another API.
  * - Errors are normalized onto `TelegramApiError` so retry/permanence
  *   classification stays identical across providers.
  */
 
+import { createHash } from 'node:crypto';
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
+import {
+  callGraph,
+  isAccountSubscribed,
+  readMetaCredential,
+  sendInOrder,
+  splitText,
+  subscribeAccount,
+  type GraphCaller,
+} from '../meta/graph.js';
 import {
   BoundedFetchError,
   assertPublicHttpUrl,
@@ -21,127 +34,30 @@ import {
   hostMatches,
 } from '../../../shared/net/boundedFetch.js';
 
-const GRAPH_ROOT = 'https://graph.facebook.com';
-const GRAPH_VERSION = 'v21.0';
-const DEFAULT_TIMEOUT_MS = 20_000;
-
-export type InstagramCredential = {
+type InstagramCredential = GraphCaller & {
   /** Instagram professional account id (IG user id) that owns the inbox. */
   igAccountId: string;
-  /** Page/IG access token with instagram_manage_messages. */
-  accessToken: string;
   /** Linked Facebook Page id, when the operator supplied it. */
   pageId: string | null;
-  apiRoot: string;
 };
 
-/** Redacts a Meta access token from any string before it is surfaced. */
-export function redactInstagramToken(text: string): string {
-  return text.replace(/EA[A-Za-z0-9]{20,}/g, '[REDACTED_ACCESS_TOKEN]');
+function parseCredential(credential: BotCredential): InstagramCredential {
+  const { caller, accountId, id } = readMetaCredential(credential, 'instagram', 'ig_account_id');
+  if (caller.accessToken.startsWith('IG')) {
+    throw refusal('instagram_login_token', 'the token was made with Instagram Login, not for the Graph API');
+  }
+  return { ...caller, igAccountId: accountId, pageId: id('page_id') };
 }
 
-export function parseInstagramCredential(credential: BotCredential): InstagramCredential {
-  const raw = typeof credential === 'string' ? credential : credential.token;
-  const apiRoot = (typeof credential === 'string' ? GRAPH_ROOT : credential.apiRoot || GRAPH_ROOT).replace(
-    /\/+$/,
-    '',
-  );
-  let parsed: { ig_account_id?: unknown; access_token?: unknown; page_id?: unknown } | null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new TelegramApiError('Instagram credential is not a valid JSON envelope', 400, null, null, false);
-  }
-  const igAccountId = String(parsed?.ig_account_id ?? '').trim();
-  const accessToken = String(parsed?.access_token ?? '').trim();
-  if (!igAccountId || !accessToken) {
-    throw new TelegramApiError(
-      'Instagram credential is missing ig_account_id or access_token',
-      400,
-      null,
-      null,
-      false,
-    );
-  }
-  return {
-    igAccountId,
-    accessToken,
-    pageId: parsed?.page_id ? String(parsed.page_id) : null,
-    apiRoot,
-  };
-}
-
-async function graph<T = unknown>(
-  cred: InstagramCredential,
-  method: 'GET' | 'POST',
-  path: string,
-  body?: Record<string, unknown>,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
-): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const url = `${cred.apiRoot}/${GRAPH_VERSION}/${path.replace(/^\/+/, '')}`;
-
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${cred.accessToken}`,
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
-  } catch (err) {
-    throw new TelegramApiError(
-      `Instagram transport failure on ${path}: ${redactInstagramToken(String((err as Error).message))}`,
-      0,
-      null,
-      null,
-      true,
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-
-  const raw = await response.text();
-  let parsed: { error?: { code?: unknown; message?: unknown } } | null = null;
-  try {
-    parsed = raw ? JSON.parse(raw) : null;
-  } catch {
-    /* handled below */
-  }
-
-  if (!response.ok || parsed?.error) {
-    const error = parsed?.error ?? {};
-    const code: number | null = typeof error?.code === 'number' ? error.code : null;
-    const description = redactInstagramToken(String(error?.message ?? raw ?? 'unknown error')).slice(0, 500);
-    // 4 / 17 / 32 / 613 are Meta's throttling families.
-    const retryable =
-      response.status === 429 ||
-      response.status >= 500 ||
-      code === 4 ||
-      code === 17 ||
-      code === 32 ||
-      code === 613;
-    throw new TelegramApiError(
-      `Instagram ${path} failed [${response.status}]: ${description}`,
-      response.status,
-      code,
-      null,
-      retryable,
-    );
-  }
-
-  return parsed as T;
+function refusal(reason: string, message: string): TelegramApiError {
+  return new TelegramApiError(`Instagram: ${message}`, 400, null, null, false, reason);
 }
 
 // ── identity ──────────────────────────────────────────────────────────
 
 export async function getMe(credential: BotCredential) {
-  const cred = parseInstagramCredential(credential);
-  const profile = await graph<{ username?: string; name?: string } | null>(
+  const cred = parseCredential(credential);
+  const profile = await callGraph<{ username?: string; name?: string } | null>(
     cred,
     'GET',
     `${cred.igAccountId}?fields=username,name`,
@@ -151,6 +67,58 @@ export async function getMe(credential: BotCredential) {
     username: profile?.username ?? null,
     firstName: profile?.name ?? null,
   };
+}
+
+/** What a token is does not change while it lives; asked once an hour. */
+const ACCOUNT_TTL_MS = 60 * 60_000;
+const ACCOUNT_CACHE_MAX = 500;
+const sendingAccounts = new Map<string, { id: string; at: number }>();
+
+/**
+ * The account to send from and to subscribe: the Page for a Page token, the
+ * Instagram account for any other. Only a Page has the field
+ * `instagram_business_account`.
+ */
+async function sendingAccount(cred: InstagramCredential): Promise<string> {
+  const key = createHash('sha256').update(`${cred.igAccountId}:${cred.accessToken}`).digest('hex');
+  const known = sendingAccounts.get(key);
+  if (known && Date.now() - known.at < ACCOUNT_TTL_MS) return known.id;
+
+  const me = await callGraph<{ id?: string; instagram_business_account?: { id?: string } } | null>(
+    cred,
+    'GET',
+    'me?fields=id,name,instagram_business_account',
+  ).catch((err: unknown) => {
+    // A person or a system user has no such field (Meta's 100). A missing
+    // permission is told better by the call this one prepares.
+    if (err instanceof TelegramApiError && !err.retryable && err.errorCode !== 190) return null;
+    throw err;
+  });
+  const linked = me?.instagram_business_account?.id;
+  if (linked && linked !== cred.igAccountId) {
+    throw refusal('invalid_credentials', 'the token is of a Page that is linked to another Instagram account');
+  }
+  const id = me?.id && (linked || me.id === cred.pageId) ? me.id : cred.igAccountId;
+
+  if (sendingAccounts.size >= ACCOUNT_CACHE_MAX) sendingAccounts.delete(sendingAccounts.keys().next().value!);
+  sendingAccounts.set(key, { id, at: Date.now() });
+  return id;
+}
+
+// ── set-up: the account's subscription to the owner's app ─────────────
+
+export async function finishSetup(credential: BotCredential): Promise<{ warning: string | null }> {
+  const cred = parseCredential(credential);
+  const account = await sendingAccount(cred);
+  const fields = 'messages,messaging_postbacks';
+  return { warning: await subscribeAccount(cred, `${account}/subscribed_apps?subscribed_fields=${fields}`) };
+}
+
+export async function inspectSetup(
+  credential: BotCredential,
+): Promise<{ registered: boolean | null; subscribed: boolean | null }> {
+  const cred = parseCredential(credential);
+  return { registered: null, subscribed: await isAccountSubscribed(cred, await sendingAccount(cred)) };
 }
 
 // ── webhook lifecycle (owned by the Meta app dashboard) ───────────────
@@ -206,16 +174,21 @@ export function quickRepliesFromReplyMarkup(
   return chips.length ? chips.slice(0, 13) : null;
 }
 
-async function send(cred: InstagramCredential, recipientId: string, message: Record<string, unknown>) {
-  const result = await graph<{
-    message_id?: number | string;
-    messages?: Array<{ id?: number | string }>;
-  } | null>(cred, 'POST', `${cred.igAccountId}/messages`, {
-    messaging_product: 'instagram',
+/** Meta counts the bytes of a message: a Persian letter is two of its 1,000. */
+const TEXT_LIMIT_BYTES = 1000;
+const textParts = (text: string) => splitText(text, TEXT_LIMIT_BYTES, (character) => Buffer.byteLength(character));
+
+/** One message to one customer. Answers Meta's id of it (`mid`). */
+async function send(
+  cred: InstagramCredential,
+  recipientId: string,
+  message: Record<string, unknown>,
+): Promise<{ message_id: number | string }> {
+  const result = await callGraph<{ message_id?: string } | null>(cred, 'POST', `${await sendingAccount(cred)}/messages`, {
     recipient: { id: recipientId },
     message,
   });
-  return { message_id: result?.message_id ?? result?.messages?.[0]?.id ?? 0 };
+  return { message_id: result?.message_id ?? 0 };
 }
 
 export async function sendMessage(
@@ -228,18 +201,22 @@ export async function sendMessage(
     replyMarkup?: Record<string, unknown>;
   },
 ): Promise<{ message_id: number | string }> {
-  const cred = parseInstagramCredential(credential);
+  const cred = parseCredential(credential);
   const quickReplies = quickRepliesFromReplyMarkup(input.replyMarkup);
-  const message: Record<string, unknown> = { text: input.text.slice(0, 1000) || '…' };
-  if (quickReplies) message.quick_replies = quickReplies;
-  return send(cred, String(input.chatId), message);
+  const parts = textParts(input.text);
+  if (!parts.length) parts.push('…');
+  // Quick replies vanish with the next message, so they go with the last one.
+  const messages = parts.map((text, index) =>
+    quickReplies && index === parts.length - 1 ? { text, quick_replies: quickReplies } : { text },
+  );
+  const sent = await sendInOrder(messages.map((message) => () => send(cred, String(input.chatId), message)));
+  return sent[sent.length - 1];
 }
 
 /** Messenger Platform typing indicator. */
 export async function sendChatAction(credential: BotCredential, chatId: number | string): Promise<void> {
-  const cred = parseInstagramCredential(credential);
-  await graph(cred, 'POST', `${cred.igAccountId}/messages`, {
-    messaging_product: 'instagram',
+  const cred = parseCredential(credential);
+  await callGraph(cred, 'POST', `${await sendingAccount(cred)}/messages`, {
     recipient: { id: String(chatId) },
     sender_action: 'typing_on',
   });
@@ -319,7 +296,7 @@ export async function downloadFile(
   filePath: string,
   maxBytes: number,
 ): Promise<Uint8Array> {
-  const cred = parseInstagramCredential(credential);
+  const cred = parseCredential(credential);
   if (!/^https:\/\//i.test(filePath)) {
     throw new TelegramApiError('Instagram media URL is not https', 400, null, null, false);
   }
@@ -355,16 +332,15 @@ export async function sendMedia(
   credential: BotCredential,
   input: { chatId: number | string; kind: string; url: string; caption?: string | null },
 ): Promise<{ message_id: number | string }> {
-  const cred = parseInstagramCredential(credential);
+  const cred = parseCredential(credential);
   const type = MEDIA_TYPES[String(input.kind ?? '').toLowerCase()] ?? 'file';
-  const sent = await send(cred, String(input.chatId), {
-    attachment: { type, payload: { url: input.url, is_reusable: false } },
-  });
-  // Instagram carries no media caption: send it as a follow-up text message.
-  if (input.caption?.trim()) {
-    await send(cred, String(input.chatId), { text: input.caption.slice(0, 1000) });
-  }
-  return sent;
+  // Instagram carries no media caption: it follows as text.
+  const messages = [
+    { attachment: { type, payload: { url: input.url, is_reusable: false } } },
+    ...textParts(input.caption ?? '').map((text) => ({ text })),
+  ];
+  const [media] = await sendInOrder(messages.map((message) => () => send(cred, String(input.chatId), message)));
+  return media;
 }
 
 // ── profile (managed inside the Instagram app) ────────────────────────
@@ -390,9 +366,11 @@ export async function getUserProfilePhotoFileId(
   credential: BotCredential,
   userId: string | number,
 ): Promise<string | null> {
+  // The id comes from a webhook and becomes part of a path called with the token.
+  if (!/^\d{1,32}$/.test(String(userId))) return null;
   try {
-    const cred = parseInstagramCredential(credential);
-    const profile = await graph<{ profile_pic?: unknown } | null>(cred, 'GET', `${userId}?fields=profile_pic`);
+    const cred = parseCredential(credential);
+    const profile = await callGraph<{ profile_pic?: unknown } | null>(cred, 'GET', `${userId}?fields=profile_pic`);
     const url = profile?.profile_pic ? String(profile.profile_pic) : null;
     return url && /^https:\/\//i.test(url) ? url : null;
   } catch {

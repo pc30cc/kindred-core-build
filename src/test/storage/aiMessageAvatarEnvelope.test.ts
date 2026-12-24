@@ -78,6 +78,7 @@ vi.mock('../../../server/services/realtime/publish.js', async (importOriginal) =
 });
 
 vi.mock('../../../server/services/channels/outbound.js', () => ({
+  channelOutboundStop: async () => null,
   ensureOutboundIntent: async () => ({ ok: true }),
 }));
 vi.mock('../../../server/services/channels/telegram/offlineDelivery.js', () => ({

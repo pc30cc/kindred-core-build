@@ -62,6 +62,57 @@ export class InFlightOperationError extends Error {
 }
 
 /**
+ * Kinds that run side by side on one account. The database keeps one open
+ * operation of a kind per integration, so that a double click is not two
+ * connects; but an album is several messages at once, each with a file of its
+ * own to fetch, and every picture after the first was refused. Such a row
+ * names its account in the request, not in the column that rule is on.
+ */
+const SIDE_BY_SIDE: ReadonlySet<ProviderOperationKind> = new Set<ProviderOperationKind>(['media_fetch']);
+
+/** An open operation this old with no job behind it was never going to finish. */
+const ABANDONED_AFTER_MS = 30_000;
+
+/**
+ * Closes the open operation of this kind when nobody is going to finish it:
+ * its job ended without reporting back, or never existed. Such a row kept
+ * the integration's one slot for this kind for good, so every later connect
+ * was refused as "already in flight". True when the slot is free.
+ */
+export async function releaseAbandonedOperation(
+  config: ServerConfig,
+  integrationId: string,
+  operation: ProviderOperationKind,
+): Promise<boolean> {
+  const sb = getServiceClient(config);
+  const { data, error } = await sb
+    .from('channel_provider_operations')
+    .select('id, created_at')
+    .eq('integration_id', integrationId)
+    .eq('operation', operation)
+    .in('status', ['pending', 'running'])
+    .limit(1)
+    .maybeSingle();
+  if (error) return false;
+  const open = data as { id: string; created_at: string } | null;
+  if (!open) return true;
+  if (Date.now() - new Date(open.created_at).getTime() < ABANDONED_AFTER_MS) return false;
+
+  const { data: jobs, error: jobsError } = await sb
+    .from('channel_jobs')
+    .select('status')
+    .eq('integration_id', integrationId)
+    .eq('job_type', 'provider_operation')
+    .filter('payload->>operation_id', 'eq', open.id)
+    .in('status', ['pending', 'running'])
+    .limit(1);
+  if (jobsError || (jobs ?? []).length) return false;
+
+  await completeOperation(config, open.id, { status: 'failed', errorCode: 'operation_abandoned' });
+  return true;
+}
+
+/**
  * Records intent and queues execution. Returns the operation id the caller
  * can poll (or await via `awaitOperation`).
  */
@@ -79,20 +130,32 @@ export async function requestProviderOperation(
   },
 ): Promise<ProviderOperation> {
   const sb = getServiceClient(config);
+  const sideBySide = SIDE_BY_SIDE.has(input.operation);
 
-  const { data, error } = await sb
+  const insert = () => sb
     .from('channel_provider_operations')
     .insert({
       provider: input.provider,
       operation: input.operation,
       workspace_id: input.workspaceId,
-      integration_id: input.integrationId,
+      integration_id: sideBySide ? null : input.integrationId,
       installation_id: input.installationId,
-      request: assertCredentialFree(input.request ?? {}),
+      request: assertCredentialFree({
+        ...input.request,
+        ...(sideBySide ? { integration_id: input.integrationId } : {}),
+      }),
       requested_by: input.requestedBy ?? null,
     })
     .select('*')
     .single();
+
+  let { data, error } = await insert();
+  if (
+    error && (error as { code?: string }).code === '23505' && input.integrationId &&
+    (await releaseAbandonedOperation(config, input.integrationId, input.operation).catch(() => false))
+  ) {
+    ({ data, error } = await insert());
+  }
 
   if (error) {
     // The partial unique index guarantees a single in-flight operation of a
@@ -139,7 +202,11 @@ export async function getOperation(
     .eq('id', operationId)
     .maybeSingle();
   if (error) throw new Error(`provider operation read failed: ${error.message}`);
-  return (data as ProviderOperation | null) ?? null;
+  const operation = data as ProviderOperation | null;
+  if (!operation) return null;
+  if (!SIDE_BY_SIDE.has(operation.operation)) return operation;
+  const account = operation.request.integration_id;
+  return { ...operation, integration_id: operation.integration_id ?? (typeof account === 'string' ? account : null) };
 }
 
 /** Marks the operation as picked up by a worker. Idempotent. */

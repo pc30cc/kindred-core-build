@@ -7,7 +7,10 @@
  *   rate-limit failures from permanent 4xx rejections.
  */
 
+import { redactToken } from '../../../shared/channels/redact.js';
 import { BoundedFetchError, fetchBytesBounded } from '../../../shared/net/boundedFetch.js';
+
+export { redactToken };
 
 const TELEGRAM_API_ROOT = 'https://api.telegram.org';
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -38,6 +41,11 @@ export class TelegramApiError extends Error {
     readonly errorCode: number | null,
     readonly retryAfterSeconds: number | null,
     readonly retryable: boolean,
+    /**
+     * The code to store and show (shared/plugins/errorCodes.ts) where the HTTP
+     * status says too little: Meta answers 400 to nearly everything.
+     */
+    readonly reason: string | null = null,
   ) {
     super(message);
     this.name = 'TelegramApiError';
@@ -60,11 +68,6 @@ export function mediaDownloadError(err: unknown, label: string): unknown {
     return new TelegramApiError(`${label} media download failed (${err.reason})`, 504, null, null, true);
   }
   return new TelegramApiError(`${label} media URL rejected (${err.reason})`, 400, null, null, false);
-}
-
-/** Redacts any bot token accidentally present in a string. */
-export function redactToken(text: string): string {
-  return text.replace(/\d{6,}:[A-Za-z0-9_-]{20,}/g, '[REDACTED_BOT_TOKEN]');
 }
 
 /** The Bot API response envelope, as far as it is read here. */

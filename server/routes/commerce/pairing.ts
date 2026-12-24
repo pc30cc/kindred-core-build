@@ -4,8 +4,9 @@
  * /register and /exchange are called SERVER-TO-SERVER by the WordPress
  * plugin, before any installation credential exists — they are protected by
  * state/PKCE + SSRF validation + rate limiting, never by request signing
- * (there is nothing to sign with yet). /:state and /:state/approve are
- * called from the authenticated Web Yar frontend (the "authorize" page).
+ * (there is nothing to sign with yet). /:state, /:state/workspaces/:workspaceId
+ * and /:state/approve are called from the authenticated Web Yar frontend (the
+ * "authorize" page).
  */
 import { Router, type Request } from 'express';
 import rateLimit from 'express-rate-limit';
@@ -15,9 +16,11 @@ import type { ServerConfig } from '../../config.js';
 import { authorizeWorkspaceAccess } from '../../lib/workspaceAuth.js';
 import {
   approvePairingRequest,
+  describePairingTarget,
   exchangePairingCode,
   getPairingRequest,
   PairingError,
+  PairingUnavailableError,
   registerPairingRequest,
   runCapabilityHandshake,
 } from '../../services/commerce/pairing.js';
@@ -78,12 +81,31 @@ commercePairingRouter.get('/:state', pairingLimiter, async (req, res) => {
       redirectUri: view.redirectUri,
       requestedOrigin: view.requestedOrigin,
       providerType: view.providerType,
+      pluginId: view.pluginId,
       storeUrl: view.storeUrl ?? null,
+      expiresAt: view.expiresAt,
       expired: view.expired,
+      used: view.used,
       alreadyAuthorized: view.alreadyAuthorized,
     });
   } catch (err) {
     console.error('[commerce.pairing] lookup failed:', err);
+    res.status(500).json({ error: 'internal_error' });
+  }
+});
+
+/** What approving would do in one workspace: whether it can, and which store gives way. */
+commercePairingRouter.get('/:state/workspaces/:workspaceId', pairingLimiter, async (req, res) => {
+  const { state, workspaceId } = req.params;
+  if (!z.string().uuid().safeParse(workspaceId).success) return res.status(400).json({ error: 'invalid_request' });
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
+  if (!auth) return;
+  try {
+    const target = await describePairingTarget(serverConfigOf(req), state, workspaceId);
+    if (!target) return res.status(404).json({ error: 'not_found' });
+    res.json(target);
+  } catch (err) {
+    console.error('[commerce.pairing] target lookup failed:', err);
     res.status(500).json({ error: 'internal_error' });
   }
 });
@@ -113,8 +135,9 @@ commercePairingRouter.post('/:state/approve', pairingLimiter, async (req, res) =
       userId: auth.userId,
       permissions: parsed.data.permissions,
     });
-    res.json({ redirectUrl: result.redirectUrl });
+    res.json({ redirectUrl: result.redirectUrl, replaces: result.replaces });
   } catch (err) {
+    if (err instanceof PairingUnavailableError) return res.status(403).json({ error: err.code });
     if (err instanceof PairingError) return res.status(400).json({ error: err.code, message: err.message });
     console.error('[commerce.pairing] approve failed:', err);
     res.status(500).json({ error: 'internal_error' });

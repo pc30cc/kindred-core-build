@@ -19,6 +19,26 @@ import { getServiceClient } from '../../supabase.js';
 
 export type MailOAuthProvider = 'gmail' | 'yahoo';
 
+/**
+ * The page that finishes the connect: the mailbox itself, or the plugin's own
+ * page when it was started there. It travels inside `state`, behind the token
+ * (which is base64url, so it never holds a dot): both providers send `state`
+ * back untouched, on a refusal too, and there is no column for it.
+ */
+export type MailOAuthReturn = 'email' | 'plugins';
+const RETURN_TO_PLUGINS = '.plugins';
+
+/** The `state` parameter of the consent link. */
+export function mailOAuthStateParam(token: string, returnTo: MailOAuthReturn): string {
+  return returnTo === 'plugins' ? `${token}${RETURN_TO_PLUGINS}` : token;
+}
+
+export function parseMailOAuthState(state: string): { token: string; returnTo: MailOAuthReturn } {
+  return state.endsWith(RETURN_TO_PLUGINS)
+    ? { token: state.slice(0, -RETURN_TO_PLUGINS.length), returnTo: 'plugins' }
+    : { token: state, returnTo: 'email' };
+}
+
 export interface MailOAuthStateRow {
   token: string;
   workspace_id: string;
@@ -32,8 +52,10 @@ export interface MailOAuthStateRow {
 export async function readMailOAuthState(
   config: ServerConfig,
   provider: MailOAuthProvider,
-  token: string,
+  /** As the provider sent it back (mailOAuthStateParam). */
+  state: string,
 ): Promise<MailOAuthStateRow | null> {
+  const { token } = parseMailOAuthState(state);
   if (!token) return null;
   const { data, error } = await getServiceClient(config)
     .from('channel_oauth_states')
@@ -55,17 +77,17 @@ export async function readMailOAuthState(
 export async function consumeMailOAuthState(
   config: ServerConfig,
   provider: MailOAuthProvider,
-  token: string,
+  state: string,
   userId: string,
 ): Promise<MailOAuthStateRow | null> {
-  const row = await readMailOAuthState(config, provider, token);
+  const row = await readMailOAuthState(config, provider, state);
   if (!row || !userId || row.initiated_by !== userId) return null;
   // Mark used before anything else, so a retried or duplicated completion
   // can never replay the same code twice.
   const { error, count } = await getServiceClient(config)
     .from('channel_oauth_states')
     .update({ consumed_at: new Date().toISOString() }, { count: 'exact' })
-    .eq('token', token)
+    .eq('token', row.token)
     .eq('provider', provider)
     .eq('initiated_by', userId)
     .is('consumed_at', null);

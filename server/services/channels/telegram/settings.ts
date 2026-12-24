@@ -18,6 +18,7 @@
 import type { ServerConfig } from '../../../config.js';
 import { checkModuleAccess } from '../../../middleware/featureGating.js';
 import { getPlatformState } from '../../plugins/state.js';
+import { botProvider } from '../../../../shared/channels/botProviders.js';
 
 export const TELEGRAM_LOCALES = ['en', 'fa', 'tr'] as const;
 export type TelegramLocale = (typeof TELEGRAM_LOCALES)[number];
@@ -495,6 +496,25 @@ export function buildTelegramCommandList(
   }));
 }
 
+
+/**
+ * Whether the channel shows buttons at all. X does not: a menu, a list of
+ * questions or the department question would arrive there as text nobody can
+ * tap, so none is sent and the conversation goes on in words.
+ */
+export function channelHasMenu(provider: string): boolean {
+  return botProvider(provider).keyboardStyle !== 'none';
+}
+
+/**
+ * Whether the away screen closes writing here. "Closed" is the reduced menu
+ * and its text, which sends the reader to the articles and questions on it
+ * (menu.ts buildOfflineScreen), so a channel without buttons keeps the plain
+ * away notice.
+ */
+export function locksWritingWhenAway(settings: TelegramSettings, provider: string): boolean {
+  return settings.menu?.lockWhenOffline === true && channelHasMenu(provider);
+}
 
 /** Maps a recognized command to the localized reply key it should send. */
 export function messageKeyForCommand(_command: TelegramCommandKey): keyof TelegramLocaleMessages {

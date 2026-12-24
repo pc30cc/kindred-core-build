@@ -1,6 +1,7 @@
 /**
  * Connection actions the PLUGIN itself triggers — inbound, HMAC-signed
- * requests from the WooCommerce plugin, same trust model as event ingestion.
+ * requests from the store's plugin (WooCommerce, WHMCS, OpenCart), same trust
+ * model as event ingestion.
  *
  * These exist because the equivalent dashboard routes in connections.ts are
  * guarded by authorizeWorkspaceAccess, i.e. a logged-in workspace member's
@@ -25,6 +26,7 @@ import { runCapabilityHandshake } from '../../services/commerce/pairing.js';
 import { disconnectConnection } from '../../services/commerce/lifecycle.js';
 import { providerProfile } from '../../services/commerce/providers.js';
 import { readSignedRequestHeaders } from '../../services/commerce/pluginDialect.js';
+import { isSwitchedOff, type InstallationStatus } from '../../services/commerce/storeSwitch.js';
 
 export const commercePluginActionsRouter = Router();
 
@@ -55,7 +57,7 @@ const actionLimiter = rateLimit({
   keyGenerator: (_req, res) => `installation:${(res.locals as { who: Resolved }).who.installationId}`,
 });
 
-type Resolved = { installationId: string; connectionId: string; workspaceId: string; providerType: string };
+type Resolved = { installationId: string; connectionId: string; workspaceId: string; providerType: string; paused: boolean };
 
 /**
  * Verifies the signature and resolves the caller's own connection.
@@ -107,21 +109,28 @@ async function authenticate(req: Request, res: Response, canonicalPath: string):
   }
 
   const sb = getServiceClient(config);
-  const { data: connection, error } = await sb
+  const { data, error } = await sb
     .from('commerce_connections')
-    .select('id, workspace_id, revoked_at, provider_type')
+    .select('id, workspace_id, revoked_at, provider_type, installation:workspace_plugin_installations(status)')
     .eq('installation_id', installationId)
     .maybeSingle();
   if (error) {
     res.status(500).json({ error: 'internal_error' });
     return null;
   }
+  const connection = data as unknown as (InstallationStatus & { id: string; workspace_id: string; revoked_at: string | null; provider_type: string | null }) | null;
   if (!connection || connection.revoked_at) {
     res.status(403).json({ error: 'commerce_not_connected' });
     return null;
   }
 
-  return { installationId, connectionId: connection.id, workspaceId: connection.workspace_id, providerType: connection.provider_type ?? 'woocommerce' };
+  return {
+    installationId,
+    connectionId: connection.id,
+    workspaceId: connection.workspace_id,
+    providerType: connection.provider_type ?? 'woocommerce',
+    paused: isSwitchedOff(connection),
+  };
 }
 
 const rawJson = raw({ type: '*/*', limit: '8kb' });
@@ -141,15 +150,26 @@ function signedBy(canonicalPath: string) {
 
 const whoOf = (res: Response): Resolved => res.locals.who as Resolved;
 
-/** Re-runs the capability handshake — Web Yar calls the store's /health. */
+/**
+ * Re-runs the capability handshake — Web Yar calls the store's /health.
+ *
+ * WHMCS and OpenCart show their admin "connected" for a 200 and a failed
+ * check for anything else, so a check that failed is not a 200 (nor a 502:
+ * see /test in connections.ts). WordPress only says that the test was
+ * requested, and calls every other status a refusal of the request itself:
+ * it gets its 200 either way.
+ */
 commercePluginActionsRouter.post('/test', rawJson, actionIpLimiter, signedBy('/api/commerce/connection/test'), actionLimiter, async (req, res) => {
   const who = whoOf(res);
+  if (who.paused) return res.status(409).json({ error: 'plugin_paused' });
   try {
-    await runCapabilityHandshake(serverConfigOf(req), who.connectionId);
+    const check = await runCapabilityHandshake(serverConfigOf(req), who.connectionId);
+    if (!check) return res.status(403).json({ error: 'commerce_not_connected' });
+    if (check.error && who.providerType !== 'woocommerce') return res.status(424).json({ error: check.error });
     res.json({ ok: true });
   } catch (err) {
     console.error('[commerce.pluginActions] handshake failed:', err);
-    res.status(502).json({ error: 'handshake_failed' });
+    res.status(500).json({ error: 'internal_error' });
   }
 });
 
@@ -157,11 +177,14 @@ commercePluginActionsRouter.post('/test', rawJson, actionIpLimiter, signedBy('/a
 commercePluginActionsRouter.post('/sync', rawJson, actionIpLimiter, signedBy('/api/commerce/connection/sync'), actionLimiter, async (req, res) => {
   const who = whoOf(res);
   if (!providerProfile(who.providerType).catalogSync) return res.status(400).json({ error: 'sync_not_applicable' });
+  if (who.paused) return res.status(409).json({ error: 'plugin_paused' });
   try {
     const job = await enqueueSyncJob(serverConfigOf(req), who.workspaceId, who.connectionId, 'manual_resync');
+    // No job of its own: one is already on its way, which is what the shop asked for.
     res.json({ ok: true, jobId: job?.id ?? null });
   } catch (err) {
-    res.status(409).json({ error: 'sync_already_running' });
+    console.error('[commerce.pluginActions] sync not queued:', err);
+    res.status(500).json({ error: 'internal_error' });
   }
 });
 

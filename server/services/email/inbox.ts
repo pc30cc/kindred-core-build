@@ -150,10 +150,14 @@ export interface EmailMessageView {
   attachments: EmailAttachmentView[];
 }
 
-/** This provider's mailbox for the workspace, when it is connected. */
+/**
+ * This provider's mailbox for the workspace, when it is connected and not
+ * switched off in Plugins (a mailbox that is off is neither read nor sent
+ * from; its connection stays).
+ */
 async function connectedIntegrationFor(config: ServerConfig, workspaceId: string, provider: EmailProvider): Promise<ChannelIntegration | null> {
   const installation = await getInstallation(config, workspaceId, PLUGIN_ID_OF[provider]);
-  if (!installation) return null;
+  if (!installation || installation.status === 'disabled') return null;
   const integration = await getIntegrationForInstallation(config, installation.id);
   return integration && integration.status === 'connected' ? integration : null;
 }

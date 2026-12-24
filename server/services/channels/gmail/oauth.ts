@@ -17,7 +17,7 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
-import { consumeMailOAuthState } from '../mailOAuthState.js';
+import { consumeMailOAuthState, mailOAuthStateParam, type MailOAuthReturn } from '../mailOAuthState.js';
 import { randomToken } from '../../invitations/tokens.js';
 import { isPluginCryptoConfigured } from '../../../lib/pluginCrypto.js';
 import { storePluginSecret, readPluginSecret, deletePluginSecret, pluginCryptoReady } from '../../plugins/secrets.js';
@@ -63,6 +63,7 @@ export async function startGmailOAuth(
   config: ServerConfig,
   workspaceId: string,
   userId: string,
+  returnTo: MailOAuthReturn = 'email',
 ): Promise<StartGmailOAuthResult> {
   const cfg = getGmailOAuthConfig();
   if (!cfg) throw new GmailError('gmail_not_configured');
@@ -72,7 +73,9 @@ export async function startGmailOAuth(
   const installation =
     (await getInstallation(config, workspaceId, GMAIL_PLUGIN_ID)) ??
     (await installPlugin(config, workspaceId, GMAIL_PLUGIN_ID, userId));
-  if (installation.status !== 'installed') {
+  // A mailbox that is switched off stays off until the consent is through:
+  // the callback switches it on.
+  if (installation.status === 'uninstalled') {
     await setInstallationStatus(config, installation.id, 'installed');
   }
 
@@ -88,7 +91,7 @@ export async function startGmailOAuth(
   });
   if (error) throw new GmailError('gmail_provider_error');
 
-  return { url: buildGmailAuthUrl(cfg, token) };
+  return { url: buildGmailAuthUrl(cfg, mailOAuthStateParam(token, returnTo)) };
 }
 
 export interface GmailOAuthCallbackResult {
@@ -167,6 +170,7 @@ export async function handleGmailOAuthCallback(
     metadata: { ...integration.metadata, ...watchMetadata },
   });
 
+  await setInstallationStatus(config, installationId, 'installed');
   accessTokenCache.delete(installationId);
 
   return { workspaceId };
@@ -179,13 +183,32 @@ export async function getGmailConnectionInfo(config: ServerConfig, workspaceId: 
   if (!installation) return { connected: false, emailAddress: null, status: null, lastErrorCode: null, connectedAt: null };
   const integration = await getIntegrationForInstallation(config, installation.id);
   if (!integration) return { connected: false, emailAddress: null, status: null, lastErrorCode: null, connectedAt: null };
+  const linked = integration.status === 'connected';
+  const paused = linked && installation.status === 'disabled';
   return {
-    connected: integration.status === 'connected',
+    connected: linked && !paused,
+    paused,
     emailAddress: integration.external_account_id,
     status: integration.status,
     lastErrorCode: integration.last_error_code,
     connectedAt: integration.created_at ?? null,
   };
+}
+
+/**
+ * Search Console (SEO) connects through the same Google app, and Google takes
+ * back everything an account gave an app when one of its tokens is revoked.
+ * With the same address still connected there, only our own copy of the Gmail
+ * key is destroyed. Unreadable counts as "in use": the key is gone either way.
+ */
+async function searchConsoleUsesAccount(config: ServerConfig, address: string | null): Promise<boolean> {
+  if (!address) return false;
+  const { data, error } = await getServiceClient(config)
+    .from('seo_gsc_connections')
+    .select('id')
+    .eq('google_account_email', address)
+    .limit(1);
+  return !!error || (data ?? []).length > 0;
 }
 
 export async function disconnectGmail(config: ServerConfig, workspaceId: string): Promise<void> {
@@ -200,7 +223,7 @@ export async function disconnectGmail(config: ServerConfig, workspaceId: string)
       const ga = adapter();
       const tokens = await ga.refreshAccessToken(refreshToken).catch(() => null);
       if (tokens) await ga.stopWatch(tokens.accessToken);
-      await ga.revokeToken(refreshToken);
+      if (!(await searchConsoleUsesAccount(config, integration.external_account_id))) await ga.revokeToken(refreshToken);
     }
   } catch {
     // Best-effort revoke; the local rows are removed regardless below.

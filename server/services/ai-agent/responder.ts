@@ -11,7 +11,7 @@ import {
   publishConversationEvent,
   buildMessageEnvelope,
 } from '../realtime/publish.js';
-import { ensureOutboundIntent } from '../channels/outbound.js';
+import { channelOutboundStop, ensureOutboundIntent } from '../channels/outbound.js';
 import { maybeQueueTelegramOfflineScreen } from '../channels/telegram/offlineDelivery.js';
 import { resolveWorkspaceAgentLogoUrl, type AgentSettings } from './settings.js';
 import type { OrderStatusCard } from './commerce-tools/orderCard.js';
@@ -53,7 +53,14 @@ export async function insertAiMessage(
   senderAvatar?: string | null;
 }> {
   const sb = getServiceClient(config);
-  const offlineScreenQueued = input.handoff === true
+  // A channel the plan stopped or the workspace switched off sends nothing.
+  // Its message is stored for the team as not delivered, rather than queued
+  // by the outbound trigger only to fail.
+  const stopped = await channelOutboundStop(config, {
+    workspaceId: input.workspaceId,
+    conversationId: input.conversationId,
+  });
+  const offlineScreenQueued = input.handoff === true && !stopped
     ? await maybeQueueTelegramOfflineScreen(config, {
         workspaceId: input.workspaceId,
         conversationId: input.conversationId,
@@ -79,6 +86,7 @@ export async function insertAiMessage(
     decision_type: input.decisionType ?? null,
     answer_strategy: { decision_type: input.decisionType ?? null },
     ...(offlineScreenQueued ? { channel_delivery_skip: 'true', telegram_offline_screen: true } : {}),
+    ...(stopped ? { channel_delivery_skip: 'true' } : {}),
     // Only templates that draw the card read these; every other reader (the
     // default widget, the inbox, channels, the apps) shows the body.
     ...(input.orderCard ? { kind: 'order_status', order: input.orderCard } : {}),
@@ -110,7 +118,7 @@ export async function insertAiMessage(
   // compatibility backstop for deployments whose channel trigger has not yet
   // been migrated to accept sender_type='ai'. The message-id unique index
   // keeps this idempotent when the trigger already created the job.
-  if (!offlineScreenQueued) {
+  if (!offlineScreenQueued && !stopped) {
     try {
       await ensureOutboundIntent(config, {
         workspaceId: input.workspaceId,

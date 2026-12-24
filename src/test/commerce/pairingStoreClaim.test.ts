@@ -26,6 +26,7 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.clien
 vi.mock('../../../shared/net/hostGuard.js', () => ({ checkOutboundUrl: async () => ({ ok: true }) }));
 vi.mock('../../../server/services/commerce/audit.js', () => ({ writeCommerceAudit: async () => {} }));
 vi.mock('../../../server/lib/cacheBus.js', () => ({ publishCacheInvalidation: () => {} }));
+vi.mock('../../../server/services/plugins/availability.js', () => ({ resolvePluginAvailability: async () => ({ ok: true }) }));
 vi.mock('../../../server/services/plugins/state.js', () => ({
   installPlugin: async (_c: unknown, workspaceId: string) => ({ id: `inst-${workspaceId}` }),
   setInstallationStatus: async (_c: unknown, id: string, status: string) => { statuses.push([id, status]); },

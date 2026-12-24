@@ -75,6 +75,7 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
             id: mid || String(messageId),
             from,
             data: String(payloadData),
+            title: event?.message?.quick_reply ? event.message.text : event?.postback?.title,
             message: { message_id: messageId, chat, date },
           },
         });

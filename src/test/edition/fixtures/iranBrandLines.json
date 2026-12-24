@@ -22,16 +22,6 @@
   },
   {
    "locale": "en",
-   "source": "      step1: 'Download the {{brandPlugin}} package for your OpenCart version from Plugins → OpenCart.',",
-   "iran": "      step1: 'Download the Web Yar package for your OpenCart version from Plugins → OpenCart.',"
-  },
-  {
-   "locale": "en",
-   "source": "      step2: 'Upload it in Extensions → Installer, then install \"{{brandPlugin}}\" under Extensions → Modules.',",
-   "iran": "      step2: 'Upload it in Extensions → Installer, then install \"Web Yar\" under Extensions → Modules.',"
-  },
-  {
-   "locale": "en",
    "source": "        caption: 'The account Apple signs in with (shown below): an admin of the English \"{{brandLatin}} Demo\" workspace with every feature on.',",
    "iran": "        caption: 'The account Apple signs in with (shown below): an admin of the English \"Webyar Demo\" workspace with every feature on.',"
   },
@@ -211,16 +201,6 @@
    "locale": "fa",
    "source": "    introWarnNative: 'کنسول {{brand}} در مرورگر تنظیمات جداگانه‌ای دارد، پس خاموش‌کردن یکی دیگری را خاموش نمی‌کند.',",
    "iran": "    introWarnNative: 'کنسول وب‌یار در مرورگر تنظیمات جداگانه‌ای دارد، پس خاموش‌کردن یکی دیگری را خاموش نمی‌کند.',"
-  },
-  {
-   "locale": "fa",
-   "source": "      step1: 'بستهٔ {{brand}} مناسب نسخهٔ OpenCart را از «افزونه‌ها ← OpenCart» دانلود کنید.',",
-   "iran": "      step1: 'بستهٔ وب‌یار مناسب نسخهٔ OpenCart را از «افزونه‌ها ← OpenCart» دانلود کنید.',"
-  },
-  {
-   "locale": "en",
-   "source": "      step2: 'آن را در «افزونه‌ها ← نصب‌کننده» بارگذاری و سپس «{{brandPlugin}}» را در «افزونه‌ها ← ماژول‌ها» نصب کنید.',",
-   "iran": "      step2: 'آن را در «افزونه‌ها ← نصب‌کننده» بارگذاری و سپس «Web Yar» را در «افزونه‌ها ← ماژول‌ها» نصب کنید.',"
   },
   {
    "locale": "en",
@@ -408,16 +388,6 @@
    "locale": "en",
    "source": "    introWarnNative: 'Tarayıcınızdaki {{brand}} konsolu ayrı bir set tutar; birini susturmak diğerini susturmaz.',",
    "iran": "    introWarnNative: 'Tarayıcınızdaki Webyar konsolu ayrı bir set tutar; birini susturmak diğerini susturmaz.',"
-  },
-  {
-   "locale": "en",
-   "source": "      step1: 'OpenCart sürümünüze uygun {{brandPlugin}} paketini Eklentiler → OpenCart bölümünden indirin.',",
-   "iran": "      step1: 'OpenCart sürümünüze uygun Web Yar paketini Eklentiler → OpenCart bölümünden indirin.',"
-  },
-  {
-   "locale": "en",
-   "source": "      step2: 'Eklentiler → Yükleyici\\'de yükleyin, ardından Eklentiler → Modüller altında \"{{brandPlugin}}\"ı kurun.',",
-   "iran": "      step2: 'Eklentiler → Yükleyici\\'de yükleyin, ardından Eklentiler → Modüller altında \"Web Yar\"ı kurun.',"
   },
   {
    "locale": "en",

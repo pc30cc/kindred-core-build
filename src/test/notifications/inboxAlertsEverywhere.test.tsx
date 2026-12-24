@@ -31,6 +31,7 @@ vi.mock('@/i18n', () => ({ useTranslation: () => ({ t: (k: string) => k, dir: 'l
 
 const { useOperatorMessageChime } = await import('@/features/notifications/operatorMessageSound');
 const { useOperatorAssignmentAlerts, assignmentForViewer } = await import('@/features/notifications/operatorAssignmentAlert');
+const { useOperatorHandoffAlerts } = await import('@/features/notifications/operatorHandoffAlert');
 const { useOperatorInboxAlerts } = await import('@/features/notifications/useOperatorInboxAlerts');
 
 /** A Web Audio stand-in that counts the notes the chime plays. */
@@ -110,6 +111,16 @@ describe('the chime', () => {
     expect(notes).toBe(4); // never an operator's own reply
   });
 
+  it('stays silent for spam and for what the AI is answering, as the phone does', async () => {
+    const qc = client();
+    mount(qc);
+    qc.setQueryData(['conversations', 'ws-1', 'automated'], [{ id: 'c-ai', assigned_to: null, ai_state: 'ai_managed' }]);
+    qc.setQueryData(['conversations', 'ws-1', 'spam'], [{ id: 'c-spam', assigned_to: null, is_spam: true }]);
+    nextMoment(); message('c-ai'); await settle();
+    nextMoment(); message('c-spam'); await settle();
+    expect(notes).toBe(0);
+  });
+
   it('rings for a colleague\'s too for a supervisor watching every conversation', async () => {
     mount(client(), true);
     nextMoment(); message('c-colleague'); await settle();
@@ -175,7 +186,7 @@ describe('"assigned to you"', () => {
     opts.action.onClick();
     expect(opened).toEqual(['c-1']);
     // And the conversation is known to be mine from now on.
-    expect(qc.getQueryData(['conversation-assignee', 'ws-1', 'c-1'])).toBe('me');
+    expect(qc.getQueryData(['conversation-holder', 'ws-1', 'c-1'])).toMatchObject({ assigned_to: 'me' });
   });
 
   it('shows a browser notification instead while the tab is in the background', () => {
@@ -214,6 +225,67 @@ describe('"assigned to you"', () => {
     expect(assignmentForViewer(d({ changes: { assigned_to: null } }), 'me')).toBeNull();
     expect(assignmentForViewer(d({ changes: { status: { to: 'open' } } }), 'me')).toBeNull();
     expect(assignmentForViewer(d({ changes: { assigned_to: { to: 'me' } } }), null)).toBeNull();
+  });
+});
+
+describe('the AI\'s hand-over to the team', () => {
+  const opened: string[] = [];
+  const shown: Array<{ title: string; onclick: (() => void) | null }> = [];
+  class FakeNotification {
+    static permission = 'granted';
+    onclick: (() => void) | null = null;
+    constructor(public title: string) { shown.push(this); }
+    close() {}
+  }
+  function Handoffs() {
+    useOperatorHandoffAlerts({
+      workspaceId: 'ws-1', viewerId: 'me', title: 'handoff-title', body: 'handoff-body',
+      onOpenConversation: (id) => opened.push(id),
+    });
+    return null;
+  }
+  const event = (conversationId: string, payload: Record<string, unknown>) =>
+    window.dispatchEvent(new CustomEvent('inbox:conversation-event', {
+      detail: { workspaceId: 'ws-1', payload: { workspace_id: 'ws-1', conversation_id: conversationId, ...payload } },
+    }));
+  const waiting = { kind: 'conversation_updated', reason: 'handoff_waiting' };
+  function mount(prefs?: Record<string, unknown>) {
+    const qc = client();
+    qc.setQueryData(['conversations', 'ws-1', 'automated'], [
+      { id: 'c-queue', assigned_to: null, ai_state: 'ai_managed' },
+      { id: 'c-colleague', assigned_to: 'colleague', ai_state: 'needs_human' },
+    ]);
+    if (prefs) qc.setQueryData(['notification-prefs'], { prefs });
+    render(<QueryClientProvider client={qc}><Handoffs /></QueryClientProvider>);
+  }
+  beforeEach(() => { opened.length = 0; shown.length = 0; vi.stubGlobal('Notification', FakeNotification); });
+
+  it('rings when it waits in the queue, with a banner that opens it while the tab is in the background', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    mount();
+    nextMoment(); event('c-queue', waiting); await settle();
+    expect(notes).toBe(2);
+    expect(shown.map((n) => n.title)).toEqual(['handoff-title']);
+    shown[0].onclick?.();
+    expect(opened).toEqual(['c-queue']);
+  });
+
+  it('only rings while the tab is in front, and only once routing is done', async () => {
+    mount();
+    nextMoment(); event('c-queue', { kind: 'ai_handoff_requested', reason: 'user_request' }); await settle();
+    expect(notes).toBe(0);
+    nextMoment(); event('c-queue', waiting); await settle();
+    expect(notes).toBe(2);
+    expect(shown).toHaveLength(0);
+  });
+
+  it('is not this operator\'s to hear when a colleague holds it, or with assignments switched off', async () => {
+    mount();
+    nextMoment(); event('c-colleague', waiting); await settle();
+    cleanup();
+    mount({ disable_all: false, play_sound: true, push_scope: 'all', push_assignments: false, quiet_hours_enabled: false });
+    nextMoment(); event('c-queue', waiting); await settle();
+    expect(notes).toBe(0);
   });
 });
 

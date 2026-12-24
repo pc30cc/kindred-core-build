@@ -680,6 +680,46 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
     expect(currentJobRow().status).toBe('completed');
   });
 
+  describe('the files of a person who deleted their own account outlast a storage that is down', () => {
+    const DAY = 24 * 60 * 60_000;
+    const down = { status: 'skipped_unreachable', cursor: null, objects_found: 0, objects_deleted: 0, error: 'HTTP 503', fingerprint: 'f', dedup_of: null, verified: false };
+    const done = { ...down, status: 'done', error: null, verified: true, fingerprint: 'g' };
+    const run = async (over: Partial<UserDeletionJobRow>, outcome: unknown) => {
+      const job = baseJob({ status: 'purging_user', requested_by: USER_A, user_email: null, ...over });
+      db.user_deletion_jobs = [{ ...job } as unknown as Row];
+      rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+      runScopeCleanupTickMock.mockImplementationOnce(async (ctx: { state: Record<string, unknown> }) => {
+        if ((outcome as { kind: string }).kind === 'advance') Object.assign(ctx.state, { default: down, privacy_export: done });
+        return outcome;
+      });
+      workerMod.startUserDeletionWorker({} as never);
+      await flush();
+      return currentJobRow();
+    };
+
+    it('a storage given up as unreachable is asked again in half an hour, the finished one is not', async () => {
+      const row = await run({ attempt_count: 4 }, { kind: 'advance' });
+      expect(row).toMatchObject({ status: 'purging_user', attempt_count: 4, storage_scopes: { privacy_export: done }, lease_expires_at: null });
+      expect(row.storage_scopes).not.toHaveProperty('default');
+      expect(row.error_message).toContain('default (HTTP 503)');
+      const wait = Date.parse(String(row.next_retry_at)) - Date.now();
+      expect(wait).toBeGreaterThan(29 * 60_000);
+      expect(wait).toBeLessThanOrEqual(30 * 60_000);
+      expect(purgeOwnerFromCdnMock).not.toHaveBeenCalled();
+    });
+
+    it('a failed tick never uses up the tries', async () => {
+      expect(await run({ attempt_count: 4 }, { kind: 'error', message: 'timeout' })).toMatchObject({ status: 'purging_user', attempt_count: 4, error_message: 'timeout' });
+    });
+
+    it('after a week it is given up, and said in the log', async () => {
+      vi.mocked(console.error).mockClear();
+      const row = await run({ requested_at: new Date(Date.now() - 8 * DAY).toISOString() }, { kind: 'advance' });
+      expect(row).toMatchObject({ status: 'failed', storage_scopes: { default: down } });
+      expect(String(vi.mocked(console.error).mock.calls[0]?.[0])).toContain('left in the storage');
+    });
+  });
+
   it('a purge that failed is not taken for done when the profile cannot be read', async () => {
     const job = baseJob({ status: 'purging_user', attempt_count: 0 });
     db.user_deletion_jobs = [job as unknown as Row];

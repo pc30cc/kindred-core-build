@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import {
@@ -32,6 +32,7 @@ import { PlanReadOnlySection } from '@/components/app/widget/PlanReadOnlySection
 import { WidgetSaveStatus } from '@/components/app/widget/WidgetSaveStatus';
 import { useWidgetSettingsDraft } from '@/hooks/useWidgetSettingsDraft';
 import { cn } from '@/lib/utils';
+import { askFirst } from '@/features/unsaved/unsavedChanges';
 import { PhoneVerificationGate } from '@/features/phone-verification/PhoneVerificationGate';
 import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
 import { WidgetLoadFailed } from '@/components/app/widget/WidgetLoadFailed';
@@ -161,10 +162,14 @@ function WidgetPageContent() {
   const [searchParams] = useSearchParams();
   const askedTab = searchParams.get('tab');
   const { key: locationKey } = useLocation();
-  const [tab, setTab] = useState<string>(() => (askedTab && WIDGET_TAB_IDS.has(askedTab) ? askedTab : 'appearance'));
+  const [tab, showTab] = useState<string>(() => (askedTab && WIDGET_TAB_IDS.has(askedTab) ? askedTab : 'appearance'));
+  const shownTab = useRef(tab);
+  shownTab.current = tab;
+  // A smart action being written lives in its tab: asked before it is left.
+  const setTab = useCallback((next: string) => { if (next !== shownTab.current) askFirst(() => showTab(next)); }, []);
   useEffect(() => {
     if (askedTab && WIDGET_TAB_IDS.has(askedTab)) setTab(askedTab);
-  }, [askedTab, locationKey]);
+  }, [askedTab, locationKey, setTab]);
   const [manualView, setManualView] = useState<PreviewView | null>(null);
   // A colour being typed that is not #RRGGBB yet: shown, never saved.
   const [colorDraft, setColorDraft] = useState<string | null>(null);
@@ -594,7 +599,7 @@ function WidgetPageContent() {
 
   return (
     <div className="animate-fade-in" dir={dir}>
-      <Tabs value={tab} onValueChange={setTab} dir={dir as 'rtl' | 'ltr'}>
+      <Tabs value={tab} onValueChange={setTab} activationMode="manual" dir={dir as 'rtl' | 'ltr'}>
         {/* Header: title, live status and the segmented section switcher */}
         <div data-page-hero="widget" className="mb-5 rounded-2xl border border-border/70 bg-card/80 p-4 shadow-sm backdrop-blur">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

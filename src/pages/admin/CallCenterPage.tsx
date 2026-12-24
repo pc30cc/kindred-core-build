@@ -17,7 +17,7 @@ import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingReten
 import { useTranslation } from '@/i18n';
 import { Link } from 'react-router-dom';
 import { refusalText } from '@/lib/refusedFields';
-import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 function DiagRow({ label, value, mono, ok }: { label: string; value: string; mono?: boolean; ok?: boolean }) {
   return (
@@ -37,7 +37,7 @@ type Settings = Partial<CallCenterPlatformSettings>;
 /** The fields of `draft` that differ from the settings it started from. */
 function unsaved(draft: Settings, base: Settings): Settings {
   return Object.fromEntries(
-    Object.entries(draft).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(base[k as keyof Settings])),
+    Object.entries(draft).filter(([k, v]) => !sameInput(v, base[k as keyof Settings])),
   );
 }
 

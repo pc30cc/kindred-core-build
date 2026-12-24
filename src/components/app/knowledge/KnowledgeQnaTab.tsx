@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import {
   MessageCircleQuestion, Loader2, Plus, Trash2, Pencil, Save, X, Search,
   GraduationCap, CheckCircle2, HelpCircle,
@@ -79,6 +80,10 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const edited = items.find((it) => it.id === editingId);
+  useUnsavedChanges(!!q.trim() || !!a.trim()
+    || (!!edited && !sameInput([editQ, editA, editLocale], [edited.question, edited.answer, edited.locale || 'en'])));
 
   /** The latest read: an answer that comes after a newer question was asked is dropped. */
   const latestRead = useRef(0);
@@ -249,7 +254,8 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
         {!readOnly && <Button
           size="sm"
           className="gap-2"
-          onClick={() => { setShowAdd((v) => !v); setQ(''); setA(''); setLocale(activeLocales[0] || 'en'); }}
+          aria-expanded={showAdd}
+          onClick={() => setShowAdd((v) => !v)}
         >
           <Plus className="w-4 h-4" />
           {tr('add', 'Add')}
@@ -276,7 +282,7 @@ export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boole
               </Select>
             ) : <span />}
             <div className="flex items-center gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>{tr('cancel', 'Cancel')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setShowAdd(false); setQ(''); setA(''); }}>{tr('cancel', 'Cancel')}</Button>
               <Button size="sm" onClick={createQna} disabled={creating || !q.trim() || !a.trim()}>
                 {creating ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Plus className="h-4 w-4 me-1" />} {tr('add', 'Add')}
               </Button>

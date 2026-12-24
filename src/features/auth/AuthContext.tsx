@@ -8,6 +8,7 @@ import { readableError } from '@/lib/errorText';
 import { clearEmailCache } from '@/lib/emailCache';
 import { clearComposerDrafts } from '@/lib/composerDrafts';
 import { useSessionAcrossTabs } from './useSessionAcrossTabs';
+import { askFirst } from '@/features/unsaved/unsavedChanges';
 import { clearSignedOut, markSignedOut, signedOutByHand } from './signedOutByHand';
 
 interface AuthContextValue {
@@ -120,7 +121,7 @@ export function AuthContextProvider({
   const handleGone = useCallback(() => show(null), [show]);
   useSessionAcrossTabs({ provider, userId: session?.user.id ?? null, isLoading, onSignedOut: handleGone });
 
-  const handleSignOut = useCallback(async () => {
+  const signOutNow = useCallback(async () => {
     // Native only: retire THIS device's push token first, while the session
     // is still valid, so a signed-out phone stops receiving notifications.
     await unregisterNativePush();
@@ -144,6 +145,11 @@ export function AuthContextProvider({
     clearComposerDrafts();
     show(null);
   }, [provider, show]);
+  // By hand only: a session that ended, or was ended in another tab, never asks.
+  const handleSignOut = useCallback(
+    () => new Promise<void>((done) => { askFirst(() => { void signOutNow().finally(done); }); }),
+    [signOutNow],
+  );
 
   return (
     <AuthContext.Provider

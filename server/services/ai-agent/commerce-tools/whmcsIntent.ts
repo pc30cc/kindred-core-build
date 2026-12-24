@@ -158,6 +158,9 @@ const ACCOUNT_SIGNAL = /تمدید|منقضی|انقضا|سررسید|سر ?رس
 
 const CATALOG_SIGNAL = /قیمت|تعرفه|هزینه|خرید|بخرم|بخرید|می‌خوام بخرم|چند (?:است|هست|ه)|ارزان|ارزون|مقایسه|پلن|پکیج|معرفی|price|pricing|cost|how much|buy|purchase|order a|plans?|packages?|cheap|compare|offer|fiyat|ücret|ucret|satın|satin|kaç para|kac para|planlar|paketler|ne kadar|ucuz/;
 
+const OTHER_PRODUCT = /گواهی|لایسنس|\bssl\b|certificate|licen[cs]e|sertifika|lisans/;
+const PRICE_WORD = /قیمت|تعرفه|هزینه|چنده|چند است|چقدر|price|pricing|how much|\bcosts?\b|fiyat|ücret|ne kadar|kaç para/;
+
 /** A question about what is on offer, with no resource word of its own. */
 const OFFER_QUESTION = /(?:do you (?:have|offer|sell)|is there|are there|var mı|var mi|دارید|دارین|هست؟|موجوده)/;
 const PLAN_WORD = /پلن|پکیج|تعرفه|plan|package|paket/;
@@ -302,6 +305,8 @@ export function detectWhmcsIntent(question: string): WhmcsIntent {
   }
 
   if (CATALOG_BROWSE.test(normalized)) return { kind: 'catalog', mode: 'browse', query: catalogQuery(question) };
+  // «قیمت گواهی SSL چند است؟», "how much is a cPanel licence?": sold, though it is not hosting.
+  if (OTHER_PRODUCT.test(normalized) && PRICE_WORD.test(normalized)) return { kind: 'catalog', mode: 'search', query: catalogQuery(question) };
   // «پلن ارزون‌تر دارید؟», "is there a cheaper plan?", «daha ucuz paket var mı?»
   if (PLAN_WORD.test(normalized) && (catalogSignal || OFFER_QUESTION.test(normalized))) {
     return { kind: 'catalog', mode: stripsToQuery(normalized) ? 'search' : 'browse', query: catalogQuery(question) };

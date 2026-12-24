@@ -7,21 +7,42 @@
  * address was dressed up as.
  */
 
-const ADDRESS = /https?:\/\/[^\s<>"«»]+/gi;
-const SHOWN = 60;
+/** Up to a space, a quote, a Persian mark, or the next address written right behind a comma or a bar. */
+const ADDRESS = /https?:\/\/(?:(?![,|]https?:\/\/)[^\s<>"«»“”‘’،؛؟`])+/gi;
+/** Not `_`: an Instagram name may end with one. */
+const SENTENCE_MARKS = new Set(".,;:!?'…*");
+/** Draws nothing, or only a gap. The two joiners stay: Persian words are written with them. */
+const UNSEEN = /(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Z}\u115f\u1160\u2800\u3164\uffa0]/gu;
 
 type Link = { href: string; label: string };
 
-/** Marks that end the sentence, not the address. */
+/**
+ * The address without the marks that end the sentence, and without a bracket
+ * it did not open: `(see https://a.example/b)`, but `https://a.example/b_(c)`.
+ * One pass there and one back: a customer writes this text, and every operator
+ * who opens the conversation reads it.
+ */
 function trimmed(address: string): string {
-  const cut = address.replace(/[.,;:!?'،؛؟…]+$/u, '');
-  // `(see https://a.example/b)`, but not `https://a.example/b_(c)`.
-  return /[)\]]$/.test(cut) && !/[([]/.test(cut) ? trimmed(cut.slice(0, -1)) : cut;
+  let unopened = 0;
+  for (const character of address) {
+    if (character === ')' || character === ']') unopened += 1;
+    else if (character === '(' || character === '[') unopened -= 1;
+  }
+  let end = address.length;
+  for (; end > 0; end -= 1) {
+    const last = address[end - 1];
+    if (last === ')' || last === ']') {
+      if (unopened <= 0) break;
+      unopened -= 1;
+    } else if (!SENTENCE_MARKS.has(last)) break;
+  }
+  return address.slice(0, end);
 }
 
+/** For reading. A line break or a turned direction would let the rest pass for another address. */
 function decoded(path: string): string {
   try {
-    return decodeURI(path);
+    return decodeURI(path).replace(UNSEEN, encodeURIComponent);
   } catch {
     return path;
   }
@@ -34,8 +55,7 @@ function linkTo(href: string): Link | null {
   } catch {
     return null;
   }
-  const label = `${url.host}${decoded(`${url.pathname}${url.search}`.replace(/\/$/, ''))}`;
-  return { href, label: label.length > SHOWN ? `${label.slice(0, SHOWN)}…` : label };
+  return { href, label: `${url.host}${decoded(`${url.pathname}${url.search}${url.hash}`.replace(/\/$/, ''))}` };
 }
 
 export function messageParts(text: string): Array<string | Link> {

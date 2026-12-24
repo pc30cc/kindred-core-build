@@ -477,19 +477,21 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
           auditIndexRead('commerce.order_lookup', Date.now(), { errorCode: 'identity_required' });
           break;
         }
+        // The carrier and the code, where the owner of the store lets them be told.
+        const trackingOf = async (externalOrderId: string): Promise<TrackingResult | null> => {
+          if (!connection.permissions?.tracking) return null;
+          const tracking = await callGateway<TrackingResult>('commerce.get_tracking', 'tracking', 'tracking.read', (c, ctx) =>
+            c.getTracking(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, externalOrderId }));
+          if (tracking) results.push({ name: 'commerce.get_tracking', data: { carrier: tracking.carrier, tracking_number: tracking.trackingNumber, status: tracking.status } });
+          return tracking;
+        };
         if (intent.kind === 'order_status') {
           const orders = await callGateway<CommerceOrderSummary[]>('commerce.get_customer_orders', 'customer_history', 'orders.read', (c, ctx) =>
             c.getCustomerOrders(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, limit: 1 }));
           const latest = orders?.[0];
           if (latest) {
             results.push({ name: 'commerce.get_customer_orders', data: { external_id: latest.externalId, status: latest.status, total: latest.total?.amountMinor ?? null, created_at: latest.createdAt } });
-            let tracking: TrackingResult | null = null;
-            if (connection.permissions?.tracking) {
-              tracking = await callGateway<TrackingResult>('commerce.get_tracking', 'tracking', 'tracking.read', (c, ctx) =>
-                c.getTracking(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, externalOrderId: latest.externalId }));
-              if (tracking) results.push({ name: 'commerce.get_tracking', data: { carrier: tracking.carrier, tracking_number: tracking.trackingNumber, status: tracking.status } });
-            }
-            orderCard = orderCardFromStore(latest, tracking);
+            orderCard = orderCardFromStore(latest, await trackingOf(latest.externalId));
           } else if (orders) {
             // A read that failed has said why already: "no order" would be a second answer.
             results.push({ name: 'commerce.get_customer_orders', data: { error_code: 'order_not_found' } });
@@ -500,8 +502,8 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
             c.getOrder(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, externalOrderId: orderNumber }));
           if (order) {
             results.push({ name: 'commerce.get_order_status', data: { external_id: order.externalId, status: order.status, total: order.total?.amountMinor ?? null } });
-            // No tracking call here: v1 adds no store call to a turn.
-            orderCard = orderCardFromStore(order, null);
+            // One more call to the store only for a question about the parcel, never for the card alone.
+            orderCard = orderCardFromStore(order, earlyFollowUp.wantsTracking ? await trackingOf(order.externalId) : null);
           }
         }
         break;

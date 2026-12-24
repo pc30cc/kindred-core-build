@@ -12,7 +12,7 @@ import { usePluginErrors, type PluginErrorWords } from '../pluginErrors';
 import { GuideText } from '../GuideText';
 import { ConnectField, CopyField, Notice } from '../ui';
 import { RefusalNotice } from './RefusalNotice';
-import { pastedValue, useTyped, type Typed } from './typed';
+import { pastedValue, useFirstWrong, useTyped, type Typed } from './typed';
 
 /** The address X sends the browser back to: the owner enters it in their app there. */
 export function XCallbackAddress({ signIn }: { signIn: TelegramStatus['signIn'] }) {
@@ -38,6 +38,7 @@ export function XSignIn({ workspaceId, name, signIn, typed, disabled = false, wi
   const [{ clientId = '', clientSecret = '' }, setValues] = typed ?? own;
   const enter = (key: string) => (value: string) => setValues((current) => ({ ...current, [key]: value }));
   const [checked, setChecked] = useState(false);
+  const { form, toFirstWrong } = useFirstWrong();
   const [leaving, setLeaving] = useState(false);
   const [refusal, setRefusal] = useState<PluginErrorWords | null>(null);
 
@@ -59,8 +60,11 @@ export function XSignIn({ workspaceId, name, signIn, typed, disabled = false, wi
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (leaving || disabled) return;
-    setChecked(true);
-    if (!ready) return;
+    if (!ready) {
+      setChecked(true);
+      toFirstWrong();
+      return;
+    }
     setRefusal(null);
     setLeaving(true);
     try {
@@ -73,9 +77,22 @@ export function XSignIn({ workspaceId, name, signIn, typed, disabled = false, wi
   };
 
   return (
-    <form noValidate onSubmit={(event) => void submit(event)} className="space-y-4">
+    <form ref={form} noValidate onSubmit={(event) => void submit(event)} className="space-y-4">
       {refusal && <RefusalNotice refusal={refusal} />}
-      {enterApp ? (
+      {storedApp && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/30 p-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">{t('plugins.x.storedApp')}</p>
+            <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">
+              <span dir="ltr" data-latin-digits>{storedApp}</span>
+            </p>
+          </div>
+          <Button type="button" variant="ghost" size="sm" disabled={leaving || disabled} onClick={() => setAnotherApp(!anotherApp)}>
+            {t(anotherApp ? 'plugins.x.savedApp' : 'plugins.x.anotherApp')}
+          </Button>
+        </div>
+      )}
+      {enterApp && (
         <>
           {withAddress && <XCallbackAddress signIn={signIn} />}
           <ConnectField
@@ -98,18 +115,6 @@ export function XSignIn({ workspaceId, name, signIn, typed, disabled = false, wi
             disabled={leaving || disabled}
           />
         </>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/30 p-3">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-foreground">{t('plugins.x.storedApp')}</p>
-            <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">
-              <span dir="ltr" data-latin-digits>{storedApp}</span>
-            </p>
-          </div>
-          <Button type="button" variant="ghost" size="sm" disabled={leaving || disabled} onClick={() => setAnotherApp(true)}>
-            {t('plugins.x.anotherApp')}
-          </Button>
-        </div>
       )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Button type="submit" disabled={leaving || disabled}>

@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { CommerceError } from '../../../shared/commerce/types';
 import { createFakeDb, type FakeDb, type Row } from './support/fakeSupabase';
+import { refusalOf } from './support/pluginRefusals';
 
 const WS = '6ee40d07-32a3-4594-8a5f-d439f81afa5b';
 const WORKER = 'worker-1';
@@ -25,14 +26,14 @@ vi.mock('../../../server/services/commerce/httpClient.js', () => ({
 vi.mock('../../../server/services/commerce/productIndex.js', () => ({
   upsertProductInIndex: async (_c: unknown, _ws: string, _id: string, p: { externalId: string }) => { upserted.push(p.externalId); },
 }));
-vi.mock('../../../server/services/commerce/connectors/woocommerce.js', () => ({
-  WooCommerceConnector: class {}, normalizeWooCommerceProduct: (raw: unknown) => raw,
+vi.mock('../../../server/services/commerce/connectors/woocommerce.js', async (original) => ({
+  ...(await original<typeof import('../../../server/services/commerce/connectors/woocommerce.js')>()), normalizeWooCommerceProduct: (raw: unknown) => raw,
 }));
 vi.mock('../../../server/services/commerce/pairing.js', () => ({
   runCapabilityHandshake: async (_c: unknown, id: string) => { handshakes.push(id); return check; },
 }));
 
-const { runSyncJobOnce } = await import('../../../server/services/commerce/sync.js');
+const { enqueueSyncJob, runSyncJobOnce } = await import('../../../server/services/commerce/sync.js');
 const { reconcileStores } = await import('../../../worker/commerce-sync/index');
 const CONFIG = {} as Parameters<typeof runSyncJobOnce>[0];
 
@@ -92,14 +93,50 @@ describe('a claimed sync', () => {
     expect(theJob()).not.toHaveProperty('last_error_code');
   });
 
-  it.each([[401, 'commerce_permission_denied', 'dead_letter'], [404, 'product_not_found', 'running'], [503, 'commerce_live_unavailable', 'running']])(
-    'a shop that answers %i leaves its reason on the job', async (status, code, left) => {
-      setUp([store('a')]);
-      shop = () => ({ status, json: {} });
-      await runSyncJobOnce(CONFIG, claimed('a'));
-      expect(theJob()).toMatchObject({ last_error_code: code, status: left });
-    },
-  );
+  // Only a key that our plugin refuses is given up for good: what stands in front of it may let us through at the next try.
+  it.each([
+    ['refuses our key', 401, refusalOf.woocommerce(401, 'bad_signature'), 'commerce_permission_denied', 'dead_letter'],
+    ['is behind a firewall that refuses us', 403, { message: 'Forbidden' }, 'commerce_invalid_response', 'running'],
+    ['has another plugin that wants a sign-in', 401, refusalOf.woocommerce(401, 'rest_cannot_access'), 'commerce_invalid_response', 'running'],
+    ['no longer has our plugin', 404, refusalOf.woocommerce(404, 'rest_no_route'), 'store_plugin_inactive', 'running'],
+    ['is down', 503, {}, 'commerce_live_unavailable', 'running'],
+  ])('a shop that %s leaves the reason a check would give on the job', async (_what, status, json, code, left) => {
+    setUp([store('a')]);
+    shop = () => ({ status, json });
+    await runSyncJobOnce(CONFIG, claimed('a'));
+    expect(theJob()).toMatchObject({ last_error_code: code, status: left });
+  });
+});
+
+describe('asking for a sync while there is one', () => {
+  const failed = { id: 'job-1', workspace_id: WS, connection_id: 'a', job_type: 'reconciliation', status: 'running', attempts: 3, leased_by: null, leased_until: '2999-01-01T00:00:00Z', last_error_code: 'commerce_timeout' };
+  const withJob = (job: Row) => {
+    setUp([store('a')]);
+    db.unique.commerce_sync_jobs = [['connection_id']];
+    db.tables.commerce_sync_jobs.push({ ...job });
+  };
+
+  it('one that failed and waits for its next try is started, as if it were the first', async () => {
+    withJob(failed);
+    expect(await enqueueSyncJob(CONFIG, WS, 'a', 'manual_resync')).toMatchObject({ id: 'job-1' });
+    expect(db.tables.commerce_sync_jobs).toEqual([expect.objectContaining({ id: 'job-1', job_type: 'manual_resync', status: 'queued', attempts: 0, leased_until: null })]);
+  });
+
+  it.each([
+    ['one that runs', { ...failed, leased_by: 'worker-2' }, 'manual_resync'],
+    ['one that waits for its turn', { ...failed, status: 'queued' }, 'manual_resync'],
+    ['one that failed, by the periodic pass', failed, 'reconciliation'],
+  ] as const)('%s is left alone', async (_what, job, kind) => {
+    withJob(job);
+    expect(await enqueueSyncJob(CONFIG, WS, 'a', kind)).toBeNull();
+    expect(db.tables.commerce_sync_jobs).toEqual([job]);
+  });
+
+  it('what the database refuses is not a sync that runs', async () => {
+    withJob(failed);
+    db.failing.add('update commerce_sync_jobs');
+    await expect(enqueueSyncJob(CONFIG, WS, 'a', 'manual_resync')).rejects.toThrow('sync job retry failed');
+  });
 });
 
 describe('the periodic pass', () => {

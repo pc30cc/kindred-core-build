@@ -267,6 +267,14 @@ describe('another mailbox', () => {
     expect(yahoo.asked).toEqual([{ address: B, sinceUid: null }]);
   });
 
+  it('may have the address in the same step in which this one is let go, so a disconnect that is cut short never keeps it', async () => {
+    await signIn(A);
+    await signIn(B);
+    await post('yahoo/disconnect');
+    expect(rows()).toMatchObject([{ status: 'disconnected' }, { status: 'disconnected' }]);
+    expect(stackDb.writes.filter(({ table, row }) => table === 'channel_integrations' && row.status === 'disconnected' && row.external_account_id)).toEqual([]);
+  });
+
   it('that another workspace holds leaves the connected one as it is', async () => {
     await signIn(A);
     await stackDb.client().from('channel_integrations').insert({

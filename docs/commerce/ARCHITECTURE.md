@@ -175,13 +175,16 @@ gone. A store connected again at the same address has its pages back.
 | Switched off in Plugins (`workspace_plugin_installations.status = 'disabled'`) | selection, gateways, sync, checks, sign-ins; the store's events are acknowledged and dropped | the connection, its key, permissions and catalogue copy | the waiting sync, customer links (ended) |
 | Switched on again | | the same | the sync cursor: a full sync is queued, since changes were dropped meanwhile |
 | Another store connected (WooCommerce, WHMCS: one per workspace) | the first store | nothing of it | its connection row, and everything about it by foreign key |
-| The same store connected again | | its row, permissions and catalogue copy; a full sync is queued | the waiting sync, its old key |
+| The same store connected again | | its row, permissions and catalogue copy; a full sync is queued | the waiting sync and the sync cursor, its old key and what was proven with it |
 | Disconnected, from either side | everything | the row (`revoked_at`), its permissions, conversations, audit | its key, the waiting sync, the catalogue copy; customer links are ended |
 
 The switch is read from the database with the connection
 (`server/services/commerce/storeSwitch.ts`), never cached: the sync worker
 hears no cache bus. A run in progress renews its lease before each write and
-stops when its job was taken away. Code: `lifecycle.ts`, `connectionData.ts`.
+stops when its job was taken away. What a last write still leaves of a
+disconnected store's products goes with the sync worker's next hourly clean-up
+(`pruneLeftProducts` in `sync.ts`), or when the store is connected again. Code:
+`lifecycle.ts`, `connectionData.ts`.
 
 ## Extending to a second connector (e.g. Shopify)
 

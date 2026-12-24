@@ -52,10 +52,10 @@ import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { useKeepThreadSeen } from '@/features/notifications/keepThreadSeen';
 import { ReplyNotDelivered } from '@/features/plugins/ReplyNotDelivered';
 import { isReplyUndelivered } from '@/features/plugins/replyDelivery';
-import { useReplyRefused } from '@/features/plugins/useReplyRefused';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
-import { MessageAttachmentView } from '@/components/inbox/MessageAttachmentView';
+import { FileOnTheWay, MessageAttachmentView } from '@/components/inbox/MessageAttachmentView';
 import { MessageText } from '@/components/inbox/MessageText';
+import { NO_FILE, useReplyBox, type ReplyFile } from '@/components/inbox/replyBox';
 import { contactDisplayName, type ContactDisplayT } from '@/lib/contact-display';
 import { formatTime, formatDate } from '@/lib/date';
 import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
@@ -118,15 +118,6 @@ interface TimelineConversation {
   visitor_last_read_at?: string | null;
 }
 
-interface PendingAttachment {
-  name: string;
-  id: string | null;
-  uploading: boolean;
-  /** Local object URL for image previews (revoked on clear). */
-  previewUrl: string | null;
-  isImage: boolean;
-}
-
 export default function MobileConversationPage() {
   const { t, locale, dir } = useTranslation();
   const navigate = useNavigate();
@@ -143,8 +134,7 @@ export default function MobileConversationPage() {
   );
 
   const { data: messages, isLoading, hasOlder, loadingOlder, loadOlder } = useConversationMessages(conversationId);
-  const sendMessage = useSendMessage(conversationId, workspace?.id);
-  const replyRefused = useReplyRefused(conversation?.metadata?.channel);
+  const sendMessage = useSendMessage();
   const updateConversation = useUpdateConversation();
   const markSeen = useMarkConversationSeen();
 
@@ -174,7 +164,8 @@ export default function MobileConversationPage() {
   // without erasing either type.
   const displayT: ContactDisplayT = (key, vars) => t(key as TranslationKey, vars);
 
-  const [draft, setDraft] = useState('');
+  // What is written to this customer, and the one file beside it.
+  const { text: draft, setText: setDraft, file: attachment, setFile: setAttachment, takeReply } = useReplyBox(conversationId);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -192,20 +183,24 @@ export default function MobileConversationPage() {
    * inbox uses — no mobile-only upload path. The preview (with its own send
    * button) lives at the bottom of the thread, inside the chat area.
    */
-  const [pending, setPending] = useState<PendingAttachment | null>(null);
-
-  const clearPending = () => {
-    setPending((p) => {
-      if (p?.previewUrl) URL.revokeObjectURL(p.previewUrl);
-      return null;
-    });
-  };
+  const pending = attachment.status === 'idle' ? null : attachment;
+  const image = attachment.mimeType.startsWith('image/') ? attachment.file : null;
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (!image) return undefined;
+    const url = URL.createObjectURL(image);
+    setPreviewUrl(url);
+    return () => {
+      setPreviewUrl(null);
+      URL.revokeObjectURL(url);
+    };
+  }, [image]);
 
   const uploadFile = async (file: File) => {
     if (!workspace?.id) return;
-    const isImage = file.type.startsWith('image/');
-    const previewUrl = isImage ? URL.createObjectURL(file) : null;
-    setPending({ name: file.name, id: null, uploading: true, previewUrl, isImage });
+    setAttachment({ ...NO_FILE, file, fileName: file.name, mimeType: file.type, sizeBytes: file.size, status: 'uploading' });
+    // Only while this file is still the one picked.
+    const update = (next: (now: ReplyFile) => ReplyFile) => setAttachment((now) => (now.file === file ? next(now) : now));
     try {
       const init = await conversationsApi.initAttachment({
         workspace_id: workspace.id,
@@ -217,9 +212,9 @@ export default function MobileConversationPage() {
         attachment_id: init.attachment_id,
         file,
       });
-      setPending((p) => (p ? { ...p, id: init.attachment_id, uploading: false } : p));
+      update((now) => ({ ...now, attachmentId: init.attachment_id, status: 'ready' }));
     } catch (err) {
-      clearPending();
+      update(() => NO_FILE);
       toast.error(err instanceof Error ? err.message : 'Upload failed');
     }
   };
@@ -277,7 +272,7 @@ export default function MobileConversationPage() {
     // A second pass after layout settles (fonts, bubbles, safe areas).
     const id = window.setTimeout(() => scrollToEnd(), 60);
     return () => window.clearTimeout(id);
-  }, [newestId, pending, emojiOpen, conversationId]);
+  }, [newestId, attachment, previewUrl, emojiOpen, conversationId]);
   const keepScroll = useKeepScrollOnPrepend(scrollerRef, messages);
 
   /**
@@ -307,22 +302,9 @@ export default function MobileConversationPage() {
     : '';
 
   const handleSend = () => {
-    const body = draft.trim();
-    const attachmentId = pending?.id ?? null;
-    if ((!body && !attachmentId) || sendMessage.isPending || pending?.uploading) return;
-    const sent = pending;
-    setDraft('');
-    setPending(null);
-    sendMessage.mutate({ body, attachmentId }, {
-      onSuccess: () => {
-        if (sent?.previewUrl) URL.revokeObjectURL(sent.previewUrl);
-      },
-      onError: (error) => {
-        setDraft((typed) => [body, typed].filter(Boolean).join('\n'));
-        setPending((next) => next ?? sent);
-        replyRefused(error);
-      },
-    });
+    if (!workspace?.id || sendMessage.isPending || attachment.status === 'uploading') return;
+    const reply = takeReply({ name: name || t('inbox.visitor'), channel: conversation?.metadata?.channel });
+    if (reply) sendMessage.mutate({ ...reply, body: reply.body.trim(), workspaceId: workspace.id });
   };
 
   const insertEmoji = (emoji: string) => {
@@ -335,7 +317,7 @@ export default function MobileConversationPage() {
   const BackIcon = dir === 'rtl' ? ChevronRight : ChevronLeft;
   const isResolved = conversation?.status === 'resolved' || conversation?.status === 'closed';
   const isOnline = conversation?.visitor_status === 'online' || !!conversation?.contacts?.is_online;
-  const canSend = !!(draft.trim() || pending?.id) && !pending?.uploading;
+  const canSend = !!(draft.trim() || attachment.status === 'ready') && attachment.status !== 'uploading';
 
   const list = (messages ?? []) as unknown as TimelineMessage[];
 
@@ -516,6 +498,7 @@ export default function MobileConversationPage() {
                         ))}
                       </div>
                     )}
+                    <FileOnTheWay metadata={m.metadata} t={displayT} />
                     {m.body && (
                       <p data-latin-digits="" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
                         <MessageText text={m.body} />
@@ -549,20 +532,20 @@ export default function MobileConversationPage() {
         {pending && (
           <div className="flex justify-start pt-1">
             <div className="relative max-w-[70%] overflow-hidden rounded-[20px] rounded-es-[6px] bg-primary/15 p-1.5 shadow-[0_1px_2px_hsl(220_40%_20%/0.08)]">
-              {pending.isImage && pending.previewUrl ? (
+              {previewUrl ? (
                 <img
-                  src={pending.previewUrl}
-                  alt={pending.name}
+                  src={previewUrl}
+                  alt={pending.fileName}
                   className="max-h-56 w-full rounded-[15px] object-cover"
                 />
               ) : (
                 <div className="flex items-center gap-2 px-2 py-2 text-[13px]">
                   <FileText className="h-5 w-5 shrink-0 text-primary" />
-                  <span className="min-w-0 flex-1 truncate">{pending.name}</span>
+                  <span className="min-w-0 flex-1 truncate">{pending.fileName}</span>
                 </div>
               )}
 
-              {pending.uploading && (
+              {pending.status === 'uploading' && (
                 <div className="absolute inset-0 flex items-center justify-center bg-background/55 backdrop-blur-[2px]">
                   <Loader2 className="h-7 w-7 animate-spin text-primary" />
                 </div>
@@ -571,7 +554,7 @@ export default function MobileConversationPage() {
               <div className="mt-1.5 flex items-center justify-between gap-2 px-1">
                 <button
                   type="button"
-                  onClick={clearPending}
+                  onClick={() => setAttachment(NO_FILE)}
                   className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground active:scale-90"
                   aria-label="Remove attachment"
                 >
@@ -580,10 +563,10 @@ export default function MobileConversationPage() {
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={!pending.id || sendMessage.isPending}
+                  disabled={pending.status !== 'ready' || sendMessage.isPending}
                   className={cn(
                     'flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-all active:scale-95',
-                    pending.id
+                    pending.status === 'ready'
                       ? 'bg-primary text-primary-foreground'
                       : 'bg-muted text-muted-foreground',
                   )}
@@ -662,7 +645,7 @@ export default function MobileConversationPage() {
             )}
 
             {/* Everything else lives INSIDE the message field. */}
-            <div className="flex min-h-[44px] flex-1 items-end gap-0.5 rounded-[22px] bg-muted/70 px-1.5 py-1 focus-within:bg-muted">
+            <div className="flex min-h-[44px] min-w-0 flex-1 items-end gap-0.5 rounded-[22px] bg-muted/70 px-1.5 py-1 focus-within:bg-muted">
               {canRecordVoice && (
                 <button
                   type="button"
@@ -681,7 +664,7 @@ export default function MobileConversationPage() {
                 onChange={(e) => setDraft(e.target.value)}
                 rows={1}
                 placeholder={t('inbox.typeMessage')}
-                className="max-h-32 min-h-[36px] flex-1 resize-none bg-transparent px-1 py-2 text-[16px] leading-tight text-foreground outline-none placeholder:text-muted-foreground"
+                className="max-h-32 min-h-[36px] min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-[16px] leading-tight text-foreground outline-none placeholder:truncate placeholder:text-muted-foreground"
               />
 
               <button

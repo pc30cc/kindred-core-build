@@ -16,7 +16,7 @@ import { botProvider } from '../../../../shared/channels/botProviders';
 import { GuideText } from '../GuideText';
 import { ConnectField, Notice } from '../ui';
 import { RefusalNotice } from './RefusalNotice';
-import { pastedValue, useTyped, type Typed } from './typed';
+import { pastedValue, useFirstWrong, useTyped, type Typed } from './typed';
 import type { BotConnect } from './useBotConnect';
 
 interface CredentialField {
@@ -73,8 +73,7 @@ export function CredentialForm({ provider, name, connect, submitLabel, typed, di
   const own = useTyped();
   const [values, setValues] = typed ?? own;
   const [checked, setChecked] = useState(false);
-  const form = useRef<HTMLFormElement>(null);
-  const [refusedAt, setRefusedAt] = useState(0);
+  const { form, toFirstWrong } = useFirstWrong();
 
   const valueOf = (field: CredentialField) => pastedValue(values[field.key] ?? '');
   const problemOf = (field: CredentialField): string | null => {
@@ -83,18 +82,13 @@ export function CredentialForm({ provider, name, connect, submitLabel, typed, di
     return field.valid(value) ? null : t(`plugins.${provider}.field.${field.key}.wrong` as TranslationKey);
   };
 
-  // The first field to put right gets the keyboard, once its message is on the page.
-  useEffect(() => {
-    if (refusedAt) form.current?.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus();
-  }, [refusedAt]);
-
   const busy = connect.step !== 'idle';
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || disabled) return;
     setChecked(true);
     if (fields.some(problemOf)) {
-      setRefusedAt((n) => n + 1);
+      toFirstWrong();
       return;
     }
     const credential = Object.fromEntries(fields.filter(valueOf).map((field) => [field.key, valueOf(field)]));
@@ -135,12 +129,26 @@ export function CredentialForm({ provider, name, connect, submitLabel, typed, di
 export function ConnectProgress({ name, connect }: { name: string; connect: BotConnect }) {
   const { t } = useTranslation();
   const { step, refusal } = connect;
-  if (step !== 'idle') {
-    return (
-      <Notice tone="info" busy title={t(`plugins.messenger.connect.${step}.title`, { provider: name })}>
-        <p>{t(`plugins.messenger.connect.${step}.body`)}</p>
-      </Notice>
-    );
-  }
-  return refusal && <RefusalNotice refusal={refusal} />;
+  const place = useRef<HTMLDivElement>(null);
+  const was = useRef(step);
+
+  // The button is below a form that may be longer than a phone: the answer to it is brought into view.
+  useEffect(() => {
+    if (was.current === step) return;
+    was.current = step;
+    place.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [step]);
+
+  if (step === 'idle' && !refusal) return null;
+  return (
+    <div ref={place} className="scroll-my-4">
+      {step === 'idle' ? (
+        <RefusalNotice refusal={refusal} />
+      ) : (
+        <Notice tone="info" busy title={t(`plugins.messenger.connect.${step}.title`, { provider: name })}>
+          <p>{t(`plugins.messenger.connect.${step}.body`)}</p>
+        </Notice>
+      )}
+    </div>
+  );
 }

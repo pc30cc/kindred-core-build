@@ -96,13 +96,14 @@ export function isVisitorsOwnUpload(
 
 /**
  * One attachment row with the uploader column, or (before 301) without it:
- * `legacy` says the column is not there yet.
+ * `legacy` says the column is not there yet. `error`: the database did not
+ * answer, so "no row" says nothing.
  */
 async function readAttachmentRow<T>(
   config: ServerConfig,
   attachmentId: string,
   columns: string,
-): Promise<{ row: (T & UploaderRow) | null; legacy: boolean }> {
+): Promise<{ row: (T & UploaderRow) | null; legacy: boolean; error?: { message: string } | null }> {
   const sb = getServiceClient(config);
   const first = await sb
     .from('conversation_attachments')
@@ -110,13 +111,13 @@ async function readAttachmentRow<T>(
     .eq('id', attachmentId)
     .maybeSingle();
   if (!first.error) return { row: (first.data as unknown as (T & UploaderRow) | null) ?? null, legacy: false };
-  if (!isMissingColumnError(first.error, [UPLOADER_COLUMN])) return { row: null, legacy: false };
+  if (!isMissingColumnError(first.error, [UPLOADER_COLUMN])) return { row: null, legacy: false, error: first.error };
   const second = await sb
     .from('conversation_attachments')
     .select(`${columns}, uploaded_by_type`)
     .eq('id', attachmentId)
     .maybeSingle();
-  return { row: (second.data as unknown as (T & UploaderRow) | null) ?? null, legacy: true };
+  return { row: (second.data as unknown as (T & UploaderRow) | null) ?? null, legacy: true, error: second.error };
 }
 
 // Mounted BEFORE the parent widgetRouter's own enforceWidgetToken/
@@ -752,7 +753,10 @@ export async function enrichMessagesWithReplyTo(
 
 /**
  * Helper used by POST /message to attach an uploaded file to a message.
- * Exposed here so widget.ts can call it without duplicating logic.
+ * Exposed here so widget.ts can call it without duplicating logic. False: the
+ * file is not the sender's, or gone. A database that does not answer says
+ * neither, and an operator's reply is told so (it throws); a visitor's message
+ * goes on without its file.
  */
 export async function attachUploadedFileToMessage(
   config: ServerConfig,
@@ -768,9 +772,10 @@ export async function attachUploadedFileToMessage(
   visitor?: { visitorId: string | null },
 ): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { row, legacy } = await readAttachmentRow<{ id: string; workspace_id: string; status: string; message_id: string | null }>(
+  const { row, legacy, error: unread } = await readAttachmentRow<{ id: string; workspace_id: string; status: string; message_id: string | null }>(
     config, attachmentId, 'id, workspace_id, status, message_id',
   );
+  if (unread && !visitor) throw new Error(unread.message);
 
   if (!row || row.workspace_id !== workspaceId) return false;
   // Bound already, by the same request sent before (or right now, twice).
@@ -788,5 +793,6 @@ export async function attachUploadedFileToMessage(
     .eq('id', attachmentId)
     .eq('status', 'uploaded');
 
+  if (error && !visitor) throw new Error(error.message);
   return !error;
 }

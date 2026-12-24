@@ -40,6 +40,11 @@ export const PLUGIN_ERROR_KEYS = [
   'different_account',
   'provider_unreachable',
   'provider_refused',
+  'payment_required',
+  'account_restricted',
+  'name_not_approved',
+  'country_not_reached',
+  'test_number_only',
   'webhook_failed',
   'webhook_delete_failed',
   'webhook_not_confirmed',
@@ -63,6 +68,7 @@ export const PLUGIN_ERROR_KEYS = [
   'x_credits_exhausted',
   'x_poll_failed',
   'x_message_refused',
+  'x_recipient_refused',
   // X's own sign-in page
   'x_app_rejected',
   'x_access_denied',
@@ -205,11 +211,11 @@ const META_KEYS: Readonly<Record<number, PluginErrorKey>> = {
   133009: 'registration_rate_limited',
   133015: 'registration_rate_limited',
   133016: 'registration_rate_limited',
-  // The account as a whole is held back: blocked, its payment, its name, a lock.
-  368: 'provider_refused',
-  131031: 'provider_refused',
-  131037: 'provider_refused',
-  131042: 'provider_refused',
+  // The account as a whole is held back: blocked for a rule or locked; its number's name; its payment.
+  368: 'account_restricted',
+  131031: 'account_restricted',
+  131037: 'name_not_approved',
+  131042: 'payment_required',
   // Meta itself is down for a moment.
   1: 'provider_unreachable',
   2: 'provider_unreachable',
@@ -226,11 +232,12 @@ const META_KEYS: Readonly<Record<number, PluginErrorKey>> = {
   130429: 'rate_limited',
   131048: 'rate_limited',
   131056: 'rate_limited',
+  // This one person, and waiting does not help: their country, or a test number's own list.
+  130497: 'country_not_reached',
+  131030: 'test_number_only',
   // This one message: the 24 hours are over, or this person cannot be reached.
   551: 'delivery_failed',
-  130497: 'delivery_failed',
   131026: 'delivery_failed',
-  131030: 'delivery_failed',
   131047: 'delivery_failed',
   1545041: 'delivery_failed',
   2018065: 'delivery_failed',
@@ -276,6 +283,9 @@ const CONNECTION_KEYS: ReadonlySet<PluginErrorKey> = new Set<PluginErrorKey>([
   'x_dm_permission_missing',
   'x_credits_exhausted',
   'x_access_withdrawn',
+  'payment_required',
+  'account_restricted',
+  'name_not_approved',
 ]);
 
 /**
@@ -286,8 +296,5 @@ const CONNECTION_KEYS: ReadonlySet<PluginErrorKey> = new Set<PluginErrorKey>([
  */
 export function isConnectionErrorCode(code: unknown): boolean {
   const key = pluginErrorKeyOf(code);
-  if (!key) return false;
-  // 403 is one visitor who blocked the bot; Meta's numbers here are the whole account.
-  if (key === 'provider_refused') return /^(whatsapp|instagram)_(368|1310(31|37|42))$/.test(String(code));
-  return CONNECTION_KEYS.has(key);
+  return key !== null && CONNECTION_KEYS.has(key);
 }

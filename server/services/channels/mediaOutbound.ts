@@ -61,6 +61,9 @@ export function attachmentKindFromMime(mime: string): 'image' | 'audio' | 'video
   return 'document';
 }
 
+/** Our own fault, not the customer's side: the panel says "not delivered" and gives no reason. */
+export const FILE_NOT_SENT = 'attachment_fetch_failed';
+
 export type MediaIntentResult =
   | 'not_a_channel_conversation'
   | 'attachment_unavailable'
@@ -97,12 +100,13 @@ async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInp
 
   const { data: att, error: attachmentError } = await sb
     .from('conversation_attachments')
-    .select('id, workspace_id, mime_type, file_name, status')
+    .select('id, workspace_id, message_id, mime_type, file_name, status')
     .eq('id', input.attachmentId)
     .maybeSingle();
   if (attachmentError) throw new Error(attachmentError.message);
   if (!att || att.workspace_id !== input.workspaceId) return 'attachment_unavailable';
   if (att.status !== 'uploaded' && att.status !== 'attached') return 'attachment_unavailable';
+  if (att.message_id && att.message_id !== input.messageId) return 'attachment_unavailable';
 
   // Prefer the live request origin so a stale `platform_domains.api_base_url`
   // (e.g. right after a domain change) can never break media delivery.
@@ -156,25 +160,18 @@ async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInp
 
 /**
  * Awaitable dispatch of a reply that carries a file (the file's side of
- * outbound.ts dispatchOutboundIfChannelConversation). Never throws. When the
- * file cannot go, nothing does ("Your invoice" without the invoice helps
- * nobody): the message says that it was not delivered, and the reply is not
- * reported as accepted.
+ * outbound.ts dispatchOutboundIfChannelConversation). When the file cannot
+ * go, nothing does ("Your invoice" without the invoice helps nobody): the
+ * message says that it was not delivered, and the reply is not reported as
+ * accepted. Throws when the database does not answer: whether the job was
+ * made is not known then, and the same request again finds it or makes it.
  */
 export async function dispatchOutboundFileIfChannelConversation(
   config: ServerConfig,
   input: OutboundFileInput,
-): Promise<{ accepted: boolean; result: MediaIntentResult | 'failed' }> {
-  let result: MediaIntentResult | 'failed' = 'failed';
-  try {
-    result = await enqueueOutboundMedia(config, input);
-  } catch (err) {
-    console.warn('[channels] outbound media enqueue failed:', (err as Error).message);
-  }
+): Promise<{ accepted: boolean; result: MediaIntentResult }> {
+  const result = await enqueueOutboundMedia(config, input);
   const accepted = result === 'enqueued' || result === 'already_enqueued' || result === 'not_a_channel_conversation';
-  if (!accepted) {
-    await markRepliesUnsent(config, { workspaceId: input.workspaceId, messageIds: [input.messageId], reason: 'delivery_failed' })
-      .catch((err: Error) => console.warn('[channels] could not mark the reply as not delivered:', err.message));
-  }
+  if (!accepted) await markRepliesUnsent(config, { workspaceId: input.workspaceId, messageIds: [input.messageId], reason: FILE_NOT_SENT });
   return { accepted, result };
 }

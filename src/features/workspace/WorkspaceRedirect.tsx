@@ -14,8 +14,9 @@ import { LogOut, RefreshCw, HeadsetIcon, Mail } from 'lucide-react';
 import { WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 import { resendMyVerificationEmail } from '@/lib/api';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
+import { inAppRedirect } from '@/lib/inAppRedirect';
 import { toast } from '@/lib/toast';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 // Same-origin in dev/preview (Vite proxy), configured origin in production.
 // Using import.meta.env directly here bypassed that and produced blocked
 // cross-origin calls in the preview.
@@ -52,8 +53,9 @@ export function WorkspaceRedirect() {
   })();
 
 
-  // Auto-provision workspace if user has account but no workspaces
-  useEffect(() => {
+  // Auto-provision workspace if user has account but no workspaces. Before
+  // the page is painted: a new account would see "No workspace found" first.
+  useLayoutEffect(() => {
     if (isLoading || attempted.current || provisioning) return;
     if (workspaces && workspaces.length === 0 && user) {
       attempted.current = true;
@@ -102,7 +104,9 @@ export function WorkspaceRedirect() {
   }
 
   if (workspaces?.length) {
-    return <Navigate to={`/${workspaces[0].slug}${legacySuffix}${location.search}`} replace />;
+    // Sent to /app itself by a page that cannot do without a workspace: back to it.
+    const sentFrom = /^\/app\/*$/.test(location.pathname) && inAppRedirect(new URLSearchParams(location.search).get('redirect'), '');
+    return <Navigate to={sentFrom || `/${workspaces[0].slug}${legacySuffix}${location.search}`} replace />;
   }
 
   if (needsVerification) {
@@ -143,6 +147,7 @@ export function WorkspaceRedirect() {
                 attempted.current = false;
                 setNeedsVerification(false);
                 setError(null);
+                setAttempt((n) => n + 1);
                 refetch();
               }}
               className="w-full sm:w-auto gap-2"

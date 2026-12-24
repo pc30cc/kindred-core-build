@@ -16,7 +16,7 @@
 import os from 'node:os';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
 import { workerDatabaseConfig } from '../../server/db/index.js';
-import { claimNextSyncJob, runSyncJobOnce, enqueueSyncJob, pruneFinishedSyncJobs } from '../../server/services/commerce/sync.js';
+import { claimNextSyncJob, runSyncJobOnce, enqueueSyncJob, pruneFinishedSyncJobs, pruneLeftProducts } from '../../server/services/commerce/sync.js';
 import { runCapabilityHandshake } from '../../server/services/commerce/pairing.js';
 import { catalogIndexedProviders } from '../../server/services/commerce/connectors/registry.js';
 import { isSwitchedOff, type InstallationStatus } from '../../server/services/commerce/storeSwitch.js';
@@ -151,15 +151,17 @@ export function startCommerceSyncWorker(): void {
     pollTimer = setTimeout(tick, backoff.next(claimed));
   };
 
-  // Old finished jobs are pruned hourly, piggybacking on the reconcile timer:
-  // this worker is what creates them, and the retention worker is optional.
+  // Old finished jobs, and products of stores that are gone, are pruned
+  // hourly, piggybacking on the reconcile timer: this worker is what writes
+  // them, and the retention worker is optional.
   const pruneGate = new IntervalGate(60 * 60_000);
 
   const reconcile = async () => {
     if (stopping) return;
     if (pruneGate.due()) {
-      const removed = await pruneFinishedSyncJobs(config).catch(() => 0);
-      if (removed > 0) console.log('[commerce-sync worker] pruned finished sync jobs', { removed });
+      const jobs = await pruneFinishedSyncJobs(config).catch(() => 0);
+      const products = await pruneLeftProducts(config).catch(() => 0);
+      if (jobs + products > 0) console.log('[commerce-sync worker] pruned', { jobs, products });
     }
     try {
       await reconcileStores(config);

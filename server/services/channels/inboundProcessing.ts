@@ -80,6 +80,7 @@ interface InsertedChannelMessage {
   metadata: Record<string, unknown> | null;
   seen_at: string | null;
 }
+const INSERTED_COLUMNS = 'id, conversation_id, sender_type, body, created_at, metadata, seen_at';
 
 export type InboundResult = {
   /** `in_progress`: another request has it and has not stored it yet; whoever hands it over asks again. */
@@ -121,25 +122,29 @@ async function ensureChannelContact(
     channel_is_premium: input.senderProfile?.isPremium ?? false,
   };
 
-  const contactWith = (metadata: Record<string, unknown>) => sb
-    .from('contacts')
-    .select('id, name, metadata')
-    .eq('workspace_id', input.workspaceId)
-    .contains('metadata', metadata)
-    .limit(1)
-    .maybeSingle();
+  const contactWith = async (metadata: Record<string, unknown>) => {
+    const { data, error } = await sb
+      .from('contacts')
+      .select('id, name, metadata')
+      .eq('workspace_id', input.workspaceId)
+      .contains('metadata', metadata)
+      .limit(1)
+      .maybeSingle();
+    // Not known is not new: a second contact of the same person would stay.
+    if (error) throw new Error(`contact lookup failed: ${error.message}`);
+    return data as (NamedByMessenger & { id: string }) | null;
+  };
   let keepsAddress = false;
-  let { data: existing } = await contactWith({ channel_identity: identityKey });
-  if (!existing?.id && userRef) {
+  let row = await contactWith({ channel_identity: identityKey });
+  if (!row && userRef) {
     // The same person under their other id: a WhatsApp number hidden since
     // the last message, or shown for the first time. Of the two, the contact
     // keeps the number.
-    ({ data: existing } = await contactWith({ channel: input.provider, channel_user_ref: userRef }));
+    row = await contactWith({ channel: input.provider, channel_user_ref: userRef });
     keepsAddress = userRef === input.externalUserId;
   }
   const nextName = messengerName(input.senderName, input.senderUsername);
-  if (existing?.id) {
-    const row = existing as NamedByMessenger & { id: string };
+  if (row) {
     // Keep the provider-side identity fresh (renames, new @username, locale)
     // — writing only when something actually changed. This ran on every
     // inbound message from a known sender and almost always rewrote the row
@@ -269,7 +274,7 @@ async function inTheirConversation(
   contactId: string | null,
 ): Promise<NormalizedInboundMessage> {
   if (!input.externalUserRef || !contactId) return input;
-  const { data } = await sb
+  const { data, error } = await sb
     .from('conversations')
     .select('status, metadata')
     .eq('workspace_id', input.workspaceId)
@@ -278,6 +283,7 @@ async function inTheirConversation(
     .order('updated_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+  if (error) throw new Error(`conversation lookup failed: ${error.message}`);
   const newest = data as { status: string; metadata: Record<string, unknown> | null } | null;
   const chatId = newest?.metadata?.channel_chat_id;
   if (typeof chatId !== 'string' || chatId === input.externalChatId) return input;
@@ -407,12 +413,41 @@ export function inboundReclaimVerdict(
   return nowMs - since > INBOUND_CLAIM_LEASE_MS ? 'abandoned' : 'in_progress';
 }
 
+/**
+ * Bale numbers the messages of every bot from one, and a connection outlives
+ * its bot: the receipt of this number may be another message's, the former
+ * bot's. Receipts from before the time was kept are older than the message.
+ */
+function isOfAnotherMessage(row: InboundReceiptRow | null, input: NormalizedInboundMessage): boolean {
+  if (!row || !input.sentAt || input.providerEventId.includes(':')) return false;
+  if (!isBotProvider(input.provider) || botProvider(input.provider).dialect !== 'telegram-bot') return false;
+  const sentAt = row.payload?.sent_at;
+  return typeof sentAt === 'string'
+    ? sentAt !== input.sentAt
+    : Date.parse(row.created_at ?? '') < Date.parse(input.sentAt) - INBOUND_CLAIM_LEASE_MS;
+}
+
+/** The message, when whoever had it before us was gone between storing it and naming it on the receipt. */
+async function storedBefore(sb: ServiceClient, conversationId: string, eventId: string): Promise<InsertedChannelMessage | null> {
+  const { data, error } = await sb
+    .from('conversation_messages')
+    .select(INSERTED_COLUMNS)
+    .eq('conversation_id', conversationId)
+    .eq('sender_type', 'contact')
+    .eq('metadata->>channel_message_id', eventId)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(`message lookup failed: ${error.message}`);
+  return data as InsertedChannelMessage | null;
+}
+
 export async function processInboundMessage(
   config: ServerConfig,
   received: NormalizedInboundMessage,
 ): Promise<InboundResult> {
   const sb = getServiceClient(config);
   let input = received;
+  let takenOver = false;
 
   // 1. Idempotency gate — insert first, process only if we won the race.
   //    Column names below MUST match public.channel_inbound_events exactly.
@@ -424,6 +459,7 @@ export async function processInboundMessage(
   //    per duplicate, versus none), and X's messages are handed over again
   //    for as long as an older one of the same look waits to be taken in.
   const claimedAt = new Date().toISOString();
+  const claim = { claimed_at: claimedAt, ...(input.sentAt ? { sent_at: input.sentAt } : {}) };
   const { data: claimedRows, error: dedupeError } = await sb
     .from('channel_inbound_events')
     .upsert(
@@ -433,7 +469,7 @@ export async function processInboundMessage(
         provider: input.provider,
         external_event_id: input.providerEventId,
         // The claim's time, read by the reclaim of an abandoned claim below.
-        payload: { claimed_at: claimedAt },
+        payload: claim,
         status: 'processing',
       },
       { onConflict: 'integration_id,external_event_id', ignoreDuplicates: true },
@@ -450,6 +486,9 @@ export async function processInboundMessage(
       .eq('external_event_id', input.providerEventId)
       .maybeSingle();
     if (existingError) throw new Error(`inbound dedupe lookup failed: ${existingError.message}`);
+    if (isOfAnotherMessage(existing as InboundReceiptRow | null, input)) {
+      return processInboundMessage(config, { ...received, providerEventId: `${received.providerEventId}:${Date.parse(input.sentAt!) / 1000}` });
+    }
     const verdict = inboundReclaimVerdict(existing as InboundReceiptRow | null, Date.now());
     if (verdict === 'duplicate' || verdict === 'in_progress') return { status: verdict };
 
@@ -458,7 +497,7 @@ export async function processInboundMessage(
     const row = existing as InboundReceiptRow;
     let reclaim = sb
       .from('channel_inbound_events')
-      .update({ status: 'processing', last_error: null, processed_at: null, payload: { claimed_at: claimedAt } })
+      .update({ status: 'processing', last_error: null, processed_at: null, payload: claim })
       .eq('integration_id', input.integrationId)
       .eq('external_event_id', input.providerEventId)
       .eq('status', row.status);
@@ -472,6 +511,7 @@ export async function processInboundMessage(
     const { data: reclaimed, error: reclaimError } = await reclaim.select('id');
     if (reclaimError) throw new Error(`inbound retry claim failed: ${reclaimError.message}`);
     if (!reclaimed?.length) return { status: 'in_progress' };
+    takenOver = true;
     if (verdict === 'abandoned') {
       console.warn('[channels] reclaimed an abandoned inbound event', {
         integrationId: input.integrationId,
@@ -532,30 +572,33 @@ export async function processInboundMessage(
     // whether this was real content or a menu tap — see below.
 
 
-    const { data: insertedRow, error: msgError } = await sb
-      .from('conversation_messages')
-      .insert({
-        conversation_id: conversation.id,
-        body: input.text,
-        sender_type: 'contact',
-        metadata: {
-          source: input.provider,
-          channel: input.provider,
-          channel_chat_id: input.externalChatId,
-          channel_user_id: input.externalUserId,
-          channel_message_id: input.providerEventId,
-          // Guard for the outbound outbox trigger: never echo inbound back.
-          channel_inbound: 'true',
-          // On their way until the Channels Worker reports (telegram/mediaIngest.ts).
-          attachments: input.attachments?.length
-            ? input.attachments.map(({ fileId, kind }) => ({ fileId, kind, status: 'pending' }))
-            : undefined,
-        },
-      })
-      .select('id, conversation_id, sender_type, body, created_at, metadata, seen_at')
-      .single();
-    if (msgError) throw new Error(`message insert failed: ${msgError.message}`);
-    const insertedMsg = insertedRow as InsertedChannelMessage;
+    let insertedMsg = takenOver ? await storedBefore(sb, conversation.id, input.providerEventId) : null;
+    if (!insertedMsg) {
+      const { data: insertedRow, error: msgError } = await sb
+        .from('conversation_messages')
+        .insert({
+          conversation_id: conversation.id,
+          body: input.text,
+          sender_type: 'contact',
+          metadata: {
+            source: input.provider,
+            channel: input.provider,
+            channel_chat_id: input.externalChatId,
+            channel_user_id: input.externalUserId,
+            channel_message_id: input.providerEventId,
+            // Guard for the outbound outbox trigger: never echo inbound back.
+            channel_inbound: 'true',
+            // On their way until the Channels Worker reports (telegram/mediaIngest.ts).
+            attachments: input.attachments?.length
+              ? input.attachments.map(({ fileId, kind }) => ({ fileId, kind, status: 'pending' }))
+              : undefined,
+          },
+        })
+        .select(INSERTED_COLUMNS)
+        .single();
+      if (msgError) throw new Error(`message insert failed: ${msgError.message}`);
+      insertedMsg = insertedRow as InsertedChannelMessage;
+    }
     // The receipt names its message as soon as it exists: a claim abandoned
     // after this point (Core killed mid-way) is never reclaimed, so the
     // message is not stored twice.
@@ -742,10 +785,11 @@ export async function processInboundMessage(
     // Chat routing: real content on a thread nobody has, which no AI will
     // answer (AI off or suggest-only, Telegram's human-only handling, or
     // auto-reply-when-offline while the team is online), gets an operator
-    // now — the same rule as the widget. Menu taps and answered commands are
-    // navigation, not a request for a person. A message that is nothing but
-    // our note to the team (a story, something no chat can show) is theirs.
-    if (!menuCommand && !telegramCommandHandled) {
+    // now — the same rule as the widget. A menu tap is navigation, not a
+    // request for a person; a message the away screen answered is one, and
+    // waits for whoever comes first. A message that is nothing but our note
+    // to the team (a story, something no chat can show) is theirs.
+    if (!menuCommand) {
       void routeHumanBoundConversation(config, {
         workspaceId: input.workspaceId,
         conversationId: conversation.id,

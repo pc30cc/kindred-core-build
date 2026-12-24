@@ -12,7 +12,7 @@ import { TLatin } from '@/features/aiModels/shared';
 import { StatusChip } from '@/features/calls/callCenterUi';
 import { useTranslation } from '@/i18n';
 import type { PluginCatalogItem } from '@/lib/plugins-api';
-import { pluginKindOf } from './panel';
+import { cannotSwitchOn, pluginKindOf } from './panel';
 import { usePluginNames } from './pluginNames';
 import { PluginSwitch } from './PluginSwitch';
 import { StateChip } from './ui';
@@ -41,7 +41,7 @@ export function PluginHero({ plugin, workspaceId, installing, onInstall }: {
 
       <div data-hero-body className="relative min-w-0 flex-1 basis-56">
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-          <h1 className="text-2xl font-semibold">{nameOf(plugin.id)}</h1>
+          <h1 tabIndex={-1} className="text-2xl font-semibold outline-none">{nameOf(plugin.id)}</h1>
           <StateChip state={state} />
           {plugin.rolloutStatus === 'beta' && <StatusChip>{t('plugins.card.beta')}</StatusChip>}
           {/* The version of the package the shop installs; the channels have none to compare. */}
@@ -65,7 +65,7 @@ export function PluginHero({ plugin, workspaceId, installing, onInstall }: {
 
       <div data-hero-tools className="relative flex items-center gap-2 self-center empty:hidden">
         {(state === 'active' || state === 'attention' || state === 'paused') && (
-          <PluginSwitch workspaceId={workspaceId} pluginId={plugin.id} accounts={accounts} />
+          <PluginSwitch workspaceId={workspaceId} pluginId={plugin.id} accounts={accounts} isStore={isStore} disabled={cannotSwitchOn(plugin)} />
         )}
         {state === 'available' && !isStore && (
           <Button onClick={onInstall} disabled={installing}>

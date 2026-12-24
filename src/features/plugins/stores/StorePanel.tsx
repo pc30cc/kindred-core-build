@@ -4,6 +4,7 @@
  * store. What the three plugins do not share comes from their panels
  * (src/components/plugins/*ConfigPanel.tsx).
  */
+import { useEffect, useRef } from 'react';
 import { Loader2, PlugZap, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -35,7 +36,10 @@ export function StorePanel({ workspaceId, plugin, canSetUp = true, onChanged, pr
   const { words } = usePluginErrors(nameOf(provider));
   const params = useGuideParams(provider);
   const { stores, entitled, features, loaded, failed, looking, look, refresh } = useStores(workspaceId, provider, onChanged);
-  const readOnly = !canSetUp || !entitled;
+  // What only stops new connections, such as maintenance, leaves the connected stores to their owner.
+  const stopped = plugin?.state === 'stopped' || !entitled;
+  const canConnect = canSetUp && entitled;
+  const list = useNextStoreFocus(stores);
   // Each OpenCart store is a connection of its own, and none is looked for in the background.
   const severalStores = provider === 'opencart';
 
@@ -58,7 +62,7 @@ export function StorePanel({ workspaceId, plugin, canSetUp = true, onChanged, pr
   );
 
   if (stores.length === 0) {
-    if (readOnly) {
+    if (!canConnect) {
       const { title, body } = words(plugin?.blockedReason ?? 'plan_locked');
       return <Notice tone="neutral" title={title}><p>{body}</p></Notice>;
     }
@@ -79,7 +83,7 @@ export function StorePanel({ workspaceId, plugin, canSetUp = true, onChanged, pr
   }
 
   return (
-    <div className="space-y-4">
+    <div ref={list} className="space-y-4">
       {stores.map((store) => (
         <StoreCard
           key={store.id}
@@ -88,18 +92,37 @@ export function StorePanel({ workspaceId, plugin, canSetUp = true, onChanged, pr
           store={store}
           oneOfSeveral={stores.length > 1}
           features={features}
-          readOnly={readOnly}
+          stopped={stopped}
+          canSetUp={canConnect}
           packagePath={packageFor(store)}
           refresh={refresh}
         />
       ))}
-      {severalStores && !readOnly && (
+      {severalStores && canConnect && (
         <Panel className="space-y-4 sm:p-5">
-          <SectionHeading icon={PlugZap} title={t('plugins.opencart.connect.title')} action={lookAgain} />
+          <SectionHeading icon={PlugZap} wrap title={t('plugins.opencart.connect.title')} action={lookAgain} />
           <p className="text-sm leading-relaxed text-muted-foreground">{t('plugins.opencart.connect.body')}</p>
           {slots.download}
         </Panel>
       )}
     </div>
   );
+}
+
+/**
+ * A store that was disconnected takes the button that had the keyboard with
+ * it: the store that is in its place then gets it. The last one leaves that to
+ * the page (pagePlace.ts).
+ */
+function useNextStoreFocus(stores: readonly StoreConnection[]) {
+  const list = useRef<HTMLDivElement>(null);
+  const shown = useRef<readonly string[]>([]);
+  useEffect(() => {
+    const gone = shown.current.findIndex((id) => stores.every((store) => store.id !== id));
+    shown.current = stores.map((store) => store.id);
+    if (gone < 0 || document.activeElement !== document.body) return;
+    const cards = list.current?.querySelectorAll<HTMLElement>('[data-store]');
+    cards?.[Math.min(gone, cards.length - 1)]?.focus();
+  }, [stores]);
+  return list;
 }

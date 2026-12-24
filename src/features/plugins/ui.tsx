@@ -8,7 +8,7 @@
  * callCenterUi.tsx): semantic colours only, so light, dark and every panel
  * theme are served without variants here.
  */
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   AlertTriangle, Ban, Check, Clock, Copy, Download, Eye, EyeOff, Info, ListChecks, Loader2, Lock, PauseCircle, Wrench,
   type LucideIcon,
@@ -25,6 +25,7 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import type { PluginState } from '../../../shared/plugins/state';
+import { useFocusReturn } from './useFocusReturn';
 
 const STATE_LOOK: Record<PluginState, { tone: Tone; icon?: LucideIcon }> = {
   coming_soon: { tone: 'neutral', icon: Clock },
@@ -45,9 +46,11 @@ const STATE_LOOK: Record<PluginState, { tone: Tone; icon?: LucideIcon }> = {
  */
 export function StateChip({ state, className }: { state: PluginState; className?: string }) {
   const { t } = useTranslation();
-  const { tone, icon } = STATE_LOOK[state];
+  const look = STATE_LOOK[state];
+  // A state added after this panel was opened has no word here; that is no reason to lose the page.
+  if (!look) return null;
   return (
-    <StatusChip tone={tone} icon={icon} dot={!icon} className={className}>
+    <StatusChip tone={look.tone} icon={look.icon} dot={!look.icon} className={className}>
       <span className="text-foreground">{t(`plugins.state.${state}`)}</span>
     </StatusChip>
   );
@@ -128,8 +131,10 @@ export function CopyField({ label, value, hint, className }: { label: string; va
         />
         <Button type="button" variant="outline" size="sm" className="h-10 shrink-0 gap-1.5" onClick={() => void copy()} aria-label={`${t('plugins.field.copy')}: ${label}`}>
           {copied ? <Check className="h-4 w-4 text-success" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />}
-          <span aria-live="polite">{t(copied ? 'plugins.field.copied' : 'plugins.field.copy')}</span>
+          {t(copied ? 'plugins.field.copied' : 'plugins.field.copy')}
         </Button>
+        {/* Beside the button: what changes inside one that has a name of its own is not always read out. */}
+        <span role="status" className="sr-only">{copied ? `${t('plugins.field.copied')}: ${label}` : ''}</span>
       </div>
       {hint && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
     </div>
@@ -180,7 +185,8 @@ export function ConnectField({ label, value, onChange, hint, error, secret = fal
           inputMode={inputMode}
           maxLength={maxLength}
           disabled={disabled}
-          autoComplete="off"
+          // Chrome fills a saved password in where this only says "off".
+          autoComplete={secret ? 'one-time-code' : 'off'}
           autoCapitalize="off"
           autoCorrect="off"
           spellCheck={false}
@@ -194,8 +200,7 @@ export function ConnectField({ label, value, onChange, hint, error, secret = fal
           <button
             type="button"
             onClick={() => setShown((v) => !v)}
-            aria-label={t(shown ? 'plugins.field.hide' : 'plugins.field.show')}
-            aria-pressed={shown}
+            aria-label={`${t(shown ? 'plugins.field.hide' : 'plugins.field.show')}: ${label}`}
             // The field is always left to right, so its button is on the right.
             className="absolute right-0 top-0 flex h-full w-10 items-center justify-center text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
@@ -237,6 +242,11 @@ export function FactList({ facts, className }: { facts: readonly (Fact | null | 
   );
 }
 
+/** The button that ends a connection or removes a plugin: one look on every page. */
+export function EndingButton({ className, ...props }: ComponentProps<typeof Button>) {
+  return <Button type="button" variant="outline" className={cn('border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive', className)} {...props} />;
+}
+
 /**
  * The question before something stops or is deleted. Stays open, with its
  * button busy, until the work is done; `onConfirm` decides what is next.
@@ -255,9 +265,10 @@ export function ConfirmDialog({ open, onOpenChange, title, description, children
   onConfirm: () => void;
 }) {
   const { dir } = useTranslation();
+  const focusReturn = useFocusReturn();
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <AlertDialogContent dir={dir} className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-xl">
+      <AlertDialogContent dir={dir} className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto rounded-xl" {...focusReturn}>
         <AlertDialogHeader className="text-start">
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription className="leading-relaxed">{description}</AlertDialogDescription>

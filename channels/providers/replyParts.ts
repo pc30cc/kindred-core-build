@@ -33,13 +33,17 @@ export function splitText(text: string, limit: number, sizeOf: (character: strin
   return parts;
 }
 
-/** The best place to cut at or before `end` that leaves the part at least half full. */
+/** The best place to cut at or before `end`: one that leaves the part at least half full, if there is any. */
 function lastBoundary(text: string, end: number): number {
   for (const boundary of ['\n\n', '\n', ' ']) {
     const at = text.lastIndexOf(boundary, end);
     if (at >= end / 2) return at;
   }
-  return end;
+  // The word that does not fit is a long one, a link most likely, which opens nothing in two halves.
+  const wordsEnd = Math.max(text.lastIndexOf('\n', end), text.lastIndexOf(' ', end));
+  if (wordsEnd > 0) return wordsEnd;
+  // Not inside an emoji, or between a letter and its marks.
+  return new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text).containing(end)?.index || end;
 }
 
 type SentMessage = { message_id: number | string };

@@ -11,13 +11,15 @@ import { usePluginErrors } from '../pluginErrors';
 import { usePluginNames } from '../pluginNames';
 import { mailPluginOf } from './mailboxes';
 
-export function MailboxSignInButton({ workspaceId, pluginId, returnTo, size, variant, children }: {
+export function MailboxSignInButton({ workspaceId, pluginId, returnTo, size, variant, disabled = false, children }: {
   workspaceId: string;
   pluginId: string;
   /** 'plugins' for the plugin's page; the Email page otherwise. */
   returnTo?: 'plugins';
   size?: 'sm' | 'lg';
   variant?: 'outline';
+  /** A sign-in is being finished already. */
+  disabled?: boolean;
   children: ReactNode;
 }) {
   const { nameOf } = usePluginNames();
@@ -43,7 +45,7 @@ export function MailboxSignInButton({ workspaceId, pluginId, returnTo, size, var
   };
 
   return (
-    <Button type="button" size={size} variant={variant} disabled={leaving} onClick={() => void leave()}>
+    <Button type="button" size={size} variant={variant} disabled={leaving || disabled} onClick={() => void leave()}>
       {leaving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Mail className="h-4 w-4" aria-hidden />}
       {children}
     </Button>

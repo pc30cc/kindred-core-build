@@ -3,12 +3,12 @@
  * message, the menu and every text. The messages and the menu share one
  * draft and one save, so neither can overwrite the other.
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from '@/i18n';
 import type { Locale } from '@/i18n/config';
-import { pluginsApi, type TelegramHandlingMode, type TelegramSettings, type TelegramStatus } from '@/lib/plugins-api';
+import { pluginsApi, type TelegramHandlingMode, type TelegramSettings } from '@/lib/plugins-api';
 import { toast } from '@/lib/toast';
-import { usePluginErrors, type PluginErrorWords } from '../pluginErrors';
+import type { PluginErrorWords } from '../pluginErrors';
 import type { CommandKey, TextKey } from './messenger';
 import { botStatusKey } from './useBotStatus';
 import { same, useDraft } from './useDraft';
@@ -25,7 +25,7 @@ export interface SettingsForm {
   setMenu: (menu: Partial<TelegramSettings['menu']>) => void;
   setText: (locale: Locale, key: TextKey, text: string) => void;
   setLabel: (locale: Locale, key: CommandKey, label: string) => void;
-  save: () => void;
+  save: () => Promise<void>;
   discard: () => void;
 }
 
@@ -53,6 +53,8 @@ function withStartingTexts(settings: TelegramSettings, defaults: TelegramSetting
   };
 }
 
+const PARTS = ['handlingMode', 'menu', 'locales', 'commandLocales'] as const;
+
 export function useSettingsForm({ workspaceId, provider, name, saved, defaults }: {
   workspaceId: string;
   provider: string;
@@ -62,46 +64,29 @@ export function useSettingsForm({ workspaceId, provider, name, saved, defaults }
 }): SettingsForm {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const { words } = usePluginErrors(name);
-  const { values, dirty, change, discard } = useDraft(workspaceId, provider, 'settings', saved);
+  const { change, save, ...draft } = useDraft({ workspaceId, provider, name, part: 'settings', saved });
 
-  const save = useMutation({
-    mutationFn: async () => {
-      const next = withStartingTexts(values, defaults);
-      // Whole parts, and only those that changed: the server keeps the rest.
-      const parts = (['handlingMode', 'menu', 'locales', 'commandLocales'] as const).filter((part) => !same(next[part], saved[part]));
-      if (!parts.length) return saved;
-      const { settings } = await pluginsApi.updateSettings(
-        workspaceId,
-        provider,
-        Object.fromEntries(parts.map((part) => [part, next[part]])),
-      );
-      return settings ?? next;
-    },
-    onSuccess: (settings) => {
-      const statusKey = botStatusKey(provider, workspaceId);
-      client.setQueryData<TelegramStatus>(statusKey, (status) => status && { ...status, settings });
-      discard();
-      toast.success(t('plugins.messenger.save.done'));
-      // The server may have taken the AI assistant out again; the status says why.
-      void client.invalidateQueries({ queryKey: statusKey });
-    },
-  });
+  const send = async (edited: TelegramSettings, now: TelegramSettings): Promise<TelegramSettings> => {
+    const next = withStartingTexts(edited, defaults);
+    // Whole parts, because an API from before this panel puts them in the place of the saved ones.
+    const parts = PARTS.filter((part) => !same(next[part], now[part]));
+    if (!parts.length) return now;
+    const { settings } = await pluginsApi.updateSettings(workspaceId, provider, Object.fromEntries(parts.map((part) => [part, next[part]])));
+    return settings ?? next;
+  };
 
   return {
-    values,
+    ...draft,
     defaults,
-    dirty,
-    saving: save.isPending,
-    problem: save.error ? words(save.error) : null,
     setHandlingMode: (handlingMode) => change({ handlingMode }),
     setMenu: (menu) => change({ menu }),
     setText: (locale, key, text) => change({ locales: { [locale]: { [key]: text } } }),
     setLabel: (locale, key, label) => change({ commandLocales: { [locale]: { [key]: label } } }),
-    save: () => save.mutate(),
-    discard: () => {
-      save.reset();
-      discard();
+    save: async () => {
+      if (!(await save(send))) return;
+      toast.success(t('plugins.messenger.save.done'));
+      // The server may have taken the AI assistant out again; the status says why.
+      void client.invalidateQueries({ queryKey: botStatusKey(provider, workspaceId) });
     },
   };
 }

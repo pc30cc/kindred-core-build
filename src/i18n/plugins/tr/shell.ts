@@ -51,6 +51,7 @@ export const pluginsShellTr: typeof pluginsShellEn = {
   },
   attentionBanner: {
     title: 'Bazı eklentiler ilginizi bekliyor',
+    titleOne: '{{name}} ilginizi bekliyor',
     open: 'İncele: {{name}}',
   },
   list: {
@@ -102,7 +103,7 @@ export const pluginsShellTr: typeof pluginsShellEn = {
     done: '{{name}} kuruldu. Şimdi bağlayın.',
   },
   switch: {
-    label: '{{name}} eklentisini aç veya kapat',
+    label: 'Aç veya kapat: {{name}}',
     on: 'Açık',
     off: 'Kapalı',
     turnOn: 'Aç',
@@ -110,17 +111,19 @@ export const pluginsShellTr: typeof pluginsShellEn = {
     turnedOff: '{{name}} kapatıldı.',
     confirmTitle: '{{name}} kapatılsın mı?',
     confirmBody: 'Kapalıyken bu yoldan hiçbir şey alınmaz veya gönderilmez. Bağlantı ve ayarlar korunur; istediğiniz zaman yeniden açabilirsiniz.',
+    confirmBodyStore: 'Kapalıyken yapay zekâ asistanı onu okumaz. Bağlantı ve ayarlar korunur; istediğiniz zaman yeniden açabilirsiniz.',
     confirm: 'Kapat',
     cancel: 'Açık kalsın',
   },
   remove: {
     title: 'Eklentiyi kaldır',
-    body: 'Bu çalışma alanında {{name}} artık gerekmiyorsa. Yalnızca bir süre durdurmak istiyorsanız kapatın.',
+    body: 'Bu çalışma alanında {{name}} artık gerekmiyorsa buradan kaldırabilirsiniz.',
+    switchOffInstead: 'Yalnızca bir süre durdurmak istiyorsanız kapatın.',
     bodyNotConnected: '{{name}} kurulumundan vazgeçtiyseniz onu bu çalışma alanından çıkarın.',
     action: 'Eklentiyi kaldır',
     confirmTitle: '{{name}} bu çalışma alanından kaldırılsın mı?',
     confirmBody: 'Bu eklentinin bağlantısı sonlandırılır. Yeniden kullanmak için kurup baştan bağlamanız gerekir.',
-    confirmBodyNotConnected: 'Henüz bir hesap bağlı olmadığı için hiçbir şey kaybolmaz. İstediğiniz zaman yeniden kurabilirsiniz.',
+    confirmBodyNotConnected: 'Bağlı bir hesap olmadığı için hiçbir şey kaybolmaz. İstediğiniz zaman yeniden kurabilirsiniz.',
     confirm: 'Eklentiyi kaldır',
     cancel: 'Vazgeç',
     done: '{{name}} kaldırıldı.',
@@ -129,10 +132,12 @@ export const pluginsShellTr: typeof pluginsShellEn = {
     paused: {
       title: '{{name}} kapalı',
       body: 'Siz açana kadar bu yoldan hiçbir şey alınmaz veya gönderilmez. Bağlantı ve ayarlar korunuyor.',
+      bodyStore: 'Siz açana kadar yapay zekâ asistanı onu okumaz. Bağlantı ve ayarlar korunuyor.',
     },
     stopped: {
       title: 'Planınızda artık {{name}} yok',
       body: 'Bu yoldan hiçbir şey alınmıyor veya gönderilmiyor. Bağlantı ve ayarlar korunuyor; planınız içerdiğinde yeniden çalışır.',
+      bodyStore: 'Yapay zekâ asistanı artık onu okumuyor. Bağlantı ve ayarlar korunuyor; planınız içerdiğinde yeniden çalışır.',
     },
     locked: {
       title: '{{name}} mevcut planınızda yok',
@@ -197,12 +202,12 @@ export const pluginsShellTr: typeof pluginsShellEn = {
     loadFailed: 'Etkinlik yüklenemedi.',
     attempts: '{{count}} deneme',
     event: {
-      inbound: 'Mesaj alındı',
-      outbound: 'Mesaj gönderildi',
+      inbound: 'Gelen mesaj',
+      outbound: 'Giden mesaj',
       action: 'Tepki, okundu bilgisi veya menü',
       connection: 'Bağlantı işlemi',
-      file: 'Dosya alındı',
-      check: 'Posta kutusu denetlendi',
+      file: 'Müşteriden dosya',
+      check: 'Posta kutusu denetimi',
       other: 'Diğer işlem',
     },
     status: {

@@ -85,7 +85,9 @@ export async function callGraph<T = unknown>(
     });
     raw = await response.text();
   } catch (err) {
-    throw transportFailure(`${label} transport failure on ${path}: ${redactToken(String((err as Error).message))}`, response);
+    // A question whose answer was lost has done nothing yet: only a POST can be done by then.
+    const done = method === 'POST' ? response : null;
+    throw transportFailure(`${label} transport failure on ${path}: ${redactToken(String((err as Error).message))}`, done);
   }
 
   let parsed: { error?: GraphError } | null = null;

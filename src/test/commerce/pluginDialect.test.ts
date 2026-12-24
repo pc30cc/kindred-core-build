@@ -9,14 +9,15 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createHash, createHmac } from 'node:crypto';
+import type { CommerceHttpRequest } from '../../../server/services/commerce/httpClient';
 
 interface Sent { url: string; headers: Record<string, string>; body?: string }
 const sent: Sent[] = [];
 let answers: Array<{ status: number; json: unknown }> = [];
 
 vi.mock('../../../server/services/commerce/httpClient.js', () => ({
-  commerceHttpRequest: async (req: Sent) => {
-    sent.push({ url: req.url, headers: req.headers, body: req.body });
+  commerceHttpRequest: async (req: CommerceHttpRequest) => {
+    sent.push({ url: req.url, headers: typeof req.headers === 'function' ? req.headers() : req.headers, body: req.body });
     const next = answers.shift();
     if (!next) throw new Error('no answer queued');
     return { bytes: 10, ...next };

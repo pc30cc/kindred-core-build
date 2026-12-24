@@ -18,12 +18,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 type Row = Record<string, unknown>;
 interface MockQueryBuilder {
   select: () => MockQueryBuilder;
-  eq: () => MockQueryBuilder;
+  eq: (column: string, value: unknown) => MockQueryBuilder;
+  in: (column: string, values: unknown[]) => Promise<{ data: Row[]; error: null }>;
   order: () => MockQueryBuilder;
   limit: () => MockQueryBuilder;
   maybeSingle: () => Promise<{ data: Row | null; error: null }>;
   insert: (payload: Row) => { select: () => { single: () => Promise<{ data: Row | null; error: null }> } };
-  update: (patch: Row) => { eq: () => Promise<{ data: null; error: null }> };
+  update: (patch: Row) => { eq: (column: string, value: unknown) => Promise<{ data: null; error: null }> };
 }
 
 const state: {
@@ -38,17 +39,23 @@ const state: {
 
 const sbMock = {
   from: (table: string) => {
+    let wanted: unknown = null;
+    const file = (id: unknown) => state.attachmentRows.find((row) => row.id === id);
     const builder: MockQueryBuilder = {
       select: () => builder,
-      eq: () => builder,
+      eq: (_column, value) => { wanted = value; return builder; },
+      in: async (_column, ids) => ({ data: ids.map(file).filter((row): row is Row => !!row), error: null }),
       order: () => builder,
       limit: () => builder,
-      maybeSingle: async () => ({ data: table === 'conversation_messages' ? state.message : null, error: null }),
+      maybeSingle: async () => ({
+        data: table === 'conversation_messages' ? state.message : table === 'conversation_attachments' ? file(wanted) ?? null : null,
+        error: null,
+      }),
       insert: (payload: Row) => ({
         select: () => ({
           single: async () => {
             if (table === 'conversation_attachments') {
-              const row: Row = { id: `att-${state.attachmentRows.length + 1}`, ...payload };
+              const row: Row = { ...payload };
               state.attachmentRows.push(row);
               return { data: row, error: null };
             }
@@ -57,11 +64,8 @@ const sbMock = {
         }),
       }),
       update: (patch: Row) => ({
-        eq: async () => {
-          if (table === 'conversation_attachments') {
-            const row = state.attachmentRows[state.attachmentRows.length - 1];
-            if (row) Object.assign(row, patch);
-          }
+        eq: async (_column, id) => {
+          if (table === 'conversation_attachments') Object.assign(file(id) ?? {}, patch);
           if (table === 'conversation_messages' && state.message) Object.assign(state.message, patch);
           return { data: null, error: null };
         },
@@ -282,6 +286,48 @@ describe('persistInboundAttachment (Core owns validation + storage)', () => {
     expect(state.attachmentRows[0].status).toBe('failed');
   });
 
+  describe('handed over again (the answer of the first time was lost)', () => {
+    const file = {
+      workspaceId: baseInput.workspaceId, conversationId: 'conv-1', messageId: 'msg-1',
+      fileId: 'f1', kind: 'photo', fileName: 'receipt.jpg', mimeType: 'image/jpeg', bytes: bytes(10),
+    };
+
+    it('a file that is here already is not stored a second time', async () => {
+      const first = await persistInboundAttachment(CONFIG, file);
+      const again = await persistInboundAttachment(CONFIG, file);
+      expect(again).toEqual(first);
+      expect(again).toMatchObject({ status: 'stored', attachmentId: expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/) });
+      expect(state.attachmentRows).toHaveLength(1);
+      expect(uploadFileMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('one that was not finished is finished, whatever room is left by now', async () => {
+      state.uploadOk = false;
+      expect(await persistInboundAttachment(CONFIG, file)).toMatchObject({ status: 'failed', temporary: true });
+      const key = state.attachmentRows[0].storage_path;
+
+      state.uploadOk = true;
+      state.gateAllow = false;
+      expect(await persistInboundAttachment(CONFIG, file)).toMatchObject({ status: 'stored' });
+      expect(state.attachmentRows).toMatchObject([{ status: 'uploaded', storage_path: key, error_message: null }]);
+      expect(uploadFileMock.mock.lastCall?.[1]).toMatchObject({ fileKey: key });
+    });
+
+    it('two files of a message, and one file of two messages, are files of their own', async () => {
+      await persistInboundAttachment(CONFIG, file);
+      await persistInboundAttachment(CONFIG, { ...file, fileId: 'f2' });
+      await persistInboundAttachment(CONFIG, { ...file, messageId: 'msg-2' });
+      expect(new Set(state.attachmentRows.map((row) => row.id)).size).toBe(3);
+    });
+
+    it('only what may be over in a moment is worth another try', async () => {
+      state.gateAllow = false;
+      expect(await persistInboundAttachment(CONFIG, file)).not.toHaveProperty('temporary');
+      expect(await persistInboundAttachment(CONFIG, { ...file, mimeType: 'application/zip' })).not.toHaveProperty('temporary');
+      expect(await persistInboundAttachment(CONFIG, { ...file, bytes: bytes(HARD_MAX_BYTES + 1) })).not.toHaveProperty('temporary');
+    });
+  });
+
   it('never leaks a bot token into a row or an outcome', async () => {
     const outcome = await persistInboundAttachment(CONFIG, {
       workspaceId: '11111111-1111-1111-1111-111111111111',
@@ -327,7 +373,7 @@ describe('what a received file is', () => {
   it('keeps a readable name with an extension, whatever the provider sent', async () => {
     const stored = async (input: { kind: string; fileName?: string; filePath?: string; mimeType?: string; bytes: Buffer }) =>
       (await persistInboundAttachment(CONFIG, {
-        workspaceId: baseInput.workspaceId, conversationId: 'conv-1', messageId: 'msg-1', fileId: 'f1', ...input,
+        workspaceId: baseInput.workspaceId, conversationId: 'conv-1', messageId: 'msg-1', fileId: input.filePath ?? 'f1', ...input,
       })).fileName;
     expect(await stored({ kind: 'photo', filePath: 'v/12_n?token=secret', bytes: jpeg })).toBe('12_n.jpg');
     expect(await stored({ kind: 'photo', filePath: 'media/AbC.jpg:large', bytes: jpeg })).toBe('AbC.jpg');
@@ -388,6 +434,18 @@ describe('what the message says of its files', () => {
       { fileId: 'f1', status: 'failed' }, { fileId: 'f2', status: 'failed' },
     ]);
     expect(state.message?.body).toContain('📎');
+  });
+
+  it('and says of a file that is here all the same that it is', async () => {
+    const stored = await persistInboundAttachment(CONFIG, { ...baseInput, fileId: 'f1', kind: 'photo', mimeType: 'image/jpeg', bytes: bytes(10) });
+    await recordMediaFetchFailure(CONFIG, {
+      workspace_id: baseInput.workspaceId,
+      request: { message_id: 'msg-1', attachments: [{ file_id: 'f1', kind: 'photo' }, { file_id: 'f2', kind: 'video' }] },
+    }, 'operation_abandoned');
+    expect(state.message?.metadata).toMatchObject({
+      attachment_id: stored.attachmentId,
+      attachments: [{ fileId: 'f1', status: 'stored' }, { fileId: 'f2', status: 'failed' }],
+    });
   });
 
   it('a message that is gone is nobody\'s to write to', async () => {

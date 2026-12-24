@@ -1395,7 +1395,10 @@ async function handleJob(job: ChannelJob): Promise<void> {
       if (!operationId) {
         throw Object.assign(new Error('provider operation job without operation_id'), { permanent: true });
       }
-      await executeProviderOperation(operationContext(), operationId);
+      await executeProviderOperation(operationContext(), operationId, {
+        integrationId: job.integration_id,
+        mayRunAgain: job.attempt_count < job.max_attempts,
+      });
       return;
     }
 
@@ -1462,6 +1465,9 @@ async function processBatch(): Promise<number> {
   for (const [position, job] of jobs.entries()) {
     const startedAt = Date.now();
     try {
+      // Those before it may have taken longer than the claim lasts, and a
+      // second worker (there are two during a deploy) has this one by now.
+      if (position > 0) await keepClaim(job);
       await handleJob(job);
       await completeChannelJob(sb, job);
       await recordAttempt(sb, job.id, job.attempt_count, 'succeeded', { latencyMs: Date.now() - startedAt });

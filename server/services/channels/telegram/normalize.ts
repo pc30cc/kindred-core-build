@@ -14,7 +14,7 @@ import type { NormalizedInboundMessage } from '../inboundProcessing.js';
 import { botProvider } from '../../../../shared/channels/botProviders.js';
 import { isButtonOf } from '../../../../shared/channels/buttonTitle.js';
 import {
-  checklistText, contactCardText, placeText, pollText, richMessageParts, type BotFile, type MessageNotice,
+  checklistText, contactCardText, placeText, pollText, richMessageParts, textWithLinks, type BotFile, type MessageNotice,
 } from '../messageParts.js';
 import { TELEGRAM_CALLBACK_PREFIX } from './menu.js';
 
@@ -98,7 +98,9 @@ type BotMessage = OtherParts & Partial<Record<(typeof NOT_FOR_BOTS)[number], unk
   };
   date?: number;
   text?: string;
+  entities?: unknown;
   caption?: string;
+  caption_entities?: unknown;
   /** What Telegram's rich text editor makes, instead of `text` (messageParts.ts). */
   rich_message?: { blocks?: unknown };
   photo?: BotFile[];
@@ -170,7 +172,7 @@ export function normalizeTelegramUpdate(update: BotUpdate, ctx: Ctx): Normalized
   for (const { kind, media } of rich?.files ?? []) addFile(kind, media);
 
   const text = sanitizeText([
-    message.text ?? message.caption,
+    textWithLinks(message.text ?? message.caption, message.entities ?? message.caption_entities),
     rich?.text,
     ...otherPartsText(message, message !== update.message),
     sticker && !stickerPicture?.file_id ? sticker.emoji : null,
@@ -180,8 +182,9 @@ export function normalizeTelegramUpdate(update: BotUpdate, ctx: Ctx): Normalized
     ?? (NOT_FOR_BOTS.some((kind) => message[kind]) || (empty && (rich || message.checklist)) ? { kind: 'unsupported' } : null);
   if (empty && !notice) return null;
 
+  const provider = ctx.provider ?? 'telegram';
   return {
-    provider: ctx.provider ?? 'telegram',
+    provider,
     workspaceId: ctx.workspaceId,
     integrationId: ctx.integrationId,
     providerEventId: String(updateId),

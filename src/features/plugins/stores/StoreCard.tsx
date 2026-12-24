@@ -13,16 +13,19 @@ import type { StoreConnection, StoreFeatures, StoreProvider } from './api';
 import { StoreActions } from './StoreActions';
 import { StoreNotices } from './StoreNotices';
 import { StorePermissions } from './StorePermissions';
-import { copiesProducts, healthLook, lastCheckOf, needsUpdate, storeName } from './storeState';
+import { copiesProducts, healthLook, isCopyDue, lastCheckOf, needsUpdate, storeName } from './storeState';
 
-export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features, readOnly, packagePath, refresh }: {
+export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features, stopped, canSetUp, packagePath, refresh }: {
   workspaceId: string;
   provider: StoreProvider;
   store: StoreConnection;
   /** Beside other stores of the same plugin: it gets a switch of its own. */
   oneOfSeveral: boolean;
   features: StoreFeatures;
-  readOnly: boolean;
+  /** The plan stops it: nothing is read from it, and it can only be let go. */
+  stopped: boolean;
+  /** It can be connected, or switched on again, now. */
+  canSetUp: boolean;
   /** The package of our plugin that fits this store. */
   packagePath: string;
   refresh: () => Promise<void>;
@@ -31,19 +34,19 @@ export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features
   const name = storeName(store);
   const { health, tone } = healthLook(store);
   const paused = !!store.paused;
+  const off = stopped || paused;
   const updating = runsPreviousBuild(store.plugin_edition) || needsUpdate(store);
+  const state = stopped ? 'plugins.state.stopped' : paused ? 'plugins.state.paused' : (`plugins.stores.health.${health}` as const);
 
   return (
-    <Panel className="space-y-5 sm:p-5" data-store={store.id}>
-      <SectionHeading
-        icon={Store}
-        title={store.store_name || <span dir="ltr" data-latin-digits>{name}</span>}
-        action={
-          <StatusChip tone={paused ? 'neutral' : tone} dot>
-            <span className="text-foreground">{t(paused ? 'plugins.state.paused' : `plugins.stores.health.${health}`)}</span>
-          </StatusChip>
-        }
-      />
+    <Panel role="group" aria-label={name} tabIndex={-1} data-store={store.id} className="space-y-5 outline-none sm:p-5">
+      {/* Where the two do not fit on one line the state goes under the name, which tells the stores apart. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <SectionHeading icon={Store} wrap className="min-w-0 max-w-full" title={store.store_name || <span dir="ltr" data-latin-digits>{name}</span>} />
+        <StatusChip tone={off ? 'neutral' : tone} dot>
+          <span className="text-foreground">{t(state)}</span>
+        </StatusChip>
+      </div>
       {oneOfSeveral && (
         <div className="flex items-center justify-between gap-4 rounded-lg border border-border/70 bg-muted/30 px-3 py-2.5">
           <span className="text-sm text-foreground">{t('plugins.stores.useStore')}</span>
@@ -52,27 +55,27 @@ export function StoreCard({ workspaceId, provider, store, oneOfSeveral, features
             pluginId={provider}
             accounts={[{ connectionId: store.id, label: name, name: null, connectedAt: null, lastActivityAt: null, paused, problem: null }]}
             store={{ connectionId: store.id, label: name }}
-            disabled={readOnly}
+            disabled={stopped || (paused && !canSetUp)}
           />
         </div>
       )}
-      <StoreNotices provider={provider} store={store} packagePath={packagePath} />
-      <StoreFacts provider={provider} store={store} />
+      <StoreNotices provider={provider} store={store} off={off} packagePath={packagePath} />
+      <StoreFacts provider={provider} store={store} off={off} />
       <StoreActions
         workspaceId={workspaceId}
         provider={provider}
         store={store}
-        readOnly={readOnly}
+        off={off}
         // Offered beside the news of an update, and under the stores of OpenCart.
         packagePath={updating || provider === 'opencart' ? null : packagePath}
         refresh={refresh}
       />
-      <StorePermissions workspaceId={workspaceId} provider={provider} store={store} features={features} readOnly={readOnly} refresh={refresh} />
+      <StorePermissions workspaceId={workspaceId} provider={provider} store={store} features={features} disabled={stopped} refresh={refresh} />
     </Panel>
   );
 }
 
-function StoreFacts({ provider, store }: { provider: StoreProvider; store: StoreConnection }) {
+function StoreFacts({ provider, store, off }: { provider: StoreProvider; store: StoreConnection; off: boolean }) {
   const { t, locale } = useTranslation();
   const version = (label: string, value: string | null | undefined): Fact | false => !!value && { label, value, code: true };
   const checkedAt = lastCheckOf(store);
@@ -104,11 +107,16 @@ function StoreFacts({ provider, store }: { provider: StoreProvider; store: Store
         version(t('plugins.stores.facts.woocommerce'), store.woocommerce_version),
         provider !== 'woocommerce' && version(t(`plugins.stores.facts.${provider}`), store.platform_version),
         version(t('plugins.stores.facts.plugin'), store.connector_version),
-        typeof store.product_count === 'number' && {
+        // While they are first copied it knows none of them, whatever their number so far.
+        typeof store.product_count === 'number' && store.catalog_ready !== false && {
           label: t('plugins.stores.facts.products'),
           value: new Intl.NumberFormat(locale).format(store.product_count),
         },
-        copiesProducts(provider) && store.sync !== undefined && { label: t('plugins.stores.facts.lastCopy'), value: lastCopy() },
+        // Nothing is copied from a store that is off, whatever was on its way.
+        copiesProducts(provider) && store.sync !== undefined && !(off && isCopyDue(store)) && {
+          label: t('plugins.stores.facts.lastCopy'),
+          value: lastCopy(),
+        },
       ]}
     />
   );

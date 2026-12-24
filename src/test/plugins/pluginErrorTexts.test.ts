@@ -17,7 +17,7 @@ import { pluginsErrorsTr } from '@/i18n/plugins/tr/errors';
 import { GMAIL_ERROR_CODES } from '../../../server/services/channels/gmail/types';
 import { YAHOO_ERROR_CODES } from '../../../server/services/channels/yahoo/types';
 import type { ConnectionHealthState } from '../../../shared/commerce/types';
-import { PLUGIN_ERROR_KEYS, pluginErrorKeyOf } from '../../../shared/plugins/errorCodes';
+import { isConnectionErrorCode, PLUGIN_ERROR_KEYS, pluginErrorKeyOf } from '../../../shared/plugins/errorCodes';
 import { PLUGIN_BLOCK_REASONS, storeProblemOf } from '../../../shared/plugins/state';
 
 const DIRECTORIES = [
@@ -79,9 +79,10 @@ const NO_WORDS_NEEDED: Record<string, readonly string[]> = {
     'transport_error', 'unsupported_operation', 'unsupported_provider',
   ],
   'Why one file of a customer did not arrive: said in the conversation.': [
-    'attachment_row_insert_failed', 'file_too_large', 'host_not_allowed', 'invalid_url', 'mime_type_not_allowed',
+    'attachment_row_insert_failed', 'attachment_row_not_finished', 'attachment_row_unreadable', 'file_too_large', 'host_not_allowed', 'invalid_url', 'mime_type_not_allowed',
     'storage_mb_limit_reached', 'too_large', 'upload_failed',
   ],
+  'Why an address may not be called: the store’s own code says it with words.': ['dns_failure'],
   'Not a refusal: how a store was chosen, what a delivery report changed, what an open Inbox is told.': [
     'already_terminal', 'attachments_updated', 'contact_updated', 'not_failable', 'only_one', 'other_site', 'out_of_order', 'outbound_delivery_failed',
     'page_origin', 'switched_off',
@@ -119,7 +120,7 @@ describe('the codes the server can answer with', () => {
       connected: true, degraded: true, reconnecting: true, authentication_error: true, plugin_outdated: true,
       protocol_mismatch: true, stale_origin: true, offline: true,
     };
-    const problems = Object.keys(states).map(storeProblemOf).filter((problem) => problem !== null);
+    const problems = Object.keys(states).map((health) => storeProblemOf(health)).filter((problem) => problem !== null);
     expect(problems.length).toBeGreaterThan(0);
     expect([...PLUGIN_BLOCK_REASONS, ...problems].filter((code) => !pluginErrorKeyOf(code))).toEqual([]);
   });
@@ -133,6 +134,19 @@ const TEXTS = Object.entries(LOCALES).flatMap(([locale, entries]) =>
   ]),
 );
 const offenders = (test: (text: string, locale: string) => boolean) => TEXTS.filter(({ text, locale }) => test(text, locale)).map(({ at, text }) => `${at}: ${text}`);
+
+it('tells a refusal of the whole account from one customer who cannot be reached', () => {
+  const account = [
+    'telegram_401', 'whatsapp_190', 'whatsapp_10', 'whatsapp_133010', 'whatsapp_368', 'whatsapp_131031', 'whatsapp_131037', 'whatsapp_131042',
+    'instagram_190', 'instagram_368', 'x_credits_exhausted', 'x_access_withdrawn',
+  ];
+  const customer = [
+    'telegram_403', 'whatsapp_131047', 'whatsapp_130497', 'whatsapp_131030', 'instagram_551', 'x_recipient_refused', 'x_message_refused',
+    'file_not_accepted', 'telegram_429', 'whatsapp_131016', 'something_new', '', null,
+  ];
+  expect(account.filter((code) => !isConnectionErrorCode(code))).toEqual([]);
+  expect(customer.filter(isConnectionErrorCode)).toEqual([]);
+});
 
 describe('the words', () => {
   it.each(Object.keys(LOCALES) as Array<keyof typeof LOCALES>)('%s: a title and a sentence for every key', (locale) => {

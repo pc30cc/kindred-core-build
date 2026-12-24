@@ -4,7 +4,7 @@
  * is the server's answer (shared/plugins/state.ts); this page only shows it.
  */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Puzzle, Search, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusChip } from '@/features/calls/callCenterUi';
 import { byDisplayOrder, PLUGIN_GROUPS, pluginGroupOf, type PluginGroup } from '@/features/plugins/display';
+import { useListPlace } from '@/features/plugins/pagePlace';
 import { PluginCard } from '@/features/plugins/PluginCard';
 import { usePluginNames } from '@/features/plugins/pluginNames';
 import { Notice } from '@/features/plugins/ui';
@@ -35,7 +36,9 @@ export default function PluginsPage() {
   const { data, isError, refetch } = usePluginCatalog(workspaceId);
   const { nameOf, descriptionOf } = usePluginNames();
   const [search, setSearch] = useState('');
-  const [group, setGroup] = useState<PluginGroup | 'all'>('all');
+  const [chosen, setGroup] = useState<PluginGroup | 'all'>('all');
+  const page = useRef<HTMLDivElement>(null);
+  useListPlace(page, !!data);
 
   const plugins = useMemo(
     // Defense in depth: the server lists no Bale outside the Iranian edition.
@@ -43,6 +46,9 @@ export default function PluginsPage() {
     [data, edition],
   );
 
+  // Another workspace, or a plugin taken off the list, may leave nothing of the group that was chosen.
+  const groups = PLUGIN_GROUPS.filter((key) => key !== 'comingSoon' && plugins.some((plugin) => pluginGroupOf(plugin) === key));
+  const group = (groups.length > 1 && groups.find((key) => key === chosen)) || 'all';
   const query = foldForSearch(search);
   const shown = useMemo(
     () =>
@@ -59,7 +65,7 @@ export default function PluginsPage() {
   };
 
   return (
-    <div className="space-y-6 animate-fade-in" dir={dir}>
+    <div ref={page} className="space-y-6 animate-fade-in" dir={dir}>
       <div data-page-hero="plugins" className="relative overflow-hidden rounded-2xl border border-border/60 bg-gradient-to-br from-primary/10 via-primary/5 to-transparent p-6 sm:p-8">
         <div className="pointer-events-none absolute -top-16 -end-16 h-56 w-56 rounded-full bg-primary/20 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-20 -start-10 h-48 w-48 rounded-full bg-primary/10 blur-3xl" />
@@ -69,7 +75,7 @@ export default function PluginsPage() {
               <Puzzle className="h-6 w-6 text-primary-foreground" aria-hidden />
             </div>
             <div>
-              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{t('plugins.title')}</h1>
+              <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight outline-none sm:text-3xl">{t('plugins.title')}</h1>
               <p className="mt-1.5 max-w-xl text-sm text-muted-foreground">{t('plugins.subtitle')}</p>
             </div>
           </div>
@@ -90,7 +96,7 @@ export default function PluginsPage() {
       ) : (
         <>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <GroupTabs plugins={plugins} group={group} onChange={setGroup} />
+            <GroupTabs groups={groups} group={group} onChange={setGroup} />
             <SearchField value={search} onChange={setSearch} />
           </div>
 
@@ -128,23 +134,22 @@ const COUNTED = [
   { state: 'available', tone: 'info' },
 ] as const;
 
-/** How many work, how many need someone (only when there are any), how many could be added. */
+/** How many work, how many need someone, how many could be added: each only when there are any. */
 function Counts({ plugins }: { plugins: readonly PluginCatalogItem[] }) {
   const { t } = useTranslation();
-  if (!plugins.length) return null;
+  const counts = COUNTED
+    .map(({ state, tone }) => ({ state, tone, count: plugins.filter((plugin) => plugin.state === state).length }))
+    .filter(({ count }) => count > 0);
+  if (!counts.length) return null;
   return (
     <ul aria-label={t('plugins.count.label')} className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
-      {COUNTED.map(({ state, tone }) => {
-        const count = plugins.filter((plugin) => plugin.state === state).length;
-        if (!count && state === 'attention') return null;
-        return (
-          <li key={state}>
-            <StatusChip tone={tone} dot className="bg-card px-3 py-1 text-xs">
-              <span className="text-foreground">{t(`plugins.count.${state}`, { count })}</span>
-            </StatusChip>
-          </li>
-        );
-      })}
+      {counts.map(({ state, tone, count }) => (
+        <li key={state}>
+          <StatusChip tone={tone} dot className="bg-card px-3 py-1 text-xs">
+            <span className="text-foreground">{t(`plugins.count.${state}`, { count })}</span>
+          </StatusChip>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -157,7 +162,7 @@ function AttentionBanner({ plugins, slug }: { plugins: readonly PluginCatalogIte
   return (
     <Notice
       tone="warning"
-      title={t('plugins.attentionBanner.title')}
+      title={waiting.length === 1 ? t('plugins.attentionBanner.titleOne', { name: nameOf(waiting[0].id) }) : t('plugins.attentionBanner.title')}
       action={waiting.map((plugin) => (
         <Button key={plugin.id} asChild size="sm" variant="outline">
           <Link to={`/${slug}/plugins/${plugin.id}`}>{t('plugins.attentionBanner.open', { name: nameOf(plugin.id) })}</Link>
@@ -167,14 +172,13 @@ function AttentionBanner({ plugins, slug }: { plugins: readonly PluginCatalogIte
   );
 }
 
-function GroupTabs({ plugins, group, onChange }: {
-  plugins: readonly PluginCatalogItem[];
+function GroupTabs({ groups, group, onChange }: {
+  groups: readonly PluginGroup[];
   group: PluginGroup | 'all';
   onChange: (group: PluginGroup | 'all') => void;
 }) {
   const { t } = useTranslation();
-  const present = PLUGIN_GROUPS.filter((key) => key !== 'comingSoon' && plugins.some((plugin) => pluginGroupOf(plugin) === key));
-  if (present.length < 2) return <span />;
+  if (groups.length < 2) return <span />;
   return (
     <nav
       data-filter-tabs
@@ -182,7 +186,7 @@ function GroupTabs({ plugins, group, onChange }: {
       aria-label={t('plugins.title')}
       className="scrollbar-hide flex min-w-0 items-center gap-1 overflow-x-auto border-b border-border/60"
     >
-      {(['all', ...present] as const).map((key) => {
+      {(['all', ...groups] as const).map((key) => {
         const active = group === key;
         return (
           <button

@@ -79,7 +79,7 @@ async function authenticate(req: Request, res: Response, canonicalPath: string):
     return null;
   }
 
-  const secret = await readInstallationSecret(config, installationId).catch(() => null);
+  const secret = await readInstallationSecret(config, installationId);
   if (!secret) {
     res.status(401).json({ error: 'unknown_installation' });
     return null;
@@ -144,7 +144,11 @@ function signedBy(canonicalPath: string) {
         res.locals.who = who;
         next();
       })
-      .catch(next);
+      .catch((err: unknown) => {
+        // It could not be checked: a 401 would tell the shop's admin that its key is refused.
+        console.error('[commerce.pluginActions] signature not checked:', err instanceof Error ? err.message : err);
+        res.status(503).json({ error: 'internal_error' });
+      });
   };
 }
 

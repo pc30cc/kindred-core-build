@@ -29,7 +29,6 @@ import {
   getIntegrationForInstallation,
   updateIntegration,
   claimProviderAccount,
-  releaseProviderAccount,
   DuplicateProviderAccountError,
   type ChannelIntegration,
 } from '../../channels/integrations.js';
@@ -226,8 +225,7 @@ export async function disconnectGmail(config: ServerConfig, workspaceId: string)
   }
 
   await deletePluginSecret(config, installation.id, GMAIL_REFRESH_TOKEN_KEY);
-  await updateIntegration(config, integration.id, { status: 'disconnected' });
-  await releaseProviderAccount(config, integration.id);
+  await updateIntegration(config, integration.id, { status: 'disconnected', external_account_id: null });
   await setInstallationStatus(config, installation.id, 'disabled');
   accessTokenCache.delete(installation.id);
 }

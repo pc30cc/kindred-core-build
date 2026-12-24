@@ -185,10 +185,14 @@ function isAfter(a: string | null, b: string | null): boolean {
  * What is wrong with a connected store, or null: its `health` and
  * `last_error_code` in commerce_connections. `degraded` is one slow answer,
  * which passes by itself, unless the store said that it cannot read some of
- * its own sections.
+ * its own sections. `offline` covers a site that is down and one that did
+ * answer, where our plugin is off or a firewall stands in the way: there the
+ * last error says which.
  */
 export function storeProblemOf(health: string | null | undefined, lastErrorCode?: string | null): string | null {
-  if (health === 'degraded') return pluginErrorKeyOf(lastErrorCode) === 'store_schema_unsupported' ? 'store_schema_unsupported' : null;
+  const why = pluginErrorKeyOf(lastErrorCode);
+  if (health === 'degraded') return why === 'store_schema_unsupported' ? why : null;
+  if (health === 'offline' && why) return why;
   return !health || health === 'connected' || health === 'reconnecting' ? null : `store_${health}`;
 }
 

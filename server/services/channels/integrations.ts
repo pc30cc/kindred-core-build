@@ -318,7 +318,11 @@ export async function claimProviderAccount(
   return outcome === 'owned' ? 'owned' : 'claimed';
 }
 
-/** Releases ownership so another workspace may legitimately claim the bot. */
+/**
+ * Releases ownership so another workspace may legitimately claim the bot. A
+ * disconnect does it in the write that sets the status: cut short between the
+ * two, the account would be kept by a row that says it has none.
+ */
 export async function releaseProviderAccount(
   config: ServerConfig,
   integrationId: string,

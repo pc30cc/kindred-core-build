@@ -20,6 +20,16 @@ export function mailPluginsIn(plugins: readonly PluginCatalogItem[]): PluginCata
   return MAIL_PLUGINS.flatMap(({ id }) => plugins.filter((plugin) => plugin.id === id));
 }
 
+/**
+ * What is wrong with a connected mailbox, or worth knowing while it is read
+ * and answered from all the same (its new email comes late): an error code,
+ * null when there is neither.
+ */
+export function mailboxTroubleOf({ state, accounts: [account] }: PluginCatalogItem): string | null {
+  if (state === 'attention') return account?.problem ?? null;
+  return state === 'active' ? account?.warning ?? null : null;
+}
+
 export interface OpenMailbox {
   mailbox: EmailMailbox;
   account: string;

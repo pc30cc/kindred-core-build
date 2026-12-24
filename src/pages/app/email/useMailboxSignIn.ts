@@ -21,10 +21,10 @@ export function useMailboxSignIn(workspaceId: string | undefined): MailboxSignIn
   const [refused, setRefused] = useState<MailboxSignIn['refused']>(null);
   const onConsent = useCallback(
     ({ provider, error }: ConsentOutcome) => {
-      void refresh();
       const pluginId = pluginIdOfMailbox(provider);
       setRefused(error === null ? null : { pluginId, error });
       if (error === null) toast.success(t('plugins.page.connected', { name: nameOf(pluginId) }));
+      return refresh();
     },
     [refresh, nameOf, t],
   );

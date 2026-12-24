@@ -179,3 +179,30 @@ describe('the track-order row’s first message (t2 home, simpleTrackOrderMessag
     expect(detectCommerceIntent(text)).toEqual({ kind: 'order_status' });
   });
 });
+
+describe('the questions the store guides give, and how customers really put them', () => {
+  it.each([
+    'سفارش من کجاست؟', 'کد رهگیری من چیه؟', 'مرسوله من کجاست؟', 'آخرین خریدم ارسال شد؟',
+    'Where is my order?', 'Where is my last order?', 'Has my order shipped?', 'What is the tracking code of my order?', 'Can I track my package?',
+    'Siparişim nerede?', 'Takip numaram nedir?', 'Paketim nerede?',
+  ])('%s → order_status', (text) => {
+    expect(detectCommerceIntent(text)).toEqual({ kind: 'order_status' });
+  });
+
+  it.each([
+    'قیمت کیف چرمی چند است؟', 'کیف چرمی چنده؟', 'کیف چرمی چند تومنه؟',
+    'What is the price of the leather bag?', 'How much is the leather bag?', 'What does the leather bag cost?',
+    'Deri çantanın fiyatı nedir?', 'Deri çanta ne kadar?', 'Deri çanta kaç lira?',
+  ])('%s → search_products', (text) => {
+    expect(detectCommerceIntent(text).kind).toBe('search_products');
+  });
+
+  it.each([
+    'هزینه ارسال چقدره؟', 'مدت گارانتی چقدره؟', 'شماره تماس شما چنده؟', 'بدهی من چقدره؟', 'Kargo ne kadar?', 'Borcum ne kadar?',
+    'How much is shipping?', 'How much does it cost to ship to Berlin?', 'How much time does it take?', 'How much do I owe?',
+    // «red» is inside nerede, sürede and credit; it is not a color there.
+    'Mağazanız nerede?', 'Ne kadar sürede gelir?', 'Can I pay with a credit card?',
+  ])('%s does not ask the store', (text) => {
+    expect(detectCommerceIntent(text)).toEqual({ kind: 'none' });
+  });
+});

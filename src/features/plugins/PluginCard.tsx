@@ -13,11 +13,9 @@ import { TLatin } from '@/features/aiModels/shared';
 import { StatusChip } from '@/features/calls/callCenterUi';
 import { useTranslation } from '@/i18n';
 import type { PluginCatalogItem } from '@/lib/plugins-api';
-import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import type { PluginState } from '../../../shared/plugins/state';
-import { pluginKindOf } from './panel';
-import { usePluginErrors } from './pluginErrors';
+import { cannotSwitchOn, pluginKindOf } from './panel';
 import { usePluginNames } from './pluginNames';
 import { PluginSwitch } from './PluginSwitch';
 import { StateChip } from './ui';
@@ -57,7 +55,7 @@ export function PluginCard({ plugin, workspaceId, slug }: { plugin: PluginCatalo
             ) : (
               <Link
                 to={page}
-                className="after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                className="after:absolute after:inset-0 after:rounded-2xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
               >
                 {name}
               </Link>
@@ -70,7 +68,15 @@ export function PluginCard({ plugin, workspaceId, slug }: { plugin: PluginCatalo
         </div>
         {/* A plugin with several stores is switched store by store, on its page. */}
         {SWITCHABLE.has(state) && accounts.length === 1 && (
-          <PluginSwitch workspaceId={workspaceId} pluginId={plugin.id} accounts={accounts} showLabel={false} className="relative z-10 shrink-0" />
+          <PluginSwitch
+            workspaceId={workspaceId}
+            pluginId={plugin.id}
+            accounts={accounts}
+            isStore={pluginKindOf(plugin) === 'store'}
+            disabled={cannotSwitchOn(plugin)}
+            showLabel={false}
+            className="relative z-10 shrink-0"
+          />
         )}
       </div>
 
@@ -116,7 +122,7 @@ function CardAction({ plugin, name, workspaceId, slug, page }: {
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { toastError } = usePluginErrors(name);
+  const plansWith = usePlansWith();
   const { install } = usePluginActions(workspaceId, plugin.id);
 
   // A store's plugin is installed on the shop's own site: nothing is
@@ -128,15 +134,7 @@ function CardAction({ plugin, name, workspaceId, slug, page }: {
         className="relative z-10 shrink-0"
         disabled={install.isPending}
         aria-label={`${t('plugins.card.install')}: ${name}`}
-        onClick={() =>
-          install.mutate(undefined, {
-            onSuccess: () => {
-              toast.success(t('plugins.install.done', { name }));
-              navigate(page);
-            },
-            onError: toastError,
-          })
-        }
+        onClick={() => install.mutate(undefined, { onSuccess: () => navigate(page) })}
       >
         {install.isPending && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
         {t('plugins.card.install')}
@@ -144,7 +142,9 @@ function CardAction({ plugin, name, workspaceId, slug, page }: {
     );
   }
 
-  const { label, to, primary } = linkOf(plugin.state, page, `/${slug}/billing`);
+  // The plans help only when one of them has it; its page says what does otherwise.
+  const billing = plansWith(plugin.planKeys) === null ? null : `/${slug}/billing`;
+  const { label, to, primary } = linkOf(plugin.state, page, billing);
   return (
     <Button asChild size="sm" variant={primary ? 'default' : 'outline'} className="relative z-10 shrink-0">
       <Link to={to} aria-label={`${t(label)}: ${name}`}>{t(label)}</Link>
@@ -152,7 +152,8 @@ function CardAction({ plugin, name, workspaceId, slug, page }: {
   );
 }
 
-function linkOf(state: PluginState, page: string, billing: string) {
+function linkOf(state: PluginState, page: string, billing: string | null) {
+  const details = { label: 'plugins.card.details', to: page, primary: false } as const;
   switch (state) {
     case 'available':
       return { label: 'plugins.card.setUp', to: page, primary: true } as const;
@@ -165,8 +166,8 @@ function linkOf(state: PluginState, page: string, billing: string) {
       return { label: 'plugins.card.manage', to: page, primary: false } as const;
     case 'locked':
     case 'stopped':
-      return { label: 'plugins.card.plans', to: billing, primary: false } as const;
+      return billing ? { label: 'plugins.card.plans', to: billing, primary: false } as const : details;
     default:
-      return { label: 'plugins.card.details', to: page, primary: false } as const;
+      return details;
   }
 }

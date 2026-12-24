@@ -134,7 +134,7 @@ function reasonOf(status: number, problem: string, cred: XCredential): string | 
   if (ACCESS_PROBLEMS.includes(problem)) return 'x_dm_permission_missing';
   if (problem === 'dm-safety-limited' || problem === 'dm-rate-limited') return 'rate_limited';
   if (problem === 'dm-safety-rejected' || problem === 'dm-bad-url') return 'x_message_refused';
-  if (problem.startsWith('dm-')) return 'delivery_failed';
+  if (problem.startsWith('dm-')) return 'x_recipient_refused';
   return null;
 }
 
@@ -253,6 +253,8 @@ export async function getWebhookInfo() {
  */
 const USUAL_PAGE = 10;
 const LARGEST_PAGE = 100;
+/** Of a loop begun before `since` was kept: as many as its looks have always asked for. */
+const PAGE_WITHOUT_SINCE = 50;
 const QUIET_AFTER_MS = 60 * 60_000;
 const MAX_PAGES = 14;
 
@@ -316,18 +318,18 @@ export type XDmReading = { events: XDmEvent[]; pages: number; complete: boolean 
 /**
  * The direct messages newer than the event `since`, oldest first, across all
  * of the account's conversations, its own among them. X answers newest first
- * and takes no "newer than". Without `since` (a loop begun before it was
- * kept): the latest few.
+ * and takes no "newer than". Without `since`: the latest fifty.
  */
 export async function pollDmEvents(credential: BotCredential, since: string | null): Promise<XDmReading> {
   const quiet = isQuiet(since);
+  const firstPage = quiet ? 1 : since === null ? PAGE_WITHOUT_SINCE : USUAL_PAGE;
   let found: XDmEvent[] = [];
   let nextToken: string | null = null;
   let pages = quiet ? -1 : 0;
   let oneSize = false;
   do {
     pages += 1;
-    const size = oneSize ? LARGEST_PAGE : nextToken ? pageAfter(found.length) : quiet ? 1 : USUAL_PAGE;
+    const size = oneSize ? LARGEST_PAGE : nextToken ? pageAfter(found.length) : firstPage;
     let answer: XAnswer<XDmEventRaw[]>;
     try {
       answer = await dmEventsPage(credential, size, nextToken);
@@ -456,6 +458,8 @@ async function uploadImage(credential: BotCredential, imageUrl: string): Promise
     maxBytes: IMAGE_MAX_BYTES,
     maxRedirects: 3,
     validate: (url) => assertPublicHttpUrl(url, { allowHttp: true }),
+  }).catch((err: unknown) => {
+    throw mediaDownloadError(err, 'X');
   });
   const type = contentType?.startsWith('image/') ? contentType : 'image/jpeg';
   const form = new FormData();
@@ -469,7 +473,8 @@ async function uploadImage(credential: BotCredential, imageUrl: string): Promise
 /**
  * A picture goes out as a picture. Everything else, and a picture X does not
  * take, goes as a link: an attachment is never lost without a word. Where X
- * cannot be asked just now, the picture waits instead of becoming a link.
+ * cannot take it just now, or our own server is restarting, the picture waits
+ * instead of becoming a link.
  */
 export async function sendMedia(
   credential: BotCredential,

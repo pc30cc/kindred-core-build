@@ -15,7 +15,6 @@ import { isPluginConnected } from '../../../../shared/plugins/state';
 import type { PluginPanelProps } from '../panel';
 import { usePluginNames } from '../pluginNames';
 import { ConnectionSection } from './ConnectionSection';
-import { LeaveGuard } from './LeaveGuard';
 import { MenuSection } from './MenuSection';
 import { MessagesSection } from './MessagesSection';
 import { ProfileSection } from './ProfileSection';
@@ -25,11 +24,11 @@ import { useUnsavedDrafts } from './useDraft';
 import { useSettingsForm } from './useSettingsForm';
 
 export function MessagingPanel(props: PluginPanelProps) {
-  const { workspaceId, plugin, section, canSetUp, onChanged } = props;
+  const { workspaceId, plugin, section, onChanged } = props;
   const { t } = useTranslation();
   const name = usePluginNames().nameOf(plugin.id);
   const { data: status, isPending, refetch } = useBotStatus(workspaceId, plugin.id);
-  const { unsaved, discardAll } = useUnsavedDrafts(workspaceId, plugin.id);
+  const { discardAll } = useUnsavedDrafts(workspaceId, plugin.id);
 
   // Disconnected or removed: what was being changed no longer exists.
   const connected = isPluginConnected(plugin.state);
@@ -51,6 +50,8 @@ export function MessagingPanel(props: PluginPanelProps) {
   }
 
   const bot = botProvider(plugin.id);
+  // The server takes no change while the plan does not have it.
+  const stopped = plugin.state === 'stopped';
   return (
     <div className="space-y-4">
       {section === 'setup' ? (
@@ -61,27 +62,26 @@ export function MessagingPanel(props: PluginPanelProps) {
           bot={bot}
           name={name}
           status={status}
-          saved={settings.profile}
-          disabled={!canSetUp}
+          saved={settings}
+          disabled={stopped}
           onChanged={onChanged}
         />
       ) : (
-        <SettingsSection section={section} workspaceId={workspaceId} bot={bot} name={name} status={status} saved={settings} canSetUp={canSetUp} />
+        <SettingsSection section={section} workspaceId={workspaceId} bot={bot} name={name} status={status} saved={settings} disabled={stopped} />
       )}
-      {unsaved && <LeaveGuard onLeave={discardAll} />}
     </div>
   );
 }
 
 /** The messages or the menu: two views of the same settings, saved together. */
-function SettingsSection({ section, workspaceId, bot, name, status, saved, canSetUp }: {
+function SettingsSection({ section, workspaceId, bot, name, status, saved, disabled }: {
   section: 'messages' | 'menu';
   workspaceId: string;
   bot: BotProviderDescriptor;
   name: string;
   status: TelegramStatus;
   saved: TelegramSettings;
-  canSetUp: boolean;
+  disabled: boolean;
 }) {
   const form = useSettingsForm({ workspaceId, provider: bot.id, name, saved, defaults: status.defaults });
   const Section = section === 'menu' ? MenuSection : MessagesSection;
@@ -93,9 +93,9 @@ function SettingsSection({ section, workspaceId, bot, name, status, saved, canSe
         status={status}
         form={form}
         aiFirst={form.values.handlingMode === 'ai_first' && status.aiAvailable !== false}
-        disabled={!canSetUp || form.saving}
+        disabled={disabled}
       />
-      {canSetUp && <SaveBar dirty={form.dirty} saving={form.saving} problem={form.problem} onSave={form.save} onDiscard={form.discard} />}
+      {!disabled && <SaveBar dirty={form.dirty} saving={form.saving} problem={form.problem} onSave={() => void form.save()} onDiscard={form.discard} />}
     </>
   );
 }

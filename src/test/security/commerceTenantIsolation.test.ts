@@ -151,8 +151,8 @@ describe('commerce connections — tenant isolation', () => {
   });
 
   it.each([
-    ['test', 'POST', undefined, 404, { error: 'not_connected' }],
-    ['sync', 'POST', undefined, 404, { error: 'not_connected' }],
+    ['test', 'POST', undefined, 409, { error: 'not_connected' }],
+    ['sync', 'POST', undefined, 409, { error: 'not_connected' }],
     ['permissions', 'PATCH', { orders: true }, 400, { error: 'update_failed' }],
     // Idempotent: there is nothing here to disconnect.
     ['disconnect', 'POST', undefined, 200, { ok: true }],

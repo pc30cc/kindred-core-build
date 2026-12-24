@@ -32,6 +32,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
     webhook: {
       title: 'Mesajların geldiği adres',
       openTitle: 'Bağlandı. Meta’da birkaç adım kaldı',
+      testTitle: 'Meta adresi doğruladı. Şimdi bir deneme mesajı gönderin',
       callbackUrl: 'Geri çağırma adresi (Callback URL)',
       verifyToken: 'Doğrulama belirteci (Verify token)',
       notYet: 'Yukarıdaki değerleri girip Bağla düğmesine bastığınızda adres ve doğrulama belirteci burada görünür.',
@@ -70,11 +71,13 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
       detailsHint: 'Aynı hesabın tüm bilgilerini yeniden girin; örneğin yeni bir belirteç oluşturduysanız. Sohbetleriniz ve ayarlarınız kalır.',
       signIn: 'Yeniden giriş yap',
       signInHint: '{{provider}} sayfasında aynı hesapla giriş yapın. Sohbetleriniz ve ayarlarınız kalır.',
+      switchesOn: '{{provider}} şu anda kapalı; yeniden bağlandığında açılır.',
       submit: 'Kaydet ve kontrol et',
     },
     disconnect: {
       action: 'Bağlantıyı kes',
       hint: 'Bağlantıyı keserseniz {{provider}} mesajları gelmez. İstediğiniz zaman yeniden bağlayabilirsiniz.',
+      hintBlocked: 'Bağlantıyı keserseniz şimdilik yeniden bağlayamazsınız.',
       title: '{{provider}} bağlantısı kesilsin mi?',
       body: '{{provider}} mesajları artık buraya gelmez ve buradan yanıt gitmez.',
       secret: 'Belirteç ve anahtarlar sunucularımızdan silinir. Yeniden bağlamak için onları tekrar girersiniz.',
@@ -186,8 +189,10 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
     profile: {
       title: '{{provider}} profiliniz',
       hint: 'Burada kaydettikleriniz {{provider}} içinde değişir. Boş bıraktığınız bir alan orada bir şeyi değiştirmez.',
+      hintBot: 'Burada kaydettikleriniz {{provider}} içinde değişir. Bir açıklamayı boşaltırsanız orada da silinir. Ad boş bırakılamaz.',
       save: '{{provider}} içinde kaydet',
       delay: 'Herkesin {{provider}} içinde görmesi birkaç dakika sürebilir.',
+      putBack: '“{{field}}” boş olamaz; önceki metin geri geldi.',
     },
     save: {
       save: 'Kaydet',
@@ -338,6 +343,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
     },
     storedApp: 'X uygulamanız kayıtlı',
     anotherApp: 'Başka bir uygulama kullan',
+    savedApp: 'Kayıtlı uygulamayı kullan',
     continue: 'X ile devam et',
     opening: 'X açılıyor…',
     continueHint: 'X’in kendi sayfasında giriş yapıp buraya dönersiniz. Parolanızı hiç görmeyiz.',

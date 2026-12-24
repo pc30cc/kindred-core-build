@@ -6,7 +6,7 @@
 import type { ReactNode } from 'react';
 import { render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import type { Locale } from '@/i18n/config';
 import en from '@/i18n/locales/en';
@@ -60,6 +60,10 @@ export function plugin(id: string, state: PluginState, over: Partial<PluginCatal
   };
 }
 
+/** The same plugin from the API before this panel's: what it is in the workspace is not said. */
+export const fromOldCore = (item: PluginCatalogItem): PluginCatalogItem =>
+  ({ ...item, state: undefined, blockedReason: undefined, accounts: undefined, planKeys: undefined });
+
 export interface FakeApi {
   plugins: PluginCatalogItem[];
   logs: PluginLogEntry[];
@@ -103,24 +107,29 @@ export async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): P
   return json({ ok: true });
 }
 
-function Address() {
-  const { pathname, search } = useLocation();
-  return <output data-testid="address">{pathname + search}</output>;
-}
+/** Goes elsewhere the way the menu and the browser's own buttons do. */
+export const browser: { go: NavigateFunction } = { go: () => {} };
 
-/** The pages at their own addresses, opened at `path`. */
+/** The pages at their own addresses, opened at `path`, in the element the layout scrolls them in. */
 export function renderPages(path: string, pages: { list?: ReactNode; detail?: ReactNode }, locale: Locale = 'en') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Address() {
+    browser.go = useNavigate();
+    const { pathname, search } = useLocation();
+    return <output data-testid="address">{pathname + search}</output>;
+  }
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale={locale} initialTranslations={TRANSLATIONS[locale]}>
         <MemoryRouter initialEntries={[path]}>
           <Address />
-          <Routes>
-            <Route path="/:slug/plugins" element={pages.list ?? <p>the list</p>} />
-            <Route path="/:slug/plugins/:pluginId" element={pages.detail ?? <p>the plugin's page</p>} />
-            <Route path="/:slug/billing" element={<p>the plans</p>} />
-          </Routes>
+          <main>
+            <Routes>
+              <Route path="/:slug/plugins" element={pages.list ?? <p>the list</p>} />
+              <Route path="/:slug/plugins/:pluginId" element={pages.detail ?? <p>the plugin's page</p>} />
+              <Route path="/:slug/billing" element={<p>the plans</p>} />
+            </Routes>
+          </main>
         </MemoryRouter>
       </I18nProvider>
     </QueryClientProvider>,

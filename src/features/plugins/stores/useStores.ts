@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { storesApi, type StoreConnection, type StoreConnections, type StoreProvider } from './api';
-import { isUnderWay } from './storeState';
+import { isUnderWay, storeProblem } from './storeState';
 
 const LOOK_AGAIN_MS = 10_000;
 
@@ -35,7 +35,7 @@ export function useStores(workspaceId: string, provider: StoreProvider, onChange
 
   // Connected, broken or disconnected from the shop's side while the page is
   // open: the header and the menus follow.
-  const state = data ? stores.map((store) => `${store.id}:${store.health}:${!!store.paused}`).join() : null;
+  const state = data ? stores.map((store) => `${store.id}:${store.health}:${storeProblem(store)}:${!!store.paused}`).join() : null;
   const seen = useRef<string | null>(null);
   useEffect(() => {
     if (state === null) return;

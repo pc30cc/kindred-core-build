@@ -37,9 +37,11 @@ export const pluginsMailEn = {
     openInbox: 'Open Email Inbox',
     reconnect: 'Reconnect',
     reconnectHint: 'On the sign-in page, choose the same mailbox again.',
+    /** On the Email page, about a mailbox that was open there. */
+    wasDisconnected: 'It was disconnected from this workspace. Connect it again to read and answer your emails here.',
     disconnect: 'Disconnect',
     disconnectTitle: 'Disconnect {{name}}?',
-    disconnectBody: 'To use it here again, you connect it again.',
+    disconnectBody: 'To use it here again, you will have to connect it again.',
     switchOffInstead: 'If you only want to stop it for a while, switch it off instead.',
     cancel: 'Cancel',
     disconnected: '{{name}} was disconnected.',

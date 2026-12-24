@@ -17,6 +17,10 @@ let refuse: string | null = null;
 let exchanged: Record<string, unknown> | null = null;
 /** What happened after the exchange, in order. */
 const after: string[] = [];
+/** How long the exchange takes. */
+let exchanging: () => Promise<void> = async () => {};
+/** The answer to the last request, as the server holds it. */
+let answer: express.Response;
 
 vi.mock('../../../server/lib/workspaceAuth.js', () => ({
   authorizeWorkspaceAccess: async (_req: unknown, res: express.Response, ws: string, opts?: { manage?: boolean }) => {
@@ -46,6 +50,7 @@ vi.mock('../../../server/services/commerce/pairing.js', () => {
       return { redirectUrl: 'https://shop.example.com/cb?code=x', replaces: null };
     },
     exchangePairingCode: async () => {
+      await exchanging();
       if (!exchanged) throw new PairingError('invalid_code');
       return exchanged;
     },
@@ -64,12 +69,14 @@ beforeEach(async () => {
   mayManage = true;
   refuse = null;
   exchanged = null;
+  exchanging = async () => {};
   target = { blocked: null, replaces: { name: 'Old shop', url: 'https://old.example.com' }, reconnects: false };
   // A fresh router, and so fresh budgets, for every test.
   vi.resetModules();
   const { commercePairingRouter } = await import('../../../server/routes/commerce/pairing.js');
   app = express();
   app.use((_req, res, next) => {
+    answer = res;
     res.once('finish', () => after.push('answered'));
     next();
   });
@@ -96,7 +103,7 @@ describe('what the page is told', () => {
 
   it('a plugin the plan or the platform stops is refused by name', async () => {
     refuse = 'plan_locked';
-    await approve().expect(403, { error: 'plan_locked' });
+    await approve().expect(403, { error: 'plan_locked', reason: 'plan_locked' });
     refuse = 'expired';
     expect((await approve().expect(400)).body.error).toBe('expired');
   });
@@ -112,6 +119,17 @@ describe('the shop gets its key', () => {
     exchanged = { installationId: 'inst-1', installationSecret: 'the-key', workspaceId: WS, connectionId: 'conn-1', usesCatalogIndex };
     expect((await exchange().expect(200)).body).toMatchObject({ installationId: 'inst-1', installationSecret: 'the-key' });
     await vi.waitFor(() => expect(after).toEqual(order));
+  });
+
+  it('a shop that stopped waiting for our answer is asked too: it says that it does not know us', async () => {
+    exchanged = { installationId: 'inst-1', installationSecret: 'the-key', workspaceId: WS, connectionId: 'conn-1', usesCatalogIndex: true };
+    const shop = exchange();
+    exchanging = async () => {
+      shop.abort();
+      await vi.waitFor(() => expect(answer.closed).toBe(true));
+    };
+    shop.end(() => {});
+    await vi.waitFor(() => expect(after).toEqual(expect.arrayContaining(['check:conn-1', 'initial_sync:conn-1'])));
   });
 
   it('a wrong code gets none, and nobody is asked', async () => {

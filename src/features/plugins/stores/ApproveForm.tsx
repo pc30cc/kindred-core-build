@@ -2,8 +2,8 @@
  * The question on the approve page: which workspace a site is connected to,
  * what that changes there, and what the assistant may read.
  */
-import { useId, useState } from 'react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useEffect, useId, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,9 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { TLatin } from '@/features/aiModels/shared';
 import { useTranslation } from '@/i18n';
-import { usePluginErrors } from '../pluginErrors';
+import { PluginApiError } from '@/lib/plugins-api';
+import { RefusalNotice } from '../messaging/RefusalNotice';
+import { usePluginErrors, type PluginErrorWords } from '../pluginErrors';
 import { usePluginNames } from '../pluginNames';
 import { Notice } from '../ui';
 import { pairingApi, storesApi, type PairingRequest } from './api';
@@ -31,6 +33,7 @@ export function ApproveForm({ state, request, workspaces, back, onOver }: {
   onOver: (code: string) => void;
 }) {
   const { t } = useTranslation();
+  const client = useQueryClient();
   const id = useId();
   const provider = request.providerType;
   const { nameOf } = usePluginNames();
@@ -40,23 +43,37 @@ export function ApproveForm({ state, request, workspaces, back, onOver }: {
   const [permissions, setPermissions] = useState(() => startingPermissions(provider));
   const workspace = workspaces.find((one) => one.id === workspaceId);
 
-  // Once for each workspace that is chosen: these addresses are rate limited.
-  const once = { enabled: !!workspaceId, staleTime: Infinity, retry: false } as const;
+  // Asked for each workspace that is chosen, and again whenever the page is come back to: its plan may be another by
+  // then. A failure is told and not tried again unseen: these addresses are rate limited.
+  const asked = { enabled: !!workspaceId, retry: false, networkMode: 'always' } as const;
   const target = useQuery({
     queryKey: ['commerce-pairing', state, workspaceId],
     queryFn: () => pairingApi.target(state, workspaceId),
-    ...once,
+    ...asked,
   });
   const plan = useQuery({
     queryKey: ['commerce-connections', workspaceId],
     queryFn: () => storesApi.list(workspaceId),
-    ...once,
+    ...asked,
   });
   // WHMCS starts from the server's own choice, and a store that comes back from the owner's earlier one.
   const keeps = target.data?.reconnects === true;
   const asksPermissions = provider !== 'whmcs' && !keeps;
 
+  // Approving can end another shop's connection: it waits until it is known what it does here. Only a server from
+  // before this question, whose 404 is not in our words, is approved on without the answer.
+  const reading = target.isFetching;
+  const refusal = target.error instanceof PluginApiError ? target.error : null;
+  const gone = refusal?.code === 'not_found';
+  const cannotSay = refusal?.status === 404 && !gone;
+  const known = !reading && (target.isSuccess || cannotSay);
+  const unread = !reading && target.isError && !gone && !cannotSay;
+  useEffect(() => {
+    if (gone) onOver('not_found');
+  }, [gone, onOver]);
+
   const approve = useMutation({
+    networkMode: 'always',
     mutationFn: () => pairingApi.approve(state, workspaceId, asksPermissions ? permissions : {}),
     onSuccess: ({ redirectUrl }) => leaveTo(redirectUrl),
     onError: (error) => {
@@ -66,7 +83,19 @@ export function ApproveForm({ state, request, workspaces, back, onOver }: {
   });
   const leaving = approve.isPending || approve.isSuccess;
   const blocked = target.data?.blocked ?? null;
-  const problem = blocked ?? (approve.isError ? approve.error : null);
+
+  // Back from the shop, the browser may show this page as it was left, on its way out: it asks again what became of
+  // the request.
+  const { reset } = approve;
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      reset();
+      void client.invalidateQueries({ queryKey: ['commerce-pairing', state] });
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, [client, reset, state]);
 
   return (
     <form
@@ -86,11 +115,19 @@ export function ApproveForm({ state, request, workspaces, back, onOver }: {
             setWorkspaceId(next);
           }}
         >
-          <SelectTrigger id={id} aria-describedby={`${id}-hint`}>
+          {/* The whole name, on as many lines as it takes: the choice is about it. */}
+          <SelectTrigger id={id} aria-describedby={`${id}-hint`} className="h-auto min-h-10 gap-2 text-start [&>span]:line-clamp-none [&>svg]:shrink-0">
             <SelectValue placeholder={t('commerceAuthorize.workspacePlaceholder')} />
           </SelectTrigger>
-          <SelectContent>
-            {workspaces.map(({ id: value, name }) => <SelectItem key={value} value={value}>{name}</SelectItem>)}
+          <SelectContent className="max-w-[calc(100vw-2rem)]">
+            {workspaces.map(({ id: value, name, slug }) => (
+              <SelectItem key={value} value={value}>
+                {name}
+                {workspaces.some((other) => other.id !== value && other.name === name) && (
+                  <> <span dir="ltr" data-latin-digits className="ms-1 text-muted-foreground">{slug}</span></>
+                )}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
         <p id={`${id}-hint`} className="text-xs leading-relaxed text-muted-foreground">{t('commerceAuthorize.workspaceHint')}</p>
@@ -124,21 +161,24 @@ export function ApproveForm({ state, request, workspaces, back, onOver }: {
         </section>
       )}
 
-      {problem && (
+      {blocked && (
         <Notice
-          tone={blocked ? 'warning' : 'danger'}
-          title={words(problem).title}
+          tone="warning"
+          title={words(blocked).title}
           action={blocked === 'plan_locked' && workspace && (
             <Button asChild variant="outline" size="sm"><Link to={`/${workspace.slug}/billing`}>{t('commerceAuthorize.plans')}</Link></Button>
           )}
         >
-          <p>{words(problem).body}</p>
+          <p>{words(blocked).body}</p>
+          {blocked === 'plan_locked' && <p>{t('commerceAuthorize.expiredHint')}</p>}
         </Notice>
       )}
+      {unread && <CheckFailed refusal={words(target.error)} retry={() => void target.refetch()} />}
+      {!blocked && approve.isError && <RefusalNotice refusal={words(approve.error)} />}
 
       <div className="flex flex-col gap-2 sm:flex-row-reverse">
-        <Button type="submit" className="sm:flex-1" disabled={!workspaceId || target.isLoading || !!blocked || leaving}>
-          {leaving && <Loader2 className="animate-spin" aria-hidden />}
+        <Button type="submit" className="sm:flex-1" disabled={!known || !!blocked || leaving} aria-busy={reading || leaving}>
+          {(reading || leaving) && <Loader2 className="animate-spin" aria-hidden />}
           {t(approve.isSuccess ? 'commerceAuthorize.approving' : 'commerceAuthorize.approve')}
         </Button>
         {back && (
@@ -148,6 +188,19 @@ export function ApproveForm({ state, request, workspaces, back, onOver }: {
         )}
       </div>
     </form>
+  );
+}
+
+/** What approving would do in this workspace could not be read. */
+function CheckFailed({ refusal, retry }: { refusal: PluginErrorWords; retry: () => void }) {
+  const { t } = useTranslation();
+  // The session has ended: asking again does not help, and this notice brings its own way to sign in.
+  if (refusal.signIn) return <RefusalNotice refusal={refusal} />;
+  return (
+    <RefusalNotice
+      refusal={{ ...refusal, title: t('commerceAuthorize.checkFailed') }}
+      action={<Button type="button" variant="outline" size="sm" onClick={retry}>{t('commerceAuthorize.retry')}</Button>}
+    />
   );
 }
 

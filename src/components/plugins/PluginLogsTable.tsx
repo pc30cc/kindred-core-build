@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TLatin } from '@/features/aiModels/shared';
 import { EmptyState, Panel, SectionHeading, StatusChip, type Tone } from '@/features/calls/callCenterUi';
-import { usePluginErrors } from '@/features/plugins/pluginErrors';
+import { isCode, usePluginErrors } from '@/features/plugins/pluginErrors';
 import { usePluginNames } from '@/features/plugins/pluginNames';
 import { useTranslation } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
@@ -50,14 +50,20 @@ const STATUS_TONE: Record<LogStatus, Tone> = {
 };
 
 /** channel_jobs.job_type (`telegram_outbound_media`, `provider_operation`…) in the terms of the page. */
-function eventOf({ kind, type }: PluginLogEntry): LogEvent {
+function eventOf({ kind, type, operation }: PluginLogEntry): LogEvent {
   if (kind === 'inbound' || type.endsWith('_inbound_event')) return 'inbound';
-  if (type.endsWith('_inbound_media')) return 'file';
+  if (type.endsWith('_inbound_media') || operation === 'media_fetch') return 'file';
   if (/_outbound_(message|media)$/.test(type)) return 'outbound';
   if (type === 'provider_outbound_action') return 'action';
+  if (operation === 'avatar_fetch') return 'other';
   if (type === 'provider_operation' || /_(webhook_repair|profile_sync)$/.test(type)) return 'connection';
   if (/_(sync|poll)_inbox$/.test(type)) return 'check';
   return 'other';
+}
+
+/** A received message is an event and the job that handled it: one line. A customer's profile photo is nobody's news. */
+function isForWorkspace({ kind, type, operation }: PluginLogEntry): boolean {
+  return kind === 'inbound' || !(type.endsWith('_inbound_event') || operation === 'avatar_fetch');
 }
 
 function isKnownStatus(status: string): status is LogStatus {
@@ -67,11 +73,6 @@ function isKnownStatus(status: string): status is LogStatus {
 /** The code inside a stored reason ("telegram_403: bot was blocked"), when it is one we have words for. */
 function codeIn(reason: string): string | null {
   return reason.split(/[\s:,;()]+/).find((word) => pluginErrorKeyOf(word)) ?? null;
-}
-
-/** One word our support can look up, not a sentence of a provider's. */
-function isCode(reason: string): boolean {
-  return /^[\w.:-]{3,60}$/.test(reason);
 }
 
 export function PluginLogsTable({
@@ -95,8 +96,7 @@ export function PluginLogsTable({
   });
 
   const rows = useMemo(
-    // A received message is an event and the job that handled it: one line for the workspace.
-    () => (data?.items ?? []).filter((row) => isAdmin || row.kind === 'inbound' || !row.type.endsWith('_inbound_event')),
+    () => (data?.items ?? []).filter((row) => isAdmin || isForWorkspace(row)),
     [data, isAdmin],
   );
 
@@ -107,6 +107,7 @@ export function PluginLogsTable({
   return (
     <Panel className="space-y-4 sm:p-5">
       <SectionHeading
+        wrap
         icon={Activity}
         title={t('plugins.logs.title')}
         action={
@@ -167,7 +168,7 @@ function LogRow({ row, pluginId, isAdmin }: { row: PluginLogEntry; pluginId: str
         </div>
         {reason && (
           <p className="text-sm leading-relaxed text-muted-foreground">
-            <span className="font-medium text-foreground">{reason.title}</span> {reason.body}
+            <span className="font-medium text-foreground">{reason.title}.</span> {reason.body}
             {!code && row.error && isCode(row.error) && !isAdmin && (
               <>
                 {' '}
@@ -178,7 +179,7 @@ function LogRow({ row, pluginId, isAdmin }: { row: PluginLogEntry; pluginId: str
         )}
         {isAdmin && (
           <p dir="ltr" data-latin-digits className="break-all text-start font-mono text-xs text-muted-foreground">
-            {[row.type, row.workspaceId, row.error].filter(Boolean).join(' · ')}
+            {[row.type, row.operation, row.workspaceId, row.error].filter(Boolean).join(' · ')}
           </p>
         )}
       </div>

@@ -148,7 +148,7 @@ commercePairingRouter.post('/:state/approve', perMinute(SUBMITS_PER_MINUTE), asy
     });
     res.json({ redirectUrl: result.redirectUrl, replaces: result.replaces });
   } catch (err) {
-    if (err instanceof PairingUnavailableError) return res.status(403).json({ error: err.code });
+    if (err instanceof PairingUnavailableError) return res.status(403).json({ error: err.code, reason: err.code });
     if (err instanceof PairingError) return res.status(400).json({ error: err.code, message: err.message });
     console.error('[commerce.pairing] approve failed:', err);
     res.status(500).json({ error: 'internal_error' });
@@ -177,13 +177,16 @@ commercePairingRouter.post('/exchange', perMinute(SUBMITS_PER_MINUTE), async (re
     //
     // A live-queried provider (WHMCS, OpenCart) has no catalogue index, so nothing is
     // queued for it: no initial sync, no periodic reconciliation, no worker.
-    res.once('close', () => {
+    const start = () => {
       void firstStoreCheck(config, result.connectionId)
         .then(() => (result.usesCatalogIndex
           ? enqueueSyncJob(config, result.workspaceId, result.connectionId, 'initial_sync')
           : null))
         .catch(() => {});
-    });
+    };
+    // A shop that stopped waiting has closed it already, and 'close' comes once.
+    if (res.closed) start();
+    else res.once('close', start);
     res.json({
       installationId: result.installationId,
       installationSecret: result.installationSecret, // returned exactly once

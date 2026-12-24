@@ -338,6 +338,16 @@ describe('a name that comes with the photo (Instagram)', () => {
     expect(state.asked).toHaveLength(1);
   });
 
+  it('follows the customer, though Instagram told only the username once', async () => {
+    await wrote();
+    const [contact] = contacts();
+    const told = (name: string | null) => applyMessengerProfile(config, { workspaceId: WS, contactId: String(contact.id), name, username: 'sara.k' });
+    for (const [name, shown] of [['Sara', 'Sara'], [null, 'Sara'], ['Sara Karimi', 'Sara Karimi']] as const) {
+      await told(name);
+      expect(contact.name).toBe(shown);
+    }
+  });
+
   it('leaves the name somebody of the team wrote', async () => {
     await wrote();
     const [contact] = contacts();
@@ -479,7 +489,8 @@ describe('the Channels Worker asks Instagram', () => {
     meta([400, { error: { code: 230, message: 'User consent is required to access user profile' } }], 200);
     const { run, reports } = worker('900');
     await run();
-    expect(reports).toEqual([{ operation_id: 'op-1', status: 'succeeded', result: { name: null, username: null, no_photo: true } }]);
+    // Nor is it news of the picture: "none" would not be asked about again for a week.
+    expect(reports).toEqual([{ operation_id: 'op-1', status: 'succeeded', result: { name: null, username: null } }]);
   });
 
   it('an id that is no id is never put into an address called with the token', async () => {

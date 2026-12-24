@@ -9,13 +9,14 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { CommerceError } from '../../../shared/commerce/types.js';
 import { readInstallationSecret } from './credentials.js';
-import { normalizeWooCommerceProduct } from './connectors/woocommerce.js';
+import { normalizeWooCommerceProduct, refusedByShop } from './connectors/woocommerce.js';
 import { getProviderDescriptor } from './connectors/registry.js';
 import { upsertProductInIndex } from './productIndex.js';
 import { commerceHttpRequest } from './httpClient.js';
 import { buildSignedHeaders } from './signing.js';
 import { dialectForProtocol } from './pluginDialect.js';
 import { catalogExportPaths } from './catalogPaths.js';
+import { failedCheck } from './storeAnswer.js';
 import { isSwitchedOff, type InstallationStatus } from './storeSwitch.js';
 
 const MAX_PAGES_PER_RUN = 20; // bounds one worker tick to <= 1000 products
@@ -58,9 +59,28 @@ export async function enqueueSyncJob(
     .select('id')
     .maybeSingle();
   if (error) {
-    if ((error as { code?: string }).code === '23505') return null; // one active job per connection already exists
-    throw new Error(`sync job enqueue failed: ${error.message}`);
+    if ((error as { code?: string }).code !== '23505') throw new Error(`sync job enqueue failed: ${error.message}`);
+    // One active job per connection already exists.
+    return jobType === 'manual_resync' ? retryNow(config, workspaceId, connectionId) : null;
   }
+  return data as { id: string } | null;
+}
+
+/**
+ * Whoever asks for a sync does not wait for the next try of one that failed
+ * (`running` with nobody on it: failJob). Null: it really is running.
+ */
+async function retryNow(config: ServerConfig, workspaceId: string, connectionId: string): Promise<{ id: string } | null> {
+  const { data, error } = await getServiceClient(config)
+    .from('commerce_sync_jobs')
+    .update({ status: 'queued', job_type: 'manual_resync', attempts: 0, leased_until: null, updated_at: new Date().toISOString() })
+    .eq('workspace_id', workspaceId)
+    .eq('connection_id', connectionId)
+    .eq('status', 'running')
+    .is('leased_by', null)
+    .select('id')
+    .maybeSingle();
+  if (error) throw new Error(`sync job retry failed: ${error.message}`);
   return data as { id: string } | null;
 }
 
@@ -85,9 +105,9 @@ async function fetchProductPage(
   // The plugin dialect the store speaks (pluginDialect.ts): REST namespace and header names.
   const dialect = dialectForProtocol(protocolVersion);
   const { signedPath, requestPath } = catalogExportPaths(page, modifiedAfter, dialect);
-  const headers = buildSignedHeaders(secret, installationId, 'GET', signedPath, '', dialect);
+  const headers = () => buildSignedHeaders(secret, installationId, 'GET', signedPath, '', dialect);
   const res = await commerceHttpRequest({ url: `${origin}${requestPath}`, method: 'GET', headers, retryable: true });
-  if (res.status === 401 || res.status === 403) throw new CommerceError('commerce_permission_denied', 'the store refused our key');
+  if (res.status === 401 || res.status === 403) throw refusedByShop(res.status, res.json);
   if (res.status === 404) throw new CommerceError('product_not_found', 'the store has no such route: its plugin is not active');
   if (res.status >= 400) throw new CommerceError('commerce_live_unavailable', `catalog export failed: ${res.status}`);
   const body = (res.json && typeof res.json === 'object' ? res.json : {}) as { products?: unknown; has_more?: unknown };
@@ -390,8 +410,7 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
       );
     await sb.from('commerce_connections').update({ catalog_ready: true, last_sync_at: now }).eq('id', job.connection_id);
   } catch (err) {
-    const code = err instanceof CommerceError ? err.code : 'commerce_live_unavailable';
-    await failJob(config, job, code, job.attempts >= job.max_attempts);
+    await failJob(config, job, failedCheck(err).error, job.attempts >= job.max_attempts);
   }
 }
 
@@ -504,6 +523,60 @@ export async function pruneFinishedSyncJobs(config: ServerConfig, now: number = 
       removed += ids.length;
       if (ids.length < PRUNE_BATCH) break;
     }
+  }
+  return removed;
+}
+
+/** A store left a moment ago is still being cleaned up by its disconnect. */
+const LEFT_STORE_MS = 10 * 60_000;
+const BEFORE_ANY_ID = '00000000-0000-0000-0000-000000000000';
+
+/**
+ * Deletes the copied products of stores that were disconnected a while ago,
+ * and returns how many went. A disconnect deletes them itself
+ * (connectionData.ts); what stays behind was written after it by a sync or an
+ * event still under way, or belongs to a store that was disconnected before
+ * anything was deleted. The other rows a store leaves go on their own: marks
+ * and jobs expire, and a cursor is reset when the store comes back.
+ *
+ * Bounded like the jobs above; two reads when there is nothing to do. A store
+ * that is connected keeps its products, also one that comes back while this
+ * runs: it does so without any of the old ones (pairing.ts), and those it
+ * copies then are too young to be listed here.
+ */
+export async function pruneLeftProducts(config: ServerConfig, now: number = Date.now()): Promise<number> {
+  const sb = getServiceClient(config);
+  const before = new Date(now - LEFT_STORE_MS).toISOString();
+  let removed = 0;
+  let afterStore = BEFORE_ANY_ID;
+  for (let batch = 0; batch < MAX_PRUNE_BATCHES; batch++) {
+    const { data: stores } = await sb
+      .from('commerce_connections')
+      .select('id')
+      .lt('revoked_at', before)
+      .gt('id', afterStore)
+      .order('id', { ascending: true })
+      .limit(PRUNE_BATCH);
+    if (!stores?.length) break;
+    // In the order of the unique index: asked for any 500, PostgreSQL reads
+    // the whole table to find that there are none.
+    const { data: products, error } = await sb
+      .from('commerce_products')
+      .select('id')
+      .in('connection_id', stores.map((store) => store.id))
+      .lt('created_at', before)
+      .order('connection_id', { ascending: true })
+      .order('external_id', { ascending: true })
+      .limit(PRUNE_BATCH);
+    if (error) break;
+    if (products.length) {
+      const { error: deleteError } = await sb.from('commerce_products').delete().in('id', products.map((product) => product.id));
+      if (deleteError) break;
+      removed += products.length;
+    }
+    if (products.length === PRUNE_BATCH) continue; // more of the same stores
+    if (stores.length < PRUNE_BATCH) break;
+    afterStore = stores[stores.length - 1].id;
   }
   return removed;
 }

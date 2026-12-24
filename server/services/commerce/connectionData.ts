@@ -61,6 +61,19 @@ export async function endCustomerLinks(config: ServerConfig, { workspaceId, conn
     .gt('expires_at', nowIso));
 }
 
+/**
+ * All of it, once a store is disconnected. Best effort: nothing reads it any
+ * more, and the sync worker takes the products that stay behind (sync.ts,
+ * pruneLeftProducts).
+ */
+export async function dropStoreData(config: ServerConfig, store: StoreRef): Promise<void> {
+  for (const drop of [deleteSyncJobs, endCustomerLinks, deleteCatalogueCopy]) {
+    await drop(config, store).catch((err: unknown) => {
+      console.warn('[commerce] clean-up after a disconnect failed:', store.connectionId, err instanceof Error ? err.message : err);
+    });
+  }
+}
+
 export async function deleteConnection(config: ServerConfig, { workspaceId, connectionId }: StoreRef): Promise<void> {
   check('connection removal', await getServiceClient(config).from('commerce_connections').delete().eq('workspace_id', workspaceId).eq('id', connectionId));
 }

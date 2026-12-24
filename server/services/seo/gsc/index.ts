@@ -183,8 +183,9 @@ export async function getConnectionInfo(config: ServerConfig, workspaceId: strin
   };
 }
 
+/** Yes also when it cannot be told: the address is unknown when Google did not say it at connecting. */
 async function accountUsedElsewhere(sb: ReturnType<typeof getServiceClient>, workspaceId: string, address: string | null): Promise<boolean> {
-  if (!address) return false;
+  if (!address) return true;
   const [mailbox, searchConsole] = await Promise.all([
     sb.from('channel_integrations').select('id').eq('provider', 'gmail').eq('external_account_id', address).limit(1),
     sb.from('seo_gsc_connections').select('id').eq('google_account_email', address).neq('workspace_id', workspaceId).limit(1),

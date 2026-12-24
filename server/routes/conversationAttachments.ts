@@ -382,7 +382,16 @@ conversationAttachmentsRouter.delete('/:id', async (req, res) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    await sb.from('conversation_attachments').delete().eq('id', row.id);
+    // Not one that left with a message: the customer has it, or is about to.
+    const { data: deleted, error } = await sb
+      .from('conversation_attachments')
+      .delete()
+      .eq('id', row.id)
+      .is('message_id', null)
+      .neq('status', 'attached')
+      .select('id');
+    if (error) throw new Error(error.message);
+    if (!deleted?.length) return res.status(409).json({ error: 'attachment_in_use' });
     return res.json({ ok: true });
   } catch (err: unknown) {
     console.error('[conversationAttachments/delete]', err);

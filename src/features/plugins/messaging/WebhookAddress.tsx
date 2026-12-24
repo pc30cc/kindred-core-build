@@ -14,7 +14,7 @@ export function WebhookAddress({ integration }: { integration: TelegramStatus['i
   const { t } = useTranslation();
   const { webhookUrl, verifyToken, webhookVerifiedAt } = integration ?? {};
 
-  // Both belong to the connection, which exists once Connect was pressed.
+  // Installing makes both; an installation that has neither gets them when Connect is pressed.
   if (!webhookUrl || !verifyToken) {
     return (
       <p className="rounded-lg border border-dashed border-border p-3 text-sm leading-relaxed text-muted-foreground">

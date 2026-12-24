@@ -37,6 +37,7 @@ export const pluginsMailTr: typeof pluginsMailEn = {
     openInbox: 'E-posta Kutusu’nu aç',
     reconnect: 'Yeniden bağlan',
     reconnectHint: 'Oturum açma sayfasında yine aynı posta kutusunu seçin.',
+    wasDisconnected: 'Bu posta kutusunun çalışma alanıyla bağlantısı kesildi. E-postalarınızı burada okuyup yanıtlamak için yeniden bağlayın.',
     disconnect: 'Bağlantıyı kes',
     disconnectTitle: '{{name}} bağlantısı kesilsin mi?',
     disconnectBody: 'Burada yeniden kullanmak için tekrar bağlamanız gerekir.',

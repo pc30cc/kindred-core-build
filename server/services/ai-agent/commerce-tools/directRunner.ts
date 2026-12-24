@@ -377,11 +377,14 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
     for (const rv of r.reviews) results.push({ name: 'commerce.review', data: { product: r.productName, author: rv.author, rating: rv.rating, date: rv.date, text: rv.text } });
   };
 
-  const search = async (filters: ReturnType<typeof searchFilters>, page: number, fresh = false) => {
+  const search = async (asked: ReturnType<typeof searchFilters>, page: number, fresh = false) => {
     if (perms.products !== true) {
       results.push({ name: 'commerce.search_products', data: { error_code: 'commerce_permission_denied' } });
       return null;
     }
+    // A budget narrows the list only where prices may be told: the products
+    // under it would give the hidden prices away.
+    const filters = perms.prices !== false ? asked : { terms: asked.terms };
     const q = { ...filters, page, pageSize: DIRECT_PAGE_SIZE };
     const r = await publicRead('commerce.search_products', 'products.read', 'products', q, PUBLIC_TTL_MS.search, fresh, (c, ctx, onMeta) => c.searchDirect(ctx, q, { customer, language, onMeta }));
     if (!r) return null;
@@ -461,8 +464,14 @@ export async function runDirectCommerceStage(config: ServerConfig, input: Direct
           if (!r) break;
           addOrders(r.items, r.page, r.hasMore);
           if ((followUp.lastOrder || followUp.wantsTracking) && r.items[0]) {
-            if (followUp.wantsTracking) await tracking(r.items[0].externalId);
-            else await orderDetailWithTracking(r.items[0].externalId);
+            const latest = r.items[0].externalId;
+            if (!followUp.wantsTracking) { await orderDetailWithTracking(latest); break; }
+            // OpenCart keeps no tracking code of its own: the shop writes it in the order's history, which only the order itself has.
+            const found = await tracking(latest);
+            if (found && !found.available) {
+              const detail = await live('commerce.get_order', 'orders.read', 'orders', (c, ctx, onMeta) => c.getOrderDetail(ctx, customer as CustomerRef, latest, { language, onMeta }));
+              if (detail) addOrderDetail(detail);
+            }
           }
           break;
         }

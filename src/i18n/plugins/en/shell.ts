@@ -50,6 +50,7 @@ export const pluginsShellEn = {
   },
   attentionBanner: {
     title: 'Some plugins need your attention',
+    titleOne: '{{name}} needs your attention',
     open: 'Check {{name}}',
   },
   list: {
@@ -109,17 +110,19 @@ export const pluginsShellEn = {
     turnedOff: '{{name}} is off.',
     confirmTitle: 'Switch {{name}} off?',
     confirmBody: 'While it is off, nothing is received or sent through it. The connection and the settings are kept, and you can switch it on again at any time.',
+    confirmBodyStore: 'While it is off, the AI assistant does not read it. The connection and the settings are kept, and you can switch it on again at any time.',
     confirm: 'Switch off',
     cancel: 'Keep it on',
   },
   remove: {
     title: 'Remove the plugin',
-    body: 'When you no longer need {{name}} in this workspace. To stop it for a while, switch it off instead.',
+    body: 'If you no longer need {{name}} in this workspace, remove it here.',
+    switchOffInstead: 'To stop it for a while, switch it off instead.',
     bodyNotConnected: 'If you no longer want to set up {{name}}, take it out of this workspace.',
     action: 'Remove plugin',
     confirmTitle: 'Remove {{name}} from this workspace?',
     confirmBody: 'Its connection ends. To use this plugin again, you install it and connect it anew.',
-    confirmBodyNotConnected: 'Nothing is connected yet, so nothing is lost. You can install it again whenever you like.',
+    confirmBodyNotConnected: 'Nothing is connected, so nothing is lost. You can install it again whenever you like.',
     confirm: 'Remove plugin',
     cancel: 'Cancel',
     done: '{{name}} was removed.',
@@ -128,10 +131,12 @@ export const pluginsShellEn = {
     paused: {
       title: '{{name}} is switched off',
       body: 'Nothing is received or sent through it until you switch it on. The connection and the settings are kept.',
+      bodyStore: 'The AI assistant does not read it until you switch it on. The connection and the settings are kept.',
     },
     stopped: {
       title: 'Your plan no longer includes {{name}}',
       body: 'Nothing is received or sent through it. The connection and the settings are kept, and it works again when your plan includes it.',
+      bodyStore: 'The AI assistant no longer reads it. The connection and the settings are kept, and it works again when your plan includes it.',
     },
     locked: {
       title: '{{name}} is not in your current plan',
@@ -197,12 +202,12 @@ export const pluginsShellEn = {
     loadFailed: 'The activity could not be loaded.',
     attempts: '{{count}} attempts',
     event: {
-      inbound: 'Message received',
-      outbound: 'Message sent',
+      inbound: 'Incoming message',
+      outbound: 'Outgoing message',
       action: 'Reaction, read mark or menu',
       connection: 'Connection work',
-      file: 'File received',
-      check: 'Mailbox checked',
+      file: 'File from a customer',
+      check: 'Mailbox check',
       other: 'Other work',
     },
     status: {

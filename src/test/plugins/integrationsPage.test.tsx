@@ -12,7 +12,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import type { Locale } from '@/i18n/config';
 import IntegrationsPage from '@/pages/app/settings/IntegrationsPage';
-import { api, fakeFetch, plugin, TRANSLATIONS, WS } from './pluginsPages';
+import { api, fakeFetch, fromOldCore, plugin, TRANSLATIONS, WS } from './pluginsPages';
 
 const edition = vi.hoisted(() => ({ value: 'iran' }));
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -76,6 +76,13 @@ describe('Setup & Integrations', () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'Shopify' }));
     expect(within(await screen.findByRole('dialog')).queryByRole('link', { name: 'Go to the plugin' })).toBeNull();
+  });
+
+  it('says that the plugins cannot be read while an API from before this panel answers', async () => {
+    api.plugins = api.plugins.map(fromOldCore);
+    show();
+    expect(await screen.findByRole('button', { name: TRANSLATIONS.en.plugins.list.retry })).toBeTruthy();
+    expect(document.querySelector('[data-plugin-tile]')).toBeNull();
   });
 
   it.each(['fa', 'tr'] as const)('has no raw key in %s, and says when the plugins cannot be read', async (locale) => {

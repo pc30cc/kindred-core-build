@@ -7,7 +7,7 @@
 import { Mail } from 'lucide-react';
 import { MailboxProblem } from '@/features/plugins/mail/MailboxProblem';
 import { MailboxSignInButton } from '@/features/plugins/mail/MailboxSignInButton';
-import { mailPluginOf } from '@/features/plugins/mail/mailboxes';
+import { mailboxTroubleOf, mailPluginOf } from '@/features/plugins/mail/mailboxes';
 import { RefusalNotice } from '@/features/plugins/messaging/RefusalNotice';
 import { canSetUp } from '@/features/plugins/panel';
 import { usePluginErrors } from '@/features/plugins/pluginErrors';
@@ -20,12 +20,18 @@ import type { PluginCatalogItem } from '@/lib/plugins-api';
 import { isPluginConnected } from '../../../../shared/plugins/state';
 import type { MailboxSignIn } from './useMailboxSignIn';
 
-/** Why a mailbox cannot be opened, with what puts it right. */
-export function MailboxNotice({ workspaceId, plugin }: { workspaceId: string; plugin: PluginCatalogItem }) {
+/** Why a mailbox cannot be opened, or shows new email late, with what puts it right. */
+export function MailboxNotice({ workspaceId, plugin, brief, signingIn }: {
+  workspaceId: string;
+  plugin: PluginCatalogItem;
+  /** It stands above emails that can be read. */
+  brief?: boolean;
+  signingIn: boolean;
+}) {
   const wsPath = useWorkspacePath();
   // Its access was withdrawn, or it was disconnected: a new sign-in opens it again.
-  if (plugin.state === 'attention' || (!isPluginConnected(plugin.state) && canSetUp(plugin))) {
-    return <MailboxProblem workspaceId={workspaceId} plugin={plugin} />;
+  if (mailboxTroubleOf(plugin) || (!isPluginConnected(plugin.state) && canSetUp(plugin))) {
+    return <MailboxProblem workspaceId={workspaceId} plugin={plugin} brief={brief} finishing={signingIn} />;
   }
   return <PluginStateNotice plugin={plugin} workspaceId={workspaceId} billingPath={wsPath('/billing')} onOpenConnection={null} />;
 }
@@ -40,8 +46,10 @@ export function ConnectMailbox({ workspaceId, plugins, signingIn }: {
   const { t } = useTranslation();
   const connected = plugins.filter((plugin) => isPluginConnected(plugin.state));
   const connectable = connected.length ? [] : plugins.filter(canSetUp);
-  // With nothing connected and nothing to connect, the first one says why.
-  const notices = connected.length || connectable.length ? connected : plugins.slice(0, 1);
+  // With nothing connected and nothing to connect, each reason is said once.
+  const notices = connected.length || connectable.length
+    ? connected
+    : plugins.filter(({ blockedReason }, index) => plugins.findIndex((plugin) => plugin.blockedReason === blockedReason) === index);
 
   return (
     <div className="flex min-h-0 flex-1 overflow-y-auto p-4 sm:p-8">
@@ -59,7 +67,7 @@ export function ConnectMailbox({ workspaceId, plugins, signingIn }: {
         )}
         {notices.length > 0 && (
           <div className="w-full space-y-3 text-start">
-            {notices.map((plugin) => <MailboxNotice key={plugin.id} workspaceId={workspaceId} plugin={plugin} />)}
+            {notices.map((plugin) => <MailboxNotice key={plugin.id} workspaceId={workspaceId} plugin={plugin} signingIn={signingIn} />)}
           </div>
         )}
         {!signingIn && connectable.length > 0 && (

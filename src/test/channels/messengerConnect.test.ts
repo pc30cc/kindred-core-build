@@ -225,6 +225,33 @@ describe('a bot', () => {
     expect(late).toMatchObject({ status: 404, body: { error: 'unknown_integration' } });
   });
 
+  it('that was let go is not registered again by a repair that waited until then', async () => {
+    const telegram = telegramApi();
+    const other = '222222:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC';
+    await connectBot();
+    // The Worker is busy: the repair, the disconnect and the next bot wait together.
+    const repair = ask('telegram', 'reconnect');
+    await until(() => operations('webhook_repair').length === 1);
+    await ask('telegram', 'disconnect');
+    const next = ask('telegram', 'connect', { bot_token: other });
+    await until(() => operations('connect').length === 2);
+
+    expect((await drive(next)).status).toBe(200);
+    expect(await repair).toMatchObject({ status: 424, body: { reason: 'operation_abandoned' } });
+    expect([...telegram.webhooks.keys()]).toEqual([other]);
+    expect(row()).toMatchObject({ status: 'connected', external_account_id: '222222', last_error_code: null });
+  });
+
+  it('whose disconnect did not reach the database is still connected, and let go with the next press', async () => {
+    telegramApi();
+    await connectBot();
+    stackDb.outages.push({ table: 'channel_integrations', when: (patch) => patch.status === 'disconnected' });
+    expect((await ask('telegram', 'disconnect')).status).toBe(500);
+    expect(row()).toMatchObject({ status: 'connected', external_account_id: '111111' });
+    expect((await ask('telegram', 'disconnect')).status).toBe(200);
+    expect(row()).toMatchObject({ status: 'disconnected', external_account_id: null });
+  });
+
   it('an outage at the provider does not leave its webhook behind', async () => {
     const telegram = telegramApi();
     await connectBot();
@@ -354,6 +381,17 @@ describe('an attempt that connected its account', () => {
     expect(attempt).toMatchObject({ status: 'succeeded', result: { bot: { id: '111111', username: 'acme_bot' } } });
   });
 
+  it('claims nothing more once it is over: another run of its job was quicker', async () => {
+    const telegram = telegramApi();
+    telegram.before.getMe = async () => {
+      delete telegram.before.getMe;
+      await internal('operation-result', { operation_id: operations('connect')[0].id, status: 'failed', error_code: 'provider_unreachable' });
+    };
+    expect(await connectBot()).toMatchObject({ status: 424, body: { reason: 'provider_unreachable' } });
+    expect(row()).toMatchObject({ status: 'error', external_account_id: null });
+    expect([...telegram.webhooks.keys()]).toEqual([]);
+  });
+
   it('is not finished once it was disconnected', async () => {
     telegramApi();
     await connectBot();
@@ -391,6 +429,27 @@ describe('what nobody finished', () => {
     operations('connect')[0].created_at = new Date(Date.now() - 60 * 60_000).toISOString();
     expect(await settleAbandonedOperations(config)).toBe(0);
     expect((await status('telegram')).connecting).not.toBeNull();
+  });
+
+  it('is not settled once its page has ended it and the next attempt has begun', async () => {
+    telegramApi();
+    for (const provider of ['bale', 'telegram']) {
+      void ask(provider, 'connect', { bot_token: TOKEN });
+      await until(() => stackDb.rows('channel_jobs').some((job) => job.provider === provider));
+    }
+    const [first, second] = operations('connect');
+    abandon(first, 12);
+    abandon(second, 11);
+    // While the timer is at the first one, the second one's page ends it; the token staged now is the next attempt's.
+    stackDb.outages.push({
+      table: 'channel_provider_operations',
+      when: (patch) => {
+        if (patch.status === 'failed') second.status = 'failed';
+        return false;
+      },
+    });
+    expect(await settleAbandonedOperations(config)).toBe(1);
+    expect(slots()).toEqual(['telegram_bot_token_pending']);
   });
 
   it('is said on the page that finds it, in the same answer', async () => {
@@ -686,6 +745,13 @@ describe('a WhatsApp number', () => {
     expect((await status('whatsapp')).integration).toMatchObject({ problem: 'webhook_not_confirmed', webhookVerifiedAt: null, lastInboundAt: null });
     await confirm();
     expect((await status('whatsapp')).integration.problem).toBeNull();
+
+    // Entered at Meta before the next one is connected, it counts for that one.
+    await ask('whatsapp', 'disconnect');
+    await worker.processBatch();
+    await confirm();
+    expect((await connectNumber()).status).toBe(200);
+    expect((await status('whatsapp')).integration).toMatchObject({ problem: null, webhookVerifiedAt: expect.any(String) });
   });
 
   it('is checked at Meta: registered, subscribed, and whether its messages are signed', async () => {
@@ -775,11 +841,14 @@ describe('an Instagram account', () => {
       expect((await internal('operation-result', { operation_id: (data as Row).id, status: 'succeeded', result })).status).toBe(200);
       return stackDb.rows('contacts')[0];
     };
-    // Not with the next message either: in an hour.
-    const before = await answer({ no_photo: true });
-    expect(before.name).toBeNull();
-    const askedAgainIn = Date.parse(String((before.metadata as Row).channel_profile_at)) + 7 * 24 * 60 * 60_000 - Date.now();
-    expect(Math.abs(askedAgainIn - 60 * 60_000)).toBeLessThan(60_000);
+    // Not with the next message either: in an hour. So is a customer Instagram said nothing of.
+    for (const said of [{}, { name: null, username: null }]) {
+      await db.from('contacts').update({ metadata: { channel_user_id: '900', channel_first_name: null } }).eq('id', 'c-1');
+      const before = await answer({ no_photo: true, ...said });
+      expect(before.name).toBeNull();
+      const askedAgainIn = Date.parse(String((before.metadata as Row).channel_profile_at)) + 7 * 24 * 60 * 60_000 - Date.now();
+      expect(Math.abs(askedAgainIn - 60 * 60_000)).toBeLessThan(60_000);
+    }
     expect(await answer({ no_photo: true, name: 'Sara', username: 'sara.k' })).toMatchObject({
       name: 'Sara', metadata: { channel_username: 'sara.k', channel_profile_at: expect.any(String) },
     });

@@ -36,6 +36,7 @@ import {
 } from '../../../../shared/commerce/types.js';
 import type { ProductReviewsResult } from '../../../../shared/commerce/types.js';
 import { commerceHttpRequest } from '../httpClient.js';
+import { StoreAnswerError } from '../storeAnswer.js';
 import { buildSignedHeaders } from '../signing.js';
 import { dialectForProtocol, headerName, type PluginDialect } from '../pluginDialect.js';
 import { sanitizeCommerceText, sanitizeUrl, boundedArray } from '../sanitize.js';
@@ -190,6 +191,15 @@ export function normalizeWooCommerceProduct(value: unknown): CommerceProduct | n
   };
 }
 
+/** Why our plugin refuses a request (its Rest/Router.php and Auth/ReplayGuard.php). */
+const KEY_REFUSALS = ['commerce_not_connected', 'unknown_installation', 'clock_skew', 'bad_signature', 'replay'];
+
+/** A 401 or 403 of the shop. WordPress words every refusal alike, so its code tells our plugin's from another one's. */
+export function refusedByShop(status: number, json: unknown): StoreAnswerError {
+  const code = str(wire(json).code);
+  return new StoreAnswerError('commerce_permission_denied', status, KEY_REFUSALS.includes(code) ? code : null);
+}
+
 export class WooCommerceConnector implements CommerceConnector {
   readonly providerType = 'woocommerce';
 
@@ -204,8 +214,10 @@ export class WooCommerceConnector implements CommerceConnector {
     const path = `${wooRestBase(this.dialect)}${route}`;
     const bodyStr = body !== undefined ? JSON.stringify(body) : '';
     const url = `${this.transport.origin}${path}`;
-    const headers = buildSignedHeaders(this.transport.secret, this.transport.installationId, method, path, bodyStr, this.dialect);
-    headers[headerName(this.dialect, 'Correlation')] = ctx.correlationId;
+    const headers = () => ({
+      ...buildSignedHeaders(this.transport.secret, this.transport.installationId, method, path, bodyStr, this.dialect),
+      [headerName(this.dialect, 'Correlation')]: ctx.correlationId,
+    });
 
     const remaining = ctx.deadlineAt - Date.now();
     if (remaining <= 0) throw new CommerceError('commerce_timeout', 'commerce tool deadline exceeded');
@@ -218,9 +230,7 @@ export class WooCommerceConnector implements CommerceConnector {
       retryable: method === 'GET',
     });
 
-    if (res.status === 401 || res.status === 403) {
-      throw new CommerceError('commerce_permission_denied', `plugin rejected request: ${res.status}`);
-    }
+    if (res.status === 401 || res.status === 403) throw refusedByShop(res.status, res.json);
     if (res.status === 404) throw new CommerceError('product_not_found', 'not found');
     if (res.status >= 500) throw new CommerceError('commerce_live_unavailable', `plugin error: ${res.status}`);
     if (res.status >= 400) throw new CommerceError('commerce_invalid_response', `plugin rejected request: ${res.status}`);

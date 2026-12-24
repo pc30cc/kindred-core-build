@@ -248,9 +248,9 @@ describe('X DM events → Bot-API updates', () => {
   });
 
   it('calls a sender without a name by their username, and only without one by their number', () => {
-    const called = (sender: Partial<XDmEvent>) => xDmEventsToBotUpdates([{ ...baseEvent, senderName: null, ...sender }], 'self-1')[0].message.from.first_name;
-    expect(called({})).toBe('@someone');
-    expect(called({ senderUsername: null })).toBe('user-42');
+    const from = (sender: Partial<XDmEvent>) => xDmEventsToBotUpdates([{ ...baseEvent, senderName: null, ...sender }], 'self-1')[0].message.from;
+    expect(from({})).toMatchObject({ first_name: '@someone' });
+    expect(from({ senderUsername: null })).toMatchObject({ first_name: 'user-42' });
   });
 
   it('drops the connected account\'s own outbound echoes', () => {

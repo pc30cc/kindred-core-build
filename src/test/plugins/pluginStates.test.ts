@@ -139,7 +139,13 @@ describe('what is wrong with a store', () => {
     ['degraded', 'commerce_timeout', null],
     ['degraded', 'schema_unsupported', 'store_schema_unsupported'],
     ['connected', 'schema_unsupported', null],
-    ['offline', 'commerce_timeout', 'store_offline'],
+    ['offline', null, 'store_offline'],
+    // "Unreachable" alone sends the owner to a site that may be up and answering.
+    ['offline', 'commerce_timeout', 'store_timeout'],
+    ['offline', 'store_plugin_inactive', 'store_plugin_inactive'],
+    ['offline', 'commerce_not_connected', 'store_switched_off'],
+    ['offline', 'commerce_invalid_response', 'store_invalid_response'],
+    ['offline', 'something_nobody_words', 'store_offline'],
   ])('%s with the error %s', (health, lastError, problem) => {
     expect(storeProblemOf(health, lastError)).toBe(problem);
   });

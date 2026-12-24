@@ -9,21 +9,33 @@
  */
 import { useCallback } from 'react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { withRedirect } from '@/lib/inAppRedirect';
 import { PluginApiError } from '@/lib/plugins-api';
 import { toast } from '@/lib/toast';
-import { pluginErrorKeyOf } from '../../../shared/plugins/errorCodes';
+import { pluginErrorKeyOf, type PluginErrorKey } from '../../../shared/plugins/errorCodes';
 
 export interface PluginErrorWords {
   title: string;
   body: string;
   /** Only when we have no words for it: the code to name to support. */
   code: string | null;
+  /** The session has ended: the address that signs in again and comes back to this page. */
+  signIn?: string;
 }
 
-function codeOf(problem: unknown): string | null {
-  if (typeof problem === 'string') return problem || null;
-  if (problem instanceof PluginApiError) return problem.code ?? (problem.status ? `http_${problem.status}` : null);
-  return null;
+/** What a status means when the answer has no code of ours, only an English sentence. */
+const KEY_OF_STATUS: Readonly<Record<number, PluginErrorKey>> = {
+  401: 'session_ended',
+  403: 'not_allowed',
+  429: 'rate_limited',
+};
+
+/** One word our support can look up, not a sentence of a server's or a provider's. */
+export const isCode = (value: string): boolean => /^[\w.:-]{3,60}$/.test(value);
+
+function read(problem: unknown): { code: string | null; status: number } {
+  if (problem instanceof PluginApiError) return problem;
+  return { code: typeof problem === 'string' ? problem : null, status: 0 };
 }
 
 /** `provider` is the plugin's own name in the panel's language ("Telegram", «تلگرام»). */
@@ -33,13 +45,15 @@ export function usePluginErrors(provider: string) {
   /** The words for an error code, or for whatever a request threw. */
   const words = useCallback(
     (problem: unknown): PluginErrorWords => {
-      const code = codeOf(problem);
-      const key = pluginErrorKeyOf(code) ?? (problem instanceof PluginApiError && problem.status === 403 ? 'not_allowed' : null);
+      const { code, status } = read(problem);
+      const key = pluginErrorKeyOf(code) ?? KEY_OF_STATUS[status] ?? null;
+      const unexplained = code && isCode(code) ? code : status ? `http_${status}` : null;
       const entry = key ?? 'generic';
       return {
         title: t(`plugins.errors.${entry}.title` as TranslationKey, { provider }),
         body: t(`plugins.errors.${entry}.body` as TranslationKey, { provider }),
-        code: key ? null : code,
+        code: key ? null : unexplained,
+        ...(key === 'session_ended' && { signIn: withRedirect('/auth/login', window.location.pathname + window.location.search) }),
       };
     },
     [t, provider],
@@ -48,10 +62,14 @@ export function usePluginErrors(provider: string) {
   /** The same words as a toast. */
   const toastError = useCallback(
     (problem: unknown) => {
-      const { title, body, code } = words(problem);
-      toast.error(title, { description: code ? `${body} (${code})` : body });
+      const { title, body, code, signIn } = words(problem);
+      toast.error(title, {
+        description: code ? `${body} (${code})` : body,
+        // A page load, not a route: the panel reads who is signed in only when it starts.
+        ...(signIn && { action: { label: t('auth.login'), onClick: () => window.location.assign(signIn) } }),
+      });
     },
-    [words],
+    [t, words],
   );
 
   return { words, toastError };

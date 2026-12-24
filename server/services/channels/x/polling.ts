@@ -13,7 +13,7 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
-import { xEventIdAt } from '../../../../shared/channels/xDmEvent.js';
+import { isNewerXEvent, xEventIdAt } from '../../../../shared/channels/xDmEvent.js';
 import { sameAccountId } from '../../../../shared/channels/accountId.js';
 import { channelStopReason } from '../../plugins/pause.js';
 import {
@@ -87,8 +87,10 @@ function changesOf(integration: ChannelIntegration, report: XPollReport): Channe
   if (report.received) patch.last_inbound_at = now;
 
   const { metadata } = integration;
-  const readUntil = report.since ?? readUntilOf(integration);
-  if (readUntil !== readUntilOf(integration) || report.oldKeys !== (metadata?.x_old_keys === true)) {
+  const kept = readUntilOf(integration);
+  // Of two looks at once, the one that saw less may be over last.
+  const readUntil = report.since && (!kept || isNewerXEvent(report.since, kept)) ? report.since : kept;
+  if (readUntil !== kept || report.oldKeys !== (metadata?.x_old_keys === true)) {
     patch.metadata = { ...metadata, x_read_until: readUntil, x_old_keys: report.oldKeys };
   }
 
@@ -117,6 +119,8 @@ export async function continueXPolling(config: ServerConfig, report: XPollReport
   const stopped = await channelStopReason(config, report.workspaceId, integration.provider);
   if (stopped === 'plugin_paused') return 'ended';
 
+  // A Worker of before `since` names none: the next look goes on from the kept one.
+  const since = report.since ?? readUntilOf(integration);
   const patch = changesOf(integration, report);
   if (Object.keys(patch).length) await updateIntegrationIfStill(config, integration, patch);
 
@@ -128,7 +132,7 @@ export async function continueXPolling(config: ServerConfig, report: XPollReport
     integrationId: integration.id,
     payload: {
       self_user_id: report.selfUserId,
-      ...(report.since ? { since: report.since } : {}),
+      ...(since ? { since } : {}),
       ...(report.failures ? { failures: report.failures } : {}),
     },
     availableAt: new Date(Date.now() + delayMs),

@@ -14,6 +14,10 @@ export const pluginsErrorsEn = {
     title: 'Our service did not answer',
     body: 'Check your internet connection and try again.',
   },
+  session_ended: {
+    title: 'Your session has ended',
+    body: 'Sign in again, then repeat this.',
+  },
   not_allowed: {
     title: 'Only an owner or admin can do this',
     body: 'Ask the owner or an admin of this workspace to do it.',
@@ -41,11 +45,11 @@ export const pluginsErrorsEn = {
   },
   maintenance_mode: {
     title: '{{provider}} is under maintenance',
-    body: 'Try again a little later. There is nothing you need to change.',
+    body: 'We are working on it. Try again a little later.',
   },
   not_installable: {
     title: '{{provider}} cannot be installed right now',
-    body: 'New accounts cannot be connected at the moment. If you need it, contact support.',
+    body: 'Nothing new can be connected at the moment. If you need it, contact support.',
   },
   not_configured: {
     title: '{{provider}} is not ready to be connected yet',
@@ -100,6 +104,26 @@ export const pluginsErrorsEn = {
     title: '{{provider}} refused this request',
     body: 'If it is only one customer, they may have blocked you. Otherwise check at {{provider}} that your account is not restricted.',
   },
+  payment_required: {
+    title: '{{provider}} needs a working payment method',
+    body: 'Meta did not send the message because of the payment settings of your account there. Add or correct the payment method in WhatsApp Manager, then send it again. It can take up to a day before messages go out again.',
+  },
+  account_restricted: {
+    title: 'Meta has restricted your {{provider}} account',
+    body: 'No message goes out until this is put right. The reason, and the button to ask for a review, are in Business Support Home, under All tools in Meta Business Suite.',
+  },
+  name_not_approved: {
+    title: 'Meta has not approved this number’s display name',
+    body: 'No message goes out from this number until it does. Check the name in WhatsApp Manager, under Phone numbers, and correct it if Meta did not accept it.',
+  },
+  country_not_reached: {
+    title: 'Meta does not let you write to this customer’s country',
+    body: 'Waiting does not lift this limit. Answer this customer another way, such as by phone or email.',
+  },
+  test_number_only: {
+    title: 'Meta’s test number cannot write to this customer',
+    body: 'A test number only writes to the numbers on its own list at Meta. Register your real business number there, and connect it in place of the test number.',
+  },
   webhook_failed: {
     title: 'Messages from {{provider}} could not be switched on',
     body: 'Try again in a moment. If the account was already connected, repair it in the Connection section.',
@@ -125,8 +149,8 @@ export const pluginsErrorsEn = {
     body: 'Try again. If it keeps happening, contact support.',
   },
   worker_pending: {
-    title: 'Still connecting',
-    body: 'It goes on by itself, so there is no need to press anything again. You see the result on this page in a minute or two.',
+    title: 'This is taking longer than usual',
+    body: 'It goes on by itself. Look here again in a minute or two.',
   },
   channels_worker_offline: {
     title: 'Our connection service is not answering',
@@ -136,10 +160,14 @@ export const pluginsErrorsEn = {
     title: 'This message did not reach the customer',
     body: 'Their last message may be more than 24 hours old, or they no longer accept messages from you. Answer when they write again.',
   },
+  file_not_accepted: {
+    title: '{{provider}} did not accept this file',
+    body: 'Send it as a JPG or PNG image of up to 5 MB, or as a PDF of up to 25 MB.',
+  },
 
   permission_missing: {
     title: 'The token is missing a permission',
-    body: 'Create a new token with the permissions named in the guide and replace it in the Connection section.',
+    body: 'Create a new token with the permissions named in the guide, then enter it on this plugin’s page.',
   },
   account_not_subscribed: {
     title: 'Meta is not sending this account’s messages yet',
@@ -180,6 +208,14 @@ export const pluginsErrorsEn = {
   x_poll_failed: {
     title: 'New messages on X could not be read',
     body: 'This usually passes, and we keep trying. If it does not, check the connection in the Connection section.',
+  },
+  x_message_refused: {
+    title: 'X did not accept this message',
+    body: 'X’s safety check refused its text, often because of a link. Change the text or take the link out, and send it again.',
+  },
+  x_recipient_refused: {
+    title: 'This person does not accept messages from you',
+    body: 'They may have closed their direct messages or blocked your account. Answer them when they write again.',
   },
 
   x_app_rejected: {
@@ -239,6 +275,10 @@ export const pluginsErrorsEn = {
     title: 'Alerts for new email are not arriving',
     body: 'Your emails are still there, and you see them when you open the Email Inbox. We keep trying. If it does not pass, connect the mailbox again.',
   },
+  mail_poll_failed: {
+    title: 'New email from {{provider}} arrives late',
+    body: 'We have not been able to look into this mailbox for a while. We keep trying. If it does not pass in a few hours, connect the mailbox again.',
+  },
   mail_send_failed: {
     title: 'The email was not sent',
     body: 'Check the recipient’s address and the size of the attachments, then send it again.',
@@ -285,8 +325,8 @@ export const pluginsErrorsEn = {
     body: 'Try again in a few minutes. If it happens often, ask your hosting company to check the site’s speed.',
   },
   store_schema_unsupported: {
-    title: 'Our plugin is not completely installed on your site',
-    body: 'In your site’s admin, deactivate it and activate it again, then check the connection.',
+    title: 'Some sections of your WHMCS cannot be read',
+    body: 'The AI assistant answers from the sections it can read. Update WHMCS and our addon, then press “Check connection” on our addon’s page in WHMCS. Do not deactivate the addon: that deletes the connection and its settings.',
   },
   store_switched_off: {
     title: 'The connection is switched off on your site',
@@ -294,7 +334,7 @@ export const pluginsErrorsEn = {
   },
   store_catalog_syncing: {
     title: 'We are still reading your products',
-    body: 'Give it a little time. Until it is done, the AI assistant may not know all of them.',
+    body: 'Give it a little time. Until it is done, the AI assistant cannot answer questions about your products or orders.',
   },
   store_check_rate_limited: {
     title: 'The connection was checked just now',

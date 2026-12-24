@@ -21,7 +21,8 @@ during pairing, stored on the plugin via WordPress options with
 returned once, to the store, by the pairing exchange; never logged, never sent
 to a browser, and never embedded in the widget bootstrap config. There is no
 rotation: no released plugin can take a new key from Web Yar, so a key is
-replaced by connecting the store again.
+replaced by connecting the store again. A disconnect destroys it before it
+takes the store off the list, so one that fails can be asked for again.
 
 ## Pairing (authorization-code + PKCE)
 
@@ -60,7 +61,10 @@ signature on `/health`, so only a store holding that installation's secret
 answers). At the exchange (`clearUnprovenStoreClaims`), another workspace's
 proven claim refuses the pairing with `store_already_connected` (before the
 code is spent), and another workspace's unproven claim is revoked with its
-secret, so a shop's real owner always gets through. The released plugins see
+secret, so a shop's real owner always gets through. That secret goes last: as
+long as it is on file, the next exchange for the store finishes a clean-up that
+was cut off. The proof goes with the key: a store that is connected again has to
+answer to the new one, whatever it had proven before. The released plugins see
 no change.
 
 **What the consent page knows and may do.** `GET /:state` says which plugin

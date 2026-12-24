@@ -11,6 +11,7 @@ const HEALTH_TONES = {
   connected: 'success',
   degraded: 'warning',
   reconnecting: 'info',
+  unanswered: 'info',
   authentication_error: 'danger',
   plugin_outdated: 'danger',
   protocol_mismatch: 'danger',
@@ -19,22 +20,20 @@ const HEALTH_TONES = {
   disconnected: 'neutral',
 } satisfies Record<string, Tone>;
 
-/** Its name (plugins.stores.health.*) and colour. A word this panel does not know yet reads as "needs attention". */
+/**
+ * Its name (plugins.stores.health.*) and colour. `degraded` with nothing to
+ * put right is one answer that did not come, which passes by itself. A word
+ * this panel does not know yet reads as "needs attention".
+ */
 export function healthLook(store: StoreConnection): { health: keyof typeof HEALTH_TONES; tone: Tone } {
-  const health = store.health in HEALTH_TONES ? (store.health as keyof typeof HEALTH_TONES) : 'degraded';
+  const known = store.health in HEALTH_TONES ? (store.health as keyof typeof HEALTH_TONES) : 'degraded';
+  const health = store.health === 'degraded' && !storeProblem(store) ? 'unanswered' : known;
   return { health, tone: HEALTH_TONES[health] };
 }
 
-/**
- * The code of what the owner has to put right (shared/plugins/errorCodes.ts),
- * or null while the store answers. "Unreachable" and "needs attention" say
- * little on their own: there, the last error says why.
- */
+/** The code of what the owner has to put right (shared/plugins/errorCodes.ts), or null. */
 export function storeProblem(store: StoreConnection): string | null {
-  const { health, last_error_code: lastError } = store;
-  if (health === 'connected' || health === 'reconnecting') return null;
-  if ((health === 'offline' || health === 'degraded') && pluginErrorKeyOf(lastError)) return lastError;
-  return store.problem ?? storeProblemOf(health);
+  return storeProblemOf(store.health, store.last_error_code) ?? store.problem ?? null;
 }
 
 /** Our plugin on the store has to be updated: a newer one is out, or the store's is too old to be read. */
@@ -47,20 +46,24 @@ export function needsUpdate(store: StoreConnection): boolean {
 /** WooCommerce's products are copied to us; the other two are read when a visitor asks. */
 export const copiesProducts = (provider: string): boolean => provider === 'woocommerce';
 
-export const isCopying = ({ sync }: StoreConnection): boolean => sync?.status === 'queued' || sync?.status === 'running';
+/** The last copy did not work out. One that waits for its next try is `queued` with the reason. */
+export const copyFailed = ({ sync }: StoreConnection): boolean => sync?.status === 'failed' || (sync?.status === 'queued' && !!sync.error);
 
-/** The assistant cannot answer about products yet: the first copy is on its way. */
+export const isCopyDue = ({ sync }: StoreConnection): boolean => sync?.status === 'queued' || sync?.status === 'running';
+
+export const isCopying = (store: StoreConnection): boolean => isCopyDue(store) && !copyFailed(store);
+
+/** Until its products have been copied once, the assistant answers nothing about them. */
+const hasNoCopy = (store: StoreConnection): boolean => copiesProducts(store.provider_type) && store.catalog_ready === false;
+
+/** The first copy is on its way. */
 export function awaitsFirstCopy(store: StoreConnection): boolean {
-  return copiesProducts(store.provider_type)
-    && store.catalog_ready === false
-    && !store.paused
-    && store.sync?.status !== 'failed'
-    && storeProblem(store) === null;
+  return hasNoCopy(store) && !store.paused && !copyFailed(store) && storeProblem(store) === null;
 }
 
 /** Something is under way that ends by itself: the page looks again until it has. */
 export function isUnderWay(store: StoreConnection): boolean {
-  return !store.paused && (store.health === 'reconnecting' || isCopying(store) || awaitsFirstCopy(store));
+  return !store.paused && (store.health === 'reconnecting' || isCopyDue(store) || awaitsFirstCopy(store));
 }
 
 /** When the state on the page was last seen to be true, by any contact with the store. */

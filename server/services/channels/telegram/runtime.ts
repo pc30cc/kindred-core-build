@@ -497,9 +497,12 @@ async function resolveCallbackScreen(
   if (payload === 'faq' || payload.startsWith('faq:')) {
     if (!isTelegramMenuEntryEnabled(settings, 'faq')) return buildMainMenu(settings, locale, fallbackLocale);
     const faq = await listFaqItems(config, workspaceId, locale, fallbackLocale).catch(() => []);
-    const index = Number.parseInt(payload.slice('faq:'.length), 10);
-    return Number.isFinite(index)
-      ? buildFaqAnswer(settings, faq, locale, index, fallbackLocale, view)
+    const asked = payload.startsWith('faq:q:')
+      ? faq.findIndex((item) => item.id === payload.slice('faq:q:'.length))
+      // A list from when its buttons went by their place in it.
+      : Number.parseInt(payload.slice('faq:'.length), 10);
+    return asked >= 0
+      ? buildFaqAnswer(settings, faq, locale, asked, fallbackLocale, view)
       : buildFaqList(settings, faq, locale, fallbackLocale, view);
   }
 

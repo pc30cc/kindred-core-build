@@ -30,7 +30,7 @@ export type CommerceIntent =
 
 // Turkish (sipariş/kargo/takip) is additive: it only ever turns "no intent"
 // into an order question, never changes how a Persian or English one reads.
-const ORDER_KEYWORDS = /سفارش|پیگیری مرسوله|tracking number|track my order|order status|where.{0,15}my order|my orders|sipariş|kargom|kargo takip|siparişim/i;
+const ORDER_KEYWORDS = /سفارش|مرسوله|کد رهگیری|order status|\bmy (?:(?:last|latest|previous|recent|most recent) )?orders?\b|\bmy (?:package|parcel|shipment)\b|tracking (?:number|code)|sipariş|kargom|kargo takip|takip (?:no|numara|kod)|paketim/i;
 const ORDER_NUMBER_RE = /(?:سفارش|order|sipariş)\D{0,15}#?\s*(\d{3,12})/i;
 // Turkish puts the number first: «12345 numaralı sipariş», «#12345 siparişim».
 const ORDER_NUMBER_BEFORE_RE = /#?(\d{3,12})\s*(?:numaralı|nolu|no'lu)?\s*sipariş/i;
@@ -69,6 +69,11 @@ const BROWSE_KEYWORDS = /چی\s*(?:دارید|دارین|داری)|چیا\s*(?:�
 // both ordinary spellings of the same word.
 const CATEGORY_KEYWORDS = /دسته[\s\u200c]*بندی|دسته[\s\u200c]*ها\b|categor(?:y|ies)|kategori/i;
 const PRODUCT_INTENT_KEYWORDS = /محصول|کفش|لباس|قیمت|خرید|بخرم|می‌خوام|میخوام|می‌خواستم|میخواستم|معرفی کن|پیشنهاد|product|buy|price|recommend|looking for|ürün|fiyat|satın al|önerir misin|arıyorum/i;
+
+// «کیف چرمی چنده؟», "how much is the leather bag?", «deri çanta ne kadar?»: a price asked for without the word itself.
+// What sending costs, how long it takes, a phone number or what somebody owes is not a product.
+const PRICE_QUESTION = /چنده|چند\s*(?:است|هست|توم(?:ن|ان))|چقدره|how much (?:is|are|does|do|for)\b|what (?:does|do) .{1,60} cost|ne kadar(?!\s*s[üu]r)|kaç\s*(?:para|lira|tl)/i;
+const NOT_A_PRODUCT = /ارسال|حمل و نقل|پست(?!ان)|پیک|تحویل|مدت|ساعت چند|شماره|تلفن|تماس|بدهی|\bship|deliver|postage|\bowe\b|my balance|kargo|gönderim|teslimat|zaman|bor[cç]u|phone|telefon/i;
 
 const MILLION_TOMAN_RE = /(\d+(?:[.,]\d+)?)\s*میلیون/;
 const THOUSAND_TOMAN_RE = /(\d+(?:[.,]\d+)?)\s*هزار/;
@@ -124,7 +129,7 @@ function extractAttributes(text: string): Record<string, string> {
   const sizeMatch = text.match(SIZE_RE);
   if (sizeMatch) attrs.size = sizeMatch[1] || sizeMatch[2];
   for (const [term, canonical] of Object.entries(COLOR_MAP)) {
-    if (text.includes(term)) {
+    if (/^[a-z]+$/.test(term) ? new RegExp(`\\b${term}\\b`, 'i').test(text) : text.includes(term)) {
       attrs.color = canonical;
       break;
     }
@@ -142,7 +147,7 @@ export function detectCommerceIntent(question: string): CommerceIntent {
   const orderNumberMatch = scan.match(ORDER_NUMBER_RE) ?? scan.match(ORDER_NUMBER_BEFORE_RE);
   if (orderNumberMatch) return { kind: 'order_lookup', orderNumber: orderNumberMatch[1] };
   if (RETURN_STATUS_KEYWORDS.test(scan)) return { kind: 'order_returns' };
-  if (ORDER_KEYWORDS.test(scan)) return { kind: 'order_status' };
+  if (ORDER_KEYWORDS.test(scan) || LAST_ORDER_RE.test(scan)) return { kind: 'order_status' };
 
   if (STORE_INFO_KEYWORDS.test(scan)) return { kind: 'store_info' };
 
@@ -168,7 +173,7 @@ export function detectCommerceIntent(question: string): CommerceIntent {
   }
   if (hasAvailabilityWord) return { kind: 'get_availability', text };
 
-  if (PRODUCT_INTENT_KEYWORDS.test(scan) || Object.keys(attrs).length > 0 || maxPrice) {
+  if (PRODUCT_INTENT_KEYWORDS.test(scan) || (PRICE_QUESTION.test(scan) && !NOT_A_PRODUCT.test(scan)) || Object.keys(attrs).length > 0 || maxPrice) {
     return {
       kind: 'search_products',
       filters: {

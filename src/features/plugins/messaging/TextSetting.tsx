@@ -39,6 +39,8 @@ export function TextSetting({ id, label, prefix, hint, value, starting, placehol
     disabled,
     placeholder,
     maxLength: limit,
+    // A greeting or a description, never something of the person who writes it.
+    autoComplete: 'off',
     lang: locale,
     dir: locale ? LOCALE_CONFIG[locale].dir : 'auto',
     'aria-describedby': hint ? `${id}-hint ${id}-count` : `${id}-count`,

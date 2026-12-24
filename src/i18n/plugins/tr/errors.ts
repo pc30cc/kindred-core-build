@@ -12,6 +12,10 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     title: 'Servisimizden yanıt gelmedi',
     body: 'İnternet bağlantınızı kontrol edip yeniden deneyin.',
   },
+  session_ended: {
+    title: 'Oturumunuz sona erdi',
+    body: 'Yeniden giriş yapın, sonra bunu tekrarlayın.',
+  },
   not_allowed: {
     title: 'Bunu yalnızca sahip veya yönetici yapabilir',
     body: 'Bu çalışma alanının sahibinden ya da bir yöneticisinden yapmasını isteyin.',
@@ -39,11 +43,11 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   maintenance_mode: {
     title: '{{provider}} bakımda',
-    body: 'Biraz sonra yeniden deneyin. Değiştirmeniz gereken bir şey yok.',
+    body: 'Üzerinde çalışıyoruz. Biraz sonra yeniden deneyin.',
   },
   not_installable: {
     title: '{{provider}} şu anda kurulamıyor',
-    body: 'Şimdilik yeni hesap bağlanamıyor. İhtiyacınız varsa destek ekibimizle iletişime geçin.',
+    body: 'Şimdilik yeni bağlantı kurulamıyor. İhtiyacınız varsa destek ekibimizle iletişime geçin.',
   },
   not_configured: {
     title: '{{provider}} henüz bağlanmaya hazır değil',
@@ -98,6 +102,26 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     title: '{{provider}} bu isteği kabul etmedi',
     body: 'Yalnızca tek bir müşteride oluyorsa sizi engellemiş olabilir. Değilse {{provider}} tarafında hesabınızın kısıtlanmadığını kontrol edin.',
   },
+  payment_required: {
+    title: '{{provider}} için geçerli bir ödeme yöntemi gerekiyor',
+    body: 'Meta, hesabınızın ödeme ayarları yüzünden mesajı göndermedi. WhatsApp Manager’da ödeme yöntemini ekleyin veya düzeltin, sonra mesajı yeniden gönderin. Mesajların yeniden gitmesi bir günü bulabilir.',
+  },
+  account_restricted: {
+    title: 'Meta, {{provider}} hesabınızı kısıtladı',
+    body: 'Bu düzelene kadar hiçbir mesaj gönderilmez. Nedeni ve inceleme isteme düğmesi Business Support Home sayfasındadır (Meta Business Suite, All tools bölümü).',
+  },
+  name_not_approved: {
+    title: 'Meta bu numaranın görünen adını henüz onaylamadı',
+    body: 'Onaylanana kadar bu numaradan mesaj gitmez. WhatsApp Manager’da, Phone numbers bölümünde adın durumuna bakın; Meta kabul etmediyse adı düzeltin.',
+  },
+  country_not_reached: {
+    title: 'Meta, bu müşterinin ülkesine yazmanıza izin vermiyor',
+    body: 'Bu sınır beklemekle kalkmaz. Müşteriye telefon veya e-posta gibi başka bir yoldan yanıt verin.',
+  },
+  test_number_only: {
+    title: 'Meta’nın test numarası bu müşteriye yazamaz',
+    body: 'Test numarası yalnızca Meta’daki kendi listesinde bulunan numaralara yazar. Gerçek işletme numaranızı Meta’ya ekleyin ve test numarasının yerine onu bağlayın.',
+  },
   webhook_failed: {
     title: '{{provider}} mesajlarının alınması açılamadı',
     body: 'Biraz sonra yeniden deneyin. Hesap zaten bağlıysa Bağlantı bölümünde onarın.',
@@ -115,7 +139,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     body: 'Mesajlar bu yüzden kabul edilmiyor. App secret değerini uygulamanızın Basic ayarlarından kopyalayıp Bağlantı bölümünde yeniden girin.',
   },
   operation_in_flight: {
-    title: 'Önceki bağlama işlemi hâlâ sürüyor',
+    title: 'Önceki işlem hâlâ sürüyor',
     body: 'Bir dakika bekleyip yeniden deneyin.',
   },
   operation_abandoned: {
@@ -123,8 +147,8 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     body: 'Yeniden deneyin. Yine olmazsa destek ekibimizle iletişime geçin.',
   },
   worker_pending: {
-    title: 'Hâlâ bağlanıyor',
-    body: 'İşlem kendiliğinden sürüyor, yeniden basmanız gerekmez. Sonucu bir iki dakika içinde bu sayfada görürsünüz.',
+    title: 'Bu işlem her zamankinden uzun sürüyor',
+    body: 'Kendiliğinden sürüyor; bir iki dakika sonra buraya yeniden bakın.',
   },
   channels_worker_offline: {
     title: 'Bağlantı servisimiz yanıt vermiyor',
@@ -134,10 +158,14 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     title: 'Bu mesaj müşteriye ulaşmadı',
     body: 'Son mesajının üzerinden 24 saatten fazla geçmiş olabilir ya da artık sizden mesaj almıyordur. Yeniden yazdığında yanıtlayın.',
   },
+  file_not_accepted: {
+    title: '{{provider}} bu dosyayı kabul etmedi',
+    body: 'Dosyayı en fazla 5 MB’lık JPG veya PNG görsel ya da en fazla 25 MB’lık PDF olarak gönderin.',
+  },
 
   permission_missing: {
     title: 'Belirteçte bir izin eksik',
-    body: 'Kılavuzda adı geçen izinlerle yeni bir belirteç oluşturun ve Bağlantı bölümünde değiştirin.',
+    body: 'Kılavuzda adı geçen izinlerle yeni bir belirteç oluşturun ve bu eklentinin sayfasına girin.',
   },
   account_not_subscribed: {
     title: 'Meta bu hesabın mesajlarını henüz göndermiyor',
@@ -178,6 +206,14 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   x_poll_failed: {
     title: 'X’teki yeni mesajlar okunamadı',
     body: 'Genellikle geçicidir ve denemeyi sürdürürüz. Devam ederse Bağlantı bölümünde bağlantıyı kontrol edin.',
+  },
+  x_message_refused: {
+    title: 'X bu mesajı kabul etmedi',
+    body: 'X’in güvenlik denetimi metni reddetti; nedeni çoğunlukla içindeki bir bağlantıdır. Metni değiştirin veya bağlantıyı çıkarın ve yeniden gönderin.',
+  },
+  x_recipient_refused: {
+    title: 'Bu kişi sizden mesaj kabul etmiyor',
+    body: 'Doğrudan mesajlarını kapatmış veya hesabınızı engellemiş olabilir. Yeniden yazdığında yanıtlayın.',
   },
 
   x_app_rejected: {
@@ -237,6 +273,10 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     title: 'Yeni e-posta bildirimleri gelmiyor',
     body: 'E-postalarınız duruyor, E-posta Kutusu’nu açtığınızda görürsünüz. Denemeyi sürdürüyoruz; devam ederse posta kutusunu yeniden bağlayın.',
   },
+  mail_poll_failed: {
+    title: 'Yeni e-postalar geç geliyor',
+    body: 'Bir süredir bu posta kutusuna bakamıyoruz. Denemeyi sürdürüyoruz; birkaç saat içinde düzelmezse posta kutusunu yeniden bağlayın.',
+  },
   mail_send_failed: {
     title: 'E-posta gönderilemedi',
     body: 'Alıcının adresini ve eklerin boyutunu kontrol edip yeniden gönderin.',
@@ -283,8 +323,8 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     body: 'Birkaç dakika sonra yeniden deneyin. Sık oluyorsa barındırma firmanızdan sitenin hızına bakmasını isteyin.',
   },
   store_schema_unsupported: {
-    title: 'Eklentimiz sitenize tam kurulmamış',
-    body: 'Sitenizin yönetim panelinde devre dışı bırakıp yeniden etkinleştirin, sonra bağlantıyı kontrol edin.',
+    title: 'WHMCS’inizin bazı bölümleri okunamıyor',
+    body: 'Yapay zekâ asistanı okuyabildiği bölümlerden yanıt verir. WHMCS’i ve eklentimizi güncelleyin, sonra WHMCS’teki eklenti sayfamızda “Check connection” düğmesine basın. Eklentiyi devre dışı bırakmayın: bu, bağlantıyı ve ayarlarını siler.',
   },
   store_switched_off: {
     title: 'Bağlantı sitenizde kapatılmış',
@@ -292,7 +332,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   store_catalog_syncing: {
     title: 'Ürünlerinizi hâlâ okuyoruz',
-    body: 'Biraz bekleyin. Bitene kadar yapay zekâ asistanı bütün ürünleri bilmeyebilir.',
+    body: 'Biraz bekleyin. Bitene kadar yapay zekâ asistanı ürün ve sipariş sorularını yanıtlayamaz.',
   },
   store_check_rate_limited: {
     title: 'Bağlantı az önce kontrol edildi',

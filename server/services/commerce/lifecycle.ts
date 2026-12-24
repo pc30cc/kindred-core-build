@@ -10,7 +10,7 @@ import { getServiceClient } from '../../supabase.js';
 import { setInstallationStatus } from '../plugins/state.js';
 import { revokeInstallationSecrets } from './credentials.js';
 import { writeCommerceAudit } from './audit.js';
-import { deleteCatalogueCopy, deleteSyncJobs, endCustomerLinks, resetSyncCursor, type StoreRef } from './connectionData.js';
+import { deleteSyncJobs, dropStoreData, endCustomerLinks, resetSyncCursor, type StoreRef } from './connectionData.js';
 import { getConnectionForWorkspace } from './gateway.js';
 import { enqueueSyncJob } from './sync.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
@@ -27,29 +27,22 @@ export async function disconnectConnection(
   const connection = await getConnectionForWorkspace(config, workspaceId, connectionId);
   if (!connection) return; // idempotent — nothing to disconnect
 
+  // The key goes first. The panel no longer lists a store once its row is
+  // revoked, so a key that could not be destroyed after that would stay with
+  // nobody able to press "Disconnect" again.
+  await revokeInstallationSecrets(config, connection.installation_id);
   const { error } = await getServiceClient(config)
     .from('commerce_connections')
     .update({ revoked_at: new Date().toISOString(), health: 'disconnected', catalog_ready: false })
     .eq('id', connectionId)
     .eq('workspace_id', workspaceId);
-  // The credential stays until the row says disconnected: without it a live
-  // row would only read as a store that refuses our key.
   if (error) throw new Error(`disconnect failed: ${error.message}`);
   // The widget's track-order row (configSnapshot.ts getStoreOrders) goes
   // with the store, on the next page view rather than within its TTL.
   publishCacheInvalidation([`widget:${workspaceId}`]);
 
-  await revokeInstallationSecrets(config, connection.installation_id);
+  await dropStoreData(config, { workspaceId, connectionId });
   await setInstallationStatus(config, connection.installation_id, 'uninstalled');
-
-  // Nothing reads what is left once the row is revoked, and connecting any
-  // store again replaces it, so a failure here does not undo the disconnect.
-  const store: StoreRef = { workspaceId, connectionId };
-  for (const clean of [deleteSyncJobs, endCustomerLinks, deleteCatalogueCopy]) {
-    await clean(config, store).catch((err: unknown) => {
-      console.warn('[commerce] clean-up after a disconnect failed:', connectionId, err instanceof Error ? err.message : err);
-    });
-  }
 
   await writeCommerceAudit(config, {
     workspaceId,

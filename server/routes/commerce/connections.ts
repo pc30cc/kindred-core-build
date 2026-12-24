@@ -14,7 +14,8 @@ import { checkEntitlementFromDB, checkModuleAccess } from '../../middleware/feat
 import { getPluginDefinition } from '../../plugins/registry.js';
 import { isUnreadableEntitlementReason } from '../../services/billing/entitlementParse.js';
 import { disconnectConnection, updateConnectionPermissions } from '../../services/commerce/lifecycle.js';
-import { runCapabilityHandshake, type StoreCheck } from '../../services/commerce/pairing.js';
+import { runCapabilityHandshake } from '../../services/commerce/pairing.js';
+import type { StoreCheck } from '../../services/commerce/storeAnswer.js';
 import { enqueueSyncJob } from '../../services/commerce/sync.js';
 import { isDirectProvider } from '../../services/commerce/providers.js';
 import { isOlderConnector } from '../../services/commerce/connectors/opencart.js';
@@ -96,8 +97,26 @@ type StoreRow = Record<string, unknown> & InstallationStatus & {
   provider_type: string;
   connector_version: string | null;
   health: string;
+  last_error_code: string | null;
   last_sync_at: string | null;
+  last_success_at: string | null;
+  last_error_at: string | null;
+  created_at: string;
+  rotated_at: string | null;
 };
+
+/** By then the first check of a store that was just connected (firstStoreCheck) is over. */
+const FIRST_CHECK_MS = 60_000;
+
+/**
+ * It has not answered to its key yet: its first check failed, or never ended
+ * (Core restarted meanwhile). What it can do is not known before that, so the
+ * assistant does not ask it, and a store that is read live has no schedule.
+ */
+function needsFirstCheck(row: StoreRow): boolean {
+  return !row.last_success_at && !isSwitchedOff(row)
+    && Date.now() - new Date(row.last_error_at ?? row.rotated_at ?? row.created_at).getTime() > FIRST_CHECK_MS;
+}
 
 /**
  * What the plan has for stores now. The connected ones are listed, and can be
@@ -126,7 +145,7 @@ async function storeStateOf(config: ServerConfig, workspaceId: string, row: Stor
   const catalogue = descriptor?.usesCatalogIndex ? await catalogueOf(config, workspaceId, row) : { product_count: null, sync: null };
   return {
     paused: isSwitchedOff(row),
-    problem: storeProblemOf(row.health),
+    problem: storeProblemOf(row.health, row.last_error_code),
     latest_version: latest,
     outdated: !!latest && isOlderConnector(row.connector_version, latest),
     ...catalogue,
@@ -189,6 +208,7 @@ commerceConnectionsRouter.get('/:workspaceId/commerce/connections', async (req, 
     ]);
     if (stores.error) throw new Error(stores.error.message);
     const rows = (stores.data ?? []) as unknown as StoreRow[];
+    for (const row of rows) if (needsFirstCheck(row)) void checkOnce(config, workspaceId, row.id).catch(() => {});
     const connections = await Promise.all(rows.map(async (row) => ({
       ...presentConnection(row, edition),
       ...(await storeStateOf(config, workspaceId, row)),
@@ -231,7 +251,7 @@ async function connectedStore(req: Request, res: Response): Promise<ConnectedSto
   }
   const store = data as unknown as ConnectedStore | null;
   if (!store) {
-    res.status(404).json({ error: 'not_connected' });
+    res.status(409).json({ error: 'not_connected' });
     return null;
   }
   if (isSwitchedOff(store)) {
@@ -261,7 +281,7 @@ commerceConnectionsRouter.post('/:workspaceId/commerce/connections/:connectionId
   // Workspace-scoped: the handshake only ever touches this workspace's own
   // connection.
   const check = await checkOnce(serverConfigOf(req), workspaceId, connectionId);
-  if (!check) return res.status(404).json({ error: 'not_connected' });
+  if (!check) return res.status(409).json({ error: 'not_connected' });
   // What the check itself found, stamped with when: the panel shows this
   // instead of guessing a live state from an old row.
   const checkedAt = new Date().toISOString();

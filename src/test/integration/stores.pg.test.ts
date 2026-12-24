@@ -2,7 +2,8 @@
 /**
  * Connecting, replacing and disconnecting a store against a database built by
  * the whole migration chain: what goes by foreign key with the first store's
- * row, what a disconnect deletes, and what the same store finds again. The
+ * row, what a disconnect deletes, what the same store finds again, whose
+ * answer a check may write down, and what the hourly clean-up deletes. The
  * rest is covered without a database in src/test/commerce/storeLifecycle.test.ts.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
@@ -10,6 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../../server/config.js';
+import { refusalOf } from '../commerce/support/pluginRefusals';
 import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
 
 // The shops of this test have no address in DNS.
@@ -28,6 +30,7 @@ suite('stores: connected, replaced and disconnected, on the real chain', () => {
   let config: ServerConfig;
   let pairing: typeof import('../../../server/services/commerce/pairing.js');
   let lifecycle: typeof import('../../../server/services/commerce/lifecycle.js');
+  let sync: typeof import('../../../server/services/commerce/sync.js');
   const ws = randomUUID();
   const owner = randomUUID();
   const q = async (sql: string, p: unknown[] = []) => (await chain.db.query(sql, p)).rows as Row[];
@@ -88,6 +91,7 @@ suite('stores: connected, replaced and disconnected, on the real chain', () => {
     config = (await import('../../../server/config.js')).loadConfig();
     pairing = await import('../../../server/services/commerce/pairing.js');
     lifecycle = await import('../../../server/services/commerce/lifecycle.js');
+    sync = await import('../../../server/services/commerce/sync.js');
   }, 600_000);
 
   afterAll(async () => {
@@ -121,5 +125,58 @@ suite('stores: connected, replaced and disconnected, on the real chain', () => {
     expect(again.connectionId).toBe(connection);
     expect(await q(`SELECT health, revoked_at, permissions FROM public.commerce_connections WHERE id = $1`, [connection]))
       .toEqual([{ health: 'reconnecting', revoked_at: null, permissions: { products: true, prices: true, stock: false } }]);
+  });
+
+  it('a check writes its answer down, unless the store was given another key meanwhile', async () => {
+    const [{ id }] = await q(`SELECT id FROM public.commerce_connections WHERE workspace_id = $1`, [ws]);
+    const connection = String(id);
+    const state = async () => (await q(`SELECT health, last_error_code FROM public.commerce_connections WHERE id = $1`, [connection]))[0];
+    const refused = { health: 'authentication_error', error: 'commerce_permission_denied' };
+    let meanwhile = async () => {};
+    vi.stubGlobal('fetch', async () => {
+      await meanwhile();
+      return new Response(JSON.stringify(refusalOf.woocommerce(401, 'bad_signature')), { status: 401, headers: { 'content-type': 'application/json' } });
+    });
+    try {
+      meanwhile = async () => { await connect('https://second.test.local'); };
+      expect(await pairing.runCapabilityHandshake(config, connection)).toEqual(refused);
+      expect(await state()).toEqual({ health: 'reconnecting', last_error_code: null });
+
+      meanwhile = async () => {};
+      expect(await pairing.runCapabilityHandshake(config, connection)).toEqual(refused);
+      expect(await state()).toEqual({ health: refused.health, last_error_code: refused.error });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('the hourly clean-up takes what is left of a disconnected store, and nothing of a connected one', async () => {
+    const [{ id }] = await q(`SELECT id FROM public.commerce_connections WHERE workspace_id = $1`, [ws]);
+    const connected = String(id);
+    const [installation] = await q(
+      `INSERT INTO public.workspace_plugin_installations (workspace_id, plugin_id, instance_key, status) VALUES ($1, 'woocommerce', 'left', 'uninstalled') RETURNING id`, [ws]);
+    const [left] = await q(
+      `INSERT INTO public.commerce_connections (workspace_id, installation_id, store_id, approved_origin, health, revoked_at)
+       VALUES ($1, $2, 'https://left.test.local', 'https://left.test.local', 'disconnected', now()) RETURNING id`, [ws, installation.id]);
+    const gone = String(left.id);
+    for (const connection of [connected, gone]) {
+      await q(
+        `WITH product AS (
+           INSERT INTO public.commerce_products (workspace_id, connection_id, external_id, title, currency, entity_version, created_at)
+           VALUES ($1, $2, '9', 'Chair', 'USD', '1', now() - interval '1 day') RETURNING id)
+         INSERT INTO public.commerce_product_variants (workspace_id, connection_id, product_id, external_id, currency, entity_version)
+         SELECT $1, $2, id, '91', 'USD', '1' FROM product`, [ws, connection]);
+    }
+    const kept = async () => q(
+      `SELECT p.connection_id, count(DISTINCT p.id)::int AS products, count(v.id)::int AS variants
+       FROM public.commerce_products p JOIN public.commerce_product_variants v ON v.product_id = p.id
+       WHERE p.connection_id = ANY($1) GROUP BY 1`, [[connected, gone]]);
+
+    // Disconnected this minute: its own clean-up may still be at work.
+    expect(await sync.pruneLeftProducts(config)).toBe(0);
+    await q(`UPDATE public.commerce_connections SET revoked_at = now() - interval '1 hour' WHERE id = $1`, [gone]);
+    expect(await sync.pruneLeftProducts(config)).toBe(1);
+    expect(await kept()).toEqual([{ connection_id: connected, products: 1, variants: 1 }]);
+    expect(await sync.pruneLeftProducts(config)).toBe(0);
   });
 });

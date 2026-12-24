@@ -118,20 +118,25 @@ describe('POST …/test (Check connection)', () => {
     expect(Date.parse(res.body.checkedAt)).toBeGreaterThan(Date.now() - 5000);
   });
 
-  it('another workspace’s connection id is not found, and its server is never contacted', async () => {
+  it('another workspace’s connection id is not one of ours, and its server is never contacted', async () => {
     const res = await request(app()).post(`${BASE}/foreign/test`);
-    expect(res.status).toBe(404);
-    expect(res.body).toEqual({ error: 'not_connected' });
+    expect([res.status, res.body]).toEqual([409, { error: 'not_connected' }]);
     expect(handshakes).toEqual([]);
   });
 
   it('neither a disconnected store nor one switched off is contacted', async () => {
     const gone = await request(app()).post(`${BASE}/woo-gone/test`);
-    expect([gone.status, gone.body]).toEqual([404, { error: 'not_connected' }]);
+    expect([gone.status, gone.body]).toEqual([409, { error: 'not_connected' }]);
     switchOff('woo-b');
     const off = await request(app()).post(`${BASE}/woo-b/test`);
     expect([off.status, off.body]).toEqual([409, { error: 'plugin_paused' }]);
     expect(handshakes).toEqual([]);
+  });
+
+  it('a store disconnected while it was asked is said to be so', async () => {
+    found = null;
+    const res = await request(app()).post(`${BASE}/whmcs-a/test`);
+    expect([res.status, res.body]).toEqual([409, { error: 'not_connected' }]);
   });
 
   it('five clicks while a check is running share that one check', async () => {
@@ -234,6 +239,27 @@ describe('GET …/connections', () => {
     expect(byId.up).toMatchObject({ paused: false, problem: null, latest_version: version('woocommerce'), outdated: false, last_error_code: null, last_error_at: null });
     expect(byId.old).toMatchObject({ paused: true, problem: 'store_authentication_error', latest_version: version('whmcs'), outdated: true, last_error_code: 'commerce_permission_denied' });
     expect(byId.new).toMatchObject({ paused: false, problem: null, latest_version: version('opencart'), outdated: false });
+  });
+
+  // Nobody else asks it: it is not polled, and no question gets as far as a store whose capabilities are not known.
+  it('a store that has not answered to its key yet is asked again, at most once a minute', async () => {
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    only(
+      conn('cut-off', 'opencart', { health: 'reconnecting', rotated_at: minutesAgo(2) }),
+      conn('first-time', 'whmcs', { health: 'reconnecting', created_at: minutesAgo(2) }),
+      conn('was-down', 'whmcs', { health: 'offline', rotated_at: minutesAgo(60), last_error_at: minutesAgo(59) }),
+      conn('refused', 'opencart', { health: 'authentication_error', rotated_at: minutesAgo(60), last_error_at: minutesAgo(2) }),
+      conn('under-way', 'opencart', { health: 'reconnecting', rotated_at: minutesAgo(0.5) }),
+      conn('just-asked', 'opencart', { health: 'offline', rotated_at: minutesAgo(60), last_error_at: minutesAgo(0.5) }),
+      conn('off', 'opencart', { health: 'offline', rotated_at: minutesAgo(60), last_error_at: minutesAgo(59) }),
+      conn('works', 'opencart', { health: 'connected', rotated_at: minutesAgo(60), last_success_at: minutesAgo(59) }),
+      // The next question finds out whether it is back.
+      conn('has-worked', 'opencart', { health: 'offline', rotated_at: minutesAgo(60), last_success_at: minutesAgo(59), last_error_at: minutesAgo(30) }),
+    );
+    switchOff('off');
+    await list();
+    expect(handshakes.map((h) => h.connectionId).sort()).toEqual(['cut-off', 'first-time', 'refused', 'was-down']);
+    expect(handshakes.every((h) => h.workspaceId === WS)).toBe(true);
   });
 
   it('counts products and names the last sync only where there is an index', async () => {

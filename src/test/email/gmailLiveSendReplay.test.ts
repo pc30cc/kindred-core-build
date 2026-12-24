@@ -9,6 +9,7 @@
  *     copy carrying that send's Message-ID before sending again, and returns
  *     it when there is one: the customer gets one reply;
  *   - when there is none, it sends once more, with the same Message-ID;
+ *   - such a send is called unknown, never "not sent";
  *   - a definite refusal is retried for real;
  *   - a large reply goes to Gmail's upload endpoint, with time to upload it.
  */
@@ -116,10 +117,18 @@ describe('live Gmail sends', () => {
     expect(gmail.sends[0].outbound.messageId).toMatch(/^<[0-9a-f]{40}@acme\.test>$/);
   });
 
+  it.each(['gmail_timeout', 'gmail_network_error'] as const)('no answer from Google (%s) is not called a refusal', async (code) => {
+    gmail.next = [() => { throw new GmailError(code); }];
+    await expect(sendGmail({} as any, integration, input(), subject)).rejects.toMatchObject({ code: 'send_outcome_unknown' });
+    // Without a request id too: other apps send none.
+    gmail.next = [() => { throw new GmailError(code); }];
+    await expect(sendGmail({} as any, integration, { ...input(), clientRequestId: null }, subject)).rejects.toMatchObject({ code: 'send_outcome_unknown' });
+  });
+
   it('a definite refusal is retried for real, without a lookup', async () => {
     const reply = input();
     gmail.next = [() => { throw new GmailError('gmail_provider_error', undefined, 'Gmail 400 @ x — invalid'); }];
-    await expect(sendGmail({} as any, integration, reply, subject)).rejects.toBeTruthy();
+    await expect(sendGmail({} as any, integration, reply, subject)).rejects.toMatchObject({ code: 'email_provider_error' });
     await sendGmail({} as any, integration, reply, subject);
     expect(gmail.sends).toHaveLength(2);
     expect(gmail.lookups).toEqual([]);

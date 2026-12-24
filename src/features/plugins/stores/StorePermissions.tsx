@@ -10,12 +10,12 @@ import { storesApi, type StoreConnection, type StoreFeatures, type StoreProvider
 import { PermissionList } from './PermissionList';
 import { permissionsOf, STORE_PERMISSIONS, type Permissions } from './permissions';
 
-export function StorePermissions({ workspaceId, provider, store, features, readOnly, refresh }: {
+export function StorePermissions({ workspaceId, provider, store, features, disabled, refresh }: {
   workspaceId: string;
   provider: StoreProvider;
   store: StoreConnection;
   features: StoreFeatures;
-  readOnly: boolean;
+  disabled: boolean;
   refresh: () => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -25,6 +25,8 @@ export function StorePermissions({ workspaceId, provider, store, features, readO
   const save = useMutation({
     // One after the other: each sends every switch, so the last one pressed is the one that stays.
     scope: { id: `store-permissions:${store.id}` },
+    // Without a connection it fails at once, and the switch goes back.
+    networkMode: 'always',
     mutationFn: (permissions: Permissions) => storesApi.setPermissions(workspaceId, store.id, permissions),
     onError: toastError,
     onSettled: refresh,
@@ -35,10 +37,10 @@ export function StorePermissions({ workspaceId, provider, store, features, readO
   return (
     <section className="space-y-4 border-t border-border/70 pt-5">
       <div className="space-y-2">
-        <SectionHeading icon={ShieldCheck} title={t('plugins.stores.permissions.title')} />
+        <SectionHeading icon={ShieldCheck} wrap title={t('plugins.stores.permissions.title')} />
         <p className="text-sm leading-relaxed text-muted-foreground">{t(`plugins.${provider}.permissions.description` as TranslationKey, { ...params })}</p>
       </div>
-      <PermissionList provider={provider} permissions={permissions} features={features} disabled={readOnly} onChange={(next) => save.mutate(next)} />
+      <PermissionList provider={provider} permissions={permissions} features={features} disabled={disabled} onChange={(next) => save.mutate(next)} />
     </section>
   );
 }

@@ -163,6 +163,8 @@ export async function applyMessengerProfile(
     const name = sanitizeText(input.name, 120) || null;
     const username = sanitizeText(input.username, 120) || null;
     const nextName = messengerName(name, username);
+    // Nobody could tell: asked again in an hour (postponeProfileFetch).
+    if (!nextName) return;
     const renamed = mayTakeMessengerName(contact, nextName, null);
 
     const { error } = await sb
@@ -171,7 +173,8 @@ export async function applyMessengerProfile(
         ...(renamed ? { name: nextName } : {}),
         metadata: {
           ...contact.metadata,
-          ...(nextName ? { channel_first_name: name, channel_last_name: null, channel_username: username } : {}),
+          ...(name ? { channel_first_name: name, channel_last_name: null } : {}),
+          ...(username ? { channel_username: username } : {}),
           channel_profile_at: new Date().toISOString(),
         },
       })

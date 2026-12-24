@@ -30,6 +30,7 @@ export const pluginsChannelsEn = {
     webhook: {
       title: 'How messages arrive',
       openTitle: 'Connected. A few steps are left at Meta',
+      testTitle: 'Meta confirmed the address. Now send a test message',
       callbackUrl: 'Callback URL',
       verifyToken: 'Verify token',
       notYet: 'The address and the verify token appear here once you have entered the values above and pressed Connect.',
@@ -68,11 +69,13 @@ export const pluginsChannelsEn = {
       detailsHint: 'Fill in all the details of the same account again, for example after you created a new token. Your chats and settings stay.',
       signIn: 'Sign in again',
       signInHint: 'Sign in at {{provider}} with the same account. Your chats and settings stay.',
+      switchesOn: '{{provider}} is switched off now. Connecting it again switches it on.',
       submit: 'Save and check',
     },
     disconnect: {
       action: 'Disconnect',
       hint: 'Disconnecting stops messages from {{provider}}. You can connect again at any time.',
+      hintBlocked: 'If you disconnect it, you cannot connect it again for now.',
       title: 'Disconnect {{provider}}?',
       body: 'Messages from {{provider}} no longer arrive here, and no reply is sent from here.',
       secret: 'The token and keys are deleted from our servers. To connect again, you enter them again.',
@@ -184,8 +187,10 @@ export const pluginsChannelsEn = {
     profile: {
       title: 'Profile at {{provider}}',
       hint: 'What you save here changes at {{provider}} itself. A field you leave empty changes nothing there.',
+      hintBot: 'What you save here changes at {{provider}} itself. If you clear a description, it is removed there too. The name cannot be empty.',
       save: 'Save at {{provider}}',
       delay: 'It can take a few minutes until everyone sees it in {{provider}}.',
+      putBack: '“{{field}}” cannot be empty, so the earlier text is back.',
     },
     save: {
       save: 'Save',
@@ -197,7 +202,7 @@ export const pluginsChannelsEn = {
     },
     leave: {
       title: 'Leave without saving?',
-      body: 'The changes you made here are lost.',
+      body: 'The changes you made here will be lost.',
       leave: 'Leave without saving',
       stay: 'Stay here',
     },
@@ -336,6 +341,7 @@ export const pluginsChannelsEn = {
     },
     storedApp: 'Your X app is saved',
     anotherApp: 'Use another app',
+    savedApp: 'Use the saved app',
     continue: 'Continue with X',
     opening: 'Opening X…',
     continueHint: 'You sign in on X’s own page and come back here. We never see your password.',

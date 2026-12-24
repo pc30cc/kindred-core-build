@@ -22,7 +22,7 @@ export const workspaceRoleQuery = (workspaceId: string | undefined, userId: stri
     });
     if (!res.ok) {
       const body = await res.json().catch(() => ({ error: res.statusText }));
-      throw new Error(body.error || `API error: ${res.status}`);
+      throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status });
     }
     const { role } = await res.json();
     return (role as WorkspaceRole) ?? null;

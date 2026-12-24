@@ -159,14 +159,16 @@ export async function maybeQueueTelegramOfflineScreen(
       telegram_offline_notice_at: now,
       telegram_offline_notice_claim: claimId,
     };
-    const { data: updated } = await sb
+    const { data: updated, error } = await sb
       .from('conversations')
       .update({ metadata: nextMetadata })
       .eq('id', args.conversationId)
       .eq('workspace_id', args.workspaceId)
-      .eq('metadata', metadata)
+      // As JSON: an object reaches the database as "[object Object]", which it refuses.
+      .eq('metadata', JSON.stringify(metadata))
       .select('id')
       .maybeSingle();
+    if (error) console.warn('[channels] the away screen could not be claimed:', error.message);
     claimed = Boolean(updated);
   }
   if (!claimed) return false;

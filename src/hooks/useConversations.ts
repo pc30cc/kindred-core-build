@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { keepPreviousForSame } from '@/lib/keepPreviousForSame';
 import type { Conversation, ConversationMessage } from '@/types/models';
-import { conversationsApi, newClientMessageId, type InboxUnread } from '@/lib/conversations-api';
+import { conversationsApi, type InboxUnread, type PostSendAction } from '@/lib/conversations-api';
 import { dedupeById } from '@/realtime/dedupe';
 import { THREAD_PAGE_SIZE, mergeNewestPage, mergeOlderPage, type ThreadCursor } from '@/lib/threadPages';
 import { applyReactionToggle } from '../../shared/messageReactions';
@@ -412,6 +412,22 @@ export function applySeenToThread(qc: QueryClient, conversationId: string, paylo
   return true;
 }
 
+/** One agent reply, with everything its sending needs. */
+export interface ReplyToSend {
+  workspaceId: string;
+  conversationId: string;
+  body: string;
+  attachmentId?: string | null;
+  postSendAction?: PostSendAction;
+  /** The server sends a message once per key: the same key only for the same message again. */
+  clientMessageId: string;
+  /** It was refused, or its answer never came. */
+  onFailed: (error: unknown) => void;
+}
+
+/** Each conversation's last reply. The next one leaves once it is answered: a text would overtake the file sent just before it. */
+const lastReply = new Map<string, Promise<unknown>>();
+
 /**
  * Send an agent reply through the backend.
  *
@@ -423,48 +439,41 @@ export function applySeenToThread(qc: QueryClient, conversationId: string, paylo
  *
  * If realtime is not configured, the publish is a no-op and the
  * widget falls back to polling (already wired in runtime.js).
+ *
+ * Nothing is taken from the page: when the reply goes out (offline it waits)
+ * or is answered, the page may show another conversation, or be closed. That
+ * is also why a failure is told here and not in `mutate`'s own `onError`,
+ * which is not run for a closed page.
  */
-export function useSendMessage(
-  conversationId: string | undefined,
-  workspaceId: string | undefined,
-) {
+export function useSendMessage() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({
-      body,
-      attachmentId,
-      postSendAction,
-      clientMessageId,
-    }: {
-      body: string;
-      senderId?: string;
-      attachmentId?: string | null;
-      postSendAction?: 'none' | 'wait_for_customer' | 'resolve';
-      /** Idempotency key — same key on retry collapses the duplicate server-side. */
-      clientMessageId?: string;
-    }) => {
-      if (!conversationId || !workspaceId) throw new Error('Missing conversation or workspace');
-      const result = await conversationsApi.sendMessage({
+    mutationFn: ({ workspaceId, conversationId, body, attachmentId, postSendAction, clientMessageId }: ReplyToSend) => {
+      const send = () => conversationsApi.sendMessage({
         workspace_id: workspaceId,
         conversation_id: conversationId,
         body,
         attachment_id: attachmentId ?? null,
         post_send_action: postSendAction ?? 'none',
-        client_message_id: clientMessageId ?? newClientMessageId(),
+        client_message_id: clientMessageId,
         metadata: { source: 'inbox' },
       });
-      return result;
+      const answer = (lastReply.get(conversationId) ?? Promise.resolve()).then(send, send);
+      lastReply.set(conversationId, answer);
+      return answer;
     },
 
-    onSuccess: () => {
+    onError: (error, { onFailed }) => onFailed(error),
+
+    // After a failure too: a reply whose answer was lost shows in the thread
+    // whether it went out.
+    onSettled: (_sent, _error, { workspaceId, conversationId }) => {
       qc.invalidateQueries({ queryKey: ['messages', conversationId] });
       // Only this thread's row changed: re-read it, not every list.
-      if (workspaceId && conversationId) refreshConversations(qc, workspaceId, [conversationId]);
-      else qc.invalidateQueries({ queryKey: ['conversations'] });
+      refreshConversations(qc, workspaceId, [conversationId]);
       // A post-send action moves the thread between Open/Pending/Resolved.
       qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });
     },
-
   });
 }
 

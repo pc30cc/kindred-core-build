@@ -2,7 +2,7 @@
  * The one Save of a section: whether anything is unsaved, saving or
  * discarding it, and why a save did not work (what was typed stays).
  */
-import { AlertCircle, CheckCircle2, CircleDot, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, CircleDot, ExternalLink, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -19,7 +19,7 @@ export function SaveBar({ dirty, saving, problem, saveLabel, onSave, onDiscard }
   const { t } = useTranslation();
   const refused = dirty && !saving && problem;
   const { icon: Icon, text, tone } = refused
-    ? { icon: AlertCircle, text: `${refused.title} ${refused.body}`, tone: 'text-destructive' }
+    ? { icon: AlertCircle, text: `${refused.title}. ${refused.body}`, tone: 'text-destructive' }
     : dirty
       ? { icon: CircleDot, text: t(saving ? 'plugins.messenger.save.saving' : 'plugins.messenger.save.unsaved'), tone: 'text-warning' }
       : { icon: CheckCircle2, text: t('plugins.messenger.save.clean'), tone: 'text-muted-foreground' };
@@ -37,9 +37,23 @@ export function SaveBar({ dirty, saving, problem, saveLabel, onSave, onDiscard }
       <div className="flex flex-wrap items-center gap-3">
         <p role={refused ? 'alert' : 'status'} className="flex min-w-0 flex-1 basis-56 items-start gap-2 text-sm text-foreground">
           <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', tone)} aria-hidden />
-          <span className="min-w-0">{text}</span>
+          <span className="min-w-0">
+            {text}
+            {refused && refused.code && (
+              <span data-latin-digits className="mt-0.5 block text-xs text-muted-foreground">{t('plugins.page.errorCode', { code: refused.code })}</span>
+            )}
+          </span>
         </p>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {refused && refused.signIn && (
+            <Button asChild variant="outline">
+              {/* In a tab of its own: what is not saved yet stays in this one. */}
+              <a href={refused.signIn} target="_blank" rel="noopener noreferrer">
+                {t('auth.login')}
+                <ExternalLink className="h-4 w-4" aria-hidden />
+              </a>
+            </Button>
+          )}
           <Button type="button" variant="ghost" onClick={onDiscard} disabled={!dirty || saving}>
             {t('plugins.messenger.save.discard')}
           </Button>

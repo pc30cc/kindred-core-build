@@ -16,7 +16,7 @@ import { usePluginNames } from '../pluginNames';
 import { Notice } from '../ui';
 import type { StoreConnection, StoreProvider } from './api';
 import { DownloadLink } from './PackageDownload';
-import { awaitsFirstCopy, needsUpdate, storeProblem } from './storeState';
+import { awaitsFirstCopy, copyFailed, needsUpdate, storeProblem } from './storeState';
 
 interface StoreNoticeProps {
   provider: StoreProvider;
@@ -25,15 +25,18 @@ interface StoreNoticeProps {
   packagePath: string;
 }
 
-export function StoreNotices({ provider, store, packagePath }: StoreNoticeProps) {
+export function StoreNotices({ provider, store, off, packagePath }: StoreNoticeProps & {
+  /** Nothing is read from it: what went wrong before is no news, and no copy is on its way. */
+  off: boolean;
+}) {
   const { t } = useTranslation();
   return (
     <>
-      {!store.paused && <ProblemNotice provider={provider} store={store} />}
+      {!off && <ProblemNotice provider={provider} store={store} />}
       {runsPreviousBuild(store.plugin_edition)
         ? <PreviousPluginNotice pluginEdition={store.plugin_edition} downloadPath={packagePath} />
         : needsUpdate(store) && <UpdateNotice provider={provider} store={store} packagePath={packagePath} />}
-      {awaitsFirstCopy(store) && (
+      {!off && awaitsFirstCopy(store) && (
         <Notice tone="info" busy title={t('plugins.stores.copy.firstTitle')}>
           <p>{t('plugins.stores.copy.firstBody')}</p>
         </Notice>
@@ -58,11 +61,11 @@ function ProblemNotice({ provider, store }: Omit<StoreNoticeProps, 'packagePath'
       </Notice>
     );
   }
-  if (store.sync?.status !== 'failed') return null;
+  if (!copyFailed(store)) return null;
   return (
     <Notice tone="warning" title={t('plugins.stores.copy.failedTitle')}>
       {pluginErrorKeyOf(store.sync.error) && <p>{words(store.sync.error).body}</p>}
-      <p>{t('plugins.stores.copy.failedBody')}</p>
+      <p>{t(store.catalog_ready === false ? 'plugins.stores.copy.firstFailedBody' : 'plugins.stores.copy.failedBody')}</p>
     </Notice>
   );
 }

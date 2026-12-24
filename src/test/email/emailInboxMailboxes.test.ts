@@ -128,6 +128,7 @@ async function fakeGmail(input: string | URL | Request, init?: RequestInit): Pro
   if (path.startsWith('/threads?')) return json(200, { threads: [{ id: GMAIL_THREAD, historyId: '900' }] });
   if (path.startsWith(`/threads/${GMAIL_THREAD}/modify`)) return json(200, {});
   if (path.startsWith(`/threads/${GMAIL_THREAD}`)) return json(200, rawThread);
+  if (path === '/messages/send') return json(200, { id: '18c3f4a5b6c7d8eb', threadId: GMAIL_THREAD });
   return json(404, { error: { message: 'not found' } });
 }
 
@@ -278,6 +279,23 @@ describe('with both mailboxes connected', () => {
     expect(sent.status).toBe(200);
     expect(state.jobs).toEqual([expect.objectContaining({ jobType: 'yahoo_outbound_message', integrationId: 'int-yahoo' })]);
     expect(gmail.calls).toEqual([]);
+  });
+});
+
+describe("a Gmail reply's files", () => {
+  beforeEach(() => connect('gmail'));
+
+  const send = (count: number, bytes: number) =>
+    request(app()).post(`/api/email-inbox/${WS}/send`).send({
+      to: ['ali@example.com'], subject: 'Hello', text_body: 'Hi',
+      inline_attachments: Array.from({ length: count }, (_, i) => ({
+        filename: `${i}.txt`, content_type: 'text/plain', data_base64: Buffer.alloc(bytes, 'a').toString('base64'),
+      })),
+    });
+
+  it('may be many small ones: their size counts, as for Yahoo', async () => {
+    expect((await send(12, 10)).status).toBe(200);
+    expect(gmail.calls).toContain('POST /messages/send');
   });
 });
 

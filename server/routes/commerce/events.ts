@@ -67,7 +67,7 @@ const eventSchema = z.object({
   payload: z.record(z.unknown()),
 }).strict();
 
-/** Checks the signature; answers the request itself when it fails. */
+/** Checks the signature; answers the request itself when it is refused. */
 async function verifyEventSignature(req: Request, res: Response, next: NextFunction): Promise<void> {
   const config = serverConfigOf(req);
   // Either plugin dialect (pluginDialect.ts): the Iran packages' X-WebYar-*
@@ -93,7 +93,7 @@ async function verifyEventSignature(req: Request, res: Response, next: NextFunct
 
   const rawBody = req.body.toString('utf8');
 
-  const secret = await readInstallationSecret(config, installationId).catch(() => null);
+  const secret = await readInstallationSecret(config, installationId);
   if (!secret) {
     res.status(401).json({ error: 'unknown_installation' });
     return;
@@ -121,7 +121,12 @@ async function verifyEventSignature(req: Request, res: Response, next: NextFunct
 }
 
 commerceEventsRouter.post('/', raw({ type: 'application/json', limit: '256kb' }), eventIpLimiter, (req, res, next) => {
-  verifyEventSignature(req, res, next).catch(next);
+  verifyEventSignature(req, res, next).catch((err: unknown) => {
+    // It could not be checked, which is no refusal: the shop drops an event
+    // that is answered with a 401 for good, and sends this one again.
+    console.error('[commerce.events] signature not checked:', err instanceof Error ? err.message : err);
+    res.status(503).json({ error: 'internal_error' });
+  });
 }, eventInstallationLimiter, async (req, res) => {
   const config = serverConfigOf(req);
   const { installationId, protocolVersion, rawBody } = (res.locals as VerifiedLocals).verified;

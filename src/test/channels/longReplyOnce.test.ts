@@ -53,7 +53,18 @@ function saidIn({ url, body }: ProviderCall): string | null {
 let calls: ProviderCall[];
 /** Answers the n-th message (counted from 1) in place of the messenger's yes. */
 let instead: Record<number, () => ProviderAnswer | Promise<ProviderAnswer>>;
+/** Answers the next calls that say nothing. */
+let aside: ProviderAnswer[];
 const said = () => calls.map(saidIn).filter((text): text is string => text !== null);
+
+/** A good answer whose end never arrives. */
+const cutShort = (): ProviderAnswer =>
+  new Response(new ReadableStream({
+    start(body) {
+      body.enqueue(new TextEncoder().encode('{"ok":true,'));
+      body.error(new TypeError('terminated'));
+    },
+  }), { status: 200 });
 
 /** The next reports Core does not take. */
 let coreAnswers: number[];
@@ -73,9 +84,10 @@ afterEach(() => vi.unstubAllGlobals());
 beforeEach(() => {
   stackDb.reset();
   instead = {};
+  aside = [];
   coreAnswers = [];
   calls = onProvider((call) => {
-    if (saidIn(call) === null) return { ok: true, id: '17841400000000000', username: 'shop' };
+    if (saidIn(call) === null) return aside.shift() ?? { ok: true, id: '17841400000000000', username: 'shop' };
     const id = said().length;
     return instead[id]?.() ?? { ok: true, result: { message_id: id }, messages: [{ id: `wamid.${id}` }], message_id: `mid.${id}`, data: { dm_event_id: String(id) } };
   });
@@ -155,17 +167,39 @@ describe.each(Object.keys(CREDENTIALS))('a long reply on %s', (provider) => {
 
   it('is not said again when the rest of an answer is lost after the yes', async () => {
     await queueReply(provider);
-    instead[2] = () =>
-      new Response(new ReadableStream({
-        start(body) {
-          body.enqueue(new TextEncoder().encode('{"ok":true,'));
-          body.error(new TypeError('terminated'));
-        },
-      }), { status: 200 });
+    instead[2] = cutShort;
     await worker.processBatch();
     expect(words(said())).toEqual(LONG.split(' '));
     expect(job().status).toBe('succeeded');
   });
+});
+
+it('a lost answer to a question of ours is not a reply that is out', async () => {
+  await queueReply('instagram', 'Your order ships today.');
+  // Whose a token is, is asked before the first message with it.
+  await storePluginSecret(config, INSTALLATION, botProvider('instagram').secretKeys.live,
+    JSON.stringify({ ig_account_id: '17841400000000000', access_token: 'EAAanother' }));
+  aside = [cutShort(), cutShort()];
+  await worker.processBatch();
+  expect([said(), job().status, delivery().channel_delivery]).toEqual([[], 'pending', undefined]);
+  await worker.processBatch();
+  expect([said(), job().status, delivery().channel_delivery]).toEqual([['Your order ships today.'], 'succeeded', 'sent']);
+});
+
+it('a reply that waited too long behind another one is left to the run that has it by then', async () => {
+  await queueReply('telegram', 'First');
+  await stackDb.client().from('channel_jobs').insert({
+    provider: 'telegram', job_type: 'telegram_outbound_message', workspace_id: WORKSPACE, integration_id: INTEGRATION,
+    payload: { chat_id: '43', message_id: MESSAGE, text: 'Second' }, max_attempts: 8,
+  });
+  const second = () => stackDb.rows('channel_jobs')[1];
+  instead[1] = () => {
+    Object.assign(second(), { claim_token: 'the new worker of a deploy', attempt_count: 2 });
+    return { ok: true, result: { message_id: 1 } };
+  };
+  await worker.processBatch();
+  expect(said()).toEqual(['First']);
+  expect(second()).toMatchObject({ status: 'running', claim_token: 'the new worker of a deploy' });
 });
 
 describe('what the messenger said, while Core cannot be told', () => {

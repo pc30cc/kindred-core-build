@@ -12,14 +12,20 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { PluginApiError, pluginsApi, waitForOperation, type ConsentProvider } from '@/lib/plugins-api';
+import { PluginApiError, pluginsApi, type ConsentProvider } from '@/lib/plugins-api';
 
 const PROVIDERS: readonly ConsentProvider[] = ['gmail', 'yahoo', 'x'];
 
 export interface ConsentOutcome {
   provider: ConsentProvider;
-  /** null when it is connected; else what to give usePluginErrors. */
+  /** What to give usePluginErrors; null when nothing went wrong. */
   error: unknown;
+  /**
+   * Not connected yet: the channels service is still at it. The connection
+   * section follows it from the status on, and says how it ended
+   * (messaging/useBotConnect.ts).
+   */
+  pending: boolean;
 }
 
 type Returning = { provider: ConsentProvider; state: string; code: string } | { provider: ConsentProvider; reason: string };
@@ -31,21 +37,25 @@ function returningOf(params: URLSearchParams): Returning | null {
   return refused ? { provider: refused, reason: params.get('reason') ?? 'missing_params' } : null;
 }
 
-async function finish(provider: ConsentProvider, state: string, code: string): Promise<void> {
-  if (!state || !code) throw new PluginApiError('missing_params', 400);
-  const result = await pluginsApi.completeConsent(provider, state, code);
-  if (!('pending' in result)) return;
-  const operation = await waitForOperation(result.workspace_id, result.operationId);
-  if (operation.status !== 'succeeded') throw new PluginApiError(operation.errorCode ?? 'worker_pending', 0);
+async function finish(provider: ConsentProvider, state: string, code: string): Promise<ConsentOutcome> {
+  try {
+    if (!state || !code) throw new PluginApiError('missing_params', 400);
+    const result = await pluginsApi.completeConsent(provider, state, code);
+    return { provider, error: null, pending: 'pending' in result };
+  } catch (error) {
+    return { provider, error, pending: false };
+  }
 }
 
 /**
  * Reports the outcome once, and answers which provider is being connected
- * right now (null when none). Nothing happens on a page nobody came back to.
+ * right now (null when none). It says so until `onOutcome` is through, so a
+ * page that reads its state again there shows nothing half-way. Nothing
+ * happens on a page nobody came back to.
  */
-export function useConsentReturn(onOutcome: (outcome: ConsentOutcome) => void): ConsentProvider | null {
+export function useConsentReturn(onOutcome: (outcome: ConsentOutcome) => void | Promise<void>): ConsentProvider | null {
   const [params, setParams] = useSearchParams();
-  const [finishing, setFinishing] = useState<ConsentProvider | null>(null);
+  const [working, setWorking] = useState<ConsentProvider | null>(null);
   const report = useRef(onOutcome);
   const handled = useRef<string | null>(null);
 
@@ -66,14 +76,16 @@ export function useConsentReturn(onOutcome: (outcome: ConsentOutcome) => void): 
     setParams(next, { replace: true });
 
     if ('reason' in returning) {
-      report.current({ provider, error: returning.reason });
+      void report.current({ provider, error: returning.reason, pending: false });
       return;
     }
-    setFinishing(provider);
+    setWorking(provider);
     void finish(provider, returning.state, returning.code)
-      .then(() => report.current({ provider, error: null }), (error: unknown) => report.current({ provider, error }))
-      .finally(() => setFinishing(null));
+      .then((outcome) => report.current(outcome))
+      .finally(() => setWorking(null));
   }, [params, setParams]);
 
-  return finishing;
+  // From the first paint on, before the effect has run: nothing may look ready to be pressed then.
+  const arriving = returningOf(params);
+  return working ?? (arriving && 'code' in arriving ? arriving.provider : null);
 }

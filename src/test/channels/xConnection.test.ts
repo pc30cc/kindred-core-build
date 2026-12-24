@@ -57,6 +57,7 @@ vi.mock('../../../server/services/channels/inboundProcessing.js', async (importO
 const { pluginsRouter } = await import('../../../server/routes/plugins.js');
 const { internalChannelsRouter } = await import('../../../server/routes/internalChannels.js');
 const { __channelsWorkerTesting: worker } = await import('../../../worker/channels/index.js');
+const { continueXPolling } = await import('../../../server/services/channels/x/polling.js');
 const { HAND_OVER_MS } = await import('../../../worker/channels/xPoll.js');
 const { freshXCredential } = await import('../../../worker/channels/xAccessToken.js');
 const { readPluginSecret, storePluginSecret, secretSlot } = await import('../../../server/services/plugins/secrets.js');
@@ -128,7 +129,9 @@ function startX(): void {
     const url = new URL(String(input));
     if (url.hostname === '127.0.0.1') return local(input, init);
     // A literal address needs no name server, which a test must not ask.
-    if (url.hostname === '93.184.216.34') return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } });
+    if (url.hostname === '93.184.216.34') {
+      return new Response(new Uint8Array([1, 2, 3]), { status: x.instead[url.pathname]?.status, headers: { 'content-type': 'image/png' } });
+    }
     if (url.hostname !== 'api.x.com') throw new Error(`unexpected host ${url.hostname}`);
     const call: XCall = {
       method: init.method ?? 'GET',
@@ -441,6 +444,26 @@ describe('reading messages', () => {
     expect(arrived.texts).toEqual(Array.from({ length: 400 }, (_, n) => `message ${n + 1}`));
   });
 
+  it('loses nothing where a loop from before `since` was kept goes on', async () => {
+    await signIn();
+    await worker.processBatch();
+    x.events = Array.from({ length: 25 }, (_, n) => message(`message ${n + 1}`)).reverse();
+    // The look as the former Core queued it.
+    delete (waiting()[0].payload as Row).since;
+    await worker.processBatch();
+    expect(arrived.texts).toEqual(Array.from({ length: 25 }, (_, n) => `message ${n + 1}`));
+    expect((waiting()[0].payload as Row).since).toBe(x.events[0].id);
+
+    // A look of the former Worker, which reports no `since`, does not make the next one forget it.
+    const { x_read_until: readUntil } = row().metadata as Row;
+    stackDb.tables.channel_jobs = stackDb.rows('channel_jobs').filter((job) => job.status !== 'pending');
+    await continueXPolling(config, {
+      workspaceId: WORKSPACE, integrationId: String(row().id), selfUserId: '1555666777888999000',
+      since: null, received: false, errorCode: null, failures: 0, delayMs: 0, oldKeys: false,
+    });
+    expect((waiting()[0].payload as Row).since).toBe(readUntil);
+  });
+
   it('leaves the rest to the next look when handing over takes long, and loses nothing', async () => {
     await signIn();
     await worker.processBatch();
@@ -480,6 +503,20 @@ describe('reading messages', () => {
     arrived.texts = [];
     await worker.processBatch();
     expect(arrived.texts).toEqual([]);
+  });
+
+  it('never goes back: not when a look from before is over last either', async () => {
+    await signIn();
+    const [{ payload }] = waiting();
+    x.events = [message('hello')];
+    await worker.processBatch();
+    // The same look once more: its worker died before it could say that it was done.
+    await stackDb.client().from('channel_jobs').insert({
+      provider: 'x', job_type: 'x_poll_dm_events', workspace_id: WORKSPACE, integration_id: row().id, payload, max_attempts: 8,
+    });
+    x.instead['/2/dm_events'] = { status: 503, body: 'down' };
+    await worker.processBatch();
+    expect((row().metadata as Row).x_read_until).toBe(x.events[0].id);
   });
 
   it.each([
@@ -623,11 +660,25 @@ describe('answering', () => {
     expect(delivery()).toBeUndefined();
   });
 
+  it('replies that wait for the same moment leave in the order they were written', async () => {
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    x.instead['/2/dm_conversations/777-1555666777888999000/messages'] = problem(429, 'about:blank', { 'x-rate-limit-reset': String(reset) });
+    const waits: unknown[] = [];
+    vi.useFakeTimers({ toFake: ['Date'] });
+    // The queue goes by the moment, then by when they were written.
+    for (const written of [1_900, 5_100]) {
+      vi.setSystemTime((reset - 500) * 1_000 + written);
+      waits.push((await send({ text: 'Hello' })).available_at);
+    }
+    expect(waits[1]).toBe(waits[0]);
+  });
+
   it('tells what stops every message from what stops this one', async () => {
     const path = '/2/dm_conversations/777-1555666777888999000/messages';
     x.instead[path] = problem(403, 'dm-recipient-not-accepting');
     expect((await send({ text: 'Hello' })).status).toBe('failed');
     expect(delivery()).toBe('failed');
+    expect((stackDb.rows('conversation_messages').at(-1)!.metadata as Row).channel_delivery_error).toBe('x_recipient_refused');
     expect(await problemShown()).toBeNull();
 
     x.instead[path] = problem(402, 'credits-depleted');
@@ -650,8 +701,11 @@ describe('answering', () => {
     expect(sent()).toEqual([{ text: url }, { text: url }]);
   });
 
-  it('a picture waits for X where X cannot take it just now, instead of becoming a link', async () => {
-    x.instead['/2/media/upload'] = problem(429, 'about:blank', { 'retry-after': '60' });
+  it.each([
+    ['X where X cannot take it just now', '/2/media/upload', problem(429, 'about:blank', { 'retry-after': '60' })],
+    ['our own server while it restarts', '/file', problem(503)],
+  ])('a picture waits for %s, instead of becoming a link', async (_, path, answer) => {
+    x.instead[path] = answer;
     const job = await send({ attachments: [{ kind: 'photo', url: 'http://93.184.216.34/file' }] }, true);
     expect(sent()).toEqual([]);
     expect(job.status).toBe('pending');

@@ -26,6 +26,7 @@ export const pluginsStoresEn = {
       stale_origin: 'Store address changed',
       offline: 'Unreachable',
       disconnected: 'Disconnected',
+      unanswered: 'No answer last time',
     },
     facts: {
       address: 'Address',
@@ -45,9 +46,10 @@ export const pluginsStoresEn = {
       retrying: 'Failed, will be tried again',
       failed: 'Failed, {{time}}',
       firstTitle: 'Your products are being read for the first time',
-      firstBody: 'A large store takes longer. Until this is finished, the assistant may not know every product.',
+      firstBody: 'A large store takes longer. Until this is finished, the assistant cannot answer questions about your products or orders.',
       failedTitle: 'Your products could not be synced',
-      failedBody: 'Until then the assistant answers from the products it read last. Press “Sync now” to try again.',
+      failedBody: 'The assistant keeps answering from the products it read last. Press “Sync now” to try again.',
+      firstFailedBody: 'Until this works, the assistant cannot answer questions about your products or orders. We try again by ourselves every 15 minutes; “Sync now” tries at once.',
     },
     actions: {
       check: 'Check connection',
@@ -70,11 +72,18 @@ export const pluginsStoresEn = {
     },
     permissions: {
       title: 'What the AI assistant may read',
+      partly: {
+        order_status: 'Only partly on: the assistant finds a customer’s latest order, but not an order asked for by its number.',
+        customer_history: 'Only partly on: the assistant finds an order by its number, but not a customer’s latest order.',
+        switchAgain: 'Switch this off and on again to allow both.',
+        notInPlan: 'Your plan does not include that.',
+      },
     },
     disconnect: {
       action: 'Disconnect',
       title: 'Disconnect {{name}}?',
-      body: 'The AI assistant stops reading this site right away. If you only want to stop for a while, switch it off instead.',
+      body: 'After this, the AI assistant can no longer read this site.',
+      switchOffInstead: 'If you only want to stop for a while, switch it off instead.',
       copies: 'The products copied from this store are deleted here. Nothing changes in the store itself.',
       stays: 'Your conversations and contacts stay.',
       cancel: 'Keep connected',
@@ -103,7 +112,7 @@ export const pluginsStoresEn = {
       orders: 'Orders',
       ordersHint: 'A customer signed in to your store can ask about their own order. Nobody sees another person’s order.',
       tracking: 'Shipment tracking',
-      trackingHint: 'The shipping company and tracking code of that order, if your store has them. Works only while orders are allowed.',
+      trackingHint: 'The shipping company and tracking code of the customer’s order, if your store has them. Works only while orders are allowed.',
     },
   },
   whmcs: {
@@ -196,6 +205,7 @@ export const commerceAuthorizeEn = {
   plans: 'See plans',
   retry: 'Try again',
   loadFailed: 'This request could not be loaded.',
+  checkFailed: 'This workspace could not be checked.',
   missing: {
     title: 'This link is not complete',
     body: 'Open this page from your own site: press the connect button of our plugin there.',
@@ -208,12 +218,12 @@ export const commerceAuthorizeEn = {
     title: 'This request has already been used',
     body: 'If you have just approved it, your site is connected. To connect it again, start from our plugin on your site.',
   },
-  expired: 'This pairing link has expired — go back to your WordPress admin and click "Connect to {{brandPlugin}}" again.',
+  expired: 'This request has expired. Go back to your WordPress admin and press “Connect to {{label}}” again.',
   expiredWhmcs: 'This request has expired. In WHMCS open Addons → {{addon}} and press “Connect to {{addon}}” again.',
   expiredOpencart: 'This request has expired. In the OpenCart admin open our module and press the connect button again.',
   expiredHint: 'A request is good for ten minutes.',
   noWorkspace: {
     title: 'You cannot connect a site to any workspace',
-    body: 'Only the owner or an admin of a workspace can. Ask them to make you an admin, or sign in with their account, and then start again from your site.',
+    body: 'Only the owner or an admin of a workspace can. Ask one of them to connect the site, or to make you an admin, and then start again from your site.',
   },
 };

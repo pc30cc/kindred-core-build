@@ -366,7 +366,16 @@ export async function sendMediaBytes(
   },
   timeoutMs = 60_000,
 ): Promise<{ message_id: number }> {
-  return sendCaptioned(botToken, input, (caption) => uploadFile(botToken, { ...input, caption }, timeoutMs));
+  return sendCaptioned(botToken, input, async (caption) => {
+    try {
+      return await uploadFile(botToken, { ...input, caption }, timeoutMs);
+    } catch (err) {
+      // What it does not take as a picture (over 10 MB, a very long screenshot) it takes as a file.
+      const refused = err instanceof TelegramApiError && [400, 413].includes(err.httpStatus);
+      if (!refused || telegramMediaMethod(input.kind).method !== 'sendPhoto') throw err;
+      return uploadFile(botToken, { ...input, kind: 'document', caption }, timeoutMs);
+    }
+  });
 }
 
 async function uploadFile(

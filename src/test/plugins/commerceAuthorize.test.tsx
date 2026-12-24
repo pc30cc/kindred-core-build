@@ -1,29 +1,45 @@
 /**
  * /commerce/authorize: the page a shop sends its owner to. Who may approve
  * and for which workspace, what the approval changes there, every way a
- * request can have ended, and that somebody who has to sign in first comes
- * back to it.
+ * request can have ended, and that somebody who has to sign in, or get a
+ * workspace first, comes back to it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { RequireAuth } from '@/features/auth/RequireAuth';
 import type { PairingRequest, PairingTarget, StoreProvider } from '@/features/plugins/stores/api';
 import { backToShop, leaveTo } from '@/features/plugins/stores/leave';
+import { WorkspaceRedirect } from '@/features/workspace/WorkspaceRedirect';
 import { I18nProvider } from '@/i18n';
 import type { Locale } from '@/i18n/config';
 import CommerceAuthorizePage from '@/pages/CommerceAuthorizePage';
+import CheckEmailPage from '@/pages/auth/CheckEmailPage';
 import ForgotPasswordPage from '@/pages/auth/ForgotPasswordPage';
 import LoginPage from '@/pages/auth/LoginPage';
 import SignupPage from '@/pages/auth/SignupPage';
 import { TRANSLATIONS } from './pluginsPages';
 
-const auth = vi.hoisted(() => ({ user: null as { id: string } | null }));
-vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: auth.user, isLoading: false }) }));
+const auth = vi.hoisted(() => ({ user: null as { id: string; email: string } | null, watching: new Set<() => void>() }));
+vi.mock('@/features/auth/AuthContext', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const watch = (tell: () => void) => {
+    auth.watching.add(tell);
+    return () => void auth.watching.delete(tell);
+  };
+  const signOut = async () => {
+    auth.user = null;
+    auth.watching.forEach((tell) => tell());
+  };
+  const signUp = async () => ({ user: { id: 'me' }, error: null });
+  const signIn = async () => ({ error: null });
+  return { useAuth: () => ({ user: useSyncExternalStore(watch, () => auth.user), isLoading: false, signOut, signUp, signIn }) };
+});
 vi.mock('@/features/plugins/stores/leave', async (original) => ({ ...(await original<typeof import('@/features/plugins/stores/leave')>()), leaveTo: vi.fn() }));
 
 const words = TRANSLATIONS.en.commerceAuthorize;
+const ME = { id: 'me', email: 'me@example.com' };
 const STATE = 'state-0123456789abcdef';
 const WORDPRESS = 'https://shop.example.com/wp-admin/admin-post.php?action=webyar_wc_pairing_callback';
 const CALLBACK: Record<StoreProvider, string> = {
@@ -37,20 +53,27 @@ const MINE: Workspace = { id: 'w1', name: 'My shop', slug: 'my-shop', owner_id: 
 const ADMIN: Workspace = { id: 'w2', name: 'Partner shop', slug: 'partner', owner_id: 'other', role: 'admin' };
 const AGENT: Workspace = { id: 'w3', name: 'Not mine', slug: 'not-mine', owner_id: 'other', role: 'agent' };
 
+interface Answer { status: number; body: unknown }
 let request: PairingRequest | null;
 let target: PairingTarget;
+/** Answers these instead, by the end of the path. */
+let refuse: Record<string, Answer>;
+/** Keeps what approving would do back until it is resolved. */
+let held: Promise<void> | null;
 let workspaces: Workspace[];
-let approval: { status: number; body: unknown };
-let calls: Array<{ path: string; method: string; body: { workspaceId?: string; permissions?: Record<string, boolean> } | null }>;
+let approval: Answer;
+let calls: Array<{ path: string; method: string; body: { workspaceId?: string; website?: string; permissions?: Record<string, boolean> } | null }>;
 
 const asking = (provider: StoreProvider, over: Partial<PairingRequest> = {}): PairingRequest => ({
   redirectUri: CALLBACK[provider], requestedOrigin: new URL(CALLBACK[provider]).origin, providerType: provider, storeUrl: null, expired: false, used: false, ...over,
 });
 
 beforeEach(() => {
-  auth.user = { id: 'me' };
+  auth.user = ME;
   request = asking('woocommerce');
   target = { blocked: null, replaces: null, reconnects: false };
+  refuse = {};
+  held = null;
   workspaces = [MINE];
   approval = { status: 200, body: { redirectUrl: `${WORDPRESS}&code=abc`, replaces: null } };
   calls = [];
@@ -64,7 +87,14 @@ beforeEach(() => {
     const path = new URL(String(input), 'http://localhost').pathname;
     calls.push({ path, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : null });
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    if (path.includes('/pairing/') && path.includes('/workspaces/')) await held;
+    const refused = Object.keys(refuse).find((end) => path.endsWith(end));
+    if (refused) return json(refuse[refused].body, refuse[refused].status);
     if (path === '/api/workspaces') return json({ workspaces });
+    if (path === '/api/workspaces/provision-account') {
+      workspaces = [MINE];
+      return json({ ok: true });
+    }
     if (path.endsWith('/role')) return json({ role: workspaces.find(({ id }) => path.includes(`/${id}/`))?.role ?? null });
     if (path.endsWith('/commerce/connections')) return json({ entitled: true, features: { orders: false, customer_history: false }, connections: [] });
     if (path.endsWith('/approve')) return json(approval.body, approval.status);
@@ -78,7 +108,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** Goes elsewhere the way a link and the browser's own buttons do. */
+let go: NavigateFunction;
+
 function Address() {
+  go = useNavigate();
   const { pathname, search } = useLocation();
   return <output data-testid="address">{pathname + search}</output>;
 }
@@ -94,6 +128,8 @@ function open(path = `/commerce/authorize?state=${STATE}`, locale: Locale = 'en'
             <Route path="/auth/login" element={<LoginPage />} />
             <Route path="/auth/signup" element={<SignupPage />} />
             <Route path="/auth/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/auth/check-email" element={<CheckEmailPage />} />
+            <Route path="/app/*" element={<WorkspaceRedirect />} />
             <Route path="*" element={null} />
           </Routes>
           <Address />
@@ -103,6 +139,8 @@ function open(path = `/commerce/authorize?state=${STATE}`, locale: Locale = 'en'
   );
 }
 
+const back = `/commerce/authorize?state=${STATE}`;
+const address = () => screen.getByTestId('address').textContent;
 const approveButton = () => screen.findByRole('button', { name: words.approve });
 const approved = () => calls.find(({ path }) => path.endsWith('/approve'));
 
@@ -173,7 +211,9 @@ describe('approving', () => {
     const button = await approveButton();
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
-    expect((await screen.findByRole('alert')).textContent).not.toMatch(/internal_error|plugins\./);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(TRANSLATIONS.en.plugins.errors.generic.title);
+    expect(alert.textContent).not.toMatch(/plugins\./);
     expect(button).toBeEnabled();
     expect(leaveTo).not.toHaveBeenCalled();
   });
@@ -190,20 +230,174 @@ describe('approving', () => {
     open();
     expect(await screen.findByText(words.noWorkspace.title)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: words.approve })).toBeNull();
+    // They may have another account: which one this is, and a way to change it that leads back here.
+    expect(screen.getByText(ME.email)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: TRANSLATIONS.en.invite.signOutAndSwitch }));
+    await waitFor(() => expect(address()).toBe(`/auth/login?redirect=${encodeURIComponent(back)}`));
+  });
+
+  it('a workspace whose role could not be read is not left out', async () => {
+    workspaces = [MINE, ADMIN];
+    refuse['/w2/role'] = { status: 500, body: { error: 'internal_error' } };
+    open();
+    expect(await screen.findByText(words.loadFailed)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: words.approve })).toBeNull();
+    refuse = {};
+    fireEvent.click(screen.getByRole('button', { name: words.retry }));
+    // Two to choose from again: neither is chosen for them.
+    expect(await approveButton()).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: words.workspace })).toHaveTextContent(words.workspacePlaceholder);
+  });
+
+  it.each(['membership_suspended', 'seat_locked'])('a workspace that refuses them (%s) leaves the others to choose from', async (error) => {
+    workspaces = [MINE, ADMIN];
+    refuse['/w2/role'] = { status: 403, body: { error } };
+    open();
+    await waitFor(async () => expect(await approveButton()).toBeEnabled());
+    expect(screen.getByRole('combobox', { name: words.workspace })).toHaveTextContent(MINE.name);
+  });
+
+  it('workspaces of one name are told apart by their address', async () => {
+    workspaces = [MINE, ADMIN, { ...MINE, id: 'w4', slug: 'my-shop-2' }];
+    open();
+    fireEvent.keyDown(await screen.findByRole('combobox', { name: words.workspace }), { key: 'ArrowDown' });
+    expect((await screen.findAllByRole('option')).map((option) => option.textContent)).toEqual(['My shop my-shop', 'Partner shop', 'My shop my-shop-2']);
+  });
+
+  it('shown again by the browser’s Back, the page says what became of the request', async () => {
+    open();
+    const button = await approveButton();
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await screen.findByRole('button', { name: words.approving });
+    request = asking('woocommerce', { used: true });
+    fireEvent(window, Object.assign(new Event('pageshow'), { persisted: true }));
+    expect(await screen.findByText(words.used.title)).toBeInTheDocument();
+  });
+});
+
+describe('what approving does in the workspace', () => {
+  it.each([[429, 'rate_limited'], [500, 'internal_error']])('is known before it can be approved: a %s is said, and it is asked again', async (status, error) => {
+    refuse['/workspaces/w1'] = { status, body: { error } };
+    target.replaces = { name: null, url: 'https://old.example.com' };
+    open();
+    const button = await approveButton();
+    expect(await screen.findByText(words.checkFailed)).toBeInTheDocument();
+    expect(button).toBeDisabled();
+    refuse = {};
+    fireEvent.click(screen.getByRole('button', { name: words.retry }));
+    // The store that gives way is the only thing left to say.
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('This takes the place of old.example.com'));
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+
+  it('is waited for in sight', async () => {
+    let answerNow = () => {};
+    held = new Promise((resolve) => { answerNow = resolve; });
+    open();
+    const button = await approveButton();
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    answerNow();
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(button).toHaveAttribute('aria-busy', 'false');
+  });
+
+  it('is approved without by a server from before that question', async () => {
+    refuse['/workspaces/w1'] = { status: 404, body: { error: 'Not found' } };
+    open();
+    const button = await approveButton();
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('may be nothing any more: the request is gone', async () => {
+    refuse['/workspaces/w1'] = { status: 404, body: { error: 'not_found' } };
+    open();
+    expect(await screen.findByText(words.unknown.title)).toBeInTheDocument();
+  });
+
+  it('is asked again after a visit to the plans', async () => {
+    target.blocked = 'plan_locked';
+    open();
+    fireEvent.click(await screen.findByRole('link', { name: words.plans }));
+    await waitFor(() => expect(address()).toBe('/my-shop/billing'));
+    target.blocked = null;
+    act(() => go(-1));
+    await waitFor(async () => expect(await approveButton()).toBeEnabled());
+    expect(screen.queryByRole('link', { name: words.plans })).toBeNull();
+  });
+});
+
+describe('an account without a workspace', () => {
+  const provisioned = () => calls.filter(({ path }) => path === '/api/workspaces/provision-account');
+
+  it('gets its own first, and comes back to the question', async () => {
+    workspaces = [];
+    const shown: string[] = [];
+    const watch = new MutationObserver(() => shown.push(document.body.textContent));
+    watch.observe(document.body, { childList: true, subtree: true });
+    open();
+    await waitFor(async () => expect(await approveButton()).toBeEnabled());
+    watch.disconnect();
+    expect(provisioned()).toHaveLength(1);
+    expect(address()).toBe(back);
+    // Nor is it told on the way that it has none.
+    expect(shown.filter((text) => text.includes(TRANSLATIONS.en.workspaceRedirect.title))).toEqual([]);
+  });
+
+  it('goes on once its e-mail address is confirmed', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    workspaces = [];
+    refuse['/provision-account'] = { status: 403, body: { error: 'email_verification_required' } };
+    open();
+    expect(await screen.findByText(TRANSLATIONS.en.workspaceRedirect.emailVerificationRequired)).toBeInTheDocument();
+    refuse = {};
+    fireEvent.click(screen.getByRole('button', { name: TRANSLATIONS.en.workspaceRedirect.tryAgain }));
+    expect(await approveButton()).toBeInTheDocument();
+    expect(address()).toBe(back);
+    logged.mockRestore();
+  });
+
+  it('names its website on the way, when none is known yet', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    workspaces = [];
+    refuse['/provision-account'] = { status: 400, body: { error: 'EMPTY', code: 'EMPTY' } };
+    open();
+    const website = await screen.findByRole('textbox', { name: TRANSLATIONS.en.auth.websiteDomainLabel });
+    refuse = {};
+    fireEvent.change(website, { target: { value: 'shop.example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: TRANSLATIONS.en.workspaceRedirect.tryAgain }));
+    expect(await approveButton()).toBeInTheDocument();
+    expect(provisioned().map(({ body }) => body)).toEqual([{}, { website: 'shop.example.com' }]);
+    expect(address()).toBe(back);
+    logged.mockRestore();
+  });
+
+  it.each([
+    ['/app', /^\/my-shop$/],
+    ['/app/billing?callback=true', /^\/my-shop\/billing\?callback=true$/],
+    ['/app/billing?redirect=%2Fpartner', /^\/my-shop\/billing\?/],
+    ['/app?redirect=%2F%2Fevil.example%2Fx', /^\/my-shop\?/],
+    ['/app?redirect=%2F%5Cevil.example', /^\/my-shop\?/],
+    ['/app?redirect=https%3A%2F%2Fevil.example', /^\/my-shop\?/],
+  ])('%s still opens the first workspace', async (path, opened) => {
+    open(path);
+    await waitFor(() => expect(address()).toMatch(opened));
   });
 });
 
 describe('a request that is over', () => {
   it('no request in the link', async () => {
     open('/commerce/authorize');
-    expect(await screen.findByText(words.missing.title)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: words.missing.title })).toBeInTheDocument();
     expect(calls.some(({ path }) => path.includes('/pairing/'))).toBe(false);
   });
 
   it('unknown', async () => {
     request = null;
     open();
-    expect(await screen.findByText(words.unknown.title)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: words.unknown.title })).toBeInTheDocument();
   });
 
   it('used is not called expired', async () => {
@@ -212,9 +406,14 @@ describe('a request that is over', () => {
     expect(await screen.findByText(words.used.title)).toBeInTheDocument();
   });
 
-  it.each(['woocommerce', 'whmcs', 'opencart'] as const)('too late, for %s: where to start again', async (provider) => {
+  it.each([
+    ['woocommerce', 'Go back to your WordPress admin and press “Connect to WebYar” again.'],
+    ['whmcs', 'In WHMCS open Addons → Web Yar and press “Connect to Web Yar” again.'],
+    ['opencart', 'In the OpenCart admin open our module and press the connect button again.'],
+  ] as const)('too late, for %s: where to start again', async (provider, where) => {
     request = asking(provider, { expired: true });
     open();
+    expect(await screen.findByText(`This request has expired. ${where}`)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: words.back }));
     expect(leaveTo).toHaveBeenCalledWith(backToShop(provider, CALLBACK[provider], STATE, 'expired'));
     expect(screen.queryByRole('button', { name: words.approve })).toBeNull();
@@ -242,16 +441,14 @@ describe('the way back to the shop', () => {
 });
 
 describe('signing in first', () => {
-  const back = `/commerce/authorize?state=${STATE}`;
   const login = `/auth/login?redirect=${encodeURIComponent(back)}`;
-  const address = () => screen.getByTestId('address').textContent;
 
   it('goes to the sign-in page, and comes back to this very request', async () => {
     auth.user = null;
     const page = open();
     await waitFor(() => expect(address()).toBe(login));
     page.unmount();
-    auth.user = { id: 'me' };
+    auth.user = ME;
     open(login);
     await waitFor(() => expect(address()).toBe(back));
   });
@@ -265,6 +462,23 @@ describe('signing in first', () => {
     await waitFor(() => expect(address()).toBe(login.replace('/auth/login', page)));
     await waitFor(() => expect(link('/auth/login')).not.toBeNull());
     fireEvent.click(link('/auth/login'));
+    await waitFor(() => expect(address()).toBe(login));
+  });
+
+  it('is not forgotten while a new account waits for the link in its e-mail', async () => {
+    auth.user = null;
+    const { container } = open(login.replace('/auth/login', '/auth/signup'));
+    const fill = (fields: Record<string, string>) => {
+      for (const [id, value] of Object.entries(fields)) fireEvent.change(container.querySelector(`#${id}`), { target: { value } });
+      fireEvent.submit(container.querySelector('form'));
+    };
+    fill({ firstName: 'New', lastName: 'Owner', email: ME.email, password: 'a long password' });
+    await waitFor(() => expect(container.querySelector('#websiteDomain')).not.toBeNull());
+    fill({ companyName: 'New shop', websiteDomain: 'shop.example.com' });
+    // The form takes leave for a second first.
+    const toLogin = await screen.findByRole('button', { name: TRANSLATIONS.en.auth.backToLogin }, { timeout: 4000 });
+    expect(address()).toContain('/auth/check-email?email=');
+    fireEvent.click(toLogin);
     await waitFor(() => expect(address()).toBe(login));
   });
 });

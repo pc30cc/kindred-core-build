@@ -150,6 +150,21 @@ describe('Telegram and Bale', () => {
     expect(message?.notice ?? null).toBeNull();
   });
 
+  it('a link behind words is said with them in an ordinary message too: a post passed on is full of them', () => {
+    const words = '👟 Running shoes: price and sizes, https://shop.example';
+    const link = (under: string, url: unknown, place: Fields = {}) => ({ type: 'text_link', offset: words.indexOf(under), length: under.length, url, ...place });
+    const entities = [
+      link('Running shoes', 'https://shop.example/7'), { type: 'bold', offset: 0, length: 16 },
+      link('sizes', 'https://shop.example/sizes'), link('https://shop.example', 'https://shop.example'),
+    ];
+    const said = '👟 Running shoes (https://shop.example/7): price and sizes (https://shop.example/sizes), https://shop.example';
+    expect(telegram({ text: words, entities })?.text).toBe(said);
+    expect(telegram({ photo: [{ file_id: 'shoes' }], caption: words, caption_entities: entities })?.text).toBe(said);
+    for (const broken of [null, 'x', [null], [link('price', 7)], [link('price', 'https://a.example', { offset: '3' })], [link('price', 'https://a.example', { offset: -1 })]]) {
+      expect(telegram({ text: words, entities: broken })?.text).toBe(words);
+    }
+  });
+
   it('a story, a paid post, a game, or an empty message of the editor leaves a notice', () => {
     for (const kind of ['story', 'paid_media', 'game', 'widget', 'invoice', 'giveaway', 'checklist', 'rich_message']) {
       expect(telegram({ [kind]: { id: 1 } })?.notice, kind).toEqual({ kind: 'unsupported' });

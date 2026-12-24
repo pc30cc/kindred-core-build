@@ -107,7 +107,7 @@ export type VerifyOutcome =
  * Verifies an inbound request from the plugin (events, customer-context
  * assertions). `direction` scopes the nonce replay cache independently for
  * inbound vs outbound so the two directions can never share (or exhaust)
- * each other's nonce space.
+ * each other's nonce space. Throws when it cannot tell: the database is away.
  */
 export async function verifyIncomingSignature(
   config: ServerConfig,
@@ -153,10 +153,8 @@ export async function verifyIncomingSignature(
     direction: input.direction,
     nonce: input.nonce,
   });
-  if (error) {
-    // Unique violation => replay. Any other DB error fails closed too.
-    return { ok: false, reason: 'replay' };
-  }
+  if ((error as { code?: string } | null)?.code === '23505') return { ok: false, reason: 'replay' };
+  if (error) throw new Error(`nonce not recorded: ${error.message}`);
 
   return { ok: true };
 }

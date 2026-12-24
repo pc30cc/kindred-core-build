@@ -10,7 +10,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { acquireTickerLease, releaseTickerLease } from '../observability/tickerLease.js';
-import { completeOperation, listAbandonedOperations, type ProviderOperation } from './operations.js';
+import { completeOperation, getOperation, listAbandonedOperations, type ProviderOperation } from './operations.js';
 import { postponeProfileFetch } from './telegram/avatarSync.js';
 import { recordMediaFetchFailure } from './telegram/mediaIngest.js';
 import { applyConnectFailure, applyDisconnectResult, applyWebhookRepairResult } from './telegram/setup.js';
@@ -59,12 +59,15 @@ export async function settleAbandonedOperations(config: ServerConfig): Promise<n
     return 0; // a database blip: the next pass does it
   }
   try {
-    for (const operation of await listAbandonedOperations(config, { minAgeMs: ABANDONED_AFTER_MS, limit: BATCH })) {
+    for (const { id, operation: kind } of await listAbandonedOperations(config, { minAgeMs: ABANDONED_AFTER_MS, limit: BATCH })) {
       try {
+        // Its page may have ended it since it was listed, and the next attempt begun.
+        const operation = await getOperation(config, id);
+        if (operation?.status !== 'pending' && operation?.status !== 'running') continue;
         await applyOperationFailure(config, operation, { errorCode: 'operation_abandoned' });
         settled += 1;
       } catch (err) {
-        console.error(`[channels] could not settle the abandoned ${operation.operation} ${operation.id}:`, err instanceof Error ? err.message : err);
+        console.error(`[channels] could not settle the abandoned ${kind} ${id}:`, err instanceof Error ? err.message : err);
       }
     }
   } catch (err) {

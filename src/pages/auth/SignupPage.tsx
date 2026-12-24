@@ -138,7 +138,7 @@ export default function SignupPage() {
       } else if (policy.method === 'otp') {
         navigate(withRedirect('/auth/verify-otp', params.get('redirect')));
       } else {
-        navigate(`/auth/check-email?email=${encodeURIComponent(trimmedEmail)}`);
+        navigate(withRedirect(`/auth/check-email?email=${encodeURIComponent(trimmedEmail)}`, params.get('redirect')));
       }
 
     } catch (err: unknown) {
@@ -173,7 +173,7 @@ export default function SignupPage() {
           <div className="glass beam-border w-full max-w-[460px] space-y-5 rounded-3xl p-7 text-center shadow-glow sm:p-9">
             <h1 className="text-2xl font-bold text-foreground tracking-tight">{t('auth.signupDisabledTitle')}</h1>
             <p className="text-muted-foreground">{t('auth.signupDisabledDesc')}</p>
-            <Button className="w-full" onClick={() => navigate('/auth/login')}>{t('auth.login')}</Button>
+            <Button className="w-full" onClick={() => navigate(withRedirect('/auth/login', params.get('redirect')))}>{t('auth.login')}</Button>
           </div>
           ) : (
           <div className="glass beam-border w-full max-w-[460px] space-y-7 rounded-3xl p-7 shadow-glow sm:p-9">

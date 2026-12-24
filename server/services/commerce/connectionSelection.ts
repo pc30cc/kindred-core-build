@@ -38,11 +38,12 @@ import type { CommerceConnectionRow } from './gateway.js';
 import { getProviderDescriptor, type ProviderFamily } from './connectors/registry.js';
 import { isSwitchedOff, type InstallationStatus } from './storeSwitch.js';
 
-// external_store_id / platform_version / last_error_at: a direct store
-// (OpenCart) is called with its store scope, version and last error straight
-// from the selected row. One literal, so the typed client can parse it.
+// external_store_id, platform_version: how a direct store (OpenCart) is
+// called. last_error_code, last_error_at, rotated_at: what a read of a store
+// compares its answer with, so that only a change is written
+// (gateway.ts, whmcs/gateway.ts). One literal, so the typed client can parse it.
 export const CONNECTION_SELECT_FIELDS =
-  'id, workspace_id, installation_id, provider_type, store_id, store_name, approved_origin, capabilities, permissions, health, catalog_ready, revoked_at, protocol_version, created_at, external_store_id, platform_version, last_error_at, installation:workspace_plugin_installations(status)';
+  'id, workspace_id, installation_id, provider_type, store_id, store_name, approved_origin, capabilities, permissions, health, catalog_ready, revoked_at, protocol_version, created_at, external_store_id, platform_version, last_error_code, last_error_at, rotated_at, installation:workspace_plugin_installations(status)';
 
 /** Live ones come first, so only stores left long ago can be cut off. */
 const MAX_CONNECTIONS = 25;

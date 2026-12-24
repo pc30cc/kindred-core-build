@@ -3,11 +3,13 @@
  * the one thing to do next, in the three languages.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import PluginsPage from '@/pages/app/PluginsPage';
+import { usePluginActions } from '@/features/plugins/usePlugins';
 import type { Locale } from '@/i18n/config';
 import type { PluginCatalogItem } from '@/lib/plugins-api';
-import { account, api, fakeFetch, plugin, renderPages, TRANSLATIONS, WS } from './pluginsPages';
+import type { PluginState } from '../../../shared/plugins/state';
+import { account, api, fakeFetch, fromOldCore, plugin, renderPages, TRANSLATIONS, WS } from './pluginsPages';
 
 const world = vi.hoisted(() => ({ edition: 'iran' as 'iran' | 'international', toasts: [] as string[] }));
 
@@ -24,14 +26,22 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
+/** Something elsewhere in the panel that has news about the plugins. */
+function News() {
+  const { refresh } = usePluginActions(WS, 'telegram');
+  return <button type="button" onClick={() => void refresh()}>something changed</button>;
+}
+
 const open = (plugins: PluginCatalogItem[], locale?: Locale) => {
   api.plugins = plugins;
-  return renderPages('/acme/plugins', { list: <PluginsPage /> }, locale);
+  return renderPages('/acme/plugins', { list: <><News /><PluginsPage /></> }, locale);
 };
 const card = (id: string) => within(document.querySelector<HTMLElement>(`[data-plugin-card="${id}"]`)!);
+const cards = () => [...document.querySelectorAll('[data-plugin-card]')].map((node) => node.getAttribute('data-plugin-card'));
 const address = () => screen.getByTestId('address').textContent;
 
 describe('the list', () => {
@@ -44,17 +54,13 @@ describe('the list', () => {
     expect(screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent)).toEqual([
       'Messaging apps', 'Email', 'Store and billing', 'Coming soon',
     ]);
-    expect([...document.querySelectorAll('[data-plugin-card]')].map((node) => node.getAttribute('data-plugin-card'))).toEqual([
-      'telegram', 'instagram', 'gmail', 'woocommerce', 'opencart', 'x',
-    ]);
+    expect(cards()).toEqual(['telegram', 'instagram', 'gmail', 'woocommerce', 'opencart', 'x']);
   });
 
   it("keeps the Super Admin's own order before ours", async () => {
     open([plugin('telegram', 'available'), plugin('instagram', 'available', { sortOrder: 10 }), plugin('whatsapp', 'available', { featured: true })]);
     await screen.findByText('Telegram');
-    expect([...document.querySelectorAll('[data-plugin-card]')].map((node) => node.getAttribute('data-plugin-card'))).toEqual([
-      'whatsapp', 'instagram', 'telegram',
-    ]);
+    expect(cards()).toEqual(['whatsapp', 'instagram', 'telegram']);
   });
 
   it('never shows Bale outside the Iranian edition, whatever the server sends', async () => {
@@ -83,7 +89,21 @@ describe('the list', () => {
     open([plugin('telegram', 'available'), plugin('gmail', 'available'), plugin('whmcs', 'available')]);
     await screen.findByText('Telegram');
     fireEvent.click(screen.getByRole('button', { name: 'Email' }));
-    expect([...document.querySelectorAll('[data-plugin-card]')].map((node) => node.getAttribute('data-plugin-card'))).toEqual(['gmail']);
+    expect(cards()).toEqual(['gmail']);
+  });
+
+  it('shows all again when nothing of the chosen kind is left, or there is nothing left to choose', async () => {
+    open([plugin('telegram', 'available'), plugin('gmail', 'available'), plugin('whmcs', 'available')]);
+    await screen.findByText('Telegram');
+    fireEvent.click(screen.getByRole('button', { name: 'Email' }));
+    api.plugins = [plugin('telegram', 'available'), plugin('whmcs', 'available')];
+    fireEvent.click(screen.getByRole('button', { name: 'something changed' }));
+    await waitFor(() => expect(cards()).toEqual(['telegram', 'whmcs']));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Messaging apps' }));
+    api.plugins = [plugin('telegram', 'available'), plugin('whmcs', 'coming_soon')];
+    fireEvent.click(screen.getByRole('button', { name: 'something changed' }));
+    await waitFor(() => expect(cards()).toEqual(['telegram', 'whmcs']));
   });
 
   it('says so when the list cannot be read, and reads it again on request', async () => {
@@ -94,6 +114,21 @@ describe('the list', () => {
     api.refuse = {};
     fireEvent.click(retry);
     await screen.findByText('Telegram');
+  });
+
+  it('says so while an API from before this panel answers, and comes by itself once the new one does', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    open([plugin('telegram', 'active'), plugin('gmail', 'available')].map(fromOldCore));
+    await screen.findByText(TRANSLATIONS.en.plugins.list.loadFailed);
+    api.plugins = [plugin('telegram', 'active')];
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    await screen.findByText('Telegram');
+  });
+
+  it('keeps a plugin in a state this panel has no word for yet', async () => {
+    open([plugin('telegram', 'archived' as PluginState), plugin('gmail', 'available')]);
+    await screen.findByText('Gmail');
+    expect(card('telegram').getByRole('link', { name: 'Telegram' }).getAttribute('href')).toBe('/acme/plugins/telegram');
   });
 });
 
@@ -123,6 +158,9 @@ describe('one plugin in the list', () => {
     ['telegram', 'attention', 'fix', '/acme/plugins/telegram'],
     ['whatsapp', 'locked', 'plans', '/acme/billing'],
     ['whatsapp', 'stopped', 'plans', '/acme/billing'],
+    // No plan on sale has it.
+    ['instagram', 'locked', 'details', '/acme/plugins/instagram'],
+    ['instagram', 'stopped', 'details', '/acme/plugins/instagram'],
     ['gmail', 'maintenance', 'details', '/acme/plugins/gmail'],
     ['gmail', 'unavailable', 'details', '/acme/plugins/gmail'],
   ] as const)('%s, %s: one button, %s', async (id, state, label, target) => {
@@ -169,6 +207,13 @@ describe('one plugin in the list', () => {
     expect(api.writes).toEqual(['disable telegram', 'enable telegram']);
   });
 
+  it('can be switched off while the platform takes nothing new, but not on again', async () => {
+    open([plugin('telegram', 'active', { blockedReason: 'maintenance_mode' }), plugin('gmail', 'paused', { blockedReason: 'maintenance_mode' })]);
+    await screen.findByText('Telegram');
+    expect(card('telegram').getByRole<HTMLButtonElement>('switch').disabled).toBe(false);
+    expect(card('gmail').getByRole<HTMLButtonElement>('switch').disabled).toBe(true);
+  });
+
   it('leaves a plugin with several stores to its page', async () => {
     open([plugin('woocommerce', 'active', { accounts: [account({ connectionId: 'a' }), account({ connectionId: 'b' })] })]);
     await screen.findByText('2 stores connected');
@@ -179,6 +224,13 @@ describe('one plugin in the list', () => {
     open([plugin('telegram', 'active'), plugin('instagram', 'attention')]);
     const link = await screen.findByRole('link', { name: 'Check Instagram' });
     expect(link.getAttribute('href')).toBe('/acme/plugins/instagram');
+    expect(link.closest('[data-plugin-notice]').textContent).toContain('Instagram needs your attention');
+  });
+
+  it('speaks of several only when there are', async () => {
+    open([plugin('telegram', 'attention'), plugin('instagram', 'attention')]);
+    const link = await screen.findByRole('link', { name: 'Check Instagram' });
+    expect(link.closest('[data-plugin-notice]').textContent).toContain(TRANSLATIONS.en.plugins.attentionBanner.title);
   });
 });
 

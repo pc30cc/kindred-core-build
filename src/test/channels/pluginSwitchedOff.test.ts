@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import type { ServerConfig } from '../../../server/config.js';
+import { botProvider } from '../../../shared/channels/botProviders';
 import { createFakeServiceDb, fakeServiceClient, type FakeServiceDb, type Row } from '../conversations/fakeServiceDb';
 
 const holder = vi.hoisted(() => ({ db: null as unknown }));
@@ -157,6 +158,21 @@ describe('what goes out', () => {
     expect(rows('conversations')[0].metadata).not.toHaveProperty('telegram_offline_notice_at');
   });
 
+  it('on: the away screen reaches the customer, once, and leaves the rest of what the chat knows alone', async () => {
+    world('telegram', 'installed');
+    rows('plugin_secrets').push({ id: 'secret', installation_id: 'inst', secret_key: botProvider('telegram').secretKeys.live });
+    const away = () => maybeQueueTelegramOfflineScreen(config, { workspaceId: WS, conversationId: CONVERSATION, locale: 'en', requireUnreachable: false });
+    expect(await away()).toBe(true);
+    expect(rows('channel_jobs')).toMatchObject([{
+      job_type: 'provider_outbound_action',
+      payload: { actions: [{ kind: 'send_message', chat_id: '55', text: expect.stringContaining('Our team is away right now') }] },
+    }]);
+    expect(rows('conversations')[0].metadata).toMatchObject({ channel: 'telegram', channel_chat_id: '55', telegram_offline_notice_at: expect.any(String) });
+    // Whoever asks next (routing, the AI's hand-over) hears that it is said, and says nothing of its own.
+    expect(await away()).toBe(true);
+    expect(rows('channel_jobs')).toHaveLength(1);
+  });
+
   it('off: whoever is about to write a reply is told first; a chat of the website is not concerned', async () => {
     world('telegram', 'disabled');
     expect(await channelOutboundStop(config, { workspaceId: WS, conversationId: CONVERSATION })).toBe('plugin_paused');
@@ -214,24 +230,30 @@ describe('a reply with a file', () => {
     expect(rows('channel_jobs')).toHaveLength(1);
   });
 
-  it.each([['of another workspace', { workspace_id: 'ws-2' }], ['that never finished uploading', { status: 'uploading' }]])(
+  it.each([
+    ['of another workspace', { workspace_id: 'ws-2' }],
+    ['of another message', { status: 'attached', message_id: 'another' }],
+    ['that never finished uploading', { status: 'uploading' }],
+  ])(
     'a file %s stays behind, its words with it, and the reply says that it was not delivered', async (_case, patch) => {
       world('telegram', 'installed');
       rows('conversation_messages').push({ id: MESSAGE, conversation_id: CONVERSATION, metadata: { attachment_id: 'file' } });
       file(patch);
       expect(await send()).toEqual({ accepted: false, result: 'attachment_unavailable' });
       expect(rows('channel_jobs')).toEqual([]);
-      expect(message().metadata).toMatchObject({ attachment_id: 'file', channel_delivery: 'failed', channel_delivery_error: 'delivery_failed' });
+      expect(message().metadata).toMatchObject({ attachment_id: 'file', channel_delivery: 'failed', channel_delivery_error: 'attachment_fetch_failed' });
       expect(publishOperatorEvent).toHaveBeenCalledWith(config, expect.objectContaining({ reason: 'outbound_delivery_failed', message_id: MESSAGE }));
     });
 
-  it.each(['conversations', 'conversation_attachments', 'channel_jobs'])('is never called sent when the database does not answer (%s)', async (table) => {
+  it.each(['conversations', 'conversation_attachments', 'channel_jobs'])('is neither sent nor lost where the database does not answer (%s): the next try sends it', async (table) => {
     world('telegram', 'installed');
     rows('conversation_messages').push({ id: MESSAGE, conversation_id: CONVERSATION, metadata: { attachment_id: 'file' } });
     file();
     db.failing.add(table);
-    expect(await send()).toEqual({ accepted: false, result: 'failed' });
-    expect(message().metadata).toMatchObject({ channel_delivery: 'failed', channel_delivery_error: 'delivery_failed' });
+    await expect(send()).rejects.toThrow();
+    expect(message().metadata).toEqual({ attachment_id: 'file' });
+    db.failing.clear();
+    expect(await send()).toEqual({ accepted: true, result: 'enqueued' });
   });
 
   it('opens for 30 days where the customer gets it as a link (X), for six hours where the messenger fetches it', async () => {

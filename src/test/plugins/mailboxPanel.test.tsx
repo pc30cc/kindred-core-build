@@ -6,7 +6,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { MailboxPanel } from '@/features/plugins/mail/MailboxPanel';
@@ -14,8 +14,9 @@ import { canSetUp } from '@/features/plugins/panel';
 import { I18nProvider } from '@/i18n';
 import type { Locale } from '@/i18n/config';
 import type { PluginCatalogItem } from '@/lib/plugins-api';
+import { toast } from '@/lib/toast';
 import type { PluginState } from '../../../shared/plugins/state';
-import { account, plugin, TRANSLATIONS, WS } from './pluginsPages';
+import { account, fromOldCore, plugin, TRANSLATIONS, WS } from './pluginsPages';
 
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -37,7 +38,8 @@ vi.mock('@/features/plugins/SetupGuide', () => ({
 
 const { default: EmailInboxPage } = await import('@/pages/app/email/EmailInboxPage');
 
-const api = { catalog: [] as PluginCatalogItem[], sent: [] as [string, Record<string, unknown>][], answers: {} as Record<string, { status: number; body: unknown }> };
+type Answer = { status: number; body: unknown } | 'lost';
+const api = { catalog: [] as PluginCatalogItem[], sent: [] as [string, Record<string, unknown>][], answers: {} as Record<string, Answer | Promise<Answer>> };
 const assign = vi.fn();
 
 function json(body: unknown, status = 200) {
@@ -50,7 +52,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), 'http://localhost');
     if (init?.body) api.sent.push([pathname, JSON.parse(String(init.body)) as Record<string, unknown>]);
-    const answer = Object.entries(api.answers).find(([end]) => pathname.endsWith(end))?.[1];
+    const answer = await Object.entries(api.answers).find(([end]) => pathname.endsWith(end))?.[1];
+    if (answer === 'lost') throw new TypeError('Failed to fetch');
     if (answer) return json(answer.body, answer.status);
     if (pathname === '/api/plugins/catalog') return json({ items: api.catalog });
     if (pathname.endsWith('/threads')) return json({ threads: [], nextBefore: null });
@@ -60,6 +63,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
 });
 
@@ -84,12 +88,16 @@ function show(page: ReactNode, path = '/shop/email', locale: Locale = 'en') {
 }
 
 const onChanged = vi.fn(async () => undefined);
-function showPanel(id: 'gmail' | 'yahoomail', state: PluginState, over: Partial<PluginCatalogItem> = {}, locale: Locale = 'en') {
+function showPanel(id: 'gmail' | 'yahoomail', state: PluginState, over: Partial<PluginCatalogItem> = {}, { locale = 'en' as Locale, finishing = false } = {}) {
   const item = plugin(id, state, over);
-  return show(<MailboxPanel workspaceId={WS} plugin={item} section="setup" canSetUp={canSetUp(item)} onChanged={onChanged} />, '/shop/email', locale);
+  return show(<MailboxPanel workspaceId={WS} plugin={item} section="setup" canSetUp={canSetUp(item)} finishing={finishing} onChanged={onChanged} />, '/shop/email', locale);
 }
 
 const broken = (problem: string) => ({ accounts: [account({ label: 'support@example.com', problem })] });
+const late = (warning: string) => ({ accounts: [account({ label: 'support@example.com', warning })] });
+
+const { errors, mailbox: mailboxTexts, notice } = TRANSLATIONS.en.plugins;
+const naming = (text: string, name = 'Yahoo Mail') => text.split('{{provider}}').join(name).split('{{name}}').join(name);
 
 describe('MailboxPanel', () => {
   it.each([['gmail', 'Connect with Google', 'gmail'], ['yahoomail', 'Connect with Yahoo', 'yahoo']] as const)(
@@ -135,6 +143,22 @@ describe('MailboxPanel', () => {
     expect(document.body.textContent).not.toContain('yahoo_token_revoked');
   });
 
+  it('new email that comes late is said, with Reconnect, and the mailbox stays open', () => {
+    const said = naming(errors.mail_poll_failed.title);
+    showPanel('yahoomail', 'active', late('mail_poll_failed'));
+    expect(screen.getByText(said)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open Email Inbox' })).toBeTruthy();
+    cleanup();
+    showPanel('yahoomail', 'paused', late('mail_poll_failed'));
+    expect(screen.queryByText(said)).toBeNull();
+  });
+
+  it.each([['setup', 'Connect with Google'], ['attention', 'Reconnect']] as const)('while a sign-in is being finished no other can be started (%s)', (state, label) => {
+    showPanel('gmail', state, state === 'attention' ? broken('gmail_token_revoked') : {}, { finishing: true });
+    expect(screen.getByRole('button', { name: label })).toBeDisabled();
+  });
+
   it.each(['paused', 'stopped'] as const)('%s: it can still be disconnected, after a question that says what stays', async (state) => {
     showPanel('yahoomail', state);
     expect(screen.queryByRole('link', { name: 'Open Email Inbox' })).toBeNull();
@@ -149,14 +173,48 @@ describe('MailboxPanel', () => {
     expect(api.sent).toEqual([['/api/plugins/yahoo/disconnect', { workspace_id: WS }]]);
   });
 
+  it('is not left behind its question when there is no connection to disconnect it over', async () => {
+    onlineManager.setOnline(false);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    showPanel('gmail', 'active');
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+
   it.each(['fa', 'tr'] as const)('shows no raw key in %s', (locale) => {
     for (const state of ['setup', 'attention', 'active', 'unavailable'] as const) {
-      showPanel('gmail', state, state === 'attention' ? broken('gmail_token_revoked') : {}, locale);
+      showPanel('gmail', state, state === 'attention' ? broken('gmail_token_revoked') : {}, { locale });
       expect(document.body.textContent).not.toMatch(/plugins\.\w/);
       cleanup();
     }
   });
 });
+
+const summary = { id: 't1', subject: 'Your order', participants: [{ email: 'sara@example.com' }], lastMessageAt: '2026-12-20T09:00:00Z', isRead: true, isStarred: false, lastMessageSnippet: null };
+/** A message of ours that was not delivered; the server keeps why, as the worker wrote it. */
+const undelivered = (deliveryError: string) => ({
+  id: 'm1', externalMessageId: 'm1', direction: 'outbound', fromAddress: 'support@yahoo.com', toAddresses: [{ email: 'sara@example.com' }], ccAddresses: [], bccAddresses: [],
+  textBody: 'It ships today.', htmlBody: null, snippet: null, isRead: true, deliveryStatus: 'failed', deliveryError, sentAt: '2026-12-20T09:00:00Z', attachments: [],
+});
+
+/** Writes a new email, and hands back its dialog, its text and its Send. */
+async function newEmail(text: string) {
+  fireEvent.click(await screen.findByRole('button', { name: 'Compose' }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(within(dialog).getByPlaceholderText(/^To/), { target: { value: 'sara@example.com' } });
+  fireEvent.change(within(dialog).getByPlaceholderText('Subject'), { target: { value: 'Your order' } });
+  const body = within(dialog).getByLabelText('Write your message…') as HTMLTextAreaElement;
+  fireEvent.change(body, { target: { value: text } });
+  return { dialog, body, send: () => act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Send' })); }) };
+}
+
+/** The same for a reply, in the thread that is open. */
+async function replyEmail(text: string) {
+  const body = await screen.findByLabelText<HTMLTextAreaElement>(TRANSLATIONS.en.emailInbox.replyPlaceholder);
+  fireEvent.change(body, { target: { value: text } });
+  return { body, send: () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); }) };
+}
 
 describe('the Email page', () => {
   it('without a mailbox offers those that can be connected, and comes back here', async () => {
@@ -168,6 +226,23 @@ describe('the Email page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Connect with Google' }));
     await waitFor(() => expect(assign).toHaveBeenCalled());
     expect(api.sent).toEqual([['/api/plugins/gmail/oauth/start', { workspace_id: WS }]]);
+  });
+
+  it('calls no mailbox missing while an API from before this panel answers', async () => {
+    api.catalog = [fromOldCore(plugin('gmail', 'active'))];
+    show(<EmailInboxPage />);
+    expect(await screen.findByText(TRANSLATIONS.en.emailInbox.loadFailed)).toBeTruthy();
+    expect(screen.queryByText('Connect your mailbox')).toBeNull();
+  });
+
+  it.each([
+    ['its own reason each', 'locked', [naming(errors.not_configured.title, 'Gmail'), naming(notice.locked.title)]],
+    ['one reason for both', 'unavailable', [naming(errors.not_configured.title, 'Gmail')]],
+  ] as const)('with no mailbox that could be connected says why: %s', async (_what, yahoo, titles) => {
+    api.catalog = [plugin('gmail', 'unavailable'), plugin('yahoomail', yahoo)];
+    show(<EmailInboxPage />);
+    await screen.findByText('Connect your mailbox');
+    expect(Array.from(document.querySelectorAll('[data-plugin-notice] > div > p'), ({ textContent }) => textContent)).toEqual(titles);
   });
 
   it('says in words why a sign-in was refused, and forgets it in the address', async () => {
@@ -185,6 +260,23 @@ describe('the Email page', () => {
     expect(screen.getByTestId('address').textContent).toBe('/shop/email');
   });
 
+  it('offers no other sign-in between the end of one and its mailbox', async () => {
+    const answer = vi.mocked(fetch).getMockImplementation();
+    let arrive = null as (() => void) | null;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (api.sent.length && String(input).includes('/plugins/catalog')) await new Promise<void>((resolve) => { arrive = resolve; });
+      return answer(input, init);
+    });
+    api.catalog = [plugin('yahoomail', 'setup')];
+    show(<EmailInboxPage />, '/shop/email?mail_oauth=yahoo&state=s1&code=c1');
+    await waitFor(() => expect(arrive).not.toBeNull());
+    api.catalog = [plugin('yahoomail', 'active')];
+    expect(screen.getByText('Connect your mailbox')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Connect with Yahoo' })).toBeNull();
+    arrive();
+    expect(await screen.findByText('No emails yet')).toBeTruthy();
+  });
+
   it('a mailbox that is switched off can be switched on here, and nothing else is offered', async () => {
     api.catalog = [plugin('gmail', 'paused')];
     show(<EmailInboxPage />);
@@ -195,21 +287,105 @@ describe('the Email page', () => {
   it.each([
     ['switched off', { status: 409, body: { error: 'email_not_connected' } }, 'paused', 'Yahoo Mail is switched off', 'Switch on'],
     ['taken by the plan', { status: 403, body: { error: 'Upgrade your plan', upgrade_required: true } }, 'stopped', 'Your plan no longer includes Yahoo Mail', null],
+    // Not "on this plugin's page": the button stands right here.
+    ['disconnected', { status: 409, body: { error: 'email_not_connected' } }, 'available', mailboxTexts.wasDisconnected, 'Reconnect'],
   ] as const)('keeps an email that is being written when its mailbox was %s meanwhile', async (_why, refusal, state, reason, remedy) => {
     api.catalog = [plugin('yahoomail', 'active', { accounts: [account({ label: 'support@yahoo.com' })] })];
     api.answers['/send'] = refusal;
     show(<EmailInboxPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Compose' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByPlaceholderText(/^To/), { target: { value: 'sara@example.com' } });
-    fireEvent.change(within(dialog).getByPlaceholderText('Subject'), { target: { value: 'Your order' } });
-    const body = within(dialog).getByLabelText('Write your message…') as HTMLTextAreaElement;
-    fireEvent.change(body, { target: { value: 'It ships today.' } });
+    const { dialog, body, send } = await newEmail('It ships today.');
     api.catalog = [plugin('yahoomail', state)];
-    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Send' })); });
+    await send();
     // The reason stands above what was written, with what puts it right.
     expect(await within(dialog).findByText(reason)).toBeTruthy();
     if (remedy) expect(within(dialog).getByRole('button', { name: remedy })).toBeTruthy();
     expect(body.value).toBe('It ships today.');
+  });
+
+  it.each([
+    ['a new email', newEmail, '', 'lost'],
+    ['a reply', replyEmail, '/t1', 'lost'],
+    // Core itself had no answer from the provider.
+    ['a reply as well', replyEmail, '/t1', { status: 500, body: { error: 'send_outcome_unknown' } }],
+  ] as const)('%s whose answer was lost: may have gone out, and is never taken for another', async (_what, written, thread, answer) => {
+    const said = vi.spyOn(toast, 'error');
+    const { lost, kept } = TRANSLATIONS.en.inbox.replyRefused;
+    const { title, body: advice } = errors.mail_outcome_unknown;
+    api.catalog = [plugin('yahoomail', 'active', { accounts: [account({ label: 'support@yahoo.com' })] })];
+    api.answers['/threads/t1'] = { status: 200, body: { thread: summary, messages: [undelivered('unknown error')] } };
+    api.answers['/send'] = answer;
+    show(<EmailInboxPage />, `/shop/email${thread}`);
+    const { body, send } = await written('It ships today.');
+    await send();
+    expect(said).toHaveBeenLastCalledWith(title, expect.objectContaining({ description: `${lost} ${kept} ${naming(advice)}`, position: 'top-center' }));
+    expect(body.value).toBe('It ships today.');
+    await send();
+    delete api.answers['/send'];
+    fireEvent.change(body, { target: { value: 'It ships tomorrow.' } });
+    await send();
+    await (await written('It ships tomorrow.')).send();
+    const ids = api.sent.filter(([path]) => path.endsWith('/send')).map(([, email]) => email.client_request_id);
+    // Again as it was: the same email. Edited, or written anew after it went out: another one.
+    expect(ids).toHaveLength(4);
+    expect(ids[1]).toBe(ids[0]);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it.each([['is still open', true], ['gave way to another', false]] as const)('a refused reply whose email %s: says that it was not sent, and that it is still there only when it is', async (_what, stays) => {
+    const said = vi.spyOn(toast, 'error');
+    const another = { ...summary, id: 't2', subject: 'Another order' };
+    let refuse: (answer: Answer) => void;
+    api.catalog = [plugin('yahoomail', 'active', { accounts: [account({ label: 'support@yahoo.com' })] })];
+    api.answers = {
+      '/threads': { status: 200, body: { threads: [summary, another], nextBefore: null } },
+      '/threads/t1': { status: 200, body: { thread: summary, messages: [undelivered('unknown error')] } },
+      '/threads/t2': { status: 200, body: { thread: another, messages: [undelivered('unknown error')] } },
+      '/send': new Promise((resolve) => { refuse = resolve; }),
+    };
+    show(<EmailInboxPage />, '/shop/email/t1');
+    await (await replyEmail('It ships today.')).send();
+    if (!stays) fireEvent.click(await screen.findByText('Another order'));
+    await act(async () => { refuse({ status: 502, body: { error: 'email_send_failed' } }); });
+    const { description } = said.mock.lastCall[1];
+    expect(description).toContain(TRANSLATIONS.en.emailInbox.sendFailed);
+    expect(String(description).includes(TRANSLATIONS.en.inbox.replyRefused.kept)).toBe(stays);
+  });
+
+  it('a mailbox whose new email comes late is read as before, and says so with the sign-in', async () => {
+    api.catalog = [plugin('gmail', 'active', late('mail_watch_failed'))];
+    show(<EmailInboxPage />);
+    expect(await screen.findByText(errors.mail_watch_failed.title)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeTruthy();
+    expect(await screen.findByText('No emails yet')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Compose' })).toBeEnabled();
+  });
+
+  it.each([
+    ['is gone: says so, and there is nothing to retry', { status: 404, body: { error: 'email_thread_not_found' } }, TRANSLATIONS.en.emailInbox.threadGone, false],
+    ['cannot be read now: can be tried again', { status: 502, body: { error: 'email_provider_error' } }, TRANSLATIONS.en.emailInbox.loadFailed, true],
+  ] as const)('an email that %s, with the way back to the list', async (_what, answer, words, retry) => {
+    api.catalog = [plugin('yahoomail', 'active', { accounts: [account({ label: 'support@yahoo.com' })] })];
+    api.answers['/threads/t1'] = answer;
+    show(<EmailInboxPage />, '/shop/email/t1');
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(!!screen.queryByRole('button', { name: 'Retry' })).toBe(retry);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to emails' }));
+    expect(screen.getByTestId('address').textContent).toBe('/shop/email');
+  });
+
+  it.each([
+    ['send_outcome_unknown: an earlier attempt handed this mail over', errors.mail_outcome_unknown],
+    ['attachment_unreadable: invoice.pdf (HTTP 500)', errors.mail_attachment_unreadable],
+    ['plugin_paused', errors.plugin_paused],
+    ['unknown error', errors.generic],
+  ])('says in words why an email of ours was not delivered: %s', async (stored, { title, body }) => {
+    const words = naming(`${title}. ${body}`);
+    api.catalog = [plugin('yahoomail', 'active', { accounts: [account({ label: 'support@yahoo.com' })] })];
+    api.answers['/threads/t1'] = { status: 200, body: { thread: summary, messages: [undelivered(stored)] } };
+    const { container } = show(<EmailInboxPage />, '/shop/email/t1');
+    expect((await screen.findAllByTitle(words)).length).toBeGreaterThan(0);
+    const reader = new DOMParser().parseFromString(container.querySelector('iframe')!.srcdoc, 'text/html');
+    expect(reader.querySelector('.err')?.textContent).toBe(words);
+    expect(screen.getByRole('button', { name: 'Star', pressed: false })).toBeTruthy();
   });
 });

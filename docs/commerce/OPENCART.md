@@ -335,7 +335,7 @@ tool loop, no extra model call for routing):
 | reviews | 1–2 |
 | categories | 1 |
 | "my orders" | 1 |
-| "has my last order shipped?" | ≤2 (list + tracking) |
+| "has my last order shipped?" | ≤3 (list + tracking; and the order itself where no tracking source is connected, for a code written in its history) |
 | "order 5001?" | 1 (store re-checks ownership) |
 | my returns | 1 |
 
@@ -398,7 +398,9 @@ included). It is not semantic search, and the model is told so
 not variations, so an attribute filter ("size 43") is reported as unsupported
 rather than guessed. The price filter compares against the store's pre-tax
 default-currency price (converted from the display currency by the store's
-rate) and is reported as `price_filter_basis=before_tax`.
+rate) and is reported as `price_filter_basis=before_tax`. While prices are
+switched off in Plugins a stated budget filters nothing: the products under it
+would give the prices away.
 
 ## 7. Data: stored vs read live
 
@@ -472,11 +474,27 @@ sanitized; a `tracking_url` must be http(s).
   - at most 4 in-flight calls;
   - the circuit opens after 3 transport failures in 60 s, for 30 s;
   - while open, calls fail fast with no network traffic (measured: 0 calls, about 1 ms).
-- **Health**: written only on transitions (degraded ↔ connected), at most once
-  per 10 minutes while failing, never on a successful read. A read that works
-  clears the last error, a refused key's included. No heartbeat. The
-  manual check is rate limited to once a minute across replicas
-  (`last_health_check_at`).
+- **Health** follows what the store answers when the assistant reads it, both
+  ways (`storeAnswer.ts`, `gateway.ts`). No heartbeat.
+  - A refused key, `not_connected` and an extension that is switched off are
+    written with the first read that meets them.
+  - An answer that is not our extension's (the shop's 404 page, a redirect, a
+    firewall's refusal) may be about the visitor's words alone and is not
+    written. The store is asked itself instead, with `health`: three tries, at
+    most once in 10 minutes, and what those find is written. A shop that has
+    moved to the next major version is found at its new route this way.
+  - No answer (network, 5xx, too slow) is `degraded` first, and `offline` once
+    it has gone on for 10 minutes. It does not take a refused key back.
+  - The first read that works, or that the store refuses only for its question
+    (a section its merchant closed, a customer who signed out), makes it
+    `connected` again and clears the error.
+  - A change is written once, however many reads find it, and a lasting failure
+    again at most every 10 minutes. A store that works costs no write.
+  - Until a check has worked once with the key the store has now, its
+    capabilities are not known and the assistant does not ask it. Its page in
+    Plugins asks again when it is opened, at most once a minute.
+  - The manual check is rate limited to once a minute across replicas
+    (`last_health_check_at`).
 - **Audit**:
   - every store call and cache hit is still one `commerce_tool_audit` row, not sampled;
   - a turn's rows go in **one multi-row INSERT** (bounded to 8 rows), in memory
@@ -501,8 +519,11 @@ sanitized; a `tracking_url` must be http(s).
 | Update says `signature_invalid` / `package_checksum_mismatch` | The release was not signed by Web Yar or was altered on the way; nothing was installed. |
 | Update says `not_writable` | PHP cannot write the extension's folders; fix permissions or update by hand. |
 | Connection `stale_origin` | The store now reports another base URL or store id (clone, domain change). Reconnect from the OpenCart admin. |
-| Connection `offline` after a check | Web Yar could not reach `index.php?route=…api`. Check maintenance mode (it answers HTML), firewalls and WAF rules for POST with `X-WebYar-*` headers. |
-| `commerce_permission_denied` on every call | Signature refused: clock skew > 5 min on the store, or the credential was replaced (reconnect). |
+| Connection `offline`, `commerce_live_unavailable` or `commerce_timeout` | The store does not answer: it is down, in maintenance mode (503), or its address no longer exists. |
+| Connection `offline`, `commerce_invalid_response` | Something else answers at `index.php?route=…api`: a redirect (the store moved), or a firewall or WAF rule that stops a POST with `X-WebYar-*` headers. Or the shop prints something in front of our answer: a PHP notice, a byte order mark. |
+| Connection `offline`, `store_plugin_inactive` | The store answers 404 there: the extension was removed. Install it again and connect. |
+| Connection `offline`, `commerce_not_connected` | The extension is switched off in the OpenCart admin, or no longer has the connection (reconnect). |
+| Connection `authentication_error`: `commerce_permission_denied` on every call | Signature refused: clock skew > 5 min on the store, or the credential was replaced (reconnect). |
 | Orders never answer, customers are signed in | Session engine other than `db`/`file` (`session_engine_unsupported`), or **Let the assistant read customers' own orders** is off in the extension, or the orders permission is off in Web Yar. |
 | Widget missing on a theme | The widget is added on `catalog/view/common/footer/after`. A theme that does not render `common/footer` needs the manual snippet (Settings → Integrations); the loader's own guard prevents a second copy. |
 | "No products" for a Persian word | The product has no description in the chosen language (the store's own rule), or the word matches neither name nor tags. |

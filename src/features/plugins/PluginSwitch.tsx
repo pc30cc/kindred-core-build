@@ -9,24 +9,24 @@ import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
-import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import type { PluginAccount } from '../../../shared/plugins/state';
 import { GuideList } from './GuideText';
 import { usePluginGuide } from './guides';
 import { useGuideParams } from './guides/params';
-import { usePluginErrors } from './pluginErrors';
 import { usePluginNames } from './pluginNames';
 import { ConfirmDialog } from './ui';
-import { usePluginActions } from './usePlugins';
+import { usePluginActions, type SwitchedStore } from './usePlugins';
 
-export function PluginSwitch({ workspaceId, pluginId, accounts, store, disabled = false, showLabel = true, className }: {
+export function PluginSwitch({ workspaceId, pluginId, accounts, store, isStore = !!store, disabled = false, showLabel = true, className }: {
   workspaceId: string;
   pluginId: string;
   /** What the switch is for: every account of the plugin, or one store. */
   accounts: readonly PluginAccount[];
   /** One store of several: only this connection is switched. */
-  store?: { connectionId: string; label: string };
+  store?: SwitchedStore;
+  /** The assistant reads it; no message goes through it. */
+  isStore?: boolean;
   disabled?: boolean;
   showLabel?: boolean;
   className?: string;
@@ -34,27 +34,13 @@ export function PluginSwitch({ workspaceId, pluginId, accounts, store, disabled 
   const { t } = useTranslation();
   const { nameOf } = usePluginNames();
   const name = store?.label ?? nameOf(pluginId);
-  const { toastError } = usePluginErrors(nameOf(pluginId));
   const { setEnabled } = usePluginActions(workspaceId, pluginId);
   const [asking, setAsking] = useState(false);
 
   const mine = store ? accounts.filter((account) => account.connectionId === store.connectionId) : accounts;
   const on = mine.some((account) => !account.paused);
 
-  const change = (enabled: boolean) =>
-    setEnabled.mutate(
-      { enabled, connectionId: store?.connectionId ?? null },
-      {
-        onSuccess: () => {
-          setAsking(false);
-          toast.success(t(enabled ? 'plugins.switch.turnedOn' : 'plugins.switch.turnedOff', { name }));
-        },
-        onError: (error) => {
-          setAsking(false);
-          toastError(error);
-        },
-      },
-    );
+  const change = (enabled: boolean) => setEnabled.mutate({ enabled, store }, { onSettled: () => setAsking(false) });
 
   return (
     <span className={cn('inline-flex items-center gap-2', className)}>
@@ -74,6 +60,7 @@ export function PluginSwitch({ workspaceId, pluginId, accounts, store, disabled 
         <SwitchOffDialog
           pluginId={pluginId}
           name={name}
+          isStore={isStore}
           busy={setEnabled.isPending}
           onConfirm={() => change(false)}
           onClose={() => setAsking(false)}
@@ -83,9 +70,10 @@ export function PluginSwitch({ workspaceId, pluginId, accounts, store, disabled 
   );
 }
 
-function SwitchOffDialog({ pluginId, name, busy, onConfirm, onClose }: {
+function SwitchOffDialog({ pluginId, name, isStore, busy, onConfirm, onClose }: {
   pluginId: string;
   name: string;
+  isStore: boolean;
   busy: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -97,7 +85,7 @@ function SwitchOffDialog({ pluginId, name, busy, onConfirm, onClose }: {
       open
       onOpenChange={(open) => !open && onClose()}
       title={t('plugins.switch.confirmTitle', { name })}
-      description={t('plugins.switch.confirmBody')}
+      description={t(isStore ? 'plugins.switch.confirmBodyStore' : 'plugins.switch.confirmBody')}
       confirmLabel={t('plugins.switch.confirm')}
       cancelLabel={t('plugins.switch.cancel')}
       busy={busy}

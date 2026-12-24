@@ -159,6 +159,14 @@ const ingestSchema = z.object({
   signature_256: z.string().max(256).nullable().optional(),
 });
 
+/**
+ * An update as PostgreSQL takes it: for one NUL or half an emoji anywhere in
+ * it the delivery was refused, and the provider brought it again in vain.
+ */
+const storable = (update: Record<string, unknown>): Record<string, unknown> =>
+  JSON.parse(JSON.stringify(update), (_key, value: unknown) =>
+    typeof value === 'string' ? value.replace(/\p{Surrogate}/gu, '').replaceAll('\0', '') : value);
+
 internalChannelsRouter.post('/ingest', async (req: Request, res) => {
   const parsed = ingestSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
@@ -251,7 +259,7 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
         workspaceId: integration.workspace_id,
         integrationId: integration.id,
         payload: {
-          update,
+          update: storable(update),
           received_at: parsed.data.received_at ?? new Date().toISOString(),
         },
       });

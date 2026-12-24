@@ -219,10 +219,12 @@ export async function requestProviderOperation(
 
 /**
  * Defence in depth: a credential must never reach the operations table, not
- * even by accident from a future call site.
+ * even by accident from a future call site. What the messenger itself said of
+ * a customer's files (`attachments`) is none of ours: an id of theirs that
+ * happens to be written like a bot's token would have the file refused.
  */
 function assertCredentialFree(request: Record<string, unknown>): Record<string, unknown> {
-  const serialized = JSON.stringify(request);
+  const serialized = JSON.stringify({ ...request, attachments: undefined });
   if (serialized !== redactToken(serialized)) {
     throw new Error('provider operation request must never contain a credential');
   }

@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  buildGmailAuthUrl,
   buildRawGmailMessage,
   encodeHeaderWord,
   mimeFilenameParams,
@@ -28,6 +29,13 @@ function headerBlock(mime: string): string[] {
   // Unfold RFC 5322 folding whitespace so each logical header is one entry.
   return head.replace(/\r\n[ \t]/g, ' ').split('\r\n');
 }
+
+it('Google asks which account, also where only one is signed in, and gives a new refresh token', () => {
+  const url = new URL(buildGmailAuthUrl({ clientId: 'id', clientSecret: 'secret', redirectUri: 'https://api.example.com/back' }, 'state'));
+  expect(url.searchParams.get('prompt')?.split(' ').sort()).toEqual(['consent', 'select_account']);
+  expect(url.searchParams.get('access_type')).toBe('offline');
+  expect(url.href).not.toContain('secret');
+});
 
 describe('Gmail outbound MIME header injection', () => {
   const evil = 'x\r\nBcc: victim@evil.test\r\n\r\ninjected body';

@@ -71,7 +71,7 @@ import { patchConversationMetadata } from '../services/conversationMetadata.js';
 import { clearedClosedMarkers, operatorCloseMarkers } from '../../shared/inactivityClose.js';
 import { readVisitorLastRead } from '../services/visitorReadReceipts.js';
 import { channelOutboundStop, channelStoppedBody, dispatchOutboundIfChannelConversation } from '../services/channels/outbound.js';
-import { dispatchOutboundFileIfChannelConversation } from '../services/channels/mediaOutbound.js';
+import { dispatchOutboundFileIfChannelConversation, FILE_NOT_SENT } from '../services/channels/mediaOutbound.js';
 import { sanitizeClientMessageMetadata } from '../services/channels/clientMessageMetadata.js';
 import { cancelWorkspaceChatReplies } from '../services/channels/jobs.js';
 
@@ -620,41 +620,51 @@ conversationsRouter.post('/send-message', async (req, res) => {
     }
 
 
-    // Phase 2 — Bind operator-uploaded attachment to this message + conversation.
+    // Phase 2 — Bind the file the message names to it and to this conversation:
+    // again for a replay, whose first request may have stopped just before.
     const storedMeta = (inserted?.metadata ?? {}) as Record<string, unknown>;
+    const fileId = typeof storedMeta.attachment_id === 'string' ? storedMeta.attachment_id : null;
     const heldBack = storedMeta.channel_delivery_skip === 'true' && !storedMeta.channel_delivery;
-    let attachmentBound = duplicate && !heldBack && !!storedMeta.attachment_id;
-    if ((!duplicate || heldBack) && parsed.data.attachment_id && inserted?.id) {
-      const ok = await attachUploadedFileToMessage(
+    // Nothing of a reply that waits for its file is on its way yet. Where the
+    // database does not answer, the request fails: the panel gives the reply
+    // back, and its next try, with the same key, goes on from here.
+    const unanswered = (message: string): false => {
+      if (heldForFile) throw new Error(message);
+      console.warn('[conversations/send-message] could not settle the attachment on the message:', message);
+      return false;
+    };
+    let attachmentBound = false;
+    if (fileId && inserted?.id) {
+      attachmentBound = await attachUploadedFileToMessage(
         config,
-        parsed.data.attachment_id,
+        fileId,
         parsed.data.workspace_id,
         parsed.data.conversation_id,
         inserted.id,
-      );
-      attachmentBound = ok;
-      if (!ok) {
-        console.warn('[conversations/send-message] failed to attach',
-          parsed.data.attachment_id, 'to', inserted.id);
+      ).catch((err: Error) => unanswered(err.message));
+      if (!attachmentBound) {
+        console.warn('[conversations/send-message] failed to attach', fileId, 'to', inserted.id);
       }
-      if (!ok || heldForFile) {
+      if (heldBack || (!attachmentBound && !duplicate)) {
         // The message names only a file that is its own: an id that did not
         // bind (another workspace's, already used, gone) is taken back out.
         // It is no longer held back either: its job is made next.
-        const { attachment_id: fileId, channel_delivery_skip: _held, ...kept } = storedMeta;
-        const metadata = ok ? { ...kept, attachment_id: fileId } : kept;
+        const { attachment_id: _file, channel_delivery_skip: _held, ...kept } = storedMeta;
+        const metadata = attachmentBound ? { ...kept, attachment_id: fileId } : kept;
         let settle = sb.from('conversation_messages').update({ metadata }).eq('id', inserted.id);
         // Once only: of two requests at once, the second must not write over
         // what the worker has said about the delivery since.
-        if (heldForFile) settle = settle.filter('metadata->>channel_delivery_skip', 'eq', 'true');
+        if (heldBack) settle = settle.filter('metadata->>channel_delivery_skip', 'eq', 'true');
         const { error: metadataErr } = await settle;
-        if (metadataErr) console.warn('[conversations/send-message] could not settle the attachment on the message:', metadataErr.message);
+        if (metadataErr) unanswered(metadataErr.message);
         else inserted = { ...inserted, metadata };
       }
     }
 
+    // A reply that was still held back stopped before what follows, too.
+    const past = duplicate && !heldBack;
     // Bump conversation timestamp (and reopen if needed).
-    if (!duplicate) {
+    if (!past) {
       await sb
         .from('conversations')
         .update({ updated_at: new Date().toISOString() })
@@ -666,7 +676,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // conversation, without this context and maybe with someone else. The
     // operator who writes is continuing it. (A resolved one reopens by itself
     // when the visitor answers.)
-    if (!duplicate && (conv as { status?: string | null }).status === 'closed') {
+    if (!past && (conv as { status?: string | null }).status === 'closed') {
       await reopenForOperator(config, {
         workspaceId: conv.workspace_id,
         conversationId: conv.id,
@@ -685,7 +695,7 @@ conversationsRouter.post('/send-message', async (req, res) => {
     // workspace (the owner answering in their own); one looking in from
     // outside claims nothing, though the visitor still reads who joined.
     if (
-      !duplicate
+      !past
       && !(conv as { assigned_to?: string | null }).assigned_to
       && (!auth.isAdmin || await holdsInboxSeat(config, conv.workspace_id, auth.userId))
     ) {
@@ -704,22 +714,23 @@ conversationsRouter.post('/send-message', async (req, res) => {
     //
     // An attachment reply takes the MEDIA path (heldForFile above). It is one
     // job however often it is asked for, so a replay asks too: the first
-    // request may have stopped just before.
+    // request may have stopped just before. So does a file alone that did not
+    // bind: nothing is left to send, and the message says so.
     let dispatch: { accepted: boolean; result: string };
     if (duplicate && (!heldForFile || storedMeta.channel_delivery)) {
       dispatch = { accepted: storedMeta.channel_delivery !== 'failed', result: 'already_enqueued' };
-    } else if (attachmentBound && parsed.data.attachment_id) {
+    } else if (heldForFile && (attachmentBound || !messageBody.trim())) {
       dispatch = await dispatchOutboundFileIfChannelConversation(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,
         messageId: inserted.id,
-        attachmentId: parsed.data.attachment_id,
+        attachmentId: fileId ?? parsed.data.attachment_id,
         caption: messageBody,
         req,
       });
       // The message says so already; the panel that sent it hears it here.
       if (!dispatch.accepted) {
-        inserted = { ...inserted, metadata: { ...inserted.metadata, channel_delivery: 'failed', channel_delivery_error: 'delivery_failed' } };
+        inserted = { ...inserted, metadata: { ...inserted.metadata, channel_delivery: 'failed', channel_delivery_error: FILE_NOT_SENT } };
       }
     } else {
       dispatch = await dispatchOutboundIfChannelConversation(config, {

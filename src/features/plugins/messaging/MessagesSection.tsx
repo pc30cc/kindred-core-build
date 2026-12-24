@@ -44,7 +44,7 @@ export function MessagesSection(props: SettingsSectionProps) {
       <WhoAnswers {...props} />
 
       <Panel className="space-y-4 sm:p-5">
-        <SectionHeading icon={Moon} title={t('plugins.messenger.away.title')} />
+        <SectionHeading wrap icon={Moon} title={t('plugins.messenger.away.title')} />
         <p className="text-sm leading-relaxed text-muted-foreground">{t('plugins.messenger.away.hint')}</p>
         <SwitchRow
           id="bot-away"
@@ -68,7 +68,7 @@ export function MessagesSection(props: SettingsSectionProps) {
 
       {(hasMenu || saysAway) && (
         <Panel className="space-y-4 sm:p-5">
-          <SectionHeading icon={MessageSquareText} title={t('plugins.messenger.text.title')} />
+          <SectionHeading wrap icon={MessageSquareText} title={t('plugins.messenger.text.title')} />
           <LanguageTabs {...language}>
             <div className="space-y-5">
               {hasMenu && (
@@ -118,7 +118,7 @@ function WhoAnswers({ name, status, form, aiFirst, disabled }: SettingsSectionPr
 
   return (
     <Panel className="space-y-4 sm:p-5">
-      <SectionHeading icon={Bot} title={t('plugins.messenger.ai.title')} />
+      <SectionHeading wrap icon={Bot} title={t('plugins.messenger.ai.title')} />
       <ChoiceList
         id="bot-answers"
         label={t('plugins.messenger.ai.title')}

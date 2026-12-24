@@ -20,11 +20,18 @@ export interface PluginPanelProps {
   plugin: PluginCatalogItem;
   section: PluginPanelSection;
   /**
-   * It can be connected or changed now. False when the plan or the platform
-   * stops it: the panel then shows what is there, and still lets the owner
-   * disconnect.
+   * An account can be connected, or its credential replaced, now. False when
+   * the plan or the platform takes no new connection: what is connected still
+   * works, and only in the state `stopped` is disconnecting all that is left.
    */
   canSetUp: boolean;
+  /**
+   * The sign-in at the provider that brought the browser back here is being
+   * finished: starting another one now would only be in its way.
+   */
+  finishing: boolean;
+  /** The page itself says why that sign-in did not work: the section need not say it too. */
+  refused?: boolean;
   /** Call after anything that changes the plugin's state. */
   onChanged: () => Promise<void>;
 }
@@ -62,7 +69,12 @@ export function pluginSectionsOf(plugin: PluginCatalogItem): PluginSection[] {
   ];
 }
 
-/** Whether its account can be connected, changed or repaired now. */
+/** Whether an account can be connected, or its credential replaced, now. */
 export function canSetUp(plugin: PluginCatalogItem): boolean {
   return plugin.blockedReason === null && plugin.state !== 'stopped';
+}
+
+/** It is off, and the server would refuse to switch it on. Switching off is always allowed. */
+export function cannotSwitchOn(plugin: PluginCatalogItem): boolean {
+  return plugin.state === 'paused' && plugin.blockedReason !== null;
 }

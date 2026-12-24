@@ -172,7 +172,7 @@ describe('worker boundary', () => {
   });
 
   it('claims the Telegram offline screen before enqueueing it', () => {
-    expect(telegramOfflineDeliverySource).toContain(".eq('metadata', metadata)");
+    expect(telegramOfflineDeliverySource).toContain(".eq('metadata', JSON.stringify(metadata))");
     expect(telegramOfflineDeliverySource).toContain('telegram_offline_notice_claim: claimId');
     expect(telegramOfflineDeliverySource.indexOf(".update({ metadata: nextMetadata })"))
       .toBeLessThan(telegramOfflineDeliverySource.indexOf('await enqueueProviderActions'));

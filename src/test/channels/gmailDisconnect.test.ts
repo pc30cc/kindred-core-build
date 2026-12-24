@@ -65,6 +65,8 @@ describe('disconnecting a Gmail mailbox', () => {
     expect(givenBack()).toBe(1);
     expect(stackDb.rows('plugin_secrets')).toEqual([]);
     expect(stackDb.rows('channel_integrations')).toMatchObject([{ status: 'disconnected', external_account_id: null }]);
+    // In one step: cut short between two, it would be kept from every other workspace.
+    expect(stackDb.writes.filter(({ table, row }) => table === 'channel_integrations' && row.status === 'disconnected' && row.external_account_id)).toEqual([]);
   });
 
   it.each([

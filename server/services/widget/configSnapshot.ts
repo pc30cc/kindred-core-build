@@ -1049,8 +1049,8 @@ async function resolveStoreOrders(config: ServerConfig, workspaceId: string): Pr
  * Whether the workspace has a store the AI can answer "track my order" for
  * (trackOrderEntitlementFor + the plan), cached 60 s per workspace and
  * dropped on `widget:<ws>` (published on a connection's disconnect,
- * permission change and pairing; health flips ride the TTL). Never throws:
- * any failure reads as false.
+ * permission change, pairing and health change; what the sync worker finds
+ * rides the TTL). Never throws: any failure reads as false.
  */
 export async function getStoreOrders(config: ServerConfig, workspaceId: string): Promise<boolean> {
   const key = cacheKey(workspaceId);

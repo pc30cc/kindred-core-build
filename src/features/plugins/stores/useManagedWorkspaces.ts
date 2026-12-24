@@ -3,6 +3,7 @@ import { useQueries } from '@tanstack/react-query';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useWorkspaces } from '@/hooks/useWorkspace';
 import { isWorkspaceAdmin, workspaceRoleQuery } from '@/hooks/useWorkspaceRole';
+import { httpStatusOf } from '@/lib/queryRetry';
 
 export function useManagedWorkspaces() {
   const { user } = useAuth();
@@ -17,9 +18,12 @@ export function useManagedWorkspaces() {
 
   return {
     workspaces: managed,
-    loading: all.isLoading || roles.some((role) => role.isLoading),
-    // One role that could not be read matters only when it leaves nothing to choose.
-    failed: all.isError || (managed.length === 0 && roles.some((role) => role.isError)),
+    /** Not one, not even as a member: the workspace of a new account is still to be made. */
+    none: all.data?.length === 0,
+    loading: all.isPending || roles.some((role) => role.isPending),
+    // A workspace whose role could not be read may be the one that is meant: without it, another would look like the
+    // only choice. One that refuses this person (403: suspended there, or without a seat) has answered.
+    failed: all.isLoadingError || roles.some((role) => role.isLoadingError && httpStatusOf(role.error) !== 403),
     retry: () => {
       if (all.isError) void all.refetch();
       for (const role of roles) if (role.isError) void role.refetch();

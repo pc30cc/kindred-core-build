@@ -71,6 +71,19 @@ function richText(value: unknown): string {
   return type === 'url' && typeof url === 'string' && !words.includes(url) ? `${words} (${url})` : words;
 }
 
+/** The words of an ordinary message. Telegram names the pages behind them beside the text, by the place of the words in it. */
+export function textWithLinks(text: unknown, entities: unknown): unknown {
+  if (typeof text !== 'string') return text;
+  const isPlace = (value: unknown) => Number.isInteger(value) && Number(value) >= 0;
+  return listOf(entities).map(fieldsOf)
+    .filter(({ type, offset, length }) => type === 'text_link' && isPlace(offset) && isPlace(length))
+    .map(({ offset, length, url }) => ({ start: Number(offset), end: Number(offset) + Number(length), url }))
+    // The last one first: the places of those before it stay true.
+    .sort((a, b) => b.start - a.start)
+    .reduce((said, { start, end, url }) =>
+      said.slice(0, start) + richText({ type: 'url', text: said.slice(start, end), url }) + said.slice(end), text);
+}
+
 /** The blocks of a rich message that are a file, and the kind of file each is here. */
 const RICH_FILES: Record<string, 'photo' | 'video' | 'audio' | 'document' | 'voice'> = {
   photo: 'photo', video: 'video', animation: 'video', audio: 'audio', document: 'document', voice_note: 'voice',
@@ -138,7 +151,7 @@ const NOTICES: Record<OperatorLocale, Record<MessageNotice['kind'], string>> = {
     story_reply: '↩️ در پاسخ به استوری شما:',
   },
   en: {
-    unsupported: '💬 The customer sent a message that cannot be shown here. Ask them to write it.',
+    unsupported: '💬 The customer sent a message that cannot be shown here. Ask them to send it as text.',
     story_mention: '📸 The customer mentioned you in their story:',
     story_shared: '📸 The customer sent a story:',
     story_reply: '↩️ In reply to your story:',

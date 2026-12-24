@@ -298,8 +298,7 @@ async function resolveConnection(
     .from('commerce_connections')
     .select('id, installation_id, provider_type, external_store_id, approved_origin, installation:workspace_plugin_installations(status)')
     .eq('workspace_id', workspaceId)
-    .is('revoked_at', null)
-    .limit(10);
+    .is('revoked_at', null);
   const live = (Array.isArray(data) ? data : data ? [data] : []) as unknown as ResolvedConnection[];
   const rows = live.filter((r) => !isSwitchedOff(r));
   if (!rows.length) return null;

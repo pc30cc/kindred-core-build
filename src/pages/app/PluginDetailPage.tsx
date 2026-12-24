@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { OpenCartConfigPanel } from '@/components/plugins/OpenCartConfigPanel';
@@ -22,9 +23,14 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { hasGuide } from '@/features/plugins/guides';
 import { MailboxPanel } from '@/features/plugins/mail/MailboxPanel';
+import { UnsavedGuard } from '@/features/plugins/messaging/LeaveGuard';
 import { MessagingPanel } from '@/features/plugins/messaging/MessagingPanel';
+import { RefusalNotice } from '@/features/plugins/messaging/RefusalNotice';
+import { isUnanswered } from '@/features/plugins/messaging/useBotConnect';
+import { botStatusKey } from '@/features/plugins/messaging/useBotStatus';
+import { BACK_TO_LIST, usePluginPlace } from '@/features/plugins/pagePlace';
 import { canSetUp, pluginKindOf, pluginSectionsOf, type PluginPanelProps, type PluginSection } from '@/features/plugins/panel';
-import { usePluginErrors, type PluginErrorWords } from '@/features/plugins/pluginErrors';
+import { usePluginErrors } from '@/features/plugins/pluginErrors';
 import { PluginGuideTab } from '@/features/plugins/PluginGuideTab';
 import { PluginHero } from '@/features/plugins/PluginHero';
 import { usePluginNames } from '@/features/plugins/pluginNames';
@@ -36,7 +42,7 @@ import { useConsentReturn, type ConsentOutcome } from '@/features/plugins/useCon
 import { usePluginActions, usePluginCatalog } from '@/features/plugins/usePlugins';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useTranslation } from '@/i18n';
-import type { PluginCatalogItem } from '@/lib/plugins-api';
+import type { PluginCatalogItem, TelegramStatus } from '@/lib/plugins-api';
 import { toast } from '@/lib/toast';
 import { isPluginConnected } from '../../../shared/plugins/state';
 import { ErrorState } from './billing/shared';
@@ -49,11 +55,13 @@ export default function PluginDetailPage() {
   const { data, isError, refetch } = usePluginCatalog(workspaceId);
   const plugin = data?.find((item) => item.id === pluginId);
   const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
+  const page = useRef<HTMLDivElement>(null);
+  usePluginPlace(page, pluginId, plugin && isPluginConnected(plugin.state));
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6 animate-fade-in" dir={dir}>
+    <div ref={page} className="mx-auto w-full max-w-5xl space-y-6 animate-fade-in" dir={dir}>
       <Button asChild variant="ghost" size="sm" className="-ms-2">
-        <Link to={`/${slug}/plugins`}>
+        <Link to={`/${slug}/plugins`} state={BACK_TO_LIST}>
           <BackIcon className="h-4 w-4" aria-hidden />
           {t('plugins.page.back')}
         </Link>
@@ -81,35 +89,41 @@ function PluginPage({ plugin, workspaceId, slug }: { plugin: PluginCatalogItem; 
   const navigate = useNavigate();
   const { nameOf } = usePluginNames();
   const name = nameOf(plugin.id);
-  const { words, toastError } = usePluginErrors(name);
-  const { install, refresh } = usePluginActions(workspaceId, plugin.id);
+  const { words } = usePluginErrors(name);
+  const { install, remove, refresh } = usePluginActions(workspaceId, plugin.id);
 
   // What the provider's own sign-in page came back with. It stays on the page
   // until it is tried again: a toast is gone before it is read.
-  const [refusal, setRefusal] = useState<PluginErrorWords | null>(null);
+  const [refusal, setRefusal] = useState<{ error: unknown } | null>(null);
+  const client = useQueryClient();
   const onConsent = useCallback(
-    ({ error }: ConsentOutcome) => {
-      void refresh();
-      if (error === null) {
-        setRefusal(null);
-        toast.success(t('plugins.page.connected', { name }));
-      } else {
-        setRefusal(words(error));
-      }
+    async ({ error, pending }: ConsentOutcome) => {
+      setRefusal(error === null ? null : { error });
+      if (error === null && !pending) toast.success(t('plugins.page.connected', { name }));
+      await refresh();
+      // Only its answer got lost: the connect goes on, and its section follows it and says how it ends.
+      const status = client.getQueryData<TelegramStatus>(botStatusKey(plugin.id, workspaceId));
+      if (isUnanswered(error) && status?.connecting) setRefusal(null);
     },
-    [refresh, words, t, name],
+    [client, refresh, t, name, plugin.id, workspaceId],
   );
   const finishing = useConsentReturn(onConsent);
+  const [state, setState] = useState(plugin.state);
+  if (state !== plugin.state) {
+    setState(plugin.state);
+    // It works after all: tried again elsewhere, or only the answer was lost.
+    if (plugin.state === 'active') setRefusal(null);
+  }
 
   const connected = isPluginConnected(plugin.state);
   const isStore = pluginKindOf(plugin) === 'store';
   const sections = pluginSectionsOf(plugin);
   const [section, openSection] = useSection(sections);
-  const tabs = useCurrentInView(section);
+  const tabs = useCurrentInView(section, sections.length);
   const billingPath = `/${slug}/billing`;
   const settingUp = sections.includes('setup') && !connected;
 
-  const panel: PluginPanelProps = { workspaceId, plugin, section: 'setup', canSetUp: canSetUp(plugin), onChanged: refresh };
+  const panel: PluginPanelProps = { workspaceId, plugin, section: 'setup', canSetUp: canSetUp(plugin), finishing: finishing !== null, refused: refusal !== null, onChanged: refresh };
 
   const draw = (key: PluginSection) => {
     if (key === 'activity') return <PluginLogsTable pluginId={plugin.id} workspaceId={workspaceId} scope="workspace" />;
@@ -119,10 +133,10 @@ function PluginPage({ plugin, workspaceId, slug }: { plugin: PluginCatalogItem; 
         <PluginPanel {...panel} section={key} />
         {key === 'setup' && (connected || (plugin.installed && !isStore)) && (
           <RemovePlugin
-            workspaceId={workspaceId}
             pluginId={plugin.id}
-            connected={connected}
-            onRemoved={() => navigate(`/${slug}/plugins`)}
+            state={plugin.state}
+            removing={remove.isPending}
+            onRemove={() => remove.mutateAsync(undefined, { onSuccess: () => navigate(`/${slug}/plugins`) })}
           />
         )}
       </div>
@@ -131,27 +145,10 @@ function PluginPage({ plugin, workspaceId, slug }: { plugin: PluginCatalogItem; 
 
   return (
     <>
-      <PluginHero
-        plugin={plugin}
-        workspaceId={workspaceId}
-        installing={install.isPending}
-        onInstall={() =>
-          install.mutate(undefined, {
-            onSuccess: () => toast.success(t('plugins.install.done', { name })),
-            onError: toastError,
-          })
-        }
-      />
+      <PluginHero plugin={plugin} workspaceId={workspaceId} installing={install.isPending} onInstall={() => install.mutate()} />
 
       {finishing && <Notice tone="info" busy title={t('plugins.page.connecting', { name })} />}
-      {refusal && !finishing && (
-        <Notice tone="danger" title={refusal.title}>
-          <p>{refusal.body}</p>
-          {refusal.code && (
-            <p dir="ltr" data-latin-digits className="text-start font-mono text-xs">{refusal.code}</p>
-          )}
-        </Notice>
-      )}
+      {refusal && !finishing && <RefusalNotice refusal={words(refusal.error)} />}
 
       <PluginStateNotice
         plugin={plugin}
@@ -171,11 +168,17 @@ function PluginPage({ plugin, workspaceId, slug }: { plugin: PluginCatalogItem; 
               </TabsTrigger>
             ))}
           </TabsList>
-          {sections.map((key) => <TabsContent key={key} value={key}>{draw(key)}</TabsContent>)}
+          {sections.map((key) => (
+            // While it is being set up, what is typed there stays when the guide is looked at.
+            <TabsContent key={key} value={key} forceMount={settingUp && key === 'setup' ? true : undefined} hidden={key !== section}>
+              {draw(key)}
+            </TabsContent>
+          ))}
         </Tabs>
       ) : (
         hasGuide(plugin.id) && <PluginGuideTab pluginId={plugin.id} showSteps />
       )}
+      {connected && pluginKindOf(plugin) === 'messaging' && <UnsavedGuard workspaceId={workspaceId} provider={plugin.id} />}
     </>
   );
 }
@@ -201,12 +204,20 @@ function useSection(sections: readonly PluginSection[]): [PluginSection, (sectio
   return [wanted ?? sections[0], open];
 }
 
-/** On a phone the sections scroll sideways: the open one is brought into view. */
-function useCurrentInView(section: PluginSection) {
+/**
+ * On a phone the sections scroll sideways: the open one is brought into view,
+ * and nothing but their list moves. Again when `count` changes: connecting
+ * puts more of them before it.
+ */
+function useCurrentInView(section: PluginSection, count: number) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    list.current?.querySelector('[data-state="active"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [section]);
+    const tab = list.current?.querySelector('[data-state="active"]')?.getBoundingClientRect();
+    if (!tab) return;
+    const box = list.current.getBoundingClientRect();
+    if (tab.left < box.left) list.current.scrollLeft -= box.left - tab.left;
+    else if (tab.right > box.right) list.current.scrollLeft += tab.right - box.right;
+  }, [section, count]);
   return list;
 }
 

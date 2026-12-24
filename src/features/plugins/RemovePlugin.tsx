@@ -1,66 +1,51 @@
 /**
- * Removing a plugin from the workspace: the account is disconnected and its
- * settings are deleted (server/services/plugins/lifecycle.ts). It asks first,
- * and says plugin by plugin what ends, what stays and what is left to do on
- * the other side (the guide's own words).
+ * Removing a plugin from the workspace: its account is disconnected and what
+ * let us in is deleted; its settings and chats are kept
+ * (server/services/plugins/lifecycle.ts). It asks first, and says plugin by
+ * plugin what ends, what stays and what is left to do on the other side (the
+ * guide's own words).
  */
 import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { Panel } from '@/features/calls/callCenterUi';
 import { useTranslation } from '@/i18n';
-import { toast } from '@/lib/toast';
+import { isPluginConnected, type PluginState } from '../../../shared/plugins/state';
 import { GuideList } from './GuideText';
 import { usePluginGuide } from './guides';
 import { useGuideParams } from './guides/params';
-import { usePluginErrors } from './pluginErrors';
 import { usePluginNames } from './pluginNames';
-import { ConfirmDialog } from './ui';
-import { usePluginActions } from './usePlugins';
+import { ConfirmDialog, EndingButton } from './ui';
 
-export function RemovePlugin({ workspaceId, pluginId, connected, onRemoved }: {
-  workspaceId: string;
+export function RemovePlugin({ pluginId, state, removing, onRemove }: {
   pluginId: string;
-  /** Before an account is connected there is nothing to end: it is only taken out. */
-  connected: boolean;
-  onRemoved: () => void;
+  state: PluginState;
+  removing: boolean;
+  /** The page's own request (usePlugins.ts): this section may be gone before its answer is worked through. */
+  onRemove: () => Promise<unknown>;
 }) {
   const { t } = useTranslation();
   const { nameOf } = usePluginNames();
   const name = nameOf(pluginId);
-  const { toastError } = usePluginErrors(name);
-  const { remove } = usePluginActions(workspaceId, pluginId);
   const { guide } = usePluginGuide(pluginId, useGuideParams(pluginId));
   const [asking, setAsking] = useState(false);
-
-  const confirm = () =>
-    remove.mutate(undefined, {
-      onSuccess: () => {
-        toast.success(t('plugins.remove.done', { name }));
-        onRemoved();
-      },
-      onError: (error) => {
-        setAsking(false);
-        toastError(error);
-      },
-    });
+  // Before an account is connected there is nothing to end: it is only taken out.
+  const connected = isPluginConnected(state);
+  // Off already, or stopped by the plan: there is no switch to turn off.
+  const running = state === 'active' || state === 'attention';
 
   return (
     <Panel className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 sm:p-5">
       <div className="min-w-0 flex-1 basis-64">
         <h3 className="text-sm font-semibold text-foreground">{t('plugins.remove.title')}</h3>
-        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{t(connected ? 'plugins.remove.body' : 'plugins.remove.bodyNotConnected', { name })}</p>
+        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+          {t(connected ? 'plugins.remove.body' : 'plugins.remove.bodyNotConnected', { name })}
+          {running && ` ${t('plugins.remove.switchOffInstead')}`}
+        </p>
       </div>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-        onClick={() => setAsking(true)}
-      >
+      <EndingButton size="sm" onClick={() => setAsking(true)}>
         <Trash2 className="h-4 w-4" aria-hidden />
         {t('plugins.remove.action')}
-      </Button>
+      </EndingButton>
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
@@ -69,8 +54,8 @@ export function RemovePlugin({ workspaceId, pluginId, connected, onRemoved }: {
         confirmLabel={t('plugins.remove.confirm')}
         cancelLabel={t('plugins.remove.cancel')}
         destructive
-        busy={remove.isPending}
-        onConfirm={confirm}
+        busy={removing}
+        onConfirm={() => void onRemove().catch(() => setAsking(false))}
       >
         {connected && guide && <GuideList items={guide.remove} />}
       </ConfirmDialog>

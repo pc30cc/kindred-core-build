@@ -398,7 +398,8 @@ export async function failChannelJob(
     .from('channel_jobs')
     .update({
       status: exhausted ? 'failed' : 'pending',
-      available_at: new Date(Date.now() + delay * 1000).toISOString(),
+      // Whole seconds: replies that wait for the same moment (X's next window) leave in the order they were written.
+      available_at: new Date(Math.ceil(Date.now() / 1000 + delay) * 1000).toISOString(),
       claim_token: null,
       claim_expires_at: null,
       last_error: errorMessage.slice(0, 1000),

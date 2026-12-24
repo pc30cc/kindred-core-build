@@ -33,6 +33,8 @@ export interface FakeWhmcs {
   /** Sections the WHMCS admin switched off in the addon settings (403 feature_disabled). */
   disabledSections: Set<string>;
   networkRequiresLogin: boolean;
+  /** False: some of its sections cannot be read in this WHMCS version (`health`). */
+  schemaOk: boolean;
   requester: (req: CommerceHttpRequest) => Promise<CommerceHttpResponse>;
 }
 
@@ -58,6 +60,12 @@ const orders = [
 const products = [
   { id: '1', name: 'Starter Linux', group: 'Linux Hosting', description: '1 site, 10 GB SSD', pay_type: 'recurring', currency: 'USD', prices: [{ cycle: 'monthly', price: '4.99', setup_fee: null }, { cycle: 'annually', price: '49.90', setup_fee: '5.00' }], taxable: true, order_url: `${BASE}/cart.php?a=add&pid=1` },
   { id: '2', name: 'Pro Linux', group: 'Linux Hosting', description: '10 sites', pay_type: 'recurring', currency: 'USD', prices: [{ cycle: 'monthly', price: '9.99', setup_fee: null }], taxable: true, order_url: `${BASE}/cart.php?a=add&pid=2` },
+];
+
+/** What the addon's `health` reports with every section switched on and readable. */
+export const CAPABILITIES = [
+  'identity.grant', 'widget.bootstrap', 'catalog.read', 'content.announcements.read', 'content.knowledgebase.read', 'content.networkstatus.read',
+  'account.services.read', 'account.domains.read', 'account.invoices.read', 'account.orders.read', 'account.tickets.read',
 ];
 
 const LINK: Record<string, (id: string) => string> = {
@@ -87,6 +95,7 @@ export function createFakeWhmcs(secret: string, installationId: string): FakeWhm
     mode: 'ok',
     disabledSections: new Set(),
     networkRequiresLogin: false,
+    schemaOk: true,
     requester: async () => json(500, null),
   };
 
@@ -127,7 +136,7 @@ export function createFakeWhmcs(secret: string, installationId: string): FakeWhm
     const section = op.startsWith('content.') ? op.split('.')[1] : op.startsWith('catalog.') ? 'catalog' : op.split('.')[0];
     if (state.disabledSections.has(section)) return respond(403, { ok: false, error: 'feature_disabled' });
     if (op === 'health') {
-      return respond(200, { ok: true, data: { protocol_version: 'webyar-commerce/1', addon_version: '1.0.0', whmcs_version: '8.13.1', php_version: '8.2.0', capabilities: [], schema_ok: true, system_url: BASE } });
+      return respond(200, { ok: true, data: { protocol_version: 'webyar-commerce/1', addon_version: '1.0.0', whmcs_version: '8.13.1', php_version: '8.2.0', capabilities: CAPABILITIES, schema_ok: state.schemaOk, system_url: BASE } });
     }
     if (op === 'catalog.search' || op === 'catalog.browse') {
       const q = String(body.params?.q ?? '').toLowerCase();

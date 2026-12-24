@@ -45,7 +45,7 @@ export function MenuSection({ bot, name, form, aiFirst, disabled }: SettingsSect
   return (
     <>
       <Panel className="space-y-4 sm:p-5">
-        <SectionHeading icon={LayoutList} title={t('plugins.messenger.menu.entries')} />
+        <SectionHeading wrap icon={LayoutList} title={t('plugins.messenger.menu.entries')} />
         <p className="text-sm leading-relaxed text-muted-foreground">
           <GuideText>{t(`plugins.messenger.menu.opens.${opens}`, { provider: name })}</GuideText>
         </p>
@@ -73,7 +73,7 @@ export function MenuSection({ bot, name, form, aiFirst, disabled }: SettingsSect
       </Panel>
 
       <Panel className="space-y-4 sm:p-5">
-        <SectionHeading icon={PencilLine} title={t('plugins.messenger.menu.words')} />
+        <SectionHeading wrap icon={PencilLine} title={t('plugins.messenger.menu.words')} />
         <LanguageTabs {...language}>
           <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,19rem)]">
             <div className="min-w-0 space-y-6 max-lg:order-2">

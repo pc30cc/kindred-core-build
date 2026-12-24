@@ -9,18 +9,19 @@ import { Loader2, PackageSearch, RefreshCw, Unplug } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatTime } from '@/lib/date';
+import { PluginApiError } from '@/lib/plugins-api';
 import { toast } from '@/lib/toast';
 import { GuideList } from '../GuideText';
 import { useGuideParams } from '../guides/params';
 import { usePluginErrors } from '../pluginErrors';
 import { usePluginNames } from '../pluginNames';
-import { ConfirmDialog } from '../ui';
+import { ConfirmDialog, EndingButton } from '../ui';
 import { storesApi, type StoreCheck, type StoreConnection, type StoreProvider } from './api';
 import { DownloadLink } from './PackageDownload';
 import { copiesProducts, isCopying, storeName, storeProblem } from './storeState';
 
-/** A check calls the shop's own server: the button rests this long after one. */
-const CHECK_REST_MS = 10_000;
+/** A check calls the shop's own server: the button rests this long after one. OpenCart's is refused for a minute. */
+const restAfterCheck = (provider: StoreProvider) => (provider === 'opencart' ? 60_000 : 10_000);
 
 interface StoreActionProps {
   workspaceId: string;
@@ -29,20 +30,19 @@ interface StoreActionProps {
   refresh: () => Promise<void>;
 }
 
-export function StoreActions({ readOnly, packagePath, ...props }: StoreActionProps & {
-  readOnly: boolean;
+export function StoreActions({ off, packagePath, ...props }: StoreActionProps & {
+  /** Nothing is read from it: it can only be let go. */
+  off: boolean;
   /** Our plugin, to install it again; null where the page offers it already. */
   packagePath: string | null;
 }) {
   const { t } = useTranslation();
-  // Switched off or stopped by the plan, nothing is read from the store: it can only be let go.
-  const asks = !readOnly && !props.store.paused;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {asks && <CheckConnection {...props} />}
-      {asks && copiesProducts(props.provider) && <SyncNow {...props} />}
+      {!off && <CheckConnection {...props} />}
+      {!off && copiesProducts(props.provider) && <SyncNow {...props} />}
       {packagePath && <DownloadLink path={packagePath} variant="ghost">{t('plugins.stores.download.again')}</DownloadLink>}
-      <Disconnect {...props} />
+      <Disconnect {...props} off={off} />
     </div>
   );
 }
@@ -56,21 +56,23 @@ function CheckConnection({ workspaceId, provider, store, refresh }: StoreActionP
 
   const check = async () => {
     setState('checking');
+    let sent = true;
     try {
       setFound(await storesApi.check(workspaceId, store.id));
     } catch (error) {
-      setFound(null);
+      // Not asked: what the last check found, and when, stays as true as it was.
       toastError(error);
+      sent = !(error instanceof PluginApiError && error.code === 'network');
     }
     await refresh();
-    setState('resting');
+    setState(sent ? 'resting' : 'ready');
   };
 
   useEffect(() => {
     if (state !== 'resting') return;
-    const timer = window.setTimeout(() => setState('ready'), CHECK_REST_MS);
+    const timer = window.setTimeout(() => setState('ready'), restAfterCheck(provider));
     return () => window.clearTimeout(timer);
-  }, [state]);
+  }, [state, provider]);
 
   const result = () => {
     if (!found || state === 'checking') return null;
@@ -97,6 +99,8 @@ function SyncNow({ workspaceId, provider, store, refresh }: StoreActionProps) {
   const { nameOf } = usePluginNames();
   const { toastError } = usePluginErrors(nameOf(provider));
   const sync = useMutation({
+    // Without a connection it fails at once and says so. Held back until there is one, it would be carried out long after.
+    networkMode: 'always',
     mutationFn: () => storesApi.sync(workspaceId, store.id),
     onError: toastError,
     onSettled: refresh,
@@ -110,7 +114,7 @@ function SyncNow({ workspaceId, provider, store, refresh }: StoreActionProps) {
   );
 }
 
-function Disconnect({ workspaceId, provider, store, refresh }: StoreActionProps) {
+function Disconnect({ workspaceId, provider, store, off, refresh }: StoreActionProps & { off: boolean }) {
   const { t } = useTranslation();
   const { nameOf } = usePluginNames();
   const { toastError } = usePluginErrors(nameOf(provider));
@@ -118,6 +122,7 @@ function Disconnect({ workspaceId, provider, store, refresh }: StoreActionProps)
   const [asking, setAsking] = useState(false);
   const name = storeName(store);
   const disconnect = useMutation({
+    networkMode: 'always',
     mutationFn: () => storesApi.disconnect(workspaceId, store.id),
     onSuccess: () => toast.success(t('plugins.stores.disconnect.done', { name })),
     onError: toastError,
@@ -129,21 +134,16 @@ function Disconnect({ workspaceId, provider, store, refresh }: StoreActionProps)
 
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={disconnect.isPending}
-        className="ms-auto border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
-        onClick={() => setAsking(true)}
-      >
+      <EndingButton className="ms-auto" onClick={() => setAsking(true)}>
         <Unplug aria-hidden />
         {t('plugins.stores.disconnect.action')}
-      </Button>
+      </EndingButton>
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
         title={t('plugins.stores.disconnect.title', { name })}
-        description={t('plugins.stores.disconnect.body')}
+        // The smaller step is offered while there is one.
+        description={[t('plugins.stores.disconnect.body'), !off && t('plugins.stores.disconnect.switchOffInstead')].filter(Boolean).join(' ')}
         confirmLabel={t('plugins.stores.disconnect.action')}
         cancelLabel={t('plugins.stores.disconnect.cancel')}
         destructive

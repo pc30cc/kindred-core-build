@@ -15,8 +15,9 @@
  *   F6  the notes and the timeline keep the plan's retention lock.
  *   F7  a message never describes another workspace's file.
  *   F8  a reply with a file leaves for a messenger as one delivery, also when
- *       its first request was cut off, under a name the customer can open, and
- *       a messenger that is switched off is refused before anything is written.
+ *       its first request was cut off or the database did not answer it, under
+ *       a name the customer can open, and a messenger that is switched off is
+ *       refused before anything is written.
  *   +   the contacts list (and its "N contacts") sees every contact.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
@@ -34,7 +35,26 @@ type Row = Record<string, unknown>;
 const state = vi.hoisted(() => ({
   /** Conversation ids the plan's retention locks. */
   locked: new Set<string>(),
+  /** What the database gives no answer to ("PATCH conversation_messages"). */
+  unanswered: new Set<string>(),
 }));
+
+vi.mock('../../../server/db/pgFetch.js', async (orig) => {
+  const real = await orig<typeof import('../../../server/db/pgFetch.js')>();
+  return {
+    ...real,
+    createPgFetch: (...args: Parameters<typeof real.createPgFetch>) => {
+      const answer = real.createPgFetch(...args);
+      const answerOrNot: typeof answer = async (input, init) => {
+        const { pathname } = new URL(input instanceof Request ? input.url : input);
+        return state.unanswered.has(`${init?.method ?? 'GET'} ${pathname.split('/').pop()}`)
+          ? Response.json({ message: 'connection terminated' }, { status: 503 })
+          : answer(input, init);
+      };
+      return answerOrNot;
+    },
+  };
+});
 
 vi.mock('../../../server/services/realtime/publish.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/realtime/publish.js')>()),
@@ -426,6 +446,53 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     await send(body);
     const { metadata } = await one(`SELECT metadata FROM public.conversation_messages WHERE metadata->>'client_message_id' = 'both-at-once'`);
     expect(metadata).toMatchObject({ attachment_id: file, channel_delivery: 'sent' });
+  });
+
+  it('F8 a reply with a file is not called sent where the database does not answer, and the next try sends it, once', async () => {
+    const { cid, send, deliveries, upload } = await messenger('instagram', '703');
+    const calls = ['PATCH conversation_attachments', 'PATCH conversation_messages', 'POST channel_jobs'];
+    for (const call of calls) {
+      await q(`UPDATE public.conversations SET status = 'closed', assigned_to = NULL WHERE id = $1`, [cid]);
+      const body = { body: call, attachment_id: await upload(), client_message_id: call };
+      state.unanswered.add(call);
+      expect((await send(body)).status, call).toBe(500);
+      state.unanswered.clear();
+      expect((await send(body)).body, call).toMatchObject({ duplicate: true, delivery: { accepted: true, result: 'enqueued' } });
+      // What the first request did not come to is done too.
+      expect(await one(`SELECT status, assigned_to FROM public.conversations WHERE id = $1`, [cid]), call).toEqual({ status: 'open', assigned_to: a });
+    }
+    expect(await deliveries()).toEqual(calls.map((text) => ({ job_type: 'instagram_outbound_media', status: 'pending', text, files: 1 })));
+  });
+
+  it('F8 a file alone that is gone or another message\'s is not called sent, and a message keeps its file', async () => {
+    const { send, deliveries, upload } = await messenger('x', '704');
+    const used = await upload();
+    await send({ body: 'Your invoice', attachment_id: used });
+    for (const file of [randomUUID(), used]) {
+      const body = { attachment_id: file, client_message_id: `alone-${file}` };
+      const failed = { delivery: { accepted: false }, message: { metadata: { channel_delivery: 'failed', channel_delivery_error: 'attachment_fetch_failed' } } };
+      expect((await send(body)).body).toMatchObject(failed);
+      expect((await send(body)).body).toMatchObject({ duplicate: true, ...failed });
+    }
+    expect(await deliveries()).toHaveLength(1);
+
+    const picked = await upload();
+    const remove = (file: string) => request(app).delete(`/api/conversation-attachments/${file}`).query({ workspace_id: ws }).set(as(a));
+    expect([(await remove(used)).status, (await remove(picked)).status]).toEqual([409, 200]);
+    expect(await q(`SELECT id FROM public.conversation_attachments WHERE id = ANY($1)`, [[used, picked]])).toEqual([{ id: used }]);
+  });
+
+  it('F8 a file stays with its reply to a website visitor, also when the first request was cut off before it was bound', async () => {
+    const cid = await conversation({ assigned: a });
+    const file = randomUUID();
+    await q(`INSERT INTO public.conversation_attachments (id, workspace_id, storage_provider, storage_path, file_name, mime_type, size_bytes, uploaded_by_type, uploaded_by_id, status)
+             VALUES ($1, $2, 'local', $3, 'invoice.pdf', 'application/pdf', 10, 'agent', $4, 'uploaded')`, [file, ws, `workspace/${ws}/attachments/${file}`, a]);
+    await q(`INSERT INTO public.conversation_messages (conversation_id, sender_type, sender_id, body, metadata) VALUES ($1, 'agent', $2, 'Your invoice', $3)`,
+      [cid, a, JSON.stringify({ source: 'inbox', client_message_id: 'cut-off-invoice', attachment_id: file })]);
+    const again = await request(app).post('/api/conversations/send-message').set(as(a))
+      .send({ workspace_id: ws, conversation_id: cid, body: 'Your invoice', attachment_id: file, client_message_id: 'cut-off-invoice' });
+    expect(again.body).toMatchObject({ duplicate: true, delivery: { accepted: true } });
+    expect(await one(`SELECT status, message_id FROM public.conversation_attachments WHERE id = $1`, [file])).toEqual({ status: 'attached', message_id: again.body.message.id });
   });
 
   it('F8 a file keeps its extension whatever language its name is in', async () => {

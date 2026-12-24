@@ -17,6 +17,8 @@ let db: FakeDb;
 /** What happened outside the store's own tables, in order. */
 let events: string[] = [];
 let availability: { ok: true } | { ok: false; reason: string } = { ok: true };
+let keyCanGo = true;
+let statusCanGo = true;
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => db.client }));
 vi.mock('../../../shared/net/hostGuard.js', () => ({ checkOutboundUrl: async () => ({ ok: true }) }));
@@ -25,11 +27,17 @@ vi.mock('../../../server/lib/cacheBus.js', () => ({ publishCacheInvalidation: ()
 vi.mock('../../../server/services/plugins/availability.js', () => ({ resolvePluginAvailability: async () => availability }));
 vi.mock('../../../server/services/plugins/state.js', () => ({
   installPlugin: async (_c: unknown, _ws: string, pluginId: string, _u: string, key: string) => ({ id: `inst-${pluginId}-${key}` }),
-  setInstallationStatus: async (_c: unknown, id: string, status: string) => { events.push(`${id} ${status}`); },
+  setInstallationStatus: async (_c: unknown, id: string, status: string) => {
+    if (!statusCanGo) throw new Error('plugin status write failed: database away');
+    events.push(`${id} ${status}`);
+  },
 }));
 vi.mock('../../../server/services/commerce/credentials.js', () => ({
   storeInstallationSecret: async (_c: unknown, id: string) => { events.push(`${id} key made`); },
-  revokeInstallationSecrets: async (_c: unknown, id: string) => { events.push(`${id} key destroyed`); },
+  revokeInstallationSecrets: async (_c: unknown, id: string) => {
+    if (!keyCanGo) throw new Error('credential revoke failed: database away');
+    events.push(`${id} key destroyed`);
+  },
   readInstallationSecret: async () => null,
 }));
 
@@ -87,6 +95,8 @@ const GONE = { products: 0, marks: 0, cursors: 0, waiting: 0 };
 beforeEach(() => {
   events = [];
   availability = { ok: true };
+  keyCanGo = true;
+  statusCanGo = true;
   const mine = seed('conn-old', WS, 'inst-woocommerce-default', SHOP);
   const foreign = seed('conn-foreign', OTHER_WS, 'inst-foreign', 'https://other.example.com');
   db = createFakeDb(Object.fromEntries(Object.keys(mine).map((table) => [table, [...mine[table], ...foreign[table]]])));
@@ -105,12 +115,32 @@ describe('disconnecting a store', () => {
     expect(linked('conn-foreign')).toBe(true);
   });
 
-  it('is not said to have worked when it did not, and leaves the store as it was', async () => {
-    db.failing.add('update commerce_connections');
-    await expect(disconnectConnection(CONFIG, WS, 'conn-old', 'user-1')).rejects.toThrow('disconnect failed');
-    expect(events).toEqual([]);
+  it.each([
+    ['the key could not be destroyed', () => { keyCanGo = false; }, 'credential revoke failed'],
+    ['the store could not be taken off the list', () => { db.failing.add('update commerce_connections'); }, 'disconnect failed'],
+  ])('%s: it is not said to have worked, and can be asked for again', async (_what, breakIt, message) => {
+    breakIt();
+    await expect(disconnectConnection(CONFIG, WS, 'conn-old', 'user-1')).rejects.toThrow(message);
+    // Still a store the panel lists, with everything it had.
+    expect(db.tables.commerce_connections[0]).toMatchObject({ health: 'connected', revoked_at: null });
     expect(copyOf('conn-old')).toEqual(KEPT);
     expect(linked('conn-old')).toBe(true);
+
+    keyCanGo = true;
+    db.failing.clear();
+    await disconnectConnection(CONFIG, WS, 'conn-old', 'user-1');
+    expect(events).toContain('inst-woocommerce-default key destroyed');
+    expect(db.tables.commerce_connections[0].health).toBe('disconnected');
+    expect(copyOf('conn-old')).toEqual(GONE);
+  });
+
+  it('nothing of it stays behind when its status could not be written', async () => {
+    statusCanGo = false;
+    await expect(disconnectConnection(CONFIG, WS, 'conn-old', 'user-1')).rejects.toThrow('status');
+    // The panel lists no store any more to press the button on again.
+    expect(db.tables.commerce_connections[0].health).toBe('disconnected');
+    expect(copyOf('conn-old')).toEqual(GONE);
+    expect(linked('conn-old')).toBe(false);
   });
 
   it('a copy that could not be deleted does not undo it', async () => {
@@ -144,15 +174,21 @@ describe('connecting a store where one is connected', () => {
     const out = await connect(SHOP, { products: true, prices: true, orders: true });
     expect(out).toMatchObject({ connectionId: 'conn-old', replaces: null });
     expect(db.tables.commerce_connections[0]).toMatchObject({ permissions: { products: true, prices: false }, health: 'reconnecting', catalog_ready: false });
-    // A job waiting for its next try would keep the first sync from being queued.
-    expect(copyOf('conn-old')).toEqual({ ...KEPT, waiting: 0 });
+    // A job waiting for its next try would keep the first sync from being
+    // queued, and that sync reads from the first page.
+    expect(copyOf('conn-old')).toEqual({ ...KEPT, waiting: 0, cursors: 0 });
   });
 
-  it('and keeps them after a disconnect too', async () => {
+  it('after a disconnect it keeps its row and what the owner allowed, and nothing the disconnect could not delete', async () => {
+    db.failing.add('delete commerce_products');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     await disconnectConnection(CONFIG, WS, 'conn-old', 'user-1');
+    expect(copyOf('conn-old').products).toBe(1);
+    db.failing.clear();
     const out = await connect(SHOP, { products: true, prices: true });
     expect(out.connectionId).toBe('conn-old');
     expect(db.tables.commerce_connections[0]).toMatchObject({ revoked_at: null, permissions: { products: true, prices: false } });
+    expect(copyOf('conn-old')).toEqual(GONE);
   });
 });
 

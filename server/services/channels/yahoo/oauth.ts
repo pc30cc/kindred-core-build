@@ -24,7 +24,6 @@ import {
   integrationForMailbox,
   updateIntegration,
   claimProviderAccount,
-  releaseProviderAccount,
   DuplicateProviderAccountError,
   type ChannelIntegration,
 } from '../../channels/integrations.js';
@@ -150,8 +149,7 @@ export async function getYahooConnectionInfo(config: ServerConfig, workspaceId: 
 
 /** The row, and the emails that hang on it, stay for when this mailbox is connected again. */
 async function letMailboxGo(config: ServerConfig, integration: ChannelIntegration): Promise<void> {
-  await updateIntegration(config, integration.id, { status: 'disconnected' });
-  await releaseProviderAccount(config, integration.id);
+  await updateIntegration(config, integration.id, { status: 'disconnected', external_account_id: null });
   await stopPollLoop(getServiceClient(config), integration.id, 'yahoo_poll_inbox').catch(() => {});
 }
 

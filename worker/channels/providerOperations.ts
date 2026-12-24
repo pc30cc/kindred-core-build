@@ -85,6 +85,13 @@ export type OperationContext = {
   resolveToken: (integrationId: string, secretKey: string, purpose?: CredentialPurpose, refused?: string) => Promise<string>;
 };
 
+/** What the operation's job knows besides the operation itself. */
+export type OperationJob = {
+  integrationId?: string | null;
+  /** Whether an error thrown now brings the job back a little later. */
+  mayRunAgain?: boolean;
+};
+
 export class PermanentOperationError extends Error {
   readonly permanent = true;
   constructor(readonly code: string, message: string) {
@@ -133,11 +140,14 @@ function connectRefusal(provider: BotProviderDescriptor, err: unknown): string {
 export async function executeProviderOperation(
   ctx: OperationContext,
   operationId: string,
+  job: OperationJob = {},
 ): Promise<void> {
   const { operation } = (await ctx.coreGet(`/internal/channels/operations/${operationId}`)) as {
     operation: ProviderOperationRecord;
   };
   if (!operation) throw new PermanentOperationError('unknown_operation', 'operation not found');
+  // A Core of before 47bd7d8 does not find the account of a file's or a photo's fetch; the job names it too.
+  operation.integration_id ??= job.integrationId ?? null;
 
   switch (operation.operation) {
     case 'connect':
@@ -151,7 +161,7 @@ export async function executeProviderOperation(
     case 'profile_sync':
       return runProfileSync(ctx, operation);
     case 'media_fetch':
-      return runMediaFetch(ctx, operation);
+      return runMediaFetch(ctx, operation, job.mayRunAgain === true);
     case 'avatar_fetch':
       return runAvatarFetch(ctx, operation);
     default:
@@ -480,7 +490,11 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
 
 // ── media ─────────────────────────────────────────────────────────────
 
-async function runMediaFetch(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
+/**
+ * The files of one message, from the messenger to Core. One that fails for the
+ * moment only is asked for again with the job; Core knows the ones it has.
+ */
+async function runMediaFetch(ctx: OperationContext, operation: ProviderOperationRecord, mayRunAgain: boolean): Promise<void> {
   const integrationId = requireIntegration(operation);
   const descriptor = descriptorFor(operation);
   const api = botApiFor(descriptor);
@@ -492,6 +506,7 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
   const maxBytes = Number(request.max_bytes ?? 25 * 1024 * 1024);
   const attachments = Array.isArray(request.attachments) ? request.attachments : [];
   const outcomes: unknown[] = [];
+  let again: unknown = null;
 
   for (const attachment of attachments) {
     const fileId = String(attachment?.file_id ?? '');
@@ -499,7 +514,7 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
     if (!fileId) continue;
     try {
       const meta = await api.getFile(token, fileId);
-      if (meta.file_size && meta.file_size > maxBytes) throw new Error('file_too_large');
+      if (meta.file_size && meta.file_size > maxBytes) throw new PermanentOperationError('file_too_large', 'file_too_large');
       const bytes = await api.downloadFile(token, meta.file_path, maxBytes);
 
       // Core validates and persists; only bot-agnostic metadata crosses.
@@ -512,17 +527,20 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
       if (attachment?.file_name) query.set('file_name', String(attachment.file_name));
       if (attachment?.mime_type) query.set('mime_type', String(attachment.mime_type));
 
-      const response = await ctx.coreUpload<{ outcome?: unknown } | null>(
+      const response = await ctx.coreUpload<{ outcome?: { temporary?: boolean; error?: string } } | null>(
         `/internal/channels/media-ingest?${query.toString()}`,
         bytes,
         'application/octet-stream',
       );
+      if (response?.outcome?.temporary && mayRunAgain) throw new Error(`media not stored: ${response.outcome.error ?? 'unknown'}`);
       outcomes.push(response?.outcome ?? { fileId, kind, status: 'stored' });
     } catch (err) {
+      if (mayRunAgain && !isPermanentFailure(err)) again ??= err;
       outcomes.push({ fileId, kind, status: 'failed', error: messageOf(err).slice(0, 200) });
     }
   }
 
+  if (again) throw again;
   await report(ctx, operation, { status: 'succeeded', result: { outcomes } });
 }
 
@@ -545,7 +563,9 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
     else if (userId && provider.supportsUserProfilePhotos) fileId = await api.getUserProfilePhotoFileId(token, userId);
     const meta = fileId ? await api.getFile(token, fileId) : null;
     if (!meta || (meta.file_size && meta.file_size > maxBytes)) {
-      await report(ctx, operation, { status: 'succeeded', result: { ...who, no_photo: true } });
+      // Of whom the provider says nothing for now, it did not say that there is no photo.
+      const isUnknown = !!api.getUserProfile && !profile;
+      await report(ctx, operation, { status: 'succeeded', result: isUnknown ? who : { ...who, no_photo: true } });
       return;
     }
     const bytes = await api.downloadFile(token, meta.file_path, maxBytes);

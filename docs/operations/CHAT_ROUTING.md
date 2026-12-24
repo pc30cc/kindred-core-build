@@ -91,7 +91,13 @@ visitor is asked the pre-chat form (the form they actually get: the Super
 Admin's policy, the plan and the workspace's own, timing not "never"; never
 on a channel), routing waits for it, once per conversation, and routes
 anyway two minutes later if the form never comes; a form sent, even empty,
-is never waited for again. An operator who takes the conversation during the
+is never waited for again. A messenger's customer who is asked for a
+department (two visible ones or more; Telegram, Bale, WhatsApp, Instagram) is
+waited for the same way: the tap routes the chat to that department, and two
+minutes without one route it to the whole team
+(`server/services/channels/telegram/departmentPicker.ts`). A message the
+messenger's away screen answered is routed too, so it waits for whoever comes
+first. An operator who takes the conversation during the
 wait ends it: the first reply's claim, the visitor outreach's and the Claim
 button clear `metadata.routing_pending` (`routing_pending_at` kept, so it is
 not held for the form again), and so does a routing run that finds it

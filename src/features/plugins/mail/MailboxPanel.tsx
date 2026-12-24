@@ -4,7 +4,8 @@
  * provider's own sign-in page (MailboxSignInButton.tsx).
  *
  * A mailbox that is switched off or stopped by the plan is the page's to say
- * (PluginStateNotice.tsx); one that broke is said here, beside its remedy.
+ * (PluginStateNotice.tsx); one that broke, or whose new email comes late, is
+ * said here, beside its remedy.
  */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -24,13 +25,13 @@ import type { PluginPanelProps } from '../panel';
 import { usePluginErrors } from '../pluginErrors';
 import { usePluginNames } from '../pluginNames';
 import { SetupGuide } from '../SetupGuide';
-import { ConfirmDialog, FactList, Notice, StateChip } from '../ui';
-import { mailPluginOf } from './mailboxes';
+import { ConfirmDialog, EndingButton, FactList, Notice, StateChip } from '../ui';
+import { mailboxTroubleOf, mailPluginOf } from './mailboxes';
 import { MailboxProblem } from './MailboxProblem';
 import { MailboxSignInButton } from './MailboxSignInButton';
 
 export function MailboxPanel(props: PluginPanelProps) {
-  const { workspaceId, plugin, canSetUp } = props;
+  const { workspaceId, plugin, canSetUp, finishing } = props;
   const { t } = useTranslation();
   const { nameOf } = usePluginNames();
   const { words } = usePluginErrors(nameOf(plugin.id));
@@ -55,7 +56,7 @@ export function MailboxPanel(props: PluginPanelProps) {
         connect: (
           <div className="space-y-4">
             <GuideList items={[t(`plugins.${id}.beforeConnect.mailbox`), t(`plugins.${id}.beforeConnect.permissions`)]} />
-            <MailboxSignInButton workspaceId={workspaceId} pluginId={id} returnTo="plugins">
+            <MailboxSignInButton workspaceId={workspaceId} pluginId={id} returnTo="plugins" disabled={finishing}>
               {t(`plugins.${id}.connect`)}
             </MailboxSignInButton>
           </div>
@@ -65,7 +66,7 @@ export function MailboxPanel(props: PluginPanelProps) {
   );
 }
 
-function ConnectedMailbox({ workspaceId, plugin, account, onChanged }: PluginPanelProps & { account: PluginAccount }) {
+function ConnectedMailbox({ workspaceId, plugin, account, finishing, onChanged }: PluginPanelProps & { account: PluginAccount }) {
   const { t } = useTranslation();
   const wsPath = useWorkspacePath();
   const { nameOf } = usePluginNames();
@@ -77,6 +78,8 @@ function ConnectedMailbox({ workspaceId, plugin, account, onChanged }: PluginPan
   const running = plugin.state === 'active' || plugin.state === 'attention';
 
   const disconnect = useMutation({
+    // Without a connection it fails at once, and is not carried out by itself long after.
+    networkMode: 'always',
     mutationFn: () => disconnectMailbox(workspaceId, mailbox),
     onSuccess: () => {
       // What this browser kept of the mailbox goes with it.
@@ -92,7 +95,7 @@ function ConnectedMailbox({ workspaceId, plugin, account, onChanged }: PluginPan
 
   return (
     <div className="space-y-4">
-      {plugin.state === 'attention' && <MailboxProblem workspaceId={workspaceId} plugin={plugin} returnTo="plugins" />}
+      {mailboxTroubleOf(plugin) && <MailboxProblem workspaceId={workspaceId} plugin={plugin} returnTo="plugins" finishing={finishing} />}
       <Panel className="space-y-5 sm:p-5">
         <SectionHeading icon={Mail} title={t('plugins.section.connection')} action={<StateChip state={plugin.state} />} />
         <FactList
@@ -112,10 +115,10 @@ function ConnectedMailbox({ workspaceId, plugin, account, onChanged }: PluginPan
               </Link>
             </Button>
           )}
-          <Button type="button" variant="outline" size="sm" onClick={() => setAsking(true)}>
+          <EndingButton size="sm" onClick={() => setAsking(true)}>
             <Unplug className="h-4 w-4" aria-hidden />
             {t('plugins.mailbox.disconnect')}
-          </Button>
+          </EndingButton>
         </div>
       </Panel>
       <ConfirmDialog

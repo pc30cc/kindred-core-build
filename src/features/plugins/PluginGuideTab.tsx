@@ -90,7 +90,7 @@ function Section({ icon, title, tone, filled, children }: { icon: Icon; title: s
   if (!filled) return null;
   return (
     <Panel className="space-y-4 sm:p-5">
-      <SectionHeading icon={icon} title={title} tone={tone} />
+      <SectionHeading wrap icon={icon} title={title} tone={tone} />
       {children}
     </Panel>
   );

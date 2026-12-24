@@ -19,7 +19,7 @@
 
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
-import { botProvider } from '../../../../shared/channels/botProviders.js';
+import { botHtmlToPlainText, botProvider } from '../../../../shared/channels/botProviders.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../knowledge-base/locks.js';
 import {
   FORMER_LABELS,
@@ -101,6 +101,9 @@ export function buildMainMenu(
   };
 }
 
+/** The start of a text, without half of an emoji at its end: the database takes no such job, and the button would do nothing. */
+const startOf = (text: string, length: number): string => text.slice(0, length).replace(/\p{Surrogate}/gu, '');
+
 /** What Telegram's text field has room for. */
 const FIELD_ROOM = 64;
 
@@ -109,7 +112,7 @@ function fieldHint(text: string): string {
   const hint = text.replace(/\s+/g, ' ').trim();
   if (hint.length <= FIELD_ROOM) return hint;
   const clause = /^.*\S(?=\s*[.!?؟;؛—–](?:\s|$))/u.exec(hint.slice(0, FIELD_ROOM))?.[0] ?? '';
-  return clause.length > FIELD_ROOM / 2 ? clause : `${hint.slice(0, FIELD_ROOM - 1).replace(/\s+\S*$/, '')}…`;
+  return clause.length > FIELD_ROOM / 2 ? clause : `${startOf(hint, FIELD_ROOM - 1).replace(/\s+\S*$/, '')}…`;
 }
 
 /** The persistent keyboard shown under the message input field. */
@@ -240,7 +243,7 @@ export type FaqEntry = { id: string; question: string; answer: string };
 
 function shortLabel(text: string, max: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
-  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+  return clean.length > max ? `${startOf(clean, max - 1)}…` : clean;
 }
 
 /** Enabled Q&A pairs for the workspace, preferring the requested locale. */
@@ -277,11 +280,11 @@ type MenuRow = Record<string, unknown>;
 const MESSAGE_LIMIT = 4096;
 
 function toFaqEntry(row: MenuRow): FaqEntry {
-  const question = String(row.question ?? '').slice(0, 500);
+  const question = startOf(String(row.question ?? ''), 500);
   const answer = String(row.answer ?? '');
   // The question stands above its answer, with an empty line between them.
   const room = MESSAGE_LIMIT - question.length - 2;
-  return { id: String(row.id), question, answer: answer.length > room ? `${answer.slice(0, room - 1)}…` : answer };
+  return { id: String(row.id), question, answer: answer.length > room ? `${startOf(answer, room - 1)}…` : answer };
 }
 
 /** Where a screen is shown. Without a provider, on Telegram. */
@@ -355,7 +358,7 @@ function faqListOf(settings: TelegramSettings, items: FaqEntry[], locale: string
     title: s.faqTitle,
     hint: s.faqHint,
     opener: resolveCommandLabel(settings, locale, 'faq', fallback),
-    entries: items.map((item, index) => ({ title: item.question, mark: `${index + 1}.`, data: `tg:faq:${index}` })),
+    entries: items.map((item, index) => ({ title: item.question, mark: `${index + 1}.`, data: `tg:faq:q:${item.id}` })),
     pageData: 'tg:faq:p:',
     back: { text: s.back, callback_data: 'tg:menu' },
   };
@@ -445,26 +448,26 @@ export async function listHelpArticles(
 function toArticle(row: MenuRow): HelpArticle {
   return {
     id: String(row.id),
-    title: String(row.title ?? '').slice(0, 200),
-    excerpt: String(row.excerpt ?? '').slice(0, 400),
+    title: startOf(String(row.title ?? ''), 200),
+    excerpt: startOf(String(row.excerpt ?? ''), 400),
     content: String(row.content ?? ''),
     slug: String(row.slug ?? ''),
   };
 }
 
-/** HTML/markdown article body → Telegram-safe, readable plain text. */
-export function articleToTelegramText(article: HelpArticle): string {
-  const body = article.content
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
-    .replace(/<li[^>]*>/gi, '• ')
-    .replace(/<[^>]+>/g, '')
+/** Markdown, as articles from before the editor were written. */
+function withoutMarkdown(text: string): string {
+  return text
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
-    .replace(/[*_`#]{1,3}/g, '')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  const trimmed = body.length > 3200 ? `${body.slice(0, 3200)}…` : body;
+    .replace(/[*_`#]{1,3}/g, '');
+}
+
+/** An article's body as readable plain text. In HTML a star or an underline is one: a code to dial, an address. */
+export function articleToTelegramText(article: HelpArticle): string {
+  const isHtml = /<\/?[a-z][^>]*>/i.test(article.content);
+  const body = botHtmlToPlainText(isHtml ? article.content : withoutMarkdown(article.content));
+  const trimmed = body.length > 3200 ? `${startOf(body, 3200)}…` : body;
   return `<b>${escapeHtml(article.title)}</b>\n\n${escapeHtml(trimmed || article.excerpt)}`;
 }
 

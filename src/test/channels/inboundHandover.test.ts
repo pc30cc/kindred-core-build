@@ -7,7 +7,8 @@
  *  - what customers write to another number, or another account, of the same
  *    Meta app is not queued;
  *  - a message another request has taken but not stored yet is brought again,
- *    and taken over when that request is gone;
+ *    and taken over when that request is gone, stored once whatever it had done;
+ *  - a customer whom the database could not look up is not taken for a new one;
  *  - a customer's new number moves their contact and their chat, and nothing
  *    is written into it;
  *  - the AI is asked what the customer wrote, never our note to the team, and
@@ -20,7 +21,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig } from '../../../server/config.js';
 import { createFakeServiceDb, fakeServiceClient, type FakeServiceDb, type Row } from '../conversations/fakeServiceDb';
 
-const state = vi.hoisted(() => ({ db: null as unknown, asked: [] as Row[], routed: [] as Row[], notified: 0 }));
+const state = vi.hoisted(() => ({
+  db: null as unknown, asked: [] as Row[], routed: [] as Row[], notified: 0,
+  /** What the bot's own screens made of the message (telegram/runtime.ts). */
+  flow: { aiAllowed: true, handled: false, command: null as string | null },
+}));
 vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => fakeServiceClient(state.db as FakeServiceDb),
   getAnonClient: () => fakeServiceClient(state.db as FakeServiceDb),
@@ -31,7 +36,7 @@ vi.mock('../../../server/services/operatorLocale.js', async (importOriginal) => 
 }));
 vi.mock('../../../server/services/channels/telegram/runtime.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  handleTelegramInboundFlow: async () => ({ aiAllowed: true, handled: false, locale: 'en', command: null }),
+  handleTelegramInboundFlow: async () => ({ locale: 'en', ...state.flow }),
   isTelegramMenuInput: async () => false,
 }));
 vi.mock('../../../server/services/channels/telegram/avatarSync.js', async (importOriginal) => ({
@@ -88,7 +93,7 @@ const internal = (path: string, body: object) =>
 let db: FakeServiceDb;
 const rows = (table: string): Row[] => (db.tables[table] ??= []);
 
-function connected(provider: 'whatsapp' | 'instagram' | 'telegram', account: string): void {
+function connected(provider: 'whatsapp' | 'instagram' | 'telegram' | 'bale', account: string): void {
   rows('workspace_plugin_installations').push({ id: 'inst', workspace_id: WS, plugin_id: provider, instance_key: 'default', status: 'installed', settings: {} });
   rows('channel_integrations').push({
     id: INTEGRATION, provider, workspace_id: WS, installation_id: 'inst', public_integration_id: 'public-address', status: 'connected', external_account_id: account, metadata: {},
@@ -137,7 +142,7 @@ function rpc(fn: string, args: Row) {
 beforeEach(() => {
   db = createFakeServiceDb();
   db.rpc = rpc;
-  Object.assign(state, { db, asked: [], routed: [], notified: 0 });
+  Object.assign(state, { db, asked: [], routed: [], notified: 0, flow: { aiAllowed: true, handled: false, command: null } });
   clearPluginPauseCache();
 });
 
@@ -160,6 +165,47 @@ describe('one Meta app, several numbers', () => {
   });
 });
 
+describe('a bot connected in the place of another counts its messages from one again (Bale)', () => {
+  const first = (date: number, text: string) => ({ update_id: 1, message: { message_id: 1, date, chat: { id: 5, type: 'private' }, from: { id: 5, first_name: 'Sara' }, text } });
+
+  it('none is taken for one of the former', async () => {
+    connected('bale', '700');
+    expect((await arrive('bale', first(1_797_000_000, 'to the bot we tried')))[0].body.status).toBe('processed');
+    rows('channel_integrations')[0].external_account_id = '701';
+    for (const status of ['processed', 'duplicate']) {
+      expect((await arrive('bale', first(1_797_100_000, 'to our real one')))[0].body.status).toBe(status);
+    }
+    expect(said()).toEqual(['to the bot we tried', 'to our real one']);
+  });
+
+  // Until 2026-12 a receipt kept nothing about its message; while a new version goes out, both write them.
+  it('nor of one whose receipt does not say when it was sent, and a message handed over twice is still known by its number', async () => {
+    connected('bale', '700');
+    const now = Math.floor(Date.now() / 1000);
+    const receipt = { integration_id: rows('channel_integrations')[0].id, provider: 'bale', external_event_id: '1', status: 'processed', message_id: 'm', payload: {} };
+    rows('channel_inbound_events').push({ ...receipt, id: 'r', created_at: new Date((now + 2) * 1000).toISOString() });
+    expect((await arrive('bale', first(now, 'stored a moment ago')))[0].body.status).toBe('duplicate');
+
+    rows('channel_inbound_events')[0].created_at = new Date((now - 3600) * 1000).toISOString();
+    expect((await arrive('bale', first(now, 'to our real one')))[0].body.status).toBe('processed');
+    expect(said()).toEqual(['to our real one']);
+    // The version before this one asks for the number alone.
+    expect((await arrive('bale', { ...first(now, 'the next one'), update_id: 2 }))[0].body.status).toBe('processed');
+    expect(rows('channel_inbound_events').map((row) => row.external_event_id)).toEqual(['1', `1:${now}`, '2']);
+  });
+});
+
+it('a name cut through an emoji, or a NUL, does not have the whole delivery refused', async () => {
+  connected('whatsapp', OUR_NUMBER);
+  const update = whatsapp({ id: 'wamid.1', from: SARA, type: 'text', text: { body: 'one\u0000 two 🌸' } });
+  update.entry[0].changes[0].value.contacts[0].profile.name = 'Sara 🌸'.slice(0, -1);
+  await arrive('whatsapp', update);
+  // PostgreSQL takes neither in a jsonb value.
+  expect(JSON.stringify(rows('channel_jobs'))).not.toMatch(/\\u(0000|d[89a-f])/);
+  expect(said()).toEqual(['one two 🌸']);
+  expect(rows('contacts')[0].name).toBe('Sara');
+});
+
 describe('a message that another request has taken', () => {
   const update = { update_id: 7, message: { message_id: 1, date: 1_797_000_000, chat: { id: 5, type: 'private' }, from: { id: 5, first_name: 'Sara' }, text: 'hello' } };
   const receipt = () => rows('channel_inbound_events')[0];
@@ -179,6 +225,37 @@ describe('a message that another request has taken', () => {
     expect((await bring('telegram', update)).body.status).toBe('processed');
     expect((await bring('telegram', update)).body.status).toBe('duplicate');
     expect(said()).toEqual(['hello']);
+  });
+
+  it.each([
+    ['died right after it', { status: 'processing', payload: { claimed_at: new Date(Date.now() - INBOUND_CLAIM_LEASE_MS - 1000).toISOString() } }],
+    ['never heard that it was', { status: 'failed' }],
+  ])('and was stored by it is not stored again, but answered: whoever had it %s', async (_what, left) => {
+    connected('telegram', '700');
+    expect((await bring('telegram', update)).body.status).toBe('processed');
+    const [message] = rows('conversation_messages');
+    Object.assign(receipt(), { message_id: null, ...left });
+    Object.assign(state, { asked: [], routed: [], notified: 0 });
+
+    expect((await bring('telegram', update)).body).toMatchObject({ status: 'processed', messageId: message.id });
+    expect(said()).toEqual(['hello']);
+    expect(receipt()).toMatchObject({ status: 'processed', message_id: message.id });
+    expect([state.asked.length, state.routed.length, state.notified]).toEqual([1, 1, 1]);
+  });
+});
+
+describe('a customer whom the database could not look up', () => {
+  it.each(['contacts', 'conversations'])('is not taken for a new one: the message is brought again (%s)', async (table) => {
+    connected('whatsapp', OUR_NUMBER);
+    await arrive('whatsapp', whatsapp({ id: 'wamid.1', from: SARA, from_user_id: 'US.1', type: 'text', text: { body: 'before' } }));
+    // One connection that broke; the next one works. The number is hidden by now.
+    let looks = 0;
+    db.failing.has = (asked) => asked === table && ++looks === 1;
+    const next = { id: 'wamid.2', from: 'US.1', from_user_id: 'US.1', type: 'text', text: { body: 'after' } };
+    expect((await arrive('whatsapp', whatsapp(next)))[0].status).toBe(500);
+    expect((await arrive('whatsapp', whatsapp(next)))[0].body.status).toBe('processed');
+    expect([rows('contacts').length, rows('conversations').length]).toEqual([1, 1]);
+    expect(said()).toEqual(['before', 'after']);
   });
 });
 
@@ -234,5 +311,21 @@ describe('what the AI is asked', () => {
     await bring('telegram', { update_id: 8, message: { message_id: 2, date: 1_797_000_000, chat: { id: 5, type: 'private' }, from: { id: 5, first_name: 'Sara' }, text: 'a'.repeat(30_000) } });
     expect(String(said()[0])).toHaveLength(30_000);
     expect(String(state.asked[0].question)).toHaveLength(8000);
+  });
+});
+
+describe('while the team is away', () => {
+  it('a message that got the away screen still waits for a person; an opened menu does not', async () => {
+    connected('telegram', '700');
+    const write = (update_id: number, text: string) => bring('telegram', {
+      update_id, message: { message_id: update_id, date: 1_797_000_000, chat: { id: 5, type: 'private' }, from: { id: 5, first_name: 'Sara' }, text },
+    });
+    state.flow = { aiAllowed: false, handled: true, command: null };
+    await write(8, 'Is anybody there?');
+    expect(state.routed).toEqual([expect.objectContaining({ workspaceId: WS, platformAiOff: true })]);
+    state.flow = { aiAllowed: false, handled: true, command: 'faq' };
+    await write(9, 'FAQ');
+    expect(state.routed).toHaveLength(1);
+    expect(state.asked).toEqual([]);
   });
 });

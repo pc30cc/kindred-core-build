@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { pluginErrorKeyOf } from '../../../shared/plugins/errorCodes';
 import { CommerceError } from '../../../shared/commerce/types';
 import { createFakeDb, type FakeDb } from './support/fakeSupabase';
+import { refusalOf } from './support/pluginRefusals';
 
 const PROTOCOL = 'webyar-commerce/1';
 const STORE_URL = 'https://shop.example.com/';
@@ -60,7 +61,7 @@ describe.each(PROVIDERS)('checking a %s store', (provider) => {
   });
 
   it('it refuses our key', async () => {
-    answer = () => ({ status: 401, json: { ok: false, error: 'bad_signature' } });
+    answer = () => ({ status: 401, json: refusalOf[provider](401, 'bad_signature') });
     const found = await check();
     expect(found!.health).toBe('authentication_error');
     expect(pluginErrorKeyOf(found!.error)).toBe('store_authentication_error');
@@ -100,7 +101,7 @@ describe.each(PROVIDERS)('a %s store that has just been connected', (provider) =
     answer = () => {
       seen.push(row().health);
       const status = statuses[Math.min(seen.length, statuses.length) - 1];
-      return { status, json: status === 200 ? HEALTHY[provider]() : { ok: false, error: 'bad_signature' } };
+      return { status, json: status === 200 ? HEALTHY[provider]() : refusalOf[provider](status, 'bad_signature') };
     };
     return seen;
   };

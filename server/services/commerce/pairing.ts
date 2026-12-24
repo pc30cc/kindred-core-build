@@ -15,12 +15,15 @@ import { checkOutboundUrl } from '../../../shared/net/hostGuard.js';
 import { CommerceError } from '../../../shared/commerce/types.js';
 import { resolvePluginAvailability } from '../plugins/availability.js';
 import { installPlugin, setInstallationStatus } from '../plugins/state.js';
-import { deleteConnection, deleteSyncJobs } from './connectionData.js';
-import { readInstallationSecret, revokeInstallationSecrets, storeInstallationSecret } from './credentials.js';
+import { deleteCatalogueCopy, deleteConnection, deleteSyncJobs, dropStoreData, resetSyncCursor } from './connectionData.js';
+import { writeConnectionState } from './connectionState.js';
+import { hasInstallationSecret, readInstallationSecret, revokeInstallationSecrets, storeInstallationSecret } from './credentials.js';
 import { getProviderDescriptor, isKnownProvider, type ProviderDescriptor } from './connectors/registry.js';
 import { OpenCartConnector, claimUpdateNudge, isOlderConnector } from './connectors/opencart.js';
 import { writeCommerceAudit } from './audit.js';
 import { dialectFromRedirectUri, isKnownProtocolVersion } from './pluginDialect.js';
+import { StoreAnswerError, failedCheck, stateFields, type StoreCheck } from './storeAnswer.js';
+import { TokenBucketLimiter } from './whmcs/guard.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
 
 const PAIRING_TTL_MS = 10 * 60 * 1000;
@@ -352,16 +355,20 @@ export async function clearUnprovenStoreClaims(
   const sb = getServiceClient(config);
   const { data: holders, error } = await sb
     .from('commerce_connections')
-    .select('id, workspace_id, installation_id, last_success_at')
+    .select('id, workspace_id, installation_id, last_success_at, revoked_at')
     .eq('provider_type', input.providerType)
-    .eq('store_id', input.storeId)
-    .is('revoked_at', null);
+    .eq('store_id', input.storeId);
   if (error) throw new Error(`store claim lookup failed: ${error.message}`);
 
   const revoked: string[] = [];
-  for (const holder of (holders ?? []) as Array<{ id: string; workspace_id: string; installation_id: string; last_success_at: string | null }>) {
+  for (const holder of (holders ?? []) as StoreClaim[]) {
     // The workspace's own connection is the one this pairing updates.
     if (holder.workspace_id === input.workspaceId) continue;
+    if (holder.revoked_at) {
+      // Its key goes last: while that is on file, what the claim left was not all taken away.
+      if (await hasInstallationSecret(config, holder.installation_id)) await clearClaimRemains(config, holder);
+      continue;
+    }
     if (holder.last_success_at) {
       throw new PairingError('store_already_connected', 'this store is connected to another workspace; disconnect it there first');
     }
@@ -378,19 +385,32 @@ export async function clearUnprovenStoreClaims(
       throw new PairingError('store_already_connected', 'this store is connected to another workspace; disconnect it there first');
     }
     revoked.push(holder.id);
-    publishCacheInvalidation([`widget:${holder.workspace_id}`]);
-    await revokeInstallationSecrets(config, holder.installation_id);
-    await setInstallationStatus(config, holder.installation_id, 'uninstalled');
-    await sb.from('commerce_sync_jobs').delete().eq('connection_id', holder.id).in('status', ['queued', 'running']);
-    await writeCommerceAudit(config, {
-      workspaceId: holder.workspace_id,
-      userId: null,
-      action: 'commerce.connection.unproven_claim_revoked',
-      entityType: 'commerce_connection',
-      entityId: holder.id,
-    });
+    await clearClaimRemains(config, holder);
   }
   return { revoked };
+}
+
+interface StoreClaim {
+  id: string;
+  workspace_id: string;
+  installation_id: string;
+  last_success_at: string | null;
+  revoked_at: string | null;
+}
+
+/** What a revoked claim leaves behind. Cut off before the key is gone, it is done again when the shop asks again. */
+async function clearClaimRemains(config: ServerConfig, claim: StoreClaim): Promise<void> {
+  publishCacheInvalidation([`widget:${claim.workspace_id}`]);
+  await dropStoreData(config, { workspaceId: claim.workspace_id, connectionId: claim.id });
+  await setInstallationStatus(config, claim.installation_id, 'uninstalled');
+  await revokeInstallationSecrets(config, claim.installation_id);
+  await writeCommerceAudit(config, {
+    workspaceId: claim.workspace_id,
+    userId: null,
+    action: 'commerce.connection.unproven_claim_revoked',
+    entityType: 'commerce_connection',
+    entityId: claim.id,
+  });
 }
 
 /**
@@ -458,19 +478,24 @@ export async function exchangePairingCode(
 
   const installation = await installPlugin(config, data.workspace_id, descriptor.pluginId, data.authorized_by, installationKeyOf(descriptor, storeId));
   // The connection this installation already has, working or not. It is only
-  // kept for the same store, minus a sync waiting for its next try, which
-  // would keep the first one after this from being queued. Another store
-  // starts on a row of its own.
+  // kept for the same store, and its next sync starts afresh: a job waiting
+  // for its next try would keep that sync from being queued, and a run that
+  // was cut off may have left its place in the middle of the catalogue. What
+  // a disconnect could not delete goes now, before the store is a live one
+  // again (sync.ts, pruneLeftProducts). Another store starts on a row of its own.
   const { data: previous, error: previousError } = await sb
     .from('commerce_connections')
-    .select('id, store_id')
+    .select('id, store_id, revoked_at')
     .eq('workspace_id', data.workspace_id)
     .eq('installation_id', installation.id)
     .maybeSingle();
   if (previousError) throw new Error(`commerce connection read failed: ${previousError.message}`);
   const sameStore = previous?.store_id === storeId;
-  if (previous) {
-    await (sameStore ? deleteSyncJobs : deleteConnection)(config, { workspaceId: data.workspace_id, connectionId: previous.id });
+  const before = { workspaceId: data.workspace_id, connectionId: previous?.id };
+  if (previous && !sameStore) await deleteConnection(config, before);
+  if (sameStore) {
+    await deleteSyncJobs(config, before);
+    await (previous.revoked_at ? deleteCatalogueCopy : resetSyncCursor)(config, before);
   }
   const installationSecret = base64url(randomBytes(32));
   await storeInstallationSecret(config, installation.id, installationSecret);
@@ -493,6 +518,9 @@ export async function exchangePairingCode(
         health: 'reconnecting',
         last_error_code: null,
         last_error_at: null,
+        // A new key: whatever was proven with the last one says nothing about this one.
+        rotated_at: new Date().toISOString(),
+        last_success_at: null,
         catalog_ready: false,
         revoked_at: null,
         ...(descriptor.providerType === 'opencart' ? { external_store_id: data.external_store_id, platform_version: data.platform_version ?? null } : {}),
@@ -528,28 +556,6 @@ export async function exchangePairingCode(
   };
 }
 
-/** What a check of the store found. */
-export interface StoreCheck {
-  health: string;
-  /** Why the store cannot be used as it is (shared/plugins/errorCodes.ts); null while it works. */
-  error: string | null;
-}
-
-/** The store did not answer, or refused. */
-function failedCheck(err: unknown): StoreCheck {
-  const code = err instanceof CommerceError ? err.code : 'commerce_live_unavailable';
-  // Refused outright: the key is wrong, which waiting does not repair.
-  if (code === 'commerce_permission_denied') return { health: 'authentication_error', error: code };
-  // The site is there and our address on it is not: the plugin is switched off or was removed.
-  if (code === 'product_not_found' || code === 'resource_not_found') return { health: 'offline', error: 'store_plugin_inactive' };
-  return { health: 'offline', error: code };
-}
-
-/** An error is kept only as long as the state it explains. */
-function checkFields(check: StoreCheck, now: string) {
-  return { health: check.health, last_error_code: check.error, last_error_at: check.error ? now : null };
-}
-
 interface CheckedConnection {
   id: string;
   installation_id: string;
@@ -562,6 +568,7 @@ interface CheckedConnection {
   external_store_id: string | null;
   platform_version: string | null;
   protocol_version: string | null;
+  rotated_at: string | null;
 }
 
 /** How long after our answer to the exchange the store is asked, and then again while it refuses. */
@@ -571,9 +578,9 @@ const FIRST_CHECK_DELAYS_MS = [500, 3_000, 10_000] as const;
  * The first look at a store that has just been connected. The store gets its
  * key with our answer to the exchange and keeps it a moment after that; asked
  * too early it does not know us yet. Such a refusal is not written down but
- * asked about again: nobody checks a directly queried store later on, and it
- * would stay "needs attention" from the first minute. Until the last try the
- * connection reads `reconnecting`.
+ * asked about again: a directly queried store is not checked on a schedule,
+ * and it would stay "needs attention" from the first minute. Until the last
+ * try the connection reads `reconnecting`.
  */
 export async function firstStoreCheck(
   config: ServerConfig,
@@ -585,6 +592,19 @@ export async function firstStoreCheck(
     const check = await runCapabilityHandshake(config, connectionId, { keepFailure: index === delaysMs.length - 1 });
     if (!check || (check.health !== 'authentication_error' && check.health !== 'offline')) return;
   }
+}
+
+/** However many answers of a store are not its own, it is asked itself once in ten minutes. */
+const rechecks = new TokenBucketLimiter({ capacity: 1, refillPerSecond: 1 / 600, maxKeys: 5_000 });
+
+/**
+ * Something else answered the assistant in the store's place
+ * (isForeignAnswer). A firewall may have refused the visitor's words alone, so
+ * the store is not judged by that answer but asked itself, as patiently as
+ * after a pairing: a check carries nobody's words.
+ */
+export function recheckStore(config: ServerConfig, connectionId: string): void {
+  if (rechecks.take(connectionId)) void firstStoreCheck(config, connectionId).catch(() => {});
 }
 
 /**
@@ -604,7 +624,7 @@ export async function runCapabilityHandshake(
   const sb = getServiceClient(config);
   let query = sb
     .from('commerce_connections')
-    .select('id, installation_id, approved_origin, store_id, provider_type, workspace_id, revoked_at, health, external_store_id, platform_version, protocol_version')
+    .select('id, installation_id, approved_origin, store_id, provider_type, workspace_id, revoked_at, health, external_store_id, platform_version, protocol_version, rotated_at')
     .eq('id', connectionId);
   // A dashboard caller names the workspace it is authorized for; the handshake
   // must then only ever touch that workspace's own connection.
@@ -633,7 +653,6 @@ async function checkStore(
   connection: CheckedConnection,
   keepFailure: boolean,
 ): Promise<StoreCheck> {
-  const sb = getServiceClient(config);
   try {
     const secret = await readInstallationSecret(config, connection.installation_id);
     if (!secret) throw new CommerceError('commerce_permission_denied', 'no installation credential on file');
@@ -681,23 +700,20 @@ async function checkStore(
           ...(handshake.catalogReady === false ? { catalog_ready: false } : {}),
         }
       : { platform_version: handshake.platformVersion };
-    await sb
-      .from('commerce_connections')
-      .update({
-        connector_version: handshake.connectorVersion,
-        capabilities: handshake.capabilities,
-        protocol_version: handshake.protocolVersion,
-        last_seen_at: now,
-        last_success_at: now,
-        ...(handshake.storeName !== undefined ? { store_name: handshake.storeName } : {}),
-        ...providerFields,
-        ...checkFields(check, now),
-      })
-      .eq('id', connection.id);
+    await writeConnectionState(config, connection, {
+      connector_version: handshake.connectorVersion,
+      capabilities: handshake.capabilities,
+      protocol_version: handshake.protocolVersion,
+      last_seen_at: now,
+      last_success_at: now,
+      ...(handshake.storeName !== undefined ? { store_name: handshake.storeName } : {}),
+      ...providerFields,
+      ...stateFields(check, now),
+    });
     return check;
   } catch (err) {
     const check = failedCheck(err);
-    if (keepFailure) await sb.from('commerce_connections').update(checkFields(check, new Date().toISOString())).eq('id', connection.id);
+    if (keepFailure) await writeConnectionState(config, connection, stateFields(check, new Date().toISOString()));
     return check;
   }
 }
@@ -710,7 +726,6 @@ async function checkStore(
  * `stale_origin` and must be reconnected.
  */
 async function checkOpenCartStore(config: ServerConfig, connection: CheckedConnection, keepFailure: boolean): Promise<StoreCheck> {
-  const sb = getServiceClient(config);
   const now = new Date().toISOString();
   try {
     const secret = await readInstallationSecret(config, connection.installation_id);
@@ -737,7 +752,10 @@ async function checkOpenCartStore(config: ServerConfig, connection: CheckedConne
     } catch (err) {
       // Unknown or changed major version: the other route shape, once.
       if (!(err instanceof CommerceError) || err.code !== 'commerce_invalid_response') throw err;
-      handshake = await tryVersion(/^3\./.test(String(connection.platform_version ?? '')) ? '4.1' : '3.0');
+      handshake = await tryVersion(/^3\./.test(String(connection.platform_version ?? '')) ? '4.1' : '3.0').catch((other: unknown) => {
+        // The shop does not know that one: what counts is its answer at the first.
+        throw other instanceof StoreAnswerError && other.status === 404 ? err : other;
+      });
     }
 
     const sameStore = handshake.storeId === String(connection.external_store_id ?? '')
@@ -745,7 +763,7 @@ async function checkOpenCartStore(config: ServerConfig, connection: CheckedConne
     const check: StoreCheck = !isKnownProtocolVersion(handshake.protocolVersion)
       ? { health: 'protocol_mismatch', error: 'protocol_mismatch' }
       : sameStore ? { health: 'connected', error: null } : { health: 'stale_origin', error: 'store_stale_origin' };
-    await sb.from('commerce_connections').update({
+    await writeConnectionState(config, connection, {
       connector_version: handshake.connectorVersion,
       platform_version: handshake.platformVersion,
       capabilities: handshake.capabilities,
@@ -753,24 +771,24 @@ async function checkOpenCartStore(config: ServerConfig, connection: CheckedConne
       last_seen_at: now,
       last_success_at: now,
       last_health_check_at: now,
-      ...checkFields(check, now),
-    }).eq('id', connection.id);
+      ...stateFields(check, now),
+    });
 
     // An older extension that can update itself is asked to (in the
     // background; the store checks the signed release on its own).
     if (check.health === 'connected' && handshake.capabilities.includes('connector.update') && isOlderConnector(handshake.connectorVersion) && claimUpdateNudge(connection.installation_id)) {
-      void requestOpenCartUpdate(sb, connection, secret, handshake.platformVersion ?? connection.platform_version);
+      void requestOpenCartUpdate(config, connection, secret, handshake.platformVersion ?? connection.platform_version);
     }
     return check;
   } catch (err) {
     const check = failedCheck(err);
-    if (keepFailure) await sb.from('commerce_connections').update({ ...checkFields(check, now), last_health_check_at: now }).eq('id', connection.id);
+    if (keepFailure) await writeConnectionState(config, connection, { ...stateFields(check, now), last_health_check_at: now });
     return check;
   }
 }
 
 async function requestOpenCartUpdate(
-  sb: ReturnType<typeof getServiceClient>,
+  config: ServerConfig,
   connection: CheckedConnection,
   secret: string,
   platformVersion: string | null,
@@ -793,7 +811,7 @@ async function requestOpenCartUpdate(
       deadlineAt: Date.now() + 45_000,
     });
     if (result.status === 'updated' && result.to) {
-      await sb.from('commerce_connections').update({ connector_version: result.to }).eq('id', connection.id);
+      await writeConnectionState(config, connection, { connector_version: result.to });
     }
   } catch {
     // The next handshake (or the store's own admin-visit check) tries again.

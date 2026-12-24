@@ -3,17 +3,20 @@
  *
  * The server answers at once when the provider does, and otherwise hands the
  * rest to the channels service (202): the wait goes on here, also when the
- * page is opened again while a connect is still running. A refusal stays in
- * `refusal`, in words, until the next attempt; the form keeps its fields.
+ * page is opened again while a connect is still running. An answer that got
+ * lost says nothing about the connect itself: what the server has now does. A
+ * refusal stays until the next attempt, or until the plugin is connected
+ * after all; the form keeps its fields.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from '@/i18n';
 import {
   PluginApiError, pluginsApi, waitForOperation,
-  type BotConnectResult, type BotCredentialInput, type BotProviderId, type TelegramStatus,
+  type BotCredentialInput, type BotProviderId, type TelegramStatus,
 } from '@/lib/plugins-api';
 import { toast } from '@/lib/toast';
+import { pluginErrorKeyOf } from '../../../../shared/plugins/errorCodes';
 import { usePluginErrors, type PluginErrorWords } from '../pluginErrors';
 import { accountLabel, isolated } from './messenger';
 import { botStatusKey } from './useBotStatus';
@@ -27,11 +30,22 @@ export interface BotConnect {
   clearRefusal: () => void;
 }
 
-export function useBotConnect({ workspaceId, provider, name, runningOperationId, onChanged }: {
+/** Nothing came back, or only that something broke on the way: the work may have been done all the same. */
+export const isUnanswered = (error: unknown): boolean =>
+  error instanceof PluginApiError && (error.code === 'network' || (error.status >= 500 && !pluginErrorKeyOf(error.code)));
+
+/** What the server has now, after a change whose answer got lost; null after a clear answer, and when nobody answers this either. */
+export async function statusAfter(error: unknown, workspaceId: string, provider: string): Promise<TelegramStatus | null> {
+  return isUnanswered(error) ? pluginsApi.telegramStatus(workspaceId, provider).catch(() => null) : null;
+}
+
+export function useBotConnect({ workspaceId, provider, name, connected, runningOperationId, onChanged }: {
   workspaceId: string;
   provider: string;
   /** The plugin's name in the panel's language. */
   name: string;
+  /** An account is connected already. */
+  connected: boolean;
   /** A connect the server is still working on, as the status says. */
   runningOperationId: string | null;
   onChanged: () => Promise<void>;
@@ -40,90 +54,89 @@ export function useBotConnect({ workspaceId, provider, name, runningOperationId,
   const client = useQueryClient();
   const { words } = usePluginErrors(name);
   const [step, setStep] = useState<BotConnect['step']>('idle');
-  const [refusal, setRefusal] = useState<PluginErrorWords | null>(null);
+  const [refused, setRefused] = useState<{ error: unknown } | null>(null);
   /** The operation waited for, so the status that lists it too does not start a second wait. */
   const followed = useRef<string | null>(null);
-  /** The wait ended without the operation's outcome. */
-  const unsettled = useRef(false);
   const wasRunning = useRef(false);
-  const busy = useRef(false);
   const page = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     page.current = controller;
-    return () => {
-      controller.abort();
-      followed.current = null;
-      busy.current = false;
-    };
+    return () => controller.abort();
   }, []);
 
+  useEffect(() => {
+    if (connected) setRefused(null);
+  }, [connected]);
+
+  /** `begin` answers the operation to wait for, or null when the account is connected already. */
   const finish = useCallback(
-    async (begin: () => Promise<BotConnectResult>, first: BotConnect['step']) => {
+    async (begin: () => Promise<string | null>, first: BotConnect['step']) => {
       const signal = page.current?.signal;
-      busy.current = true;
-      setRefusal(null);
+      setRefused(null);
       setStep(first);
       try {
-        const result = await begin();
-        if ('pending' in result) {
-          followed.current = result.operationId;
-          unsettled.current = true;
+        const operationId = await begin().catch(async (error: unknown) => {
+          const now = await statusAfter(error, workspaceId, provider);
+          if (now?.connecting) return now.connecting.operationId;
+          // With an account connected before, the status cannot tell whether the new credential is in use.
+          if (!connected && now?.integration?.status === 'connected') return null;
+          throw error;
+        });
+        if (operationId) {
+          followed.current = operationId;
           setStep('finishing');
-          const operation = await waitForOperation(workspaceId, result.operationId, { signal });
-          if (operation.status !== 'succeeded' && operation.status !== 'failed') {
-            // Not refused, only slow: the status goes on saying "connecting".
-            if (!signal?.aborted) await onChanged();
-            return false;
-          }
-          unsettled.current = false;
+          const operation = await waitForOperation(workspaceId, operationId, { signal, timeoutMs: Infinity });
           if (operation.status === 'failed') throw new PluginApiError(operation.errorCode ?? 'provider_operation_failed', 0);
+          // The page was left. Whoever opens it again finds the rest in the status.
+          if (operation.status !== 'succeeded') return false;
         }
         await onChanged();
-        const status = client.getQueryData<TelegramStatus>(botStatusKey(provider, workspaceId));
-        const account = accountLabel(provider, status?.integration?.botUsername, status?.integration?.botName);
+        const integration = client.getQueryData<TelegramStatus>(botStatusKey(provider, workspaceId))?.integration;
+        const account = accountLabel(provider, integration?.botUsername, integration?.botName);
         toast.success(t('plugins.page.connected', { name }), {
           description: account ? t('plugins.messenger.connect.connectedAs', { account: isolated(account) }) : undefined,
         });
         return true;
       } catch (error) {
-        if (!signal?.aborted) setRefusal(words(error));
+        if (!signal?.aborted) setRefused({ error });
         // What the attempt left behind (an address to enter, an earlier problem) is the server's to say.
         void onChanged();
         return false;
       } finally {
-        busy.current = false;
         setStep('idle');
       }
     },
-    [client, name, onChanged, provider, t, words, workspaceId],
+    [client, connected, name, onChanged, provider, t, workspaceId],
   );
 
   const connect = useCallback(
     (credential: BotCredentialInput[BotProviderId]) =>
-      finish(() => pluginsApi.botConnect(workspaceId, provider as BotProviderId, credential), 'checking'),
+      finish(async () => {
+        const result = await pluginsApi.botConnect(workspaceId, provider as BotProviderId, credential);
+        return 'pending' in result ? result.operationId : null;
+      }, 'checking'),
     [finish, provider, workspaceId],
   );
 
   useEffect(() => {
-    if (runningOperationId && followed.current !== runningOperationId && !busy.current) {
-      followed.current = runningOperationId;
-      void finish(async () => ({ ok: false, pending: true, operationId: runningOperationId }), 'finishing');
-    }
-    if (wasRunning.current && !runningOperationId) {
-      // It ended, maybe after the wait here was given up: the whole page has news.
-      if (unsettled.current) setRefusal(null);
-      unsettled.current = false;
-      void onChanged();
-    }
+    const ended = wasRunning.current && !runningOperationId;
     wasRunning.current = !!runningOperationId;
-  }, [runningOperationId, finish, onChanged]);
+    if (step !== 'idle') {
+      // Listed while one is being worked on here: it is that one.
+      if (runningOperationId) followed.current = runningOperationId;
+    } else if (ended) {
+      void onChanged();
+    } else if (runningOperationId && followed.current !== runningOperationId) {
+      void finish(async () => runningOperationId, 'finishing');
+    }
+  }, [runningOperationId, step, finish, onChanged]);
 
   return {
-    step: step === 'idle' && runningOperationId ? 'finishing' : step,
-    refusal,
+    step: step === 'idle' && runningOperationId && !refused ? 'finishing' : step,
+    refusal: refused && words(refused.error),
     connect,
-    clearRefusal: useCallback(() => setRefusal(null), []),
+    clearRefusal: useCallback(() => setRefused(null), []),
   };
 }

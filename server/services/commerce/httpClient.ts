@@ -6,6 +6,7 @@
  */
 import { checkOutboundUrl } from '../../../shared/net/hostGuard.js';
 import { CommerceError } from '../../../shared/commerce/types.js';
+import { StoreAnswerError } from './storeAnswer.js';
 
 const CONNECT_TIMEOUT_MS = 4_000;
 const TOTAL_TIMEOUT_MS = 8_000;
@@ -15,7 +16,8 @@ const MAX_RETRIES = 1; // idempotent GET-shaped reads only
 export interface CommerceHttpRequest {
   url: string;
   method: 'GET' | 'POST';
-  headers: Record<string, string>;
+  /** A function is called for every attempt: a retry needs a nonce of its own, for a store refuses one it has seen. */
+  headers: Record<string, string> | (() => Record<string, string>);
   body?: string;
   /** Only GET-shaped reads may be retried — never a mutating call. */
   retryable?: boolean;
@@ -41,7 +43,10 @@ async function fetchOnce(req: CommerceHttpRequest): Promise<CommerceHttpResponse
   // `=== false` (not `!check.ok`) — with this repo's strictNullChecks:false,
   // negating a boolean discriminant does not narrow the union and `.reason`
   // would fail to type-check on the `{ ok: false; reason }` branch.
-  if (check.ok === false) throw new CommerceError('commerce_invalid_response', `blocked outbound url: ${check.reason}`);
+  if (check.ok === false) {
+    // A name that no longer resolves is a site that is gone, not one whose answer cannot be read.
+    throw new CommerceError(check.reason === 'dns_failure' ? 'commerce_live_unavailable' : 'commerce_invalid_response', `blocked outbound url: ${check.reason}`);
+  }
 
   const controller = new AbortController();
   const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? TOTAL_TIMEOUT_MS, TOTAL_TIMEOUT_MS));
@@ -50,19 +55,20 @@ async function fetchOnce(req: CommerceHttpRequest): Promise<CommerceHttpResponse
   try {
     const res = await fetch(req.url, {
       method: req.method,
-      headers: req.headers,
+      headers: typeof req.headers === 'function' ? req.headers() : req.headers,
       body: req.body,
       redirect: 'manual', // a redirect is never followed — see SECURITY.md
       signal: controller.signal,
     });
 
     if (res.status >= 300 && res.status < 400) {
-      throw new CommerceError('commerce_invalid_response', 'unexpected redirect from plugin origin');
+      throw new StoreAnswerError('commerce_invalid_response', res.status, null, 'unexpected redirect from plugin origin');
     }
 
     const contentType = res.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
-      throw new CommerceError('commerce_invalid_response', `unexpected content-type: ${contentType}`);
+      // The web server's own page, not our plugin: an error or maintenance page is a site that is down.
+      throw new StoreAnswerError(res.status >= 500 ? 'commerce_live_unavailable' : 'commerce_invalid_response', res.status, null, `unexpected content-type: ${contentType}`);
     }
 
     const reader = res.body?.getReader();
@@ -86,7 +92,7 @@ async function fetchOnce(req: CommerceHttpRequest): Promise<CommerceHttpResponse
     try {
       json = text ? JSON.parse(text) : null;
     } catch {
-      throw new CommerceError('commerce_invalid_response', 'invalid JSON from plugin origin');
+      throw new StoreAnswerError('commerce_invalid_response', res.status, null, 'invalid JSON from plugin origin');
     }
 
     return { status: res.status, json, bytes: received };

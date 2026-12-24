@@ -308,7 +308,8 @@ export async function connectPreflight(
   input: { operationId: string; botId: string },
 ): Promise<ConnectPreflight> {
   const operation = await getOperation(config, input.operationId);
-  if (!operation || operation.operation !== 'connect') {
+  // One that is over (another run of its job was quicker) claims nothing more.
+  if (operation?.operation !== 'connect' || !isOpen(operation)) {
     throw new TelegramConnectError('unknown_operation', 'connect operation not found');
   }
   const integration = operation.integration_id ? await getIntegrationById(config, operation.integration_id) : null;
@@ -382,6 +383,9 @@ export async function providerWebhookContract(
   }
   const integration = operation.integration_id ? await getIntegrationById(config, operation.integration_id) : null;
   if (!integration) throw new TelegramConnectError('no_integration', 'integration not found');
+  // Let go while the repair waited: the credential still kept for the clean-up
+  // is the former bot's, and the address already the next one's.
+  if (!isChannelLinked(integration)) throw new TelegramConnectError('not_connected', 'No account is connected');
 
   const hasToken = await hasPluginSecret(config, integration.installation_id, keys(integration.provider).live).catch(
     () => false,
@@ -673,9 +677,9 @@ export async function requestTelegramDisconnect(
   const manual = hasManualWebhook(integration.provider);
   await dropStagedSecrets(config, installationId, integration.provider);
   await dropSignIn(config, installationId, integration.provider);
-  await releaseProviderAccount(config, integration.id).catch(() => {});
   await updateIntegration(config, integration.id, {
     status: 'disconnected',
+    external_account_id: null,
     ...(manual ? {} : { webhook_registered_at: null, webhook_verified_at: null }),
     last_inbound_at: null,
     last_outbound_at: null,
@@ -871,7 +875,13 @@ export async function confirmManualWebhook(
   await updateIntegration(config, integration.id, {
     webhook_registered_at: now,
     webhook_verified_at: now,
-    metadata: { ...integration.metadata, webhook_confirmed_at: now },
+    metadata: {
+      ...integration.metadata,
+      webhook_confirmed_at: now,
+      // Entered before the next account is connected, it counts for that one:
+      // connectedRow forgets it only when the account is another than before.
+      ...(isChannelLinked(integration) ? {} : { last_account_id: null }),
+    },
   });
   return true;
 }

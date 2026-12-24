@@ -3,10 +3,12 @@
  * numbered steps, with the live piece each step needs inside it (the form,
  * the addresses to copy, the download).
  *
- * The pieces work without the words: while the guide loads, or if it cannot
- * be loaded, they are shown on their own, so nobody is kept from connecting.
+ * The pieces work without the words: when the guide cannot be loaded, or takes
+ * long, they are shown on their own, so nobody is kept from connecting. They
+ * stay there when it arrives after all: a field that moves while somebody is
+ * typing in it loses what comes next.
  */
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Check, ClipboardCheck, ListChecks, RefreshCw } from 'lucide-react';
 import { Panel, SectionHeading } from '@/features/calls/callCenterUi';
 import { Button } from '@/components/ui/button';
@@ -72,6 +74,9 @@ export function SetupSteps({ steps, slots = {}, done = {} }: {
   );
 }
 
+/** How long the pieces wait for the words. */
+const GUIDE_FIRST_MS = 4_000;
+
 export function SetupGuide({ pluginId, params, slots = {}, done }: {
   pluginId: string;
   params?: PluginGuideParams;
@@ -80,40 +85,49 @@ export function SetupGuide({ pluginId, params, slots = {}, done }: {
 }) {
   const { t } = useTranslation();
   const { guide, isLoading, isError, retry } = usePluginGuide(pluginId, params);
-
-  if (!guide) {
-    const pieces = Object.entries(slots).filter(([, piece]) => piece);
-    return (
-      <div className="space-y-4">
-        {isLoading && <Skeleton className="h-28 rounded-xl" />}
-        {isError && (
-          <Panel className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-muted-foreground">{t('plugins.guide.loadFailed')}</p>
-            <Button type="button" variant="outline" size="sm" onClick={retry}>
-              <RefreshCw className="me-2 h-4 w-4" aria-hidden />
-              {t('plugins.guide.retry')}
-            </Button>
-          </Panel>
-        )}
-        {pieces.map(([slot, piece]) => <Panel key={slot}>{piece}</Panel>)}
-      </div>
-    );
-  }
+  const [onTheirOwn, setOnTheirOwn] = useState(false);
+  const waiting = !guide && isLoading;
+  if (!guide && !isLoading && !onTheirOwn) setOnTheirOwn(true);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setOnTheirOwn(true), GUIDE_FIRST_MS);
+    return () => window.clearTimeout(timer);
+  }, [waiting]);
 
   return (
     <div className="space-y-4">
-      <Panel className="space-y-3.5 sm:p-5">
-        <SectionHeading icon={ClipboardCheck} title={t('plugins.guide.requirements')} tone="info" />
-        <GuideList items={guide.requirements} />
-      </Panel>
-      <Panel className="space-y-5 sm:p-5">
-        <SectionHeading icon={ListChecks} title={t('plugins.guide.steps')} />
-        <SetupSteps steps={guide.steps} slots={slots} done={done} />
-      </Panel>
-      <Panel className="space-y-3.5 sm:p-5">
-        <SectionHeading icon={Check} title={t('plugins.guide.check')} tone="success" />
-        <GuideList items={guide.check} />
-      </Panel>
+      {!guide && isError && (
+        <Panel className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">{t('plugins.guide.loadFailed')}</p>
+          <Button type="button" variant="outline" size="sm" onClick={retry}>
+            <RefreshCw className="me-2 h-4 w-4" aria-hidden />
+            {t('plugins.guide.retry')}
+          </Button>
+        </Panel>
+      )}
+      {onTheirOwn && Object.entries(slots).filter(([, piece]) => piece).map(([slot, piece]) => <Panel key={slot}>{piece}</Panel>)}
+      {waiting && (
+        <div className="space-y-4" aria-busy>
+          <Skeleton className="h-28 rounded-xl" />
+          <Skeleton className="h-72 rounded-xl" />
+        </div>
+      )}
+      {guide && (
+        <>
+          <Panel className="space-y-3.5 sm:p-5">
+            <SectionHeading wrap icon={ClipboardCheck} title={t('plugins.guide.requirements')} tone="info" />
+            <GuideList items={guide.requirements} />
+          </Panel>
+          <Panel className="space-y-5 sm:p-5">
+            <SectionHeading wrap icon={ListChecks} title={t('plugins.guide.steps')} />
+            <SetupSteps steps={guide.steps} slots={onTheirOwn ? {} : slots} done={done} />
+          </Panel>
+          <Panel className="space-y-3.5 sm:p-5">
+            <SectionHeading wrap icon={Check} title={t('plugins.guide.check')} tone="success" />
+            <GuideList items={guide.check} />
+          </Panel>
+        </>
+      )}
     </div>
   );
 }

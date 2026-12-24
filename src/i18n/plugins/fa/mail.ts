@@ -37,6 +37,7 @@ export const pluginsMailFa: typeof pluginsMailEn = {
     openInbox: 'باز کردن صندوق ایمیل',
     reconnect: 'اتصال مجدد',
     reconnectHint: 'در صفحهٔ ورود، دوباره همان صندوق ایمیل را انتخاب کنید.',
+    wasDisconnected: 'اتصال این صندوق به فضای کاری قطع شده است. دوباره آن را وصل کنید تا ایمیل‌هایتان را همین‌جا بخوانید و پاسخ دهید.',
     disconnect: 'قطع اتصال',
     disconnectTitle: 'اتصال {{name}} قطع شود؟',
     disconnectBody: 'برای استفادهٔ دوباره باید آن را از نو وصل کنید.',

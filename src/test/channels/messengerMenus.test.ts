@@ -22,6 +22,11 @@ vi.mock('../../../server/services/platformRegion.js', async (importOriginal) => 
   ...(await importOriginal<typeof import('../../../server/services/platformRegion.js')>()),
   getPlatformAllowedLocales: async () => ['en'],
 }));
+const routed = vi.hoisted(() => vi.fn(async () => ({ outcome: 'assigned_auto', assignedTo: 'ali' })));
+vi.mock('../../../server/services/chatRouting.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/chatRouting.js')>()),
+  routeConversationToOperator: routed,
+}));
 
 const { normalizeTelegramUpdate, pressedButtonAsMessage } = await import('../../../server/services/channels/telegram/normalize.js');
 const { whatsappToBotUpdates } = await import('../../../server/services/channels/whatsapp/toBotUpdate.js');
@@ -60,6 +65,7 @@ beforeEach(() => {
   holder.db = db;
   departments.visible = [{ id: 'sales', name: 'Sales' }, { id: 'help', name: 'Support' }];
   clearPluginPauseCache();
+  routed.mockClear();
 });
 
 describe('a pressed button of WhatsApp or Instagram', () => {
@@ -144,6 +150,8 @@ describe('the keyboard under the customer’s text field', () => {
     expect(away('We are closed. '.repeat(4) + 'Please come back in the morning.')).toBe('We are closed. We are closed. We are closed. We are closed');
     expect(away('Closed. Please come back tomorrow morning between nine and twelve o’clock')).toBe('Closed. Please come back tomorrow morning between nine and…');
     expect(away('Closed until nine')).toBe('Closed until nine');
+    // A flower is two characters long: never half of one, which the database refuses.
+    expect(away('🌸'.repeat(40))).toBe(`${'🌸'.repeat(31)}…`);
   });
 });
 
@@ -151,6 +159,15 @@ const changes = () => db.rpcs.filter((call) => call.fn === 'patch_conversation_m
 
 describe('the department question', () => {
   const ask = (provider: string) => resolveDepartmentPickerScreen(config, { provider, settings, workspaceId: WS, conversationId: 'c-1', locale: 'en' });
+  /** As migration 135 does: the new metadata, or nothing where there is no such conversation. */
+  const patchesMetadata = () => {
+    db.rpc = (fn, args) => {
+      const row = fn === 'patch_conversation_metadata' ? rows('conversations').find((one) => one.id === args.p_conversation_id) : null;
+      if (!row) return { data: null, error: null };
+      row.metadata = { ...(row.metadata as Row), ...(args.p_patch as Row) };
+      return { data: row.metadata, error: null };
+    };
+  };
 
   it.each(['bale', 'whatsapp', 'instagram'])('is stored on the very chat it was answered in (%s)', async (provider) => {
     connected(provider);
@@ -168,9 +185,9 @@ describe('the department question', () => {
 
   describe('whose answer comes late', () => {
     const said = () => rows('channel_jobs').flatMap((job) => (job.payload as { actions: Array<{ text?: string }> }).actions).map((action) => action.text ?? '').join('\n');
-    const answer = (from: Row = {}, chat = '55') => handleTelegramCallbackQuery(config, {
+    const answer = (from: Row = {}, chat = '55', data = 'tg:dept:sales') => handleTelegramCallbackQuery(config, {
       workspaceId: WS, provider: 'whatsapp',
-      update: { callback_query: { id: 'q', data: 'tg:dept:sales', from: { language_code: 'en', ...from }, message: { message_id: 9, chat: { id: chat } } } },
+      update: { callback_query: { id: 'q', data, from: { language_code: 'en', ...from }, message: { message_id: 9, chat: { id: chat } } } },
     });
     const chat = () => rows('conversations')[0];
 
@@ -179,13 +196,7 @@ describe('the department question', () => {
       rows('plugin_secrets')[0].secret_key = botProvider('whatsapp').secretKeys.live;
       Object.assign(chat(), { contact_id: 'sara', metadata: { ...(chat().metadata as Row), channel_integration_id: 'int-1' } });
       rows('contacts').push({ id: 'sara', workspace_id: WS, metadata: { channel: 'whatsapp', channel_user_ref: 'US.1349' } });
-      // As migration 135 does: the new metadata, or nothing where there is no such conversation.
-      db.rpc = (fn, args) => {
-        const row = fn === 'patch_conversation_metadata' ? rows('conversations').find((one) => one.id === args.p_conversation_id) : null;
-        if (!row) return { data: null, error: null };
-        row.metadata = { ...(row.metadata as Row), ...(args.p_patch as Row) };
-        return { data: row.metadata, error: null };
-      };
+      patchesMetadata();
     });
 
     it('after a colleague resolved the chat is stored and confirmed', async () => {
@@ -212,6 +223,48 @@ describe('the department question', () => {
       expect(changes()).toEqual([]);
       expect(said()).toContain(resolveLocalizedMessage(settings, 'en', 'menuHint', 'en').slice(0, 20));
       expect(said()).not.toContain('Connected to');
+    });
+
+    it.each(['tg:dept', 'tg:dept:sales'])('when no department is left brings the menu, not silence (%s)', async (tapped) => {
+      departments.visible = [];
+      await answer({}, '55', tapped);
+      expect(changes()).toEqual([]);
+      expect(said()).toContain(resolveLocalizedMessage(settings, 'en', 'menuHint', 'en').slice(0, 20));
+    });
+  });
+
+  describe('decides whose chat it is', () => {
+    const chat = () => rows('conversations')[0];
+    const choose = () => handleTelegramCallbackQuery(config, {
+      workspaceId: WS, provider: 'whatsapp',
+      update: { callback_query: { id: 'q', data: 'tg:dept:sales', from: { language_code: 'en' }, message: { message_id: 9, chat: { id: '55' } } } },
+    });
+
+    beforeEach(() => {
+      connected('whatsapp');
+      rows('plugin_secrets')[0].secret_key = botProvider('whatsapp').secretKeys.live;
+      patchesMetadata();
+    });
+
+    it('so nobody is given it before the answer, for two minutes at most', async () => {
+      const asked = Date.now();
+      await ask('whatsapp');
+      expect(chat().metadata).toMatchObject({ department_pending: 'true', routing_pending: true });
+      const [wait] = db.rpcs.filter(({ fn }) => fn === 'chat_routing_defer_prechat');
+      expect(Math.round((Date.parse(String(wait.args.p_deadline)) - asked) / 60_000)).toBe(2);
+
+      await choose();
+      expect(chat().metadata).toMatchObject({ department_id: 'sales' });
+      expect(routed).toHaveBeenCalledWith(config, { workspaceId: WS, conversationId: 'c-1' });
+    });
+
+    it('unless somebody has it already', async () => {
+      chat().assigned_to = 'ali';
+      await ask('whatsapp');
+      await choose();
+      expect(chat().metadata).toMatchObject({ department_id: 'sales' });
+      expect(chat().metadata).not.toHaveProperty('routing_pending');
+      expect(routed).not.toHaveBeenCalled();
     });
   });
 
@@ -284,22 +337,72 @@ describe('a list longer than one screen', () => {
       id: `q-${n}`, workspace_id: WS, enabled: true, locale: 'en', updated_at: '2026-01-01', question: `Question ${n + 1}: may I change my delivery address?`, answer: `Answer ${n + 1}`,
     }));
     const pages = await everyPage(provider, 'tg:faq');
-    const questions = pages.flatMap((page) => page.buttons.filter(({ data }) => /^tg:faq:\d+$/.test(data)));
-    expect(questions.map(({ data }) => data)).toEqual(Array.from({ length: 45 }, (_, n) => `tg:faq:${n}`));
+    const questions = pages.flatMap((page) => page.buttons.filter(({ data }) => data.startsWith('tg:faq:q:')));
+    expect(questions.map(({ data }) => data)).toEqual(Array.from({ length: 45 }, (_, n) => `tg:faq:q:q-${n}`));
     for (const page of pages) {
       expect(page.buttons.length).toBeLessThanOrEqual(botProvider(provider).maxButtonsPerScreen);
       expect(page.buttons.at(-1)).toMatchObject({ data: 'tg:menu' });
       // Whole on the button, or in the text above it under the same number.
       for (const { title, data } of page.buttons.filter((button) => questions.includes(button))) {
-        const number = Number(data.split(':')[2]) + 1;
+        const number = Number(data.split('q-')[1]) + 1;
         expect(title).toMatch(new RegExp(`^${number}\\. Question`));
         expect(`${title}\n${page.text}`).toContain(`${number}. Question ${number}: may I change my delivery address?`);
       }
     }
     // From an answer back to the page it was opened on.
-    const last = await tap(provider, 'tg:faq:44');
+    const last = await tap(provider, 'tg:faq:q:q-44');
     expect(last.text).toContain('Answer 45');
     expect(last.buttons[0].data).toBe(`tg:faq:p:${pages.length - 1}`);
+  });
+
+  it('opens the question that was pressed, whatever the workspace wrote since', async () => {
+    withMenu('telegram');
+    const written = (id: string, updated_at: string) => ({
+      id, workspace_id: WS, enabled: true, locale: 'en', updated_at, question: `About ${id}?`, answer: `All about ${id}.`,
+    });
+    db.tables.ai_agent_qna = [written('delivery', '2026-01-02'), written('returns', '2026-01-01')];
+    const { buttons: [delivery, returns] } = await tap('telegram', 'tg:faq');
+    db.tables.ai_agent_qna = [written('returns', '2026-01-04'), written('payment', '2026-01-03'), written('delivery', '2026-01-02')];
+    expect((await tap('telegram', delivery.data)).text).toContain('All about delivery.');
+    expect((await tap('telegram', returns.data)).text).toContain('All about returns.');
+    // Gone since: the list. And a button from when they went by their place.
+    db.tables.ai_agent_qna.shift();
+    expect((await tap('telegram', returns.data)).buttons.map(({ title }) => title)).toEqual(['1. About payment?', '2. About delivery?', expect.any(String)]);
+    expect((await tap('telegram', 'tg:faq:1')).text).toContain('All about delivery.');
+  });
+
+  it.each(['telegram', 'whatsapp', 'instagram'])('has no half of an emoji where a text was cut: the database takes no job with one (%s)', async (provider) => {
+    withMenu(provider);
+    // An emoji is two characters long, so each cut meets one of these two in its middle.
+    const long = (first: string) => `${first}${'🌸'.repeat(4000)}`;
+    db.tables.ai_agent_qna = ['', 'a'].map((first, n) => ({
+      id: `q-${n}`, workspace_id: WS, enabled: true, locale: 'en', updated_at: '2026-01-01', question: long(first), answer: long(first),
+    }));
+    db.tables.knowledge_base_articles = ['', 'a'].flatMap((first, n) => [
+      { id: `whole-${n}`, workspace_id: WS, status: 'published', locale: 'en', updated_at: '2026-01-01', title: long(first), excerpt: '', content: `<p>${long(first)}</p>` },
+      { id: `short-${n}`, workspace_id: WS, status: 'published', locale: 'en', updated_at: '2026-01-01', title: 'x', excerpt: long(first), content: '' },
+    ]);
+    for (const data of ['tg:faq', 'tg:faq:0', 'tg:faq:1', 'tg:kb', ...['whole', 'short'].flatMap((id) => [`tg:kb:a:${id}-0`, `tg:kb:a:${id}-1`])]) {
+      await tap(provider, data);
+      const [sent] = rows('channel_jobs').map((job) => JSON.stringify(job.payload));
+      expect(sent, data).toContain('🌸🌸🌸');
+      expect(sent, data).not.toMatch(/\\ud[89a-f]/);
+    }
+  });
+
+  it('opens an article as it was written, without the marks of its HTML', async () => {
+    withMenu('telegram');
+    const article = (id: string, content: string) => ({
+      id, workspace_id: WS, status: 'published', locale: 'en', updated_at: '2026-01-01', title: 'Terms & prices', excerpt: '', content,
+    });
+    db.tables.knowledge_base_articles = [
+      article('a-1', '<h2>Terms &amp; Conditions</h2><p>Dial&nbsp;<strong>*780*1#</strong> or write to my_shop@example.com.</p><ul><li><p>5 &lt; 10</p></li></ul>'),
+      article('a-2', '# Prices\n\n**Free** for [everybody](https://example.com)'),
+    ];
+    expect((await tap('telegram', 'tg:kb:a:a-1')).text)
+      .toBe('<b>Terms &amp; prices</b>\n\nTerms &amp; Conditions\nDial *780*1# or write to my_shop@example.com.\n• 5 &lt; 10');
+    // Markdown, as older articles are written.
+    expect((await tap('telegram', 'tg:kb:a:a-2')).text).toBe('<b>Terms &amp; prices</b>\n\nPrices\n\nFree for everybody');
   });
 
   it('fits on one screen where it can', async () => {
@@ -365,6 +468,23 @@ describe('the AI hands over while nobody is there', () => {
       parseTelegramSettings({ locales: { en: { offlineNotice: 'We are away until nine.' } } }), 'en', 'offlineNotice', 'en',
     ));
     expect(text).toContain('We are away until nine.');
+  });
+});
+
+describe('what a queued request may hold', () => {
+  const TOKEN = '123456789:AAHfiqksKZ8WmR2zSjiQ7_v4TMAKdiHm9T0';
+  const ask = (request: Record<string, unknown>) => requestProviderOperation(config, {
+    provider: 'bale', operation: 'media_fetch', workspaceId: WS, integrationId: 'int-1', installationId: null, request,
+  });
+
+  it('never a credential of ours', async () => {
+    await expect(ask({ message_id: 'm-1', note: TOKEN })).rejects.toThrow('credential');
+    expect(rows('channel_provider_operations')).toEqual([]);
+  });
+
+  it('but an id the messenger gave a file, even one written like a token', async () => {
+    await ask({ message_id: 'm-1', attachments: [{ file_id: TOKEN, kind: 'photo' }] });
+    expect(rows('channel_provider_operations')).toMatchObject([{ request: { attachments: [{ file_id: TOKEN }] } }]);
   });
 });
 

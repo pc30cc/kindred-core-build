@@ -28,6 +28,7 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       stale_origin: 'Mağaza adresi değişti',
       offline: 'Ulaşılamıyor',
       disconnected: 'Bağlantı kesildi',
+      unanswered: 'Son denemede yanıt vermedi',
     },
     facts: {
       address: 'Adres',
@@ -47,9 +48,10 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       retrying: 'Başarısız oldu, yeniden denenecek',
       failed: 'Başarısız, {{time}}',
       firstTitle: 'Ürünleriniz ilk kez okunuyor',
-      firstBody: 'Büyük mağazalarda daha uzun sürer. Tamamlanana kadar asistan bütün ürünleri bilmeyebilir.',
+      firstBody: 'Büyük mağazalarda daha uzun sürer. Tamamlanana kadar asistan ürün ve sipariş sorularını yanıtlayamaz.',
       failedTitle: 'Ürünleriniz eşitlenemedi',
-      failedBody: 'O zamana kadar asistan en son okuduğu ürünlerle yanıt verir. Yeniden denemek için “Şimdi eşitle”ye basın.',
+      failedBody: 'Asistan en son okuduğu ürünlerle yanıt vermeyi sürdürür. Yeniden denemek için “Şimdi eşitle”ye basın.',
+      firstFailedBody: 'Bu tamamlanana kadar asistan ürün ve sipariş sorularını yanıtlayamaz. 15 dakikada bir kendiliğinden yeniden denenir; hemen denemek için “Şimdi eşitle”ye basın.',
     },
     actions: {
       check: 'Bağlantıyı kontrol et',
@@ -72,11 +74,18 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
     },
     permissions: {
       title: 'Yapay zekâ asistanı neleri okuyabilir',
+      partly: {
+        order_status: 'Yalnızca bir kısmı açık: asistan müşterinin son siparişini bulur, numarasıyla sorulan siparişi bulamaz.',
+        customer_history: 'Yalnızca bir kısmı açık: asistan siparişi numarasıyla bulur, müşterinin son siparişini bulamaz.',
+        switchAgain: 'İkisine de izin vermek için bunu kapatıp yeniden açın.',
+        notInPlan: 'Planınız bunu içermiyor.',
+      },
     },
     disconnect: {
       action: 'Bağlantıyı kes',
       title: '{{name}} bağlantısı kesilsin mi?',
-      body: 'Yapay zekâ asistanı bu siteyi hemen okumayı bırakır. Yalnızca bir süre durdurmak istiyorsanız bunun yerine kapatın.',
+      body: 'Bundan sonra yapay zekâ asistanı bu siteyi okuyamaz.',
+      switchOffInstead: 'Yalnızca bir süre durdurmak istiyorsanız bunun yerine kapatın.',
       copies: 'Bu mağazadan kopyalanan ürünler burada silinir. Mağazanızda hiçbir şey değişmez.',
       stays: 'Konuşmalarınız ve kişileriniz kalır.',
       cancel: 'Bağlı kalsın',
@@ -105,7 +114,7 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       orders: 'Siparişler',
       ordersHint: 'Mağazanızda oturum açmış müşteri kendi siparişini sorabilir. Kimse başkasının siparişini göremez.',
       tracking: 'Kargo takibi',
-      trackingHint: 'Mağazanızda kayıtlıysa o siparişin kargo firması ve takip kodu. Yalnızca siparişler açıkken çalışır.',
+      trackingHint: 'Mağazanızda kayıtlıysa müşterinin siparişinin kargo firması ve takip kodu. Yalnızca siparişler açıkken çalışır.',
     },
   },
   whmcs: {
@@ -198,6 +207,7 @@ export const commerceAuthorizeTr: typeof commerceAuthorizeEn = {
   plans: 'Planları gör',
   retry: 'Yeniden dene',
   loadFailed: 'Bu istek yüklenemedi.',
+  checkFailed: 'Bu çalışma alanı kontrol edilemedi.',
   missing: {
     title: 'Bu bağlantı adresi eksik',
     body: 'Bu sayfayı kendi sitenizden açın: orada eklentimizin bağlanma düğmesine basın.',
@@ -210,12 +220,12 @@ export const commerceAuthorizeTr: typeof commerceAuthorizeEn = {
     title: 'Bu istek daha önce kullanıldı',
     body: 'Az önce onayladıysanız siteniz bağlandı. Yeniden bağlamak için sitenizdeki eklentimizden başlayın.',
   },
-  expired: 'Bu isteğin süresi doldu. WordPress yönetim panelinize dönüp “Connect to {{brandPlugin}}” düğmesine yeniden basın.',
+  expired: 'Bu isteğin süresi doldu. WordPress yönetim panelinize dönüp “Connect to {{label}}” düğmesine yeniden basın.',
   expiredWhmcs: 'Bu isteğin süresi doldu. WHMCS’te Addons → {{addon}} sayfasını açıp “Connect to {{addon}}” düğmesine yeniden basın.',
   expiredOpencart: 'Bu isteğin süresi doldu. OpenCart yönetiminde modülümüzü açıp bağlanma düğmesine yeniden basın.',
   expiredHint: 'Bir istek on dakika geçerlidir.',
   noWorkspace: {
     title: 'Hiçbir çalışma alanına site bağlayamıyorsunuz',
-    body: 'Bunu yalnızca çalışma alanının sahibi veya yöneticisi yapabilir. Sizi yönetici yapmasını isteyin ya da onun hesabıyla giriş yapın; ardından sitenizden yeniden başlayın.',
+    body: 'Bunu yalnızca bir çalışma alanının sahibi veya yöneticisi yapabilir. Birinden siteyi bağlamasını ya da sizi yönetici yapmasını isteyin, sonra sitenizden yeniden başlayın.',
   },
 };

@@ -9,12 +9,15 @@
  * State lives on `conversations.metadata`:
  *   - department_pending: 'true' while the picker is waiting for a tap
  *   - department_id / department_name: the chosen department
+ *   - routing_pending: nobody is given the chat before the tap, for at most
+ *     two minutes: as the widget waits for its form (chatRoutingPrechat.ts)
  *
  * Only chat-capable, visible departments are offered (the same resolver the
  * widget uses), so an empty or unreachable department is never shown.
  */
 
 import type { ServerConfig } from '../../../config.js';
+import { deferRoutingForPrechat } from '../../chatRoutingPrechat.js';
 import { patchConversationMetadata } from '../../conversationMetadata.js';
 import { getServiceClient } from '../../../supabase.js';
 import { recordConversationEvent } from '../../conversationEvents.js';
@@ -67,17 +70,18 @@ function buildDepartmentPicker(
   });
 }
 
-async function readConversationMeta(
+async function readConversation(
   config: ServerConfig,
   conversationId: string,
-): Promise<Record<string, unknown>> {
+): Promise<{ operator: string | null; meta: Record<string, unknown> }> {
   const sb = getServiceClient(config);
   const { data } = await sb
     .from('conversations')
-    .select('metadata')
+    .select('assigned_to, metadata')
     .eq('id', conversationId)
     .maybeSingle();
-  return (data as { metadata?: Record<string, unknown> | null } | null)?.metadata || {};
+  const row = data as { assigned_to?: string | null; metadata?: Record<string, unknown> | null } | null;
+  return { operator: row?.assigned_to ?? null, meta: row?.metadata || {} };
 }
 
 /** Answers whether it was stored. */
@@ -112,7 +116,7 @@ export async function resolveDepartmentPickerScreen(
   },
 ): Promise<TelegramScreen | null> {
   try {
-    const meta = await readConversationMeta(config, args.conversationId);
+    const { operator, meta } = await readConversation(config, args.conversationId);
     if (meta.department_id) return null;
     if (meta.department_pending === 'true') return null;
 
@@ -133,6 +137,7 @@ export async function resolveDepartmentPickerScreen(
     if (!channelHasMenu(args.provider)) return null;
 
     await patchConversationMeta(config, args.conversationId, { department_pending: 'true' });
+    if (!operator) await deferRoutingForPrechat(config, args.workspaceId, args.conversationId);
     return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, { provider: args.provider });
   } catch (err) {
     console.warn('[telegram] department picker error:', err instanceof Error ? err.message : err);
@@ -174,9 +179,9 @@ export async function assignConversationDepartment(
 
 /**
  * Handles a `tg:dept:<id>` inline tap: validates the department is still
- * visible, stores it and returns the confirmation screen. Nobody is promised
- * an answer to a question whose conversation is over: there the main menu
- * asks the customer to write.
+ * visible, stores it, gives a chat that waited for it to that department and
+ * returns the confirmation screen. Nobody is promised an answer to a question
+ * whose conversation is over: there the main menu asks the customer to write.
  */
 export async function applyDepartmentChoice(
   config: ServerConfig,
@@ -196,7 +201,7 @@ export async function applyDepartmentChoice(
   );
   const chosen = visible.find((d) => d.id === args.departmentId);
   if (!chosen) {
-    if (!visible.length) return null;
+    if (!visible.length) return buildMainMenu(args.settings, args.locale, args.fallbackLocale);
     return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, { provider: args.provider });
   }
   const stored = !!args.conversationId && await assignConversationDepartment(config, {
@@ -205,6 +210,11 @@ export async function applyDepartmentChoice(
     department: chosen,
   });
   if (!stored) return buildMainMenu(args.settings, args.locale, args.fallbackLocale);
+  if ((await readConversation(config, args.conversationId)).meta.routing_pending === true) {
+    // chatRouting.ts imports the bot's screens; loaded when first needed.
+    const { routeConversationToOperator } = await import('../../chatRouting.js');
+    void routeConversationToOperator(config, { workspaceId: args.workspaceId, conversationId: args.conversationId });
+  }
   return {
     text: s.confirmed(chosen.name),
     replyMarkup: {
@@ -213,7 +223,11 @@ export async function applyDepartmentChoice(
   };
 }
 
-/** Re-opens the picker (used by the "change department" button), or turns its page. */
+/**
+ * Re-opens the picker (used by the "change department" button), or turns its
+ * page. The button may be older than the departments: with nothing left to
+ * choose from it leads to the main menu, not to silence.
+ */
 export async function reopenDepartmentPicker(
   config: ServerConfig,
   args: { settings: TelegramSettings; workspaceId: string; locale?: string | null; fallbackLocale?: string | null; view: ScreenView },
@@ -221,7 +235,7 @@ export async function reopenDepartmentPicker(
   const visible = await resolveWidgetVisibleDepartments(config, args.workspaceId, 'chat').catch(
     () => [] as VisibleDepartment[],
   );
-  if (visible.length < 2) return null;
+  if (visible.length < 2) return buildMainMenu(args.settings, args.locale, args.fallbackLocale);
   return buildDepartmentPicker(args.settings, visible, args.locale, args.fallbackLocale, args.view);
 }
 

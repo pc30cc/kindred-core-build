@@ -3,7 +3,7 @@
  * A reply longer than one message of Telegram or Bale: it leaves in parts,
  * whole and in order, the keyboard under the last and a file with as much of
  * its text as a caption holds. What the bot shows on its own (a FAQ answer)
- * always fits one message.
+ * always fits one message. A picture that is too large for one goes as a file.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig } from '../../../server/config.js';
@@ -70,6 +70,25 @@ describe.each(Object.entries(HOSTS))('a long reply on %s', (provider, apiRoot) =
   });
 });
 
+describe('a text without a good place to cut', () => {
+  const cut = async (text: string) => {
+    await botApiFor('telegram').sendMessage(credential(HOSTS.telegram), { chatId: 42, text });
+    return texts();
+  };
+
+  it.each([['an emoji of several signs', '👨‍👩‍👧‍👦'], ['a letter and its mark', 'مَ']])('is not cut inside %s', async (_, one) => {
+    const parts = await cut(`a${one.repeat(3000)}`);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.join('')).toBe(`a${one.repeat(3000)}`);
+    expect(parts.map((part) => part.replace(/^a/, '').replaceAll(one, ''))).toEqual(parts.map(() => ''));
+  });
+
+  it('is not cut inside a link that fits the next message', async () => {
+    const link = `https://shop.example.com/${'a'.repeat(3000)}`;
+    expect(await cut(`${'word '.repeat(300)}${link} is yours`)).toEqual(['word '.repeat(300).trim(), `${link} is yours`]);
+  });
+});
+
 describe('a reply that needs no cutting', () => {
   const api = botApiFor('telegram');
 
@@ -79,6 +98,18 @@ describe('a reply that needs no cutting', () => {
     expect(texts()).toEqual(['Your order\n\nships today.']);
     expect(calls.map((call) => call.method)).toEqual(['sendMessage', 'sendPhoto']);
     expect(calls[1].body.caption).toBeUndefined();
+  });
+
+  it('is a picture too large for one: it goes as a file, its text with it', async () => {
+    const picture = { chatId: 42, kind: 'image', bytes: new Uint8Array([1, 2, 3]), fileName: 'page.png', mimeType: 'image/png', caption: 'The whole page' };
+    answers = [{ status: 400, body: { ok: false, error_code: 400, description: 'Bad Request: PHOTO_INVALID_DIMENSIONS' } }];
+    expect(await api.sendMediaBytes!(credential(HOSTS.telegram), picture)).toEqual({ message_id: 2 });
+    expect(calls.map(({ method, body }) => [method, body.caption])).toEqual([['sendPhoto', 'The whole page'], ['sendDocument', 'The whole page']]);
+
+    // Where the picture is not what is refused, one refusal is enough.
+    answers = [{ status: 403, body: { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' } }];
+    await expect(api.sendMediaBytes!(credential(HOSTS.telegram), picture)).rejects.toMatchObject({ httpStatus: 403 });
+    expect(calls).toHaveLength(3);
   });
 
   it('is one of our own screens: its markup is never cut in two', async () => {

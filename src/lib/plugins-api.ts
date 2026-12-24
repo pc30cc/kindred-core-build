@@ -14,7 +14,7 @@ const API_BASE = RESOLVED_API_BASE || '';
 /**
  * A refused or failed plugin request. `code` is the server's own word for it
  * (its `reason`, else its `error`); src/features/plugins/pluginErrors.ts has
- * the sentence people read. `network` is ours: no answer came at all.
+ * the sentence people read. `network` is ours: no answer came, or not all of it.
  */
 export class PluginApiError extends Error {
   readonly code: string | null;
@@ -32,16 +32,17 @@ const textOf = (value: unknown): string | null => (typeof value === 'string' && 
 /** One JSON request to our API, with the session's cookie. Throws a PluginApiError. */
 export async function pluginFetch<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
+  let text: string;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       credentials: 'include',
       ...init,
       headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     });
+    text = await res.text();
   } catch (err) {
     throw new PluginApiError('network', 0, err instanceof Error ? err.message : undefined);
   }
-  const text = await res.text();
   let body: { details?: unknown; error?: unknown; reason?: unknown; upgrade_required?: unknown } | null = null;
   try { body = text ? JSON.parse(text) : null; } catch { body = null; }
   if (!res.ok) {
@@ -269,6 +270,8 @@ export interface PluginLogEntry {
   kind: 'job' | 'inbound';
   provider: string;
   type: string;
+  /** What a `provider_operation` was: `connect`, `media_fetch`, `avatar_fetch`… An older API does not say it. */
+  operation?: string | null;
   status: string;
   attempts: number | null;
   error: string | null;
@@ -291,10 +294,16 @@ export interface ChannelsHealth {
 
 const OPERATION_POLL_MS = 2_000;
 
+/** The question got lost, or our service was busy or being replaced: asked again, it may be answered. */
+const isPassing = (error: unknown): boolean =>
+  error instanceof PluginApiError && (error.status === 0 || error.status === 429 || error.status >= 500);
+
 /**
  * Waits for an operation the server is still working on. The channels
  * service picks work up within seconds, or within half a minute after a
  * quiet spell; past `timeoutMs` it is answered as it stands, never guessed.
+ * A question that goes unanswered says nothing about the work: it is asked
+ * again until then.
  */
 export async function waitForOperation(
   workspaceId: string,
@@ -302,10 +311,14 @@ export async function waitForOperation(
   { timeoutMs = 90_000, signal }: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<PluginOperation> {
   const until = Date.now() + timeoutMs;
+  const over = () => Date.now() >= until || signal?.aborted === true;
   for (;;) {
-    const operation = await pluginsApi.operation(workspaceId, operationId);
-    if (operation.status === 'succeeded' || operation.status === 'failed') return operation;
-    if (Date.now() >= until || signal?.aborted) return operation;
+    try {
+      const operation = await pluginsApi.operation(workspaceId, operationId);
+      if (operation.status === 'succeeded' || operation.status === 'failed' || over()) return operation;
+    } catch (error) {
+      if (!isPassing(error) || over()) throw error;
+    }
     await new Promise((resolve) => window.setTimeout(resolve, OPERATION_POLL_MS));
   }
 }

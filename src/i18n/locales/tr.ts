@@ -13470,8 +13470,18 @@ const tr: TranslationKeys = {
     dataNote: {
       market: "Arama hacimleri, sıralamalar ve trafik, Amerika Birleşik Devletleri'ndeki İngilizce Google aramalarına aittir.",
       backlinksRead: 'Yönlendiren alan adları, dofollow ve yeni bağlantılar, {{total}} geri bağlantının {{read}} tanesi üzerinden sayılmıştır.',
+      keywordsRead: 'Organik trafik, {{total}} anahtar kelimenin {{read}} tanesi üzerinden sayılmıştır; listelenenler de bunlardır.',
+    },
+    runFailure: {
+      unavailable: 'Bu sorgu şu an kapalı. Lütfen daha sonra tekrar deneyin.',
+      ours: 'Sorgu bizden kaynaklanan bir sorun nedeniyle tamamlanmadı. Lütfen daha sonra tekrar deneyin.',
+      noAnswer: 'Veri kaynağı yanıt vermedi. Lütfen yaklaşık bir saat sonra tekrar deneyin.',
+      addressRefused: 'Bu adres için veri okunamıyor. Adresin doğru olduğunu ve herkese açıldığını kontrol edin.',
+      inputRefused: 'Bu alan adı ya da bu kelimeler için veri okunamıyor. Kontrol edip tekrar deneyin.',
+      cancelled: 'Tamamlanmadan iptal edildi.',
     },
     explorer: {
+      noData: 'Bu alan adı için bir şey bulunamadı.',
       errors: {
         invalid_domain: 'Geçerli bir alan adı girin, örn. example.com',
         module_not_available: 'Site Explorer mevcut planınızda kullanılamıyor',
@@ -13513,6 +13523,7 @@ const tr: TranslationKeys = {
         competingDomains: 'Rakip Alan Adları',
       },
       column: {
+        competingDomain: 'Alan adı',
         sourceDomain: 'Yönlendiren Alan Adı',
         anchorText: 'Anchor Metni',
         domainRank: 'Alan Adı Sıralaması',

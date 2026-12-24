@@ -11,6 +11,7 @@ import { SiteExplorerSection } from './SiteExplorerSection';
 import { BotAnalyticsSection } from './BotAnalyticsSection';
 import { BrandRadarSection } from './BrandRadarSection';
 import { BacklinksCoverageNote, SearchMarketNote } from './SeoDataNotes';
+import { runFailureText } from './runFailure';
 import {
   useSeoSites, useSeoLimits, useLatestCrawl, useCrawlHistory, useStartCrawl, useCancelCrawl,
   useCrawlPages, useCrawlIssues, useIssueAffectedUrls, useCrawlLinks, useCrawlSitemaps,
@@ -478,7 +479,7 @@ function RunNotice({
 }
 
 /** The line above the last result of a lookup while a newer one runs, or after a newer one that failed or was cancelled. */
-function NewerRunNote({ run, runningTitle, failedTitle }: { run: { status: SeoCrawl['status']; progress: number }; runningTitle: string; failedTitle: string }) {
+function NewerRunNote({ run, runningTitle, failedTitle }: { run: { status: SeoCrawl['status']; progress: number; error_category: string | null }; runningTitle: string; failedTitle: string }) {
   const { t } = useTranslation();
   const running = !TERMINAL_SEO_STATUSES.has(run.status);
   return (
@@ -486,7 +487,7 @@ function NewerRunNote({ run, runningTitle, failedTitle }: { run: { status: SeoCr
       banner
       icon={running ? <RefreshCw className="animate-spin text-primary" /> : <XCircle className="text-destructive" />}
       title={running ? runningTitle : failedTitle}
-      description={t('seo.empty.lastResult')}
+      description={running ? t('seo.empty.lastResult') : `${runFailureText(t, run)} ${t('seo.empty.lastResult')}`}
       progress={running ? run.progress : undefined}
     />
   );
@@ -1154,6 +1155,7 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
       <BacklinksEmptyState
         icon={XCircle} iconGradient="from-rose-500 to-red-600"
         title={t('seo.performance.empty.failedTitle')}
+        description={runFailureText(t, audit)}
         action={(
           <Button onClick={handleStart} disabled={startAudit.isPending} className="gap-2">
             <RefreshCw className="h-4 w-4" /> {t('seo.performance.runAudit')}
@@ -1458,6 +1460,7 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
       <BacklinksEmptyState
         icon={XCircle} iconGradient="from-rose-500 to-red-600"
         title={t('seo.backlinks.empty.failedTitle')}
+        description={runFailureText(t, scan)}
         action={(
           <Button onClick={handleStart} disabled={startScan.isPending} className="gap-2">
             <RefreshCw className="h-4 w-4" /> {t('seo.backlinks.runScan')}
@@ -1765,6 +1768,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
       <BacklinksEmptyState
         icon={XCircle} iconGradient="from-rose-500 to-red-600"
         title={t('seo.keywords.empty.failedTitle')}
+        description={runFailureText(t, run)}
         action={<Button onClick={() => setShowForm(true)} className="gap-2"><RefreshCw className="h-4 w-4" /> {t('seo.keywords.runLookup')}</Button>}
       />
     );

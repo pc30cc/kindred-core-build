@@ -37,7 +37,8 @@ import {
 } from '@/hooks/useSeo';
 import { SeoApiError, type SeoExplorerBacklinkScan } from '@/lib/seo-api';
 import { GradientStatCard } from './SeoPage';
-import { BacklinksCoverageNote, SearchMarketNote } from './SeoDataNotes';
+import { BacklinksCoverageNote, KeywordsCoverageNote, SearchMarketNote } from './SeoDataNotes';
+import { runFailureText } from './runFailure';
 import { findSection, findLeaf } from './seoNavTree';
 import { prettyUrl } from '@/lib/prettyUrl';
 import { unread } from './unread';
@@ -50,15 +51,6 @@ function explorerErrorMessage(err: unknown, t: (k: TranslationKey) => string): s
     if (translated !== key) return translated;
   }
   return t('seo.explorer.errors.generic');
-}
-
-/** Why a lookup failed: the vendor's own reason, or the general text for a failure on our side. */
-function failedLookupMessage(
-  scan: { error_message: string | null; error_category: string | null },
-  t: (k: TranslationKey) => string,
-): string {
-  const reason = scan.error_category === 'internal_error' ? null : scan.error_message;
-  return reason || t('seo.explorer.errors.generic');
 }
 
 function formatCompact(v: number): string {
@@ -254,7 +246,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
         <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={keywordScan?.status === 'completed' ? formatCompact(keywordScan.total_traffic_estimate ?? 0) : '—'} label={t('seo.explorer.stat.trafficEstimate')} />
       </div>
       {backlinkScan?.status === 'completed' && <BacklinksCoverageNote scan={backlinkScan} />}
-      {keywordScan?.status === 'completed' && <SearchMarketNote />}
+      {keywordScan?.status === 'completed' && <><KeywordsCoverageNote scan={keywordScan} /><SearchMarketNote /></>}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
@@ -283,7 +275,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
                 <Row label={t('seo.explorer.stat.new')} value={formatCompact(backlinkScan.new_backlinks ?? 0)} />
               </div>
             ) : (
-              <p className="text-sm text-destructive">{failedLookupMessage(backlinkScan, t)}</p>
+              <p className="text-sm text-destructive">{runFailureText(t, backlinkScan)}</p>
             )}
           </CardContent>
         </Card>
@@ -314,7 +306,7 @@ function ExplorerOverview({ workspaceId, domain }: { workspaceId: string; domain
                 <Row label={t('seo.explorer.stat.trafficEstimate')} value={formatCompact(keywordScan.total_traffic_estimate ?? 0)} />
               </div>
             ) : (
-              <p className="text-sm text-destructive">{failedLookupMessage(keywordScan, t)}</p>
+              <p className="text-sm text-destructive">{runFailureText(t, keywordScan)}</p>
             )}
           </CardContent>
         </Card>
@@ -356,7 +348,7 @@ function LinkTypeDonut({ dofollow, nofollow }: { dofollow: number; nofollow: num
       </CardHeader>
       <CardContent>
         {total === 0 ? (
-          <p className="py-8 text-center text-xs text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+          <p className="py-8 text-center text-xs text-muted-foreground">{t('seo.explorer.noData')}</p>
         ) : art ? (
           <ArtDonut
             className="py-2"
@@ -436,7 +428,7 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
+        <p className="text-sm text-destructive">{runFailureText(t, scan)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -472,7 +464,7 @@ function ExplorerBacklinksView({ workspaceId, domain }: { workspaceId: string; d
               {resultsQuery.isLoading ? (
                 <SkeletonTable rows={8} columns={4} />
               ) : (resultsQuery.data?.backlinks.length || 0) === 0 ? (
-                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
               ) : (
                 <Table>
                   <TableHeader>
@@ -546,7 +538,7 @@ function ExplorerBacklinkRollupShell({
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
+        <p className="text-sm text-destructive">{runFailureText(t, scan)}</p>
       ) : (
         <>
           <BacklinksCoverageNote scan={scan} />
@@ -574,7 +566,7 @@ function ExplorerReferringDomainsTable({ workspaceId, scanId }: { workspaceId: s
         {isLoading ? (
           <SkeletonTable rows={8} columns={3} />
         ) : (data?.rows.length || 0) === 0 ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+          <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
         ) : (
           <Table>
             <TableHeader>
@@ -621,7 +613,7 @@ function ExplorerTopPagesTable({ workspaceId, scanId }: { workspaceId: string; s
         {isLoading ? (
           <SkeletonTable rows={8} columns={3} />
         ) : (data?.rows.length || 0) === 0 ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+          <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
         ) : (
           <Table>
             <TableHeader>
@@ -686,20 +678,21 @@ function ExplorerKeywordsView({ workspaceId, domain }: { workspaceId: string; do
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
+        <p className="text-sm text-destructive">{runFailureText(t, scan)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <GradientStatCard icon={Search} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={formatCompact(scan.total_keywords ?? 0)} label={t('seo.explorer.stat.organicKeywords')} />
             <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={formatCompact(scan.total_traffic_estimate ?? 0)} label={t('seo.explorer.stat.trafficEstimate')} />
           </div>
+          <KeywordsCoverageNote scan={scan} />
           <SearchMarketNote />
           <Card>
             <CardContent className="pt-6">
               {resultsQuery.isLoading ? (
                 <SkeletonTable rows={8} columns={5} />
               ) : (resultsQuery.data?.results.length || 0) === 0 ? (
-                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
               ) : (
                 <Table>
                   <TableHeader>
@@ -771,7 +764,7 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
       ) : scan.status !== 'completed' && scan.status !== 'failed' && scan.status !== 'cancelled' ? (
         <ExplorerScanProgress progressStage={scan.progress_stage} />
       ) : scan.status !== 'completed' ? (
-        <p className="text-sm text-destructive">{failedLookupMessage(scan, t)}</p>
+        <p className="text-sm text-destructive">{runFailureText(t, scan)}</p>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -783,12 +776,12 @@ function ExplorerCompetingDomainsView({ workspaceId, domain }: { workspaceId: st
               {resultsQuery.isLoading ? (
                 <SkeletonTable rows={8} columns={3} />
               ) : (resultsQuery.data?.results.length || 0) === 0 ? (
-                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
+                <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.explorer.noData')}</p>
               ) : (
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t('seo.explorer.column.sourceDomain')}</TableHead>
+                      <TableHead>{t('seo.explorer.column.competingDomain')}</TableHead>
                       <TableHead className="text-end">{t('seo.explorer.column.intersections')}</TableHead>
                       <TableHead className="text-end">{t('seo.explorer.column.avgPosition')}</TableHead>
                     </TableRow>

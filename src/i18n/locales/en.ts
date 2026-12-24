@@ -13489,8 +13489,18 @@ const en = {
     dataNote: {
       market: 'Search volumes, positions and traffic are for Google searches in English in the United States.',
       backlinksRead: 'Referring domains, dofollow and new links are counted over {{read}} of the {{total}} backlinks.',
+      keywordsRead: 'Organic traffic is counted over {{read}} of the {{total}} keywords, and those are the ones listed.',
+    },
+    runFailure: {
+      unavailable: 'This lookup is switched off for now. Please try again later.',
+      ours: 'The lookup did not finish because of a problem on our side. Please try again later.',
+      noAnswer: 'The data source did not answer. Please try again in an hour or so.',
+      addressRefused: 'No data can be read for this address. Check that it is right and opens for everyone.',
+      inputRefused: 'No data can be read for this domain or these words. Check them and try again.',
+      cancelled: 'It was cancelled before it finished.',
     },
     explorer: {
+      noData: 'Nothing was found for this domain.',
       errors: {
         invalid_domain: 'Enter a valid domain, e.g. example.com',
         module_not_available: 'Site Explorer is not available on your current plan',
@@ -13532,6 +13542,7 @@ const en = {
         competingDomains: 'Competing Domains',
       },
       column: {
+        competingDomain: 'Domain',
         sourceDomain: 'Referring Domain',
         anchorText: 'Anchor Text',
         domainRank: 'Domain Rank',

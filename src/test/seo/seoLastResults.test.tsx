@@ -97,19 +97,19 @@ describe.each(['en', 'fa', 'tr'] as const)('the Site Audit pages while the newes
   it('keep the last backlinks, keywords and page speed', async () => {
     h.latest = {
       crawl: { newest: done, completed: done },
-      scan: { newest: run('new', 'failed'), completed: run('good-scan', 'completed', { total_backlinks: 137 }) },
-      run: { newest: run('new', 'failed'), completed: run('good-run', 'completed', { total_keywords: 1 }) },
-      audit: { newest: run('new', 'failed'), completed: run('good-audit', 'completed') },
+      scan: { newest: run('new', 'failed', { error_category: 'backlinks_timeout' }), completed: run('good-scan', 'completed', { total_backlinks: 137 }) },
+      run: { newest: run('new', 'failed', { error_category: 'keywords_insufficient_credit' }), completed: run('good-run', 'completed', { total_keywords: 1 }) },
+      audit: { newest: run('new', 'failed', { error_category: 'performance_provider_disabled' }), completed: run('good-audit', 'completed') },
     };
-    for (const [tab, title, result] of [
-      ['backlinks', words.backlinks.empty.failedTitle, /good-scan/],
-      ['keywords', words.keywords.empty.failedTitle, /good-run/],
-      ['performance', words.performance.empty.failedTitle, /good-audit/],
+    for (const [tab, title, result, why] of [
+      ['backlinks', words.backlinks.empty.failedTitle, /good-scan/, words.runFailure.noAnswer],
+      ['keywords', words.keywords.empty.failedTitle, /good-run/, words.runFailure.ours],
+      ['performance', words.performance.empty.failedTitle, /good-audit/, words.runFailure.unavailable],
     ] as const) {
       open(tab);
       expect(await screen.findByText(result), tab).toBeInTheDocument();
       expect(screen.getByRole('status'), tab).toHaveTextContent(title);
-      expect(screen.getByRole('status'), tab).toHaveTextContent(words.empty.lastResult);
+      expect(screen.getByRole('status'), tab).toHaveTextContent(`${why} ${words.empty.lastResult}`);
       cleanup();
     }
   });

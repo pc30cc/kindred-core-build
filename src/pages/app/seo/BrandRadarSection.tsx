@@ -15,7 +15,7 @@ import {
   Sparkles, Search, Globe2, Users, Settings as SettingsIcon, Plus, Trash2, Play,
   CheckCircle2, XCircle, ChevronDown, ChevronRight, AlertTriangle, Bot,
 } from 'lucide-react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -54,15 +54,17 @@ function formatDateTime(iso: string): string {
   try { return new Date(iso).toLocaleString(); } catch { return iso; }
 }
 
-function brandRadarErrorMessage(err: unknown, t: (k: any, opts?: Record<string, unknown>) => string): string {
+type Translate = ReturnType<typeof useTranslation>['t'];
+
+function brandRadarErrorMessage(err: unknown, t: Translate): string {
   if (err instanceof BrandRadarApiError) {
-    if (err.code === 'frequency_limit') return t('seo.brandRadar.errors.frequency_limit' as any, { hours: err.retryAfterHours ?? 0 } as any);
+    if (err.code === 'frequency_limit') return t('seo.brandRadar.errors.frequency_limit', { hours: err.retryAfterHours ?? 0 });
     const key = `seo.brandRadar.errors.${err.code}`;
-    const translated = t(key as any);
+    const translated = t(key as TranslationKey);
     if (translated !== key) return translated;
-    if (err.upgradeRequired) return t('seo.brandRadar.errors.limit_reached' as any);
+    if (err.upgradeRequired) return t('seo.brandRadar.errors.limit_reached');
   }
-  return t('seo.brandRadar.errors.generic' as any);
+  return t('seo.brandRadar.errors.generic');
 }
 
 // ─── Entry point ──────────────────────────────────────────────────────
@@ -86,14 +88,14 @@ function BrandRadarInner({ workspaceId, subsectionKey }: { workspaceId: string; 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">{t('seo.brandRadar.dataSourceNote' as any)}</p>
+        <p className="text-xs text-muted-foreground">{t('seo.brandRadar.dataSourceNote')}</p>
         {needsRange && (
           <Select value={preset} onValueChange={(v) => setPreset(v as RangePreset)}>
             <SelectTrigger className="h-8 w-[160px] text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="7d">{t('seo.webAnalytics.range.last7' as any)}</SelectItem>
-              <SelectItem value="28d">{t('seo.webAnalytics.range.last28' as any)}</SelectItem>
-              <SelectItem value="90d">{t('seo.webAnalytics.range.last90' as any)}</SelectItem>
+              <SelectItem value="7d">{t('seo.webAnalytics.range.last7')}</SelectItem>
+              <SelectItem value="28d">{t('seo.webAnalytics.range.last28')}</SelectItem>
+              <SelectItem value="90d">{t('seo.webAnalytics.range.last90')}</SelectItem>
             </SelectContent>
           </Select>
         )}
@@ -139,10 +141,10 @@ function SetupRequiredEmptyState() {
         <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
           <Sparkles className="h-5 w-5" />
         </span>
-        <h3 className="text-base font-semibold">{t('seo.brandRadar.empty.setupTitle' as any)}</h3>
-        <p className="max-w-md text-sm text-muted-foreground">{t('seo.brandRadar.empty.setupDescription' as any)}</p>
+        <h3 className="text-base font-semibold">{t('seo.brandRadar.empty.setupTitle')}</h3>
+        <p className="max-w-md text-sm text-muted-foreground">{t('seo.brandRadar.empty.setupDescription')}</p>
         <Button asChild size="sm" className="gap-1.5">
-          <Link to={wsPath('/seo/brand-radar/settings')}><SettingsIcon className="h-3.5 w-3.5" />{t('seo.nav.item.brandSettings' as any)}</Link>
+          <Link to={wsPath('/seo/brand-radar/settings')}><SettingsIcon className="h-3.5 w-3.5" />{t('seo.nav.item.brandSettings')}</Link>
         </Button>
       </CardContent>
     </Card>
@@ -178,32 +180,32 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={data.aiVisibility.mentionRate !== null ? f.percent(data.aiVisibility.mentionRate) : '—'} label={t('seo.brandRadar.stat.aiMentionRate' as any)} />
-        <GradientStatCard icon={Globe2} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={data.webVisibility.ownPosition !== null ? f.number(data.webVisibility.ownPosition) : '—'} label={t('seo.brandRadar.stat.webPosition' as any)} />
-        <GradientStatCard icon={Search} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={f.compact(data.searchDemand.clicks)} label={t('seo.brandRadar.stat.searchClicks' as any)} />
-        <GradientStatCard icon={Users} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.number(data.competitorCount)} label={t('seo.brandRadar.stat.competitorsTracked' as any)} />
+        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={data.aiVisibility.mentionRate !== null ? f.percent(data.aiVisibility.mentionRate) : '—'} label={t('seo.brandRadar.stat.aiMentionRate')} />
+        <GradientStatCard icon={Globe2} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={data.webVisibility.ownPosition !== null ? f.number(data.webVisibility.ownPosition) : '—'} label={t('seo.brandRadar.stat.webPosition')} />
+        <GradientStatCard icon={Search} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={f.compact(data.searchDemand.clicks)} label={t('seo.brandRadar.stat.searchClicks')} />
+        <GradientStatCard icon={Users} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.number(data.competitorCount)} label={t('seo.brandRadar.stat.competitorsTracked')} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card>
-          <CardHeader><CardTitle className="text-base">{t('seo.nav.item.aiVisibility' as any)}</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-base">{t('seo.nav.item.aiVisibility')}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{t('seo.brandRadar.overview.aiSummary' as any, { count: f.number(data.aiVisibility.totalChecks), topics: f.number(data.topicCount) } as any)}</p>
-            <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/aiVisibility')}>{t('seo.brandRadar.overview.viewDetails' as any)}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
+            <p className="text-sm text-muted-foreground">{t('seo.brandRadar.overview.aiSummary', { count: f.number(data.aiVisibility.totalChecks), topics: f.number(data.topicCount) })}</p>
+            <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/aiVisibility')}>{t('seo.brandRadar.overview.viewDetails')}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
           </CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle className="text-base">{t('seo.nav.item.webVisibility' as any)}</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-base">{t('seo.nav.item.webVisibility')}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{data.webVisibility.available ? t('seo.brandRadar.overview.webSummary' as any, { position: data.webVisibility.ownPosition !== null ? f.number(data.webVisibility.ownPosition) : '—' } as any) : t('seo.brandRadar.webVisibility.notConfigured' as any)}</p>
-            <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/webVisibility')}>{t('seo.brandRadar.overview.viewDetails' as any)}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
+            <p className="text-sm text-muted-foreground">{data.webVisibility.available ? t('seo.brandRadar.overview.webSummary', { position: data.webVisibility.ownPosition !== null ? f.number(data.webVisibility.ownPosition) : '—' }) : t('seo.brandRadar.webVisibility.notConfigured')}</p>
+            <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/webVisibility')}>{t('seo.brandRadar.overview.viewDetails')}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
           </CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle className="text-base">{t('seo.nav.item.searchDemand' as any)}</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-base">{t('seo.nav.item.searchDemand')}</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{data.searchDemand.available ? t('seo.brandRadar.overview.demandSummary' as any, { clicks: f.compact(data.searchDemand.clicks), impressions: f.compact(data.searchDemand.impressions) } as any) : t('seo.brandRadar.searchDemand.notConnected' as any)}</p>
-            <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/searchDemand')}>{t('seo.brandRadar.overview.viewDetails' as any)}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
+            <p className="text-sm text-muted-foreground">{data.searchDemand.available ? t('seo.brandRadar.overview.demandSummary', { clicks: f.compact(data.searchDemand.clicks), impressions: f.compact(data.searchDemand.impressions) }) : t('seo.brandRadar.searchDemand.notConnected')}</p>
+            <Button asChild variant="outline" size="sm" className="self-start gap-1.5"><Link to={wsPath('/seo/brand-radar/searchDemand')}>{t('seo.brandRadar.overview.viewDetails')}<ChevronRight className="h-3.5 w-3.5" /></Link></Button>
           </CardContent>
         </Card>
       </div>
@@ -224,9 +226,9 @@ function AiVisibilityCard({ row }: { row: import('@/lib/brandRadar-api').AiVisib
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{row.topicLabel}</span>
             {row.brandMentioned ? (
-              <Badge className="gap-1 bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"><CheckCircle2 className="h-3 w-3" />{t('seo.brandRadar.aiVisibility.mentioned' as any)}{row.brandMentionPosition ? ` #${row.brandMentionPosition}` : ''}</Badge>
+              <Badge className="gap-1 bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/15 dark:text-emerald-400"><CheckCircle2 className="h-3 w-3" />{t('seo.brandRadar.aiVisibility.mentioned')}{row.brandMentionPosition ? ` #${row.brandMentionPosition}` : ''}</Badge>
             ) : (
-              <Badge variant="outline" className="gap-1 text-muted-foreground"><XCircle className="h-3 w-3" />{t('seo.brandRadar.aiVisibility.notMentioned' as any)}</Badge>
+              <Badge variant="outline" className="gap-1 text-muted-foreground"><XCircle className="h-3 w-3" />{t('seo.brandRadar.aiVisibility.notMentioned')}</Badge>
             )}
           </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">{row.prompt}</p>
@@ -264,10 +266,10 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
   const handleRun = async () => {
     try {
       const result = await runNow.mutateAsync();
-      toast.success(t('seo.brandRadar.aiVisibility.runComplete' as any, { count: result.results.length } as any));
-      if (result.errors.length > 0) toast.error(t('seo.brandRadar.aiVisibility.runPartialErrors' as any, {
+      toast.success(t('seo.brandRadar.aiVisibility.runComplete', { count: result.results.length }));
+      if (result.errors.length > 0) toast.error(t('seo.brandRadar.aiVisibility.runPartialErrors', {
         count: result.errors.length, names: result.errors.map((e) => topics.find((topic) => topic.id === e.topicId)?.label ?? e.topicId).join(', '),
-      } as any));
+      }));
     } catch (err) {
       toast.error(brandRadarErrorMessage(err, t));
     }
@@ -275,7 +277,7 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
 
   const runButton = (
     <Button size="sm" onClick={handleRun} disabled={runNow.isPending || topics.length === 0} className="gap-1.5">
-      <Play className="h-3.5 w-3.5" />{runNow.isPending ? t('seo.brandRadar.running' as any) : t('seo.brandRadar.runChecksNow' as any)}
+      <Play className="h-3.5 w-3.5" />{runNow.isPending ? t('seo.brandRadar.running') : t('seo.brandRadar.runChecksNow')}
     </Button>
   );
 
@@ -285,20 +287,20 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Bot className="h-5 w-5" /></span>
-          <h3 className="text-base font-semibold">{t('seo.brandRadar.aiVisibility.noTopicsTitle' as any)}</h3>
-          <p className="max-w-md text-sm text-muted-foreground">{t('seo.brandRadar.aiVisibility.noTopicsDescription' as any)}</p>
-          <Button asChild size="sm" className="gap-1.5"><Link to={wsPath('/seo/brand-radar/settings')}><Plus className="h-3.5 w-3.5" />{t('seo.brandRadar.aiVisibility.addTopics' as any)}</Link></Button>
+          <h3 className="text-base font-semibold">{t('seo.brandRadar.aiVisibility.noTopicsTitle')}</h3>
+          <p className="max-w-md text-sm text-muted-foreground">{t('seo.brandRadar.aiVisibility.noTopicsDescription')}</p>
+          <Button asChild size="sm" className="gap-1.5"><Link to={wsPath('/seo/brand-radar/settings')}><Plus className="h-3.5 w-3.5" />{t('seo.brandRadar.aiVisibility.addTopics')}</Link></Button>
         </CardContent>
       </Card>
     );
   }
 
   return (
-    <ReportCard title={t('seo.nav.item.aiVisibility' as any)} description={t('seo.brandRadar.aiVisibility.description' as any)} action={runButton}>
+    <ReportCard title={t('seo.nav.item.aiVisibility')} description={t('seo.brandRadar.aiVisibility.description')} action={runButton}>
       {!query.data ? (
         <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={1} />} />
       ) : rows.length === 0 ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.aiVisibility.empty' as any)}</p>
+        <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.aiVisibility.empty')}</p>
       ) : (
         <div className="flex flex-col gap-2">
           {rows.map((r) => <AiVisibilityCard key={r.id} row={r} />)}
@@ -321,10 +323,10 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
   const handleRun = async () => {
     try {
       const result = await runNow.mutateAsync();
-      toast.success(t('seo.brandRadar.webVisibility.runComplete' as any, { count: result.results.length } as any));
-      if (result.errors.length > 0) toast.error(t('seo.brandRadar.webVisibility.runPartialErrors' as any, {
+      toast.success(t('seo.brandRadar.webVisibility.runComplete', { count: result.results.length }));
+      if (result.errors.length > 0) toast.error(t('seo.brandRadar.webVisibility.runPartialErrors', {
         count: result.errors.length, names: result.errors.map((e) => e.term).join(', '),
-      } as any));
+      }));
     } catch (err) {
       toast.error(brandRadarErrorMessage(err, t));
     }
@@ -335,8 +337,8 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-500"><AlertTriangle className="h-5 w-5" /></span>
-          <h3 className="text-base font-semibold">{t('seo.brandRadar.webVisibility.notConfiguredTitle' as any)}</h3>
-          <p className="max-w-md text-sm text-muted-foreground">{t('seo.brandRadar.webVisibility.notConfigured' as any)}</p>
+          <h3 className="text-base font-semibold">{t('seo.brandRadar.webVisibility.notConfiguredTitle')}</h3>
+          <p className="max-w-md text-sm text-muted-foreground">{t('seo.brandRadar.webVisibility.notConfigured')}</p>
         </CardContent>
       </Card>
     );
@@ -344,24 +346,24 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
 
   const runButton = (
     <Button size="sm" onClick={handleRun} disabled={runNow.isPending} className="gap-1.5">
-      <Play className="h-3.5 w-3.5" />{runNow.isPending ? t('seo.brandRadar.running' as any) : t('seo.brandRadar.runChecksNow' as any)}
+      <Play className="h-3.5 w-3.5" />{runNow.isPending ? t('seo.brandRadar.running') : t('seo.brandRadar.runChecksNow')}
     </Button>
   );
 
   return (
-    <ReportCard title={t('seo.nav.item.webVisibility' as any)} description={t('seo.brandRadar.webVisibility.description' as any)} action={runButton}>
+    <ReportCard title={t('seo.nav.item.webVisibility')} description={t('seo.brandRadar.webVisibility.description')} action={runButton}>
       {!data ? (
         <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={4} />} />
       ) : rows.length === 0 ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.webVisibility.empty' as any)}</p>
+        <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.webVisibility.empty')}</p>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>{t('seo.brandRadar.column.term' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.yourPosition' as any)}</TableHead>
-              <TableHead>{t('seo.brandRadar.column.rankingUrl' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.checkedAt' as any)}</TableHead>
+              <TableHead>{t('seo.brandRadar.column.term')}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.yourPosition')}</TableHead>
+              <TableHead>{t('seo.brandRadar.column.rankingUrl')}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.checkedAt')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -370,7 +372,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
                 <TableCell className="font-medium">
                   <span className="flex items-center gap-2">
                     {r.term}
-                    {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand' as any)}</Badge>}
+                    {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand')}</Badge>}
                   </span>
                 </TableCell>
                 <TableCell className="text-end tabular-nums">{r.position !== null ? f.number(r.position) : '—'}</TableCell>
@@ -399,27 +401,27 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/10 text-amber-500"><Search className="h-5 w-5" /></span>
-          <h3 className="text-base font-semibold">{t('seo.brandRadar.searchDemand.notConnectedTitle' as any)}</h3>
-          <p className="max-w-md text-sm text-muted-foreground">{t('seo.brandRadar.searchDemand.notConnected' as any)}</p>
-          <Button asChild size="sm" className="gap-1.5"><Link to={wsPath('/seo/gsc-insights/overview')}>{t('seo.nav.section.gscInsights' as any)}</Link></Button>
+          <h3 className="text-base font-semibold">{t('seo.brandRadar.searchDemand.notConnectedTitle')}</h3>
+          <p className="max-w-md text-sm text-muted-foreground">{t('seo.brandRadar.searchDemand.notConnected')}</p>
+          <Button asChild size="sm" className="gap-1.5"><Link to={wsPath('/seo/gsc-insights/overview')}>{t('seo.nav.section.gscInsights')}</Link></Button>
         </CardContent>
       </Card>
     );
   }
 
   return (
-    <ReportCard title={t('seo.nav.item.searchDemand' as any)} description={t('seo.brandRadar.searchDemand.description' as any)}>
+    <ReportCard title={t('seo.nav.item.searchDemand')} description={t('seo.brandRadar.searchDemand.description')}>
       {!data ? (
         <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={5} />} />
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>{t('seo.brandRadar.column.term' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.clicks' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.impressions' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.ctr' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.avgPosition' as any)}</TableHead>
+              <TableHead>{t('seo.brandRadar.column.term')}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.clicks')}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.impressions')}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.ctr')}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.avgPosition')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -428,7 +430,7 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
                 <TableCell className="font-medium">
                   <span className="flex items-center gap-2">
                     {r.term}
-                    {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand' as any)}</Badge>}
+                    {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand')}</Badge>}
                   </span>
                 </TableCell>
                 <TableCell className="text-end tabular-nums">{f.compact(r.clicks)}</TableCell>
@@ -454,19 +456,19 @@ function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: {
   const rows = data?.rows || [];
 
   return (
-    <ReportCard title={t('seo.nav.item.competitors' as any)} description={t('seo.brandRadar.competitors.description' as any)}>
+    <ReportCard title={t('seo.nav.item.competitors')} description={t('seo.brandRadar.competitors.description')}>
       {!data ? (
         <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={4} />} />
       ) : rows.length <= 1 ? (
-        <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.competitors.empty' as any)}</p>
+        <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.competitors.empty')}</p>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>{t('seo.brandRadar.column.name' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.aiMentionRate' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.yourPosition' as any)}</TableHead>
-              <TableHead className="text-end">{t('seo.brandRadar.column.yourClicks' as any)}</TableHead>
+              <TableHead>{t('seo.brandRadar.column.name')}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.aiMentionRate')}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.yourPosition')}</TableHead>
+              <TableHead className="text-end">{t('seo.brandRadar.column.yourClicks')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -475,7 +477,7 @@ function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: {
                 <TableCell className="font-medium">
                   <span className="flex items-center gap-2">
                     {r.name}
-                    {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand' as any)}</Badge>}
+                    {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand')}</Badge>}
                   </span>
                 </TableCell>
                 <TableCell className="text-end tabular-nums">{r.aiMentionRate !== null ? f.percent(r.aiMentionRate) : '—'}</TableCell>
@@ -521,7 +523,7 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
   const handleSave = async () => {
     try {
       await saveSettings.mutateAsync({ brandName, competitorNames, siteId: siteId || null });
-      toast.success(t('seo.brandRadar.settings.saved' as any));
+      toast.success(t('seo.brandRadar.settings.saved'));
     } catch (err) {
       toast.error(brandRadarErrorMessage(err, t));
     }
@@ -531,17 +533,17 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
     <div className="flex flex-col gap-4">
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">{t('seo.brandRadar.settings.brandTitle' as any)}</CardTitle>
-          <CardDescription>{t('seo.brandRadar.settings.brandDescription' as any)}</CardDescription>
+          <CardTitle className="text-base">{t('seo.brandRadar.settings.brandTitle')}</CardTitle>
+          <CardDescription>{t('seo.brandRadar.settings.brandDescription')}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.brandNameLabel' as any)}</label>
-            <Input value={brandName} onChange={(e) => setBrandName(e.target.value)} placeholder={t('seo.brandRadar.settings.brandNamePlaceholder' as any)} />
+            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.brandNameLabel')}</label>
+            <Input value={brandName} onChange={(e) => setBrandName(e.target.value)} placeholder={t('seo.brandRadar.settings.brandNamePlaceholder')} />
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.competitorsLabel' as any, { current: competitorNames.length, max: limitLabel(limitsData, 'brand_radar_max_competitors', t('seo.limits.unlimited')) } as any)}</label>
+            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.competitorsLabel', { current: competitorNames.length, max: limitLabel(limitsData, 'brand_radar_max_competitors', t('seo.limits.unlimited')) })}</label>
             <div className="flex flex-wrap gap-1.5">
               {competitorNames.map((c) => (
                 <Badge key={c} variant="outline" className="gap-1 pe-1">
@@ -556,7 +558,7 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
                 value={competitorInput}
                 onChange={(e) => setCompetitorInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCompetitor(); } }}
-                placeholder={t('seo.brandRadar.settings.competitorPlaceholder' as any)}
+                placeholder={t('seo.brandRadar.settings.competitorPlaceholder')}
                 disabled={competitorsFull}
               />
               <Button size="sm" variant="outline" onClick={addCompetitor} disabled={!competitorInput.trim() || competitorsFull}>
@@ -566,18 +568,18 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.siteLabel' as any)}</label>
+            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.siteLabel')}</label>
             <Select value={siteId} onValueChange={setSiteId}>
-              <SelectTrigger className="h-9 text-sm"><SelectValue placeholder={t('seo.brandRadar.settings.sitePlaceholder' as any)} /></SelectTrigger>
+              <SelectTrigger className="h-9 text-sm"><SelectValue placeholder={t('seo.brandRadar.settings.sitePlaceholder')} /></SelectTrigger>
               <SelectContent>
                 {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.domain}</SelectItem>)}
               </SelectContent>
             </Select>
-            <p className="text-[11px] text-muted-foreground">{t('seo.brandRadar.settings.siteHint' as any)}</p>
+            <p className="text-[11px] text-muted-foreground">{t('seo.brandRadar.settings.siteHint')}</p>
           </div>
 
           <Button onClick={handleSave} disabled={saveSettings.isPending || !brandName.trim()} className="self-start">
-            {t('seo.brandRadar.settings.save' as any)}
+            {t('seo.brandRadar.settings.save')}
           </Button>
         </CardContent>
       </Card>
@@ -605,8 +607,8 @@ function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { worksp
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
         <div>
-          <CardTitle className="text-base">{t('seo.brandRadar.settings.topicsTitle' as any)}</CardTitle>
-          <CardDescription>{t('seo.brandRadar.settings.topicsDescription' as any, { current: topics.length, max: maxTopicsLabel } as any)}</CardDescription>
+          <CardTitle className="text-base">{t('seo.brandRadar.settings.topicsTitle')}</CardTitle>
+          <CardDescription>{t('seo.brandRadar.settings.topicsDescription', { current: topics.length, max: maxTopicsLabel })}</CardDescription>
         </div>
         <CreateTopicDialog workspaceId={workspaceId} disabled={!topicsQuery.data || limitReached(topics.length, maxTopics)} />
       </CardHeader>
@@ -614,7 +616,7 @@ function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { worksp
         {!topicsQuery.data ? (
           <ReadPending query={topicsQuery} skeleton={<SkeletonTable rows={3} columns={2} />} />
         ) : topics.length === 0 ? (
-          <p className="py-8 text-center text-sm text-muted-foreground">{t('seo.brandRadar.settings.noTopics' as any)}</p>
+          <p className="py-8 text-center text-sm text-muted-foreground">{t('seo.brandRadar.settings.noTopics')}</p>
         ) : (
           <div className="flex flex-col gap-2">
             {topics.map((topic) => (
@@ -629,12 +631,12 @@ function TopicsSettingsCard({ workspaceId, maxTopics, maxTopicsLabel }: { worksp
                   </AlertDialogTrigger>
                   <AlertDialogContent>
                     <AlertDialogHeader>
-                      <AlertDialogTitle>{t('seo.brandRadar.settings.deleteTopicConfirmTitle' as any)}</AlertDialogTitle>
-                      <AlertDialogDescription>{t('seo.brandRadar.settings.deleteTopicConfirmDescription' as any)}</AlertDialogDescription>
+                      <AlertDialogTitle>{t('seo.brandRadar.settings.deleteTopicConfirmTitle')}</AlertDialogTitle>
+                      <AlertDialogDescription>{t('seo.brandRadar.settings.deleteTopicConfirmDescription')}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                      <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel' as any)}</AlertDialogCancel>
-                      <AlertDialogAction onClick={() => { void handleDelete(topic.id); }}>{t('seo.botAnalytics.import.delete' as any)}</AlertDialogAction>
+                      <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel')}</AlertDialogCancel>
+                      <AlertDialogAction onClick={() => { void handleDelete(topic.id); }}>{t('seo.botAnalytics.import.delete')}</AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>
@@ -657,7 +659,7 @@ function CreateTopicDialog({ workspaceId, disabled }: { workspaceId: string; dis
   const handleCreate = async () => {
     try {
       await createTopic.mutateAsync({ label, prompt });
-      toast.success(t('seo.brandRadar.settings.topicCreated' as any));
+      toast.success(t('seo.brandRadar.settings.topicCreated'));
       setOpen(false);
       setLabel('');
       setPrompt('');
@@ -669,23 +671,23 @@ function CreateTopicDialog({ workspaceId, disabled }: { workspaceId: string; dis
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" className="gap-1.5" disabled={disabled}><Plus className="h-3.5 w-3.5" />{t('seo.brandRadar.settings.addTopic' as any)}</Button>
+        <Button size="sm" className="gap-1.5" disabled={disabled}><Plus className="h-3.5 w-3.5" />{t('seo.brandRadar.settings.addTopic')}</Button>
       </DialogTrigger>
       <DialogContent className="max-w-lg">
-        <DialogHeader><DialogTitle>{t('seo.brandRadar.settings.addTopic' as any)}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{t('seo.brandRadar.settings.addTopic')}</DialogTitle></DialogHeader>
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.topicLabelLabel' as any)}</label>
-            <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t('seo.brandRadar.settings.topicLabelPlaceholder' as any)} />
+            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.topicLabelLabel')}</label>
+            <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t('seo.brandRadar.settings.topicLabelPlaceholder')} />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.topicPromptLabel' as any)}</label>
-            <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('seo.brandRadar.settings.topicPromptPlaceholder' as any)} rows={3} />
-            <p className="text-[11px] text-muted-foreground">{t('seo.brandRadar.settings.topicPromptHint' as any)}</p>
+            <label className="text-xs font-medium text-muted-foreground">{t('seo.brandRadar.settings.topicPromptLabel')}</label>
+            <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('seo.brandRadar.settings.topicPromptPlaceholder')} rows={3} />
+            <p className="text-[11px] text-muted-foreground">{t('seo.brandRadar.settings.topicPromptHint')}</p>
           </div>
         </div>
         <DialogFooter>
-          <Button onClick={handleCreate} disabled={createTopic.isPending || !label.trim() || !prompt.trim()}>{t('seo.brandRadar.settings.save' as any)}</Button>
+          <Button onClick={handleCreate} disabled={createTopic.isPending || !label.trim() || !prompt.trim()}>{t('seo.brandRadar.settings.save')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

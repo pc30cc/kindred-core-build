@@ -39,6 +39,24 @@ export interface AiVisibilityCheckResult {
   createdAt: string;
 }
 
+/** A row of brand_radar_ai_checks. */
+interface AiCheckRow {
+  id: string;
+  workspace_id: string;
+  /** Null once the topic was deleted. */
+  topic_id: string | null;
+  topic_label: string;
+  prompt: string;
+  provider: string;
+  model: string;
+  response_text: string;
+  brand_mentioned: boolean;
+  brand_mention_position: number | null;
+  competitors_mentioned: string[];
+  checked_by: string | null;
+  created_at: string;
+}
+
 /** Who an answer mentions, among the given names. */
 function mentionsIn(text: string, names: TrackedNames): Pick<AiVisibilityCheckResult, 'brandMentioned' | 'brandMentionPosition' | 'competitorsMentioned'> {
   return {
@@ -110,20 +128,20 @@ export async function runAllTopicsAiVisibility(
   for (const topic of args.topics) {
     try {
       results.push(await runAiVisibilityCheck(config, { workspaceId: args.workspaceId, topic, settings: args.settings, userId: args.userId }));
-    } catch (err: any) {
+    } catch (err) {
       // AiBillingError (e.g. allowance exhausted) must propagate to the
       // caller so the route can surface `upgrade_required` — swallowing it
       // into `errors` here would silently downgrade a 403 upgrade prompt
       // into a generic "some checks failed" toast, and every remaining
       // topic would fail the same billed call for the same reason anyway.
       if (err instanceof AiBillingError) throw err;
-      errors.push({ topicId: topic.id, message: err?.message || 'unknown_error' });
+      errors.push({ topicId: topic.id, message: (err as Error | null)?.message || 'unknown_error' });
     }
   }
   return { results, errors };
 }
 
-function toResult(row: Record<string, any>): AiVisibilityCheckResult {
+function toResult(row: AiCheckRow): AiVisibilityCheckResult {
   return {
     id: row.id,
     topicId: row.topic_id,
@@ -153,8 +171,8 @@ export async function getLatestAiChecksByTopic(config: ServerConfig, workspaceId
     .order('created_at', { ascending: false })
     .limit(500);
   if (error) throw new Error(`brand_radar_ai_checks_read_failed: ${error.message}`);
-  const rows = (data || []) as Record<string, any>[];
-  const latestByTopic = new Map<string, Record<string, any>>();
+  const rows = (data || []) as AiCheckRow[];
+  const latestByTopic = new Map<string, AiCheckRow>();
   for (const row of rows) {
     // A deleted topic leaves its checks behind with topic_id = null (ON
     // DELETE SET NULL) — those aren't a "currently-defined topic" per this

@@ -606,6 +606,11 @@ function PlanFormDialog({
         toast.error(t('admin.plans.validation.invalidPrice'));
         return;
       }
+      if ((e as { body?: { error?: string } })?.body?.error === 'slug_taken') {
+        setActiveSection('general');
+        toast.error(t('admin.plans.validation.slugTaken'));
+        return;
+      }
       toast.error(errorText(e) ?? t('admin.plans.messages.actionFailed'));
     }
   }

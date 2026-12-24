@@ -3,7 +3,7 @@
  * Full plan info, usage data, module/channel status, upgrade/downgrade.
  */
 
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { type SupabaseClient } from '@supabase/supabase-js';
 import { serviceClientFor } from '../lib/serviceClient.js';
@@ -624,6 +624,12 @@ export function cleanPlanExtras(body: Record<string, unknown>): { value: PlanExt
   return { value: parsed.data };
 }
 
+/** A plan that could not be saved: the slug is another plan's (its only unique column), or a failure of ours. */
+function planWriteFailed(res: Response, error: { code?: string }) {
+  if (error.code === '23505') return res.status(409).json({ error: 'slug_taken' });
+  return res.status(500).json({ error: 'Request failed' });
+}
+
 plansRouter.post('/admin', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
@@ -666,7 +672,7 @@ plansRouter.post('/admin', async (req, res) => {
     ({ data, error } = await supabase.from('billing_plans').insert(before305).select().single());
   }
 
-  if (error) return res.status(500).json({ error: 'Request failed' });
+  if (error) return planWriteFailed(res, error);
   clearEntitlementCache();
   await recordPlanChange(req, supabase, 'created', data?.id, null, data);
   res.json({ plan: data, validation });
@@ -713,7 +719,7 @@ plansRouter.put('/admin/:planId', async (req, res) => {
     const { pricing_group: _group, is_popular: _popular, ...before305 } = updates;
     ({ data, error } = await supabase.from('billing_plans').update(before305).eq('id', req.params.planId).select().single());
   }
-  if (error) return res.status(500).json({ error: 'Request failed' });
+  if (error) return planWriteFailed(res, error);
   await recordPlanChange(req, supabase, 'updated', req.params.planId, previousPlan, data);
   // A plan-definition edit changes the effective entitlements of every
   // workspace on that plan. Queue a DURABLE fan-out job. A queueing failure

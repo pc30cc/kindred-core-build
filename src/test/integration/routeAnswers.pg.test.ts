@@ -507,6 +507,15 @@ suite('what the routes answer to a request they cannot carry out', () => {
     });
   });
 
+  it('a plan with the slug of another plan is a 409 that says so, created or renamed', async () => {
+    const plan = (slug: string) => ({ name: 'Plan', slug, prices: { IRR: { monthly: 1_000_000 } } });
+    expectAnswer(await send('post', '/api/plans/admin', plan('slug_one'), superAdmin), 200);
+    const other = await send('post', '/api/plans/admin', plan('slug_two'), superAdmin);
+    expectAnswer(await send('post', '/api/plans/admin', plan('slug_one'), superAdmin), 409, 'slug_taken');
+    expectAnswer(await send('put', `/api/plans/admin/${other.body.plan.id}`, { slug: 'slug_one' }, superAdmin), 409, 'slug_taken');
+    expect(await q(`SELECT slug FROM public.billing_plans WHERE slug LIKE 'slug\\_%' ORDER BY slug`)).toEqual([{ slug: 'slug_one' }, { slug: 'slug_two' }]);
+  });
+
   it('purging the CDN when there is none says so', async () => {
     const res = await send('post', '/api/cdn/purge', { workspaceId: ws, paths: [`/workspace/${ws}/a.png`] });
     expectAnswer(res, 409, 'No CDN provider configured');

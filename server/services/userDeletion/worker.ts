@@ -39,7 +39,8 @@
  * user_id, in the transaction that deletes their rows. They own no workspace
  * and no row is left, so the job removes their files and the CDN's copies.
  * Nobody waits for it or looks at it, so a storage that is down only delays it
- * (tryOwnFilesLater).
+ * (tryOwnFilesLater); what lies outside the storage does not wait for it
+ * (removeElsewhere).
  *
  * Claiming, fencing, heartbeat, tickRunning, retry/backoff and
  * multi-worker safety mirror workspaceDeletion/worker.ts exactly — see
@@ -153,13 +154,44 @@ async function releaseWaiting(config: ServerConfig, job: UserDeletionJobRow): Pr
 const givenUp = (scope: ScopeProgress) => scope.status === 'skipped_unreachable' || scope.status === 'failed';
 
 /**
+ * What is left of an account outside the database and the storage. Best
+ * effort and repeatable: never throws.
+ */
+async function removeElsewhere(config: ServerConfig, userId: string): Promise<void> {
+  // The CDN's cached copies of the user's own objects (users/<id>/, the
+  // avatar). Owned workspaces purged theirs when their own deletion jobs
+  // completed.
+  logOwnerCdnPurge(`user ${userId}`, await purgeOwnerFromCdn(await resolveOwnerCdn(config), userScopePrefix(userId)));
+
+  // Legacy Supabase Auth row. Identity lives in profiles/user_credentials
+  // (just purged), but accounts created before that migration still have
+  // an auth.users row carrying their email. Best effort: a stack without
+  // GoTrue — plain PostgreSQL, or Supabase reached only through DATABASE_URL
+  // with no SUPABASE_URL — has nothing to delete here.
+  const authAdmin = supabaseServicesClient();
+  if (!authAdmin) return;
+  try {
+    const { error: authError } = await authAdmin.auth.admin.deleteUser(userId);
+    if (authError && !/not.?found/i.test(authError.message)) {
+      console.warn('[user deletion] legacy auth user delete failed for', userId, authError.message);
+    }
+  } catch (err) {
+    console.warn('[user deletion] legacy auth user delete failed for', userId, errMessage(err));
+  }
+}
+
+/**
  * A person's own deletion left the job nothing but their files: no status is
  * waited for and no screen shows it. So a storage that is down, or refuses us
  * for a while, is asked again every half hour for a week, each time as if for
  * the first time; after that the job is `failed`, with a line in the log.
+ * The CDN's copies and the old sign-in row go the first time already, and once
+ * more when the job ends.
  */
 async function tryOwnFilesLater(config: ServerConfig, job: UserDeletionJobRow, state: ScopeCleanupState, message: string): Promise<void> {
-  if (Date.now() - Date.parse(job.requested_at) > OWN_FILES_TRY_MS) {
+  const over = Date.now() - Date.parse(job.requested_at) > OWN_FILES_TRY_MS;
+  if (over || !job.error_message) await removeElsewhere(config, job.user_id);
+  if (over) {
     console.error(`[user deletion] job ${job.id}: files of a deleted account are left in the storage: ${message}`);
     await releaseLease(config, job, { status: 'failed', storage_scopes: state, error_message: message });
     return;
@@ -397,27 +429,7 @@ async function purgeUser(config: ServerConfig, job: UserDeletionJobRow): Promise
   // chats are routed again (a person's own deletion did both itself).
   announceAccountDeleted(config, job.user_id, data);
 
-  // The user's own objects (users/<id>/, the avatar) are gone from storage;
-  // evict the CDN's cached copies too. Owned workspaces purged theirs when
-  // their own deletion jobs completed.
-  logOwnerCdnPurge(`user ${job.user_id}`, await purgeOwnerFromCdn(await resolveOwnerCdn(config), userScopePrefix(job.user_id)));
-
-  // Legacy Supabase Auth row. Identity lives in profiles/user_credentials
-  // (just purged), but accounts created before that migration still have
-  // an auth.users row carrying their email. Best effort: a stack without
-  // GoTrue — plain PostgreSQL, or Supabase reached only through DATABASE_URL
-  // with no SUPABASE_URL — has nothing to delete here.
-  const authAdmin = supabaseServicesClient();
-  if (authAdmin) {
-    try {
-      const { error: authError } = await authAdmin.auth.admin.deleteUser(job.user_id);
-      if (authError && !/not.?found/i.test(authError.message)) {
-        console.warn('[user deletion] legacy auth user delete failed for', job.user_id, authError.message);
-      }
-    } catch (err) {
-      console.warn('[user deletion] legacy auth user delete failed for', job.user_id, errMessage(err));
-    }
-  }
+  await removeElsewhere(config, job.user_id);
 
   const now = new Date().toISOString();
   try {

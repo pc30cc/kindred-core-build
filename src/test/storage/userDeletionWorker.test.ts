@@ -705,7 +705,17 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
       const wait = Date.parse(String(row.next_retry_at)) - Date.now();
       expect(wait).toBeGreaterThan(29 * 60_000);
       expect(wait).toBeLessThanOrEqual(30 * 60_000);
-      expect(purgeOwnerFromCdnMock).not.toHaveBeenCalled();
+    });
+
+    // The CDN's copies and the old sign-in row do not depend on that storage.
+    it.each([
+      ['the first time', {}, 1],
+      ['not at every later try', { error_message: 'storage unreachable' }, 0],
+      ['once more when it is given up', { error_message: 'storage unreachable', requested_at: new Date(Date.now() - 8 * DAY).toISOString() }, 1],
+    ])('what lies outside the storage goes %s', async (_when, over, times) => {
+      await run(over, { kind: 'advance' });
+      expect(purgeOwnerFromCdnMock).toHaveBeenCalledTimes(times);
+      if (times) expect(purgeOwnerFromCdnMock).toHaveBeenCalledWith(expect.anything(), `users/${USER_A}/`);
     });
 
     it('a failed tick never uses up the tries', async () => {

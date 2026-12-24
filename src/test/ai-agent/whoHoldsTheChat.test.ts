@@ -37,8 +37,6 @@ const h = vi.hoisted(() => ({
   /** What happens in the chat right after the AI's message is stored. */
   afterDelivery: null as null | (() => void),
   sources: true,
-  /** The AI's last line was a question to the visitor. */
-  clarifying: false,
   /** The next action pipeline fails before it says anything. */
   failActions: false,
   routed: [] as string[],
@@ -107,7 +105,7 @@ vi.mock('../../../server/services/ai-agent/retrieval.js', () => ({ retrieveSourc
 vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', () => ({
   retrieveHybridSources: async () => makeHybridResult({ sources: h.sources ? [makeHybridSource()] : [] }),
 }));
-vi.mock('../../../server/services/ai-agent/queryBuilder.js', () => ({ buildRetrievalQuery: async () => makeBuiltQuery({ previousAiAskedClarification: h.clarifying }) }));
+vi.mock('../../../server/services/ai-agent/queryBuilder.js', () => ({ buildRetrievalQuery: async () => makeBuiltQuery() }));
 vi.mock('../../../server/services/ai-agent/workspaceContext.js', () => ({ loadWorkspaceContext: async () => null }));
 
 const { maybeRunAiAssistantAfterVisitorMessage } = await import('../../../server/services/ai-agent/engine.js');
@@ -173,7 +171,7 @@ beforeEach(() => {
   h.db = createFakeServiceDb();
   h.db.now = at;
   h.settings = makeSettings({ workspace_id: WS, max_replies_per_conversation: 10, max_replies_per_hour: 0, ai_intro_enabled: false });
-  Object.assign(h, { runtime: null, availability: 'online', runError: null, runsOpened: 0, modelCalls: 0, answer: 'Your order ships tomorrow.', whileAnswering: null, afterDelivery: null, sources: true, clarifying: false, routed: [], whileRouting: null, events: [] });
+  Object.assign(h, { runtime: null, availability: 'online', runError: null, runsOpened: 0, modelCalls: 0, answer: 'Your order ships tomorrow.', whileAnswering: null, afterDelivery: null, sources: true, routed: [], whileRouting: null, events: [] });
   conv = { id: 'conv-1', workspace_id: WS, status: 'open', assigned_to: null, is_spam: false, contact_id: null, priority: 'normal', tags: [], metadata: { ai_state: 'ai_managed', managed_by_ai: true } };
   h.db.tables.conversations = [conv];
   h.db.tables.workspaces = [{ id: WS, name: 'Acme', default_locale: 'en', widget_locale: 'en' }];
@@ -832,8 +830,7 @@ describe('a rule of the owner for "no answer: hand off"', () => {
     expect(h.routed).toEqual(['conv-1']);
   });
 
-  it('takes the "yes" to a question of the AI, when nothing answers what was asked', async () => {
-    h.clarifying = true;
+  it('takes the "yes" to what the AI asked or offered', async () => {
     expect(await visitor('Yes please')).toMatchObject({ action: 'handoff' });
   });
 });

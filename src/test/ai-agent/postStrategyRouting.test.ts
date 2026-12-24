@@ -531,8 +531,8 @@ describe('the rules on the AI\'s answer and a message that asks nothing', () => 
     expect(matched(type, 'Hello!', strategy)).toBe(false);
     expect(matched(type, 'ممنون', strategy)).toBe(false);
     expect(matched(type, 'Hello, do you ship to Canada?', strategy)).toBe(true);
-    // The answer to a question of the AI carries on what the visitor asked.
-    expect(matched(type, 'Evet', { ...strategy, answersClarification: true })).toBe(true);
+    // A "yes" carries on what the AI asked or offered.
+    expect(matched(type, 'Evet', strategy)).toBe(true);
   });
 
   it('a rule that keeps the chat with the AI holds for a thank-you as well', () => {

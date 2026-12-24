@@ -181,3 +181,25 @@ describe('the default language', () => {
     expect(defaultSelect().disabled).toBe(true);
   });
 });
+
+describe('settings nothing reads', () => {
+  it('are neither drawn nor saved', async () => {
+    await openGeneral({
+      region_mode: 'iran', active_locales: ['fa', 'en'], default_locale: 'fa', site_mode: 'multi_language',
+      maintenance_mode: true, maintenance_message: 'Later', locale_billing_providers: { fa: 'zibal' },
+    });
+    expect(screen.queryByRole('tab', { name: `${K}.tabs.billing` })).toBeNull();
+    expect(screen.queryByText(`${K}.general.maintenanceMode`)).toBeNull();
+    fireEvent.change(defaultSelect(), { target: { value: 'en' } });
+    const put = await save();
+    for (const key of ['maintenance_mode', 'maintenance_message', 'locale_billing_providers']) expect(put).not.toHaveProperty(key);
+  });
+
+  it('a tab name the page does not have opens General', async () => {
+    sessionStorage.setItem('branding-tab', 'settings');
+    sessionStorage.setItem('branding-settings-tab', 'billing');
+    srv.settings = { region_mode: 'iran', active_locales: ['fa'], default_locale: 'fa' };
+    render(<QueryClientProvider client={new QueryClient()}><AdminBrandingPage /></QueryClientProvider>);
+    expect((await screen.findByRole('tab', { name: `${K}.tabs.general` })).getAttribute('aria-selected')).toBe('true');
+  });
+});

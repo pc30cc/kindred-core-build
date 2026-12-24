@@ -12,6 +12,7 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { formatDateTime } from '@/lib/date';
 import { adminPluginsApi, pluginsApi, type PluginLogEntry } from '@/lib/plugins-api';
 import { ArrowDownLeft, ArrowUpRight, RefreshCw } from 'lucide-react';
@@ -39,7 +40,7 @@ export function PluginLogsTable({
 }) {
   const { t } = useTranslation();
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const logs = useQuery({
     queryKey: ['plugins', 'logs', scope, pluginId, workspaceId ?? null],
     queryFn: () =>
       scope === 'admin' ? adminPluginsApi.logs(pluginId) : pluginsApi.logs(workspaceId!, pluginId),
@@ -47,6 +48,7 @@ export function PluginLogsTable({
     refetchInterval: 30_000,
   });
 
+  const { data, isFetching, refetch } = logs;
   const items = data?.items ?? [];
 
   return (
@@ -59,8 +61,8 @@ export function PluginLogsTable({
         </Button>
       </div>
 
-      {isLoading ? (
-        <Skeleton className="h-40 rounded-lg" />
+      {!data ? (
+        <ReadPending query={logs} skeleton={<Skeleton className="h-40 rounded-lg" />} />
       ) : items.length === 0 ? (
         <p className="py-8 text-center text-sm text-muted-foreground">{t('plugins.logs.empty')}</p>
       ) : (

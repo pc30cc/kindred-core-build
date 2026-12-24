@@ -283,6 +283,21 @@ function parseConfidenceBelowStrict(raw: string): number | null {
   return Number.isFinite(n) && n >= 0 && n <= 1 ? n : null;
 }
 
+/**
+ * The two trigger fields as a saved rule holds them. A legacy/dormant
+ * persisted filter is surfaced truthfully (not always read from c.topic —
+ * Follow-up 9F.1); a genuinely dormant row (no unambiguous single value)
+ * leaves the field blank.
+ */
+function storedTriggerFields(rule: RoutingRule): { topic: string; confidenceBelow: string } {
+  const c = (rule.conditions_json || {}) as Record<string, unknown>;
+  const topicClass = rule.trigger_type === 'topic_detected' ? classifyTopicCondition(c) : null;
+  return {
+    topic: topicClass && topicClass.kind !== 'dormant' ? topicClass.value : '',
+    confidenceBelow: typeof c.confidence_below === 'number' ? String(c.confidence_below) : '',
+  };
+}
+
 function RoutingDialog({
   open, onOpenChange, editing, workspaceId, onSaved,
 }: {
@@ -335,19 +350,13 @@ function RoutingDialog({
 
   useEffect(() => {
     if (editing) {
-      const c = (editing.conditions_json || {}) as Record<string, unknown>;
       const a = (editing.action_json || {}) as Record<string, unknown>;
-      const topicClass = editing.trigger_type === 'topic_detected' ? classifyTopicCondition(c) : null;
       setForm({
         name: editing.name, description: editing.description || '',
         trigger_type: editing.trigger_type, action_type: editing.action_type,
         priority: editing.priority, enabled: editing.enabled,
-        // A legacy/dormant persisted filter is surfaced truthfully (not
-        // always read from c.topic — Follow-up 9F.1); a genuinely dormant
-        // row (no unambiguous single value) leaves the field blank.
-        topic: topicClass && topicClass.kind !== 'dormant' ? topicClass.value : '',
         team_slug: (a.team_slug as string) || '',
-        confidenceBelow: typeof c.confidence_below === 'number' ? String(c.confidence_below) : '',
+        ...storedTriggerFields(editing),
       });
     } else {
       setForm({ name: '', description: '', trigger_type: 'human_request', action_type: 'handoff',
@@ -469,6 +478,9 @@ function RoutingDialog({
                   // canonical default — never carries a stale value over
                   // from a different trigger (Follow-up 9E.3 LEG4).
                   confidenceBelow: nextType === 'low_confidence' ? '0.5' : f.confidenceBelow,
+                  // Back on the rule's own trigger: the fields show what the
+                  // rule holds, since that is what a save keeps.
+                  ...(editing?.trigger_type === nextType ? storedTriggerFields(editing) : {}),
                   // no_answer + keep_ai is not a valid combination — clear
                   // the action back to a safe default when it would land there.
                   action_type: isActionIllegalForTrigger(f.action_type, nextType) ? 'handoff' : f.action_type,

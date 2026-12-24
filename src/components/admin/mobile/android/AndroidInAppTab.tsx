@@ -18,7 +18,8 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   SettingsSection, FieldGrid, SwitchField, SelectField, TextField, TextAreaField,
 } from '@/components/admin/settings/SettingsFields';
-import { fromLocalInput, isValidDateOrEmpty, toLocalInput } from '@/components/admin/macos/macosModel';
+import { isValidDateOrEmpty } from '@/components/admin/macos/macosModel';
+import { fromLocalInput, toLocalInput } from '@/lib/localDateTime';
 import { MacosNote } from '@/components/admin/macos/MacosNote';
 import {
   ANDROID_LANGUAGES,

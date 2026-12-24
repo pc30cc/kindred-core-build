@@ -165,11 +165,11 @@ describe('Plans → Effective console: the monthly AI credit (Iranian edition)',
 
   it.each(['-0.1', '-1'])('refuses %s: the credit is 0 or more, never unlimited, and the field says so', async (typed) => {
     await openConsole();
-    expect(screen.getByText(en.admin.plans.console.aiCreditNotUnlimited)).toBeInTheDocument();
+    expect(screen.getByText(en.admin.plans.form.creditNotUnlimited)).toBeInTheDocument();
     const field = screen.getByLabelText(/\(Toman\)$/) as HTMLInputElement;
     fireEvent.change(field, { target: { value: typed } });
     fireEvent.keyDown(field, { key: 'Enter' });
-    await waitFor(() => expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(en.admin.plans.console.aiCreditNotUnlimited));
+    await waitFor(() => expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(en.admin.plans.form.creditNotUnlimited));
     expect(mocks.setLimit).not.toHaveBeenCalled();
   });
 });

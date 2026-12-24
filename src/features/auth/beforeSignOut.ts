@@ -1,7 +1,8 @@
 /**
  * What has to be told to the server while this browser is still signed in: it
  * runs before the sign-out request, which ends the session those requests need
- * (a colleague call hangs up, TeamCallContext.tsx). A slow or failed one never
+ * (a call hangs up: TeamCallContext.tsx, DeskCallConsole.tsx,
+ * OperatorCallContext.tsx). A slow or failed one never
  * keeps anyone signed in: the sign-out waits MAX_WAIT_MS at most.
  */
 const MAX_WAIT_MS = 2_000;

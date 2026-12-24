@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
+import { splitKeywords } from '@/lib/splitKeywords';
 import { useTranslation } from '@/i18n';
 import { aiAgentApi, type TopicRecord, type TopicDetectionResult, type TopicAction } from '@/lib/ai-agent-api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -245,7 +246,7 @@ function TopicDialog({ open, onOpenChange, editing, workspaceId, onSaved }: {
       const payload = {
         name: form.name.trim(),
         description: form.description.trim() || null,
-        keywords: form.keywords.split(',').map((s) => s.trim()).filter(Boolean),
+        keywords: splitKeywords(form.keywords),
         examples: form.examples.split('\n').map((s) => s.trim()).filter(Boolean),
         confidence_threshold: Number(form.confidence_threshold),
         action: form.action,

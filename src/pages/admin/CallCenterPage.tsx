@@ -172,8 +172,10 @@ export default function AdminCallCenterPage() {
   async function save() {
     if (jsonError) { toast({ title: t('callCenter.adminPage.toasts.invalidJson'), variant: 'destructive' }); return; }
     try {
-      await update.mutateAsync(draft);
-      base.current = draft;
+      // What was changed here only: another admin may have changed the rest since.
+      const changes = unsaved(draft, base.current);
+      if (Object.keys(changes).length) await update.mutateAsync(changes);
+      base.current = { ...base.current, ...changes };
       toast({ title: t('callCenter.adminPage.toasts.saved'), description: t('callCenter.adminPage.toasts.cacheInvalidated') + '.' });
     } catch (err) {
       const e = err as Error;

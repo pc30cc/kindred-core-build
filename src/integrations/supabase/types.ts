@@ -5948,6 +5948,8 @@ export type Database = {
           id: string
           matched_bot_lines: number
           total_lines: number
+          truncated: boolean
+          unparsed_lines: number
           workspace_id: string
         }
         Insert: {
@@ -5960,6 +5962,8 @@ export type Database = {
           id?: string
           matched_bot_lines?: number
           total_lines?: number
+          truncated?: boolean
+          unparsed_lines?: number
           workspace_id: string
         }
         Update: {
@@ -5972,6 +5976,8 @@ export type Database = {
           id?: string
           matched_bot_lines?: number
           total_lines?: number
+          truncated?: boolean
+          unparsed_lines?: number
           workspace_id?: string
         }
         Relationships: [
@@ -9070,7 +9076,7 @@ export type Database = {
           id: string
           message_id: string
           size_bytes: number | null
-          storage_key: string
+          storage_key: string | null
           workspace_id: string
         }
         Insert: {
@@ -9081,7 +9087,7 @@ export type Database = {
           id?: string
           message_id: string
           size_bytes?: number | null
-          storage_key: string
+          storage_key?: string | null
           workspace_id: string
         }
         Update: {
@@ -9092,7 +9098,7 @@ export type Database = {
           id?: string
           message_id?: string
           size_bytes?: number | null
-          storage_key?: string
+          storage_key?: string | null
           workspace_id?: string
         }
         Relationships: [

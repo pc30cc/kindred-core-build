@@ -30,7 +30,7 @@ vi.mock('../../../server/services/push/callRing.js', async (orig) => ({
 vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueueEvent: async () => {}, publishCallEvent: async () => {} }));
 vi.mock('../../../server/services/calls/providerResolver.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/calls/providerResolver.js')>()),
-  resolveCallProvider: () => ({ id: 'livekit', closeRoom: async () => {} }),
+  resolveCallProvider: () => ({ id: 'livekit', closeRoom: async () => {}, revokeParticipant: async () => {} }),
 }));
 vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/lib/workspaceAuth.js')>()),
@@ -201,5 +201,29 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
     expect((await as(owner).post<Row>(`/api/call-center/calls/${id}/transfer?workspaceId=${ws}`, { to_agent_id: can })).status).toBe(200);
     expect(await one(`SELECT assigned_agent_id, transfer_from_agent_id FROM public.call_sessions WHERE id = $1`, [id]))
       .toEqual({ assigned_agent_id: can, transfer_from_agent_id: ann });
+  });
+
+  it('the operator on a call lost their place: it is in the line of everyone else, and ends if it is from a chat', async () => {
+    const { takeMemberOutOfCalls } = await import('../../../server/services/calls/memberCalls.js');
+    const id = await routedCall();
+    await answered(id, ann);
+    const chat = String((await one(
+      `INSERT INTO public.call_sessions (workspace_id, provider, provider_room_id, call_type, context_type, state, initiated_by, initiated_by_type)
+       VALUES ($1, 'livekit', 'room-chat', 'audio', 'conversation', 'active', $2, 'operator') RETURNING id`, [ws, ann])).id);
+    fake.rings.length = 0;
+    await takeMemberOutOfCalls(config, ann, ws);
+    expect(await one(`SELECT state, assigned_agent_id, transfer_from_agent_id FROM public.call_sessions WHERE id = $1`, [id]))
+      .toEqual({ state: 'active', assigned_agent_id: null, transfer_from_agent_id: null });
+    expect(await entryOf(id)).toMatchObject({ state: 'queued', assigned_agent_id: null, offered_to_user_id: null });
+    expect((await entryOf(id)).accepted_at).not.toBeNull();
+    expect(await desk(bob)).toEqual({ queue: [id], handed: [] });
+    expect(fake.rings).toEqual([{ agentId: null, exceptUserIds: [ann] }]);
+    expect(await one(`SELECT state, ended_by, end_reason FROM public.call_sessions WHERE id = $1`, [chat]))
+      .toEqual({ state: 'ended', ended_by: 'system', end_reason: 'system_ended' });
+    // What the server did is in the calls' records: routed on arrival and now, ended.
+    const events = async (call: string) => (await q(`SELECT event_type, actor_type FROM public.call_events WHERE call_session_id = $1 ORDER BY created_at`, [call]))
+      .map((e) => `${e.event_type} ${e.actor_type}`);
+    expect(await events(id)).toEqual(['call_routed internal', 'call_routed internal']);
+    expect(await events(chat)).toEqual(['ended internal']);
   });
 });

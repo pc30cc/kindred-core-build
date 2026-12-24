@@ -12,11 +12,11 @@
  */
 import { z } from 'zod';
 
-export function boundedArray<T extends z.ZodTypeAny>(item: T, max: number, min = 0) {
+export function boundedArray<T extends z.ZodTypeAny>(item: T, max: number, min = 0, message = `Expected an array of ${min} to ${max} items`) {
   return z
     .custom<unknown[]>(
       (v) => Array.isArray(v) && v.length >= min && v.length <= max,
-      { message: `Expected an array of ${min} to ${max} items` },
+      { message },
     )
     .pipe(z.array(item).min(min).max(max));
 }

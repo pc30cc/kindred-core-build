@@ -50,6 +50,8 @@ export interface DateRangeParams {
 export interface WebAnalyticsLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: { web_analytics_max_funnels: number; [key: string]: number };
 }
 
@@ -138,7 +140,7 @@ export interface Possible404Row {
 }
 
 export function getPossible404s(workspaceId: string, range: DateRangeParams) {
-  return api<{ available: boolean; rows: Possible404Row[] }>(`/api/web-analytics/${workspaceId}/pages/possible-404${qs({ ...range })}`);
+  return api<{ available: boolean; rows: Possible404Row[]; truncated: boolean }>(`/api/web-analytics/${workspaceId}/pages/possible-404${qs({ ...range })}`);
 }
 
 export interface TrackedEventRow {
@@ -202,5 +204,5 @@ export interface FunnelStepResult {
 }
 
 export function getFunnelResults(workspaceId: string, funnelId: string, range: DateRangeParams) {
-  return api<{ funnel: Funnel; results: FunnelStepResult[] }>(`/api/web-analytics/${workspaceId}/funnels/${funnelId}/results${qs({ ...range })}`);
+  return api<{ funnel: Funnel; results: FunnelStepResult[]; truncated: boolean }>(`/api/web-analytics/${workspaceId}/funnels/${funnelId}/results${qs({ ...range })}`);
 }

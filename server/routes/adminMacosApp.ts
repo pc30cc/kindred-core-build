@@ -20,6 +20,7 @@
 import { Router } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import {
@@ -76,9 +77,7 @@ export const macosAppSettingsSchema = z
     update_channel: z.enum(['stable', 'beta']),
     latest_version: VERSION,
     minimum_supported_version: VERSION,
-    blocked_versions: z
-      .array(z.string().trim().regex(VERSION_RE, 'must be a version like 1.4.0'))
-      .max(MACOS_MAX_BLOCKED_VERSIONS)
+    blocked_versions: boundedArray(z.string().trim().regex(VERSION_RE, 'must be a version like 1.4.0'), MACOS_MAX_BLOCKED_VERSIONS)
       .transform((list) => [...new Set(list)]),
     download_url: HTTPS_URL,
     release_notes: z.string().trim().max(4000).nullable().transform((v) => (v ? v : null)),

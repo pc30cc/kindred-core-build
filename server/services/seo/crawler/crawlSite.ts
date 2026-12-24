@@ -194,18 +194,25 @@ export async function crawlSite(args: CrawlSiteArgs): Promise<CrawlSiteResult> {
   let firstFailure: string | null = null;
   let cancelled = false;
   let truncatedBy: TruncationReason = found.truncatedBy;
+  let progress = 0;
 
   while (queue.length && pagesCrawled < limits.seo_max_pages_per_crawl) {
     if (Date.now() > deadline) { truncatedBy = 'max_duration'; break; }
     if (totalBytes > limits.seo_max_total_bytes) { truncatedBy = 'max_total_bytes'; break; }
 
+    // Against the pages found so far: a plan's number may be far above the
+    // site's own. It does not go back when more are found.
+    const total = Math.min(limits.seo_max_pages_per_crawl, pagesCrawled + queue.length);
+    progress = Math.max(progress, Math.round((pagesCrawled / total) * 90));
+
     const hb = await heartbeatJob(args.config, {
       jobId: args.jobId,
       workerId: args.workerId,
       lockTtlSeconds: 120,
-      progress: Math.min(90, Math.round((pagesCrawled / Math.max(1, limits.seo_max_pages_per_crawl)) * 90)),
-      progressStage: `crawling:${pagesCrawled}/${limits.seo_max_pages_per_crawl}`,
+      progress,
+      progressStage: `crawling:${pagesCrawled}/${total}`,
       status: 'processing',
+      run: { table: 'seo_crawls', id: args.crawlId, figures: { pages_crawled: pagesCrawled, pages_discovered: seen.size } },
     });
     if (hb.cancelRequested) { cancelled = true; break; }
     // Another worker holds the job now (this one's lease lapsed): stop

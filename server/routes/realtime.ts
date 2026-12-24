@@ -1240,7 +1240,7 @@ const adminUpdateSchema = z.object({
     api_url: z.string().url().optional(),
     api_key: z.string().optional(),
     token_hmac_secret: z.string().optional(),
-    allowed_origins: z.array(z.string()).optional(),
+    allowed_origins: boundedArray(z.string(), 500).optional(),
     connect_timeout_ms: z.number().int().min(1000).max(60000).optional(),
     subscribe_timeout_ms: z.number().int().min(1000).max(60000).optional(),
     presence_enabled: z.boolean().optional(),

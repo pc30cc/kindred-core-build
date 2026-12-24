@@ -125,4 +125,37 @@ describe('a learned answer', () => {
     expect(learned()[0]).toContain('Yes, everywhere');
     expect(candidate().suggested_answer).toBe('Yes, everywhere');
   });
+
+  describe('converted to Q&A when that question is already there', () => {
+    const entry = (over: Row = {}): Row => ({
+      id: 'qna', workspace_id: WS, question: 'do you ship abroad', answer: 'No', locale: 'en', enabled: true, ...over,
+    });
+    const seedEntry = (over: Row = {}) => db.table('ai_agent_qna').push(entry(over));
+
+    it('the reviewed answer replaces the old one, and the answer says so', async () => {
+      seedEntry();
+      const res = await REVIEWS['convert to Q&A']();
+      expect(res.body).toMatchObject({ ok: true, qna_id: 'qna', deduped: true, answer_replaced: true });
+      expect(db.table('ai_agent_qna')).toEqual([entry({ answer: 'Yes' })]);
+    });
+
+    it('a switched-off entry is used again', async () => {
+      seedEntry({ answer: 'Yes', enabled: false });
+      expect((await REVIEWS['convert to Q&A']()).body).toMatchObject({ answer_replaced: true });
+      expect(db.table('ai_agent_qna')).toEqual([entry({ answer: 'Yes' })]);
+    });
+
+    it('the same answer changes nothing', async () => {
+      seedEntry({ answer: 'Yes' });
+      expect((await REVIEWS['convert to Q&A']()).body).toMatchObject({ deduped: true, answer_replaced: false });
+    });
+
+    it.each(['ai_agent_qna:update', 'ai_agent_learning_candidates:update'] as const)('%s fails: nothing is converted', async (op) => {
+      seedEntry({ enabled: false });
+      db.failOn.add(op);
+      expect((await REVIEWS['convert to Q&A']()).status).toBe(500);
+      expect(db.table('ai_agent_qna')).toEqual([entry({ enabled: false })]);
+      expect(candidate().status).toBe('pending');
+    });
+  });
 });

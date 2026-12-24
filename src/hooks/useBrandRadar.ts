@@ -90,7 +90,8 @@ export function useRunAiVisibility(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => runAiVisibility(workspaceId),
-    onSuccess: () => invalidateAll(qc, workspaceId),
+    // A run that ended early has saved the checks it finished.
+    onSettled: () => invalidateAll(qc, workspaceId),
   });
 }
 
@@ -106,7 +107,8 @@ export function useRunWebVisibility(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => runWebVisibility(workspaceId),
-    onSuccess: () => invalidateAll(qc, workspaceId),
+    // A run that ended early has saved the checks it finished.
+    onSettled: () => invalidateAll(qc, workspaceId),
   });
 }
 

@@ -159,7 +159,8 @@ export async function runPolicy(config: ServerConfig, policyKey: string, opts: R
   if (isProtected(policy)) {
     return { ...base, status: 'skipped', metadata: { reason: 'permanent_policy' } };
   }
-  if (!policy.enabled) {
+  // A dry run only counts, and is what an admin looks at before enabling one.
+  if (!policy.enabled && !dryRun) {
     return { ...base, status: 'skipped', metadata: { reason: 'policy_disabled' } };
   }
 

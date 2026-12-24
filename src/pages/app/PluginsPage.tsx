@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { pluginsApi, type PluginCatalogItem } from '@/lib/plugins-api';
 import { PluginLogo } from '@/components/plugins/PluginLogo';
@@ -40,11 +41,12 @@ export default function PluginsPage() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('all');
 
-  const { data, isLoading } = useQuery({
+  const catalog = useQuery({
     queryKey: ['plugins', 'catalog', workspaceId],
     queryFn: () => pluginsApi.catalog(workspaceId),
     enabled: !!workspaceId,
   });
+  const { data } = catalog;
 
   const uninstall = useMutation({
     mutationFn: (pluginId: string) => pluginsApi.uninstall(workspaceId, pluginId),
@@ -183,10 +185,15 @@ export default function PluginsPage() {
         </div>
       </div>
 
-      {isLoading ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-44 rounded-2xl" />)}
-        </div>
+      {!data ? (
+        <ReadPending
+          query={catalog}
+          skeleton={(
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-44 rounded-2xl" />)}
+            </div>
+          )}
+        />
       ) : items.length === 0 ? (
         <Card data-empty-card="plugins" className="p-12 text-center text-sm text-muted-foreground">{t('plugins.catalogEmpty')}</Card>
       ) : grouped.length === 0 ? (
@@ -277,7 +284,9 @@ export default function PluginsPage() {
                             variant="ghost"
                             size="sm"
                             disabled={uninstall.isPending}
-                            onClick={() => uninstall.mutate(item.id)}
+                            onClick={() => {
+                              if (window.confirm(t('plugins.confirmUninstall', { name: localizedName(item) }))) uninstall.mutate(item.id);
+                            }}
                           >
                             <Trash2 className="me-1.5 h-4 w-4" />
                             {t('plugins.action.uninstall')}

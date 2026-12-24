@@ -60,12 +60,13 @@ const coverage = async () => {
   const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/admin/pricing/coverage`);
   return { status: res.status, body: await res.json() as any };
 };
+const holding = (...types: string[]) => types.map((component_type) => ({ component_type, unit: 'TOKEN', unit_amount: '1', per_units: '1000000' }));
 const used = (model: string) => ({ provider: 'openai', requested_model: model, actual_model: model });
 
 beforeEach(() => {
   failing = '';
   tables = {
-    ai_rate_cards: [{ id: 'c1', provider: 'openai', model_key: 'gpt-main', currency: 'USD', version: 1, ai_rate_card_components: [] }],
+    ai_rate_cards: [{ id: 'c1', provider: 'openai', model_key: 'gpt-main', currency: 'USD', version: 1, ai_rate_card_components: holding('INPUT_TOKENS', 'OUTPUT_TOKENS') }],
     ai_exchange_rates: [{ id: 'f1', from_currency: 'USD', to_currency: 'IRR', rate: 1 }],
     ai_sell_policies: [{ id: 'p1', scope: 'GLOBAL', multiplier: 4 }],
     ai_usage_events: Array.from({ length: 1500 }, () => used('gpt-main')),
@@ -89,6 +90,18 @@ describe('pricing coverage', () => {
     const listed = (model_key: string, selectable: boolean) => ({ id: model_key, provider: 'together', model_key, selectable });
     tables.ai_models = [...Array.from({ length: 1500 }, (_, i) => listed(`m-${i}`, false)), listed('last', true)];
     expect((await coverage()).body).toMatchObject({ readyForEnforced: false, missingRates: [{ provider: 'together', model: 'last', source: 'catalog' }] });
+  });
+
+  it('a card without the component its model is billed on is no price', async () => {
+    const embedding = (components: unknown) => ({ id: 'c2', provider: 'openai', model_key: 'text-embedding-3-small', currency: 'USD', version: 1, ai_rate_card_components: components });
+    tables.ai_usage_events.push(used('text-embedding-3-small'));
+    const [chat] = tables.ai_rate_cards;
+    tables.ai_rate_cards = [chat, embedding(holding('EMBEDDING_TOKENS'))];
+    expect((await coverage()).body).toMatchObject({ readyForEnforced: true, missingRates: [] });
+    tables.ai_rate_cards = [chat, embedding(holding('INPUT_TOKENS', 'OUTPUT_TOKENS'))];
+    expect((await coverage()).body).toMatchObject({ readyForEnforced: false, missingRates: [{ model: 'text-embedding-3-small' }] });
+    tables.ai_rate_cards = [{ ...chat, ai_rate_card_components: holding('INPUT_TOKENS') }, embedding(holding('EMBEDDING_TOKENS'))];
+    expect((await coverage()).body.missingRates).toMatchObject([{ model: 'gpt-main' }]);
   });
 
   it.each(['ai_rate_cards', 'ai_exchange_rates', 'ai_sell_policies', 'ai_models', 'app_runtime_config', 'ai_billing_used_models', 'billing_plans'])(

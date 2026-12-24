@@ -6,6 +6,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill, type Tone, type TileTone } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { AdminBacklinksProviderCard } from '@/features/providers/AdminBacklinksProviderCard';
 import { AdminKeywordsProviderCard } from '@/features/providers/AdminKeywordsProviderCard';
 import { AdminRankTrackingProviderCard } from '@/features/providers/AdminRankTrackingProviderCard';
@@ -59,8 +60,8 @@ type Column<R> = { label: string; cell: (row: R) => ReactNode; primary?: boolean
 
 /** One "recent activity" list: a table on a desktop, a card per row on a phone. */
 function RecentTable<R>({
-  title, loading, rows, empty, columns, rowKey,
-}: { title: string; loading: boolean; rows: R[]; empty: string; columns: Column<R>[]; rowKey: (row: R) => string }) {
+  title, loading, rows, empty, columns, rowKey, onRetry,
+}: { title: string; loading: boolean; /** null: not read. */ rows: R[] | null; onRetry: () => void; empty: string; columns: Column<R>[]; rowKey: (row: R) => string }) {
   const { t } = useTranslation();
   return (
     <AdminPanel icon={History} tone="neutral" title={title} flush>
@@ -68,6 +69,8 @@ function RecentTable<R>({
         <div className="flex items-center justify-center gap-2 p-8 text-xs text-muted-foreground">
           <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('admin.seoIntegrations.loading')}
         </div>
+      ) : !rows ? (
+        <div className="p-4"><LoadFailed onRetry={onRetry} /></div>
       ) : rows.length === 0 ? (
         <p className="p-8 text-center text-xs text-muted-foreground">{empty}</p>
       ) : (
@@ -105,71 +108,56 @@ const latin = (v: ReactNode) => <bdi dir="ltr" data-latin-digits="" className="m
 export default function AdminSeoIntegrationsPage() {
   const { t } = useTranslation();
   const [backlinksStats, setBacklinksStats] = useState<AdminBacklinksPlatformStats | null>(null);
-  const [scans, setScans] = useState<AdminRecentBacklinkScan[]>([]);
+  const [scans, setScans] = useState<AdminRecentBacklinkScan[] | null>(null);
   const [keywordsStats, setKeywordsStats] = useState<AdminKeywordsPlatformStats | null>(null);
-  const [keywordRuns, setKeywordRuns] = useState<AdminRecentKeywordRun[]>([]);
+  const [keywordRuns, setKeywordRuns] = useState<AdminRecentKeywordRun[] | null>(null);
   const [rankStats, setRankStats] = useState<AdminRankTrackingPlatformStats | null>(null);
-  const [rankChecks, setRankChecks] = useState<AdminRecentRankCheck[]>([]);
+  const [rankChecks, setRankChecks] = useState<AdminRecentRankCheck[] | null>(null);
   const [perfStats, setPerfStats] = useState<AdminPerformancePlatformStats | null>(null);
-  const [perfAudits, setPerfAudits] = useState<AdminRecentPerformanceAudit[]>([]);
+  const [perfAudits, setPerfAudits] = useState<AdminRecentPerformanceAudit[] | null>(null);
   const [gscConfig, setGscConfig] = useState<AdminGscPlatformConfig | null>(null);
   const [gscStats, setGscStats] = useState<AdminGscPlatformStats | null>(null);
-  const [gscConnections, setGscConnections] = useState<AdminRecentGscConnection[]>([]);
+  const [gscConnections, setGscConnections] = useState<AdminRecentGscConnection[] | null>(null);
   const [explorerStats, setExplorerStats] = useState<AdminExplorerPlatformStats | null>(null);
-  const [explorerLookups, setExplorerLookups] = useState<AdminRecentExplorerLookup[]>([]);
+  const [explorerLookups, setExplorerLookups] = useState<AdminRecentExplorerLookup[] | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
-    try {
-      const [
-        statsRes, scansRes, kwStatsRes, kwRunsRes, rankStatsRes, rankChecksRes, perfStatsRes, perfAuditsRes,
-        gscConfigRes, gscStatsRes, gscConnectionsRes, explorerStatsRes, explorerLookupsRes,
-      ] = await Promise.all([
-        adminGetBacklinksStats(),
-        adminListRecentBacklinkScans(20),
-        adminGetKeywordsStats(),
-        adminListRecentKeywordRuns(20),
-        adminGetRankTrackingStats(),
-        adminListRecentRankChecks(20),
-        adminGetPerformanceStats(),
-        adminListRecentPerformanceAudits(20),
-        adminGetGscPlatformConfig(),
-        adminGetGscStats(),
-        adminListRecentGscConnections(20),
-        adminGetExplorerStats(),
-        adminListRecentExplorerLookups(20),
-      ]);
-      setBacklinksStats(statsRes);
-      setScans(scansRes.scans);
-      setKeywordsStats(kwStatsRes);
-      setKeywordRuns(kwRunsRes.runs);
-      setRankStats(rankStatsRes);
-      setRankChecks(rankChecksRes.checks);
-      setPerfStats(perfStatsRes);
-      setPerfAudits(perfAuditsRes.audits);
-      setGscConfig(gscConfigRes);
-      setGscStats(gscStatsRes);
-      setGscConnections(gscConnectionsRes.connections);
-      setExplorerStats(explorerStatsRes);
-      setExplorerLookups(explorerLookupsRes.lookups);
-    } catch {
-      setBacklinksStats(null);
-      setScans([]);
-      setKeywordsStats(null);
-      setKeywordRuns([]);
-      setRankStats(null);
-      setRankChecks([]);
-      setPerfStats(null);
-      setPerfAudits([]);
-      setGscConfig(null);
-      setGscStats(null);
-      setGscConnections([]);
-      setExplorerStats(null);
-      setExplorerLookups([]);
-    } finally {
-      setLoading(false);
-    }
+    // Each read stands on its own: one that failed (null) leaves the others shown.
+    const read = <T,>(r: PromiseSettledResult<T>) => (r.status === 'fulfilled' ? r.value : null);
+    const [
+      statsRes, scansRes, kwStatsRes, kwRunsRes, rankStatsRes, rankChecksRes, perfStatsRes, perfAuditsRes,
+      gscConfigRes, gscStatsRes, gscConnectionsRes, explorerStatsRes, explorerLookupsRes,
+    ] = await Promise.allSettled([
+      adminGetBacklinksStats(),
+      adminListRecentBacklinkScans(20),
+      adminGetKeywordsStats(),
+      adminListRecentKeywordRuns(20),
+      adminGetRankTrackingStats(),
+      adminListRecentRankChecks(20),
+      adminGetPerformanceStats(),
+      adminListRecentPerformanceAudits(20),
+      adminGetGscPlatformConfig(),
+      adminGetGscStats(),
+      adminListRecentGscConnections(20),
+      adminGetExplorerStats(),
+      adminListRecentExplorerLookups(20),
+    ]);
+    setBacklinksStats(read(statsRes));
+    setScans(read(scansRes)?.scans ?? null);
+    setKeywordsStats(read(kwStatsRes));
+    setKeywordRuns(read(kwRunsRes)?.runs ?? null);
+    setRankStats(read(rankStatsRes));
+    setRankChecks(read(rankChecksRes)?.checks ?? null);
+    setPerfStats(read(perfStatsRes));
+    setPerfAudits(read(perfAuditsRes)?.audits ?? null);
+    setGscConfig(read(gscConfigRes));
+    setGscStats(read(gscStatsRes));
+    setGscConnections(read(gscConnectionsRes)?.connections ?? null);
+    setExplorerStats(read(explorerStatsRes));
+    setExplorerLookups(read(explorerLookupsRes)?.lookups ?? null);
+    setLoading(false);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
@@ -218,7 +206,7 @@ export default function AdminSeoIntegrationsPage() {
             <AdminBacklinksProviderCard />
           </div>
           <RecentTable<AdminRecentBacklinkScan>
-            title={t('admin.seoIntegrations.recentScans')} loading={loading} rows={scans} rowKey={(r) => r.id}
+            title={t('admin.seoIntegrations.recentScans')} loading={loading} onRetry={() => void load()} rows={scans} rowKey={(r) => r.id}
             empty={t('admin.seoIntegrations.noScans')}
             columns={[
               { label: col('columnWorkspace'), primary: true, cell: ws },
@@ -243,7 +231,7 @@ export default function AdminSeoIntegrationsPage() {
             <AdminKeywordsProviderCard />
           </div>
           <RecentTable<AdminRecentKeywordRun>
-            title={t('admin.seoIntegrations.recentKeywordRuns')} loading={loading} rows={keywordRuns} rowKey={(r) => r.id}
+            title={t('admin.seoIntegrations.recentKeywordRuns')} loading={loading} onRetry={() => void load()} rows={keywordRuns} rowKey={(r) => r.id}
             empty={t('admin.seoIntegrations.noKeywordRuns')}
             columns={[
               { label: col('columnWorkspace'), primary: true, cell: ws },
@@ -267,7 +255,7 @@ export default function AdminSeoIntegrationsPage() {
             <AdminRankTrackingProviderCard />
           </div>
           <RecentTable<AdminRecentRankCheck>
-            title={t('admin.seoIntegrations.recentRankChecks')} loading={loading} rows={rankChecks} rowKey={(r) => r.id}
+            title={t('admin.seoIntegrations.recentRankChecks')} loading={loading} onRetry={() => void load()} rows={rankChecks} rowKey={(r) => r.id}
             empty={t('admin.seoIntegrations.noRankChecks')}
             columns={[
               { label: col('columnWorkspace'), primary: true, cell: ws },
@@ -290,7 +278,7 @@ export default function AdminSeoIntegrationsPage() {
             <AdminPerformanceProviderCard />
           </div>
           <RecentTable<AdminRecentPerformanceAudit>
-            title={t('admin.seoIntegrations.recentPerformanceAudits')} loading={loading} rows={perfAudits} rowKey={(r) => r.id}
+            title={t('admin.seoIntegrations.recentPerformanceAudits')} loading={loading} onRetry={() => void load()} rows={perfAudits} rowKey={(r) => r.id}
             empty={t('admin.seoIntegrations.noPerformanceAudits')}
             columns={[
               { label: col('columnWorkspace'), primary: true, cell: ws },
@@ -303,26 +291,28 @@ export default function AdminSeoIntegrationsPage() {
 
         {/* ─── GSC Insights ──────────────────────────────────────────── */}
         <TabsContent value="gsc" className="mt-0 space-y-5">
-          <div className={cn('flex items-start gap-3 rounded-xl border p-4 shadow-sm', gscConfig?.configured ? 'border-success/30 bg-success/5' : 'border-warning/40 bg-warning/5')}>
-            <div className={cn('mt-0.5 shrink-0 rounded-lg p-2', gscConfig?.configured ? 'bg-success/10 text-success' : 'bg-warning/15 text-warning')}>
-              {gscConfig?.configured ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+          {gscConfig && (
+            <div className={cn('flex items-start gap-3 rounded-xl border p-4 shadow-sm', gscConfig.configured ? 'border-success/30 bg-success/5' : 'border-warning/40 bg-warning/5')}>
+              <div className={cn('mt-0.5 shrink-0 rounded-lg p-2', gscConfig.configured ? 'bg-success/10 text-success' : 'bg-warning/15 text-warning')}>
+                {gscConfig.configured ? <CheckCircle2 className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
+              </div>
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm font-medium text-foreground">
+                  {gscConfig.configured ? t('admin.seoIntegrations.gsc.configuredTitle') : t('admin.seoIntegrations.gsc.notConfiguredTitle')}
+                </p>
+                <p className="text-xs text-muted-foreground">{t('admin.seoIntegrations.gsc.description')}</p>
+                {!gscConfig.configured && (
+                  <div className="mt-2 flex flex-wrap gap-1.5" dir="ltr">
+                    {['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REDIRECT_URI'].map((name) => (
+                      <span key={name} className="inline-flex max-w-full items-center gap-1 rounded-md border bg-card px-1.5 py-0.5 font-mono text-[10px] [overflow-wrap:anywhere]">
+                        <KeyRound className="h-2.5 w-2.5 shrink-0" />{name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-medium text-foreground">
-                {gscConfig?.configured ? t('admin.seoIntegrations.gsc.configuredTitle') : t('admin.seoIntegrations.gsc.notConfiguredTitle')}
-              </p>
-              <p className="text-xs text-muted-foreground">{t('admin.seoIntegrations.gsc.description')}</p>
-              {!gscConfig?.configured && (
-                <div className="mt-2 flex flex-wrap gap-1.5" dir="ltr">
-                  {['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET', 'GOOGLE_OAUTH_REDIRECT_URI'].map((name) => (
-                    <span key={name} className="inline-flex max-w-full items-center gap-1 rounded-md border bg-card px-1.5 py-0.5 font-mono text-[10px] [overflow-wrap:anywhere]">
-                      <KeyRound className="h-2.5 w-2.5 shrink-0" />{name}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+          )}
           <Figures loading={loading} items={[
             { icon: Link2, tone: 'info', value: gscStats?.activeConnections ?? '—', label: t('admin.seoIntegrations.gscStats.activeConnections') },
             { icon: Globe2, tone: 'violet', value: gscStats?.totalPropertiesLinked ?? '—', label: t('admin.seoIntegrations.gscStats.propertiesLinked') },
@@ -330,7 +320,7 @@ export default function AdminSeoIntegrationsPage() {
             { icon: AlertTriangle, tone: 'warning', value: gscStats?.errorConnections ?? '—', label: t('admin.seoIntegrations.gscStats.errorConnections') },
           ]} />
           <RecentTable<AdminRecentGscConnection>
-            title={t('admin.seoIntegrations.recentGscConnections')} loading={loading} rows={gscConnections} rowKey={(c) => `${c.workspace_id}-${c.created_at}`}
+            title={t('admin.seoIntegrations.recentGscConnections')} loading={loading} onRetry={() => void load()} rows={gscConnections} rowKey={(c) => `${c.workspace_id}-${c.created_at}`}
             empty={t('admin.seoIntegrations.noGscConnections')}
             columns={[
               { label: col('columnWorkspace'), primary: true, cell: ws },
@@ -357,7 +347,7 @@ export default function AdminSeoIntegrationsPage() {
             { icon: TrendingUp, tone: 'violet', value: explorerStats?.workspacesUsed ?? '—', label: t('admin.seoIntegrations.explorerStats.workspacesUsed') },
           ]} />
           <RecentTable<AdminRecentExplorerLookup>
-            title={t('admin.seoIntegrations.recentExplorerLookups')} loading={loading} rows={explorerLookups} rowKey={(l) => l.id}
+            title={t('admin.seoIntegrations.recentExplorerLookups')} loading={loading} onRetry={() => void load()} rows={explorerLookups} rowKey={(l) => l.id}
             empty={t('admin.seoIntegrations.noExplorerLookups')}
             columns={[
               { label: col('columnWorkspace'), primary: true, cell: ws },

@@ -252,6 +252,15 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
     }
   }
 
+  // The workspace's own switch (Operator Assist page).
+  const settings = await getOrCreateSettings(config, workspaceId);
+  if (settings.allow_suggestions_after_takeover === false) {
+    return res.status(403).json({ error: 'operator_assist_off' });
+  }
+  // "Show source": the sources are still used and kept with the run, but
+  // the operator's answer does not name them.
+  const showSources = settings.show_sources_to_operator !== false;
+
   // Load recent messages — last 20 / 12k chars cap.
   const { data: msgs } = await sb
     .from('conversation_messages')
@@ -280,7 +289,6 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   // Build retrieval query: latest visitor message + tail context.
   const tailContext = renderTranscript(trimmed.slice(-4), (m) => (e7_isVisitorMessage(m) ? 'Visitor' : 'Agent'));
 
-  const settings = await getOrCreateSettings(config, workspaceId);
   // Response language policy:
   //  - instructions.reply_language 'workspace_default' → the workspace's
   //    default language, when it is allowed.
@@ -519,12 +527,13 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
     tone: tone ?? null,
     provider: null as string | null,
     model: null as string | null,
-    selected_sources: e7_redactDeep(selectedSources),
-    retrieval_debug: e7_redactDeep(hybrid.retrievalDebug),
+    selected_sources: showSources ? e7_redactDeep(selectedSources) : [],
+    sources_hidden: !showSources,
+    retrieval_debug: showSources ? e7_redactDeep(hybrid.retrievalDebug) : null,
     answer_strategy: e7_redactDeep(answerStrategy),
     safety_notes: safetyNotes,
     excluded_summary: excludedSummary,
-    prompt_preview: promptPreview,
+    prompt_preview: showSources ? promptPreview : undefined,
   };
 
   if (!callLLM) {

@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { Link, useParams, Navigate } from 'react-router-dom';
-import { applySeoHead } from '@/lib/seoHead';
+import { applySeoHead, clearSeoHead } from '@/lib/seoHead';
 import { fetchKbArticle, type KbArticle } from '@/lib/kb-api';
 import { sanitizeKbHtml } from '@/lib/sanitizeKbHtml';
 import { SUPPORTED_LOCALES, type Locale, isRtl } from '@/i18n/config';
@@ -38,6 +38,7 @@ export default function HelpArticlePage() {
     return (article.excerpt || article.title || '').slice(0, 160);
   }, [article]);
 
+  useEffect(() => clearSeoHead, []);
   useEffect(() => {
     if (!valid || !slug || !article) return;
     const origin = window.location.origin;

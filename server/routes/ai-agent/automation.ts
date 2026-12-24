@@ -19,6 +19,7 @@ import {
   validateWorkflow, previewWorkflow, type WorkflowDraft, type PreviewInput,
   ALLOWED_TRIGGERS, ALLOWED_CONDITION_TYPES, ALLOWED_ACTION_TYPES,
 } from '../../services/ai-agent/workflows/validate.js';
+import { pickTranslated } from '../../services/ai-agent/runtime/triggerRuntime.js';
 import { stepsToStore } from '../../services/ai-agent/runtime/workflowSteps.js';
 import { DEFAULT_INTERNAL_TOOLS } from '../../services/ai-agent/overview.js';
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
@@ -236,8 +237,8 @@ const topicCreateSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(1000).nullable().optional(),
   slug: z.string().min(1).max(120).optional(),
-  keywords: z.array(z.string().max(120)).max(200).optional(),
-  examples: z.array(z.string().max(500)).max(100).optional(),
+  keywords: boundedArray(z.string().max(120), 200).optional(),
+  examples: boundedArray(z.string().max(500), 100).optional(),
   language: z.string().max(8).nullable().optional(),
   confidence_threshold: z.number().min(0).max(1).optional(),
   action: z.enum(['label_only','route','trigger_workflow','suggest_reply','decline']).optional(),
@@ -413,7 +414,7 @@ const workflowCreateSchema = z.object({
   name: z.string().min(1).max(160),
   description: z.string().max(2000).nullable().optional(),
   trigger_json: z.record(z.any()).optional(),
-  steps_json: z.array(z.record(z.any())).optional(),
+  steps_json: boundedArray(z.record(z.any()), 200).optional(),
   enabled: z.boolean().optional(),
   status: z.enum(['draft','active','paused','archived']).optional(),
 });
@@ -595,6 +596,10 @@ export function classifyMessageTriggerRuntimeCapability(
   return { eventRuntimeEnabled, actionRuntimeEnabled, runtimeExecutionEnabled, note };
 }
 
+/** A "send message" rule with no text sends nothing (runtime/triggerRuntime.ts). */
+const lacksItsMessage = (actionType: unknown, action: unknown): boolean =>
+  actionType === 'send_message' && !pickTranslated(action as Parameters<typeof pickTranslated>[0], undefined)?.trim();
+
 automationRouter.get('/message-triggers', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
@@ -634,6 +639,7 @@ automationRouter.post('/message-triggers', async (req: Request, res: Response) =
   const auth = await authorizeMember(req, res, config, parsed.data.workspaceId);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (lacksItsMessage(parsed.data.action_type, parsed.data.action_json)) return res.status(400).json({ error: 'message_required' });
   const sb = getServiceClient(config);
   const { workspaceId, ...rest } = parsed.data;
   const { data, error } = await sb.from('ai_agent_message_triggers').insert({
@@ -647,14 +653,20 @@ const messageTriggerPatchSchema = messageTriggerCreateSchema.partial().omit({ wo
 automationRouter.patch('/message-triggers/:id', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data: existing } = await sb.from('ai_agent_message_triggers').select('workspace_id').eq('id', req.params.id).maybeSingle();
+  const { data: existing } = await sb.from('ai_agent_message_triggers').select('workspace_id, action_type, action_json').eq('id', req.params.id).maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   const parsed = messageTriggerPatchSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
-  const { data, error } = await sb.from('ai_agent_message_triggers').update(parsed.data).eq('id', req.params.id).select('*').single();
+  const patch = parsed.data;
+  // An older rule without a text can still be renamed or turned off.
+  if ((patch.enabled === true || patch.action_type !== undefined || patch.action_json !== undefined)
+    && lacksItsMessage(patch.action_type ?? existing.action_type, patch.action_json ?? existing.action_json)) {
+    return res.status(400).json({ error: 'message_required' });
+  }
+  const { data, error } = await sb.from('ai_agent_message_triggers').update(patch).eq('id', req.params.id).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ item: data });
 });
@@ -689,10 +701,12 @@ automationRouter.post('/message-triggers/:id/test', async (req: Request, res: Re
   const { eventRuntimeEnabled, actionRuntimeEnabled, runtimeExecutionEnabled, note } =
     classifyMessageTriggerRuntimeCapability(trig.event_type, trig.action_type);
 
+  const noMessage = lacksItsMessage(trig.action_type, trig.action_json);
+
   return res.json({
     ok: true,
     dryRun: true,
-    runtimeExecutionEnabled,
+    runtimeExecutionEnabled: runtimeExecutionEnabled && !noMessage,
     eventRuntimeEnabled,
     actionRuntimeEnabled,
     planned: {
@@ -701,7 +715,7 @@ automationRouter.post('/message-triggers/:id/test', async (req: Request, res: Re
       action_json: trig.action_json,
       delay_seconds: trig.delay_seconds,
     },
-    note,
+    note: noMessage ? 'This rule has no message to send, so the runtime skips it.' : note,
   });
 });
 

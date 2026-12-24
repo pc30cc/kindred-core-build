@@ -51,9 +51,6 @@ function shouldSkip(node: Node | null): boolean {
   return false;
 }
 
-/** What each converted text said before, for the way back. */
-const latinOf = new WeakMap<Text, { shown: string; latin: string }>();
-
 function convertTree(root: Node): void {
   if (root.nodeType === Node.TEXT_NODE) {
     convertTextNode(root as Text);
@@ -69,25 +66,33 @@ function convertTree(root: Node): void {
   }
 }
 
+/**
+ * What a converted node held before, and what it shows since: React does not
+ * write a text again that is the same to it, so a page that leaves Persian
+ * would keep the digits converted here.
+ */
+let converted = new WeakMap<Text, { from: string; to: string }>();
+
 function convertTextNode(node: Text): void {
   const text = node.nodeValue;
   if (!text || !/[0-9]/.test(text)) return;
   if (shouldSkip(node)) return;
   const next = toPersianDigits(text);
   if (next === text) return;
-  latinOf.set(node, { shown: next, latin: text });
+  converted.set(node, { from: text, to: next });
   node.nodeValue = next;
 }
 
-/** React does not rewrite a text that says the same in the next language, so what was converted is put back. */
+/** Gives every node still showing what was written here its own text back. */
 function restoreTree(root: Node): void {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let current = walker.nextNode() as Text | null;
   while (current) {
-    const was = latinOf.get(current);
-    if (was && current.nodeValue === was.shown) current.nodeValue = was.latin;
+    const was = converted.get(current);
+    if (was && current.nodeValue === was.to) current.nodeValue = was.from;
     current = walker.nextNode() as Text | null;
   }
+  converted = new WeakMap();
 }
 
 let observer: MutationObserver | null = null;

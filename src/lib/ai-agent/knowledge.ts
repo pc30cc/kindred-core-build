@@ -219,7 +219,7 @@ export const knowledgeApi = {
   convertLearningCandidateToQna: (id: string, patch: { question?: string; answer?: string; locale?: string } = {}) =>
     jsonFetch(`/api/ai-agent/learning-candidates/${id}/convert-to-qna`, {
       method: 'POST', body: JSON.stringify(patch),
-    }) as Promise<{ ok: boolean; qna_id: string }>,
+    }) as Promise<{ ok: boolean; qna_id: string; deduped?: boolean; answer_replaced?: boolean }>,
   convertLearningCandidateToKbV2: (id: string, body: { title?: string; answer?: string; locale?: string; publish?: boolean } = {}) =>
     jsonFetch(`/api/ai-agent/learning-candidates/${id}/convert-to-kb`, {
       method: 'POST', body: JSON.stringify(body),
@@ -256,13 +256,14 @@ export const knowledgeApi = {
   cancelSourceJob: (jobId: string) =>
     jsonFetch(`/api/ai-agent/data-sources/jobs/${jobId}/cancel`, { method: 'POST' }) as Promise<{ ok: boolean }>,
   getDataSourceLimits: (workspaceId: string) =>
-    jsonFetch(`/api/ai-agent/data-sources/limits?workspaceId=${workspaceId}`) as Promise<{ planSlug: string | null; planName: string | null; limits: { ai_kb_max_pages: number; ai_kb_max_depth: number; ai_kb_jobs_per_month: number; ai_kb_file_count: number; ai_kb_file_size_mb: number }; jobs_used_this_month: number; bypass?: boolean; bypassReason?: string | null; worker: { workerId: string; inProcess: boolean; started: boolean } }>,
+    jsonFetch(`/api/ai-agent/data-sources/limits?workspaceId=${workspaceId}`) as Promise<{ planSlug: string | null; planName: string | null; unlimited?: string[]; limits: { ai_kb_max_pages: number; ai_kb_max_depth: number; ai_kb_jobs_per_month: number; ai_kb_file_count: number; ai_kb_file_size_mb: number }; jobs_used_this_month: number; bypass?: boolean; bypassReason?: string | null; worker: { workerId: string; inProcess: boolean; started: boolean } }>,
   // Pass E4-A — AI Agent Files
   listAiFiles: (workspaceId: string) =>
     jsonFetch(`/api/ai-agent/files?workspaceId=${workspaceId}`) as Promise<{ items: DataSource[] }>,
   getAiFileLimits: (workspaceId: string) =>
     jsonFetch(`/api/ai-agent/files/limits?workspaceId=${workspaceId}`) as Promise<{
       maxFiles: number;
+      maxFilesUnlimited?: boolean;
       maxFileSizeMB: number;
       effectiveMaxFileSizeMB: number;
       storageProvider: string | null;

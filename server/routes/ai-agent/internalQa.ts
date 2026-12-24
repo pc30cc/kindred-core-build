@@ -32,6 +32,7 @@ import {
 import {
   suggestFromAssistFeedback as e9_suggestFromAssistFeedback,
   suggestFromFailedTestRun as e9_suggestFromFailedTestRun,
+  countSuggestedCases as e9_countSuggestedCases,
   listSuggestedCases as e9_listSuggestedCases,
   acceptSuggestedCase as e9_acceptSuggestedCase,
   rejectSuggestedCase as e9_rejectSuggestedCase,
@@ -384,8 +385,8 @@ const e6TestCaseFields = {
   expected_source_type: z.enum(['qna','learned_qna','kb_article','web_page','file','business_profile']).nullable().optional(),
   expected_source_url: z.string().max(2000).nullable().optional(),
   expected_source_id: z.string().max(200).nullable().optional(),
-  expected_contains: z.array(z.string().max(500)).max(20).optional(),
-  expected_not_contains: z.array(z.string().max(500)).max(20).optional(),
+  expected_contains: boundedArray(z.string().max(500), 20).optional(),
+  expected_not_contains: boundedArray(z.string().max(500), 20).optional(),
   min_confidence: z.number().min(0).max(1).nullable().optional(),
   enabled: z.boolean().optional(),
   metadata: z.record(z.any()).optional(),
@@ -901,8 +902,11 @@ internalQaRouter.get('/suggested-test-cases', async (req: Request, res: Response
   if (!valid.has(status)) return res.status(400).json({ error: 'invalid_status' });
   const sb = getServiceClient(config);
   try {
-    const items = await e9_listSuggestedCases(sb, workspaceId, { status: status as NonNullable<Parameters<typeof e9_listSuggestedCases>[2]>['status'] });
-    return res.json({ items });
+    const [items, counts] = await Promise.all([
+      e9_listSuggestedCases(sb, workspaceId, { status: status as NonNullable<Parameters<typeof e9_listSuggestedCases>[2]>['status'] }),
+      e9_countSuggestedCases(sb, workspaceId),
+    ]);
+    return res.json({ items, counts });
   } catch (err) {
     return res.status(500).json({ error: 'list_failed', details: errorMessage(err) });
   }

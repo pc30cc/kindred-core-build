@@ -4,7 +4,7 @@
  * mirroring usePrivacyJobs.ts's polling pattern, and stops automatically once
  * the crawl reaches a terminal state.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   listSeoSites, getSeoLimits, getLatestCrawl, listCrawlHistory, startCrawl, getCrawl,
   cancelCrawl, listCrawlPages, listCrawlIssues, listIssueAffectedUrls, listCrawlLinks,
@@ -16,7 +16,7 @@ import {
   getRankTrackingLimits, listTrackedKeywords, addTrackedKeyword, removeTrackedKeyword, listRankChecks, checkTrackedKeywordNow,
   getRankTrackingOverview, getRankTrackingLandscape, getRankTrackingCompetitors,
   getPerformanceLimits, getLatestPerformanceAudit, startPerformanceAudit, listPerformanceResults,
-  type SeoPerformanceAudit,
+  type SeoPerformanceAudit, type SeoTrackedKeyword,
   getGscLimits, getGscConnection, startGscOAuth, completeGscOAuth, disconnectGsc, listGscProperties,
   listGscAvailableSites, linkGscProperty, unlinkGscProperty, setPrimaryGscProperty,
   queryGscSearchAnalytics, type SeoGscDimension,
@@ -75,6 +75,11 @@ export function useCrawlHistory(workspaceId?: string, siteId?: string, limit = 2
     queryKey: ['seo-crawl-history', workspaceId, siteId, limit, offset],
     queryFn: () => listCrawlHistory(workspaceId!, siteId!, { limit, offset }),
     enabled: !!workspaceId && !!siteId,
+    // The page stays on the list while a crawl runs: its row is read until it ends.
+    refetchInterval: (q) => {
+      const data = q.state.data as { crawls: SeoCrawl[] } | undefined;
+      return data?.crawls.some((c) => !TERMINAL_SEO_STATUSES.has(c.status)) ? 4000 : false;
+    },
   });
 }
 
@@ -96,6 +101,7 @@ export function useCancelCrawl(workspaceId: string) {
     onSuccess: (_data, crawlId) => {
       qc.invalidateQueries({ queryKey: ['seo-crawl', workspaceId, crawlId] });
       qc.invalidateQueries({ queryKey: ['seo-latest-crawl', workspaceId] });
+      qc.invalidateQueries({ queryKey: ['seo-crawl-history', workspaceId] });
     },
   });
 }
@@ -116,17 +122,20 @@ export function useCrawlIssues(workspaceId?: string, crawlId?: string, filters: 
   });
 }
 
-export function useIssueAffectedUrls(
-  workspaceId?: string,
-  crawlId?: string,
-  issueId?: string,
-  opts: { limit?: number; offset?: number } = {},
-) {
-  return useQuery({
-    queryKey: ['seo-issue-pages', workspaceId, crawlId, issueId, opts],
-    queryFn: () => listIssueAffectedUrls(workspaceId!, crawlId!, issueId!, opts),
+/** Rows the server returns per read of an issue's addresses, at most. */
+const AFFECTED_URLS_PAGE = 200;
+
+/** The addresses an issue concerns, page after page. */
+export function useIssueAffectedUrls(workspaceId?: string, crawlId?: string, issueId?: string) {
+  return useInfiniteQuery({
+    queryKey: ['seo-issue-pages', workspaceId, crawlId, issueId],
+    queryFn: ({ pageParam }) => listIssueAffectedUrls(workspaceId!, crawlId!, issueId!, { limit: AFFECTED_URLS_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const read = pages.reduce((n, p) => n + p.urls.length, 0);
+      return last.urls.length > 0 && read < last.total ? read : undefined;
+    },
     enabled: !!workspaceId && !!crawlId && !!issueId,
-    placeholderData: (prev) => prev,
   });
 }
 
@@ -288,10 +297,23 @@ export function useRankTrackingLimits(workspaceId?: string) {
   });
 }
 
+/** Rows the server returns per read of the watchlist, at most. */
+const TRACKED_KEYWORDS_PAGE = 500;
+
+/** The whole watchlist: its count, its figures and its "remove" cover every keyword the plan counts. */
+async function readAllTrackedKeywords(workspaceId: string, siteId: string) {
+  const byId = new Map<string, SeoTrackedKeyword>();
+  for (let offset = 0; ; offset += TRACKED_KEYWORDS_PAGE) {
+    const page = await listTrackedKeywords(workspaceId, siteId, { limit: TRACKED_KEYWORDS_PAGE, offset });
+    for (const row of page.keywords) byId.set(row.id, row);
+    if (page.keywords.length < TRACKED_KEYWORDS_PAGE) return { keywords: [...byId.values()], total: byId.size };
+  }
+}
+
 export function useTrackedKeywords(workspaceId?: string, siteId?: string) {
   return useQuery({
     queryKey: ['seo-tracked-keywords', workspaceId, siteId],
-    queryFn: () => listTrackedKeywords(workspaceId!, siteId!),
+    queryFn: () => readAllTrackedKeywords(workspaceId!, siteId!),
     enabled: !!workspaceId && !!siteId,
   });
 }

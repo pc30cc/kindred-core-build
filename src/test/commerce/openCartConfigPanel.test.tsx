@@ -84,7 +84,7 @@ describe('OpenCart panel', () => {
     fireEvent.click(label.querySelector('button[role="switch"]')!);
     await waitFor(() => expect(fetchMock.mock.calls.some((c) => (c[1] as Init | undefined)?.method === 'PATCH')).toBe(true));
     const patch = fetchMock.mock.calls.find((c) => (c[1] as Init | undefined)?.method === 'PATCH')!;
-    expect(JSON.parse(String((patch[1] as Init).body))).toMatchObject({ orders: true, order_status: true, customer_history: true });
+    expect(JSON.parse(String((patch[1] as Init).body))).toEqual({ orders: true, order_status: true, customer_history: true });
   });
 
   it('renders in Persian', async () => {

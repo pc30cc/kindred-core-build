@@ -812,11 +812,28 @@ async function convertCandidateToQna(
   const locale = ((body.locale ?? cand.locale ?? 'en') as string).trim().toLowerCase() || 'en';
   const normalized = normalizeQuestion(question);
   let qnaId: string | null = null;
-  let duplicate = false;
+  // The entry that already asks this question, as it was: the reviewed answer
+  // replaces its answer, so the assistant says what the reviewer approved.
+  let before: { answer: string; enabled: boolean } | null = null;
   if (normalized) {
     const hit = await findQnaByQuestion(config, { workspaceId: cand.workspace_id, locale, normalized });
     if (hit.error) return { status: 500, payload: { error: hit.error } };
-    if (hit.id) { qnaId = hit.id; duplicate = true; }
+    if (hit.id) {
+      const { data: held, error: readErr } = await sb.from('ai_agent_qna').select('answer, enabled')
+        .eq('id', hit.id).eq('workspace_id', cand.workspace_id).maybeSingle();
+      if (readErr) return { status: 500, payload: { error: readErr.message } };
+      if (held) {
+        before = held as { answer: string; enabled: boolean };
+        qnaId = hit.id;
+      }
+    }
+  }
+  const duplicate = before !== null;
+  const answerReplaced = before !== null && (before.answer.trim() !== answer || !before.enabled);
+  if (answerReplaced) {
+    const { error: upErr } = await sb.from('ai_agent_qna').update({ answer, enabled: true })
+      .eq('id', qnaId).eq('workspace_id', cand.workspace_id);
+    if (upErr) return { status: 500, payload: { error: upErr.message } };
   }
   if (!qnaId) {
     const { data: qna, error: qErr } = await sb
@@ -833,13 +850,17 @@ async function convertCandidateToQna(
     metadata: { ...(cand.metadata || {}), converted_qna_id: qnaId, deduped_to_existing: duplicate },
   });
   if (!saved) {
-    if (!duplicate) await sb.from('ai_agent_qna').delete().eq('id', qnaId);
+    // The conversion did not happen: the Q&A is again what it was.
+    if (!before) await sb.from('ai_agent_qna').delete().eq('id', qnaId);
+    else if (answerReplaced) {
+      await sb.from('ai_agent_qna').update(before).eq('id', qnaId).eq('workspace_id', cand.workspace_id);
+    }
     return { status: 500, payload: { error: 'candidate_update_failed' } };
   }
   const { count: removedStale } = await sb.from('ai_knowledge_chunks').delete({ count: 'exact' })
     .eq('workspace_id', cand.workspace_id).eq('source_type', 'learned_qna').eq('source_id', cand.id);
   syncKnowledgeSource(config, { workspaceId: cand.workspace_id, sourceType: 'qna', sourceId: qnaId }).catch(() => {});
-  return { status: 200, payload: { ok: true, qna_id: qnaId, deduped: duplicate, removed_stale_chunks: removedStale ?? 0 } };
+  return { status: 200, payload: { ok: true, qna_id: qnaId, deduped: duplicate, answer_replaced: answerReplaced, removed_stale_chunks: removedStale ?? 0 } };
 }
 
 async function convertCandidateToKb(
@@ -1032,8 +1053,8 @@ const websiteCreateSchema = z.object({
   workspaceId: z.string().uuid(),
   name: z.string().min(1).max(160).optional(),
   base_url: z.string().url().max(2048).optional(),
-  include_rules: z.array(z.string().max(500)).max(50).optional(),
-  exclude_rules: z.array(z.string().max(500)).max(50).optional(),
+  include_rules: boundedArray(z.string().max(500), 50).optional(),
+  exclude_rules: boundedArray(z.string().max(500), 50).optional(),
   crawl_depth: z.number().int().min(1).max(5).default(2),
   max_pages: z.number().int().min(1).max(5000).default(50),
   refresh_interval: z.enum(['manual','daily','weekly','monthly']).default('manual'),
@@ -1107,8 +1128,8 @@ const dataSourcePatchSchema = z.object({
   name: z.string().min(1).max(160).optional(),
   // Pause and resume. The worker sets syncing and failed; DELETE deletes.
   status: z.enum(['active','paused']).optional(),
-  include_rules: z.array(z.string().max(500)).max(50).optional(),
-  exclude_rules: z.array(z.string().max(500)).max(50).optional(),
+  include_rules: boundedArray(z.string().max(500), 50).optional(),
+  exclude_rules: boundedArray(z.string().max(500), 50).optional(),
   crawl_depth: z.number().int().min(1).max(5).optional(),
   max_pages: z.number().int().min(1).max(5000).optional(),
   refresh_interval: z.enum(['manual','daily','weekly','monthly']).optional(),
@@ -1510,6 +1531,7 @@ knowledgeRouter.get('/files/limits', async (req: Request, res: Response) => {
     .neq('status', 'deleted');
   return res.json({
     maxFiles: limits.maxFiles,
+    maxFilesUnlimited: limits.maxFilesUnlimited,
     maxFileSizeMB: limits.maxFileSizeMB,
     effectiveMaxFileSizeMB: limits.effectiveMaxFileSizeMB,
     storageProvider: limits.storageProvider,

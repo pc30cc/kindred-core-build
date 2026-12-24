@@ -6,6 +6,7 @@ import { SEO_SECTIONS, findSection, firstLeafKey, findLeaf } from './seoNavTree'
 import { SeoSectionNav } from './SeoSectionNav';
 import { SeoRoadmapPlaceholder } from './SeoRoadmapPlaceholder';
 import { GscInsightsSection } from './GscInsightsSection';
+import { splitKeywords } from '@/lib/splitKeywords';
 import { SiteExplorerSection } from './SiteExplorerSection';
 import { BotAnalyticsSection } from './BotAnalyticsSection';
 import { BrandRadarSection } from './BrandRadarSection';
@@ -30,9 +31,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
+import { unread } from './unread';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { limitIsUnlimited } from '@/lib/planLimitLabel';
 import {
   Radar, RefreshCw, AlertTriangle, CheckCircle2, XCircle, ArrowLeft, ExternalLink, Link2, Lock,
   Globe2, TrendingUp, Sparkles, ShieldCheck, Copy,
@@ -155,7 +159,8 @@ export default function SeoPage() {
     }
   }, [sectionParam, subsectionParam, activeSection, navigate, wsPath]);
 
-  const { data: sitesData, isLoading: sitesLoading } = useSeoSites(workspaceId);
+  const sitesRead = useSeoSites(workspaceId);
+  const { data: sitesData, isLoading: sitesLoading } = sitesRead;
   const sites = sitesData?.sites || [];
   const [siteId, setSiteId] = useState<string | undefined>(undefined);
 
@@ -172,13 +177,13 @@ export default function SeoPage() {
       <div className="p-6">
         <PageHeader section={activeSection} />
 
-        <Card className="mt-6">
+        {unread([sitesRead], t('seo.errors.loadFailed'), <SkeletonStats count={4} />) ?? <Card className="mt-6">
           <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
             <Radar className="h-10 w-10 text-muted-foreground" />
             <h3 className="text-lg font-semibold">{t('seo.empty.noSitesTitle')}</h3>
             <p className="max-w-md text-sm text-muted-foreground">{t('seo.empty.noSitesDescription')}</p>
           </CardContent>
-        </Card>
+        </Card>}
       </div>
     );
   }
@@ -186,9 +191,9 @@ export default function SeoPage() {
   const subsectionKey = subsectionParam || firstLeafKey(activeSection);
 
   return (
-    <div data-section-layout="seo" className="flex h-full min-h-0 items-stretch">
+    <div data-section-layout="seo" className="flex h-full min-h-0 flex-col items-stretch md:flex-row">
       <SeoSectionNav activeSectionKey={activeSection.key} activeSubsectionKey={subsectionKey} />
-      <div data-section-content className="flex-1 overflow-y-auto bg-background p-6">
+      <div data-section-content className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-background p-4 md:p-6">
         <PageHeader section={activeSection} subsectionKey={subsectionKey} />
 
         {activeSection.needsSite ? (
@@ -281,7 +286,8 @@ function RankTrackerSection({ workspaceId, siteId, subsectionKey }: { workspaceI
 function SiteAuditSection({ workspaceId, siteId, subsectionKey }: { workspaceId: string; siteId: string; subsectionKey: string }) {
   const { t } = useTranslation();
   const { data: limitsData } = useSeoLimits(workspaceId);
-  const { data: latestData, isLoading: latestLoading } = useLatestCrawl(workspaceId, siteId);
+  const latestRead = useLatestCrawl(workspaceId, siteId);
+  const latestData = latestRead.data;
   const { data: historyData } = useCrawlHistory(workspaceId, siteId, 20, 0);
   const startCrawl = useStartCrawl(workspaceId);
   const cancelCrawl = useCancelCrawl(workspaceId);
@@ -299,9 +305,10 @@ function SiteAuditSection({ workspaceId, siteId, subsectionKey }: { workspaceId:
     });
   };
 
-  if (latestLoading) return <SkeletonStats count={4} />;
-
   if (!crawl) {
+    const notRead = unread([latestRead], t('seo.errors.loadFailed'), <SkeletonStats count={4} />);
+    if (notRead) return notRead;
+
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
@@ -309,7 +316,7 @@ function SiteAuditSection({ workspaceId, siteId, subsectionKey }: { workspaceId:
           <h3 className="text-lg font-semibold">{t('seo.empty.neverCrawledTitle')}</h3>
           <p className="max-w-md text-sm text-muted-foreground">{t('seo.empty.neverCrawledDescription')}</p>
           {limitsData && (
-            <p className="text-xs text-muted-foreground">{t('seo.limits.maxPages', { count: limitsData.limits.seo_max_pages_per_crawl })}</p>
+            <p className="text-xs text-muted-foreground">{limitIsUnlimited(limitsData, 'seo_max_pages_per_crawl') ? t('seo.limits.unlimitedHint') : t('seo.limits.maxPages', { count: limitsData.limits.seo_max_pages_per_crawl })}</p>
           )}
           <Button onClick={handleStart} disabled={startCrawl.isPending} className="gap-2">
             <Radar className="h-4 w-4" /> {t('seo.empty.neverCrawledCta')}
@@ -426,7 +433,9 @@ function SeoDashboard({
   const issues = issuesData?.issues || [];
   const critical = issues.filter((i) => i.severity === 'critical' || i.severity === 'high').reduce((n, i) => n + i.affected_count, 0);
   const warnings = issues.filter((i) => i.severity === 'medium' || i.severity === 'low').reduce((n, i) => n + i.affected_count, 0);
-  const passed = Math.max(0, crawl.pages_crawled - critical - warnings);
+  // Every kind of issue has one row and one check that looks for it.
+  const checks = issuesData?.checks_total;
+  const passed = checks === undefined ? '—' : Math.max(0, checks - new Set(issues.map((i) => i.issue_type)).size);
 
   return (
     <div className="space-y-6">
@@ -573,24 +582,31 @@ function TechRow({ label, ok }: { label: string; ok: boolean }) {
 /**
  * Affected-URL list for a single issue. URLs are always rendered LTR (they are
  * never RTL text, even on a Persian page), split into origin + path so long
- * paths stay readable, and paginated against the API's own limit/offset so a
- * 500-URL issue never renders as one truncated blob.
+ * paths stay readable, and read page after page. A search and Copy all are
+ * about every address of the issue, so they read the pages left first.
  */
 function AffectedUrlsPanel({
   workspaceId, crawlId, issue,
 }: { workspaceId: string; crawlId: string; issue: SeoIssue }) {
   const { t } = useTranslation();
-  const PAGE = 50;
-  const [limit, setLimit] = useState(PAGE);
   const [search, setSearch] = useState('');
-  const { data, isLoading } = useIssueAffectedUrls(workspaceId, crawlId, issue.id, { limit, offset: 0 });
+  const [copying, setCopying] = useState(false);
+  const query = useIssueAffectedUrls(workspaceId, crawlId, issue.id);
+  const { data, isLoading, isError, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
 
-  const urls = data?.urls || [];
-  const total = data?.total ?? issue.affected_count;
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return q ? urls.filter((u) => u.url.toLowerCase().includes(q)) : urls;
-  }, [urls, search]);
+  const searched = search.trim().toLowerCase();
+  const matching = (pages: typeof data) => {
+    const urls = pages?.pages.flatMap((p) => p.urls) ?? [];
+    return searched ? urls.filter((u) => u.url.toLowerCase().includes(searched)) : urls;
+  };
+  const total = data?.pages.at(-1)?.total ?? issue.affected_count;
+  const filtered = matching(data);
+
+  // `read` is what moves the search on: a quick answer changes nothing else here.
+  const read = data?.pages.length;
+  useEffect(() => {
+    if (read && searched && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) fetchNextPage();
+  }, [read, searched, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
   function split(raw: string): { origin: string; path: string } {
     try {
@@ -602,11 +618,20 @@ function AffectedUrlsPanel({
   }
 
   async function copyAll() {
+    setCopying(true);
     try {
-      await navigator.clipboard.writeText(filtered.map((u) => u.url).join('\n'));
+      let last: Pick<typeof query, 'data' | 'hasNextPage'> = query;
+      while (last.hasNextPage) {
+        const next = await fetchNextPage();
+        if (next.isError) throw next.error;
+        last = next;
+      }
+      await navigator.clipboard.writeText(matching(last.data).map((u) => u.url).join('\n'));
       toast.success(t('seo.issues.urlsCopied'));
     } catch {
       toast.error(t('common.error'));
+    } finally {
+      setCopying(false);
     }
   }
 
@@ -630,15 +655,17 @@ function AffectedUrlsPanel({
               dir="ltr"
             />
           </div>
-          <Button variant="outline" size="sm" className="h-8 gap-1" onClick={copyAll} disabled={filtered.length === 0}>
+          <Button variant="outline" size="sm" className="h-8 gap-1" onClick={copyAll} disabled={filtered.length === 0 || copying}>
             <Copy className="h-3.5 w-3.5" /> {t('seo.issues.copyAll')}
           </Button>
         </div>
       </div>
 
-      {isLoading && urls.length === 0 ? (
+      {isLoading || (filtered.length === 0 && isFetchingNextPage) ? (
         <SkeletonTable rows={5} />
-      ) : filtered.length === 0 ? (
+      ) : isError && !data ? (
+        <LoadFailed title={t('seo.errors.loadFailed')} onRetry={() => query.refetch()} />
+      ) : filtered.length === 0 ? !isFetchNextPageError && (
         <p className="rounded-md border border-dashed p-4 text-center text-xs text-muted-foreground">
           {t('seo.issues.noUrls')}
         </p>
@@ -678,8 +705,10 @@ function AffectedUrlsPanel({
         </ul>
       )}
 
-      {urls.length < total && (
-        <Button variant="outline" size="sm" className="w-full" onClick={() => setLimit((n) => n + PAGE)}>
+      {isFetchNextPageError ? (
+        <LoadFailed title={t('seo.errors.loadFailed')} onRetry={() => fetchNextPage()} />
+      ) : hasNextPage && (
+        <Button variant="outline" size="sm" className="w-full" disabled={isFetchingNextPage} onClick={() => fetchNextPage()}>
           {t('seo.issues.loadMoreUrls')}
         </Button>
       )}
@@ -932,8 +961,10 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
   const { t } = useTranslation();
   // Art draws the scores as ranked bars in Lighthouse's bands (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = usePerformanceLimits(workspaceId);
-  const { data: latestData, isLoading } = useLatestPerformanceAudit(workspaceId, crawlId);
+  const limitsRead = usePerformanceLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useLatestPerformanceAudit(workspaceId, crawlId);
+  const latestData = dataRead.data;
   const startAudit = useStartPerformanceAudit(workspaceId);
   const audit = latestData?.audit || null;
   const isRunning = !!audit && !TERMINAL_SEO_STATUSES.has(audit.status);
@@ -941,7 +972,7 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
   const results = (resultsData?.results || []).filter((r) => r.status === 'completed');
 
   const maxPages = limitsData?.limits.seo_performance_max_pages_per_audit ?? 0;
-  const moduleAvailable = maxPages > 0;
+  const moduleAvailable = maxPages !== 0;
 
   const stats = useMemo(() => {
     const avg = (key: 'performance_score' | 'accessibility_score' | 'best_practices_score' | 'seo_score') => {
@@ -976,7 +1007,8 @@ function PerformanceTab({ workspaceId, crawlId }: { workspaceId: string; crawlId
     labelStyle: { color: 'hsl(var(--muted-foreground))' },
   };
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -1219,8 +1251,8 @@ const NOFOLLOW_COLOR = 'hsl(var(--muted-foreground))';
 
 function rankTierClass(rank: number | null): string {
   if (rank === null) return 'border-border text-muted-foreground';
-  if (rank >= 500) return 'border-emerald-500/40 text-emerald-500 bg-emerald-500/10';
-  if (rank >= 200) return 'border-sky-500/40 text-sky-500 bg-sky-500/10';
+  if (rank >= 50) return 'border-emerald-500/40 text-emerald-500 bg-emerald-500/10';
+  if (rank >= 20) return 'border-sky-500/40 text-sky-500 bg-sky-500/10';
   return 'border-border text-muted-foreground';
 }
 
@@ -1229,8 +1261,10 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
   const { t } = useTranslation();
   // Art draws the link types as its donut and the domains as ranked bars (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = useBacklinksLimits(workspaceId);
-  const { data: latestData, isLoading } = useLatestBacklinkScan(workspaceId, siteId);
+  const limitsRead = useBacklinksLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useLatestBacklinkScan(workspaceId, siteId);
+  const latestData = dataRead.data;
   const startScan = useStartBacklinkScan(workspaceId);
   const scan = latestData?.scan || null;
   const isRunning = !!scan && !TERMINAL_SEO_STATUSES.has(scan.status);
@@ -1238,7 +1272,7 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
   const backlinks = backlinksData?.backlinks || [];
 
   const maxPerScan = limitsData?.limits.seo_backlinks_max_per_scan ?? 0;
-  const moduleAvailable = maxPerScan > 0;
+  const moduleAvailable = maxPerScan !== 0;
 
   const dofollowCount = scan?.dofollow_count ?? 0;
   const nofollowCount = scan?.nofollow_count ?? 0;
@@ -1272,7 +1306,8 @@ function BacklinksTab({ workspaceId, siteId }: { workspaceId: string; siteId: st
     labelStyle: { color: 'hsl(var(--muted-foreground))' },
   };
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -1506,8 +1541,10 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
   const { t } = useTranslation();
   // Art draws the top keywords as ranked bars (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = useKeywordsLimits(workspaceId);
-  const { data: latestData, isLoading } = useLatestKeywordRun(workspaceId, siteId);
+  const limitsRead = useKeywordsLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useLatestKeywordRun(workspaceId, siteId);
+  const latestData = dataRead.data;
   const startRun = useStartKeywordRun(workspaceId);
   const run = latestData?.run || null;
   const isRunning = !!run && !TERMINAL_SEO_STATUSES.has(run.status);
@@ -1515,7 +1552,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
   const results = resultsData?.results || [];
 
   const maxPerLookup = limitsData?.limits.seo_keywords_max_per_lookup ?? 0;
-  const moduleAvailable = maxPerLookup > 0;
+  const moduleAvailable = maxPerLookup !== 0;
 
   const [seedInput, setSeedInput] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -1536,7 +1573,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
   );
 
   const handleRun = () => {
-    const seeds = Array.from(new Set(seedInput.split(/[\n,]/).map((s) => s.trim()).filter(Boolean)));
+    const seeds = Array.from(new Set(splitKeywords(seedInput)));
     if (seeds.length === 0) return;
     startRun.mutate({ siteId, seedKeywords: seeds }, {
       onSuccess: () => { setShowForm(false); setSeedInput(''); },
@@ -1549,7 +1586,8 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
     labelStyle: { color: 'hsl(var(--muted-foreground))' },
   };
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -1571,7 +1609,7 @@ function KeywordsTab({ workspaceId, siteId }: { workspaceId: string; siteId: str
           placeholder={t('seo.keywords.seedInputPlaceholder')}
           className="min-h-[100px]"
         />
-        <p className="text-xs text-muted-foreground">{t('seo.keywords.seedInputHint', { max: maxPerLookup })}</p>
+        <p className="text-xs text-muted-foreground">{limitIsUnlimited(limitsData, 'seo_keywords_max_per_lookup') ? t('seo.limits.unlimitedHint') : t('seo.keywords.seedInputHint', { max: maxPerLookup })}</p>
         <div className="flex gap-2">
           <Button onClick={handleRun} disabled={startRun.isPending || !seedInput.trim()} className="gap-2">
             <Search className="h-4 w-4" /> {t('seo.keywords.runLookup')}
@@ -1797,8 +1835,10 @@ function RankHistoryChart({ workspaceId, keywordId }: { workspaceId: string; key
 
 function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId: string }) {
   const { t } = useTranslation();
-  const { data: limitsData } = useRankTrackingLimits(workspaceId);
-  const { data: keywordsData, isLoading } = useTrackedKeywords(workspaceId, siteId);
+  const limitsRead = useRankTrackingLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useTrackedKeywords(workspaceId, siteId);
+  const keywordsData = dataRead.data;
   const addKeyword = useAddTrackedKeyword(workspaceId);
   const removeKeyword = useRemoveTrackedKeyword(workspaceId);
   const checkNow = useCheckTrackedKeywordNow(workspaceId);
@@ -1808,7 +1848,7 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
-  const moduleAvailable = maxKeywords > 0;
+  const moduleAvailable = maxKeywords !== 0;
 
   const stats = useMemo(() => {
     const withPosition = keywords.filter((k) => k.last_position !== null);
@@ -1826,7 +1866,8 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
     });
   };
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -1910,7 +1951,10 @@ function RankTrackingTab({ workspaceId, siteId }: { workspaceId: string; siteId:
                     </Button>
                     <Button
                       size="sm" variant="ghost" className="text-destructive"
-                      onClick={(e) => { e.stopPropagation(); removeKeyword.mutate(k.id); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeKeyword.mutate(k.id, { onError: () => toast.error(t('seo.rankTracking.errors.removeFailed')) });
+                      }}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -1946,12 +1990,15 @@ function RankTrackingOverviewTab({ workspaceId, siteId }: { workspaceId: string;
   const { t } = useTranslation();
   // Art draws the distribution as one bar of its parts (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = useRankTrackingLimits(workspaceId);
-  const { data, isLoading } = useRankTrackingOverview(workspaceId, siteId);
+  const limitsRead = useRankTrackingLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useRankTrackingOverview(workspaceId, siteId);
+  const data = dataRead.data;
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
-  const moduleAvailable = maxKeywords > 0;
+  const moduleAvailable = maxKeywords !== 0;
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -2061,13 +2108,16 @@ function RankTrackingLandscapeTab({ workspaceId, siteId }: { workspaceId: string
   const { t } = useTranslation();
   // Art draws both trends with its chart kit (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
-  const { data: limitsData } = useRankTrackingLimits(workspaceId);
-  const { data, isLoading } = useRankTrackingLandscape(workspaceId, siteId, 90);
+  const limitsRead = useRankTrackingLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useRankTrackingLandscape(workspaceId, siteId, 90);
+  const data = dataRead.data;
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
-  const moduleAvailable = maxKeywords > 0;
+  const moduleAvailable = maxKeywords !== 0;
   const points = data?.points || [];
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={2} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={2} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (
@@ -2088,7 +2138,8 @@ function RankTrackingLandscapeTab({ workspaceId, siteId }: { workspaceId: string
     );
   }
 
-  const chartPoints = points.map((p) => ({ date: new Date(p.date).toLocaleDateString(), avgPosition: p.avgPosition, top10Count: p.top10Count }));
+  // A bare day (YYYY-MM-DD) is that day whatever the reader's zone.
+  const chartPoints = points.map((p) => ({ date: new Date(p.date).toLocaleDateString(undefined, { timeZone: 'UTC' }), avgPosition: p.avgPosition, top10Count: p.top10Count }));
   const tooltipStyle = {
     contentStyle: { background: 'hsl(var(--popover))', border: '1px solid hsl(var(--border))', borderRadius: 12, fontSize: 12, color: 'hsl(var(--popover-foreground))' },
     labelStyle: { color: 'hsl(var(--muted-foreground))' },
@@ -2154,13 +2205,16 @@ function RankTrackingLandscapeTab({ workspaceId, siteId }: { workspaceId: string
 
 function RankTrackingCompetitorsTab({ workspaceId, siteId }: { workspaceId: string; siteId: string }) {
   const { t } = useTranslation();
-  const { data: limitsData } = useRankTrackingLimits(workspaceId);
-  const { data, isLoading } = useRankTrackingCompetitors(workspaceId, siteId);
+  const limitsRead = useRankTrackingLimits(workspaceId);
+  const limitsData = limitsRead.data;
+  const dataRead = useRankTrackingCompetitors(workspaceId, siteId);
+  const data = dataRead.data;
   const maxKeywords = limitsData?.limits.seo_rank_tracking_max_keywords ?? 0;
-  const moduleAvailable = maxKeywords > 0;
+  const moduleAvailable = maxKeywords !== 0;
   const rows = data?.rows || [];
 
-  if (isLoading) return <div className="mt-4"><SkeletonStats count={4} /></div>;
+  const notRead = unread([limitsRead, dataRead], t('seo.errors.loadFailed'), <div className="mt-4"><SkeletonStats count={4} /></div>);
+  if (notRead) return notRead;
 
   if (!moduleAvailable) {
     return (

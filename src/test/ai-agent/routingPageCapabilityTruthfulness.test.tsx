@@ -391,6 +391,31 @@ describe('RoutingPage — legacy round-trip contract (Follow-up 9E.3)', () => {
     expect(updateRouting.mock.calls[0][1].conditions_json).toEqual({ confidence_below: 0.5 });
   });
 
+  it('a trigger switched away and back shows, and saves, what the rule holds', async () => {
+    const rule = { id: 'r-1', workspace_id: 'ws-1', description: null, action_type: 'handoff', action_json: { target: 'main_inbox' }, priority: 100, enabled: true, created_at: '', updated_at: '' };
+    listRouting.mockResolvedValue({ items: [
+      { ...rule, name: 'Unsure', trigger_type: 'low_confidence', conditions_json: { confidence_below: 0.3 } },
+      { ...rule, id: 'r-2', name: 'Billing', trigger_type: 'topic_detected', conditions_json: { topic: 'billing' } },
+    ] });
+    updateRouting.mockResolvedValue({ item: {} });
+    render(<RoutingPage />);
+
+    let dialog = await openEditDialog('Unsure');
+    await selectTriggerOption(dialog, 'AI cannot answer');
+    await selectTriggerOption(dialog, 'AI confidence is low');
+    expect(dialog.querySelector('#routing-confidence-below')).toHaveValue(0.3);
+    fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(updateRouting.mock.calls[0][1].conditions_json).toEqual({ confidence_below: 0.3 }));
+
+    dialog = await openEditDialog('Billing');
+    fireEvent.change(dialog.querySelector('#routing-topic-name')!, { target: { value: 'refund' } });
+    await selectTriggerOption(dialog, 'AI cannot answer');
+    await selectTriggerOption(dialog, /topic is detected/i);
+    expect(dialog.querySelector('#routing-topic-name')).toHaveValue('billing');
+    fireEvent.click(within(dialog).getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(updateRouting.mock.calls[1][1].conditions_json).toEqual({ topic: 'billing' }));
+  });
+
   it('LEG5 — legacy low_confidence{threshold,consecutive} rule changed to no_answer saves an empty conditions_json', async () => {
     listRouting.mockResolvedValue({ items: [legacyLowConfidenceRule()] });
     updateRouting.mockResolvedValue({ item: {} });

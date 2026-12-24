@@ -20,10 +20,13 @@
  *   · whatever a crawl downloads counts in its byte limit, and sitemaps leave
  *     half of it to the pages;
  *   · a crawl that is run again has each of its issues and sitemaps once;
+ *   · its progress counts against the pages it found, not against a plan's
+ *     number that the site never reaches, and never goes back;
  *   · the stored duration is the crawl's own.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from './testUtils/fakeSupabase.js';
+import { SEO_RULES } from '../../../server/services/seo/rules/checks.js';
 
 process.env.WORKER_ID = 'worker-1';
 
@@ -70,6 +73,7 @@ const { createPerformanceAudit } = await import('../../../server/services/seo/pe
 const { claimNextJob } = await import('../../../server/services/jobs/queue.js');
 const { processCrawl } = await import('../../../worker/seo-crawler/index.js');
 const { seoFetch } = await import('../../../server/services/seo/crawler/seoFetch.js');
+const { UNLIMITED_IS } = await import('../../../server/services/billing/servicePlanLimits.js');
 
 const config = {} as unknown as Parameters<typeof createCrawl>[0];
 
@@ -97,7 +101,10 @@ async function crawlTheSite() {
   expect(crawl?.status).toBe('completed');
 
   const { pages } = await listCrawlPages(config, WS, id, { limit: 200 });
-  const { issues } = await listCrawlIssues(config, WS, id, { limit: 200 });
+  const { issues, checks_total } = await listCrawlIssues(config, WS, id, { limit: 200 });
+  // One check per kind of issue: "Passed checks" is this less the kinds found.
+  expect(checks_total).toBe(SEO_RULES.length);
+  expect(new Set(issues.map((i) => i.issue_type)).size).toBe(issues.length);
   const { links: brokenLinks } = await listCrawlLinks(config, WS, id, { brokenOnly: true, limit: 200 });
   const path = (url: unknown) => String(url).replace(ORIGIN, '');
   return {
@@ -391,5 +398,35 @@ describe('crawl summary', () => {
     const { summary } = await crawlTheSite();
     expect(summary.duration_ms).toEqual(expect.any(Number));
     expect(summary.duration_ms).toBeLessThan(60_000);
+  });
+});
+
+describe('the progress of a crawl', () => {
+  /** What the job said each time one of these pages was asked for. */
+  const progressAt = (pages: Record<string, Answer>): number[] => {
+    const seen: number[] = [];
+    for (const [path, answer] of Object.entries(pages)) {
+      Object.defineProperty(site, path, { get: () => { seen.push(Number(tables.background_jobs[0].progress)); return answer; } });
+    }
+    return seen;
+  };
+
+  it.each([
+    ['an unlimited plan', UNLIMITED_IS.seo_max_pages_per_crawl, [18, 36, 54, 72]],
+    ['a plan smaller than the site', 3, [30, 60]],
+  ])('moves with the pages it found, on %s', async (_plan, max, expected) => {
+    limits = { seo_crawl_delay_ms: 0, seo_crawl_concurrency: 1, seo_max_pages_per_crawl: max };
+    site = { '/': page('/a', '/b', '/c', '/d') };
+    const seen = progressAt({ '/a': page('/'), '/b': page('/'), '/c': page('/'), '/d': page('/') });
+    await crawlTheSite();
+    expect(seen).toEqual(expected);
+  });
+
+  it('does not go back when a page leads to many more', async () => {
+    limits = { seo_crawl_delay_ms: 0, seo_crawl_concurrency: 1, seo_max_pages_per_crawl: 10_000 };
+    site = { '/': page('/a') };
+    const seen = progressAt({ '/a': page('/b', '/c', '/d', '/e'), '/b': page('/'), '/c': page('/'), '/d': page('/'), '/e': page('/') });
+    await crawlTheSite();
+    expect(seen).toEqual([45, 45, 45, 60, 75]);
   });
 });

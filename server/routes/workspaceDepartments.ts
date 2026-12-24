@@ -7,6 +7,7 @@
  */
 import { Router } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import {
@@ -341,7 +342,7 @@ workspaceDepartmentsRouter.get('/:workspaceId/:id/members', async (req, res) => 
 });
 
 const setMembersSchema = z.object({
-  user_ids: z.array(z.string().uuid()),
+  user_ids: boundedArray(z.string().uuid(), 1000),
 });
 
 // PUT /api/workspace-departments/:workspaceId/:id/members

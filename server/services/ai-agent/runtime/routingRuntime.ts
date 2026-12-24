@@ -9,6 +9,7 @@
  * Self-host only. No external API calls. No LLM calls.
  */
 import { resolveHumanRequestSignal } from '../humanRequest.js';
+import { asksNothing } from '../smallTalk.js';
 import type { RoutingRule } from '../runtimeConfig.js';
 import type { RuntimeEvaluationContext, RuntimeAction } from './types.js';
 import { readRuntimeFlags } from './conversationState.js';
@@ -160,6 +161,8 @@ function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchRes
       // built for Message Trigger/Workflow ai_no_answer hooks).
       const unsupported = unsupportedKeysPresent(cond, NO_ANSWER_UNSUPPORTED_KEYS);
       if (unsupported.length) return dormant(`unsupported_condition:${unsupported.join(',')}`);
+      // The AI has not failed to answer a greeting or a thank-you.
+      if (asksNothing(ctx.visitorText)) return match(false);
       const r = ctx.answerStrategy?.reason;
       return match(
         r === 'no_kb_match' || r === 'no_kb_match_silent'
@@ -174,6 +177,8 @@ function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchRes
     case 'low_confidence': {
       const unsupported = unsupportedKeysPresent(cond, LOW_CONFIDENCE_UNSUPPORTED_KEYS);
       if (unsupported.length) return dormant(`unsupported_condition:${unsupported.join(',')}`);
+      // Keeping the chat with the AI is right for such a turn, too.
+      if (rule.action_type !== 'keep_ai' && asksNothing(ctx.visitorText)) return match(false);
       // Deliberately NOT additionally gated on retrievalStrength==='weak' —
       // a conservative-style workspace can legitimately produce
       // reason='low_confidence' with retrievalStrength='medium'; `reason`

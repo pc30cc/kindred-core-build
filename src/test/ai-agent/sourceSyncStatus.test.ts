@@ -72,7 +72,7 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClie
 const PLAN = { ai_kb_max_pages: 50, ai_kb_max_depth: 3, ai_kb_file_count: 5, ai_kb_file_size_mb: 5 };
 let plan = PLAN;
 vi.mock('../../../server/services/ai-agent/limits.js', () => ({
-  resolveAiAgentDataLimits: async () => ({ limits: plan }),
+  resolveAiAgentDataLimits: async () => ({ limits: plan, unlimited: [] }),
 }));
 vi.mock('../../../server/services/ai-agent/crawler/robots.js', () => ({
   getRobotsRules: async () => ({ allow: [], disallow: [] }),

@@ -37,9 +37,10 @@ export async function processExplorerCompetitorScan(
   lockTtlSeconds: number,
 ): Promise<void> {
   const sb = getServiceClient(config);
+  const shown = { table: 'seo_explorer_competitor_scans', id: scan.id };
   await sb.from('seo_explorer_competitor_scans').update({ status: 'running', started_at: new Date().toISOString(), progress_stage: 'fetching' }).eq('id', scan.id);
 
-  const hb = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 20, progressStage: 'fetching', status: 'processing' });
+  const hb = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 20, progressStage: 'fetching', status: 'processing', run: shown });
   if (hb.cancelRequested) {
     await sb.from('seo_explorer_competitor_scans').update({ status: 'cancelled', finished_at: new Date().toISOString(), progress_stage: 'cancelled' }).eq('id', scan.id);
     await acknowledgeJobCancel(config, jobId, workerId);
@@ -49,7 +50,7 @@ export async function processExplorerCompetitorScan(
 
   const { result } = await fetchCompetingDomainsForTarget(config, scan.target_domain, scan.max_domains);
 
-  const saving = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 80, progressStage: 'saving', status: 'processing' });
+  const saving = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 80, progressStage: 'saving', status: 'processing', run: shown });
   if (saving.leaseLost) {
     // Another worker runs this job now, and what it stores is the result.
     log('scan taken over', { scanId: scan.id, jobId });

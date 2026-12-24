@@ -26,6 +26,8 @@ export interface OperatorSuggestReplyResponse {
     locale: string | null;
     final_score: number;
   }>;
+  /** The workspace does not show the sources, so the list above is empty. */
+  sources_hidden?: boolean;
   retrieval_debug: any;
   answer_strategy: {
     action: 'answer' | 'handoff' | 'clarification' | 'no_answer';

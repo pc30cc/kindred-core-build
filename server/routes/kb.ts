@@ -31,7 +31,7 @@
  *  - SSR HTML is intentionally minimal so the SPA can hydrate after.
  */
 
-import express, { type Request, type Response, type Router } from 'express';
+import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { clampLocaleToPlatformRegion, getPlatformEditionOrNull } from '../services/platformRegion.js';
@@ -40,6 +40,7 @@ import { resolveWorkspaceIdFromOrigin } from '../services/widget/public.js';
 import { isPlatformWorkspace } from '../services/platformHosts.js';
 import { getPlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { brandTokensFor } from '../../shared/brand.js';
+import { cutText } from '../../shared/cutText.js';
 import { visitorDisplayName } from '../../shared/systemMessages.js';
 import { sanitizeKbArticleHtml } from '../services/knowledge-base/articleHtml.js';
 import { kbFoldedSearch } from '../services/knowledge-base/foldedSearch.js';
@@ -56,7 +57,7 @@ import {
 } from '../services/knowledge-base/widgetSearch.js';
 import { kbMatchedWords, kbSnippet } from '../services/knowledge-base/widgetSuggest.js';
 import { MemoCache } from '../lib/memoCache.js';
-import { publicKbGlobalCeiling, publicKbRateLimiter } from '../middleware/security.js';
+import { publicKbGlobalCeiling, publicKbRateLimiter, type TooManyPage } from '../middleware/security.js';
 
 const SUPPORTED_LOCALES = ['en', 'fa', 'tr'] as const;
 type Locale = (typeof SUPPORTED_LOCALES)[number];
@@ -503,6 +504,8 @@ interface SsrShellOpts {
   jsonLd?: Record<string, unknown> | Array<Record<string, unknown>>;
   bodyHtml: string;
   status?: number;
+  /** An answer of the moment, not of the help center: no search engine keeps it. */
+  noindex?: boolean;
   /** The platform's logo and icon, on the platform's own help center only (helpCenterBrand). */
   brand?: HelpCenterBrand | null;
 }
@@ -574,7 +577,7 @@ function renderShell(opts: SsrShellOpts): string {
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="${escapeAttr(opts.title)}" />
   <meta name="twitter:description" content="${escapeAttr(opts.description)}" />
-  <meta name="robots" content="index,follow" />
+  <meta name="robots" content="${opts.noindex ? 'noindex' : 'index,follow'}" />
   ${jsonLdScript}
   <style>
     body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;padding:0;color:#111;background:#fff;}
@@ -951,7 +954,7 @@ publicKbRouter.get('/help/:locale/a/:slug', async (req: Request, res: Response) 
 
   const base = getRequestHostUrl(req);
   const canonical = `${base}/help/${locale}/a/${article.slug}`;
-  const description = (article.excerpt || article.title || '').slice(0, 160);
+  const description = cutText(article.excerpt || article.title || '', 160);
 
   const body = `
     <nav class="kb-breadcrumb" aria-label="Breadcrumb">
@@ -994,11 +997,62 @@ publicKbRouter.get('/help/:locale/a/:slug', async (req: Request, res: Response) 
   }));
 });
 
+const SEARCH_BUSY: Record<Locale, string> = {
+  en: 'Search is busy right now. Please try again in a few seconds.',
+  fa: 'جست‌وجو الان شلوغ است. چند ثانیهٔ دیگر دوباره امتحان کنید.',
+  tr: 'Arama şu anda yoğun. Birkaç saniye sonra yeniden deneyin.',
+};
+
+/** What was typed in the help center's search. A control character is a space (a NUL failed the database read). */
+const helpSearchQuery = (req: Request): string =>
+  typeof req.query.q === 'string' ? cutText(kbSearchText(req.query.q).trim(), 200) : '';
+
+/** The search page: its box with what was typed, over the cards found; without any, `note`. */
+function renderSearchPage(req: Request, locale: Locale, q: string, found: { cards?: string; note: string; busy?: boolean; brand?: HelpCenterBrand | null }): string {
+  const placeholder = locale === 'fa' ? 'جست‌وجو در مقالات…' : locale === 'tr' ? 'Makalelerde ara…' : 'Search articles…';
+  const heading = locale === 'fa' ? 'نتایج جست‌وجو' : locale === 'tr' ? 'Arama sonuçları' : 'Search results';
+  const path = (l: Locale) => `/help/${l}/search${q ? `?q=${encodeURIComponent(q)}` : ''}`;
+  return renderShell({
+    title: q ? `${heading}: ${q}` : heading,
+    description: heading,
+    canonical: `${getRequestHostUrl(req)}${path(locale)}`,
+    locale,
+    hreflangs: buildHreflangs(req, path),
+    noindex: found.busy,
+    bodyHtml: `
+    <nav class="kb-breadcrumb" aria-label="Breadcrumb">
+      <a href="/help/${locale}">${escapeHtml(locale === 'fa' ? 'مرکز راهنما' : locale === 'tr' ? 'Yardım merkezi' : 'Help center')}</a>
+    </nav>
+    <h1>${escapeHtml(heading)}</h1>
+    <form class="kb-search-form" method="get" action="/help/${locale}/search">
+      <input type="search" name="q" value="${escapeAttr(q)}" placeholder="${escapeAttr(placeholder)}" />
+    </form>
+    ${found.cards || `<p class="kb-empty">${escapeHtml(found.note)}</p>`}
+  `,
+    brand: found.brand,
+  });
+}
+
+/**
+ * A search over a limit is still a reader's web page: the one of a busy
+ * search, with 429. It reads nothing (no workspace, no logo), as the limits
+ * are there to save those reads.
+ */
+function searchOverLimitAsPage(req: Request, res: Response, next: NextFunction): void {
+  const page: TooManyPage = (retryAfter) => {
+    const locale = normalizeLocale(paramStr(req.params.locale));
+    res.setHeader('Retry-After', String(retryAfter));
+    res.status(429).send(renderSearchPage(req, locale, helpSearchQuery(req), { note: SEARCH_BUSY[locale], busy: true }));
+  };
+  res.locals.tooManyPage = page;
+  next();
+}
+
 // The one help page that reads every article's text: under the widget
 // search's limits (the other pages have none, search engines read them). The
 // per-address one comes first: the ceiling is one counter for everybody, the
 // widget's knowledge base included, and counts only admitted requests.
-publicKbRouter.get('/help/:locale/search', publicKbRateLimiter, publicKbGlobalCeiling, async (req: Request, res: Response) => {
+publicKbRouter.get('/help/:locale/search', searchOverLimitAsPage, publicKbRateLimiter, publicKbGlobalCeiling, async (req: Request, res: Response) => {
   const config = configOf(req);
   const rawLocale = paramStr(req.params.locale);
   const locale = await helpLocaleOf(config, rawLocale);
@@ -1010,8 +1064,7 @@ publicKbRouter.get('/help/:locale/search', publicKbRateLimiter, publicKbGlobalCe
   const workspaceId = await resolveWorkspaceForHost(config, req);
   if (!workspaceId) return res.status(404).send('Not found');
 
-  // A control character is a space (a NUL failed the database read).
-  const q = typeof req.query.q === 'string' ? kbSearchText(req.query.q).trim().slice(0, 200) : '';
+  const q = helpSearchQuery(req);
   let results: KbArticleRow[] = [];
   let busy = false;
   // One phrase, as the help center always searched (the word search is the
@@ -1032,14 +1085,7 @@ publicKbRouter.get('/help/:locale/search', publicKbRateLimiter, publicKbGlobalCe
     results = (found?.data as KbArticleRow[] | null | undefined) || [];
   }
 
-
-  const base = getRequestHostUrl(req);
-  const canonical = `${base}/help/${locale}/search${q ? `?q=${encodeURIComponent(q)}` : ''}`;
-  const placeholder = locale === 'fa' ? 'جست‌وجو در مقالات…' : locale === 'tr' ? 'Makalelerde ara…' : 'Search articles…';
-  const heading = locale === 'fa' ? 'نتایج جست‌وجو' : locale === 'tr' ? 'Arama sonuçları' : 'Search results';
-  const empty = busy
-    ? (locale === 'fa' ? 'جست‌وجو الان شلوغ است. چند ثانیهٔ دیگر دوباره امتحان کنید.' : locale === 'tr' ? 'Arama şu anda yoğun. Birkaç saniye sonra yeniden deneyin.' : 'Search is busy right now. Please try again in a few seconds.')
-    : locale === 'fa' ? 'نتیجه‌ای یافت نشد.' : locale === 'tr' ? 'Sonuç bulunamadı.' : 'No results.';
+  const none = locale === 'fa' ? 'نتیجه‌ای یافت نشد.' : locale === 'tr' ? 'Sonuç bulunamadı.' : 'No results.';
   const cards = results
     .map((r) =>
       `<a class="kb-card" href="/help/${locale}/a/${escapeAttr(r.slug)}">
@@ -1049,25 +1095,11 @@ publicKbRouter.get('/help/:locale/search', publicKbRateLimiter, publicKbGlobalCe
     )
     .join('');
 
-  const body = `
-    <nav class="kb-breadcrumb" aria-label="Breadcrumb">
-      <a href="/help/${locale}">${escapeHtml(locale === 'fa' ? 'مرکز راهنما' : locale === 'tr' ? 'Yardım merkezi' : 'Help center')}</a>
-    </nav>
-    <h1>${escapeHtml(heading)}</h1>
-    <form class="kb-search-form" method="get" action="/help/${locale}/search">
-      <input type="search" name="q" value="${escapeAttr(q)}" placeholder="${escapeAttr(placeholder)}" />
-    </form>
-    ${cards || `<p class="kb-empty">${escapeHtml(empty)}</p>`}
-  `;
-
   if (busy) res.setHeader('Retry-After', String(KB_SEARCH_RETRY_SECONDS));
-  return res.status(busy ? 503 : 200).send(renderShell({
-    title: q ? `${heading}: ${q}` : heading,
-    description: heading,
-    canonical,
-    locale,
-    hreflangs: buildHreflangs(req, (l) => `/help/${l}/search${q ? `?q=${encodeURIComponent(q)}` : ''}`),
-    bodyHtml: body,
+  return res.status(busy ? 503 : 200).send(renderSearchPage(req, locale, q, {
+    cards,
+    note: busy ? SEARCH_BUSY[locale] : none,
+    busy,
     brand: await helpCenterBrand(config, workspaceId, locale),
   }));
 });

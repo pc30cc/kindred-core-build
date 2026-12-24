@@ -12,6 +12,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { getMapGeoSettingsCached } from '../geo/settings.js';
+import { unknownTilePlaceholders } from '../../../shared/mapTiles.js';
 
 export interface MapTilesConfig {
   enabled: boolean;
@@ -241,6 +242,11 @@ export async function resolveMapTilesConfig(
   // Operator must explicitly configure a self-hosted tile URL via
   // /admin/map-geo. Until then the UI shows a "Tiles not configured" banner.
   if (!built) built = { config: UNCONFIGURED, fallback: { reason: 'no provider configured' } };
+
+  // An address with a placeholder no map can fill reads as not configured.
+  if (unknownTilePlaceholders(built.config.tile_url ?? '').length) {
+    built = { config: UNCONFIGURED, fallback: { reason: 'tile_url has an unknown placeholder' } };
+  }
 
   // Annotate the resolved config with observability metadata.
   const resolved = built.config.provider;

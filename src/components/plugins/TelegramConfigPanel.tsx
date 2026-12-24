@@ -29,10 +29,11 @@ import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { Switch } from '@/components/ui/switch';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
-import { pluginsApi } from '@/lib/plugins-api';
+import { pluginsApi, type BotOperationPending } from '@/lib/plugins-api';
 import { storageUpload } from '@/lib/api';
 import { formatDateTime } from '@/lib/date';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
@@ -112,6 +113,9 @@ const EMPTY_LOCALES: Record<'en' | 'fa' | 'tr', Record<MessageKey, string>> = {
   tr: emptyMessages(),
 };
 
+/** A refused request, or how a waiting one failed. */
+type BotError = { code?: string | null; message?: string | null };
+
 export function TelegramConfigPanel({
   workspaceId,
   section,
@@ -154,6 +158,7 @@ export function TelegramConfigPanel({
   const managesWebhook = descriptor?.supportsWebhookRegistration !== false;
   const wsPath = useWorkspacePath();
   const [token, setToken] = useState('');
+  const [appSecret, setAppSecret] = useState('');
   const [phoneNumberId, setPhoneNumberId] = useState('');
   const [businessAccountId, setBusinessAccountId] = useState('');
   const [igAccountId, setIgAccountId] = useState('');
@@ -198,12 +203,13 @@ export function TelegramConfigPanel({
   }, [editableLocales.join(','), locale]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
-  const { data: status, isLoading } = useQuery({
+  const statusRead = useQuery({
     queryKey: ['plugins', provider, 'status', workspaceId],
     queryFn: () => pluginsApi.telegramStatus(workspaceId, provider),
     enabled: !!workspaceId,
   });
 
+  const { data: status } = statusRead;
   const integration = status?.integration ?? null;
 
   /**
@@ -277,6 +283,70 @@ export function TelegramConfigPanel({
 
   const refresh = () => qc.invalidateQueries({ queryKey: ['plugins'] });
 
+  /**
+   * A request the server took in and the provider has not confirmed yet
+   * (202). It is no success: what was typed stays, and the panel asks until
+   * the operation settles, then says how it ended.
+   */
+  const [waiting, setWaiting] = useState<{ kind: 'connect' | 'reconnect' | 'profile'; operationId: string } | null>(null);
+  const waitFor = (kind: 'connect' | 'reconnect' | 'profile', answer: { ok: true } | BotOperationPending): boolean => {
+    if (answer.ok !== false) return false;
+    setWaiting({ kind, operationId: answer.operationId });
+    return true;
+  };
+  const operation = useQuery({
+    queryKey: ['plugin-operation', provider, workspaceId, waiting?.operationId],
+    queryFn: () => pluginsApi.botOperation(workspaceId, waiting!.operationId, provider),
+    enabled: !!waiting,
+    refetchInterval: 3000,
+  });
+  const settled = waiting && (operation.data?.status === 'succeeded' || operation.data?.status === 'failed') ? operation.data : null;
+  useEffect(() => {
+    if (!settled || !waiting) return;
+    setWaiting(null);
+    const error = { code: settled.reason, message: settled.details };
+    const [done, failed] = ({
+      connect: [onConnected, onConnectFailed],
+      reconnect: [onReconnected, onReconnectFailed],
+      profile: [onProfileApplied, onProfileFailed],
+    } as const)[waiting.kind];
+    if (settled.status === 'succeeded') {
+      done();
+    } else {
+      failed(error);
+      refresh();
+    }
+  }, [settled]); // eslint-disable-line react-hooks/exhaustive-deps
+  const operationGone = (operation.error as { status?: number } | null)?.status === 404;
+  useEffect(() => {
+    // Nothing is known of it any more: the status says how the channel is.
+    if (!operationGone) return;
+    setWaiting(null);
+    refresh();
+  }, [operationGone]); // eslint-disable-line react-hooks/exhaustive-deps
+  const waitingNote = waiting && (
+    <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+      {t('plugins.telegram.operationPending', { provider: providerLabel })}
+    </p>
+  );
+
+  const onConnected = () => {
+    setToken('');
+    setAppSecret('');
+    setXApiKey('');
+    setXApiSecret('');
+    setXAccessTokenSecret('');
+    toast({ title: t('plugins.telegram.connectSuccess', { provider: providerLabel }) });
+    refresh();
+  };
+  const onConnectFailed = (err: BotError) =>
+    toast({
+      variant: 'destructive',
+      title: t(connectErrorKey(err?.code) as never, { provider: providerLabel }),
+      description: err?.code === 'duplicate_bot' ? undefined : err?.message,
+    });
+
   const connect = useMutation({
     mutationFn: () =>
       isX
@@ -291,33 +361,25 @@ export function TelegramConfigPanel({
             igAccountId: igAccountId.trim(),
             accessToken: token.trim(),
             pageId: igPageId.trim() || undefined,
+            appSecret: appSecret.trim() || undefined,
           })
         : isCloudApi
         ? pluginsApi.whatsappConnect(workspaceId, {
             phoneNumberId: phoneNumberId.trim(),
             accessToken: token.trim(),
             businessAccountId: businessAccountId.trim() || undefined,
+            appSecret: appSecret.trim() || undefined,
           })
         : pluginsApi.telegramConnect(workspaceId, token.trim(), provider),
-    onSuccess: () => {
-      setToken('');
-      setXApiKey('');
-      setXApiSecret('');
-      setXAccessTokenSecret('');
-      toast({ title: t('plugins.telegram.connectSuccess', { provider: providerLabel }) });
-      refresh();
+    onSuccess: (answer) => {
+      if (!waitFor('connect', answer)) onConnected();
     },
-    onError: (err: any) =>
-      toast({
-        variant: 'destructive',
-        title: t(connectErrorKey(err?.code) as never, { provider: providerLabel }),
-        description: err?.code === 'duplicate_bot' ? undefined : err?.message,
-      }),
+    onError: onConnectFailed,
   });
 
   /** Worker-offline is the one failure an operator can act on directly. */
-  const failureDescription = (err: any) =>
-    err?.reason === 'channels_worker_offline' || err?.code === 'worker_offline'
+  const failureDescription = (err: BotError) =>
+    err?.code === 'channels_worker_offline'
       ? t('plugins.telegram.workerOffline')
       : err?.message;
 
@@ -328,15 +390,19 @@ export function TelegramConfigPanel({
       toast({ variant: 'destructive', title: t('plugins.error.generic'), description: failureDescription(err) }),
   });
 
+  const onReconnected = () => {
+    toast({ title: t('plugins.telegram.reconnected') });
+    setDiagnostics(null);
+    refresh();
+  };
+  const onReconnectFailed = (err: BotError) =>
+    toast({ variant: 'destructive', title: t('plugins.telegram.reconnectFailed'), description: failureDescription(err) });
   const reconnect = useMutation({
     mutationFn: () => pluginsApi.telegramReconnect(workspaceId, provider),
-    onSuccess: () => {
-      toast({ title: t('plugins.telegram.reconnected') });
-      setDiagnostics(null);
-      refresh();
+    onSuccess: (answer) => {
+      if (!waitFor('reconnect', answer)) onReconnected();
     },
-    onError: (err: any) =>
-      toast({ variant: 'destructive', title: t('plugins.telegram.reconnectFailed'), description: failureDescription(err) }),
+    onError: onReconnectFailed,
   });
 
 
@@ -378,31 +444,48 @@ export function TelegramConfigPanel({
       toast({ variant: 'destructive', title: t('plugins.error.generic'), description: err?.message }),
   });
 
+  const onProfileApplied = () => {
+    toast({ title: t('plugins.telegram.brandingApplied') });
+    refresh();
+  };
+  const onProfileFailed = (err: BotError) =>
+    toast({ variant: 'destructive', title: t('plugins.telegram.brandingFailed'), description: err?.message });
+  // The command menu goes with it on the server, from the saved settings.
   const applyProfile = useMutation({
     mutationFn: () =>
       pluginsApi.telegramProfile(workspaceId, {
         name: botName.trim() || undefined,
         short_description: shortDescription.trim() || undefined,
         description: description.trim() || undefined,
-        // Telegram stores one command list per bot: publish the labels of the
-        // platform's primary language, which is what its users actually read.
-        commands: Object.entries(commandLocales[editableLocales[0]] ?? commands).map(([command, desc]) => ({
-          command,
-          description: desc,
-        })),
       }, provider),
-    onSuccess: () => {
-      toast({ title: t('plugins.telegram.brandingApplied') });
-      refresh();
+    onSuccess: (answer) => {
+      if (!waitFor('profile', answer)) onProfileApplied();
     },
-    onError: (err: any) =>
-      toast({ variant: 'destructive', title: t('plugins.telegram.brandingFailed'), description: err?.message }),
+    onError: onProfileFailed,
   });
 
-  if (isLoading) return <Skeleton className="h-64 rounded-xl" />;
+  // The settings forms save everything they hold, so they open on what was read.
+  if (!status) return <ReadPending query={statusRead} skeleton={<Skeleton className="h-64 rounded-xl" />} />;
 
   const connected = integration?.status === 'connected';
   const hasToken = !!status?.hasToken;
+
+  // Meta signs its webhooks with it (server/services/channels/metaSignature.ts).
+  const appSecretField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="meta-app-secret">{t('plugins.whatsapp.appSecret')}</Label>
+      <Input
+        id="meta-app-secret"
+        dir="ltr"
+        type="password"
+        autoComplete="off"
+        maxLength={256}
+        value={appSecret}
+        onChange={(e) => setAppSecret(e.target.value)}
+      />
+      <p className="text-xs text-muted-foreground">{t('plugins.whatsapp.appSecretHint')}</p>
+    </div>
+  );
 
   if (section === 'connection') {
     return (
@@ -514,6 +597,7 @@ export function TelegramConfigPanel({
                 />
                 <p className="text-xs text-muted-foreground">{t('plugins.instagram.pageIdHint')}</p>
               </div>
+              {appSecretField}
             </div>
           ) : isCloudApi ? (
             <div className="space-y-3">
@@ -556,6 +640,7 @@ export function TelegramConfigPanel({
                   onChange={(e) => setBusinessAccountId(e.target.value)}
                 />
               </div>
+              {appSecretField}
             </div>
           ) : (
             <div className="space-y-1.5">
@@ -642,6 +727,7 @@ export function TelegramConfigPanel({
 
           <Separator />
 
+          {waitingNote}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {status?.installed && (
               <Button
@@ -660,7 +746,7 @@ export function TelegramConfigPanel({
             )}
 
             {hasToken && managesWebhook && (
-              <Button type="button" variant="outline" disabled={reconnect.isPending} onClick={() => reconnect.mutate()}>
+              <Button type="button" variant="outline" disabled={reconnect.isPending || !!waiting} onClick={() => reconnect.mutate()}>
                 {reconnect.isPending ? (
                   <Loader2 className="me-2 h-4 w-4 animate-spin" />
                 ) : (
@@ -689,6 +775,7 @@ export function TelegramConfigPanel({
               type="button"
               disabled={
                 connect.isPending ||
+                !!waiting ||
                 token.trim().length < 20 ||
                 (isCloudApi && phoneNumberId.trim().length < 5) ||
                 (isInstagram && igAccountId.trim().length < 5)
@@ -851,9 +938,10 @@ export function TelegramConfigPanel({
         </div>
 
 
+        {waitingNote}
         <div className="flex flex-wrap justify-end gap-2">
           {supportsBotProfile && (
-            <Button type="button" variant="secondary" disabled={applyProfile.isPending} onClick={() => applyProfile.mutate()}>
+            <Button type="button" variant="secondary" disabled={applyProfile.isPending || !!waiting} onClick={() => applyProfile.mutate()}>
               {applyProfile.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
               {t('plugins.telegram.applyBranding')}
             </Button>

@@ -20,6 +20,7 @@ import { AdminPanel, StatusPill } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
@@ -46,6 +47,11 @@ export function MobileAppStoreTab({
   const { t } = useTranslation();
   const acknowledge = useAcknowledgeRequirement();
   const [filter, setFilter] = useState<FilterMode>('all');
+  const saveFailed = (e: unknown) => toast({
+    title: t('admin.mobileApp.common.saveFailed'),
+    description: e instanceof Error ? e.message : undefined,
+    variant: 'destructive',
+  });
 
   const visible = checks.filter((check) => {
     if (filter === 'todo') return check.status !== 'pass';
@@ -121,7 +127,7 @@ export function MobileAppStoreTab({
                   key={check.id}
                   check={check}
                   acknowledged={Boolean(settings.checklist?.[check.id]?.done)}
-                  onAcknowledge={(done) => acknowledge.mutate({ key: check.id, done })}
+                  onAcknowledge={(done) => acknowledge.mutate({ key: check.id, done }, { onError: saveFailed })}
                   pending={acknowledge.isPending}
                 />
               ))}

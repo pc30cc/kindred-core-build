@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Loader2, BookOpen, MessageCircleQuestion, Globe, FileText, GraduationCap, BookMarked, BookText, type LucideIcon } from 'lucide-react';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatDate } from '@/lib/date';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
@@ -117,6 +118,8 @@ export default function KnowledgePage({ embedded = false }: { embedded?: boolean
 
       {health.isLoading ? (
         <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+      ) : health.isError && !health.data ? (
+        <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => health.refetch()} />
       ) : (
         <div className="grid gap-4">
           {SOURCE_GROUPS.map((g) => {

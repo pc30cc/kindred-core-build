@@ -483,6 +483,14 @@ below are ones the shipped clients already handle):
   Routing, the phones' ring, assign, transfer (`404 agent_not_found`), the desk's list and `bootstrap.presence` follow
   it; suspending a member also sets their call center status to `offline`. A call can be handed by name to any of them,
   whatever department it is in; only a request naming both an operator and a department asks for one who takes its calls.
+- A member who loses their place (suspended, removed, blocked, or the account deleted) leaves every running call at once
+  (`services/calls/memberCalls.ts`), and the visitor is not left alone. A call-centre call they were on is everyone's
+  again: in the line as a call in progress handed to the whole team (`accepted_at` kept), and the other available phones
+  ring (`routing.ts releaseCallOfOperator`); the widget shows it as a transfer. One they had handed over stays with
+  whoever it went to and rings again. A call from a chat, which nobody else is offered, ends (`system_ended`) unless a
+  colleague is in it too, and the calls they offered in a chat are withdrawn. A join token outlives the change by up to
+  an hour, so the webhook takes out again whoever joins a running visitor call and is no active member of its workspace
+  nor a platform admin, or whose account is blocked; a read that fails takes nobody out.
 - Two members hidden from each other (`services/teamVisibility.ts`) are left out of each other's desk lists, and
   neither can hand the other a call by name (`404 agent_not_found`). `agent_status_changed` names nobody.
 
@@ -567,6 +575,12 @@ new setting; a widget file cached from before works with the new server, and the
   "Open the call / Your call is open in another tab" (`call_elsewhere`): pressed, the call goes on there and the page
   that held it lets go without a cancel, with the same offer. Without the channel, LiveKit's disconnect reason
   `DUPLICATE_IDENTITY` does the same.
+- **What the visitor switched off stays off** where the call goes on (the site's next page, another tab): the
+  microphone or the camera is then not opened at all, its button shows it as off, and one press opens it. The browser
+  keeps the call's id under `localStorage` `ccw_call_off_audio` / `ccw_call_off_video`, written once the press went
+  through and emptied when the device is on again; another call's id counts for nothing, and a device the browser
+  refused is not one the visitor switched off. A browser that plays sound without a gesture only while it records holds
+  the operator's sound back on such a page: the visitor's next gesture starts it (LiveKit's `startAudio`).
 - **The sound of the wait**: a gesture starts it only while the browser holds it back (`needsGesture`), so typing or
   scrolling never starts it again. Muted is the music element's own `muted` too (iOS takes no volume from a page). The
   sound button does what it showed when it was pressed.
@@ -592,7 +606,7 @@ new setting; a widget file cached from before works with the new server, and the
 - **A callback request** is sent once (`callbackSending`; the button is `aria-disabled` until the answer). An answer
   that comes after the visitor left the form keeps the booking and the cooldown and changes no screen.
 
-Tests: `src/test/callWidget/callWidget{Session,Forms,Outcomes,TwoTabs,WaitSound,Media,Digits}.test.ts`,
+Tests: `src/test/callWidget/callWidget{Session,Forms,Outcomes,TwoTabs,KeptOff,WaitSound,Media,Digits}.test.ts`,
 `src/test/callWidget/{ratingOnceAndTexts,visitorPageUrl,pagePrivacyAndCallbackFailure}.test.ts` and
 `src/test/calls/callStateGuards.test.ts`.
 

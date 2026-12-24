@@ -47,6 +47,7 @@ vi.mock('../../../server/services/widget/public.js', async (importOriginal) => (
 }));
 
 const { widgetKbRouter, publicKbRouter } = await import('../../../server/routes/kb.js');
+const { publicKbRateLimiter, publicKbGlobalCeiling } = await import('../../../server/middleware/security.js');
 const { suggestKbArticles, __resetKbSuggestCachesForTests } = await import('../../../server/services/knowledge-base/widgetSuggest.js');
 const { KB_SEARCHES_AT_ONCE, KB_SEARCHES_PER_WORKSPACE, KB_SEARCH_WAIT_MS } = await import('../../../server/services/knowledge-base/searchSlots.js');
 
@@ -158,5 +159,48 @@ describe('the help center\'s search page', () => {
     expect(statuses[120]).toBe(429);
     expect((await page('10.2.0.1')).status).toBe(200);
     expect((await request(app).get('/help/en').set('X-Forwarded-For', address)).status).toBe(200);
+  });
+
+  /** The page of a search refused for a limit: the sentence of a busy search, in the page's language, and no search engine keeps it. */
+  const refusedPage = (r: Awaited<ReturnType<typeof page>>, locale: 'en' | 'fa' | 'tr') => {
+    const said = { en: 'Search is busy right now', fa: 'جست‌وجو الان شلوغ است', tr: 'Arama şu anda yoğun' };
+    expect(r.status).toBe(429);
+    expect(r.headers['content-type']).toContain('text/html');
+    expect(Number(r.headers['retry-after'])).toBeGreaterThan(0);
+    expect(r.text).toContain(`<html lang="${locale}" dir="${locale === 'fa' ? 'rtl' : 'ltr'}">`);
+    expect(r.text).toContain(said[locale]);
+    // What was asked is still in the box, for another try.
+    expect(r.text).toContain('value="order"');
+    expect(r.text).toContain('<meta name="robots" content="noindex" />');
+  };
+
+  it('over the limit of an address: a page, not the API\'s JSON, which the widget keeps', async () => {
+    h.hold = false;
+    const address = '10.3.0.1';
+    for (let i = 0; i < 120; i++) await page(address);
+    for (const locale of ['en', 'fa', 'tr'] as const) refusedPage(await page(address, locale), locale);
+
+    const api = express();
+    api.set('trust proxy', true);
+    api.use(publicKbRateLimiter, publicKbGlobalCeiling, (_req, res) => { res.json({}); });
+    const refused = await request(api).get('/').set('X-Forwarded-For', address);
+    expect(refused.status).toBe(429);
+    expect(refused.body).toMatchObject({ code: 'PREAUTH_RATE_LIMITED', retry_after: expect.any(Number) });
+  });
+
+  it('a long search is cut between two characters, never through one', async () => {
+    h.hold = false;
+    const r = await request(app).get('/help/en/search').set('X-Forwarded-For', '10.5.0.1').query({ q: `${'a'.repeat(199)}😀` });
+    expect(r.status).toBe(200);
+    expect(r.text).toContain(`value="${'a'.repeat(199)}"`);
+  });
+
+  it('over the ceiling everybody shares: the same page', async () => {
+    h.hold = false;
+    // The rest of this minute's requests, counted without a server.
+    for (let i = 0; i < 2400; i++) {
+      publicKbGlobalCeiling({ method: 'GET' } as never, { setHeader() {}, locals: {}, status: () => ({ json() {} }) } as never, () => {});
+    }
+    refusedPage(await page('10.4.0.1', 'fa'), 'fa');
   });
 });

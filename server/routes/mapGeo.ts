@@ -29,6 +29,7 @@ import { resolveMapTilesConfig } from '../services/maptiles/index.js';
 import { runMaxmindUpdateNow, MIN_INTERVAL_HOURS } from '../services/geo/maxmindUpdater.js';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { hashIp } from '../utils/clientIp.js';
+import { unknownTilePlaceholders } from '../../shared/mapTiles.js';
 
 export const mapGeoRouter = Router();
 
@@ -95,7 +96,8 @@ const settingsPatchSchema = z.object({
   }).partial().optional(),
   tiles: z.object({
     provider: z.string().optional(),
-    url_template: z.string().optional(),
+    // An address no map can draw is refused; an empty one is "not configured".
+    url_template: z.string().refine((url) => !unknownTilePlaceholders(url).length, 'has a placeholder no map can fill').optional(),
     attribution: z.string().optional(),
     min_zoom: z.number().int().min(0).max(24).optional(),
     max_zoom: z.number().int().min(0).max(24).optional(),

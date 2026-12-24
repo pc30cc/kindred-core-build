@@ -117,7 +117,7 @@ describe('every day of the range is in the trend', () => {
     expect(trendDays(one('2026-12-03'), range, { timeZone: 'UTC', truncated: false, zero, now }).map((d) => d.date))
       .toEqual(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']);
     expect(trendDays(one('2026-12-03'), range, { timeZone: 'UTC', truncated: true, zero, now }).map((d) => d.date))
-      .toEqual(['2026-12-01', '2026-12-02', '2026-12-03']);
+      .toEqual(['2026-12-03', '2026-12-04', '2026-12-05']);
   });
 
   it('a range of more than 400 days has only the days with visits', () => {

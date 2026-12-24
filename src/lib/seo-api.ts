@@ -97,6 +97,8 @@ export interface SeoSitemap {
 export interface SeoLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: {
     seo_max_pages_per_crawl: number;
     seo_max_depth: number;
@@ -192,7 +194,8 @@ export function listCrawlPages(workspaceId: string, crawlId: string, opts: { htt
 }
 
 export function listCrawlIssues(workspaceId: string, crawlId: string, opts: { severity?: string; category?: string; status?: string; limit?: number; offset?: number } = {}) {
-  return api<{ issues: SeoIssue[]; total: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/issues${qs(opts)}`);
+  /** `checks_total`: how many checks a crawl's report runs, one per kind of issue. */
+  return api<{ issues: SeoIssue[]; total: number; checks_total?: number }>(`/api/seo/${workspaceId}/crawls/${crawlId}/issues${qs(opts)}`);
 }
 
 export function listIssueAffectedUrls(workspaceId: string, crawlId: string, issueId: string, opts: { limit?: number; offset?: number } = {}) {
@@ -228,6 +231,8 @@ export const TERMINAL_SEO_STATUSES: ReadonlySet<SeoJobStatus> = new Set(['comple
 export interface SeoBacklinksLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: {
     seo_backlinks_max_per_scan: number;
     seo_backlinks_workspace_concurrent_scans: number;
@@ -312,6 +317,8 @@ export function listBacklinks(workspaceId: string, scanId: string, opts: { dofol
 export interface SeoKeywordsLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: {
     seo_keywords_max_per_lookup: number;
     seo_keywords_workspace_concurrent_runs: number;
@@ -382,6 +389,8 @@ export function listKeywordResults(workspaceId: string, runId: string, opts: { s
 export interface SeoRankTrackingLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: {
     seo_rank_tracking_max_keywords: number;
     seo_rank_tracking_check_frequency_hours: number;
@@ -484,6 +493,8 @@ export function getRankTrackingCompetitors(workspaceId: string, siteId: string) 
 export interface SeoPerformanceLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: {
     seo_performance_max_pages_per_audit: number;
     seo_performance_audit_frequency_hours: number;
@@ -550,6 +561,8 @@ export function listPerformanceResults(workspaceId: string, auditId: string) {
 export interface SeoGscLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: {
     seo_gsc_max_properties: number;
     seo_gsc_sync_frequency_hours: number;
@@ -656,6 +669,8 @@ export function setPrimaryGscProperty(workspaceId: string, propertyId: string) {
 export interface SeoExplorerLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: {
     seo_explorer_max_backlinks_per_scan: number;
     seo_explorer_max_keywords_per_scan: number;

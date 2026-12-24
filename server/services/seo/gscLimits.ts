@@ -30,11 +30,12 @@ export const SEO_GSC_PLAN_KEYS = [
 
 export interface ResolvedSeoGscLimits {
   limits: SeoGscLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveGscLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedSeoGscLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, SEO_GSC_PLAN_KEYS) };
+  return { ...servicePlanIdentity(info), ...registryLimits(info, SEO_GSC_PLAN_KEYS) };
 }

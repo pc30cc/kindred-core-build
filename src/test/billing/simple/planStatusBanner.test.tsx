@@ -10,7 +10,8 @@
  *     link to the billing page;
  *   - the free plan → upgrade;
  *   - a paying workspace that renews, or one whose due moment has passed
- *     (the snapshot is a little old) → nothing about renewing.
+ *     (the snapshot is a little old) → nothing about renewing;
+ *   - a member who cannot open the billing page → nothing at all.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -28,6 +29,12 @@ vi.mock('@/hooks/useWorkspace', () => ({
 let snapshot: Record<string, unknown> | null = null;
 vi.mock('@/hooks/useEntitlements', () => ({
   useWorkspaceEffectiveEntitlements: () => ({ data: snapshot, loading: false, error: null, reload: () => {} }),
+}));
+
+let role: string | undefined = 'owner';
+vi.mock('@/hooks/useWorkspaceRole', async (original) => ({
+  ...(await original<object>()),
+  useWorkspaceRole: () => ({ data: role }),
 }));
 
 const { PlanStatusBanner } = await import('@/components/layout/PlanStatusBanner');
@@ -50,6 +57,7 @@ function show() {
 
 beforeEach(() => {
   snapshot = null;
+  role = 'owner';
 });
 
 describe('PlanStatusBanner', () => {
@@ -116,5 +124,12 @@ describe('PlanStatusBanner', () => {
     show();
     expect(screen.getByText('planBanner.freeTitle')).toBeInTheDocument();
     expect(screen.queryByText(/planBanner\.renewal/)).toBeNull();
+  });
+
+  it.each([['admin', 1], ['agent', 0], [undefined, 0]])('is for who opens the billing page: %s', (who, links) => {
+    role = who;
+    snapshot = { plan: { is_free: true, slug: 'free', name: 'Free' }, subscription: null, renewal_due: null };
+    show();
+    expect(screen.queryAllByRole('link')).toHaveLength(links);
   });
 });

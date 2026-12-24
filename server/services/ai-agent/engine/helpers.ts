@@ -14,6 +14,8 @@ import type { AgentSettings } from '../settings.js';
 import type { RuntimeAction, RuntimeEvaluationContext } from '../runtime/types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
+import type { LogRunInput } from '../logs.js';
+import type { MaybeRunResult } from './types.js';
 import { textMatchesLocale } from '../../platformRegion.js';
 import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../../shared/systemMessages.js';
 import { pickHandoffOfflineMessage, hasOfflineContactCapability } from '../runtime/templates.js';
@@ -22,6 +24,35 @@ import { evaluateWorkflows, buildWorkflowMetadata } from '../runtime/workflowRun
 import { evaluateInternalTools } from '../runtime/toolRuntime.js';
 import { executeRuntimeActions } from '../runtime/actionExecutor.js';
 import { executeMatchedWorkflows, buildExecutedWorkflowMetadata } from '../runtime/workflowExecutor.js';
+
+/**
+ * What a turn did whose reply is not delivered, because the chat moved on: no
+ * more than that, unless the model's own action handed the chat to the team.
+ * Then the reply is dropped because of that very hand-over, and the run says so.
+ */
+export function undeliveredReplyOutcome(
+  staleReason: string | null,
+  turn: { modelHandedOff: boolean; canAutoReply: boolean },
+): {
+  row: Pick<LogRunInput, 'runType' | 'status' | 'skipReason'>;
+  metadata: Record<string, unknown>;
+  result: Pick<MaybeRunResult, 'ran' | 'action' | 'reason'>;
+} {
+  if (turn.modelHandedOff) {
+    const reason = 'model_handoff';
+    return {
+      row: { runType: 'handoff', status: 'handoff', skipReason: reason },
+      metadata: { handoff_committed: true, final_handoff_source: 'model' },
+      result: { ran: true, action: 'handoff', reason },
+    };
+  }
+  const reason = `stale_${staleReason || 'superseded'}`;
+  return {
+    row: { runType: turn.canAutoReply ? 'auto_reply' : 'suggestion', status: 'skipped', skipReason: reason },
+    metadata: {},
+    result: { ran: false, action: 'skipped', reason },
+  };
+}
 
 /**
  * AI-online / human-offline is a valid, common state (the AI keeps

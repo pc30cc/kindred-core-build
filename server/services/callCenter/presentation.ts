@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { boundedArray } from '../../lib/boundedZod.js';
 import type { Edition } from '../../../shared/edition.js';
 import {
   CALL_WIDGET_TEMPLATES,
@@ -55,7 +56,7 @@ export const callWidgetFormFieldSchema = z.object({
   label: z.string().trim().min(1).max(120),
   placeholder: z.string().trim().max(160).optional(),
   required: z.boolean().optional().default(false),
-  options: z.array(optionSchema).min(1).max(30).optional(),
+  options: boundedArray(optionSchema, 30, 1).optional(),
 }).strict().superRefine((field, ctx) => {
   if (field.type === 'select' && !field.options?.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'select_requires_options' });
@@ -65,7 +66,7 @@ export const callWidgetFormFieldSchema = z.object({
   }
 });
 
-export const callWidgetFormSchema = z.array(callWidgetFormFieldSchema).max(12).superRefine((fields, ctx) => {
+export const callWidgetFormSchema = boundedArray(callWidgetFormFieldSchema, 12).superRefine((fields, ctx) => {
   const seen = new Set<string>();
   fields.forEach((field, index) => {
     if (seen.has(field.id)) {
@@ -147,7 +148,7 @@ export const callWidgetPositionSchema = z.string().max(64).transform((raw) => no
 
 const hhmmStrict = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const callbackIntervalSchema = z.object({ from: hhmmStrict, to: hhmmStrict }).strict();
-const callbackDaySchema = z.array(callbackIntervalSchema).max(MAX_INTERVALS_PER_DAY);
+const callbackDaySchema = boundedArray(callbackIntervalSchema, MAX_INTERVALS_PER_DAY);
 const callbackWeeklySchema = z.object(
   Object.fromEntries(DAY_KEYS.map((day) => [day, callbackDaySchema.optional()])) as Record<(typeof DAY_KEYS)[number], z.ZodOptional<typeof callbackDaySchema>>,
 ).strict();
@@ -169,7 +170,7 @@ export const callbackHoursSchema = z.union([
     enabled: z.boolean().optional(),
     timezone: z.string().max(64).refine((tz) => isValidTimeZone(tz), { message: 'invalid_timezone' }).optional(),
     weekly: callbackWeeklySchema,
-    overrides: z.array(callbackOverrideSchema).max(60).optional(),
+    overrides: boundedArray(callbackOverrideSchema, 60).optional(),
   }).strict(),
 ]);
 

@@ -15,7 +15,8 @@ import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { contentLocaleFor } from '@/lib/region';
 import { useAiWalletSummary } from '@/hooks/useAiWalletSummary';
 import { formatAmountForEdition } from '@/lib/money';
-import { AI_WALLET_UNIT, planLimitText } from '../../../../shared/planLimits';
+import { limitLabel } from '@/lib/planLimitLabel';
+import { AI_WALLET_UNIT } from '../../../../shared/planLimits';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/lib/toast';
@@ -411,9 +412,9 @@ export default function AiKbBuilderTab() {
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div><div className="text-muted-foreground">{tr('plan.plan', 'Plan')}</div><div className="font-semibold capitalize">{source.plan.slug || '—'}</div></div>
-              <div><div className="text-muted-foreground">{tr('plan.pagesPerScan', 'Pages / scan')}</div><div className="font-semibold">{planLimitText(source.plan.limits.maxPages)}</div></div>
-              <div><div className="text-muted-foreground">{tr('plan.draftsPerScan', 'Drafts / scan')}</div><div className="font-semibold">{planLimitText(source.plan.limits.maxArticles)}</div></div>
-              <div><div className="text-muted-foreground">{tr('plan.jobsThisMonth', 'Jobs this month')}</div><div className="font-semibold">{source.plan.jobs_used_this_month} / {planLimitText(source.plan.limits.jobsPerMonth)}</div></div>
+              <div><div className="text-muted-foreground">{tr('plan.pagesPerScan', 'Pages / scan')}</div><div className="font-semibold">{limitLabel(source.plan, 'maxPages', tr('plan.unlimited', 'Unlimited'))}</div></div>
+              <div><div className="text-muted-foreground">{tr('plan.draftsPerScan', 'Drafts / scan')}</div><div className="font-semibold">{source.plan.limits.maxArticles}</div></div>
+              <div><div className="text-muted-foreground">{tr('plan.jobsThisMonth', 'Jobs this month')}</div><div className="font-semibold">{source.plan.jobs_used_this_month} / {limitLabel(source.plan, 'jobsPerMonth', tr('plan.unlimited', 'Unlimited'))}</div></div>
             </div>
             <div className="text-xs text-muted-foreground">
               {/* The AI wallet, as the billing page shows it (the legacy per-draft counter no longer applies). */}

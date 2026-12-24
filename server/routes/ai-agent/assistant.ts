@@ -7,6 +7,7 @@
  */
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
+import { boundedArray, boundedRecord } from '../../lib/boundedZod.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { checkModuleAccess, requireModule } from '../../middleware/featureGating.js';
@@ -67,7 +68,15 @@ assistantRouter.get('/capabilities', async (req: Request, res: Response) => {
       workspaceId,
       userId || null,
     );
-    return res.json({ capabilities });
+    // The workspace's own Operator Assist switch, for the Inbox's draft button.
+    // Unread, the button stays: suggest-reply keeps the rule itself.
+    const settings = await getOrCreateSettings(config, workspaceId).catch(() => null);
+    return res.json({
+      capabilities: {
+        ...capabilities,
+        operator_assist_on: settings?.allow_suggestions_after_takeover !== false,
+      },
+    });
   } catch (e) {
     return res.status(500).json({ error: e?.message || 'capabilities_read_failed' });
   }
@@ -92,10 +101,10 @@ const updateSchema = z.object({
   strict_topic_scope: z.boolean().optional(),
   welcome_message: z.string().max(500).nullable().optional(),
   fallback_message: z.string().max(500).optional(),
-  handoff_keywords: z.array(z.string().max(100)).max(50).optional(),
+  handoff_keywords: boundedArray(z.string().max(100), 50).optional(),
   max_replies_per_conversation: z.number().int().min(0).max(100).optional(),
   max_replies_per_hour: z.number().int().min(0).max(1000).optional(),
-  allowed_locales: z.array(z.string().max(10)).max(20).optional(),
+  allowed_locales: boundedArray(z.string().max(10), 20).optional(),
   show_sources_to_operator: z.boolean().optional(),
   show_sources_to_visitor: z.boolean().optional(),
   handoff_on_low_confidence: z.boolean().optional(),
@@ -113,14 +122,14 @@ const updateSchema = z.object({
   instructions: z.object({
     tone: z.string().max(200).optional(),
     custom_instructions: z.string().max(2000).optional(),
-    forbidden_topics: z.array(z.string().max(120)).max(40).optional(),
+    forbidden_topics: boundedArray(z.string().max(120), 40).optional(),
     escalation_instructions: z.string().max(1000).optional(),
     max_answer_length: z.enum(['short','medium','long']).optional(),
     // Pass A — extended workspace-level instruction fields
     brand_voice: z.string().max(500).optional(),
     business_description: z.string().max(2000).optional(),
-    do_list: z.array(z.string().max(300)).max(40).optional(),
-    dont_list: z.array(z.string().max(300)).max(40).optional(),
+    do_list: boundedArray(z.string().max(300), 40).optional(),
+    dont_list: boundedArray(z.string().max(300), 40).optional(),
     handoff_instructions: z.string().max(1000).optional(),
     pricing_instructions: z.string().max(1000).optional(),
     support_instructions: z.string().max(1000).optional(),
@@ -130,9 +139,9 @@ const updateSchema = z.object({
   }).optional(),
   ai_intro_enabled: z.boolean().optional(),
   intro_message: z.string().max(1000).nullable().optional(),
-  intro_message_localized: z.record(z.string().max(1000)).optional(),
-  handoff_message_localized: z.record(z.string().max(1000)).optional(),
-  handoff_prechat_message_localized: z.record(z.string().max(1000)).optional(),
+  intro_message_localized: boundedRecord(z.string().max(1000), 50).optional(),
+  handoff_message_localized: boundedRecord(z.string().max(1000), 50).optional(),
+  handoff_prechat_message_localized: boundedRecord(z.string().max(1000), 50).optional(),
   fallback_behavior: z.enum(['handoff','silent']).optional(),
   stop_on_handoff: z.boolean().optional(),
   pause_auto_reply_after_human_reply: z.boolean().optional(),

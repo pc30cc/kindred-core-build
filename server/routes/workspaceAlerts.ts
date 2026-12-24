@@ -5,9 +5,9 @@
  *
  * Deliberately NOT a notification feed: conversation / team-chat activity is
  * already surfaced by the Inbox tabs. This endpoint only reports *operational*
- * conditions the operator must act on (plan, quota, billing, verification,
- * and — for the workspace's owner and admins — a chat widget template the
- * platform switched off).
+ * conditions the operator must act on: their own verification and — for the
+ * workspace's owner and admins — plan, quota, billing and a chat widget
+ * template the platform switched off.
  *
  * No new tables, no realtime, no background jobs — everything is derived from
  * data the app already stores, in a handful of parallel reads.
@@ -89,8 +89,8 @@ async function chosenWidgetTemplateUnavailable(config: ServerConfig, workspaceId
 /**
  * Derives the current operational alerts for a workspace.
  * Pure read — no dismissal filtering applied here. `manages`: the caller is
- * the workspace's owner or an admin (or a platform admin), who set up its
- * widget.
+ * the workspace's owner or an admin (or a platform admin), who alone open its
+ * billing page and set up its widget.
  */
 async function deriveAlerts(req: object, workspaceId: string, userId: string, manages = false) {
   const config = serverConfigOf(req);
@@ -115,7 +115,7 @@ async function deriveAlerts(req: object, workspaceId: string, userId: string, ma
     renewalDueNotice(config, workspaceId).catch(() => null),
   ]);
 
-  const alerts: WorkspaceAlert[] = [];
+  let alerts: WorkspaceAlert[] = [];
 
   // ── 1. Account verification ──────────────────────────────
   if (identity && !identity.emailVerifiedAt) {
@@ -221,6 +221,9 @@ async function deriveAlerts(req: object, workspaceId: string, userId: string, ma
     });
   }
 
+  // The billing page is the owner's and admins': nobody else is sent there.
+  if (!manages) alerts = alerts.filter((a) => a.action !== '/billing');
+
   // ── 4. The widget's template, switched off by the platform ──
   // The owner chose it; while the Super Admin keeps it disabled their
   // visitors see the catalog's default. The choice is kept and comes back
@@ -250,8 +253,8 @@ async function deriveAlerts(req: object, workspaceId: string, userId: string, ma
   return alerts;
 }
 
-/** Owners, admins and platform admins set up the widget (its page is theirs alone). */
-function managesWidget(auth: { isAdmin?: boolean; role?: string | null }): boolean {
+/** Owners, admins and platform admins: the billing and widget pages are theirs alone. */
+function managesWorkspace(auth: { isAdmin?: boolean; role?: string | null }): boolean {
   return auth.isAdmin === true || auth.role === 'owner' || auth.role === 'admin';
 }
 
@@ -265,7 +268,7 @@ workspaceAlertsRouter.get('/:workspaceId', async (req, res) => {
 
   try {
     const [derived, dismissalsRes] = await Promise.all([
-      deriveAlerts(req, workspaceId, auth.userId, managesWidget(auth)),
+      deriveAlerts(req, workspaceId, auth.userId, managesWorkspace(auth)),
       sb
         .from('workspace_alert_dismissals')
         .select('alert_key, signature, dismissed_until')
@@ -319,7 +322,7 @@ workspaceAlertsRouter.post('/:workspaceId/dismiss', async (req, res) => {
   const body = (req.body || {}) as { alertId?: string; all?: boolean };
 
   try {
-    const derived = await deriveAlerts(req, workspaceId, auth.userId, managesWidget(auth));
+    const derived = await deriveAlerts(req, workspaceId, auth.userId, managesWorkspace(auth));
     const targets = body.all
       ? derived.filter((a) => a.dismissible)
       : derived.filter((a) => a.dismissible && a.id === body.alertId);

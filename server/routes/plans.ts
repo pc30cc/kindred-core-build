@@ -31,7 +31,7 @@ import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspace
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { entitlementsForEdition, isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
-import { FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
+import { AI_CREDIT_LIMIT_KEY, AI_CREDIT_NOT_UNLIMITED, FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
 import { publicConversationBasis } from '../services/ai/conversationPricing.js';
 import { PLAN_COLUMNS_305, PRICING_GROUPS, pricingGroupOf } from '../../shared/pricingGroup.js';
 import {
@@ -440,14 +440,6 @@ const aiAllowanceField = z.preprocess(
   z.record(z.string().regex(CURRENCY_KEY), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER)),
 );
 
-/**
- * The monthly AI credit as a plan limit: an amount of money (Rial), 0 or more.
- * It is the one limit where -1 does not mean unlimited: the monthly grant
- * reads a negative credit as none.
- */
-const AI_ALLOWANCE_LIMIT_KEY = 'included_ai_allowance_irr';
-const AI_ALLOWANCE_NEGATIVE = 'The monthly AI credit must be a whole amount of 0 or more; -1 (unlimited) is not available for it';
-
 /** Phase 4's readable error per plan field it validated. */
 const PLAN_FIELD_ERRORS: Record<string, string> = {
   locked_data_retention_days: `locked_data_retention_days must be a whole number of days greater than 0 and at most ${PLAN_RETENTION_DAYS.max} (or empty: never deleted)`,
@@ -535,11 +527,6 @@ export function checkPlanBody(raw: unknown, mode: 'create' | 'update', edition: 
   if (parsed.data.prices) {
     const issues = planPriceIssues(parsed.data.prices, edition);
     if (issues.length) return { ok: false, body: { error: 'INVALID_PRICE', code: 'INVALID_PRICE', issues } };
-  }
-  // The limit is the credit only while `ai_allowance.IRR` does not name it (withAllowanceMirror).
-  if (parsed.data.ai_allowance?.IRR === undefined && Number(parsed.data.limits?.[AI_ALLOWANCE_LIMIT_KEY]) < 0) {
-    const issues = [{ path: `limits.${AI_ALLOWANCE_LIMIT_KEY}`, message: 'too_small' }];
-    return { ok: false, body: { error: AI_ALLOWANCE_NEGATIVE, code: 'INVALID_REQUEST', field: 'limits', issues } };
   }
   return { ok: true, data: parsed.data };
 }
@@ -1066,7 +1053,7 @@ plansRouter.post('/admin/overrides/limit', async (req, res) => {
   if (cap.workspaceOverridable === false) {
     return res.status(400).json({ error: `Limit '${limitKey}' is not workspace-overridable` });
   }
-  if (limitKey === AI_ALLOWANCE_LIMIT_KEY && limitValue < 0) return res.status(400).json({ error: AI_ALLOWANCE_NEGATIVE });
+  if (limitKey === AI_CREDIT_LIMIT_KEY && limitValue < 0) return res.status(400).json({ error: AI_CREDIT_NOT_UNLIMITED });
   // -1 means unlimited; otherwise must be >= 0.
   if (limitValue < -1) return res.status(400).json({ error: 'limitValue must be -1 (unlimited) or >= 0' });
 

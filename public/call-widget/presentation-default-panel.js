@@ -444,10 +444,11 @@
       var tid = id('c');
       var sw = el('button', { class: 'sw', type: 'button', role: 'switch', 'aria-checked': 'false', 'aria-labelledby': tid, 'data-action': 'consent' });
       function show(v) { toggle(sw, 'on', v); attr(sw, 'aria-checked', v ? 'true' : 'false'); }
-      sw.addEventListener('click', function () { var v = sw.getAttribute('aria-checked') !== 'true'; show(v); set(v); });
       show(!!get());
       sync(function () { show(!!get()); });
       var node = el('div', { class: 'cons' }, [icon ? svg(icon, 18, 1.8) : null, el('span', { class: 'tx', id: tid }, [text].concat(extra || [])), sw]);
+      // The whole row switches it, its sentence too (the switch's own click comes up here).
+      node.addEventListener('click', function () { var v = sw.getAttribute('aria-checked') !== 'true'; show(v); set(v); });
       return { el: node, sw: sw };
     }
 
@@ -956,16 +957,29 @@
     function recording(c) { return !!(c.call && c.call.recording_state === 'recording'); }
     function micOff(c) { return c.micOn === false && !preLive(c); }
     function camOff(c) { return !c.camOn; }
-    /** The operator's video, as the engine attached it (the first video track). */
+    /** What the operators in the engine's room publish, each with its `isMuted` (read here, never listened to). */
+    function pubs(c) {
+      var out = [];
+      try {
+        c.lkRoom.remoteParticipants.forEach(function (p) { (p.trackPublications || p.tracks).forEach(function (b) { out.push(b); }); });
+      } catch (_) { /* no room */ }
+      return out;
+    }
+    /** The operator's microphone is off (every one there is). */
+    function opMuted(c) {
+      var a = pubs(c).filter(function (b) { return b.kind === 'audio'; });
+      return a.length > 0 && a.every(function (b) { return b.isMuted; });
+    }
+    /** The operator's video, as the engine attached it (the first that shows, else the first); `off`: their camera is. */
     function remote(c) {
       var tr = c._attachedTracks || {};
-      var keys = Object.keys(tr);
-      for (var i = 0; i < keys.length; i++) {
-        var m = tr[keys[i]];
-        if (m && String(m.tagName || '').toLowerCase() === 'video') return { el: m, sid: keys[i] };
-      }
-      return null;
+      var all = Object.keys(tr).filter(function (k) { return tr[k] && String(tr[k].tagName || '').toLowerCase() === 'video'; }).map(function (k) {
+        return { el: tr[k], sid: k, off: pubs(c).some(function (b) { return b.isMuted && b.track && b.track.sid === k; }) };
+      });
+      return all.filter(function (r) { return !r.off; })[0] || all[0] || null;
     }
+    /** Is there a picture of the operator to show? */
+    function picture(c) { var r = remote(c); return !!r && !r.off; }
     function failTitle(c) {
       // The room's failure names its error below the title, not in it.
       if (c.connectStatus === 'room_connect_failed') return t('room_failed', { error: '' }).replace(/[\s:،]+$/, '');
@@ -1104,8 +1118,16 @@
     /** Name (hidden without one, D34), role and the time chip. */
     function who(ups, ctm) {
       var nm = el('span', { class: 'nm' });
-      ups.push(function (c) { var n = c.operatorName; nm.hidden = !n; if (n) setText(nm, n); });
-      return el('div', { class: 'who-c', 'data-focus': '' }, [nm, el('span', { class: 'rl' }, [t('operator_label')]), ctw(ups, ctm)]);
+      var ic = svg('mic-off', 14, 2);
+      var rl = document.createTextNode('');
+      ups.push(function (c) {
+        var n = c.operatorName, off = opMuted(c);
+        nm.hidden = !n;
+        if (n) setText(nm, n);
+        attr(ic, 'hidden', off ? null : '');
+        setText(rl, t(off ? 'operator_muted' : 'operator_label'));
+      });
+      return el('div', { class: 'who-c', 'data-focus': '' }, [nm, el('span', { class: 'rl' }, [ic, rl]), ctw(ups, ctm)]);
     }
     function rnote(ups) {
       var n = el('p', { class: 'rnote' }, [svg('info', 16, 1.8), t('recording_may_start')]);
@@ -1253,7 +1275,12 @@
       });
       var sb = sbox([camBanner(ups, ''), pill, orbOf('op halo', [el('i', { class: 'halo' }), el('i', { class: 'halo' }), core]),
         who(ups, el('span', { class: 'ctm', role: 'timer' }, [el('i', { class: 'gd' }), tm, net])), rnote(ups)]);
-      return frame(ctrl, [sb, video ? pipBox(ups) : null, callDock(ups, video)], ups, 'stage');
+      // The operator's video waits here, out of sight, while their camera is
+      // off: a <video> taken off the page stops, and would come back still.
+      var feed = video ? el('div', { hidden: '' }) : null;
+      var s = frame(ctrl, [sb, feed, video ? pipBox(ups) : null, callDock(ups, video)], ups, 'stage');
+      s.feed = feed;
+      return s;
     }
 
     // 09: the operator's picture fills the panel
@@ -1273,13 +1300,15 @@
       var cam = vbt('cam', 'video', 22, 1.9, 'camera_off', toggleCam);
       ups.push(callToggle(mic, mic, null, ['mic', 'mic-off'], ['mute', 'unmute'], 22, 1.9, micOff));
       ups.push(callToggle(cam, cam, null, ['video', 'video-off'], ['camera_off', 'camera_on'], 22, 1.9, camOff));
+      var off = el('span', { role: 'img', 'aria-label': t('operator_muted') }, [svg('mic-off', 15, 2)]);
       ups.push(function (c) {
         rd.hidden = rl.hidden = sep.hidden = !recording(c);
+        off.hidden = !opMuted(c);
         setText(nm, c.operatorName || t('operator_label'));
         setText(num, since(c.callStartedAt));
       });
       var s = frame(ctrl, [
-        el('div', { class: 'vtop', 'data-focus': '' }, [rd, rl, sep, el('span', {}, [nm]), el('i', { class: 'sep' }), el('span', { class: 'num' }, [num])]),
+        el('div', { class: 'vtop', 'data-focus': '' }, [rd, rl, sep, off, el('span', {}, [nm]), el('i', { class: 'sep' }), el('span', { class: 'num' }, [num])]),
         camBanner(ups, ' gl'),
         pipBox(ups),
         el('div', { class: 'vdock' }, [mic, cam, vbt('end', 'hangup', 26, 2, 'end_call', endCall, 'end'), vbt('minimize', 'mini', 20, 1.9, 'minimize', minimize)]),
@@ -1450,7 +1479,7 @@
       if (!mini || mini.base !== b) { mini = buildMini(); mini.base = b; }
       track(ctrl, false);
       var st = ctrl.state;
-      var m = !MINI[st] ? null : st !== 'in_call' ? mini.se : isVideo(ctrl) && remote(ctrl) ? mini.sg : mini.sf;
+      var m = !MINI[st] ? null : st !== 'in_call' ? mini.se : isVideo(ctrl) && picture(ctrl) ? mini.sg : mini.sf;
       // The engine draws its level meter on Sf's bars, handed over on every render (§2.5).
       ctrl._waveBars = m === mini.sf ? mini.sf.bars : null;
       var node = m ? m.el : null;
@@ -1541,7 +1570,7 @@
       joining: [joining, function () { return ''; }],
       voice: [function (c) { return voice(c, false); }, function () { return ''; }],
       // With the operator's picture (09), or the voice layout until it comes (D32).
-      video: [function (c) { return remote(c) ? videoScr(c) : voice(c, true); }, function (c) { return remote(c) ? 'picture' : ''; }],
+      video: [function (c) { return picture(c) ? videoScr(c) : voice(c, true); }, function (c) { return picture(c) ? 'picture' : ''; }],
       transfer: [transfer, function () { return ''; }],
       reconnect: [reconnect, function () { return ''; }],
       mic: [micBlocked, function () { return ''; }],
@@ -1593,11 +1622,12 @@
      * The operator's picture lives in the video screen's feed while the panel
      * shows (shown or not: a transfer's screen is on top of it), in Sg's
      * window while minimised (launcherMini): one element, moved, never left
-     * out of the page.
+     * out of the page. With their camera off it stays in the video screen,
+     * hidden, minimised or not.
      */
     function media(ctrl, ctx) {
       var r = remote(ctrl);
-      if (!r || !ctx.open || ctrl.state !== 'in_call' || !isVideo(ctrl)) return;
+      if (!r || !(ctx.open || r.off) || ctrl.state !== 'in_call' || !isVideo(ctrl)) return;
       var v = ensure('video', ctrl, ctx);
       if (v.feed) hold(v.feed, prep(r.el, false, r.sid));
     }

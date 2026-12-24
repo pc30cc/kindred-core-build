@@ -299,11 +299,11 @@ export function TelegramConfigPanel({
     if (!settled || !waiting) return;
     setWaiting(null);
     const error = { code: settled.reason, message: settled.details };
-    const [done, failed] = {
+    const [done, failed] = ({
       connect: [onConnected, onConnectFailed],
       reconnect: [onReconnected, onReconnectFailed],
       profile: [onProfileApplied, onProfileFailed],
-    }[waiting.kind];
+    } as const)[waiting.kind];
     if (settled.status === 'succeeded') {
       done();
     } else {

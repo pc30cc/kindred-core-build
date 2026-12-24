@@ -269,7 +269,6 @@ function PhoneVerificationBar() {
             <DialogDescription>{t('phoneVerification.accountDialogBody')}</DialogDescription>
           </DialogHeader>
           <PhoneVerificationFlow
-            key={data.activeChallengeId ?? 'new'}
             context={ctx}
             initialPhoneMasked={data.phoneMasked ?? null}
             initialResendAfterSeconds={data.resendAfterSeconds ?? 0}

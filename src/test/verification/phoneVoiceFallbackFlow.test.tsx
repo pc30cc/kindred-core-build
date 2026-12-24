@@ -6,6 +6,8 @@
  *   - An SMS the provider reports as undeliverable turns into a warning with
  *     a "Call me" button at once (counting down until a new code is allowed).
  *   - "Call me instead" asks the server for a call and the screen says so.
+ *   - Nowhere is the form remounted when a new code goes out: it would forget
+ *     how and when it was sent.
  *
  * The API layer is mocked; nothing provider-specific is rendered.
  */
@@ -151,4 +153,12 @@ describe('an SMS the provider could not deliver', () => {
     await waitFor(() => expect(screen.getByTestId('phone-sms-delivered')).toBeInTheDocument());
     expect(screen.queryByTestId('phone-sms-failed')).toBeNull();
   });
+});
+
+it('every place that shows the form keeps it when a new code goes out', () => {
+  const sources = import.meta.glob<string>('/src/**/*.tsx', { query: '?raw', import: 'default', eager: true });
+  const uses = Object.entries(sources).filter(([file]) => !file.startsWith('/src/test/'))
+    .flatMap(([file, text]) => [...text.matchAll(/<PhoneVerificationFlow\b[\s\S]*?\/>/g)].map((m) => ({ file, props: m[0] })));
+  expect(uses.length).toBeGreaterThanOrEqual(3);
+  expect(uses.filter((u) => /\bkey=/.test(u.props)).map((u) => u.file)).toEqual([]);
 });

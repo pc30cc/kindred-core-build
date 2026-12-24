@@ -209,17 +209,17 @@ export async function announceManualAssignment(
   })();
 }
 
-/** Drops `routing_department_only` where it is set. Best-effort. */
+/** Drops `routing_department_only` where it is set, or may be (a failed read). Best-effort. */
 async function endDepartmentOnly(config: ServerConfig, workspaceId: string, conversationId: string): Promise<void> {
   try {
-    const { data } = await getServiceClient(config)
+    const { data, error } = await getServiceClient(config)
       .from('conversations')
       .select('metadata')
       .eq('id', conversationId)
       .eq('workspace_id', workspaceId)
       .maybeSingle();
     const metadata = (data as { metadata?: Record<string, unknown> | null } | null)?.metadata;
-    if (metadata?.routing_department_only !== true) return;
+    if (!error && metadata?.routing_department_only !== true) return;
     await patchConversationMetadata(config, conversationId, { routing_department_only: null }, workspaceId);
   } catch { /* the assignment itself landed */ }
 }

@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   metadata: {} as Record<string, unknown>,
+  readFails: false,
   patches: [] as Array<Record<string, unknown>>,
 }));
 
@@ -20,7 +21,9 @@ vi.mock('../../../server/supabase.js', () => ({
         eq: () => builder,
         in: () => builder,
         insert: async () => ({ data: null, error: null }),
-        maybeSingle: async () => ({ data: { metadata: state.metadata }, error: null }),
+        maybeSingle: async () => (state.readFails
+          ? { data: null, error: { message: 'timeout' } }
+          : { data: { metadata: state.metadata }, error: null }),
         then: (resolve: (v: unknown) => void) => resolve({ data: [], error: null }),
       };
       return builder;
@@ -44,11 +47,18 @@ const announce = (to: string | null) => announceManualAssignment({} as never, {
 
 beforeEach(() => {
   state.metadata = { department_id: 'sales', routing_department_only: true };
+  state.readFails = false;
   state.patches = [];
 });
 
 describe('a department transfer, once a person has the chat', () => {
   it('ends when the chat is given to a person', async () => {
+    await announce('reza');
+    expect(state.patches).toEqual([{ routing_department_only: null }]);
+  });
+
+  it('ends also when it cannot be read whether there was one', async () => {
+    state.readFails = true;
     await announce('reza');
     expect(state.patches).toEqual([{ routing_department_only: null }]);
   });

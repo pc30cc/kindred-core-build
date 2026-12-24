@@ -117,6 +117,22 @@ export const BOT_CATEGORY_LABELS: Record<BotCategory, string> = {
   other: 'Other Bot',
 };
 
+/** The entry of the list above an agent matches. */
+function listedBot(userAgent: string): BotSignature | undefined {
+  const ua = userAgent.toLowerCase();
+  return ALL_SIGNATURES.find((sig) => (typeof sig.pattern === 'string' ? ua.includes(sig.pattern) : sig.pattern.test(ua)));
+}
+
+/**
+ * Whether an agent is a crawler of the list, by name. Some run a page's
+ * scripts, the widget among them: they are no visitors, so visitor tracking
+ * stores nothing for them. An agent the list does not name (a headless
+ * browser, an unknown bot) is tracked like anyone.
+ */
+export function isListedCrawler(userAgent: string | null | undefined): boolean {
+  return !!userAgent && !!listedBot(userAgent);
+}
+
 /** More of an agent than this is not read for its name (what is stored of it is shorter still). */
 const NAME_SCAN_CHARS = 2000;
 
@@ -146,11 +162,8 @@ function unlistedBotName(userAgent: string): string {
  */
 export function classifyBot(userAgent: string | null | undefined): { botName: string; category: BotCategory } | null {
   if (!userAgent) return null;
-  const ua = userAgent.toLowerCase();
-  for (const sig of ALL_SIGNATURES) {
-    const hit = typeof sig.pattern === 'string' ? ua.includes(sig.pattern) : sig.pattern.test(ua);
-    if (hit) return { botName: sig.botName, category: sig.category };
-  }
+  const listed = listedBot(userAgent);
+  if (listed) return { botName: listed.botName, category: listed.category };
   // CUBOT is a phone brand ("CUBOT X30", "CUBOT_X18_Plus"): its owners' browsers are no bots.
   const agent = userAgent.replace(/\bcubot(?![a-z])/gi, '');
   if (/bot|spider|crawler|crawling|slurp/i.test(agent)) {

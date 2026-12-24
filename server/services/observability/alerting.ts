@@ -32,6 +32,8 @@ export interface AlertEngineFlags {
   alertingEnabled: boolean;
   webhookUrl: string | null;
   webhookSecret: string | null;
+  /** The settings could not be read, so whether there is a webhook is not known. */
+  unread?: true;
 }
 
 const FLAG_CACHE_TTL_MS = 60_000;
@@ -48,16 +50,22 @@ const MAX_WEBHOOK_ATTEMPTS = 5;
 // webhook_last_attempt_at is older than the next backoff tier.
 const BACKOFF_MS = [0, 60_000, 5 * 60_000, 30 * 60_000, 60 * 60_000];
 
+/**
+ * The alerting settings, cached for a minute. When they cannot be read the
+ * last ones read stay in force and the next call reads again; without any,
+ * alerting is on and the answer is marked `unread`.
+ */
 export async function loadAlertFlags(config: ServerConfig): Promise<AlertEngineFlags> {
   const now = Date.now();
   if (flagCache && now - flagCache.ts < FLAG_CACHE_TTL_MS) return flagCache.value;
   try {
     const sb = getServiceClient(config);
-    const { data } = await sb
+    const { data, error } = await sb
       .from('widget_platform_settings')
       .select('alerting_enabled, alert_webhook_url, alert_webhook_secret')
       .limit(1)
       .maybeSingle();
+    if (error) throw new Error(error.message);
     const value: AlertEngineFlags = {
       alertingEnabled: data?.alerting_enabled !== false,
       webhookUrl:
@@ -71,9 +79,9 @@ export async function loadAlertFlags(config: ServerConfig): Promise<AlertEngineF
     };
     flagCache = { value, ts: now };
     return value;
-  } catch {
-    flagCache = { value: DEFAULT_FLAGS, ts: now };
-    return DEFAULT_FLAGS;
+  } catch (err: any) {
+    emitLog(config, 'warn', 'alert_settings_read_failed', { error: err?.message || 'unknown' });
+    return flagCache?.value ?? { ...DEFAULT_FLAGS, unread: true };
   }
 }
 
@@ -112,9 +120,11 @@ export async function runAlertCycle(config: ServerConfig): Promise<EvaluateResul
     emitLog(config, 'warn', 'alert_evaluator_threw', { error: err?.message || 'unknown' });
   }
 
-  // Pending webhook dispatch is independent of the evaluator's success.
+  // Pending webhook dispatch is independent of the evaluator's success. While
+  // the settings are unread the rows wait: without a webhook they would be
+  // marked as never to be sent.
   try {
-    await dispatchPendingWebhooks(config, flags);
+    if (!flags.unread) await dispatchPendingWebhooks(config, flags);
   } catch (err: any) {
     emitLog(config, 'warn', 'alert_webhook_dispatch_threw', { error: err?.message || 'unknown' });
   }
@@ -211,11 +221,16 @@ async function dispatchPendingWebhooks(
   }
 }
 
+/** What a message calls the alert: one that is over reads 'resolved', the row keeps how severe it was. */
+function severityLabel(row: PendingAlertRow): string {
+  return row.state === 'resolved' ? 'resolved' : row.severity;
+}
+
 function emitAlertLog(config: ServerConfig, row: PendingAlertRow): void {
   const isResolved = row.state === 'resolved';
   emitLog(config, isResolved ? 'info' : 'warn', isResolved ? 'alert.resolved' : 'alert.fired', {
     rule_slug: row.rule_slug,
-    severity: row.severity,
+    severity: severityLabel(row),
     metric_value: row.metric_value,
     threshold_value: row.threshold_value,
     window_seconds: row.window_seconds,
@@ -234,7 +249,7 @@ async function deliverWebhook(
   const payload = {
     id: row.id,
     rule_slug: row.rule_slug,
-    severity: row.severity,
+    severity: severityLabel(row),
     state: row.state,
     metric_value: row.metric_value,
     threshold_value: row.threshold_value,

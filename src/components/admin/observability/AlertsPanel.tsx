@@ -168,6 +168,7 @@ function WebhookConfigCard() {
       }),
   });
 
+  // Both saves write the address too, so they wait until the saved one is read.
   const toggleMut = useMutation({
     mutationFn: (enabled: boolean) =>
       updateAlertWebhookConfig({
@@ -178,7 +179,7 @@ function WebhookConfigCard() {
   });
 
   return (
-    <AdminPanel icon={Webhook} title={t('admin.observability.alerts.webhookTitle' as TranslationKey)} action={<><Switch checked={cfgQ.data?.alerting_enabled !== false} onCheckedChange={(v) => toggleMut.mutate(v)} /></>}>
+    <AdminPanel icon={Webhook} title={t('admin.observability.alerts.webhookTitle' as TranslationKey)} action={<><Switch checked={cfgQ.data?.alerting_enabled !== false} disabled={!cfgQ.data} onCheckedChange={(v) => toggleMut.mutate(v)} /></>}>
       <div className="space-y-3">
         <p className="text-xs text-muted-foreground">
           {t('admin.observability.alerts.webhookDescriptionBefore' as TranslationKey)}{' '}
@@ -210,7 +211,7 @@ function WebhookConfigCard() {
         <div className="flex justify-end">
           <Button
             size="sm"
-            disabled={saveMut.isPending}
+            disabled={saveMut.isPending || !cfgQ.data}
             onClick={() =>
               saveMut.mutate({
                 webhook_url: url.trim() === '' ? null : url.trim(),

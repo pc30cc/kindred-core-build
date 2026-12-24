@@ -144,6 +144,8 @@ adminAlertsRouter.get('/webhook', async (req, res) => {
   try {
     const config: ServerConfig = (req as unknown as AdminAlertsRequest).serverConfig;
     const flags = await loadAlertFlags(config);
+    // The panel saves the address it was shown back with the switch.
+    if (flags.unread) return res.status(500).json({ error: 'Failed to load webhook config' });
     res.json({
       alerting_enabled: flags.alertingEnabled,
       webhook_url: flags.webhookUrl,

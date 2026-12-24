@@ -19,9 +19,10 @@
  *   · a text the provider refuses for good keeps neither its neighbours nor
  *     the rest of the rebuild waiting, and what was deleted leaves the index
  *     whatever becomes of the vectors;
- *   · what an uploaded file or a page of a website has stored without a vector
- *     is embedded by a rebuild too, from the stored text, once, within the
- *     same budget and credit; one that is being read right now waits.
+ *   · what an uploaded file, a page of a website or an approved answer has
+ *     stored without a vector is embedded by a rebuild too, from the stored
+ *     text, once, within the same budget and credit; one that is being read
+ *     right now waits.
  *
  * Driven by TEST_DATABASE_URL; skipped without it. Needs pgvector, as CI's
  * integration job has.
@@ -457,6 +458,38 @@ suite('the knowledge index keeps the vector of the text it holds', { timeout: 12
       await readWhileDown(paused, 'paused');
       expect(await rebuildWorkspaceIndex(config, paused)).toMatchObject({ ok: true, embeddingsGenerated: 0, embeddingsPending: 0 });
       expect(embed.calls).toBe(0);
+    });
+
+    it('get it once when two passes are asked for at the same time', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      await readWhileDown(w);
+      const both = await Promise.all([rebuildWorkspaceIndex(config, w), rebuildWorkspaceIndex(config, w)]);
+      expect(both.map((r) => r.embeddingsGenerated)).toEqual([4, 0]);
+      expect(await vectors(w)).toEqual(all);
+      expect(embed.texts).toHaveLength(4);
+    });
+
+    it('are counted by a pass that leaves them to the worker', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      await readWhileDown(w);
+      expect(await rebuildWorkspaceIndex(config, w, { embedStored: false })).toMatchObject({ ok: true, embeddingsGenerated: 0, embeddingsPending: 4 });
+      expect(embed.calls).toBe(0);
+    });
+
+    it('nor does an approved answer stay without one; an answer nobody approved waits for that', async () => {
+      const { rebuildWorkspaceIndex } = await sync();
+      const w = await workspace();
+      embed.refuses = /./;
+      for (const status of ['approved', 'pending']) {
+        const id = randomUUID();
+        await q(`INSERT INTO public.ai_agent_learning_candidates (id, workspace_id, status, question_text, normalized_question, answer_text) VALUES ($1, $2, $3, 'Q', 'q', 'A')`, [id, w, status]);
+        await index(id, [status], { workspaceId: w, sourceType: 'learned_qna' });
+      }
+      Object.assign(embed, { refuses: null, calls: 0, texts: [] });
+      expect(await rebuildWorkspaceIndex(config, w)).toMatchObject({ ok: true, embeddingsGenerated: 1, embeddingsPending: 0 });
+      expect(await vectors(w)).toEqual({ approved: 'approved', pending: null });
     });
 
     it('never get the vector of a text that changed meanwhile', async () => {

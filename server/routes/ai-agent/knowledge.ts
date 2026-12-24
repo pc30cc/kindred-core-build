@@ -18,6 +18,7 @@ import { requireModule } from '../../middleware/featureGating.js';
 import { getSourceHealth, type HealthSourceType } from '../../services/ai-agent/sourceHealth.js';
 import { syncKnowledgeSource, rebuildWorkspaceIndex, getKnowledgeIndexStatus } from '../../services/ai-agent/knowledgeIndex/sync.js';
 import { enqueueKnowledgeBaseCatchup } from '../../services/ai-agent/knowledgeIndex/kbEvents.js';
+import type { IndexSourceResult } from '../../services/ai-agent/knowledgeIndex/indexer.js';
 import { buildTrainOverview, listChunks, rebuildSingleSource } from '../../services/ai-agent/train.js';
 import { resolveAiAgentDataLimits, countSourceJobsThisMonth } from '../../services/ai-agent/limits.js';
 import { queueWebsiteCrawl, cancelSourceSyncJob, type QueuedWebsiteCrawl } from '../../services/ai-agent/sourceJobs.js';
@@ -337,9 +338,10 @@ knowledgeRouter.post('/knowledge-index/rebuild', async (req: Request, res: Respo
     return res.status(403).json({ error: 'owner_or_admin_required' });
   }
   try {
-    const summary = await rebuildWorkspaceIndex(config, workspaceId);
-    // What it could not finish (its budget, a provider that is down) is gone
-    // on with by the worker.
+    const summary = await rebuildWorkspaceIndex(config, workspaceId, { embedStored: false });
+    // What it could not finish (its budget, a provider that is down), and what
+    // files, websites and learned answers still lack, is gone on with by the
+    // worker.
     if (!summary.ok || summary.embeddingsPending > 0) await enqueueKnowledgeBaseCatchup(config, workspaceId);
     return res.json(summary);
   } catch (err) {
@@ -602,6 +604,7 @@ knowledgeRouter.patch('/learning-candidates/:id', async (req: Request, res: Resp
       markReindexed: true,
     });
     if (!indexed) return res.status(500).json({ error: 'index_failed' });
+    if (indexed.embeddingFailures > 0) await enqueueKnowledgeBaseCatchup(config, cand.workspace_id);
   }
   const { data, error } = await sb.from('ai_agent_learning_candidates').update(patch).eq('id', req.params.id).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
@@ -666,6 +669,8 @@ knowledgeRouter.post('/learning-candidates/:id/approve', async (req: Request, re
     metadata: { ...(cand.metadata || {}), approved_by: auth.userId, approved_at: nowIso },
   });
   if (!saved) return res.status(500).json({ error: 'candidate_update_failed' });
+  // Only now: the worker's pass gives an approved answer its vector.
+  if (indexed.embeddingFailures > 0) await enqueueKnowledgeBaseCatchup(config, cand.workspace_id);
   return res.json({ ok: true, candidate_id: cand.id });
 });
 
@@ -747,7 +752,7 @@ async function updateCandidate(config: ServerConfig, id: string, patch: Record<s
 
 // Shared helper: (re)index a learned_qna chunk for an approved candidate. The
 // answer is one chunk, written over the one it has, so a failed write leaves
-// that one in place. False when the index was not written.
+// that one in place. Null when the index was not written.
 async function reindexLearnedCandidate(
   config: ServerConfig,
   args: {
@@ -759,7 +764,7 @@ async function reindexLearnedCandidate(
     actorId: string | null;
     markReindexed?: boolean;
   },
-): Promise<boolean> {
+): Promise<IndexSourceResult | null> {
   try {
     const { indexSource, getEmbedderForWorkspace } = await import('../../services/ai-agent/knowledgeIndex/indexer.js');
     const { chunkQna } = await import('../../services/ai-agent/knowledgeIndex/chunker.js');
@@ -777,10 +782,10 @@ async function reindexLearnedCandidate(
         reindexed_at: args.markReindexed ? new Date().toISOString() : undefined,
       },
     }, embedder);
-    return result.ok;
+    return result.ok ? result : null;
   } catch (err) {
     console.warn('[learning-candidates] reindex failed:', errorMessage(err));
-    return false;
+    return null;
   }
 }
 

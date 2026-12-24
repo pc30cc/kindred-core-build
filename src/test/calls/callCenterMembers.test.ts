@@ -80,7 +80,7 @@ vi.mock('../../../server/services/realtime/memberConnections.js', () => ({
 }));
 vi.mock('../../../server/services/calls/providerResolver.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/calls/providerResolver.js')>()),
-  resolveCallProvider: () => ({ 
+  resolveCallProvider: () => ({
     revokeParticipant: async (_c: unknown, room: string, identity: string) => {
       h.leftRooms.push(`${room} ${identity}`);
       if (room === h.roomDown) throw new Error('room_unreachable');

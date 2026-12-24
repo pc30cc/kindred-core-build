@@ -462,8 +462,9 @@ attempt of the event):
   waits. The next change of the knowledge or "Rebuild index" asks again. The
   platform's provider counts as down in those three cases.
 
-An uploaded file and the pages of a website are embedded from their stored text:
-neither the file nor the site is read again for it.
+An uploaded file, the pages of a website and a learned answer are embedded from
+their stored text: neither the file nor the site is read again for it. The worker
+does it; "Rebuild index" itself leaves these to it and says how many are left.
 
 None of these keeps a deleted or unpublished article in the index.
 

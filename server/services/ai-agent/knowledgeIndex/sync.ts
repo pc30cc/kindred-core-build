@@ -5,8 +5,9 @@
  *   - syncKnowledgeSource(): per-source hooks (publish, q&a save).
  *   - rebuildWorkspaceIndex(): admin/backfill endpoint, the worker's passes.
  *
- * Uploaded files and websites are read by jobs of their own (sourceWorker.ts);
- * a rebuild only embeds what those stored without a vector.
+ * Uploaded files and websites are read by jobs of their own (sourceWorker.ts),
+ * and a learned answer is stored by its review: of these a rebuild only embeds
+ * what was stored without a vector.
  *
  * Cost control: per-rebuild embedding budget capped by plan tier (sane
  * defaults if no plan limits are configured). What one pass leaves without a
@@ -246,9 +247,58 @@ async function writeEmbeddedCount(
   await sb.from('ai_data_sources').update({ embedded_chunks: count }).eq('id', dataSourceId).eq('workspace_id', workspaceId);
 }
 
-export async function rebuildWorkspaceIndex(
+/** A source whose text its own job or review stored, with chunks that have no vector. */
+interface StoredSource {
+  sourceType: SourceType;
+  sourceId: string;
+  /** Its row: of a web page, the website's. */
+  rowId: string;
+  chunks: number;
+}
+
+/** Whether the assistant answers from the source now, or its own job is reading it; null when that cannot be read. */
+async function storedSourceState(
+  sb: ReturnType<typeof getServiceClient>, workspaceId: string, source: StoredSource,
+): Promise<'used' | 'being_read' | 'unused' | null> {
+  const learned = source.sourceType === 'learned_qna';
+  const { data, error } = await sb.from(learned ? 'ai_agent_learning_candidates' : 'ai_data_sources')
+    .select('status').eq('id', source.rowId).eq('workspace_id', workspaceId).maybeSingle();
+  if (error) return null;
+  const status = (data as { status: string } | null)?.status;
+  if (learned) return status === 'approved' ? 'used' : 'unused';
+  if (status === 'syncing') return 'being_read';
+  return isAnsweringSourceStatus(status) ? 'used' : 'unused';
+}
+
+/** The last pass asked for of each workspace, while it waits or runs. */
+const passes = new Map<string, Promise<RebuildSummary>>();
+
+/**
+ * One pass over a workspace. In a process they run one after the other: two at
+ * once would embed, and bill, what neither has written yet.
+ *
+ * `embedStored: false` counts what files, websites and learned answers lack as
+ * pending, for the worker's next pass: a request does not wait for a whole
+ * website, nor work beside the worker on it.
+ */
+export function rebuildWorkspaceIndex(
   config: ServerConfig,
   workspaceId: string,
+  opts: { embedStored?: boolean } = {},
+): Promise<RebuildSummary> {
+  const run = () => runRebuild(config, workspaceId, opts.embedStored ?? true);
+  const before = passes.get(workspaceId);
+  const pass = before ? before.then(run, run) : run();
+  passes.set(workspaceId, pass);
+  const over = () => { if (passes.get(workspaceId) === pass) passes.delete(workspaceId); };
+  pass.then(over, over);
+  return pass;
+}
+
+async function runRebuild(
+  config: ServerConfig,
+  workspaceId: string,
+  embedStored: boolean,
 ): Promise<RebuildSummary> {
   const sb = getServiceClient(config);
   const embedder: EmbeddingProvider = await getEmbedderForWorkspace(config, workspaceId);
@@ -503,37 +553,36 @@ export async function rebuildWorkspaceIndex(
     fail(reconciliationFailed ? 'chunk_reconciliation_failed' : 'reconciliation_skipped_untrusted');
   }
 
-  // 5) Uploaded files and the pages of websites
+  // 5) Uploaded files, the pages of websites and learned answers
   //
-  // Their text is read by jobs of their own (sourceWorker.ts), never here:
-  // what such a job stored without a vector is embedded from the stored text.
-  // After the sweep, which does not depend on it.
+  // Their text is not read here: what was stored without a vector is embedded
+  // from the stored text. After the sweep, which does not depend on it.
   if (isUsableEmbeddingProvider(embedder)) {
     const { data: bare, error: bareError } = await readRowsByKey<{ id: string; source_type: SourceType; source_id: string }>('id', (after, size) => keyPage(sb
       .from('ai_knowledge_chunks')
       .select('id, source_type, source_id')
       .eq('workspace_id', workspaceId)
-      .in('source_type', ['file', 'web_page'])
+      .in('source_type', ['file', 'web_page', 'learned_qna'])
       .eq('status', 'active')
       .is('embedding', null), 'id', after, size));
     if (bareError) fail('chunk_query_failed');
-    const sources = new Map<string, { sourceType: SourceType; sourceId: string; dataSourceId: string; chunks: number }>();
+    const sources = new Map<string, StoredSource>();
     for (const { source_type: sourceType, source_id: sourceId } of bareError ? [] : bare) {
       const key = `${sourceType}:${sourceId}`;
       const source = sources.get(key)
-        ?? { sourceType, sourceId, dataSourceId: sourceType === 'file' ? sourceId : deriveWebPageParentSourceId(sourceId, null), chunks: 0 };
+        ?? { sourceType, sourceId, rowId: sourceType === 'web_page' ? deriveWebPageParentSourceId(sourceId, null) : sourceId, chunks: 0 };
       source.chunks += 1;
       sources.set(key, source);
     }
     const embedded = new Map<string, SourceType>();
-    for (const { sourceType, sourceId, dataSourceId, chunks } of sources.values()) {
+    for (const source of sources.values()) {
+      const { sourceType, sourceId, rowId, chunks } = source;
       // Asked just before its turn: a source that is being read embeds what it
       // lacks itself, and a text is not embedded (and billed) by both.
-      const { data: source, error } = await sb.from('ai_data_sources')
-        .select('status').eq('id', dataSourceId).eq('workspace_id', workspaceId).maybeSingle();
-      if (error) { fail('chunk_query_failed'); break; }
-      if (!isAnsweringSourceStatus(source?.status)) continue;
-      if (source?.status === 'syncing' || remainingBudget <= 0) {
+      const state = await storedSourceState(sb, workspaceId, source);
+      if (state === null) { fail('chunk_query_failed'); break; }
+      if (state === 'unused') continue;
+      if (!embedStored || state === 'being_read' || remainingBudget <= 0) {
         summary.embeddingsPending += chunks;
         continue;
       }
@@ -541,7 +590,7 @@ export async function rebuildWorkspaceIndex(
         const result = await embedStoredChunks(config, { workspaceId, sourceType, sourceId }, embedder, { remainingEmbedBudget: remainingBudget });
         applyIndexResult(result);
         summary.sourcesProcessed += 1;
-        if (result.embeddingsGenerated > 0) embedded.set(dataSourceId, sourceType);
+        if (result.embeddingsGenerated > 0 && sourceType !== 'learned_qna') embedded.set(rowId, sourceType);
       } catch (err) {
         console.warn(`[ai-agent.knowledgeIndex.sync] ${sourceType} billing denial:`, errorMessage(err));
         billingDenial = isAllowanceExhausted(err) ? 'credit' : 'billing';
@@ -549,7 +598,7 @@ export async function rebuildWorkspaceIndex(
         summary.embeddingsPending += chunks;
       }
     }
-    for (const [dataSourceId, sourceType] of embedded) await writeEmbeddedCount(sb, workspaceId, dataSourceId, sourceType);
+    for (const [rowId, sourceType] of embedded) await writeEmbeddedCount(sb, workspaceId, rowId, sourceType);
   }
 
   summary.embeddingBudgetUsed = budget - remainingBudget;

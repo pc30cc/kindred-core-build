@@ -25,17 +25,15 @@ export async function takeMemberOutOfCalls(config: ServerConfig, userId: string,
     console.warn('[calls] ending a member\'s colleague calls failed:', err instanceof Error ? err.message : err);
   }
   try {
-    for (const { call, identities } of await visitorCallsOf(config, userId, workspaceId)) {
-      const provider = resolveCallProvider(call.provider as CallProviderId);
-      for (const identity of identities) {
-        try {
-          // Nobody in the room under it is no error (livekitProvider.ts).
-          await provider.revokeParticipant(config, call.provider_room_id as string, identity);
-        } catch (err) {
-          console.warn('[calls] taking a member out of a call failed:', call.id, err instanceof Error ? err.message : err);
-        }
+    const calls = await visitorCallsOf(config, userId, workspaceId);
+    await Promise.all(calls.flatMap(({ call, identities }) => [...identities].map(async (identity) => {
+      try {
+        // Nobody in the room under it is no error (livekitProvider.ts).
+        await resolveCallProvider(call.provider as CallProviderId).revokeParticipant(config, call.provider_room_id as string, identity);
+      } catch (err) {
+        console.warn('[calls] taking a member out of a call failed:', call.id, err instanceof Error ? err.message : err);
       }
-    }
+    })));
   } catch (err) {
     console.warn('[calls] reading a member\'s calls failed:', err instanceof Error ? err.message : err);
   }

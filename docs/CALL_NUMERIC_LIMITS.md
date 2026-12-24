@@ -446,6 +446,21 @@ meaning unchanged.
 | Widget platform knob | `platform_call_center_settings.max_concurrent_calls_per_workspace` (admin) | **Widget-only** (`entry_source = 'call_widget'`) | `state IN ('active','ringing','connecting')` (excludes `pending`) | `POST /api/widget/calls/request` only | `429 { error: 'limit_reached', kind: 'concurrent' }` (unchanged) |
 | Plan key | `billing_plans.limits.max_concurrent_calls` + `workspace_limit_overrides` | **Workspace-wide** (all `entry_source` values) | `state IN ('pending','ringing','connecting','active')` via `idx_call_sessions_state_active` | `POST /api/calls/create` (operator) AND `POST /api/widget/calls/request` (visitor) | `429 { error: 'plan_limit_reached', capability: 'max_concurrent_calls', limit, used, plan, upgrade_required: true }` (at-or-over) / `403 { error: 'plan_forbidden', … }` (key missing on plan) |
 
+The platform's three other limits of the same card (Super Admin → Call
+Center) are ceilings of each workspace over whatever its plan allows, and
+answer like the widget knob:
+
+- `max_monthly_call_minutes_per_workspace`: `call_minutes_used` of the UTC
+  month, at the widget's call request, `429 { error: 'limit_reached', kind:
+  'minutes' }`;
+- `max_callback_requests_per_month`: the workspace's `callback_requests` of
+  the UTC month, at the callback request of either widget, `429 { error:
+  'limit_reached', kind: 'callbacks' }`;
+- `max_recording_storage_mb`: the stored recordings' size, when a
+  call-center recording starts, with the plan's
+  `max_call_recording_storage_mb`: the smaller counts
+  (`recording_storage_limit_reached`).
+
 **Independence:** the two knobs are intentionally NOT composed via
 `min(plan, admin)`. They count different row sets and exist for
 different reasons. Both checks run independently at the create

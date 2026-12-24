@@ -28,8 +28,11 @@ import {
 } from './workflowRuntime.js';
 import { pickStepMessage, type NormalizedWorkflowStep } from './workflowSteps.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
-import { commitNeedsHuman, routeAfterHandoff, readAiConversationMeta } from '../handoffState.js';
+import { commitNeedsHuman, routeAfterHandoff, type HandoffCommit } from '../handoffState.js';
+import { readConversationHold } from '../conversationHold.js';
 import { pickHandoffAckMessage } from './templates.js';
+import { addConversationTag } from './conversationTags.js';
+import { patchConversationMetadata } from '../../conversationMetadata.js';
 
 export interface WorkflowExecutorContext {
   config: ServerConfig;
@@ -76,19 +79,21 @@ function emptyResult(): WorkflowExecutionResult {
 const VALID_PRIORITIES = new Set(['low', 'normal', 'high', 'urgent']);
 
 async function appendExecutedKey(
-  config: ServerConfig,
-  conversationId: string,
+  ctx: WorkflowExecutorContext,
   key: string,
 ): Promise<void> {
-  if (!conversationId || !key) return;
-  const sb = getServiceClient(config);
-  const { data: row } = await sb.from('conversations').select('metadata').eq('id', conversationId).maybeSingle();
-  const meta: any = (row as any)?.metadata || {};
-  const arr: string[] = Array.isArray(meta.ai_workflow_executed_keys) ? meta.ai_workflow_executed_keys : [];
-  if (!arr.includes(key)) arr.push(key);
-  meta.ai_workflow_executed_keys = arr;
-  meta.ai_last_workflow_action_at = new Date().toISOString();
-  await sb.from('conversations').update({ metadata: meta }).eq('id', conversationId);
+  if (!ctx.conversationId || !key) return;
+  const sb = getServiceClient(ctx.config);
+  const { data: row, error } = await sb.from('conversations').select('metadata')
+    .eq('id', ctx.conversationId).eq('workspace_id', ctx.workspaceId).maybeSingle();
+  if (error || !row) return;
+  const executed = (row as { metadata?: Record<string, unknown> | null }).metadata?.ai_workflow_executed_keys;
+  const keys: string[] = Array.isArray(executed) ? executed : [];
+  // These two keys only: other writers own the rest of the metadata.
+  await patchConversationMetadata(ctx.config, ctx.conversationId, {
+    ai_workflow_executed_keys: keys.includes(key) ? keys : [...keys, key],
+    ai_last_workflow_action_at: new Date().toISOString(),
+  }, ctx.workspaceId);
 }
 
 async function executeSendMessage(
@@ -116,7 +121,8 @@ async function executeSendMessage(
       agentName: display.agentName,
       agentLogoUrl: display.agentLogoUrl,
     });
-    return { messageId: inserted.id || null, stopAi: !continueAi, reason: isQuestion ? 'ask_question' : 'send_message' };
+    if (!inserted.id) return { messageId: null, stopAi: false, reason: 'send_message_failed' };
+    return { messageId: inserted.id, stopAi: !continueAi, reason: isQuestion ? 'ask_question' : 'send_message' };
   } catch (err: any) {
     console.warn('[ai-agent.runtime.workflowExecutor] send_message failed:', err?.message || err);
     return { messageId: null, stopAi: false, reason: 'send_message_failed' };
@@ -126,16 +132,9 @@ async function executeSendMessage(
 async function executeHandoff(
   ctx: WorkflowExecutorContext,
   _workflow: { id: string; name: string },
-): Promise<{ messageId: string | null; alreadyDone: boolean }> {
-  const current = await readAiConversationMeta(ctx.config, ctx.conversationId).catch(() => null);
-  const alreadyHandoff = !!current && (
-    current.state === 'needs_human' ||
-    current.state === 'human_active' ||
-    current.handoff_requested === true ||
-    !!current.human_takeover_at ||
-    (current.metadata as any)?.ai_handoff_sent === true
-  );
-  if (alreadyHandoff) return { messageId: null, alreadyDone: true };
+): Promise<{ messageId: string | null; outcome: 'done' | 'already_done' | 'human_takeover' | 'handoff_commit_failed' }> {
+  const { holder } = await readConversationHold(ctx.config, ctx);
+  if (holder) return { messageId: null, outcome: holder === 'person' ? 'human_takeover' : 'already_done' };
   // vNext blocker 1 — commit the durable needs_human state FIRST, then send
   // the ack, then route. Routing inserts its own "X joined" / "no one's
   // available" system message, so it must run after the ack.
@@ -143,8 +142,10 @@ async function executeHandoff(
     workspaceId: ctx.workspaceId,
     conversationId: ctx.conversationId,
     reason: 'human_request',
-  }).catch(() => ({ ok: false, routingDeferred: false }));
-  if (!commit.ok) return { messageId: null, alreadyDone: false };
+    settings: ctx.settings,
+  }).catch((): HandoffCommit => ({ ok: false, routingDeferred: false }));
+  if (commit.held) return { messageId: null, outcome: commit.held === 'person' ? 'human_takeover' : 'already_done' };
+  if (!commit.ok) return { messageId: null, outcome: 'handoff_commit_failed' };
   const display = deriveAgentDisplay(ctx.settings);
   const ack = pickHandoffAckMessage(ctx.settings, ctx.responseLanguage);
   const inserted = await insertAiMessage(ctx.config, {
@@ -164,7 +165,7 @@ async function executeHandoff(
     commit,
   });
 
-  return { messageId: inserted.id || null, alreadyDone: false };
+  return { messageId: inserted.id || null, outcome: 'done' };
 }
 
 async function executeMarkPriority(
@@ -175,8 +176,9 @@ async function executeMarkPriority(
   const desired = VALID_PRIORITIES.has(raw) ? raw : 'high';
   try {
     const sb = getServiceClient(ctx.config);
-    await sb.from('conversations').update({ priority: desired })
+    const { error } = await sb.from('conversations').update({ priority: desired })
       .eq('id', ctx.conversationId).eq('workspace_id', ctx.workspaceId);
+    if (error) throw error;
     return { ok: true, priority: desired };
   } catch (err: any) {
     console.warn('[ai-agent.runtime.workflowExecutor] mark_priority failed:', err?.message || err);
@@ -229,13 +231,8 @@ async function executeAddTag(
   const tag = String(step.payload.tag || step.payload.value || '').trim();
   if (!tag) return { ok: false, tag: null, reason: 'empty_tag' };
   try {
-    const sb = getServiceClient(ctx.config);
-    const { data: row } = await sb.from('conversations').select('tags').eq('id', ctx.conversationId).maybeSingle();
-    const current: string[] = Array.isArray((row as any)?.tags) ? (row as any).tags : [];
-    if (current.includes(tag)) return { ok: true, tag, reason: 'tag_already_present' };
-    await sb.from('conversations').update({ tags: [...current, tag] })
-      .eq('id', ctx.conversationId).eq('workspace_id', ctx.workspaceId);
-    return { ok: true, tag, reason: 'add_tag' };
+    const added = await addConversationTag(ctx.config, { workspaceId: ctx.workspaceId, conversationId: ctx.conversationId, tag });
+    return { ok: added.ok, tag, reason: added.reason === 'tag_added' ? 'add_tag' : added.reason };
   } catch (err: any) {
     console.warn('[ai-agent.runtime.workflowExecutor] add_tag failed:', err?.message || err);
     return { ok: false, tag, reason: 'add_tag_failed' };
@@ -250,10 +247,10 @@ export async function executeMatchedWorkflows(
   const out = emptyResult();
   if (!matchResult || !matchResult.matches?.length) return out;
 
-  // Hard safety: never execute if a human has taken over.
-  const stateMeta = (evalCtx.conversationState as any)?._metadata || {};
-  const humanTakeover = stateMeta.human_takeover_at || (evalCtx.conversationState as any)?.state === 'human_active';
-  if (humanTakeover) {
+  // Hard safety: never execute while a person holds the chat (read as it is
+  // now, and again before each step below).
+  const personHolds = async () => (await readConversationHold(ctx.config, ctx)).holder === 'person';
+  if (await personHolds()) {
     console.log('[ai-agent.runtime.workflowExecutor] human takeover — workflows skipped');
     for (const m of matchResult.matches) {
       out.skippedActions.push({
@@ -290,13 +287,20 @@ export async function executeMatchedWorkflows(
       }
 
       // capability === 'executed'
+      if (await personHolds()) {
+        base.capability = 'skipped';
+        base.reason = 'human_takeover';
+        out.skippedActions.push(base);
+        continue;
+      }
       try {
         if (step.actionType === 'send_message' || step.actionType === 'ask_question') {
           const r = await executeSendMessage(ctx, wf, step, step.actionType === 'ask_question');
           if (r.messageId) out.insertedMessageIds.push(r.messageId);
           base.messageId = r.messageId;
           base.reason = r.reason;
-          if (!r.messageId && r.reason === 'empty_message') {
+          // Not sent (no text, or it could not be saved): the AI answers as usual.
+          if (!r.messageId) {
             base.capability = 'skipped';
             out.skippedActions.push(base);
             continue;
@@ -306,8 +310,15 @@ export async function executeMatchedWorkflows(
           if (r.stopAi) out.stopAi = true;
         } else if (step.actionType === 'handoff') {
           const r = await executeHandoff(ctx, wf);
+          // Not handed over after all: the AI keeps answering, and a later turn may try again.
+          if (r.outcome === 'human_takeover' || r.outcome === 'handoff_commit_failed') {
+            base.capability = 'skipped';
+            base.reason = r.outcome;
+            out.skippedActions.push(base);
+            continue;
+          }
           base.messageId = r.messageId;
-          base.metadata = { already_done: r.alreadyDone };
+          base.metadata = { already_done: r.outcome === 'already_done' };
           out.executedActions.push(base);
           executedAny = true;
           if (r.messageId) out.insertedMessageIds.push(r.messageId);
@@ -316,8 +327,14 @@ export async function executeMatchedWorkflows(
         } else if (step.actionType === 'mark_priority') {
           const r = await executeMarkPriority(ctx, step);
           base.metadata = { priority: r.priority, ok: r.ok };
+          if (!r.ok) {
+            base.capability = 'skipped';
+            base.reason = 'mark_priority_failed';
+            out.skippedActions.push(base);
+            continue;
+          }
           out.executedActions.push(base);
-          if (r.ok) out.priorityUpdated = true;
+          out.priorityUpdated = true;
           executedAny = true;
           // mark_priority does not stop AI by default.
           if (step.payload.continue_ai === false) out.stopAi = true;
@@ -359,7 +376,7 @@ export async function executeMatchedWorkflows(
     }
 
     if (executedAny) {
-      await appendExecutedKey(ctx.config, ctx.conversationId, match.dedupKey).catch(() => {});
+      await appendExecutedKey(ctx, match.dedupKey).catch(() => {});
       out.executedDedupKeys.push(match.dedupKey);
     }
   }

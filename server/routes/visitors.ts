@@ -4,7 +4,6 @@ import { boundedArray } from '../lib/boundedZod.js';
 import { getServiceClient } from '../supabase.js';
 import {
   resolveVisitorPresenceForSessions,
-  applyVisitorPresence,
   resolveVisitorPresenceMode,
   recordVisitorLivenessWrite,
 } from '../services/visitors/presenceSource.js';
@@ -23,7 +22,7 @@ import type { ServerConfig } from '../config.js';
 import { routeParam } from '../lib/routeParams.js';
 import { wholeNumberIn } from '../lib/pageParams.js';
 import { isWorkspaceOriginAllowed } from '../services/widget/public.js';
-import { listVisitorIntelligence, getVisitorIntelligence } from '../services/visitors/intelligence.js';
+import { listVisitorIntelligence, getVisitorIntelligence, visitorStatus } from '../services/visitors/intelligence.js';
 import { resolveMapTilesConfig } from '../services/maptiles/index.js';
 import { publishVisitorEvent } from '../services/realtime/publish.js';
 import { getClientIp, hashIp, getClientCountry } from '../utils/clientIp.js';
@@ -34,7 +33,9 @@ import { takeNewVisitorSession, readWidgetToken, verifySessionToken } from '../s
 import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
 import { canonicalWorkspaceId } from '../lib/workspaceId.js';
 import { recordVisitorPageView } from '../services/webAnalytics/pageViews.js';
+import { upsertVisitorPresence } from '../services/widget/crossWidgetIdentity.js';
 import { isConversationId } from '../services/conversationIds.js';
+import { contactLockedBody, lockedContactsOf } from '../services/contactChatLocks.js';
 
 export const visitorRouter = Router();
 
@@ -199,7 +200,7 @@ visitorRouter.post('/track', async (req: Request, res: Response) => {
     }
 
     // Best-effort geo enrichment at ingest time. Calls the configured
-    // geo_enrichment provider (if any) and warms visitor_geo_cache so
+    // geo_enrichment provider (if any) and warms geo_ip_cache so
     // operator-side reads return precise coords without re-calling the
     // provider on every poll. Failures are silent — the resolver falls
     // back to centroid on the read path.
@@ -228,32 +229,10 @@ visitorRouter.post('/track', async (req: Request, res: Response) => {
       });
     }
 
-    // Upsert presence
-    const { data: existingPresence } = await supabase
-      .from('visitor_presence')
-      .select('id')
-      .eq('visitor_session_id', sessionId)
-      .single();
-
-    if (existingPresence) {
-      await supabase
-        .from('visitor_presence')
-        .update({
-          status: 'online',
-          current_page: data.current_page,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', existingPresence.id);
-    } else {
-      await supabase
-        .from('visitor_presence')
-        .insert({
-          workspace_id: data.workspace_id,
-          visitor_session_id: sessionId,
-          status: 'online',
-          current_page: data.current_page,
-        });
-    }
+    // Upsert presence (the shared writer: one row per session).
+    await upsertVisitorPresence(supabase, data.workspace_id, sessionId, data.current_page ?? null, {
+      keepExistingPage: !data.current_page,
+    });
 
     // Realtime push to operator visitors channel — best-effort.
     publishVisitorEvent(config, {
@@ -662,7 +641,11 @@ visitorsAdminRouter.get('/network', async (req: Request, res: Response) => {
     const policy = await resolveIpVisibilityPolicy(config, workspaceId, auth.role);
 
     if (req.query.contact_id) {
-      const profile = await resolveContactNetworkProfile(config, workspaceId, String(req.query.contact_id), policy);
+      const contactId = String(req.query.contact_id);
+      // Locked by the plan: as GET /api/contacts/:id answers.
+      const { locked, state } = await lockedContactsOf(config, workspaceId, [contactId]);
+      if (locked.size) return res.status(403).json(contactLockedBody(state));
+      const profile = await resolveContactNetworkProfile(config, workspaceId, contactId, policy);
       return res.json({ profile });
     }
 
@@ -752,10 +735,9 @@ visitorsAdminRouter.get('/presence-by-conversation', async (req: Request, res: R
       });
     }
     const presenceRow = presence as { status?: string | null; updated_at?: string | null; current_page?: string | null };
-    const stored = presenceRow.status as 'online' | 'idle' | 'offline' | 'unknown';
     const updatedAt = presenceRow.updated_at ?? null;
     return res.json({
-      status: applyVisitorPresence(resolution, sessionId, stored, updatedAt),
+      status: visitorStatus(resolution, sessionId, presenceRow, null),
       current_page: presenceRow.current_page ?? null,
       updated_at: updatedAt,
     });
@@ -809,9 +791,12 @@ visitorsAdminRouter.post('/network/batch', async (req: Request, res: Response) =
       const map = await resolveNetworkProfiles(config, workspaceId, sessIds, policy);
       for (const [id, profile] of map) bySession[id] = profile;
     }
-    const contactIds = parsed.data.contact_ids ?? [];
+    // As the database writes an id, so a locked one is recognised in any case.
+    const contactIds = (parsed.data.contact_ids ?? []).map((id) => id.toLowerCase());
     if (contactIds.length) {
-      const map = await resolveContactsNetworkProfiles(config, workspaceId, contactIds, policy);
+      // Contacts the plan locks are left out, as their row is in the list.
+      const { locked } = await lockedContactsOf(config, workspaceId, contactIds);
+      const map = await resolveContactsNetworkProfiles(config, workspaceId, contactIds.filter((id) => !locked.has(id)), policy);
       for (const [id, profile] of map) byContact[id] = profile;
     }
     return res.json({ by_conversation: byConversation, by_session: bySession, by_contact: byContact });
@@ -934,7 +919,7 @@ visitorsAdminRouter.get('/:id/page-history', async (req: Request, res: Response)
  *   - per-workspace cooldown (60s) to prevent abuse
  *
  * Behavior:
- *   - Skips rows that already have a fresh visitor_geo_cache hit unless `force=1`.
+ *   - Skips rows that already have a fresh geo_ip_cache hit unless `force=1`.
  *   - Reuses the existing geo pipeline so cache + TTL + adapter rules apply.
  *   - Failures per row are isolated; result reports per-source counts.
  *   - When provider is 'none' or unconfigured, returns a clear status without
@@ -1005,7 +990,7 @@ visitorsAdminRouter.post('/warm-geo', async (req: Request, res: Response) => {
     const cachedHashes = new Set<string>();
     if (hashes.length && !force) {
       const { data: cacheRows } = await sb
-        .from('visitor_geo_cache')
+        .from('geo_ip_cache')
         .select('ip_hash, expires_at')
         .in('ip_hash', hashes);
       for (const row of cacheRows ?? []) {
@@ -1039,6 +1024,7 @@ visitorsAdminRouter.post('/warm-geo', async (req: Request, res: Response) => {
           workspaceId,
           ipHash: s.ip_hash as string | null,
           rawIp: (s as { ip_raw?: string | null }).ip_raw ?? null,
+          onDemand: true,
         });
         if (result.source === 'provider') counts.enriched++;
         else if (result.source === 'cache') counts.cached++;

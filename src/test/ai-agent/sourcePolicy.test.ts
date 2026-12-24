@@ -111,8 +111,11 @@ describe('isFileSourceAllowed — F1', () => {
   it('active + source_type=file -> allowed', () => {
     expect(isFileSourceAllowed({ workspace_id: 'ws-a', status: 'active', source_type: 'file' }, 'ws-a')).toBe(true);
   });
-  it('inactive -> denied', () => {
-    expect(isFileSourceAllowed({ workspace_id: 'ws-a', status: 'paused', source_type: 'file' }, 'ws-a')).toBe(false);
+  it.each(['syncing', 'failed'])('%s -> allowed: its chunks carry their own status', (status) => {
+    expect(isFileSourceAllowed({ workspace_id: 'ws-a', status, source_type: 'file' }, 'ws-a')).toBe(true);
+  });
+  it.each(['paused', 'deleted'])('%s -> denied', (status) => {
+    expect(isFileSourceAllowed({ workspace_id: 'ws-a', status, source_type: 'file' }, 'ws-a')).toBe(false);
   });
   it('wrong source_type (website) -> denied', () => {
     expect(isFileSourceAllowed({ workspace_id: 'ws-a', status: 'active', source_type: 'website' }, 'ws-a')).toBe(false);
@@ -126,8 +129,11 @@ describe('isWebsiteSourceAllowed — WEB1', () => {
   it('active + source_type=website -> allowed', () => {
     expect(isWebsiteSourceAllowed({ workspace_id: 'ws-a', status: 'active', source_type: 'website' }, 'ws-a')).toBe(true);
   });
-  it('inactive -> denied', () => {
-    expect(isWebsiteSourceAllowed({ workspace_id: 'ws-a', status: 'failed', source_type: 'website' }, 'ws-a')).toBe(false);
+  it.each(['syncing', 'failed'])('%s -> allowed: its chunks carry their own status', (status) => {
+    expect(isWebsiteSourceAllowed({ workspace_id: 'ws-a', status, source_type: 'website' }, 'ws-a')).toBe(true);
+  });
+  it.each(['paused', 'deleted'])('%s -> denied', (status) => {
+    expect(isWebsiteSourceAllowed({ workspace_id: 'ws-a', status, source_type: 'website' }, 'ws-a')).toBe(false);
   });
   it('wrong source_type (file) -> denied', () => {
     expect(isWebsiteSourceAllowed({ workspace_id: 'ws-a', status: 'active', source_type: 'file' }, 'ws-a')).toBe(false);

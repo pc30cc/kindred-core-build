@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   auth: { userId: 'u-staff', isAdmin: false, role: 'analyst' as string | null },
   nextId: 1,
+  /** Files deleted from storage, `<workspace>:<key>`. */
+  deleted: [] as string[],
 }));
 
 /** Just enough of the supabase-js builder for these routes, over state.tables. */
@@ -47,6 +49,7 @@ function fakeClient() {
       const b = {
         select: () => b,
         eq: (col: string, val: unknown) => { filters.push((r) => r[col] === val); return b; },
+        neq: (col: string, val: unknown) => { filters.push((r) => r[col] !== val); return b; },
         or: (expr: string) => {
           const parts = expr.split(',').map((p) => {
             const [col, , ...rest] = p.split('.');
@@ -83,6 +86,7 @@ vi.mock('../../../server/services/billing/usageResolvers.js', () => ({
 }));
 vi.mock('../../../server/services/storage/index.js', () => ({
   uploadFile: async () => ({ success: true, provider: 'local' }),
+  deleteFile: async (_config: unknown, workspaceId: string, key: string) => { state.deleted.push(`${workspaceId}:${key}`); return { success: true }; },
   resolveStorageConfig: async () => ({ provider: 'local' }),
   downloadFileRange: async () => ({ success: true, data: Buffer.from('bytes'), status: 200, contentLength: 5 }),
 }));
@@ -121,6 +125,7 @@ const asAgent = () => { state.auth = { userId: 'u-agent', isAdmin: false, role: 
 beforeEach(() => {
   asStaff();
   state.nextId = 1;
+  state.deleted = [];
   state.tables = {
     conversations: [{ id: CONV, workspace_id: WS }],
     conversation_attachments: [
@@ -171,14 +176,23 @@ describe('team-chat attachments for staff without an Inbox', () => {
     const ok = await request(app()).delete(`/api/conversation-attachments/att-mine?workspace_id=${WS}`);
     expect(ok.status).toBe(200);
     expect(state.tables.conversation_attachments.some((r) => r.id === 'att-mine')).toBe(false);
+    // Its file goes with it, and no other.
+    const deleted = [`${WS}:workspace/${WS}/attachments/chat/2026/10/att-mine-photo.png`];
+    expect(state.deleted).toEqual(deleted);
 
     const refused = await request(app()).delete(`/api/conversation-attachments/att-inbox?workspace_id=${WS}`);
     expect(refused.status).toBe(403);
     expect(refused.body.error).toBe('inbox_not_allowed');
     expect(state.tables.conversation_attachments.some((r) => r.id === 'att-inbox')).toBe(true);
+    expect(state.deleted).toEqual(deleted);
   });
 
-  it('still lets only the uploader delete a team-chat file', async () => {
+  it('still lets only the uploader delete a team-chat file, and only while no message carries it', async () => {
+    const sent = await request(app()).delete(`/api/conversation-attachments/att-mine-sent?workspace_id=${WS}`);
+    expect(sent.status).toBe(409);
+    expect(state.tables.conversation_attachments.some((r) => r.id === 'att-mine-sent')).toBe(true);
+    expect(state.deleted).toEqual([]);
+
     const res = await request(app()).delete(`/api/conversation-attachments/att-to-me?workspace_id=${WS}`);
     expect(res.status).toBe(403);
     expect(state.tables.conversation_attachments.some((r) => r.id === 'att-to-me')).toBe(true);

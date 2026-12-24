@@ -149,7 +149,26 @@ check('deterministic: different input differs', Crypto::encryptDeterministic($ke
 check('tampered ciphertext is rejected', Crypto::decrypt($key, substr($enc, 0, -2) . 'AA', 'aad') === null);
 
 // ── text ──────────────────────────────────────────────────────────────
-check('markup stripped', Text::clean('<b>Hi</b><script>x</script>') === 'Hix');
+// OpenCart escapes what the admin form sends before it saves it, so a
+// description's own markup reaches the extension as &lt;p&gt;…
+$stored = fn (string $html): string => htmlspecialchars($html, ENT_COMPAT, 'UTF-8');
+$long = str_repeat('box-sizing: border-box; font-family: &quot;Segoe UI&quot;; ', 30);
+
+foreach ([
+	'markup and scripts'           => ['<b>Hi</b><script>x</script>', 'Hi'],
+	'a long inline style'          => ['<div style="' . $long . '" title="a > b">Waterproof jacket</div>', 'Waterproof jacket'],
+	'a style block and a comment'  => ['<style type="text/css">p > b {color: red}</style><!--[if mso]><p>x</p><![endif]--><![if !mso]><p>Two pockets</p><![endif]>', 'Two pockets'],
+	'entities'                     => ['<p>Weight&nbsp;300&nbsp;g, 5&quot; screen</p>', 'Weight 300 g, 5" screen'],
+	'paragraphs, breaks and lists' => ["<p>RAM: 2<br>4 GB</p><ul><li>Red</li>\n<li>Blue</li></ul>", 'RAM: 2 4 GB Red Blue'],
+	'markup inside a word'         => ['<b>W</b>eb 10<sup>th</sup>', 'Web 10th'],
+	'plain text with signs'        => ['Tom & Jerry, S<M, <10 ms, a < b > c', 'Tom & Jerry, S<M, <10 ms, a < b > c'],
+	'Persian'                      => ['<p>ضد&zwnj;آب</p><p>۳۰۰ گرم</p>', "ضد\u{200C}آب ۳۰۰ گرم"],
+] as $what => [$html, $text]) {
+	check("text of a stored description: $what", Text::clean($stored($html)) === $text, Text::clean($stored($html)));
+	check("text written to the database unescaped: $what", Text::clean($html) === $text, Text::clean($html));
+}
+
+check('only the text counts towards the limit', Text::clean($stored('<p style="' . $long . '">' . str_repeat('آ', 12) . '</p>'), 10) === str_repeat('آ', 10) . '…');
 check('bounded', mb_strlen(Text::clean(str_repeat('ا', 500), 10)) === 11);
 check('terms keep letters, drop SQL', Text::terms(["آیفون", "x' OR 1=1 --", 'a']) === ['آیفون', 'xOR11--']);
 check('terms are capped', count(Text::terms(array_fill(0, 20, 'abcd'))) === 1 && count(Text::terms(['aa', 'bb', 'cc', 'dd', 'ee', 'ff', 'gg', 'hh'])) === Protocol::MAX_TERMS);
@@ -198,6 +217,9 @@ $again = $identity->assertionFor($conn, 'sessionaaaaaaaaaaaaaaaaaaaaaa', ['custo
 $payload2 = json_decode((string)Crypto::base64urlDecode(explode('.', (string)$again['assertion'])[0]), true);
 check('same session → same reference (Web Yar can skip the write)', $payload2['session_ref'] === $payload['session_ref']);
 check('phone is signed with the profile', $payload['phone'] === '+905551234567');
+$oc->customers[103] = ['customer_id' => 103, 'firstname' => 'Tom &amp;', 'lastname' => 'Jerry &quot;TJ&quot;'] + $oc->customers[101];
+$named = json_decode((string)Crypto::base64urlDecode(explode('.', (string)$identity->assertionFor($conn, 'sessionaaaaaaaaaaaaaaaaaaaaaa', ['customer_id' => 103])['assertion'])[0]), true);
+check('a name OpenCart keeps escaped is signed as typed', $named['name'] === 'Tom & Jerry "TJ"' && $payload['name'] === 'A B', $named['name']);
 check('same customer has stable opaque subject', $again['subject'] === $issued['subject'] && preg_match('/^u[a-f0-9]{64}$/', $issued['subject']) === 1);
 check('guest subject resets the widget', $identity->assertionFor($conn, 'sessionaaaaaaaaaaaaaaaaaaaaaa', [])['subject'] === 'anon');
 check('a guest gets no assertion', $identity->assertionFor($conn, 'sessionaaaaaaaaaaaaaaaaaaaaaa', [])['assertion'] === null);
@@ -248,6 +270,11 @@ $fa = I18n::strings('fa');
 $tr = I18n::strings('tr');
 check('every language has every key', array_keys($en) == array_keys(json_decode((string)file_get_contents(__DIR__ . '/../../i18n/fa.json'), true)) && array_keys($en) == array_keys(json_decode((string)file_get_contents(__DIR__ . '/../../i18n/tr.json'), true)));
 check('fa strings are Persian', preg_match('/\p{Arabic}/u', $fa['button_back_to_module']) === 1);
+// The reviews call carries the name shown on each review (api.php), and the switch says so.
+foreach (['en' => ['with the name', 'never names'], 'fa' => ['همراه نامی', 'هیچ‌وقت نام'], 'tr' => ['adla birlikte', 'adı veya']] as $code => [$said, $denied]) {
+	$text = I18n::strings($code)['help_reviews'];
+	check("the reviews switch says the shown name is read ($code)", strpos($text, $said) !== false && strpos($text, $denied) === false, $text);
+}
 check('no editable Web Yar address remains', !isset($en['entry_app_url']) && !isset($en['entry_api_url']));
 check('sprintf placeholders match across languages', (function () use ($en, $fa, $tr) {
 	foreach ($en as $k => $v) {
@@ -376,6 +403,24 @@ file_put_contents($cache . '/template/cd/4.php', "<?php\n/* extension/webyarsome
 check('template cache: only Web Yar pages are dropped (4.1 and 3.0 names)', Updater::clearTemplateCache($cache . '/') === 2 && !is_file($cache . '/template/ab/1.php') && !is_file($cache . '/template/ab/2.php') && is_file($cache . '/template/cd/3.php') && is_file($cache . '/template/cd/4.php'));
 check('template cache: nothing to do is fine', Updater::clearTemplateCache('') === 0 && Updater::clearTemplateCache($cache . '/missing/') === 0);
 array_map('unlink', glob($cache . '/template/*/*.php'));
+
+// ── signed calls on a stand-in store database ───────────────────────
+require __DIR__ . '/api.php';
+
+// ── the 3.0 and 4.1 controllers on a stand-in shop (wrappers.php) ───
+foreach (['admin', 'catalog'] as $side) {
+	foreach (['3', '4'] as $major) {
+		$lines = [];
+		exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/wrappers.php') . ' ' . $side . ' ' . $major . ' 2>&1', $lines);
+		$result = json_decode((string)end($lines), true);
+		check("the $major.x $side controller runs", is_array($result), $lines);
+		$passed += (int)($result['passed'] ?? 0);
+
+		foreach ((array)($result['failures'] ?? []) as $failure) {
+			check($failure['name'], false, $failure['detail']);
+		}
+	}
+}
 
 echo "core unit tests: $passed passed, $failures failed\n";
 exit($failures ? 1 : 0);

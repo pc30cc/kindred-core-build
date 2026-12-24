@@ -37,7 +37,19 @@ export function redactContact<T extends Record<string, unknown>>(row: T): T & { 
   return out as T & { locked: true };
 }
 
-/** The row unchanged with `locked: false`, or redacted when locked. */
+/**
+ * The contact without the address its metadata may hold (`first_ip`, on
+ * contacts of earlier versions). A visitor's IP is read only through the rule
+ * of services/visitors/networkProfile.ts, never with the contact.
+ */
+export function withoutStoredIp<T extends Record<string, unknown>>(row: T): T {
+  const metadata = row.metadata;
+  if (!metadata || typeof metadata !== 'object' || !('first_ip' in metadata)) return row;
+  const { first_ip: _firstIp, ...rest } = metadata as Record<string, unknown>;
+  return { ...row, metadata: rest };
+}
+
+/** The row as the panel may see it with `locked: false`, or redacted when locked. */
 export function contactForPanel<T extends Record<string, unknown>>(row: T, locked: boolean): T & { locked: boolean } {
-  return locked ? redactContact(row) : { ...row, locked: false };
+  return locked ? redactContact(row) : { ...withoutStoredIp(row), locked: false };
 }

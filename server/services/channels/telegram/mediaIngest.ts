@@ -23,6 +23,7 @@ import { redactToken } from '../../../../shared/channels/redact.js';
 import { requestProviderOperation, type ProviderOperation } from '../operations.js';
 import { uploadFile, resolveStorageConfig } from '../../storage/index.js';
 import { chatAttachmentKey } from '../../storage/keys.js';
+import { attachmentDisplayName, attachmentKeyName } from '../../attachmentFileName.js';
 import { requireLimit } from '../../../middleware/featureGating.js';
 import { usageFnForLimit } from '../../billing/usageResolvers.js';
 
@@ -58,30 +59,13 @@ const ALLOWED_MIMES = new Set([
   'video/mp4',
 ]);
 
-const EXT_BY_MIME: Record<string, string> = {
-  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif',
-  'application/pdf': 'pdf', 'text/plain': 'txt',
-  'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav',
-  'video/mp4': 'mp4',
-};
-
-function safeFileName(name: string, mime: string): string {
-  const stripped = String(name || '')
-    .replace(/[^\w.-]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^[._]+|[._]+$/g, '')
-    .slice(0, 80);
-  if (stripped) return stripped;
-  return `file.${EXT_BY_MIME[mime] || 'bin'}`;
-}
-
 /**
  * Identical convention to conversationAttachments.ts / widgetAttachments.ts
  * — all three now delegate the actual key construction to the central
  * chatAttachmentKey() builder (server/services/storage/keys.ts).
  */
 function buildStoragePath(workspaceId: string, fileName: string, mime: string): string {
-  return chatAttachmentKey({ workspaceId, fileName: safeFileName(fileName, mime) });
+  return chatAttachmentKey({ workspaceId, fileName: attachmentKeyName(fileName, mime) });
 }
 
 /**
@@ -218,7 +202,7 @@ export async function persistInboundAttachment(
     const quota = await checkStorageQuota(config, input.workspaceId);
     if (!quota.allowed) throw new Error(quota.reason || 'storage_mb_limit_reached');
 
-    const fileName = safeFileName(
+    const fileName = attachmentDisplayName(
       input.fileName || (input.filePath || '').split('/').pop() || `telegram-${input.kind}`,
       mimeType,
     );

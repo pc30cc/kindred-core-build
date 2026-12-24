@@ -9,6 +9,7 @@ import {
   SettingsSection, FieldGrid, TextField, SelectField,
 } from '@/components/admin/settings/SettingsFields';
 import type { MobileAppSettings } from '@/hooks/useMobileApp';
+import { httpsInvalid } from './fieldRules';
 
 /** Apple's App Store categories, as their App Store Connect identifiers. */
 const CATEGORIES = [
@@ -155,6 +156,7 @@ export function MobileIdentityTab({
             value={draft.support_url ?? ''}
             dir="ltr"
             onChange={(value) => set({ support_url: value || null })}
+            invalid={httpsInvalid(draft.support_url)}
           />
           <TextField
             label={t('admin.mobileApp.identity.marketingUrl')}
@@ -162,6 +164,7 @@ export function MobileIdentityTab({
             value={draft.marketing_url ?? ''}
             dir="ltr"
             onChange={(value) => set({ marketing_url: value || null })}
+            invalid={httpsInvalid(draft.marketing_url)}
           />
           <TextField
             label={t('admin.mobileApp.identity.privacyPolicyUrl')}
@@ -169,6 +172,7 @@ export function MobileIdentityTab({
             value={draft.privacy_policy_url ?? ''}
             dir="ltr"
             onChange={(value) => set({ privacy_policy_url: value || null })}
+            invalid={httpsInvalid(draft.privacy_policy_url)}
           />
           <TextField
             label={t('admin.mobileApp.identity.termsUrl')}
@@ -176,6 +180,7 @@ export function MobileIdentityTab({
             value={draft.terms_url ?? ''}
             dir="ltr"
             onChange={(value) => set({ terms_url: value || null })}
+            invalid={httpsInvalid(draft.terms_url)}
           />
         </FieldGrid>
       </SettingsSection>

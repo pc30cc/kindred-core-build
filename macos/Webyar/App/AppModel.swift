@@ -19,6 +19,18 @@ enum Route: Hashable, Sendable {
         default: return false
         }
     }
+
+    /// Where the app opens, and where a page that went away leads: the inbox, or for a role without one
+    /// the first section it has.
+    static func home(_ plan: WorkspacePlan) -> Route {
+        if plan.canUseInbox { return .inbox(.open) }
+        if plan.teamChat { return .colleagues }
+        if plan.contacts { return .contacts }
+        if plan.visitors { return .visitors }
+        if plan.callCenter { return .calls }
+        // Nothing to open: the inbox's page says why.
+        return .inbox(.open)
+    }
 }
 
 /// The app's one set of services and its signed-in state: settings, the API,
@@ -191,6 +203,7 @@ final class AppModel {
         // No permission prompt for notifications the platform does not allow.
         notifier.register(askPermission: config.system.notifications)
         FileCache.trimInBackground()
+        SystemURLCache.emptyInBackground()
         startCacheUpkeep()
         Log.write("launch \(Self.version)")
         await refreshPlatform()
@@ -238,8 +251,8 @@ final class AppModel {
         if next != config { config = next }
         updates.configure(config.update, live: live)
         applySystemIntegration()
-        // A section the platform just switched off: back to the inbox, and no ringing for a desk that is gone.
-        if !isAllowed(route) { route = .inbox(.open) }
+        // A section the platform just switched off: back to the start, and no ringing for a desk that is gone.
+        if !isAllowed(route) { route = Route.home(plan) }
         if !plan.callCenter {
             stopRinging()
             handedCall = nil
@@ -536,8 +549,8 @@ final class AppModel {
                                   aiAuto: next.aiAutoAnswer ?? workspacePlan.aiAutoAnswer,
                                   callCenter: next.callCenterVisible ?? workspacePlan.callCenterVisible,
                                   aiVisible: next.aiCustomerVisible ?? workspacePlan.aiCustomerVisible)
-        // If the page on show just went away, back to the inbox.
-        if !isAllowed(route) { route = .inbox(.open) }
+        // If the page on show just went away, or was never this role's: back to the start.
+        if !isAllowed(route) { route = Route.home(plan) }
     }
 
     /// The plan poller's tick: every three minutes, or 20 seconds after it could not be read.
@@ -556,9 +569,9 @@ final class AppModel {
         case .analytics: return plan.webAnalytics
         case .colleagues: return plan.teamChat
         case .channel(let key): return plan.isAdmin && plan.channelInbox(key)
-        case .inbox(.ai): return plan.aiQueue(automated: counts.automated)
-        case .inbox(.needsHuman): return plan.needsHumanQueue
-        case .inbox: return true
+        case .inbox(.ai): return plan.canUseInbox && plan.aiQueue(automated: counts.automated)
+        case .inbox(.needsHuman): return plan.canUseInbox && plan.needsHumanQueue
+        case .inbox: return plan.canUseInbox
         }
     }
 
@@ -852,6 +865,7 @@ final class AppModel {
 
     /// Opens a conversation in the inbox, from anywhere.
     func openConversation(_ id: String) {
+        guard plan.canUseInbox else { return }
         pendingConversation = id
         if !route.isInbox { route = .inbox(.open) }
     }
@@ -870,7 +884,7 @@ final class AppModel {
         default: target = .inbox(.open)
         }
         // A section the plan or Super Admin has switched off since the notice went out stays hidden.
-        route = isAllowed(target) ? target : .inbox(.open)
+        route = isAllowed(target) ? target : Route.home(plan)
     }
 
     func openCall(_ id: String, answer: Bool) {
@@ -963,10 +977,12 @@ final class AppModel {
     /// still in the room until this operator joins; the banner offers to join it.
     private func noticeHandedCalls(_ calls: [CallSession]) {
         guard let me = user?.id else { return }
-        let mine = calls.filter { c in
+        let handed = calls.filter { c in
             c.assignedAgentId == me && c.transferFromAgentId != nil && c.transferFromAgentId != me
-                && CallCoordinator.shared.activeCallId != c.id
         }
+        // Handed back or over: should it come to me again, that is a new handover.
+        handedSeen.formIntersection(handed.map(\.id))
+        let mine = handed.filter { CallCoordinator.shared.activeCallId != $0.id }
         // Over, or joined from somewhere else: the banner goes.
         if let h = handedCall, !mine.contains(where: { $0.id == h.id }) {
             handedCall = nil

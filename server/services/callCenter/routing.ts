@@ -3,7 +3,8 @@
  * Standalone Call Center only — does not touch chat-call flow.
  *
  * Routing reads canonical workspace_departments + workspace_department_members.
- * Channel eligibility uses cc_voice_enabled / cc_video_enabled / cc_callback_enabled.
+ * Channel eligibility uses cc_voice_enabled / cc_video_enabled / cc_callback_enabled,
+ * of a department that is itself switched on (enabled).
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -18,7 +19,14 @@ import {
   assertAssignableAgent,
   DepartmentException,
 } from './departments.js';
-import { syncAgentActiveCallCount } from '../calls/callStateGuards.js';
+import { answeringOperators } from './operators.js';
+import {
+  UNANSWERED_CALL_STATES,
+  isTerminalCallState,
+  isUnansweredCall,
+  syncAgentActiveCallCount,
+} from '../calls/callStateGuards.js';
+import { loadCallControlPlane } from '../calls/controlPlane.js';
 
 export type RoutingMode = 'broadcast' | 'round_robin' | 'least_busy';
 type Channel = 'audio' | 'video' | 'callback';
@@ -45,6 +53,7 @@ function asRouting(e: unknown): never {
 interface DepartmentRow {
   id: string;
   name?: string | null;
+  enabled?: boolean | null;
   sort_order?: number | null;
   cc_voice_enabled?: boolean | null;
   cc_video_enabled?: boolean | null;
@@ -66,11 +75,6 @@ interface DepartmentMemberRow {
   call_center_max_concurrent_calls?: number | null;
 }
 
-interface MemberRoleRow {
-  user_id: string;
-  role: string | null;
-}
-
 interface CallSessionRow {
   id: string;
   workspace_id?: string | null;
@@ -78,15 +82,27 @@ interface CallSessionRow {
   call_type?: Channel | null;
   assigned_agent_id?: string | null;
   state?: string | null;
+  connected_at?: string | null;
 }
 
 interface QueueEntryRow {
   id: string;
   routing_attempts?: number | null;
+  metadata?: Record<string, unknown> | null;
 }
 
+/** A queue entry whose call rings for one operator. */
+interface RoutedEntryRow {
+  id: string;
+  workspace_id: string;
+  call_session_id: string | null;
+  assigned_agent_id: string;
+  channel: string | null;
+}
+
+/** A department switched off in Team & Departments keeps its cc_* flags but takes nothing. */
 function channelEnabled(dept: DepartmentRow | null, channel: Channel): boolean {
-  if (!dept) return false;
+  if (!dept || dept.enabled === false) return false;
   if (channel === 'audio') return !!dept.cc_voice_enabled;
   if (channel === 'video') return !!dept.cc_video_enabled;
   if (channel === 'callback') return !!dept.cc_callback_enabled;
@@ -94,7 +110,7 @@ function channelEnabled(dept: DepartmentRow | null, channel: Channel): boolean {
 }
 
 const DEPT_COLS =
-  'id, name, sort_order, cc_voice_enabled, cc_video_enabled, cc_callback_enabled, cc_routing_mode, cc_fallback_department_id, cc_routing_state';
+  'id, name, enabled, sort_order, cc_voice_enabled, cc_video_enabled, cc_callback_enabled, cc_routing_mode, cc_fallback_department_id, cc_routing_state';
 
 async function getDept(
   config: ServerConfig, workspaceId: string, departmentId: string,
@@ -107,6 +123,18 @@ async function getDept(
     .eq('id', departmentId)
     .maybeSingle();
   return (data as DepartmentRow | null) ?? null;
+}
+
+/**
+ * Whether a visitor's call or callback may go to this department: null when
+ * the workspace has no such department, false when it is switched off or does
+ * not take the channel.
+ */
+export async function departmentTakesChannel(
+  config: ServerConfig, workspaceId: string, departmentId: string, channel: Channel,
+): Promise<boolean | null> {
+  const dept = await getDept(config, workspaceId, departmentId);
+  return dept && channelEnabled(dept, channel);
 }
 
 /** A call whose caller is still there to be answered. */
@@ -140,11 +168,19 @@ interface PresenceRow {
 }
 
 /**
- * Resolve eligible agents for a department. Reads canonical
- * workspace_department_members joined with workspace_members for role.
- * Falls back to all operator-roled workspace members when no department.
+ * Resolve eligible agents for a department: its enabled members (canonical
+ * workspace_department_members) who can answer a call (operators.ts), or
+ * every such member of the workspace when there is no department. Members
+ * that cannot be read leave the call unassigned, in the queue.
  */
-const OPERATOR_ROLES = new Set(['owner', 'admin', 'agent', 'support_agent', 'team_lead']);
+async function operatorsOrNone(config: ServerConfig, workspaceId: string, userIds?: string[]) {
+  try {
+    return await answeringOperators(config, workspaceId, userIds);
+  } catch (e) {
+    console.warn('[call-routing] members unreadable:', e instanceof Error ? e.message : (e as { message?: string } | null)?.message ?? e);
+    return [];
+  }
+}
 
 async function fetchEligibleAgents(
   config: ServerConfig,
@@ -161,20 +197,9 @@ async function fetchEligibleAgents(
       .eq('department_id', departmentId)
       .eq('call_center_enabled', true);
     const rows = (data || []) as DepartmentMemberRow[];
-    const userIds = rows.map((r) => r.user_id);
-    const roles = new Map<string, string>();
-    if (userIds.length) {
-      const { data: members } = await sb
-        .from('workspace_members')
-        .select('user_id, role')
-        .eq('workspace_id', workspaceId)
-        .in('user_id', userIds);
-      for (const m of (members || []) as MemberRoleRow[]) {
-        roles.set(m.user_id, String(m.role ?? ''));
-      }
-    }
+    const answering = new Set((await operatorsOrNone(config, workspaceId, rows.map((r) => r.user_id))).map((m) => m.user_id));
     agents = rows
-      .filter((r) => OPERATOR_ROLES.has(roles.get(r.user_id) || ''))
+      .filter((r) => answering.has(r.user_id))
       .map((r) => ({
         user_id: r.user_id,
         priority: r.call_center_priority ?? 100,
@@ -183,15 +208,9 @@ async function fetchEligibleAgents(
       }));
   } else {
     // No department — fall back to any presence-active operator-roled member.
-    const { data: members } = await sb
-      .from('workspace_members')
-      .select('user_id, role')
-      .eq('workspace_id', workspaceId);
-    agents = ((members || []) as MemberRoleRow[])
-      .filter((m) => OPERATOR_ROLES.has(String(m.role ?? '')))
-      .map((m) => ({
-        user_id: m.user_id, priority: 100, enabled: true, max_concurrent_calls: null,
-      }));
+    agents = (await operatorsOrNone(config, workspaceId)).map((m) => ({
+      user_id: m.user_id, priority: 100, enabled: true, max_concurrent_calls: null,
+    }));
   }
 
   const ids = agents.map((a) => a.user_id);
@@ -216,13 +235,63 @@ function isAvailable(p: PresenceRow | undefined, agent: AgentRow): boolean {
   return true;
 }
 
+/**
+ * Whose turn it is: the first available operator after the last one picked,
+ * in the rotation of every eligible operator (highest priority first), so
+ * someone who went away since keeps their place and the turn goes on from
+ * there. The start of the rotation when nobody was picked yet.
+ */
+function nextInRotation(agents: AgentRow[], canTake: (a: AgentRow) => boolean, lastUserId: string | null): string | null {
+  const rotation = [...agents].sort((a, b) =>
+    (a.priority !== b.priority ? b.priority - a.priority : a.user_id.localeCompare(b.user_id)));
+  // An operator who left the workspace since: the turn goes to the next id.
+  const at = rotation.findIndex((a) => a.user_id === lastUserId);
+  const start = !lastUserId ? 0
+    : at >= 0 ? at + 1
+      : Math.max(0, rotation.findIndex((a) => a.user_id.localeCompare(lastUserId) > 0));
+  for (let i = 0; i < rotation.length; i++) {
+    const agent = rotation[(start + i) % rotation.length];
+    if (canTake(agent)) return agent.user_id;
+  }
+  return null;
+}
+
+/**
+ * The key of a queue entry's metadata that names the operator the workspace's
+ * own rotation (a call without a department) picked for it. The newest entry
+ * that has one is the rotation's memory, as `cc_routing_state` is a
+ * department's; who answered in the end does not move the rotation.
+ */
+const ROUND_ROBIN_PICK = 'round_robin_pick';
+
+async function lastWorkspacePick(config: ServerConfig, workspaceId: string): Promise<string | null> {
+  const { data, error } = await getServiceClient(config)
+    .from('call_queue_entries')
+    .select('metadata')
+    .eq('workspace_id', workspaceId)
+    .eq('routing_mode', 'round_robin')
+    .not(`metadata->>${ROUND_ROBIN_PICK}`, 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) console.warn('[call-routing] last pick unreadable:', error.message);
+  const pick = (data as { metadata?: Record<string, unknown> | null } | null)?.metadata?.[ROUND_ROBIN_PICK];
+  return typeof pick === 'string' ? pick : null;
+}
+
+/**
+ * The operator a call goes to by the mode, or null for everyone (broadcast,
+ * or nobody available). [exceptUserId] is never picked: the operator handing
+ * the call over.
+ */
 export async function pickAgentForDepartment(
   config: ServerConfig,
-  args: { workspaceId: string; departmentId: string | null; mode: RoutingMode },
+  args: { workspaceId: string; departmentId: string | null; mode: RoutingMode; exceptUserId?: string | null },
 ): Promise<string | null> {
   const { workspaceId, departmentId, mode } = args;
   const { agents, presence } = await fetchEligibleAgents(config, workspaceId, departmentId);
-  const available = agents.filter((a) => isAvailable(presence.get(a.user_id), a));
+  const canTake = (a: AgentRow) => a.user_id !== args.exceptUserId && isAvailable(presence.get(a.user_id), a);
+  const available = agents.filter(canTake);
   if (!available.length) return null;
   if (mode === 'broadcast') return null;
 
@@ -242,45 +311,69 @@ export async function pickAgentForDepartment(
   }
 
   if (mode === 'round_robin') {
+    if (!departmentId) return nextInRotation(agents, canTake, await lastWorkspacePick(config, workspaceId));
     const sb = getServiceClient(config);
-    let lastUid: string | null = null;
-    if (departmentId) {
-      const { data: dept } = await sb
-        .from('workspace_departments')
-        .select('cc_routing_state')
-        .eq('workspace_id', workspaceId)
-        .eq('id', departmentId)
-        .maybeSingle();
-      lastUid = (dept?.cc_routing_state as RoutingState | null)?.last_round_robin_user_id || null;
-    }
-    available.sort((a, b) => {
-      if (a.priority !== b.priority) return b.priority - a.priority;
-      return a.user_id.localeCompare(b.user_id);
-    });
-    let next = available[0];
-    if (lastUid) {
-      const idx = available.findIndex((a) => a.user_id === lastUid);
-      if (idx >= 0) next = available[(idx + 1) % available.length];
-    }
-    if (departmentId) {
-      const { data: dept } = await sb
-        .from('workspace_departments')
-        .select('cc_routing_state')
-        .eq('workspace_id', workspaceId)
-        .eq('id', departmentId)
-        .maybeSingle();
-      const state: RoutingState = (dept?.cc_routing_state as RoutingState | null) || {};
-      state.last_round_robin_user_id = next.user_id;
-      state.last_round_robin_at = new Date().toISOString();
-      await sb
-        .from('workspace_departments')
-        .update({ cc_routing_state: state })
-        .eq('workspace_id', workspaceId)
-        .eq('id', departmentId);
-    }
-    return next.user_id;
+    const { data: dept } = await sb
+      .from('workspace_departments')
+      .select('cc_routing_state')
+      .eq('workspace_id', workspaceId)
+      .eq('id', departmentId)
+      .maybeSingle();
+    const state: RoutingState = { ...((dept?.cc_routing_state as RoutingState | null) || {}) };
+    const next = nextInRotation(agents, canTake, state.last_round_robin_user_id || null);
+    state.last_round_robin_user_id = next;
+    state.last_round_robin_at = new Date().toISOString();
+    await sb
+      .from('workspace_departments')
+      .update({ cc_routing_state: state })
+      .eq('workspace_id', workspaceId)
+      .eq('id', departmentId);
+    return next;
   }
   return null;
+}
+
+/** How long a call handed over stays in the line: longer than any visitor waits for a colleague. */
+const HANDED_OVER_LINE_MS = 60 * 60_000;
+
+/**
+ * A call's queue entry after it was given to [agentId] (null: to everyone).
+ * With [handedOver], the call is in progress and changes hands: it is in the
+ * line again for whoever it went to, so their desk shows it and they can
+ * answer it. `accepted_at`, when it was first answered, is kept: it tells a
+ * call handed over from a new one (the queue ticker neither offers it to
+ * someone else nor counts it as missed), and no offer time runs on it.
+ */
+async function updateEntryOfCall(
+  config: ServerConfig,
+  args: { workspaceId: string; callSessionId: string; agentId: string | null; handedOver: boolean },
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const now = new Date();
+  const write = (row: Record<string, unknown>) => getServiceClient(config)
+    .from('call_queue_entries')
+    .update({ ...patch, assigned_agent_id: args.agentId, last_routing_at: now.toISOString(), ...row })
+    .eq('call_session_id', args.callSessionId)
+    .eq('workspace_id', args.workspaceId);
+  if (args.handedOver) {
+    const { error } = await write({
+      state: args.agentId ? 'offered' : 'queued',
+      offered_to_user_id: args.agentId,
+      offered_at: args.agentId ? now.toISOString() : null,
+      last_offer_expires_at: null,
+      expires_at: new Date(now.getTime() + HANDED_OVER_LINE_MS).toISOString(),
+    });
+    if (!error) return;
+    // A visitor has one place in the line per channel: theirs is a newer
+    // call's. The hand-over itself stands, and the phones ring for it.
+    console.warn('[call-routing] a call handed over is not in the line:', error.message);
+  }
+  await write({});
+}
+
+/** A call an operator already answered, changing hands. */
+function changesHands(call: CallSessionRow, previousAgentId: string | null, agentId: string | null): boolean {
+  return !isUnansweredCall(call) && !isTerminalCallState(call.state) && previousAgentId !== agentId;
 }
 
 export async function assignCallToAgent(
@@ -302,7 +395,6 @@ export async function assignCallToAgent(
       await assertAssignableAgent(config, {
         workspaceId: args.workspaceId,
         agentId: args.agentId,
-        departmentId: call.department_id || null,
       });
     } catch (e) { asRouting(e); }
   }
@@ -312,14 +404,12 @@ export async function assignCallToAgent(
     .eq('id', args.callSessionId)
     .eq('workspace_id', args.workspaceId);
   if (error) throw error;
-  await sb
-    .from('call_queue_entries')
-    .update({
-      assigned_agent_id: args.agentId,
-      last_routing_at: new Date().toISOString(),
-    })
-    .eq('call_session_id', args.callSessionId)
-    .eq('workspace_id', args.workspaceId);
+  await updateEntryOfCall(config, {
+    workspaceId: args.workspaceId,
+    callSessionId: args.callSessionId,
+    agentId: args.agentId,
+    handedOver: !!args.agentId && changesHands(call, previousAgentId, args.agentId),
+  }, {});
   // A held call that changed hands moves in both operators' counts.
   if (previousAgentId !== args.agentId) {
     await syncAgentActiveCallCount(config, args.workspaceId, previousAgentId);
@@ -427,7 +517,7 @@ export async function routeIncomingCall(
 
   const { data: queueRow } = await sb
     .from('call_queue_entries')
-    .select('id, routing_attempts')
+    .select('id, routing_attempts, metadata')
     .eq('call_session_id', args.callSessionId)
     .eq('workspace_id', args.workspaceId)
     .maybeSingle();
@@ -441,6 +531,10 @@ export async function routeIncomingCall(
         routing_mode: mode,
         routing_attempts: nextAttempts,
         last_routing_at: new Date().toISOString(),
+        // The workspace's rotation goes on from here (lastWorkspacePick).
+        ...(mode === 'round_robin' && !departmentId && agentId
+          ? { metadata: { ...((queueRow as QueueEntryRow).metadata || {}), [ROUND_ROBIN_PICK]: agentId } }
+          : {}),
       })
       .eq('id', (queueRow as QueueEntryRow).id);
   }
@@ -489,6 +583,88 @@ export async function routeIncomingCall(
   };
 }
 
+/** Unanswered picks passed on per ticker pass. */
+const PASS_ON_BATCH = 100;
+
+/**
+ * A call routed to one operator (the router's pick, or a colleague's) who did
+ * not answer within the queue's offer time (the control plane's
+ * `queue_offer_timeout_seconds`) is everyone's from then on: it belongs to
+ * nobody again and every other available operator's phone rings, as in
+ * broadcast. The queue ticker runs this on each pass. The entry, then the
+ * call, are each written only from what was read, so an answer in between
+ * wins. Returns how many were passed on.
+ */
+export async function passOnUnansweredPicks(config: ServerConfig, now: number = Date.now()): Promise<number> {
+  const sb = getServiceClient(config);
+  const cp = await loadCallControlPlane(config);
+  const pickedBefore = new Date(now - Math.max(5, cp.queue_offer_timeout_seconds || 25) * 1000).toISOString();
+  const { data, error } = await sb
+    .from('call_queue_entries')
+    .select('id, workspace_id, call_session_id, assigned_agent_id, channel')
+    .in('entry_source', CALL_CENTER_ENTRY_SOURCES as string[])
+    .in('state', ['queued', 'offered'])
+    .is('accepted_at', null)
+    .not('assigned_agent_id', 'is', null)
+    .lt('last_routing_at', pickedBefore)
+    .limit(PASS_ON_BATCH);
+  if (error || !data) return 0;
+  let passedOn = 0;
+  for (const entry of data as RoutedEntryRow[]) {
+    if (!entry.call_session_id) continue;
+    const { data: freed } = await sb
+      .from('call_queue_entries')
+      .update({ assigned_agent_id: null, last_routing_at: new Date(now).toISOString() })
+      .eq('id', entry.id)
+      .eq('assigned_agent_id', entry.assigned_agent_id)
+      .in('state', ['queued', 'offered'])
+      .is('accepted_at', null)
+      .lt('last_routing_at', pickedBefore)
+      .select('id')
+      .maybeSingle();
+    if (!freed) continue;
+    const { data: call } = await sb
+      .from('call_sessions')
+      .update({ assigned_agent_id: null })
+      .eq('id', entry.call_session_id)
+      .eq('workspace_id', entry.workspace_id)
+      .eq('assigned_agent_id', entry.assigned_agent_id)
+      .in('state', UNANSWERED_CALL_STATES as unknown as string[])
+      .select('id')
+      .maybeSingle();
+    if (!call) {
+      // Someone is answering it: should that not go through, it rings for the
+      // one it was routed to again, and the next pass sees it.
+      await sb
+        .from('call_queue_entries')
+        .update({ assigned_agent_id: entry.assigned_agent_id })
+        .eq('id', entry.id)
+        .is('assigned_agent_id', null)
+        .in('state', ['queued', 'offered'])
+        .is('accepted_at', null);
+      continue;
+    }
+    passedOn += 1;
+    await sb.from('call_events').insert({
+      call_session_id: entry.call_session_id,
+      event_type: 'call_routed',
+      actor_type: 'system',
+      actor_id: null,
+      payload: { agent_id: null, previous_agent_id: entry.assigned_agent_id, reason: 'pick_unanswered' },
+    });
+    await publishQueueEvent(config, entry.workspace_id, 'call_routed', { call_id: entry.call_session_id, agent_id: null });
+    // Their own phone was rung when the call was routed to them.
+    void ringOperators(config, {
+      workspaceId: entry.workspace_id,
+      callSessionId: entry.call_session_id,
+      agentId: null,
+      exceptUserId: entry.assigned_agent_id,
+      channel: entry.channel === 'video' ? 'video' : 'audio',
+    });
+  }
+  return passedOn;
+}
+
 export async function transferCall(
   config: ServerConfig,
   args: {
@@ -512,6 +688,8 @@ export async function transferCall(
     throw new RoutingException('call_not_active', 409);
   }
   const channel: Channel = call.call_type || 'audio';
+  /** Who is on the call now (or, of a waiting call, who passes it on). */
+  const handedOverBy = previousAgentId ?? args.actorId;
   if (args.toDepartmentId) {
     try { await assertDepartmentInWorkspace(config, args.workspaceId, args.toDepartmentId); }
     catch (e) { asRouting(e); }
@@ -521,7 +699,7 @@ export async function transferCall(
       await assertAssignableAgent(config, {
         workspaceId: args.workspaceId,
         agentId: args.toAgentId,
-        departmentId: args.toDepartmentId || call.department_id || null,
+        departmentId: args.toDepartmentId || null,
       });
     } catch (e) { asRouting(e); }
   }
@@ -560,11 +738,12 @@ export async function transferCall(
       if (!args.toAgentId) {
         assignedAgentId = await pickAgentForDepartment(config, {
           workspaceId: args.workspaceId, departmentId: targetDept, mode,
+          exceptUserId: handedOverBy,
         });
       }
     }
 
-    await sb
+    const { error: moveErr } = await sb
       .from('call_sessions')
       .update({
         assigned_agent_id: assignedAgentId,
@@ -576,16 +755,14 @@ export async function transferCall(
       })
       .eq('id', args.callSessionId)
       .eq('workspace_id', args.workspaceId);
+    if (moveErr) throw moveErr;
 
-    await sb
-      .from('call_queue_entries')
-      .update({
-        assigned_agent_id: assignedAgentId,
-        department_id: departmentId,
-        last_routing_at: new Date().toISOString(),
-      })
-      .eq('call_session_id', args.callSessionId)
-      .eq('workspace_id', args.workspaceId);
+    await updateEntryOfCall(config, {
+      workspaceId: args.workspaceId,
+      callSessionId: args.callSessionId,
+      agentId: assignedAgentId,
+      handedOver: changesHands(call, previousAgentId, assignedAgentId),
+    }, { department_id: departmentId });
 
     if (previousAgentId !== assignedAgentId) {
       await syncAgentActiveCallCount(config, args.workspaceId, previousAgentId);
@@ -608,13 +785,16 @@ export async function transferCall(
     await publishQueueEvent(config, args.workspaceId, 'call_transferred', {
       call_id: args.callSessionId, agent_id: assignedAgentId, department_id: departmentId,
     });
-    // Rings whoever it was transferred to: an agent by name, or the one the
-    // department's routing just picked. Answering joins the same room.
-    if (assignedAgentId && assignedAgentId !== args.actorId && (channel === 'audio' || channel === 'video')) {
+    // Rings whoever it was transferred to: an agent by name, the one the
+    // department's routing just picked, or every available agent when it
+    // picked nobody (broadcast, or nobody of the department is free), but the
+    // one handing it over. Answering joins the same room.
+    if (assignedAgentId !== args.actorId && (channel === 'audio' || channel === 'video')) {
       void ringOperators(config, {
         workspaceId: args.workspaceId,
         callSessionId: args.callSessionId,
         agentId: assignedAgentId,
+        exceptUserId: handedOverBy,
         channel,
       });
     }

@@ -5,12 +5,13 @@
  *
  * Express-only (no edge functions). The source side reuses the SECURITY
  * DEFINER helpers already used by the admin backup path
- * (admin_export_schema_ddl / admin_list_export_tables / admin_export_table);
+ * (admin_export_schema_ddl / admin_list_export_tables / admin_export_table_page);
  * the target side is a plain `pg` connection driven by the platform admin.
  */
 import { Client } from 'pg';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ARCHIVE_SCHEMA, archiveKey, fetchArchiveTables } from './archiveExport.js';
+import { exportTablePages } from './tableExport.js';
 
 export const PAGE_SIZE = 500;
 const INSERT_BATCH = 200;
@@ -58,32 +59,50 @@ export function describeTargetError(err: unknown): { code: string; detail: strin
   return { code: 'target_connect_failed', detail };
 }
 
+/** node-postgres's own `ssl=` parameter, as an sslmode. */
+const SSL_FLAG: Record<string, string | undefined> = { true: 'require', '1': 'require', 'no-verify': 'no-verify', false: 'disable', '0': 'disable' };
+
+/**
+ * The connection strings to try, in order. sslmode means what it means in
+ * libpq (server/db/pool.ts does the same for DATABASE_URL): node-postgres
+ * reads `require` and `prefer` as verify-full, which refuses the self-signed
+ * certificate a self-hosted server usually has. What the string says wins
+ * over the client's own options, so it is said in the string.
+ */
+function targetAttempts(connectionString: string): string[] {
+  const at = connectionString.indexOf('?');
+  const base = at < 0 ? connectionString : connectionString.slice(0, at);
+  const query = at < 0 ? '' : connectionString.slice(at + 1);
+  const params = new URLSearchParams(query);
+  const rest = query.split('&').filter((p) => p && !/^(ssl|sslmode|uselibpqcompat)=/i.test(p));
+  const as = (mode: 'no-verify' | 'disable') => `${base}?${[...rest, `sslmode=${mode}`].join('&')}`;
+
+  const mode = (params.get('sslmode') || SSL_FLAG[params.get('ssl') ?? ''] || 'prefer').toLowerCase();
+  if (mode === 'disable') return [as('disable')];
+  // A certificate authority of its own asks for a check against it.
+  if (!params.has('sslrootcert')) {
+    if (mode === 'require' || mode === 'no-verify') return [as('no-verify')];
+    if (mode === 'prefer' || mode === 'allow') return [as('no-verify'), as('disable')];
+  }
+  return [connectionString];
+}
+
+async function openTarget(connectionString: string): Promise<Client> {
+  const client = new Client({ connectionString, statement_timeout: 300_000, connectionTimeoutMillis: 15_000 });
+  await client.connect();
+  return client;
+}
+
 export async function connectTarget(connectionString: string): Promise<Client> {
-  const trimmed = connectionString.trim();
-  const disableSsl = /sslmode=disable/i.test(trimmed);
-  const client = new Client({
-    connectionString: trimmed,
-    // Self-hosted instances usually terminate TLS with a self-signed cert.
-    ssl: disableSsl ? undefined : { rejectUnauthorized: false },
-    statement_timeout: 300_000,
-    connectionTimeoutMillis: 15_000,
-  });
+  const [first, plain] = targetAttempts(connectionString.trim());
   try {
-    await client.connect();
+    return await openTarget(first);
   } catch (err) {
-    const { code } = describeTargetError(err);
     // Only a TLS negotiation problem is worth a second, plaintext attempt —
     // retrying an unreachable host just doubles the wait before the error.
-    if (disableSsl || code !== 'target_tls_error') throw err;
-    const plain = new Client({
-      connectionString: trimmed,
-      statement_timeout: 300_000,
-      connectionTimeoutMillis: 15_000,
-    });
-    await plain.connect();
-    return plain;
+    if (!plain || describeTargetError(err).code !== 'target_tls_error') throw err;
+    return openTarget(plain);
   }
-  return client;
 }
 
 export async function inspectTarget(connectionString: string) {
@@ -301,6 +320,19 @@ export async function runSelfhostMigration(
       emit({ type: 'warn', message: 'session_replication_role unavailable — relying on ON CONFLICT ordering' });
     });
 
+    // All at once and before the first row is copied: a table cannot be
+    // emptied without the tables that refer to it, so emptying them one by one
+    // on the way would take rows that were just copied.
+    if (options.truncateTarget) {
+      const { rows } = await target.query<{ name: string }>(
+        `select format('%I.%I', n.nspname, c.relname) as name
+           from pg_class c join pg_namespace n on n.oid = c.relnamespace
+          where c.relkind = 'r' and (n.nspname, c.relname) in (select * from unnest($1::text[], $2::text[]))`,
+        [work.map((w) => w.schema), work.map((w) => w.table)],
+      );
+      if (rows.length > 0) await target.query(`truncate table ${rows.map((r) => r.name).join(', ')} cascade`);
+    }
+
     let index = 0;
     let totalRows = 0;
     for (const { schema, table } of work) {
@@ -322,26 +354,10 @@ export async function runSelfhostMigration(
         continue;
       }
 
-      if (options.truncateTarget) {
-        await target
-          .query(`truncate table ${qualified} cascade`)
-          .catch((e) => emit({ type: 'warn', message: `truncate ${label}: ${e.message}` }));
-      }
-
       const types = await targetColumnTypes(target, table, schema);
       let rowsCopied = 0;
 
-      for (let offset = 0; ; offset += PAGE_SIZE) {
-        const { data, error } = await sb.rpc('admin_export_table', {
-          _actor_user_id: actorId,
-          _table: label,
-          _limit: PAGE_SIZE,
-          _offset: offset,
-        });
-        if (error) throw new Error(`${label}: ${error.message}`);
-        const page = (data as Record<string, unknown>[] | null) ?? [];
-        if (page.length === 0) break;
-
+      for await (const page of exportTablePages(sb, actorId, label, PAGE_SIZE)) {
         for (let i = 0; i < page.length; i += INSERT_BATCH) {
           const batch = page.slice(i, i + INSERT_BATCH);
           const columns = Object.keys(batch[0]).filter((c) => types.has(c));
@@ -363,8 +379,6 @@ export async function runSelfhostMigration(
             emit({ type: 'warn', message: `${label}: ${(e as Error).message}` });
           }
         }
-
-        if (page.length < PAGE_SIZE) break;
       }
 
       totalRows += rowsCopied;

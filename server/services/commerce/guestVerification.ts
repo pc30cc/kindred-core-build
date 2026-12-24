@@ -57,7 +57,7 @@ export async function startGuestOrderVerification(config: ServerConfig, input: S
   // plan. Without them the store is not asked and no code is sent.
   assertPermission(connection, 'orders');
   await assertEntitled(config, input.workspaceId, 'orders');
-  const connector = resolveConnector(connection.provider_type, { origin: connection.approved_origin, installationId: connection.installation_id, secret, protocolVersion: connection.protocol_version ?? null });
+  const connector = resolveConnector(connection.provider_type, { origin: connection.approved_origin, baseUrl: connection.store_id, installationId: connection.installation_id, secret, protocolVersion: connection.protocol_version ?? null });
   const ctx: CommerceConnectorContext = {
     workspaceId: input.workspaceId, connectionId: connection.id, installationId: connection.installation_id,
     capabilities: connection.capabilities as CommerceConnectorContext['capabilities'], correlationId: `guest-verify-${input.externalOrderId}`, deadlineAt: Date.now() + 8000,

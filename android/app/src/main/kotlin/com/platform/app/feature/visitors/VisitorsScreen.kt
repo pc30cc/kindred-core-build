@@ -71,6 +71,7 @@ import com.platform.app.ui.components.SearchState
 import com.platform.app.ui.components.SkeletonList
 import com.platform.app.ui.components.StatusPill
 import com.platform.app.ui.components.bidiContent
+import com.platform.app.ui.components.pullable
 import com.platform.app.ui.components.countryMarkOf
 import com.platform.app.ui.design.Radius
 import com.platform.app.ui.design.Size
@@ -180,9 +181,9 @@ fun VisitorsScreen(
                         icon = InsightGlyph.Globe,
                         title = StrInsights.visitorsEmptyTitle(language),
                         body = StrInsights.visitorsEmptyBody(language),
-                        modifier = Modifier.testTag(A11y.VISITORS_EMPTY),
+                        modifier = Modifier.pullable().testTag(A11y.VISITORS_EMPTY),
                     )
-                    rows.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    rows.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.pullable()) {
                         EmptyState(icon = Icons.Filled.Search, title = StrInsights.visitorsNoResults(language), body = null)
                         ChoiceButton(
                             label = StrInsights.visitorsClearFilters(language),

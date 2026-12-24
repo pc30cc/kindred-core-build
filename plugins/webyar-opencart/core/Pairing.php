@@ -124,14 +124,26 @@ final class Pairing {
 			throw new \RuntimeException((string)($json['error'] ?? 'exchange_failed'));
 		}
 
+		// A newly connected store starts with its widget off, and its settings
+		// row says so: without one it would run on the default store's value,
+		// which OpenCart merges into every store.
+		if ($this->settings->get((int)$record['store_id'], 'conn') === null && $this->settings->get((int)$record['store_id'], 'widget') === null) {
+			$this->settings->set((int)$record['store_id'], 'widget', '0');
+		}
+
 		$this->settings->set((int)$record['store_id'], 'conn', Connection::toRecord((int)$record['store_id'], $json, (string)$json['installationSecret'], $this->localKey, (string)$record['store_url'], (string)$record['app_base'], (string)$record['api_base']));
 
 		return (int)$record['store_id'];
 	}
 
-	/** Tells Web Yar (best effort) and forgets the credential locally regardless. */
-	public function disconnect(int $storeId): void {
-		$record = $this->settings->get($storeId, 'conn');
+	/**
+	 * Tells Web Yar (best effort) and forgets the credential locally regardless.
+	 *
+	 * @param array<string,mixed>|null $record the store's connection record when
+	 *        the caller already holds it; read from the settings otherwise
+	 */
+	public function disconnect(int $storeId, ?array $record = null): void {
+		$record = $record ?? $this->settings->get($storeId, 'conn');
 		$conn = is_array($record) ? Connection::fromRecord($record, $this->localKey) : null;
 
 		if ($conn) {

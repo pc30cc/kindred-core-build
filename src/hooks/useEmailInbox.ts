@@ -62,10 +62,11 @@ function filterKeyOf(opts: ThreadFilter): string {
 /**
  * A thread body's cache version. Bodies never change once sent; only new or
  * deleted messages change what a thread shows, so read/star label changes do
- * not force a re-download.
+ * not force a re-download. The leading `r1` is the shape of what is kept: a
+ * body stored before messages carried Reply-To is read again.
  */
 export function threadBodyVersion(thread: Pick<EmailThreadSummary, 'messageCount' | 'lastMessageAt'>): string | null {
-  return thread.messageCount != null ? `${thread.messageCount}|${thread.lastMessageAt ?? ''}` : null;
+  return thread.messageCount != null ? `r1|${thread.messageCount}|${thread.lastMessageAt ?? ''}` : null;
 }
 
 /** The server says this mailbox is gone (disconnected / revoked): drop what this device kept. */
@@ -245,11 +246,20 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
     let everOpened = false;
     let subscription: RealtimeSubscription | undefined;
     let debounce: ReturnType<typeof setTimeout> | undefined;
+    let checking = false;
+    let changedMeanwhile = false;
 
     const onChanged = () => {
       if (debounce) return;
+      // The check that is running may have read the cursor before this change
+      // (and holds the lock): one more follows it.
+      if (checking) {
+        changedMeanwhile = true;
+        return;
+      }
       debounce = setTimeout(() => {
         debounce = undefined;
+        checking = true;
         void asLeader(scope, async () => {
           const cursor = (await readEntry<string>(cursorKey(scope)))?.value;
           if (!cursor) {
@@ -284,6 +294,11 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
           } catch (err) {
             forgetOnRevoked(err, scope);
           }
+        }).finally(() => {
+          checking = false;
+          if (!changedMeanwhile || cancelled) return;
+          changedMeanwhile = false;
+          onChanged();
         });
       }, 1_500);
     };

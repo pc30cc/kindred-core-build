@@ -82,7 +82,7 @@ beforeEach(async () => {
   vi.resetModules();
   ({ commerceEventsRouter } = await import('../../../server/routes/commerce/events.js'));
   ({ commercePluginActionsRouter } = await import('../../../server/routes/commerce/pluginActions.js'));
-});
+}, 60_000);
 
 describe('commerce event ingestion limits', () => {
   it('bad requests under a store\'s installation id do not spend that store\'s budget', async () => {

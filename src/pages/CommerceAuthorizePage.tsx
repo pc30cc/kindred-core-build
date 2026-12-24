@@ -109,7 +109,7 @@ export default function CommerceAuthorizePage() {
         <CardHeader>
           <CardTitle>{t(isWhmcs ? 'commerceAuthorize.whmcs.title' : opencart ? 'commerceAuthorize.titleOpencart' : 'commerceAuthorize.title')}</CardTitle>
           <CardDescription>
-            {t(isWhmcs ? 'commerceAuthorize.whmcs.description' : 'commerceAuthorize.description', { origin: opencart && pairing.storeUrl ? pairing.storeUrl : pairing.requestedOrigin })}
+            {t(isWhmcs ? 'commerceAuthorize.whmcs.description' : 'commerceAuthorize.description', { origin: (!isWhmcs && pairing.storeUrl) || pairing.requestedOrigin })}
           </CardDescription>
           {opencart && <p className="text-xs text-muted-foreground">{t('commerceAuthorize.opencartNote')}</p>}
         </CardHeader>

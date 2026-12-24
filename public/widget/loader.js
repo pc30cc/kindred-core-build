@@ -449,7 +449,19 @@
     if (!lazyAssertion) _commerceSession = { apiBase: apiBase, workspaceId: workspaceId, token: token };
     if (_commerceBound) return;   // defence in depth; bootstrap() is not re-entered today
     var assertion = lazyAssertion || attr("data-commerce-assertion");
-    if (!assertion || !apiBase || !workspaceId || !token) return;
+    if (!apiBase || !workspaceId || !token) return;
+    // WooCommerce's page says "signed out" by carrying no assertion: a browser
+    // linked on an earlier page, in any tab, then has its link ended. A lazy
+    // store answers that itself (below), and WHMCS re-checks its session on
+    // every private read.
+    if (!lazyAssertion && !attr("data-commerce-context-url")) {
+      try {
+        var local = window.localStorage;
+        if (!assertion) { if (local.getItem(COMMERCE_LINKED_KEY + workspaceId)) endCommerceLink(local); }
+        else if (assertion.indexOf("whmcs1.") !== 0) local.setItem(COMMERCE_LINKED_KEY + workspaceId, "1");
+      } catch (_) {}
+    }
+    if (!assertion) return;
     // WHMCS profile data can change without a new grant. Reconcile each page;
     // the server writes only when data actually changed.
     var binding = assertion.indexOf("whmcs1.") === 0 ? null : attr("data-commerce-binding");
@@ -507,7 +519,20 @@
   // and now reports nobody signed in (logout) has its link ended, so the
   // previous customer's orders are not answered in this chat.
   var _commerceContextChecked = false;
+  // The mark of a browser that was linked, by workspace: in sessionStorage by
+  // a lazy store, in localStorage by a page that carries its assertion.
   var COMMERCE_LINKED_KEY = "gs:commerce-linked:";
+  function endCommerceLink(storage) {
+    var ws = _commerceSession.workspaceId;
+    // The mark goes only once the link is ended: a failed unlink is asked
+    // again on the next page, never forgotten.
+    recoverPost(_commerceSession.apiBase + "/api/widget/commerce/identity/unlink", { workspaceId: ws }, _commerceSession.token)
+      .then(function (r) {
+        // A storage that throws ends in the catch below.
+        if (r.ok) storage.removeItem(COMMERCE_LINKED_KEY + ws);
+      })
+      .catch(function () {});
+  }
   function commerceContextOnOpen() {
     if (_commerceContextChecked || !_commerceSession) return;
     var raw = attr("data-commerce-context-url");
@@ -532,16 +557,7 @@
           }
           var wasLinked = false;
           try { wasLinked = window.sessionStorage.getItem(storageKey) === "1"; } catch (_) {}
-          if (ctx.signed_in === false && wasLinked) {
-            // The mark goes only once the link is ended: a failed unlink is
-            // asked again on the next page, never forgotten.
-            recoverPost(_commerceSession.apiBase + "/api/widget/commerce/identity/unlink", { workspaceId: ws }, _commerceSession.token)
-              .then(function (r) {
-                // A storage that throws ends in the catch below.
-                if (r.ok) window.sessionStorage.removeItem(storageKey);
-              })
-              .catch(function () {});
-          }
+          if (ctx.signed_in === false && wasLinked) endCommerceLink(window.sessionStorage);
         })
         .catch(function () { /* offline or blocked — stay anonymous */ });
     } catch (_) { /* no fetch — stay anonymous */ }

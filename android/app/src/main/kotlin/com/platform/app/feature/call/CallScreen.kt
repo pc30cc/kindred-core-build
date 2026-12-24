@@ -399,6 +399,9 @@ private fun Controls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Space.xl),
     ) {
+        // From the answer on, not only once the visitor is in the room: the
+        // microphone and the camera may be on before they are.
+        val answered = phase == CallPhase.Connecting || phase == CallPhase.Connected
         if (phase.isLive) {
             Row(
                 Modifier.fillMaxWidth().widthIn(max = 420.dp),
@@ -414,10 +417,10 @@ private fun Controls(
                     label = Str.mute(language),
                     tag = A11y.CALL_MUTE,
                     on = muted,
-                    // Nothing to mute until there is somebody on the line. The
-                    // controls are drawn while the invitation rings so the screen
-                    // does not rearrange itself the instant it is answered.
-                    enabled = phase == CallPhase.Connected,
+                    // Nothing to mute until the call is answered. The controls
+                    // are drawn while the invitation rings so the screen does
+                    // not rearrange itself the instant it is.
+                    enabled = answered,
                     onClick = onToggleMute,
                 )
 
@@ -430,7 +433,7 @@ private fun Controls(
                         label = Str.camera(language),
                         tag = A11y.CALL_CAMERA,
                         on = !cameraOn,
-                        enabled = phase == CallPhase.Connected,
+                        enabled = answered,
                         onClick = onToggleCamera,
                     )
                 } else {
@@ -439,7 +442,7 @@ private fun Controls(
                         label = Str.speaker(language),
                         tag = A11y.CALL_SPEAKER,
                         on = speakerOn,
-                        enabled = phase == CallPhase.Connected,
+                        enabled = answered,
                         onClick = onToggleSpeaker,
                     )
                 }

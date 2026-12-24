@@ -115,6 +115,11 @@ Verification (both directions, symmetric implementation):
 - A modified body after signing changes `sha256(body)`, which changes the
   signature input, which fails verification — there is no separate
   "trust the body" path.
+- The WordPress plugin reads the reason Web Yar names, not the status alone
+  (1.2.7+): `bad_signature`, `unknown_installation` and
+  `commerce_not_connected` ask the owner to connect again, `clock_skew` asks
+  for the server's clock to be corrected and is sent again later, `replay` is
+  sent again and says nothing.
 
 ## SSRF protection (Commerce Gateway → merchant origin)
 
@@ -124,7 +129,9 @@ The Commerce Gateway reuses `shared/net/hostGuard.ts` unmodified:
 - Exactly one **approved origin** per installation (scheme+host+port),
   captured at pairing time and re-validated on every call — no
   per-request caller-supplied URL, no path traversal past the plugin's
-  fixed `/wp-json/webyar/v1/*` routes.
+  fixed `/wp-json/webyar/v1/*` routes. The folder a shop is installed in is
+  captured at pairing time too, as a plain path on that origin
+  (`normalizeStoreBaseUrl`); an address on any other origin is not used.
 - Hostname block-list (`localhost`, `*.internal`, cloud metadata hosts)
   plus IPv4/IPv6 private/loopback/link-local/multicast/reserved ranges,
   enforced both syntactically and after DNS resolution (`checkOutboundUrl`
@@ -156,7 +163,43 @@ Web Yar verifies signature, installation, audience, expiry, and nonce
 current widget visitor session (`server/services/widget/visitorIdentity.ts`
 cookie). A tampered, expired, wrong-audience, or replayed assertion is
 rejected outright; the browser is never trusted to submit a raw
-`customer_id`.
+`customer_id`. An assertion without a customer id names nobody and is refused.
+
+### Which contact a signed-in customer gets
+
+One rule for WooCommerce, OpenCart and WHMCS
+(`server/services/commerce/storeContact.ts`, `whmcs/contact.ts`). The
+assertion proves **which customer of the store** is signed in. The e-mail and
+phone of the profile are what the customer typed in the shop, so they are
+claims, like an address typed in the chat
+(`server/services/widget/claimedIdentity.ts`).
+
+1. A returning customer is found by the store's id only: the contact whose
+   metadata carries it, `store_customer:<installation id>` = the customer id
+   (WHMCS: `whmcs_installation_id` / `whmcs_user_id`). When no contact carries
+   it yet, a browser this customer signed in on before keeps its contact, and
+   on another one the customer's earlier `commerce_customer_links` rows of the
+   same connection lead to the contact of one of their visitors
+   (`customerLinks.ts`). Otherwise it is the visitor's own contact, else a new
+   one.
+2. The e-mail and phone are written on that contact, marked
+   `metadata.unverified_email` / `unverified_phone`. A value another contact
+   holds stays in metadata only, where the team sees it. Neither ever selects a
+   contact. Only an explicit `email_verified: true` in the assertion (additive;
+   WHMCS sends it from addon 1.2.4, the shop plugins do not) proves the e-mail.
+3. A contact of another customer of the same installation is never used, and a
+   value the contact has proven is not turned back into a claim.
+4. When another customer signs in on the same browser, WooCommerce gives this
+   visitor the new customer's contact and leaves the earlier contact its
+   conversations; OpenCart and WHMCS ask the page for a fresh visitor.
+
+Signing out of the store ends the link. A page of a signed-out shopper
+carries no assertion; when an earlier page of the same browser carried one,
+the widget asks Web Yar on that page to end the link
+(`POST /api/widget/commerce/identity/unlink`, which acts on the calling
+visitor's own links only) and keeps asking on later pages until it is done.
+The model's history before that moment is dropped. The link also ends by
+itself at most 24 hours after the last page that carried an assertion.
 
 ### Direct providers (OpenCart): lazy, session-bound identity
 
@@ -222,7 +265,10 @@ visitor supplies order number + email/phone, the WooCommerce connector's
 `verifyOrderContactMatch()` confirms it against the live order (masked
 comparison only — the raw values never appear in a tool result before
 verification), and only on a match does Web Yar issue the real OTP through
-the Generic Verification Core. Order number alone is never sufficient.
+the Generic Verification Core. Order number alone is never sufficient. A
+phone is compared as its digits in full, in the order's country (else the
+shop's), however either side wrote it: `0912…`, `+98912…`, Persian digits
+(1.2.7+). An order without the contact asked about matches nothing.
 
 ## Fail-closed rules
 

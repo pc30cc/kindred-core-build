@@ -54,19 +54,29 @@ export default function AdminNotificationsPage() {
     if (data?.settings) setDraft(data.settings);
   }, [data?.settings]);
 
-  const dirty = useMemo(() => {
-    if (!draft || !data?.settings) return false;
-    return JSON.stringify(draft) !== JSON.stringify(data.settings);
+  /**
+   * The settings that differ from the saved ones, and all a save sends: one
+   * nobody touched keeps following the shipped defaults, or what another
+   * admin saved meanwhile.
+   */
+  const changes = useMemo<Partial<PushPlatformSettings>>(() => {
+    const saved = data?.settings;
+    if (!draft || !saved) return {};
+    return Object.fromEntries(
+      Object.entries(draft).filter(
+        ([key, value]) => JSON.stringify(value) !== JSON.stringify(saved[key as keyof PushPlatformSettings]),
+      ),
+    );
   }, [draft, data?.settings]);
+  const dirty = Object.keys(changes).length > 0;
 
   const set = (patch: Partial<PushPlatformSettings>) =>
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
 
   const onSave = async () => {
-    if (!draft) return;
-    const { updated_at, ...payload } = draft;
+    if (!dirty) return;
     try {
-      await save.mutateAsync(payload);
+      await save.mutateAsync(changes);
       toast({ title: t('admin.notifications.common.saved') });
     } catch (e) {
       toast({

@@ -41,9 +41,10 @@ that wraps, so kept calls never hold others back.
   operator acts, not when anyone is in the room, and an operator may act on
   a call still live on the server after the people left. That covers
   `call_accepted`, `call_takeover` and `call_assigned_on_accept` (an accept
-  of an `active` call is a takeover), `call_transfer_requested` and
-  `call_transferred` (written in the same request, before the colleague
-  joins), `operator_note_added`, `call_marked_spam`, `call_unmarked_spam`
+  of an `active` call is a takeover, except one that says `takeover: false`,
+  as a phone answering a ring does: that is refused with a 409),
+  `call_transfer_requested` and `call_transferred` (written in the same
+  request, before the colleague joins), `operator_note_added`, `call_marked_spam`, `call_unmarked_spam`
   and recording changes. An operator who really joins shows as
   `lk.participant_joined`. LiveKit's egress events are left out too (an
   egress ends after its upload, after the room). Never before `connected_at` (else

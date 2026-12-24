@@ -85,33 +85,41 @@ export function isRobotsRedirectAllowed(candidate: string, root: URL, origin: st
   return rootPortDefault && candPortDefault;
 }
 
+interface RobotsGroup { agents: string[]; allow: string[]; disallow: string[] }
+
+/**
+ * The rules that are ours (RFC 9309). A group is the User-agent lines that
+ * stand together and the rules after them, up to the next User-agent line:
+ * blank lines, comments and other records (Crawl-delay, Sitemap) neither end
+ * it nor belong to it. Every group that names us counts; only when none does,
+ * those for everyone ('*').
+ */
 function parseRobotsInternal(body: string, userAgent: string): { allow: string[]; disallow: string[] } {
-  if (!body) return { allow: [], disallow: [] };
   const ua = userAgent.toLowerCase();
-  const lines = body.split(/\r?\n/);
-  const groups: { agents: string[]; allow: string[]; disallow: string[] }[] = [];
-  let cur: { agents: string[]; allow: string[]; disallow: string[] } | null = null;
-  for (const raw of lines) {
-    const line = raw.replace(/#.*/, '').trim();
-    if (!line) { cur = null; continue; }
+  const groups: RobotsGroup[] = [];
+  let cur: RobotsGroup | null = null;
+  let hasRule = false;
+  for (const raw of body.split(/\r\n?|\n/)) {
+    const line = raw.replace(/#.*/, '');
     const idx = line.indexOf(':');
     if (idx < 0) continue;
     const k = line.slice(0, idx).trim().toLowerCase();
     const v = line.slice(idx + 1).trim();
     if (k === 'user-agent') {
-      if (!cur) { cur = { agents: [], allow: [], disallow: [] }; groups.push(cur); }
-      cur.agents.push(v.toLowerCase());
-    } else if (cur && k === 'allow') {
-      cur.allow.push(v);
-    } else if (cur && k === 'disallow') {
-      cur.disallow.push(v);
-    } else { cur = null; }
+      if (!cur || hasRule) {
+        cur = { agents: [], allow: [], disallow: [] };
+        groups.push(cur);
+        hasRule = false;
+      }
+      if (v) cur.agents.push(v.toLowerCase());
+    } else if (cur && (k === 'allow' || k === 'disallow')) {
+      cur[k].push(v);
+      hasRule = true;
+    }
   }
-  // Pick the matching group (UA-specific wins, else *).
-  const specific = groups.find((g) => g.agents.some((a) => a !== '*' && ua.includes(a)));
-  const wildcard = groups.find((g) => g.agents.includes('*'));
-  const pick = specific || wildcard;
-  return pick ? { allow: pick.allow, disallow: pick.disallow } : { allow: [], disallow: [] };
+  const named = groups.filter((g) => g.agents.some((a) => a !== '*' && ua.includes(a)));
+  const ours = named.length ? named : groups.filter((g) => g.agents.includes('*'));
+  return { allow: ours.flatMap((g) => g.allow), disallow: ours.flatMap((g) => g.disallow) };
 }
 
 export function isPathAllowedByRobots(path: string, rules: { allow: string[]; disallow: string[] }): boolean {

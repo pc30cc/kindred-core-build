@@ -9,6 +9,8 @@
  *
  * Locked invariants implemented here:
  *  - durable idempotent run creation (operation key + canonical request hash);
+ *  - ENFORCED: only an open run with an ACTIVE reservation above 0 pays for
+ *    more work; a repeat of a finished or unfunded one is a run of its own;
  *  - immutable usage ingestion (insert-only, conflicts flagged, never merged);
  *  - pricing snapshot: sell multiplier + billing FX frozen at run start, rate
  *    card + provider-currency FX resolved per usage event;
@@ -16,7 +18,7 @@
  *    and never lets a run spend past the reservable balance.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import * as D from './decimal.js';
@@ -77,6 +79,10 @@ export interface AiRunContext {
   /** USD → IRR, frozen for the whole run. */
   billingFxRate: string;
   billingFxId: string | null;
+  /**
+   * Work the balance covers only in part: the platform takes the rest
+   * (CAP_AND_ABSORB), or it does not start (HALT_BILLABLE_EXECUTION).
+   */
   overagePolicy: 'CAP_AND_ABSORB' | 'HALT_BILLABLE_EXECUTION';
   billingCycleId: string;
   /** running totals, kept as decimal strings */
@@ -137,12 +143,42 @@ interface BeginRunRow {
   overage_policy?: AiRunContext['overagePolicy'] | null;
   billing_quality?: string | null;
   status?: string | null;
+  mode?: string | null;
+}
+
+/** A run in any other status is closed, or being closed: it takes no more work. */
+const OPEN_RUN_STATUSES = new Set(['RUNNING', 'USAGE_RECORDED']);
+
+/**
+ * ENFORCED: what the run `ai_begin_run` returned is worth.
+ *  - `unreserved`: open, nothing reserved yet (a new run): reserve now;
+ *  - `funded`: open, with an ACTIVE reservation above 0 (a retry of an
+ *    operation still in progress): it resumes;
+ *  - `spent`: finished, never funded, or opened while billing was not
+ *    enforced. It never counts as paid for.
+ */
+async function runFunding(config: ServerConfig, run: BeginRunRow): Promise<'unreserved' | 'funded' | 'spent'> {
+  if (run.status && !OPEN_RUN_STATUSES.has(run.status)) return 'spent';
+  if (run.mode && run.mode !== 'ENFORCED') return 'spent';
+  if (!run.reservation_id) return 'unreserved';
+  const { data, error } = await getServiceClient(config)
+    .from('workspace_ai_reservations')
+    .select('amount, state')
+    .eq('id', run.reservation_id)
+    .maybeSingle();
+  if (error) throw new AiBillingError('billing_internal_error', String(error.message), 500);
+  const row = data as { amount?: unknown; state?: unknown } | null;
+  return row?.state === 'ACTIVE' && D.fromString(String(row.amount ?? '0')) > 0n ? 'funded' : 'spent';
 }
 
 /**
  * Opens (or resumes) the run for one business operation.
  * Same key + same hash → the SAME run resumes. Same key + different hash →
  * `idempotency_conflict`, never a silent reuse.
+ *
+ * ENFORCED: a run that can no longer pay (see runFunding) is not resumed. The
+ * work about to happen is new work, so it gets a run of its own, with its own
+ * balance check, reservation and settlement.
  */
 export async function beginAiRun(config: ServerConfig, args: BeginRunArgs): Promise<AiRunContext> {
   const sb = getServiceClient(config);
@@ -157,48 +193,55 @@ export async function beginAiRun(config: ServerConfig, args: BeginRunArgs): Prom
     if (!fx) throw new AiBillingError('billing_fx_not_configured', 'No USD→IRR exchange rate configured', 503);
   }
 
-  const { data, error } = await sb.rpc('ai_begin_run', {
-    p_workspace_id: args.workspaceId,
-    p_operation_key: args.operationKey,
-    p_request_hash: hash,
-    p_entry_point: args.entryPoint,
-    p_channel: args.channel ?? null,
-    p_conversation_id: args.conversationId ?? null,
-    p_mode: mode,
-    p_sell_policy_id: policy?.id ?? null,
-    p_sell_multiplier: policy?.multiplier ?? null,
-    p_fx_id: fx?.id || null,
-    p_fx_rate: fx?.rate ?? null,
-    p_overage_policy: policy?.overage_policy ?? 'CAP_AND_ABSORB',
-  });
+  const openRun = async (operationKey: string): Promise<BeginRunRow> => {
+    const { data, error } = await sb.rpc('ai_begin_run', {
+      p_workspace_id: args.workspaceId,
+      p_operation_key: operationKey,
+      p_request_hash: hash,
+      p_entry_point: args.entryPoint,
+      p_channel: args.channel ?? null,
+      p_conversation_id: args.conversationId ?? null,
+      p_mode: mode,
+      p_sell_policy_id: policy?.id ?? null,
+      p_sell_multiplier: policy?.multiplier ?? null,
+      p_fx_id: fx?.id || null,
+      p_fx_rate: fx?.rate ?? null,
+      p_overage_policy: policy?.overage_policy ?? 'CAP_AND_ABSORB',
+    });
 
-  if (error) {
-    if (String(error.message || '').includes('idempotency_conflict')) {
-      // The SQL audit insert is rolled back with the RAISE that reports the
-      // conflict, so the durable audit record is written here, outside that
-      // aborted transaction. Best-effort: never mask the conflict itself.
-      await sb
-        .from('ai_billing_audit_log')
-        .insert({
-          action: 'idempotency_conflict',
-          workspace_id: args.workspaceId,
-          details: {
-            key: args.operationKey,
-            incoming_hash: hash,
-            entry_point: args.entryPoint,
-          },
-        })
-        .then(undefined, () => undefined);
-      throw new AiBillingError(
-        'idempotency_conflict',
-        'The same operation key was reused with a different business payload',
-        409,
-      );
+    if (error) {
+      if (String(error.message || '').includes('idempotency_conflict')) {
+        // The SQL audit insert is rolled back with the RAISE that reports the
+        // conflict, so the durable audit record is written here, outside that
+        // aborted transaction. Best-effort: never mask the conflict itself.
+        await sb
+          .from('ai_billing_audit_log')
+          .insert({
+            action: 'idempotency_conflict',
+            workspace_id: args.workspaceId,
+            details: {
+              key: operationKey,
+              incoming_hash: hash,
+              entry_point: args.entryPoint,
+            },
+          })
+          .then(undefined, () => undefined);
+        throw new AiBillingError(
+          'idempotency_conflict',
+          'The same operation key was reused with a different business payload',
+          409,
+        );
+      }
+      throw new AiBillingError('billing_internal_error', String(error.message), 500);
     }
-    throw new AiBillingError('billing_internal_error', String(error.message), 500);
-  }
 
-  const run = (Array.isArray(data) ? data[0] : data) as BeginRunRow;
+    return (Array.isArray(data) ? data[0] : data) as BeginRunRow;
+  };
+
+  let run = await openRun(args.operationKey);
+  if (mode === 'ENFORCED' && (await runFunding(config, run)) === 'spent') {
+    run = await openRun(`${args.operationKey}#${randomUUID()}`);
+  }
 
   const ctx: AiRunContext = {
     runId: run.id,
@@ -254,15 +297,20 @@ async function reserveForRun(
   const providerCost = estimateProviderCost(card, estimateTokens({ promptChars: est.promptChars, maxTokens: est.maxTokens }));
   let amount = customerCharge(providerCost, ctx);
   if (amount === 0n) amount = D.fromString('1');
+  const asked = D.toStoredIrr(amount);
 
   const res = await ledger.reserve(config, {
     workspaceId: ctx.workspaceId,
     runId: ctx.runId,
-    amount: D.toStoredIrr(amount),
+    amount: asked,
     commandKey: `reserve:${ctx.runId}`,
   });
   ctx.reservationId = res.reservation_id;
-  if (Number(res.reserved) <= 0) {
+  const reserved = D.fromString(res.reserved);
+  if (reserved <= 0n || (ctx.overagePolicy === 'HALT_BILLABLE_EXECUTION' && reserved < D.fromString(asked))) {
+    // The operation is over: its run and the empty reservation are closed now,
+    // not left open until recovery finds them.
+    await failAiRun(config, ctx, 'ai_allowance_exhausted').catch(() => undefined);
     throw new AiBillingError('ai_allowance_exhausted', 'AI balance exhausted for this workspace', 403);
   }
 }
@@ -410,6 +458,7 @@ export async function recordStepUsage(
     })
     .eq('id', stepId);
 
+  // A settled run is closed: later usage never marks it unsettled again.
   await sb
     .from('ai_runs')
     .update({
@@ -418,10 +467,13 @@ export async function recordStepUsage(
       status: 'USAGE_RECORDED',
       fallback_kind: args.failover ? 'MODEL_FAILOVER' : undefined,
       billing_quality: args.usage.estimated ? 'ESTIMATED' : undefined,
-      cost_source: args.usage.estimated ? 'ESTIMATED_TOKENS' : 'PROVIDER_USAGE',
+      // Like the quality: one estimate among the steps stays part of the run
+      // (the column's default is PROVIDER_USAGE).
+      cost_source: args.usage.estimated ? 'ESTIMATED_TOKENS' : undefined,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', ctx.runId);
+    .eq('id', ctx.runId)
+    .neq('status', 'SETTLED');
 
   return {
     providerCostUsd: D.toString(stepProviderUsd),
@@ -487,8 +539,9 @@ export async function isModelPricedForRun(
 
 /**
  * ENFORCED, before an attempt on a model other than the one the reservation
- * was sized from (a fallback, or a health-reordered entry tried first): makes sure the reservation covers
- * what this run has used so far plus the worst case of the next attempt on
+ * was sized from (a fallback, or a health-reordered entry tried first), and
+ * before every attempt under a policy that halts: makes sure the reservation
+ * covers what this run has used so far plus the worst case of the next attempt on
  * its own model (which may be pricier than the head the reservation was
  * sized from). Throws `ai_allowance_exhausted` when it cannot be funded —
  * that ends the loop and leads to the limit handoff, never to a failover.
@@ -522,23 +575,26 @@ export async function ensureBudgetForNextStep(
 ): Promise<void> {
   if (ctx.mode !== 'ENFORCED') return;
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('workspace_ai_reservations')
     .select('amount, state')
     .eq('id', ctx.reservationId ?? '')
     .maybeSingle();
+  if (error) throw new AiBillingError('billing_internal_error', String(error.message), 500);
   const row = data as { amount?: unknown; state?: unknown } | null;
-  // Only an ACTIVE reservation is topped up. A resumed run whose reservation
-  // was already SETTLED / RELEASED / EXPIRED (e.g. "AI reply now" twice on the
-  // same message) must not lock more balance that nothing would ever release;
-  // such a run proceeds as it did before failover existed (no top-up).
+  // Only an ACTIVE reservation is topped up. beginAiRun never hands out a run
+  // whose reservation is closed, so this is one that was closed during the run
+  // (it expired): more balance locked on it would never be released, and the
+  // settlement still charges what the run used.
   if (!row || row.state !== 'ACTIVE') return;
   const reserved = D.fromString(String(row.amount ?? '0'));
   const needed = D.add(applyMultiplier(ctx.totals.internalCostIrr, ctx), D.fromString(expectedIrr));
   if (needed <= reserved) return;
-  const delta = D.sub(needed, reserved);
-  const added = await ledger.topupReservation(config, ctx.runId, D.toStoredIrr(delta));
-  if (D.fromString(String(added ?? 0)) < delta) {
+  // Asked for and compared in the wallet's precision (six decimals): what was
+  // granted in full is enough.
+  const asked = D.toStoredIrr(D.sub(needed, reserved));
+  const added = await ledger.topupReservation(config, ctx.runId, asked);
+  if (D.fromString(String(added ?? 0)) < D.fromString(asked)) {
     throw new AiBillingError('ai_allowance_exhausted', 'AI balance exhausted before the next billable step', 403);
   }
 }
@@ -551,10 +607,13 @@ export async function settleAiRun(
   const sb = getServiceClient(config);
 
   // Recompute totals from the immutable events — never from in-memory state.
-  const { data: events } = await sb
+  // A settlement is final, so an unread total is never taken as zero: the run
+  // stays unsettled and recovery settles it once the events can be read.
+  const { data: events, error: eventsError } = await sb
     .from('ai_usage_events')
     .select('provider_cost_usd, internal_cost_irr')
     .eq('run_id', ctx.runId);
+  if (eventsError) throw new AiBillingError('billing_internal_error', String(eventsError.message), 500);
 
   let providerUsd = 0n;
   let internalIrr = 0n;
@@ -572,7 +631,8 @@ export async function settleAiRun(
   await sb
     .from('ai_runs')
     .update({ status: 'SETTLEMENT_PENDING', updated_at: new Date().toISOString() })
-    .eq('id', ctx.runId);
+    .eq('id', ctx.runId)
+    .neq('status', 'SETTLED');
 
   const result = await ledger.settleRun(config, {
     runId: ctx.runId,
@@ -582,6 +642,7 @@ export async function settleAiRun(
     customerChargeIrr: D.toStoredIrr(charge),
     billingCycleId: ctx.billingCycleId,
   });
+  if (result.replayed) await markRunSettled(config, ctx.runId);
 
   return {
     settlementId: result.settlement_id,
@@ -590,7 +651,19 @@ export async function settleAiRun(
   };
 }
 
-/** Terminal failure path: release any reservation, keep the run auditable. */
+/**
+ * A replayed settlement answers before it touches the run: a run that has its
+ * settlement but still reads as pending is put back to SETTLED here.
+ */
+export async function markRunSettled(config: ServerConfig, runId: string): Promise<void> {
+  await getServiceClient(config)
+    .from('ai_runs')
+    .update({ status: 'SETTLED', updated_at: new Date().toISOString() })
+    .eq('id', runId)
+    .neq('status', 'SETTLED');
+}
+
+/** Terminal failure path: release any reservation, keep the run auditable. A settled run stays settled. */
 export async function failAiRun(config: ServerConfig, ctx: AiRunContext, reason: string): Promise<void> {
   const sb = getServiceClient(config);
   if (ctx.reservationId) {
@@ -608,7 +681,8 @@ export async function failAiRun(config: ServerConfig, ctx: AiRunContext, reason:
       finished_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
-    .eq('id', ctx.runId);
+    .eq('id', ctx.runId)
+    .neq('status', 'SETTLED');
 }
 
 /**
@@ -635,15 +709,9 @@ export async function beginAiRunGuarded(
     const code = caught instanceof AiBillingError ? caught.code : 'billing_internal_error';
     if (code === 'idempotency_conflict' || code === 'ai_allowance_exhausted') throw caught;
 
-    let mode: BillingMode = 'METER_ONLY';
-    try {
-      mode = await getBillingMode(config);
-    } catch {
-      // Mode unknown === financial authority unreachable. ENFORCED cannot be
-      // proven, so METER_ONLY semantics (keep serving) apply — the failure is
-      // still counted below.
-    }
-    if (mode === 'ENFORCED') throw caught;
+    // A mode that cannot be read counts as the last one known, else ENFORCED
+    // (mode.ts): an unreachable financial authority never means free work.
+    if ((await getBillingMode(config)) === 'ENFORCED') throw caught;
 
     await recordBillingFailure(config, {
       stage: 'begin_run',

@@ -11,6 +11,8 @@
  *   - Skip URLs with an absurd number of query params (likely faceted spam).
  */
 
+import { createHash } from 'node:crypto';
+
 const TRACKING_PARAM_PATTERNS = [
   /^utm_/i, /^fbclid$/i, /^gclid$/i, /^mc_/i, /^ref$/i, /^ref_src$/i,
   /^_hs/i, /^hsa_/i, /^yclid$/i, /^msclkid$/i, /^igshid$/i,
@@ -138,9 +140,7 @@ export function isPathAllowed(targetUrl: string, filter: PathFilter): { allowed:
   return { allowed: false, reason: 'not_in_include_rules' };
 }
 
+/** A page's id within its source: the start of the address's SHA-256, so no two addresses share one. */
 export function urlHash(u: string): string {
-  // Simple stable hash for dedupe; not cryptographic.
-  let h = 0; const s = u;
-  for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) | 0; }
-  return (h >>> 0).toString(16).padStart(8, '0') + ':' + s.length.toString(16);
+  return createHash('sha256').update(u, 'utf8').digest('hex').slice(0, 32);
 }

@@ -2,8 +2,9 @@
  * An in-memory stand-in for the service-role Supabase client, covering just
  * the query surface platform support uses: filters, ordering, counting,
  * inserts, updates and upserts with the unique rules that matter to it, and
- * the three RPCs it calls (`is_workspace_member`, `ensure_active_conversation`
- * and `conversation_reopen_after_idle_close`, migration 284, in brief), each
+ * the RPCs it calls (`is_workspace_member`, `ensure_active_conversation`,
+ * `contact_identifier_holders`, migration 321, and
+ * `conversation_reopen_after_idle_close`, migration 284, in brief), each
  * call kept in `db.rpcs`.
  *
  * Test-only. Rows are plain objects; a column may be read as `metadata->>key`.
@@ -20,8 +21,11 @@ function field(value: unknown, key: string): unknown {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined;
 }
 
+/** An email as the contacts' unique index compares it: lower(btrim(email)). */
+const emailKey = (row: Row): string => String(row.email ?? '').trim().toLowerCase();
+
 const UNIQUE: Record<string, (a: Row, b: Row) => boolean> = {
-  contacts: (a, b) => a.workspace_id === b.workspace_id && !!a.email && a.email === b.email,
+  contacts: (a, b) => a.workspace_id === b.workspace_id && !!emailKey(a) && emailKey(a) === emailKey(b),
   conversation_messages: (a, b) =>
     a.conversation_id === b.conversation_id &&
     !!field(a.metadata, 'client_message_id') &&
@@ -29,6 +33,12 @@ const UNIQUE: Record<string, (a: Row, b: Row) => boolean> = {
   platform_support_threads: (a, b) => a.conversation_id === b.conversation_id,
   platform_support_settings: (a, b) => a.id === b.id,
 };
+
+/** 23505, naming the index as Postgres does where the code reads it. */
+function duplicateKey(table: string): { message: string; code: string } {
+  const index = table === 'contacts' ? 'contacts_workspace_email_unique_not_blank' : `${table}_unique`;
+  return { message: `duplicate key value violates unique constraint "${index}"`, code: '23505' };
+}
 
 export class FakeDb {
   tables: Record<string, Row[]> = {};
@@ -122,8 +132,14 @@ class Query implements PromiseLike<Result> {
     return this.eq(column, value);
   }
   or(_expression: string) { return this; }
+  /** `%`, `*` (the data layer reads it as `%`) and `_` are wildcards; a backslash takes the next character literally. */
   ilike(column: string, pattern: string) {
-    const re = new RegExp(`^${pattern.replace(/%/g, '.*')}$`, 'i');
+    const source = pattern.replace(/\\([\s\S])|[%*_]|[^%*_\\]/g, (token, literal?: string) => {
+      if (literal === undefined && (token === '%' || token === '*')) return '[\\s\\S]*';
+      if (literal === undefined && token === '_') return '[\\s\\S]';
+      return (literal ?? token).replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+    });
+    const re = new RegExp(`^${source}$`, 'i');
     this.filters.push((r) => re.test(String(read(r, column) ?? '')));
     return this;
   }
@@ -183,7 +199,7 @@ class Query implements PromiseLike<Result> {
         for (const raw of input) {
           const row = this.db.withDefaults(this.name, raw);
           if (unique && table.some((existing) => unique(existing, row))) {
-            return { data: null, error: { message: 'duplicate key value violates unique constraint', code: '23505' } };
+            return { data: null, error: duplicateKey(this.name) };
           }
           table.push(row);
           created.push(row);
@@ -192,6 +208,12 @@ class Query implements PromiseLike<Result> {
       }
       case 'update': {
         const rows = this.matching();
+        for (const row of rows) {
+          const next = { ...row, ...(this.payload as Row) };
+          if (unique && table.some((existing) => existing !== row && unique(existing, next))) {
+            return { data: null, error: duplicateKey(this.name) };
+          }
+        }
         for (const row of rows) Object.assign(row, this.payload as Row);
         return this.returning ? this.shape(rows) : { data: null, error: null };
       }
@@ -250,6 +272,14 @@ export function fakeSupabase(db: FakeDb) {
         db.table('conversations').push(row);
         return { data: [{ id: row.id, created: true, matched_by: null }], error: null };
       }
+      if (name === 'contact_identifier_holders') {
+        // Migration 321: compared as the unique index on contacts compares it.
+        const email = emailKey({ email: args.p_email });
+        const holder = email && db
+          .table('contacts')
+          .find((c) => c.workspace_id === args.p_workspace_id && emailKey(c) === email);
+        return { data: holder ? [{ ...structuredClone(holder), matched: 'email' }] : [], error: null };
+      }
       if (name === 'patch_conversation_metadata') {
         // Migration 057: merges the patch into the row's metadata as it is now.
         const conv = db.table('conversations').find(
@@ -294,7 +324,8 @@ export function fakeSupabase(db: FakeDb) {
           error: null,
         };
       }
-      return { data: null, error: { message: `unknown rpc ${name}` } };
+      // As the data layer answers a function the database does not have.
+      return { data: null, error: { message: `Could not find the function public.${name}`, code: 'PGRST202' } };
     },
   };
 }

@@ -11,6 +11,11 @@
  *   - colleague calls: neither can ring the other;
  *   - the team list (GET /api/workspace-members) and the team's presence
  *     (GET /api/availability/team/:workspaceId), for the two of them only;
+ *   - the call center's desk (its presence, status and department lists) and
+ *     handing a call on (as if the other were not a member), and the Inbox's
+ *     department directory (who is in each);
+ *   - the operator activity report (GET /api/operator-activity/:id/stats),
+ *     when one of the two is an admin who opens it;
  *   - the app icon's badge (push/recipients.ts): a hidden colleague's unread
  *     lines are not counted, since the reader cannot open that thread.
  * Everyone else, the owner and admins included, still sees both. A pair
@@ -26,6 +31,14 @@ import { getServiceClient } from '../supabase.js';
 const TABLE = 'workspace_member_hidden_pairs';
 
 type PairRow = { user_a: string; user_b: string };
+
+/**
+ * An id as the database writes it. A uuid compares equal there in either
+ * letter case; here the ids are compared as text, so the rule reads one form.
+ */
+function canonicalId(id: string): string {
+  return id.toLowerCase();
+}
 
 /** The table is not there yet (migration 295 not applied). */
 function isMissingTable(error: unknown): boolean {
@@ -55,9 +68,10 @@ export async function hiddenMembersFor(
     if (isMissingTable(error)) return hidden;
     throw new Error(`team_visibility_read_failed: ${(error as { message?: string }).message ?? 'unknown'}`);
   }
+  const me = canonicalId(userId);
   for (const row of (data ?? []) as PairRow[]) {
-    if (row.user_a === userId && row.user_b) hidden.add(row.user_b);
-    else if (row.user_b === userId && row.user_a) hidden.add(row.user_a);
+    if (row.user_a === me && row.user_b) hidden.add(row.user_b);
+    else if (row.user_b === me && row.user_a) hidden.add(row.user_a);
   }
   return hidden;
 }
@@ -69,8 +83,8 @@ export async function areHiddenFromEachOther(
   a: string,
   b: string,
 ): Promise<boolean> {
-  if (!a || !b || a === b) return false;
-  return (await hiddenMembersFor(config, workspaceId, a)).has(b);
+  if (!a || !b || canonicalId(a) === canonicalId(b)) return false;
+  return (await hiddenMembersFor(config, workspaceId, a)).has(canonicalId(b));
 }
 
 /**
@@ -95,8 +109,9 @@ export async function hiddenMembersByWorkspace(
     if (isMissingTable(error)) return byWorkspace;
     throw new Error(`team_visibility_read_failed: ${(error as { message?: string }).message ?? 'unknown'}`);
   }
+  const me = canonicalId(userId);
   for (const row of (data ?? []) as Array<PairRow & { workspace_id: string }>) {
-    const other = row.user_a === userId ? row.user_b : row.user_b === userId ? row.user_a : null;
+    const other = row.user_a === me ? row.user_b : row.user_b === me ? row.user_a : null;
     if (!other || !row.workspace_id) continue;
     const set = byWorkspace.get(row.workspace_id) ?? new Set<string>();
     set.add(other);

@@ -63,8 +63,9 @@ function pickLocale(raw: unknown): Locale {
 /**
  * Pulls one locale out of a creative blob.
  *
- * Falls back to English when a locale was never written, because a promotion
- * in the wrong language is still better than a card with nothing in it — but
+ * Falls back to English when a locale has no title and no body (never written,
+ * or typed and erased: the form keeps the blanks), because a promotion in the
+ * wrong language is still better than a card with nothing in it — but
  * a creative with neither a title nor a body is nothing at all, and comes
  * back null so the app draws no space for it.
  */
@@ -74,15 +75,17 @@ function creativeFor(
   allowLink: boolean,
 ): Creative | null {
   if (!raw || typeof raw !== 'object') return null;
-  const text = (raw.text ?? {}) as Record<string, Record<string, unknown>>;
-  const chosen = (text[locale] ?? text.en ?? {}) as Record<string, unknown>;
+  const text = (raw.text ?? {}) as Record<string, Record<string, unknown> | null | undefined>;
+  const words = (value: unknown) => String(value ?? '').trim();
+  const own = text[locale];
+  const chosen = (words(own?.title) || words(own?.body) ? own : text.en) ?? {};
 
-  const title = String(chosen.title ?? '').trim();
-  const body = String(chosen.body ?? '').trim();
+  const title = words(chosen.title);
+  const body = words(chosen.body);
   if (!title && !body) return null;
 
-  const ctaLabel = String(chosen.cta_label ?? '').trim() || null;
-  const rawURL = String(raw.cta_url ?? '').trim();
+  const ctaLabel = words(chosen.cta_label) || null;
+  const rawURL = words(raw.cta_url);
   const isHTTPS = /^https:\/\//i.test(rawURL);
   const ctaURL = isHTTPS && allowLink ? rawURL : null;
   const imageURL = /^https:\/\//i.test(String(raw.image_url ?? '').trim())

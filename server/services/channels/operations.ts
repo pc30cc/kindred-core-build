@@ -15,6 +15,11 @@
  *  - Operations are durable and idempotent: a crashed worker re-claims the
  *    job, and a duplicate completion is ignored (status is only advanced
  *    from pending/running).
+ *  - Every operation ends. One of a kind may be open per integration, so an
+ *    open one that nothing can finish would refuse all later ones: the worker
+ *    reports a job that failed for good, an operation whose job could not be
+ *    queued is closed at once, and one whose job is over or gone makes way
+ *    for the next request (closeAbandonedOperation).
  */
 
 import type { ServerConfig } from '../../config.js';
@@ -61,26 +66,75 @@ export class InFlightOperationError extends Error {
   }
 }
 
+type ProviderOperationRequest = {
+  provider: string;
+  operation: ProviderOperationKind;
+  workspaceId: string;
+  integrationId: string | null;
+  installationId: string | null;
+  request?: Record<string, unknown>;
+  requestedBy?: string | null;
+  maxAttempts?: number;
+  /**
+   * What the job needs beside the operation (a staged credential). It is
+   * written once the operation is ours and before any worker can claim the
+   * job, so a request that is refused never touches the open one's.
+   */
+  staging?: { stage: () => Promise<void>; discard: () => Promise<void> };
+};
+
 /**
  * Records intent and queues execution. Returns the operation id the caller
  * can poll (or await via `awaitOperation`).
  */
 export async function requestProviderOperation(
   config: ServerConfig,
-  input: {
-    provider: string;
-    operation: ProviderOperationKind;
-    workspaceId: string;
-    integrationId: string | null;
-    installationId: string | null;
-    request?: Record<string, unknown>;
-    requestedBy?: string | null;
-    maxAttempts?: number;
-  },
+  input: ProviderOperationRequest,
 ): Promise<ProviderOperation> {
   const sb = getServiceClient(config);
 
-  const { data, error } = await sb
+  // The partial unique index guarantees a single in-flight operation of a
+  // kind per integration — a double click is a no-op, never a double
+  // provider mutation.
+  let operation = await insertOperation(config, input);
+  if (!operation && await closeAbandonedOperation(config, input)) {
+    operation = await insertOperation(config, input);
+  }
+  if (!operation) throw new InFlightOperationError(input.operation);
+
+  try {
+    await input.staging?.stage();
+    await enqueueChannelJob(sb, {
+      provider: input.provider,
+      jobType: 'provider_operation',
+      workspaceId: input.workspaceId,
+      integrationId: input.integrationId,
+      payload: { operation_id: operation.id, operation: input.operation },
+      maxAttempts: input.maxAttempts ?? 5,
+    });
+  } catch (err) {
+    // No job will ever finish it. Its staged input goes first: once the
+    // operation is closed, the slot may be the next request's.
+    await input.staging?.discard().catch(() => {});
+    await completeOperation(config, operation.id, {
+      status: 'failed',
+      errorCode: 'operation_not_queued',
+      errorMessage: err instanceof Error ? err.message : String(err),
+    }).catch((closeErr) => {
+      console.error(`[channels] operation ${operation?.id} could not be closed:`, closeErr instanceof Error ? closeErr.message : closeErr);
+    });
+    throw err;
+  }
+
+  return operation;
+}
+
+/** Null when an operation of this kind is already open for the integration. */
+async function insertOperation(
+  config: ServerConfig,
+  input: ProviderOperationRequest,
+): Promise<ProviderOperation | null> {
+  const { data, error } = await getServiceClient(config)
     .from('channel_provider_operations')
     .insert({
       provider: input.provider,
@@ -93,27 +147,52 @@ export async function requestProviderOperation(
     })
     .select('*')
     .single();
-
   if (error) {
-    // The partial unique index guarantees a single in-flight operation of a
-    // kind per integration — a double click is a no-op, never a double
-    // provider mutation.
-    if ((error as any).code === '23505') throw new InFlightOperationError(input.operation);
+    if ((error as { code?: string }).code === '23505') return null;
     throw new Error(`provider operation create failed: ${error.message}`);
   }
+  return data as ProviderOperation;
+}
 
-  const operation = data as ProviderOperation;
+/**
+ * How long an open operation without a live job is left alone: its request
+ * may still be queueing the job, or the worker's last report may be on its way.
+ */
+const ABANDONED_AFTER_MS = 60_000;
 
-  await enqueueChannelJob(sb, {
-    provider: input.provider,
-    jobType: 'provider_operation',
-    workspaceId: input.workspaceId,
-    integrationId: input.integrationId,
-    payload: { operation_id: operation.id, operation: input.operation },
-    maxAttempts: input.maxAttempts ?? 5,
+/**
+ * Closes the open operation of this kind when its job is over (or gone) and
+ * so can no longer finish it: the worker could not reach Core to say so. An
+ * operation whose job still waits or runs keeps its place, however old it is.
+ * Returns whether the way is clear for a new one.
+ */
+async function closeAbandonedOperation(
+  config: ServerConfig,
+  input: { integrationId: string | null; operation: ProviderOperationKind },
+): Promise<boolean> {
+  if (!input.integrationId) return false;
+  const operation = await getOpenOperation(config, input.integrationId, input.operation);
+  // It ended between the refused insert and this read.
+  if (!operation) return true;
+
+  const { data: jobs, error: jobsError } = await getServiceClient(config)
+    .from('channel_jobs')
+    .select('status, updated_at')
+    .eq('integration_id', input.integrationId)
+    .filter('payload->>operation_id', 'eq', operation.id);
+  if (jobsError) throw new Error(`provider operation job read failed: ${jobsError.message}`);
+
+  const rows = (jobs ?? []) as Array<{ status: string; updated_at: string }>;
+  if (rows.some((job) => job.status === 'pending' || job.status === 'running')) return false;
+  const lastSign = Math.max(Date.parse(operation.created_at), ...rows.map((job) => Date.parse(job.updated_at)));
+  if (Date.now() - lastSign < ABANDONED_AFTER_MS) return false;
+
+  await completeOperation(config, operation.id, {
+    status: 'failed',
+    errorCode: 'operation_abandoned',
+    errorMessage: 'its job ended without a report',
   });
-
-  return operation;
+  return true;
 }
 
 /**
@@ -137,6 +216,23 @@ export async function getOperation(
     .from('channel_provider_operations')
     .select('*')
     .eq('id', operationId)
+    .maybeSingle();
+  if (error) throw new Error(`provider operation read failed: ${error.message}`);
+  return (data as ProviderOperation | null) ?? null;
+}
+
+/** The operation of this kind that is still to be finished for the integration, if any. */
+export async function getOpenOperation(
+  config: ServerConfig,
+  integrationId: string,
+  operation: ProviderOperationKind,
+): Promise<ProviderOperation | null> {
+  const { data, error } = await getServiceClient(config)
+    .from('channel_provider_operations')
+    .select('*')
+    .eq('integration_id', integrationId)
+    .eq('operation', operation)
+    .in('status', ['pending', 'running'])
     .maybeSingle();
   if (error) throw new Error(`provider operation read failed: ${error.message}`);
   return (data as ProviderOperation | null) ?? null;

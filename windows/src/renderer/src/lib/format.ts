@@ -202,7 +202,7 @@ export function systemText(meta: JSONObject | null | undefined, language: Langua
       // Without a whole score from 1 to 5 there is nothing to say; the stored body is better.
       const score = meta?.score
       if (typeof score !== 'number' || !Number.isInteger(score) || score < 1 || score > 5) return null
-      const rated = t('sysSupportRating', { score: String(score) })
+      const rated = t('sysSupportRating', { score: formatNumber(score, language) })
       const comment = metaString(meta, 'comment')
       return comment ? t('sysSupportRatingComment', { rating: rated, comment }) : rated
     }
@@ -239,6 +239,12 @@ export function attachmentPreview(kind: string, isMe: boolean, name: string | nu
   return translate(language, `previewSentBy${k}` as Parameters<typeof translate>[1], { name: sender })
 }
 
+/**
+ * Several routes answer with a code (`seat_locked`, `email_provider_error`) instead of words.
+ * Lower case with no spaces is never a sentence, so it reads as its status.
+ */
+const MACHINE_CODE = /^[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*$/
+
 /** The words an error shows, the same mapping the iOS app uses. */
 export function errorText(error: unknown, language: Language, unauthorized?: string): string {
   if (!(error instanceof ApiError)) return translate(language, 'offlineBody')
@@ -250,7 +256,7 @@ export function errorText(error: unknown, language: Language, unauthorized?: str
     case 'decoding':
       return translate(language, 'errorUnreadableAnswer')
     case 'server': {
-      if (language === 'en' && error.serverMessage) return error.serverMessage
+      if (language === 'en' && error.serverMessage && !MACHINE_CODE.test(error.serverMessage)) return error.serverMessage
       const s = error.status ?? 500
       if (s === 400 || s === 422) return translate(language, 'errorInvalidInput')
       if (s === 404) return translate(language, 'errorNotFound')

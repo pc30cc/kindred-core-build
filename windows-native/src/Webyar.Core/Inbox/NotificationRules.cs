@@ -34,6 +34,23 @@ public sealed class NotificationRules
         return fresh;
     }
 
+    /// <summary>
+    /// These could not be decided yet (the preferences did not load): the next
+    /// look finds them new again, unless they were read or answered meanwhile.
+    /// </summary>
+    public void Defer(IEnumerable<Conversation> fresh)
+    {
+        foreach (var c in fresh) _seen?.Remove(c.Id);
+    }
+
+    /// <summary>
+    /// The conversations to announce from one look: at most <paramref name="max"/>,
+    /// counted after leaving out those outside the operator's scope and the one
+    /// already in front of them, so neither takes the place of one they should hear about.
+    /// </summary>
+    public static IReadOnlyList<Conversation> ToAnnounce(IEnumerable<Conversation> fresh, NotificationPrefs prefs, string? me, string? onScreen, int max = 3) =>
+        fresh.Where(c => InScope(prefs, c, me) && c.Id != onScreen).Take(max).ToList();
+
     /// <summary>Forget the baseline, e.g. after switching workspace.</summary>
     public void Reset() => _seen = null;
 

@@ -9,6 +9,8 @@ struct WorkspaceMember: Codable, Identifiable, Hashable, Sendable {
     let userId: String
     let role: String?
     let suspendedAt: Date?
+    /// The plan has paused this seat.
+    var seatLocked: Bool?
     let profile: MemberProfile?
     let departmentNames: [String]?
 
@@ -17,13 +19,23 @@ struct WorkspaceMember: Codable, Identifiable, Hashable, Sendable {
         case userId = "user_id"
         case role
         case suspendedAt = "suspended_at"
+        case seatLocked = "seat_locked"
         case profile
         case departmentNames = "department_names"
     }
 
-    /// A suspended member can still be looked at but must never be handed a
-    /// conversation — the server rejects it, and offering it would be a lie.
-    var canReceiveWork: Bool { suspendedAt == nil }
+    /// The roles a conversation can be handed to by hand: the owner and the
+    /// team, never staff (`ROUTABLE_CHAT_ROLES` in shared/chatRoles.ts).
+    static let chatRoles: Set<String> = ["owner", "agent", "team_lead", "support_agent", "sales_agent"]
+
+    /// Whether the server accepts this member as a conversation's assignee:
+    /// not suspended, the seat not paused, and in a chat role — or the
+    /// signed-in operator, who may take a chat in any role with an Inbox.
+    /// Offering anyone else would be a lie.
+    func takesConversations(me: String?) -> Bool {
+        guard suspendedAt == nil, seatLocked != true else { return false }
+        return userId == me || role.map { Self.chatRoles.contains($0) } ?? true
+    }
 
     var displayName: String {
         if let name = profile?.fullName, !name.isEmpty { return name }
@@ -105,6 +117,8 @@ struct CallInvitation: Codable, Identifiable, Hashable, Sendable {
 
     var isPending: Bool { status == "pending" }
     var isJoined: Bool { status == "joined" }
+    /// The call this invitation became, once the visitor joined it.
+    var joinedSessionID: String? { isJoined ? callSessionId : nil }
 
     /// Statuses that mean this invitation will never become a call.
     var isTerminal: Bool {

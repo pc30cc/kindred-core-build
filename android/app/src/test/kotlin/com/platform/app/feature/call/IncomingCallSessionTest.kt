@@ -46,13 +46,15 @@ class IncomingCallSessionTest {
         override suspend fun setCamera(enabled: Boolean) = true
         override fun setSpeaker(on: Boolean) {}
         override suspend fun switchCamera(front: Boolean) = true
-        override val hasRemoteParticipant = false
+        override val hasRemoteParticipant = true
         override suspend fun disconnect() {}
         override fun release() {}
     }
 
     private class CenterApi(
         private val acceptFailure: Throwable? = null,
+        /** How many accepts fail with [acceptFailure] before one goes through. */
+        private val failures: Int = Int.MAX_VALUE,
         /** How long the call centre takes to answer the accept. */
         private val acceptMillis: Long = 0,
         private val real: SampleApi = SampleApi(),
@@ -64,7 +66,7 @@ class IncomingCallSessionTest {
         override suspend fun acceptCenterCall(workspaceId: String, callSessionId: String) {
             accepted += workspaceId to callSessionId
             if (acceptMillis > 0) delay(acceptMillis)
-            acceptFailure?.let { throw it }
+            if (accepted.size <= failures) acceptFailure?.let { throw it }
         }
 
         override suspend fun endCenterCall(workspaceId: String, callSessionId: String) {
@@ -180,10 +182,14 @@ class IncomingCallSessionTest {
         testScheduler.advanceUntilIdle()
 
         assertEquals(CallPhase.Ended(CallOutcome.NoLongerWaiting), call.phase.value)
+        // An answer, not a silence: asked once, and nothing of ours to end.
+        assertEquals(1, api.accepted.size)
+        assertTrue(api.ended.isEmpty())
     }
 
+    /** The same news as a server that does not know `takeover: false` tells it to a plain operator. */
     @Test
-    fun `any other refusal is a failure with the reason`() = runTest(dispatcher) {
+    fun `a call that is a colleague's already says so, not that it failed`() = runTest(dispatcher) {
         val api = CenterApi(acceptFailure = ApiError.Server(status = 403, serverMessage = "call_assigned_to_another_operator"))
         val call = CallSession(api, Room())
         call.ringing()
@@ -191,7 +197,73 @@ class IncomingCallSessionTest {
         call.answer()
         testScheduler.advanceUntilIdle()
 
+        assertEquals(CallPhase.Ended(CallOutcome.NoLongerWaiting), call.phase.value)
+        assertTrue(api.ended.isEmpty())
+    }
+
+    /**
+     * The accept went through and its answer was lost on the way back: asked
+     * again, the call centre gives this operator the call they have, and the
+     * caller is not left with nobody.
+     */
+    @Test
+    fun `an accept nobody answered is asked again, and the call joined`() = runTest(dispatcher) {
+        for (lost in listOf(ApiError.Transport(), ApiError.Server(status = 500, serverMessage = "accept_failed"))) {
+            val api = CenterApi(acceptFailure = lost, failures = 1)
+            val room = Room()
+            val call = CallSession(api, room)
+            call.ringing()
+            call.answer()
+            testScheduler.advanceUntilIdle()
+
+            assertEquals(2, api.accepted.size)
+            assertTrue(room.connected)
+            assertEquals(CallPhase.Connected, call.phase.value)
+            assertTrue(api.ended.isEmpty())
+        }
+    }
+
+    @Test
+    fun `an accept that never gets an answer ends the call with the call centre`() = runTest(dispatcher) {
+        val api = CenterApi(acceptFailure = ApiError.Transport())
+        val call = CallSession(api, Room())
+        call.ringing()
+        call.answer()
+        testScheduler.advanceUntilIdle()
+
         assertTrue((call.phase.value as CallPhase.Ended).outcome is CallOutcome.Failed)
+        assertEquals(3, api.accepted.size)
+        assertEquals(listOf("ws-1" to "call-1"), api.ended)
+    }
+
+    /** Hung up between two tries: the accept is not sent again, and what it may have done is ended. */
+    @Test
+    fun `hanging up stops asking for the call`() = runTest(dispatcher) {
+        val api = CenterApi(acceptFailure = ApiError.Transport())
+        val call = CallSession(api, Room())
+        call.ringing()
+        call.answer()
+        testScheduler.advanceTimeBy(500)
+
+        call.hangUp()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(1, api.accepted.size)
+        assertEquals(listOf("ws-1" to "call-1"), api.ended)
+    }
+
+    @Test
+    fun `any other refusal is a failure with the reason`() = runTest(dispatcher) {
+        val api = CenterApi(acceptFailure = ApiError.Server(status = 403, serverMessage = "operator_permission_required"))
+        val call = CallSession(api, Room())
+        call.ringing()
+
+        call.answer()
+        testScheduler.advanceUntilIdle()
+
+        assertTrue((call.phase.value as CallPhase.Ended).outcome is CallOutcome.Failed)
+        assertEquals(1, api.accepted.size)
+        assertTrue(api.ended.isEmpty())
     }
 
     @Test

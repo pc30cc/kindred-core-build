@@ -168,13 +168,20 @@ private struct ImageAttachmentView: View {
                     .accessibilityLabel(attachment.displayName ?? Str.photo(language))
                     .accessibilityAddTraits(.isImage)
             } else if case .failed = state {
-                FileCard(
-                    icon: "photo",
-                    title: attachment.displayName ?? Str.photo(language),
-                    subtitle: Str.attachmentFailed(language),
-                    isOutgoing: isOutgoing,
-                    hasBeak: hasBeak
-                )
+                // A tap asks again, as it does for a video and a document.
+                Button {
+                    state = .loading
+                    Task { await load() }
+                } label: {
+                    FileCard(
+                        icon: "photo",
+                        title: attachment.displayName ?? Str.photo(language),
+                        subtitle: Str.attachmentFailed(language),
+                        isOutgoing: isOutgoing,
+                        hasBeak: hasBeak
+                    )
+                }
+                .buttonStyle(.plain)
             } else {
                 placeholder
             }

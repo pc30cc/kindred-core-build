@@ -98,6 +98,10 @@ beforeEach(() => {
   identityRejects = false;
   document.head.innerHTML = '';
   document.body.innerHTML = '';
+  // Each test is a browser that was never here: one that was linked before
+  // has its link ended (commerceIdentityToken.test.ts).
+  window.sessionStorage.clear();
+  window.localStorage.clear();
   for (const k of ['__gs', '__gs_id', '__gs_api_base', '__gs_loaded', '__gs_loader_injected', '__gs_token', '__gs_runtime', '__gs_policy']) {
     delete (window as any)[k];
   }

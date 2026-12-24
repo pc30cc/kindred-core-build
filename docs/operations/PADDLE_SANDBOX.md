@@ -42,7 +42,13 @@ existing `billing_provider_credentials` table.
   - `adjustment.created`, `adjustment.updated` — an approved refund, or an
     approved chargeback (marked as one), is recorded once per adjustment; an
     approved `chargeback_reverse` books nothing and is logged
-    `[billing-webhook] REVIEW chargeback reversal …`;
+    `[billing-webhook] REVIEW chargeback reversal …`. A refund or chargeback
+    of a payment that is not settled here yet (its `transaction.*` is late or
+    failed), or of a saved card's charge that is not on record yet, is
+    answered 500, so Paddle sends it again, and it is taken once the payment
+    is settled. If the payment is settled only after Paddle has stopped
+    retrying, book the refund by hand; for a payment that is never credited
+    there is nothing to book;
   - with *Automatic card renewal* on (below): every `transaction.*` that
     Paddle made from a subscription (origin `subscription_recurring`,
     `subscription_charge`, `subscription_update`,

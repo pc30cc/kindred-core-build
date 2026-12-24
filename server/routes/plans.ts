@@ -797,8 +797,9 @@ const assignSchema = z.object({
  *      from now to the end) and its plan_change_log row (change
  *      'admin_assign', the admin as actor);
  *   2. billing_account_admin_replaced (afterAdminAssignment): a prepayment of
- *      the replaced period's next period returns to the balance, and a change
- *      the customer had scheduled no longer applies;
+ *      the replaced period's next period returns to the balance, a change the
+ *      customer had scheduled no longer applies, and what is left of the
+ *      replaced period's own AI credit ends (446);
  *   3. billing_account_grant_month: the month's AI credit, at once (it is
  *      idempotent per month, so the hourly job does not grant it again);
  *   4. the entitlement-change funnel.

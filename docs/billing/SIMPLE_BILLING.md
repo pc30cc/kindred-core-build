@@ -241,7 +241,9 @@ that a retry does nothing twice; a replayed key must be the same charge
 which also writes `plan_change_log`. Super Admin plan assignments still
 write it directly; right after one (assign, revoke, grant) a prepayment for
 the old period's next one returns to the balance and a scheduled change is
-dropped (`billing_account_admin_replaced`), whatever the new end date. A
+dropped (`billing_account_admin_replaced`), whatever the new end date, and
+what is left of the replaced period's monthly AI credit ends (446, "AI
+credit" below). A
 prepayment made for a period replaced in any other way returns as soon as
 the page, a quote, a checkout or a billing action sees it
 (`billing_account_release_stale_prepaid`). Billing v2's customer endpoints
@@ -352,8 +354,15 @@ price, balance or period moved meanwhile the server answers 409
   cycle, or the old calendar grant (`YYYY-MM`) made in that month of the
   same period. Granting a month retires what is left of older calendar lots
   (another plan's, such as a trial's, or an earlier month's), as billing v2
-  did, so the two never add up. The AI wallet counts in its own unit
-  (Rial).
+  did, so the two never add up. The same holds for a period a Super Admin
+  replaces (assign or revoke, migration 446): what is left of its own months'
+  credit, the plan's and an upgrade's, ends with it (ledger `EXPIRATION`,
+  reason `plan_period_replaced`), and an assignment then grants the new
+  plan's month in full. So several assignments in a row leave the last
+  plan's credit, and an extension at the end of a month gives a whole
+  month's. What a reply in flight has reserved stays until it settles; bought
+  packs, a Super Admin's credit and billing v2's lots stay the customer's.
+  The AI wallet counts in its own unit (Rial).
 - Billing v2's guard and lifecycle-mail triggers on `workspace_subscriptions`
   are dropped; its other triggers and functions went in 268, and its tables
   are in `billing_v2_archive` (see "Phase 7B (migration 268)").
@@ -1173,7 +1182,8 @@ a late one about an old v2 intent, is answered 200 and logged
 `[billing] REVIEW`), gateways and provider credentials. Super Admin → assign
 plan writes the subscription with `billing_account_write_subscription`
 (change `admin_assign`), returns a replaced prepayment
-(`billing_account_admin_replaced`) and grants the month's AI credit
+(`billing_account_admin_replaced`, which since 446 also ends what is left of
+the replaced period's AI credit) and grants the month's AI credit
 (`billing_account_grant_month`). The dashboard's AI card reads the account
 AI section. `src/test/ci/noV2References.test.ts` keeps v2 tables, the
 columns 268 drops, removed RPCs, modules and API paths out of the code.

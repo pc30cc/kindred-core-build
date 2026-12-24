@@ -9328,6 +9328,8 @@ const tr: TranslationKeys = {
         actionNotLive: 'Bu işlem henüz desteklenmiyor; şimdilik yapılmaz.',
         message: 'Mesaj',
         messagePlaceholder: 'Merhaba! Bugün size nasıl yardımcı olabilirim?',
+        continueAi: 'Yapay zekâ da bu mesajı yanıtlar',
+        continueAiHint: 'Kapalı: ziyaretçi yalnızca yukarıdaki mesajı alır, yapay zekâ yazdığını yanıtlamaz.',
         delay: 'Gecikme (saniye)',
         delayHint: 'Gecikme şu anda uygulanmıyor. Desteklenen otomatik mesajlar hemen çalışır.',
         enabled: 'Etkin',

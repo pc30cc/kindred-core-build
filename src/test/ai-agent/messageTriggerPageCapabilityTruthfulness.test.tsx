@@ -351,3 +351,35 @@ describe('TriggersPage — a rule that sends a message has one', () => {
     await waitFor(() => expect(createMessageTrigger).toHaveBeenCalledTimes(1));
   });
 });
+
+describe('TriggersPage — whether the AI also answers the message', () => {
+  const SWITCH = { name: 'The AI also answers this message' };
+  const save = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: /^create|save changes/i }));
+
+  it('a new automatic message leaves the visitor their answer, unless the owner turns it off', async () => {
+    const dialog = await openNewDialog();
+    const [name, message] = within(dialog).getAllByRole('textbox');
+    fireEvent.change(name, { target: { value: 'Welcome' } });
+    fireEvent.change(message, { target: { value: 'Hi' } });
+    expect(within(dialog).getByRole('switch', SWITCH)).toBeChecked();
+    save(dialog);
+    await waitFor(() => expect(createMessageTrigger).toHaveBeenCalledTimes(1));
+    expect(createMessageTrigger.mock.calls[0][0].action_json).toEqual({ message: 'Hi', continue_ai: true });
+  });
+
+  it.each([[{ message: 'hi' }, false], [{ message: 'hi', continue_ai: true }, true]])('a stored one %o reads as it works, and a save keeps it', async (action_json, on) => {
+    listMessageTriggers.mockResolvedValue({ items: [triggerRow({ name: 'Stored', action_json })] });
+    render(<TriggersPage />);
+    const dialog = await openEditDialog('Stored');
+    expect(within(dialog).getByRole('switch', SWITCH)).toHaveAttribute('aria-checked', String(on));
+    save(dialog);
+    await waitFor(() => expect(updateMessageTrigger).toHaveBeenCalledTimes(1));
+    expect(updateMessageTrigger.mock.calls[0][1].action_json).toEqual({ message: 'hi', continue_ai: on });
+  });
+
+  it('is not offered after the AI could not answer', async () => {
+    listMessageTriggers.mockResolvedValue({ items: [triggerRow({ name: 'No answer', event_type: 'ai_no_answer' })] });
+    render(<TriggersPage />);
+    expect(within(await openEditDialog('No answer')).queryByRole('switch', SWITCH)).toBeNull();
+  });
+});

@@ -9345,6 +9345,8 @@ const en = {
         actionNotLive: 'This action is not currently executed by the runtime.',
         message: 'Message',
         messagePlaceholder: 'Hi! How can I help you today?',
+        continueAi: 'The AI also answers this message',
+        continueAiHint: 'Off: the visitor gets only the message above, and the AI does not answer what they wrote.',
         delay: 'Delay (seconds)',
         delayHint: 'Delay is not currently enforced. Live triggers execute immediately.',
         enabled: 'Enabled',

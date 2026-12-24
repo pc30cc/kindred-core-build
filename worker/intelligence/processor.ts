@@ -96,10 +96,11 @@ function hash(s: string): string {
 }
 
 export function stripHtml(html: string): { text: string; title: string; links: string[] } {
-  const [titleElement] = elements(html, 'title');
+  const { markup } = splitPage(html);
+  const [titleElement] = elements(markup, 'title');
   const title = cutText((titleElement?.inner || '').trim(), 200);
   const links: string[] = [];
-  for (const tag of startTags(splitPage(html).markup, 'a')) {
+  for (const tag of startTags(markup, 'a')) {
     const href = attributesOf(tag).get('href');
     if (href) links.push(href);
   }

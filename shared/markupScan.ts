@@ -228,11 +228,13 @@ export function removeComments(html: string): string {
  * the HTML without its comments, scripts, styles and templates, none of which
  * holds a tag of the page, and `scripts` are its scripts. Whichever opens
  * first holds the other: a "<!--" in a script opens no comment, and a script
- * inside a comment is none. What is never closed stays in the markup.
+ * inside a comment is none. What is never closed stays in the markup, and so
+ * does a template a browser shows: the content of an element's shadow root.
  */
 export function splitPage(html: string): { markup: string; scripts: { attrs: string; inner: string }[] } {
   const endOf = tagEnds(html);
-  const opener = /<!--|<(script|style|template)\b/gi;
+  // `<style-guide>` is an element of the page's own.
+  const opener = /<!--|<(script|style|template)(?=[\s/>])/gi;
   // One search per kind ('' the comments); null once no closer of it is left.
   const closers = new Map<string, RegExp | null>([
     ['', /-->/g], ['script', /<\/script\s*>/gi], ['style', /<\/style\s*>/gi], ['template', /<\/template\s*>/gi],
@@ -247,13 +249,18 @@ export function splitPage(html: string): { markup: string; scripts: { attrs: str
     // `<!-->` is a whole comment.
     const inside = name ? endOf(m.index) + 1 : m.index + 2;
     if (inside === 0) break; // no ">" is left
+    const attrs = html.slice(opener.lastIndex, inside - 1);
+    if (name === 'template' && attributesOf(attrs).has('shadowrootmode')) {
+      opener.lastIndex = inside;
+      continue;
+    }
     closer.lastIndex = inside;
     const close = closer.exec(html);
     if (!close) {
       closers.set(name, null);
       continue;
     }
-    if (name === 'script') scripts.push({ attrs: html.slice(opener.lastIndex, inside - 1), inner: html.slice(inside, close.index) });
+    if (name === 'script') scripts.push({ attrs, inner: html.slice(inside, close.index) });
     markup += html.slice(from, m.index) + (name ? ' ' : '');
     from = closer.lastIndex;
     opener.lastIndex = from;

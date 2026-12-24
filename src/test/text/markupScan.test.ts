@@ -133,7 +133,6 @@ describe('where a tag ends', () => {
     expect(stripTags('<a href="/x>one</a> two', '')).toBe('one two');
     expect(stripTags(`<a t='>'<a t='>'`, '')).toBe(`''`);
   });
-
 });
 
 describe('a page as a browser splits it', () => {
@@ -146,6 +145,12 @@ describe('a page as a browser splits it', () => {
   it('what opens first holds the other', () => {
     expect(splitPage('<script>"<!--"</script><b><!-- <script> --><i>')).toEqual({ markup: ' <b><i>', scripts: [{ attrs: '', inner: '"<!--"' }] });
     expect(splitPage('<!--><b><!---><i>').markup).toBe('<b><i>');
+  });
+
+  it('an element of the page\'s own, and a template a browser shows, are its markup', () => {
+    for (const html of ['<style-guide><a></style-guide><style-guide/>', '<template-list><i></template-list>', '<x-app><template shadowrootmode=open><h1>a</h1></template></x-app>']) {
+      expect(splitPage(`${html}<script>1</script><style>i{}</style><template><u></template>`).markup.trim()).toBe(html);
+    }
   });
 
   it('what is never closed stays', () => {

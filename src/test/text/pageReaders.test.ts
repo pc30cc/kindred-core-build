@@ -108,11 +108,11 @@ describe('ordinary pages', () => {
   });
 
   it('a page a minifier took the quotes from', () => {
-    const page = '<html lang=tr><title>Bir</title><!-- <a href=/old>x</a> --><script>x = \'<a href="/s">\'</script><a data-href="/no" href=/one/?a=1&amp;b=2>x</a><a href=/two>y</a>';
+    const page = '<html lang=tr><!-- <title>Eski</title> <a href=/old>x</a> --><title>Bir</title><script>x = \'<a href="/s">\'</script><a data-href="/no" href=/one/?a=1&amp;b=2>x</a><a href=/two>y</a>';
     expect(extractFromHtml(page, URL_OF_PAGE)).toMatchObject({
-      locale: 'tr', links: ['https://shop.example.ir/one/?a=1&b=2', 'https://shop.example.ir/two'],
+      title: 'Bir', locale: 'tr', links: ['https://shop.example.ir/one/?a=1&b=2', 'https://shop.example.ir/two'],
     });
-    expect(pageText(page).links).toEqual(['/one/?a=1&b=2', '/two']);
+    expect(pageText(page)).toMatchObject({ title: 'Bir', links: ['/one/?a=1&b=2', '/two'] });
   });
 
   it('a sitemap', () => {
@@ -138,7 +138,7 @@ describe('a page of the largest size, whatever it holds', () => {
   const PIECES = [
     '<a ', '<a>', '<script', '<meta ', '<h1>', "<a title='>'",
     '<', '<script ', '<script type="application/ld+json"', '<a href=', '<a href="/x">', '<a title="', '<h1', '<img ', '<img>',
-    '<meta charset', '<title>', '<html ', '<link ', '<svg>', '<b', '<!--', '<!-->', '<base ', '<template>', 'href="', '&nbsp;', '&',
+    '<meta charset', '<title>', '<html ', '<link ', '<svg>', '<b', '<!--', '<!-->', '<base ', '<template>', '<template shadowrootmode>', 'href="', '&nbsp;', '&',
   ];
   const MB = 1_000_000;
   const READERS: [string, number, (page: string) => unknown][] = [

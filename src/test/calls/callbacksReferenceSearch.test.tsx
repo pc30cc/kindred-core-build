@@ -92,5 +92,5 @@ it('the reference is told as copied only when it was', async () => {
   await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: en.common.copyFailed, variant: 'destructive' }));
   expect(toast).toHaveBeenCalledTimes(1);
   fireEvent.click(reference);
-  await waitFor(() => expect(toast).toHaveBeenLastCalledWith({ title: en.callCenter.callbacks.referenceCopied, description: '3FA85F64' }));
+  await waitFor(() => expect(toast).toHaveBeenLastCalledWith({ title: en.callCenter.callbacks.referenceCopied, description: <bdi data-latin-digits>3FA85F64</bdi> }));
 });

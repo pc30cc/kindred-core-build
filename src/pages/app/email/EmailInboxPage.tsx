@@ -115,25 +115,35 @@ function formatAddresses(list: Array<{ email: string }>): string {
 // Yahoo grants its Mail API (mail-r/mail-w) only under a commercial
 // agreement, so a connect button would always fail. A mailbox that was
 // connected and is not any more (`lost`) is named, and can be connected
-// again whichever it is. Once connected the page re-renders straight into
-// the inbox.
+// again whichever it is; beside a lost Yahoo one a Gmail can be connected
+// instead. Once connected the page re-renders straight into the inbox.
 
 const PROVIDER_NAME: Record<EmailMailbox, string> = { gmail: 'Gmail', yahoo: 'Yahoo Mail' };
 
-function ConnectEmailCard({ workspaceId, lost }: { workspaceId: string; lost: { mailbox: EmailMailbox; address: string | null } | null }) {
+function ConnectEmailCard({ workspaceId, lost, offerGmail }: {
+  workspaceId: string;
+  lost: { mailbox: EmailMailbox; address: string | null } | null;
+  /** The workspace has no Gmail mailbox on the page yet. */
+  offerGmail: boolean;
+}) {
   const { t } = useTranslation();
   const starts = { gmail: useStartGmailOAuth(workspaceId), yahoo: useStartYahooOAuth(workspaceId) };
   const unsent = useUnsentMail(workspaceId);
-  const mailbox = lost?.mailbox ?? 'gmail';
-  const start = starts[mailbox];
+  const first = lost?.mailbox ?? 'gmail';
+  const offered: EmailMailbox[] = first === 'yahoo' && offerGmail ? ['yahoo', 'gmail'] : [first];
+  const pending = starts.gmail.isPending || starts.yahoo.isPending;
 
-  const connect = async () => {
+  const connect = async (mailbox: EmailMailbox) => {
     // What is written and not sent lives in this page only, so the provider's
     // page opens beside it. The tab is opened within the click, or the
     // browser blocks it.
     const tab = unsent ? window.open('', '_blank') : null;
+    if (unsent && !tab) {
+      toast({ title: t('emailInbox.newTabBlocked'), variant: 'destructive' });
+      return;
+    }
     try {
-      const { url } = await start.mutateAsync();
+      const { url } = await starts[mailbox].mutateAsync();
       if (tab) {
         tab.opener = null;
         tab.location.href = url;
@@ -161,10 +171,12 @@ function ConnectEmailCard({ workspaceId, lost }: { workspaceId: string; lost: { 
         {unsent && <p className="text-sm text-muted-foreground">{t('emailInbox.unsentKept')}</p>}
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
-        <Button onClick={connect} disabled={start.isPending} size="lg" className="gap-2">
-          {start.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
-          {t(mailbox === 'gmail' ? 'emailInbox.connectGmail' : 'emailInbox.connectYahoo')}
-        </Button>
+        {offered.map((m) => (
+          <Button key={m} onClick={() => connect(m)} disabled={pending} size="lg" variant={m === first ? 'default' : 'outline'} className="gap-2">
+            {starts[m].isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+            {t(m === 'gmail' ? 'emailInbox.connectGmail' : 'emailInbox.connectYahoo')}
+          </Button>
+        ))}
       </div>
     </div>
   );
@@ -1296,8 +1308,8 @@ export default function EmailInboxPage() {
     );
   }
 
-  const connectAgain = mailbox && lost ? <ConnectEmailCard key={mailbox} workspaceId={workspaceId} lost={{ mailbox, address: connectedAccount }} /> : null;
-  if (!mailbox || (!lost && !connectedAccount)) return <ConnectEmailCard workspaceId={workspaceId} lost={null} />;
+  const connectAgain = mailbox && lost ? <ConnectEmailCard key={mailbox} workspaceId={workspaceId} lost={{ mailbox, address: connectedAccount }} offerGmail={!here.gmail} /> : null;
+  if (!mailbox || (!lost && !connectedAccount)) return <ConnectEmailCard workspaceId={workspaceId} lost={null} offerGmail />;
   const both = here.gmail && here.yahoo;
   if (connectAgain && !both) return connectAgain;
 

@@ -263,8 +263,9 @@ the names are the same for every mailbox (`server/services/email/folders.ts`).
   sent and with the session; its request id stays until it went out.
 - **A mailbox that is gone:** `email_not_connected` from any request (or
   `connected: false` in the list) shows the page's "no longer connected" card
-  with that provider's connect button. With something unsent the provider's
-  page opens in a new tab. Any other failure keeps the list on screen.
+  with that provider's connect button (a lone Yahoo one offers Gmail too).
+  With something unsent the provider's page opens in a new tab, or not at all
+  where the browser opens none. Any other failure keeps the list on screen.
 - **A mail that did not go out:** `delivery_error` is for support. The panel
   words the reason from it (`shared/channels/mailFailure.ts`), and a text it
   does not know gets the general sentence. A new fixed sentence in

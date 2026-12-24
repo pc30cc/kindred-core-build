@@ -3711,6 +3711,7 @@ const en = {
     lostDescription: 'Access to {{address}} has ended. Connect it again to read and send email.',
     lostShort: 'not connected',
     unsentKept: 'What you wrote is kept on this page. The connection opens in a new tab; come back here when it is done.',
+    newTabBlocked: 'The browser did not open the new tab. Allow pop-ups for this site and try again; what you wrote stays here.',
     searchPlaceholder: 'Search mail',
     unreadFilter: 'Unread',
     loadMore: 'Load more',

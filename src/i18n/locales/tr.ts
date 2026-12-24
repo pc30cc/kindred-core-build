@@ -3697,6 +3697,7 @@ const tr: TranslationKeys = {
     lostDescription: '{{address}} erişimi sona erdi. E-posta okumak ve göndermek için yeniden bağlayın.',
     lostShort: 'bağlı değil',
     unsentKept: 'Yazdıklarınız bu sayfada duruyor. Bağlantı yeni bir sekmede açılır; bitince buraya dönün.',
+    newTabBlocked: 'Tarayıcı yeni sekmeyi açmadı. Bu site için açılır pencerelere izin verip yeniden deneyin; yazdıklarınız burada kalır.',
     searchPlaceholder: 'Postada ara',
     unreadFilter: 'Okunmamış',
     loadMore: 'Daha fazla yükle',

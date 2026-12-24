@@ -299,6 +299,28 @@ describe('a mailbox that is no longer connected', () => {
     await waitFor(() => expect(editor().value).toBe('<p>Dear A</p>'));
   });
 
+  it('keeps what was written on the page when the browser opens no new tab', async () => {
+    state.send = () => GONE;
+    await open('/email/a1');
+    await waitFor(() => expect(part('composer')).toBeTruthy());
+    fireEvent.change(editor(), { target: { value: '<p>Dear A</p>' } });
+    submit();
+    await connect();
+    state.toast.mockClear();
+    vi.stubGlobal('open', vi.fn(() => null));
+    fireEvent.click(screen.getByRole('button', { name: en.emailInbox.connectGmail }));
+    await waitFor(() => expect(state.toast).toHaveBeenCalledWith(expect.objectContaining({ title: en.emailInbox.newTabBlocked })));
+    expect(state.asked.some((a) => a.url.includes('oauth/start'))).toBe(false);
+  });
+
+  it('Yahoo alone: a Gmail can be connected in its place', async () => {
+    state.connection = { gmail: OFF, yahoo: { connected: false, emailAddress: 'team@shop.example', status: 'error' } };
+    await open();
+    await connect();
+    fireEvent.click(screen.getByRole('button', { name: en.emailInbox.connectGmail }));
+    await waitFor(() => expect(state.asked.some((a) => a.url.includes('plugins/gmail/oauth/start'))).toBe(true));
+  });
+
   it('is not left for the other mailbox without a word', async () => {
     state.connection.yahoo = ON('team@yahoo.example');
     await open();

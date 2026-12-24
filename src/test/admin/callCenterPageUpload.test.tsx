@@ -10,7 +10,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 
-const api = vi.hoisted(() => ({ settings: {} as Record<string, unknown>, saved: [] as Array<Record<string, unknown>>, reads: 0 }));
+const api = vi.hoisted(() => ({
+  settings: {} as Record<string, unknown>, saved: [] as Array<Record<string, unknown>>, reads: 0, listAnswers: Promise.resolve(),
+}));
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn(), useToast: () => ({ toast: vi.fn() }) }));
 vi.mock('@/lib/call-center-api', async (orig) => {
   const actual = await orig<typeof import('@/lib/call-center-api')>();
@@ -24,7 +26,7 @@ vi.mock('@/lib/call-center-api', async (orig) => {
         const link = api.settings.ringback_music_path ? `https://files.example.test/${api.reads}.mp3` : null;
         return { settings: { ...structuredClone(api.settings), ringback_music_url: link }, stats: { enabled_workspaces: 0, active_calls: 0, waiting_calls: 0 } };
       },
-      listWorkspaces: async () => ({ workspaces: [] }),
+      listWorkspaces: async () => { await api.listAnswers; return { workspaces: [] }; },
       updatePlatform: async (patch: Record<string, unknown>) => {
         api.saved.push(patch);
         api.settings = { ...api.settings, ...patch };
@@ -47,6 +49,7 @@ let client: QueryClient;
 beforeEach(() => {
   api.saved = [];
   api.reads = 0;
+  api.listAnswers = Promise.resolve();
   api.settings = {
     call_center_enabled: true, disabled_message: {}, ringback_enabled: false, ringback_mode: 'tone', ringback_music_path: null,
     ringback_music_url: null, ringback_queue_audio_paths: { 1: 'one.mp3' }, max_concurrent_calls_per_workspace: 5,
@@ -119,9 +122,14 @@ describe('uploading an audio file', () => {
     api.settings = { ...api.settings, ringback_music_path: 'm.mp3' };
     await openAndType();
     tab(words.tabs.ringback);
+    // The page's other list, read again with the settings, answers after them.
+    let answer = () => {};
+    api.listAnswers = new Promise((done) => { answer = done; });
     await saveNow();
     const link = () => document.querySelector('audio')?.getAttribute('src');
     await waitFor(() => expect(link()).toBe('https://files.example.test/2.mp3'));
+    await act(async () => answer());
+    await waitFor(() => expect(client.isFetching() + client.isMutating()).toBe(0));
     await readAgain();
     await waitFor(() => expect(link()).toBe('https://files.example.test/3.mp3'));
   });

@@ -37,6 +37,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '@/components/ui/alert-dialog';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
+import { ReadPending } from '@/components/common/ReadPending';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { toast } from '@/lib/toast';
 import {
@@ -96,11 +97,31 @@ export function WebAnalyticsSection({ workspaceId, subsectionKey }: { workspaceI
   );
 }
 
+/** A report's query, as its table reads it. */
+type ReportQuery<T> = { data?: T; isError: boolean; refetch: () => unknown };
+
+/** Until a report has its answer: a skeleton, or a retry when it could not be read. */
+function ReportPending({ query, skeleton }: { query: ReportQuery<unknown>; skeleton: React.ReactNode }) {
+  const { t } = useTranslation();
+  return <ReadPending query={query} skeleton={skeleton} title={t('seo.webAnalytics.errors.generic')} />;
+}
+
+/** The report's figures are not of the whole range. */
+function TruncatedNotice({ text }: { text?: string }) {
+  const { t } = useTranslation();
+  return (
+    <Badge variant="outline" data-report-truncated="" className="mt-1 w-fit gap-1 text-[10px] text-amber-600">
+      <AlertTriangle className="h-3 w-3 shrink-0" />{text ?? t('seo.webAnalytics.truncatedLatest')}
+    </Badge>
+  );
+}
+
 function LiveVisitorsBadge({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const f = useReportFormat();
   const { data } = useWebAnalyticsLiveVisitors(workspaceId);
-  const count = data?.count ?? 0;
+  if (!data) return null;
+  const count = data.count;
   return (
     <span data-live-visitors className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
       <span className="relative flex h-2 w-2">
@@ -168,11 +189,12 @@ function WebAnalyticsDataView({ workspaceId, subsectionKey, range }: { workspace
 
 // ─── Shared: breakdown table (key/label + sessions + pageviews, bar chart) ─
 
-function BreakdownTable({ rows, isLoading, keyLabel, dimension, limit }: { rows: BreakdownRow[]; isLoading: boolean; keyLabel: string; dimension: string; limit?: number }) {
+function BreakdownTable({ query, keyLabel, dimension, limit }: { query: ReportQuery<{ rows: BreakdownRow[] }>; keyLabel: string; dimension: string; limit?: number }) {
   const { t } = useTranslation();
   const f = useReportFormat();
   const Icon = DIMENSION_ICON[dimension];
-  if (isLoading) return <SkeletonTable rows={8} columns={3} />;
+  if (!query.data) return <ReportPending query={query} skeleton={<SkeletonTable rows={8} columns={3} />} />;
+  const { rows } = query.data;
   if (rows.length === 0) return <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>;
   const visibleRows = limit ? rows.slice(0, limit) : rows;
   const max = Math.max(...rows.map((r) => r.sessions), 1);
@@ -206,14 +228,13 @@ function BreakdownTable({ rows, isLoading, keyLabel, dimension, limit }: { rows:
   );
 }
 
-function ReportCard({ title, description, truncated, children }: { title: string; description?: string; truncated?: boolean; children: React.ReactNode }) {
-  const { t } = useTranslation();
+function ReportCard({ title, description, truncated, truncatedText, children }: { title: string; description?: string; truncated?: boolean; truncatedText?: string; children: React.ReactNode }) {
   return (
     <Card data-report-card>
       <CardHeader>
         <CardTitle data-report-title className="text-base">{title}</CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
-        {truncated && <Badge variant="outline" className="mt-1 w-fit gap-1 text-[10px] text-amber-600"><AlertTriangle className="h-3 w-3" />{t('seo.webAnalytics.truncatedNotice')}</Badge>}
+        {truncated && <TruncatedNotice text={truncatedText} />}
       </CardHeader>
       <CardContent>{children}</CardContent>
     </Card>
@@ -250,15 +271,16 @@ function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
 function OverviewView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
   const f = useReportFormat();
-  const { data, isLoading } = useWebAnalyticsOverview(workspaceId, range);
+  const query = useWebAnalyticsOverview(workspaceId, range);
+  const { data } = query;
   // Art draws the trend with its chart kit (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
 
-  if (isLoading) return <SkeletonStats count={4} />;
-  if (!data) return null;
+  if (!data) return <ReportPending query={query} skeleton={<SkeletonStats count={4} />} />;
 
   return (
     <div className="flex flex-col gap-4">
+      {data.truncated && <TruncatedNotice />}
       <div data-figure-grid className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <GradientStatCard icon={Eye} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={f.compact(data.pageviews)} label={t('seo.webAnalytics.stat.pageviews')} />
         <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.compact(data.uniqueVisitors)} label={t('seo.webAnalytics.stat.uniqueVisitors')} />
@@ -347,9 +369,10 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
 
 /** Shared shell for an Overview mini-card: title + optional dimension tabs + a capped table + "View more" link to the full report. */
 function OverviewMiniCard({
-  title, tabs, activeTab, onTabChange, viewMoreHref, children,
+  title, truncated, tabs, activeTab, onTabChange, viewMoreHref, children,
 }: {
   title: string;
+  truncated?: boolean;
   tabs?: Array<{ value: string; label: string }>;
   activeTab?: string;
   onTabChange?: (value: string) => void;
@@ -361,6 +384,7 @@ function OverviewMiniCard({
     <Card data-report-card="mini">
       <CardHeader className="pb-3">
         <CardTitle className="text-base">{title}</CardTitle>
+        {truncated && <TruncatedNotice />}
         {tabs && tabs.length > 1 && (
           <Tabs value={activeTab} onValueChange={onTabChange}>
             <TabsList className="h-8 bg-muted/60">
@@ -387,10 +411,11 @@ function OverviewTrafficSourcesCard({ workspaceId, range }: { workspaceId: strin
   const { t } = useTranslation();
   const wsPath = useWorkspacePath();
   const [dimension, setDimension] = useState<TrafficSourceDimension>('channel');
-  const { data, isLoading } = useWebAnalyticsTrafficSources(workspaceId, dimension, range);
+  const query = useWebAnalyticsTrafficSources(workspaceId, dimension, range);
   const leafKey = dimension === 'channel' ? 'channels' : dimension === 'source' ? 'sources' : 'campaigns';
   return (
     <OverviewMiniCard
+      truncated={query.data?.truncated}
       title={t('seo.nav.item.trafficSources')}
       tabs={[
         { value: 'channel', label: t('seo.nav.item.channels') },
@@ -401,7 +426,7 @@ function OverviewTrafficSourcesCard({ workspaceId, range }: { workspaceId: strin
       onTabChange={(v) => setDimension(v as TrafficSourceDimension)}
       viewMoreHref={wsPath(`/analytics/${leafKey}`)}
     >
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(TRAFFIC_SOURCE_COLUMN_KEY[dimension] as TranslationKey)} dimension={dimension} limit={OVERVIEW_MINI_ROW_LIMIT} />
+      <BreakdownTable query={query} keyLabel={t(TRAFFIC_SOURCE_COLUMN_KEY[dimension] as TranslationKey)} dimension={dimension} limit={OVERVIEW_MINI_ROW_LIMIT} />
     </OverviewMiniCard>
   );
 }
@@ -410,10 +435,11 @@ function OverviewPagesCard({ workspaceId, range }: { workspaceId: string; range:
   const { t } = useTranslation();
   const wsPath = useWorkspacePath();
   const [kind, setKind] = useState<'top' | 'entry' | 'exit'>('top');
-  const { data, isLoading } = useWebAnalyticsPages(workspaceId, kind, range);
+  const query = useWebAnalyticsPages(workspaceId, kind, range);
   const leafKey = kind === 'top' ? 'topPages' : kind === 'entry' ? 'entryPages' : 'exitPages';
   return (
     <OverviewMiniCard
+      truncated={query.data?.truncated}
       title={t('seo.nav.item.pages')}
       tabs={[
         { value: 'top', label: t('seo.nav.item.topPages') },
@@ -424,7 +450,7 @@ function OverviewPagesCard({ workspaceId, range }: { workspaceId: string; range:
       onTabChange={(v) => setKind(v as 'top' | 'entry' | 'exit')}
       viewMoreHref={wsPath(`/analytics/${leafKey}`)}
     >
-      <PagesTable rows={data?.rows || []} isLoading={isLoading} icon={pagesIcon(kind)} limit={OVERVIEW_MINI_ROW_LIMIT} />
+      <PagesTable query={query} icon={pagesIcon(kind)} limit={OVERVIEW_MINI_ROW_LIMIT} />
     </OverviewMiniCard>
   );
 }
@@ -433,10 +459,11 @@ function OverviewGeographyCard({ workspaceId, range }: { workspaceId: string; ra
   const { t } = useTranslation();
   const wsPath = useWorkspacePath();
   const [dimension, setDimension] = useState<'country' | 'language'>('country');
-  const { data, isLoading } = useWebAnalyticsGeography(workspaceId, dimension, range);
+  const query = useWebAnalyticsGeography(workspaceId, dimension, range);
   const labelKey = `seo.webAnalytics.column.${dimension}`;
   return (
     <OverviewMiniCard
+      truncated={query.data?.truncated}
       title={t('seo.nav.item.geography')}
       tabs={[
         { value: 'country', label: t('seo.nav.item.countries') },
@@ -446,7 +473,7 @@ function OverviewGeographyCard({ workspaceId, range }: { workspaceId: string; ra
       onTabChange={(v) => setDimension(v as 'country' | 'language')}
       viewMoreHref={wsPath(`/analytics/${dimension === 'country' ? 'countries' : 'languages'}`)}
     >
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} limit={OVERVIEW_MINI_ROW_LIMIT} />
+      <BreakdownTable query={query} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} limit={OVERVIEW_MINI_ROW_LIMIT} />
     </OverviewMiniCard>
   );
 }
@@ -455,11 +482,12 @@ function OverviewBrowsersSystemsCard({ workspaceId, range }: { workspaceId: stri
   const { t } = useTranslation();
   const wsPath = useWorkspacePath();
   const [dimension, setDimension] = useState<BrowsersSystemsDimension>('browser');
-  const { data, isLoading } = useWebAnalyticsBrowsersSystems(workspaceId, dimension, range);
+  const query = useWebAnalyticsBrowsersSystems(workspaceId, dimension, range);
   const labelKey = dimension === 'browser' ? 'seo.webAnalytics.column.browser' : dimension === 'os' ? 'seo.webAnalytics.column.os' : 'seo.webAnalytics.column.device';
   const leafKey = dimension === 'browser' ? 'browsers' : dimension === 'os' ? 'operatingSystems' : 'devices';
   return (
     <OverviewMiniCard
+      truncated={query.data?.truncated}
       title={t('seo.nav.item.browsersSystems')}
       tabs={[
         { value: 'browser', label: t('seo.nav.item.browsers') },
@@ -470,7 +498,7 @@ function OverviewBrowsersSystemsCard({ workspaceId, range }: { workspaceId: stri
       onTabChange={(v) => setDimension(v as BrowsersSystemsDimension)}
       viewMoreHref={wsPath(`/analytics/${leafKey}`)}
     >
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} limit={OVERVIEW_MINI_ROW_LIMIT} />
+      <BreakdownTable query={query} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} limit={OVERVIEW_MINI_ROW_LIMIT} />
     </OverviewMiniCard>
   );
 }
@@ -478,10 +506,10 @@ function OverviewBrowsersSystemsCard({ workspaceId, range }: { workspaceId: stri
 function OverviewTrackedEventsCard({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
   const wsPath = useWorkspacePath();
-  const { data, isLoading } = useWebAnalyticsTrackedEvents(workspaceId, range);
+  const query = useWebAnalyticsTrackedEvents(workspaceId, range);
   return (
-    <OverviewMiniCard title={t('seo.nav.item.trackedEvents')} viewMoreHref={wsPath('/analytics/trackedEvents')}>
-      <TrackedEventsTable rows={data?.rows || []} isLoading={isLoading} limit={OVERVIEW_MINI_ROW_LIMIT} />
+    <OverviewMiniCard title={t('seo.nav.item.trackedEvents')} truncated={query.data?.truncated} viewMoreHref={wsPath('/analytics/trackedEvents')}>
+      <TrackedEventsTable query={query} limit={OVERVIEW_MINI_ROW_LIMIT} />
     </OverviewMiniCard>
   );
 }
@@ -507,42 +535,43 @@ const TRAFFIC_SOURCE_COLUMN_KEY: Record<TrafficSourceDimension, string> = {
 
 function TrafficSourceView({ workspaceId, range, dimension }: { workspaceId: string; range: { startDate: string; endDate: string }; dimension: TrafficSourceDimension }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useWebAnalyticsTrafficSources(workspaceId, dimension, range);
+  const query = useWebAnalyticsTrafficSources(workspaceId, dimension, range);
   return (
-    <ReportCard title={t(TRAFFIC_SOURCE_TITLE_KEY[dimension] as TranslationKey)} truncated={data?.truncated}>
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(TRAFFIC_SOURCE_COLUMN_KEY[dimension] as TranslationKey)} dimension={dimension} />
+    <ReportCard title={t(TRAFFIC_SOURCE_TITLE_KEY[dimension] as TranslationKey)} truncated={query.data?.truncated}>
+      <BreakdownTable query={query} keyLabel={t(TRAFFIC_SOURCE_COLUMN_KEY[dimension] as TranslationKey)} dimension={dimension} />
     </ReportCard>
   );
 }
 
 function GeographyView({ workspaceId, range, dimension }: { workspaceId: string; range: { startDate: string; endDate: string }; dimension: GeographyDimension }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useWebAnalyticsGeography(workspaceId, dimension, range);
+  const query = useWebAnalyticsGeography(workspaceId, dimension, range);
   const labelKey = `seo.webAnalytics.column.${dimension}`;
   return (
-    <ReportCard title={t(labelKey as TranslationKey)} truncated={data?.truncated}>
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} />
+    <ReportCard title={t(labelKey as TranslationKey)} truncated={query.data?.truncated}>
+      <BreakdownTable query={query} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} />
     </ReportCard>
   );
 }
 
 function BrowsersSystemsView({ workspaceId, range, dimension }: { workspaceId: string; range: { startDate: string; endDate: string }; dimension: BrowsersSystemsDimension }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useWebAnalyticsBrowsersSystems(workspaceId, dimension, range);
+  const query = useWebAnalyticsBrowsersSystems(workspaceId, dimension, range);
   const labelKey = dimension === 'browser' ? 'seo.webAnalytics.column.browser' : dimension === 'os' ? 'seo.webAnalytics.column.os' : 'seo.webAnalytics.column.device';
   return (
-    <ReportCard title={t(labelKey as TranslationKey)} truncated={data?.truncated}>
-      <BreakdownTable rows={data?.rows || []} isLoading={isLoading} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} />
+    <ReportCard title={t(labelKey as TranslationKey)} truncated={query.data?.truncated}>
+      <BreakdownTable query={query} keyLabel={t(labelKey as TranslationKey)} dimension={dimension} />
     </ReportCard>
   );
 }
 
 // ─── Pages ────────────────────────────────────────────────────────────
 
-function PagesTable({ rows, isLoading, icon: Icon, limit }: { rows: Array<{ path: string; views: number }>; isLoading: boolean; icon: React.ComponentType<{ className?: string }>; limit?: number }) {
+function PagesTable({ query, icon: Icon, limit }: { query: ReportQuery<{ rows: Array<{ path: string; views: number }> }>; icon: React.ComponentType<{ className?: string }>; limit?: number }) {
   const { t } = useTranslation();
   const f = useReportFormat();
-  if (isLoading) return <SkeletonTable rows={8} columns={2} />;
+  if (!query.data) return <ReportPending query={query} skeleton={<SkeletonTable rows={8} columns={2} />} />;
+  const { rows } = query.data;
   if (rows.length === 0) return <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>;
   const visibleRows = limit ? rows.slice(0, limit) : rows;
   return (
@@ -576,11 +605,11 @@ function pagesIcon(kind: 'top' | 'entry' | 'exit' | 'new'): React.ComponentType<
 
 function PagesView({ workspaceId, range, kind }: { workspaceId: string; range: { startDate: string; endDate: string }; kind: 'top' | 'entry' | 'exit' | 'new' }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useWebAnalyticsPages(workspaceId, kind, range);
+  const query = useWebAnalyticsPages(workspaceId, kind, range);
 
   return (
-    <ReportCard title={t(`seo.nav.item.${kind === 'top' ? 'topPages' : kind === 'entry' ? 'entryPages' : kind === 'exit' ? 'exitPages' : 'new'}` as TranslationKey)} truncated={data?.truncated}>
-      <PagesTable rows={data?.rows || []} isLoading={isLoading} icon={pagesIcon(kind)} />
+    <ReportCard title={t(`seo.nav.item.${kind === 'top' ? 'topPages' : kind === 'entry' ? 'entryPages' : kind === 'exit' ? 'exitPages' : 'new'}` as TranslationKey)} truncated={query.data?.truncated}>
+      <PagesTable query={query} icon={pagesIcon(kind)} />
     </ReportCard>
   );
 }
@@ -588,22 +617,24 @@ function PagesView({ workspaceId, range, kind }: { workspaceId: string; range: {
 function ClonedPagesView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
   const f = useReportFormat();
-  const { data, isLoading } = useWebAnalyticsClonedPages(workspaceId, range);
+  const query = useWebAnalyticsClonedPages(workspaceId, range);
+  const { data } = query;
 
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">{t('seo.nav.item.clonedPages')}</CardTitle>
         <CardDescription>{t('seo.webAnalytics.clonedPages.description')}</CardDescription>
+        {data?.truncated && <TruncatedNotice />}
       </CardHeader>
       <CardContent>
-        {isLoading ? (
-          <SkeletonTable rows={4} columns={2} />
-        ) : (data?.rows.length || 0) === 0 ? (
+        {!data ? (
+          <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={2} />} />
+        ) : data.rows.length === 0 ? (
           <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.clonedPages.empty')}</p>
         ) : (
           <div className="space-y-4">
-            {(data?.rows || []).map((group) => (
+            {data.rows.map((group) => (
               <div key={group.normalizedPath} className="rounded-lg border border-border/60 p-3">
                 <div dir="ltr" className="mb-2 flex items-center gap-2 text-left">
                   <Copy className="h-3.5 w-3.5 text-amber-500" />
@@ -631,11 +662,12 @@ function ClonedPagesView({ workspaceId, range }: { workspaceId: string; range: {
 function Possible404View({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
   const f = useReportFormat();
-  const { data, isLoading } = useWebAnalyticsPossible404s(workspaceId, range);
+  const query = useWebAnalyticsPossible404s(workspaceId, range);
+  const { data } = query;
 
-  if (isLoading) return <SkeletonTable rows={4} columns={2} />;
+  if (!data) return <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={2} />} />;
 
-  if (!data?.available) {
+  if (!data.available) {
     return (
       <Card className="overflow-hidden">
         <CardContent className="flex flex-col items-center justify-center gap-3 py-14 text-center">
@@ -654,6 +686,7 @@ function Possible404View({ workspaceId, range }: { workspaceId: string; range: {
       <CardHeader>
         <CardTitle className="text-base">{t('seo.nav.item.possible404')}</CardTitle>
         <CardDescription>{t('seo.webAnalytics.possible404.description')}</CardDescription>
+        {data.truncated && <TruncatedNotice />}
       </CardHeader>
       <CardContent>
         {data.rows.length === 0 ? (
@@ -712,13 +745,15 @@ function SiteStructureNodeRow({ node, depth }: { node: SiteStructureNode; depth:
 
 function SiteStructureView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useWebAnalyticsSiteStructure(workspaceId, range);
+  const query = useWebAnalyticsSiteStructure(workspaceId, range);
+  const { data } = query;
 
   return (
-    <ReportCard title={t('seo.nav.item.siteStructure')} truncated={data?.truncated}>
-      {isLoading ? (
-        <SkeletonTable rows={6} columns={1} />
-      ) : !data?.root || data.root.views === 0 ? (
+    // Cut by its number of pages too, not only by the range's traffic.
+    <ReportCard title={t('seo.nav.item.siteStructure')} truncated={data?.truncated} truncatedText={t('seo.webAnalytics.truncatedNotice')}>
+      {!data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={6} columns={1} />} />
+      ) : !data.root || data.root.views === 0 ? (
         <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>
       ) : (
         <div>
@@ -731,10 +766,11 @@ function SiteStructureView({ workspaceId, range }: { workspaceId: string; range:
 
 // ─── Events ───────────────────────────────────────────────────────────
 
-function TrackedEventsTable({ rows, isLoading, limit }: { rows: TrackedEventRow[]; isLoading: boolean; limit?: number }) {
+function TrackedEventsTable({ query, limit }: { query: ReportQuery<{ rows: TrackedEventRow[] }>; limit?: number }) {
   const { t } = useTranslation();
   const f = useReportFormat();
-  if (isLoading) return <SkeletonTable rows={6} columns={4} />;
+  if (!query.data) return <ReportPending query={query} skeleton={<SkeletonTable rows={6} columns={4} />} />;
+  const { rows } = query.data;
   if (rows.length === 0) return <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.trackedEvents.empty')}</p>;
   const visibleRows = limit ? rows.slice(0, limit) : rows;
   return (
@@ -765,11 +801,11 @@ function TrackedEventsTable({ rows, isLoading, limit }: { rows: TrackedEventRow[
 
 function TrackedEventsView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useWebAnalyticsTrackedEvents(workspaceId, range);
+  const query = useWebAnalyticsTrackedEvents(workspaceId, range);
 
   return (
-    <ReportCard title={t('seo.nav.item.trackedEvents')} description={t('seo.webAnalytics.trackedEvents.description')} truncated={data?.truncated}>
-      <TrackedEventsTable rows={data?.rows || []} isLoading={isLoading} />
+    <ReportCard title={t('seo.nav.item.trackedEvents')} description={t('seo.webAnalytics.trackedEvents.description')} truncated={query.data?.truncated}>
+      <TrackedEventsTable query={query} />
     </ReportCard>
   );
 }
@@ -777,24 +813,29 @@ function TrackedEventsView({ workspaceId, range }: { workspaceId: string; range:
 function EventPropertiesView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
   const f = useReportFormat();
-  const { data: eventsData } = useWebAnalyticsTrackedEvents(workspaceId, range);
+  const eventsQuery = useWebAnalyticsTrackedEvents(workspaceId, range);
+  const events = eventsQuery.data?.rows || [];
+  // The picks count while this range (and this workspace) has them.
   const [eventName, setEventName] = useState<string | undefined>(undefined);
-  const activeEvent = eventName || eventsData?.rows[0]?.eventName;
-  const { data: keysData } = useWebAnalyticsEventPropertyKeys(workspaceId, activeEvent, range);
+  const activeEvent = events.some((e) => e.eventName === eventName) ? eventName : events[0]?.eventName;
+  const keysQuery = useWebAnalyticsEventPropertyKeys(workspaceId, activeEvent, range);
+  const keys = keysQuery.data?.keys || [];
   const [propertyKey, setPropertyKey] = useState<string | undefined>(undefined);
-  const activeKey = propertyKey || keysData?.keys[0];
-  const { data: breakdownData, isLoading } = useWebAnalyticsEventPropertyBreakdown(workspaceId, activeEvent, activeKey, range);
-
-  const events = eventsData?.rows || [];
+  const activeKey = propertyKey && keys.includes(propertyKey) ? propertyKey : keys[0];
+  const breakdownQuery = useWebAnalyticsEventPropertyBreakdown(workspaceId, activeEvent, activeKey, range);
+  const breakdown = breakdownQuery.data;
 
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">{t('seo.nav.item.eventProperties')}</CardTitle>
         <CardDescription>{t('seo.webAnalytics.eventProperties.description')}</CardDescription>
+        {breakdown?.truncated && <TruncatedNotice />}
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {events.length === 0 ? (
+        {!eventsQuery.data ? (
+          <ReportPending query={eventsQuery} skeleton={<SkeletonTable rows={5} columns={2} />} />
+        ) : events.length === 0 ? (
           <p data-report-empty className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.trackedEvents.empty')}</p>
         ) : (
           <>
@@ -805,20 +846,22 @@ function EventPropertiesView({ workspaceId, range }: { workspaceId: string; rang
                   {events.map((e) => <SelectItem key={e.eventName} value={e.eventName}>{e.eventName}</SelectItem>)}
                 </SelectContent>
               </Select>
-              {(keysData?.keys.length || 0) > 0 && (
+              {keys.length > 0 && (
                 <Select value={activeKey} onValueChange={setPropertyKey}>
                   <SelectTrigger className="h-8 w-[180px] text-xs"><SelectValue placeholder={t('seo.webAnalytics.eventProperties.property')} /></SelectTrigger>
                   <SelectContent>
-                    {(keysData?.keys || []).map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}
+                    {keys.map((k) => <SelectItem key={k} value={k}>{k}</SelectItem>)}
                   </SelectContent>
                 </Select>
               )}
             </div>
-            {activeEvent && (keysData?.keys.length || 0) === 0 ? (
+            {!keysQuery.data ? (
+              <ReportPending query={keysQuery} skeleton={<SkeletonTable rows={5} columns={2} />} />
+            ) : keys.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.eventProperties.noProperties')}</p>
-            ) : isLoading ? (
-              <SkeletonTable rows={5} columns={2} />
-            ) : (breakdownData?.rows.length || 0) === 0 ? (
+            ) : !breakdown ? (
+              <ReportPending query={breakdownQuery} skeleton={<SkeletonTable rows={5} columns={2} />} />
+            ) : breakdown.rows.length === 0 ? (
               <p className="py-6 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>
             ) : (
               <Table dir="ltr">
@@ -829,7 +872,7 @@ function EventPropertiesView({ workspaceId, range }: { workspaceId: string; rang
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {(breakdownData?.rows || []).map((r) => (
+                  {breakdown.rows.map((r) => (
                     <TableRow key={r.value}>
                       <TableCell className="text-left font-medium">{f.propertyValue(r.value)}</TableCell>
                       <TableCell className="text-right tabular-nums">{f.compact(r.count)}</TableCell>
@@ -850,13 +893,14 @@ function EventPropertiesView({ workspaceId, range }: { workspaceId: string; rang
 function FunnelsView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
   const { data: limitsData } = useWebAnalyticsLimits(workspaceId);
-  const { data: funnelsData, isLoading } = useFunnels(workspaceId);
+  const funnelsQuery = useFunnels(workspaceId);
   const [selectedFunnelId, setSelectedFunnelId] = useState<string | undefined>(undefined);
-  const funnels = funnelsData?.funnels || [];
-  const activeFunnelId = selectedFunnelId || funnels[0]?.id;
+  const funnels = funnelsQuery.data?.funnels || [];
+  // The pick counts while it is in the list: not once deleted, nor in another workspace.
+  const activeFunnelId = funnels.some((f) => f.id === selectedFunnelId) ? selectedFunnelId : funnels[0]?.id;
   const maxFunnels = limitsData?.limits.web_analytics_max_funnels ?? 0;
 
-  if (isLoading) return <SkeletonTable rows={4} columns={2} />;
+  if (!funnelsQuery.data) return <ReportPending query={funnelsQuery} skeleton={<SkeletonTable rows={4} columns={2} />} />;
 
   return (
     <div className="flex flex-col gap-4">
@@ -899,20 +943,30 @@ function FunnelsView({ workspaceId, range }: { workspaceId: string; range: { sta
 function FunnelResultsPanel({ workspaceId, funnelId, range }: { workspaceId: string; funnelId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
   const f = useReportFormat();
-  const { data, isLoading } = useFunnelResults(workspaceId, funnelId, range);
+  const query = useFunnelResults(workspaceId, funnelId, range);
+  const { data } = query;
   const deleteFunnel = useDeleteFunnel(workspaceId);
+  const handleDelete = async () => {
+    try {
+      await deleteFunnel.mutateAsync(funnelId);
+    } catch {
+      toast.error(t('common.deleteFailed'));
+    }
+  };
 
-  if (isLoading) return <SkeletonTable rows={4} columns={1} />;
-  if (!data) return null;
+  if (!data) return <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={1} />} />;
   const max = Math.max(...data.results.map((r) => r.sessions), 1);
 
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-base">{data.funnel.name}</CardTitle>
+        <div>
+          <CardTitle className="text-base">{data.funnel.name}</CardTitle>
+          {data.truncated && <TruncatedNotice />}
+        </div>
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-7 text-muted-foreground hover:text-destructive">
+            <Button variant="ghost" size="sm" className="h-7 text-muted-foreground hover:text-destructive" aria-label={t('seo.webAnalytics.funnels.delete')}>
               <Trash2 className="h-3.5 w-3.5" />
             </Button>
           </AlertDialogTrigger>
@@ -923,7 +977,7 @@ function FunnelResultsPanel({ workspaceId, funnelId, range }: { workspaceId: str
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel')}</AlertDialogCancel>
-              <AlertDialogAction onClick={() => deleteFunnel.mutate(funnelId)}>{t('seo.webAnalytics.funnels.delete')}</AlertDialogAction>
+              <AlertDialogAction onClick={handleDelete}>{t('seo.webAnalytics.funnels.delete')}</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

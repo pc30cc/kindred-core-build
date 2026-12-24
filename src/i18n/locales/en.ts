@@ -744,6 +744,8 @@ const en = {
   },
   common: {
     retry: 'Retry',
+    loadFailed: 'This could not be loaded.',
+    deleteFailed: 'Not deleted. Please try again.',
     serverUnreachable: "Can't reach the server",
     serverUnreachableHint: 'Check your internet connection. We keep trying.',
     loading: 'Loading...',
@@ -13308,6 +13310,7 @@ const en = {
         generic: 'Could not load this report. Please try again.',
       },
       truncatedNotice: 'Showing a bounded sample — traffic volume in this range exceeds what a single report can display.',
+      truncatedLatest: 'There is more traffic in this range than one report counts: these figures are of its latest part.',
       unknown: 'Unknown',
       notSet: 'Not set',
       channel: {

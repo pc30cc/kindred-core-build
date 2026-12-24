@@ -9,7 +9,7 @@
  *  - Search Demand reads the workspace's already-connected GSC property.
  * See database/migrations/147_brand_radar.sql's header comment.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Sparkles, Search, Globe2, Users, Settings as SettingsIcon, Plus, Trash2, Play,
@@ -30,6 +30,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '@/components/ui/alert-dialog';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
+import { ReadPending } from '@/components/common/ReadPending';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { toast } from '@/lib/toast';
 import { useSeoSites } from '@/hooks/useSeo';
@@ -76,8 +77,7 @@ function BrandRadarInner({ workspaceId, subsectionKey }: { workspaceId: string; 
   const { t } = useTranslation();
   const [preset, setPreset] = useState<RangePreset>('28d');
   const range = useAnalyticsRange(preset);
-  const { data: settingsData } = useBrandRadarSettings(workspaceId);
-  const hasSettings = !!settingsData?.settings;
+  const settingsQuery = useBrandRadarSettings(workspaceId);
 
   const needsRange = subsectionKey === 'overview' || subsectionKey === 'searchDemand' || subsectionKey === 'competitors';
 
@@ -97,7 +97,9 @@ function BrandRadarInner({ workspaceId, subsectionKey }: { workspaceId: string; 
         )}
       </div>
 
-      {!hasSettings && subsectionKey !== 'settings' ? (
+      {!settingsQuery.data ? (
+        <ReadPending query={settingsQuery} skeleton={<SkeletonStats count={4} />} />
+      ) : !settingsQuery.data.settings && subsectionKey !== 'settings' ? (
         <SetupRequiredEmptyState />
       ) : (
         <BrandRadarDataView workspaceId={workspaceId} subsectionKey={subsectionKey} range={range} />
@@ -119,6 +121,12 @@ function BrandRadarDataView({ workspaceId, subsectionKey, range }: { workspaceId
 }
 
 // ─── Shared ─────────────────────────────────────────────────────────────
+
+/** Until a report has its answer: a skeleton, or a retry when it could not be read. */
+function ReportPending({ query, skeleton }: { query: { isError: boolean; refetch: () => unknown }; skeleton: React.ReactNode }) {
+  const { t } = useTranslation();
+  return <ReadPending query={query} skeleton={skeleton} title={t('seo.webAnalytics.errors.generic')} />;
+}
 
 function SetupRequiredEmptyState() {
   const { t } = useTranslation();
@@ -160,10 +168,10 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
   const { t } = useTranslation();
   const f = useReportFormat();
   const wsPath = useWorkspacePath();
-  const { data, isLoading } = useBrandRadarOverview(workspaceId, range);
+  const query = useBrandRadarOverview(workspaceId, range);
+  const { data } = query;
 
-  if (isLoading) return <SkeletonStats count={4} />;
-  if (!data) return null;
+  if (!data) return <ReportPending query={query} skeleton={<SkeletonStats count={4} />} />;
 
   return (
     <div className="flex flex-col gap-4">
@@ -245,11 +253,11 @@ function AiVisibilityCard({ row }: { row: import('@/lib/brandRadar-api').AiVisib
 function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const wsPath = useWorkspacePath();
-  const { data: topicsData } = useBrandRadarTopics(workspaceId);
-  const { data, isLoading } = useAiVisibility(workspaceId);
+  const topicsQuery = useBrandRadarTopics(workspaceId);
+  const query = useAiVisibility(workspaceId);
   const runNow = useRunAiVisibility(workspaceId);
-  const topics = topicsData?.topics || [];
-  const rows = data?.rows || [];
+  const topics = topicsQuery.data?.topics || [];
+  const rows = query.data?.rows || [];
 
   const handleRun = async () => {
     try {
@@ -267,6 +275,7 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
     </Button>
   );
 
+  if (!topicsQuery.data) return <ReadPending query={topicsQuery} skeleton={<SkeletonTable rows={4} columns={1} />} />;
   if (topics.length === 0) {
     return (
       <Card>
@@ -282,8 +291,8 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
 
   return (
     <ReportCard title={t('seo.nav.item.aiVisibility' as any)} description={t('seo.brandRadar.aiVisibility.description' as any)} action={runButton}>
-      {isLoading ? (
-        <SkeletonTable rows={4} columns={1} />
+      {!query.data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={1} />} />
       ) : rows.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.aiVisibility.empty' as any)}</p>
       ) : (
@@ -300,7 +309,8 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
 function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const f = useReportFormat();
-  const { data, isLoading } = useWebVisibility(workspaceId);
+  const query = useWebVisibility(workspaceId);
+  const { data } = query;
   const runNow = useRunWebVisibility(workspaceId);
   const rows = data?.rows || [];
 
@@ -314,7 +324,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
     }
   };
 
-  if (!isLoading && data && !data.available) {
+  if (data && !data.available) {
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
@@ -334,8 +344,8 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
 
   return (
     <ReportCard title={t('seo.nav.item.webVisibility' as any)} description={t('seo.brandRadar.webVisibility.description' as any)} action={runButton}>
-      {isLoading ? (
-        <SkeletonTable rows={4} columns={4} />
+      {!data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={4} />} />
       ) : rows.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.webVisibility.empty' as any)}</p>
       ) : (
@@ -375,9 +385,10 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
   const { t } = useTranslation();
   const f = useReportFormat();
   const wsPath = useWorkspacePath();
-  const { data, isLoading } = useSearchDemand(workspaceId, range);
+  const query = useSearchDemand(workspaceId, range);
+  const { data } = query;
 
-  if (!isLoading && data && !data.available) {
+  if (data && !data.available) {
     return (
       <Card>
         <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
@@ -392,8 +403,8 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
 
   return (
     <ReportCard title={t('seo.nav.item.searchDemand' as any)} description={t('seo.brandRadar.searchDemand.description' as any)}>
-      {isLoading ? (
-        <SkeletonTable rows={4} columns={5} />
+      {!data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={5} />} />
       ) : (
         <Table>
           <TableHeader>
@@ -406,7 +417,7 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(data?.rows || []).map((r) => (
+            {data.rows.map((r) => (
               <TableRow key={r.term}>
                 <TableCell className="font-medium">
                   <span className="flex items-center gap-2">
@@ -432,13 +443,14 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
 function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
   const f = useReportFormat();
-  const { data, isLoading } = useBrandRadarCompetitors(workspaceId, range);
+  const query = useBrandRadarCompetitors(workspaceId, range);
+  const { data } = query;
   const rows = data?.rows || [];
 
   return (
     <ReportCard title={t('seo.nav.item.competitors' as any)} description={t('seo.brandRadar.competitors.description' as any)}>
-      {isLoading ? (
-        <SkeletonTable rows={4} columns={4} />
+      {!data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={4} columns={4} />} />
       ) : rows.length <= 1 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.brandRadar.competitors.empty' as any)}</p>
       ) : (
@@ -474,6 +486,7 @@ function CompetitorsView({ workspaceId, range }: { workspaceId: string; range: {
 
 // ─── Settings ───────────────────────────────────────────────────────────
 
+/** Shown once the saved settings are read (BrandRadarInner): a save replaces all of them. */
 function SettingsView({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const { data: settingsData } = useBrandRadarSettings(workspaceId);
@@ -489,15 +502,6 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
   const [competitorInput, setCompetitorInput] = useState('');
   const [competitorNames, setCompetitorNames] = useState<string[]>(settings?.competitorNames || []);
   const [siteId, setSiteId] = useState<string | undefined>(settings?.siteId || undefined);
-  const [initialized, setInitialized] = useState(false);
-
-  useEffect(() => {
-    if (initialized || !settings) return;
-    setBrandName(settings.brandName);
-    setCompetitorNames(settings.competitorNames);
-    setSiteId(settings.siteId || undefined);
-    setInitialized(true);
-  }, [initialized, settings]);
 
   const addCompetitor = () => {
     const name = competitorInput.trim();
@@ -578,9 +582,17 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
 
 function TopicsSettingsCard({ workspaceId, maxTopics }: { workspaceId: string; maxTopics: number }) {
   const { t } = useTranslation();
-  const { data, isLoading } = useBrandRadarTopics(workspaceId);
+  const topicsQuery = useBrandRadarTopics(workspaceId);
   const deleteTopic = useDeleteTopic(workspaceId);
-  const topics = data?.topics || [];
+  const topics = topicsQuery.data?.topics || [];
+
+  const handleDelete = async (topicId: string) => {
+    try {
+      await deleteTopic.mutateAsync(topicId);
+    } catch {
+      toast.error(t('common.deleteFailed'));
+    }
+  };
 
   return (
     <Card>
@@ -589,11 +601,11 @@ function TopicsSettingsCard({ workspaceId, maxTopics }: { workspaceId: string; m
           <CardTitle className="text-base">{t('seo.brandRadar.settings.topicsTitle' as any)}</CardTitle>
           <CardDescription>{t('seo.brandRadar.settings.topicsDescription' as any, { current: topics.length, max: maxTopics } as any)}</CardDescription>
         </div>
-        <CreateTopicDialog workspaceId={workspaceId} disabled={topics.length >= maxTopics} />
+        <CreateTopicDialog workspaceId={workspaceId} disabled={!topicsQuery.data || topics.length >= maxTopics} />
       </CardHeader>
       <CardContent>
-        {isLoading ? (
-          <SkeletonTable rows={3} columns={2} />
+        {!topicsQuery.data ? (
+          <ReadPending query={topicsQuery} skeleton={<SkeletonTable rows={3} columns={2} />} />
         ) : topics.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">{t('seo.brandRadar.settings.noTopics' as any)}</p>
         ) : (
@@ -606,7 +618,7 @@ function TopicsSettingsCard({ workspaceId, maxTopics }: { workspaceId: string; m
                 </div>
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
-                    <Button variant="ghost" size="sm" className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /></Button>
+                    <Button variant="ghost" size="sm" className="h-7 w-7 shrink-0 p-0 text-muted-foreground hover:text-destructive" aria-label={t('common.delete')}><Trash2 className="h-3.5 w-3.5" /></Button>
                   </AlertDialogTrigger>
                   <AlertDialogContent>
                     <AlertDialogHeader>
@@ -615,7 +627,7 @@ function TopicsSettingsCard({ workspaceId, maxTopics }: { workspaceId: string; m
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel' as any)}</AlertDialogCancel>
-                      <AlertDialogAction onClick={() => deleteTopic.mutate(topic.id)}>{t('seo.botAnalytics.import.delete' as any)}</AlertDialogAction>
+                      <AlertDialogAction onClick={() => { void handleDelete(topic.id); }}>{t('seo.botAnalytics.import.delete' as any)}</AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>

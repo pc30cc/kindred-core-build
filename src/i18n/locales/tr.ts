@@ -746,6 +746,8 @@ const tr: TranslationKeys = {
   },
   common: {
     retry: 'Tekrar dene',
+    loadFailed: 'Yüklenemedi.',
+    deleteFailed: 'Silinemedi. Lütfen tekrar deneyin.',
     serverUnreachable: 'Sunucuya ulaşılamıyor',
     serverUnreachableHint: 'İnternet bağlantınızı kontrol edin. Denemeye devam ediyoruz.',
     loading: 'Yükleniyor...',
@@ -13289,6 +13291,7 @@ const tr: TranslationKeys = {
         generic: 'Bu rapor yüklenemedi. Lütfen tekrar deneyin.',
       },
       truncatedNotice: 'Sınırlı bir örnek gösteriliyor — bu aralıktaki trafik hacmi tek bir raporun gösterebileceğinden fazla.',
+      truncatedLatest: 'Bu aralıkta tek bir raporun sayabileceğinden fazla trafik var: rakamlar aralığın son bölümüne ait.',
       unknown: 'Bilinmiyor',
       notSet: 'Belirtilmemiş',
       channel: {

@@ -161,6 +161,9 @@ export class FrameWidgetAdapter implements BridgeAdapter {
         formShown = inputs.length > 0 || asksMessage;
         if (formShown) {
           if (submitted) continue;
+          // Tawk.to's offline form is an e-mail of at most 500 characters
+          // (dreamperfume.ir), not a chat: the message does not fit.
+          if (this.kind === 'tawk-to' && (await this.visible(frame.locator('textarea:not(.tawk-chatinput-editor)'))).length) throw new Error('widget_offline');
           await this.fillForm(frame, inputs, asksMessage ? areas[0] : undefined, identity);
           if (this.messageForm) return;
           submitted = true;
@@ -181,7 +184,7 @@ export class FrameWidgetAdapter implements BridgeAdapter {
       const start = close ?? (await this.visible(frame.locator('button:not(.chat-bubble)').filter({ hasText: /گفتگو|مکالمه|پیام|چت|شروع|conversation|chat|message/i })))[0];
       if (start) await pressCovered(start).catch(() => {});
     } else if (this.kind === 'tawk-to') {
-      const start = (await this.visible(frame.getByText(/^\s*((گفتگو|مکالمه)ی? جدید|شروع گفتگو|new conversation|start chat|chat now)/i)))[0];
+      const start = (await this.visible(frame.getByText(/^\s*((ایجاد |شروع )?(گفتگو|مکالمه)ی? جدید|شروع گفتگو|new conversation|start chat|chat now)/i)))[0];
       if (start) await pressCovered(start).catch(() => {});
     }
   }
@@ -190,15 +193,21 @@ export class FrameWidgetAdapter implements BridgeAdapter {
     const values: { field: Locator; value: string }[] = [];
     for (const field of inputs) {
       const { hint, type } = await field.evaluate(node => {
-        const input = node as unknown as { type: string; placeholder: string; name: string; labels?: ArrayLike<{ textContent: string | null }> | null };
-        return { type: input.type, hint: [...Array.from(input.labels ?? []).map(label => label.textContent ?? ''), input.placeholder, input.name].join(' ') };
+        type Node = { textContent: string | null; parentElement: Node | null };
+        const input = node as unknown as Node & { type: string; placeholder: string; name: string; labels?: ArrayLike<Node> | null };
+        const hint = [...Array.from(input.labels ?? []).map(label => label.textContent ?? ''), input.placeholder, input.name].join(' ').trim();
+        // Tawk.to writes the question beside the field, tied to it by nothing.
+        let near = input.parentElement;
+        for (let i = 0; i < 4 && near && !near.textContent?.trim(); i++) near = near.parentElement;
+        return { type: input.type, hint: hint || (near?.textContent ?? '').slice(0, 80) };
       });
       const value = frameFieldValue(this.kind, hint, type, identity);
       if (!value) throw new Error('identity_required');
       values.push({ field, value });
     }
     const buttons = await this.visible(frame.locator('form button[type="submit"], form button:not([type="button"])'));
-    const submit = buttons[buttons.length - 1] ?? (await this.visible(frame.locator('form button')))[0];
+    const submit = buttons[buttons.length - 1] ?? (await this.visible(frame.locator('form button')))[0]
+      ?? (await this.visible(frame.locator('button').filter({ hasText: /^\s*(ثبت|شروع|ارسال|submit|start|send)/i })))[0];
     if (!submit) throw new Error('identity_required');
     for (const { field, value } of values) await field.fill(value, { timeout: 5000 });
     await pickDepartments(frame.locator('form'));

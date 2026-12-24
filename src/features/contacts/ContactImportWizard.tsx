@@ -176,7 +176,8 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
               </div>
               <span className={cn(
                 'text-xs font-medium',
-                step === s.key ? 'text-foreground' : 'text-muted-foreground',
+                // A phone has room for the name of the current step only.
+                step === s.key ? 'text-foreground' : 'sr-only text-muted-foreground sm:not-sr-only',
               )}>{t(s.label)}</span>
               {i < 3 && <div className="flex-1 h-px bg-border" />}
             </div>
@@ -250,7 +251,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
         )}
 
         {step === 'preview' && previewBuild && (
-          <div className="space-y-3">
+          <div className="min-w-0 space-y-3">
             <div className="flex items-center justify-between text-sm">
               <span className="text-muted-foreground">{t('contacts.importWizard.ready')}</span>
               <div className="flex gap-3">
@@ -287,7 +288,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
                 )}
               </div>
             )}
-            <ScrollArea className="max-h-[300px] border border-border rounded-md">
+            <div className="max-h-[300px] overflow-auto border border-border rounded-md">
               <table className="w-full text-xs">
                 <thead className="bg-secondary/50 sticky top-0">
                   <tr>
@@ -313,7 +314,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
                   {t('contacts.importWizard.moreRows', { count: previewBuild.contacts.length - SHOWN_ROWS })}
                 </p>
               )}
-            </ScrollArea>
+            </div>
           </div>
         )}
 

@@ -992,7 +992,7 @@ function FunnelResultsPanel({ workspaceId, funnelId, range }: { workspaceId: str
         {data.results.map((r, i) => (
           <div key={i} className="space-y-1">
             <div className="flex items-center justify-between text-sm">
-              <span className="font-medium">{f.number(i + 1)}. {r.label}</span>
+              <span className="font-medium">{f.number(i + 1)}. <bdi dir="ltr" data-latin-digits="">{r.label}</bdi></span>
               <span className="tabular-nums text-muted-foreground">
                 {f.compact(r.sessions)} · {f.percent(r.conversionFromStart)}
               </span>
@@ -1060,9 +1060,9 @@ function CreateFunnelDialog({ workspaceId, disabled }: { workspaceId: string; di
                   </TabsList>
                 </Tabs>
                 {step.type === 'pageview' ? (
-                  <Input className="h-8 flex-1 text-xs" value={step.value} onChange={(e) => updateStep(i, { value: e.target.value } as Partial<FunnelStep>)} placeholder="/checkout" />
+                  <Input dir="ltr" className="h-8 flex-1 text-xs" value={step.value} onChange={(e) => updateStep(i, { value: e.target.value } as Partial<FunnelStep>)} placeholder="/checkout" />
                 ) : (
-                  <Input className="h-8 flex-1 text-xs" value={step.eventName} onChange={(e) => updateStep(i, { eventName: e.target.value } as Partial<FunnelStep>)} placeholder="signup_completed" />
+                  <Input dir="ltr" className="h-8 flex-1 text-xs" value={step.eventName} onChange={(e) => updateStep(i, { eventName: e.target.value } as Partial<FunnelStep>)} placeholder="signup_completed" />
                 )}
                 {steps.length > 2 && (
                   <Button variant="ghost" size="sm" className="h-8 w-8 shrink-0 p-0 text-muted-foreground" aria-label={`${t('common.delete')} ${i + 1}`} onClick={() => removeStep(i)}>

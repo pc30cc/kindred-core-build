@@ -76,9 +76,6 @@ export default function ReliabilityPanel() {
             try {
               await triggerReliabilityRollup();
               toast({ title: t('admin.observability.reliability.rollupTriggered' as TranslationKey) });
-              slaQ.refetch();
-              bizQ.refetch();
-              healthQ.refetch();
             } catch (e) {
               toast({
                 title: t('admin.observability.reliability.rollupFailed' as TranslationKey),
@@ -86,6 +83,10 @@ export default function ReliabilityPanel() {
                 variant: 'destructive',
               });
             }
+            // One of the two rollups may have run even when the other failed.
+            slaQ.refetch();
+            bizQ.refetch();
+            healthQ.refetch();
           }}
         >
           {t('admin.observability.reliability.runRollup' as TranslationKey)}

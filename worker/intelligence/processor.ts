@@ -30,7 +30,7 @@ import { isAllowanceExhausted } from '../../server/services/ai-billing/errors.js
 import { DbJobQueueProvider } from '../../server/services/ai-kb/queue.js';
 import type { AiKbJobRow } from '../../server/services/ai-kb/types.js';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
-import { selfHostBillingUnlimited } from '../../server/services/billing/selfHostMode.js';
+import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
 import { aiKbFailure, type AiKbPublicErrorCode } from '../../server/services/ai-kb/dto.js';
 import { normalizeArticleHtml } from '../../server/services/ai-kb/htmlNormalize.js';
 import { workerLog } from './index.js';
@@ -831,7 +831,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     await jobQueue.updateJob(job.id, {
       articles_generated: articlesGenerated,
       credits_used: creditsUsed,
-      progress: Math.min(95, 55 + Math.floor((articlesGenerated / maxArticles) * 40)),
+      progress: Math.min(95, 55 + Math.floor((articlesGenerated / Math.min(maxArticles, fetched.length)) * 40)),
     });
     await sb.from('ai_kb_usage').insert({
       workspace_id: job.workspace_id, job_id: job.id, generated_article_id: ins?.id || null,

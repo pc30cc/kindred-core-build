@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 6-S5-R5 — public DTO redaction + exact lease accounting invariants.
  */

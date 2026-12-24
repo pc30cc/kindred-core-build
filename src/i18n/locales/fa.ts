@@ -746,6 +746,8 @@ const fa: TranslationKeys = {
   },
   common: {
     retry: 'تلاش دوباره',
+    serverUnreachable: 'ارتباط با سرور برقرار نشد',
+    serverUnreachableHint: 'اتصال اینترنت خود را بررسی کنید. دوباره تلاش می‌کنیم.',
     loading: 'در حال بارگذاری...',
     error: 'خطایی رخ داد',
     save: 'ذخیره',
@@ -7181,7 +7183,7 @@ const fa: TranslationKeys = {
 
       enforcement: {
         flagsUpdated: "کنترل‌های ایمنی به‌روزرسانی شد", updateFailed: "به‌روزرسانی ناموفق بود", ruleUpdated: "قانون به‌روزرسانی شد", ruleUpdateFailed: "به‌روزرسانی قانون ناموفق بود", cycleComplete: "چرخه اعمال سیاست کامل شد", cycleSummary: "{{triggered}} عملیات فعال شد · {{opened}} نقض SLO باز شد", cycleFailed: "چرخه اعمال سیاست ناموفق بود", actionOverridden: "عملیات به‌صورت دستی پایان یافت", overrideFailed: "پایان عملیات ناموفق بود", disabled: "اعمال سیاست غیرفعال", live: "اعمال سیاست فعال", dryRunBadge: "اجرای آزمایشی", running: "در حال اجرا…", evaluateNow: "ارزیابی اکنون", action: "عملیات", rule: "قانون", started: "شروع", expires: "انقضا", endNow: "پایان اکنون", trigger: "عامل", scope: "دامنه", state: "وضعیت", time: "زمان", mode: "حالت", resolved: "رفع‌شده", applied: "اعمال‌شده", triggerTypes: { slo_breach: "نقض SLO", health_score: "امتیاز سلامت", alert_rate: "نرخ هشدار" },
-        safety: { title: "کنترل‌های ایمنی", description: "کلید توقف، حالت آزمایشی و سقف عملیات فعال هم‌زمان در کل پلتفرم.", killSwitch: "کلید توقف اضطراری", killSwitchHint: "فعال‌سازی همه سیاست‌ها را متوقف می‌کند.", dryRun: "حالت اجرای آزمایشی", dryRunHint: "تصمیم‌ها بدون اعمال شدن ثبت می‌شوند.", maxConcurrent: "حداکثر عملیات هم‌زمان", maxConcurrentHint: "سقف عملیات فعال هم‌زمان." },
+        safety: { title: "کنترل‌های ایمنی", description: "کلید توقف، حالت آزمایشی و سقف عملیات فعال هم‌زمان.", killSwitch: "کلید توقف اضطراری", killSwitchHint: "فعال‌سازی همه سیاست‌ها را متوقف می‌کند.", dryRun: "حالت اجرای آزمایشی", dryRunHint: "تصمیم‌ها بدون اعمال شدن ثبت می‌شوند.", maxConcurrent: "حداکثر عملیات هم‌زمان", maxConcurrentHint: "سقف عملیات فعال هم‌زمان، برای کل پلتفرم یا هر فضای کاری." },
         tabs: { active: "عملیات فعال ({{count}})", rules: "قوانین ({{count}})", breaches: "نقض‌های باز ({{count}})", history: "تاریخچه", normalizations: "عادی‌سازی‌ها ({{count}})" },
         active: { title: "عملیات فعال کنونی", description: "عملیاتی که موتور اعمال سیاست ایجاد کرده و TTL آن‌ها هنوز تمام نشده است.", empty: "هیچ عملیات اعمال سیاستی فعال نیست." },
         rules: { title: "قوانین اعمال سیاست", description: "قوانین داخلی را فعال و زمان انتظار، TTL و اولویت آن‌ها را تنظیم کنید.", builtin: "داخلی", priorityShort: "اولویت", cooldown: "زمان انتظار (ثانیه)", ttl: "TTL (ثانیه)", priority: "اولویت (۰ تا ۱۰۰۰)", empty: "هیچ قانونی برای اعمال سیاست تعریف نشده است." },
@@ -7824,6 +7826,7 @@ const fa: TranslationKeys = {
       saveChanges: 'ذخیره تغییرات',
       userUpdated: 'اطلاعات کاربر به‌روزرسانی شد.',
       userUpdateFailed: 'به‌روزرسانی کاربر انجام نشد.',
+      phoneNotSaved: 'بقیه تغییرات ذخیره شد، اما شماره تلفن نه: {{reason}}',
       markEmailVerified: 'تأیید ایمیل توسط مدیر',
       markEmailUnverified: 'لغو تأیید ایمیل',
       emailVerificationUpdated: 'وضعیت تأیید ایمیل به‌روزرسانی شد.',
@@ -8411,7 +8414,7 @@ const fa: TranslationKeys = {
       historyTitle: 'درخواست‌های من',
       historyDescription: 'وضعیت درخواست‌های قبلی شما برای دریافت یا حذف داده.',
       ownsAccountTitle: 'امکان حذف حساب وجود ندارد',
-      ownsAccountDescription: 'شما مالک یک یا چند اکانت هستید. ابتدا مالکیت را به عضو دیگری منتقل کنید.',
+      ownsAccountDescription: 'شما مالک یک یا چند فضای کاری هستید. ابتدا مالکیت را به عضو دیگری منتقل کنید.',
     },
     contact: {
       title: 'اقدامات حریم خصوصی',

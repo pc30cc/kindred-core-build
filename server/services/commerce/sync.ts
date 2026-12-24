@@ -6,6 +6,7 @@
  * successful pairing handshake.
  */
 import type { ServerConfig } from '../../config.js';
+import { isRefusedForItsValues } from '../../lib/refusedValues.js';
 import { getServiceClient } from '../../supabase.js';
 import { CommerceError } from '../../../shared/commerce/types.js';
 import { readInstallationSecret } from './credentials.js';
@@ -151,17 +152,6 @@ function catalogPageReader(fetchPart: (page: number, perPage: number) => Promise
     }
     return whole;
   };
-}
-
-/**
- * The database refused what a product says (a value its column cannot hold:
- * SQLSTATE class 22, a missing or disallowed one: 23502, 23514). The next
- * attempt would bring the same product and the same answer, and the products
- * after it would never be read. Any other failure is the database's own.
- */
-function isRefusedProduct(err: unknown): boolean {
-  const code = String((err as { code?: unknown } | null)?.code ?? '');
-  return /^22[0-9A-Z]{3}$/.test(code) || code === '23502' || code === '23514';
 }
 
 /**
@@ -404,7 +394,7 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
         try {
           await upsertProductInIndex(config, connection.workspace_id, job.connection_id, product);
         } catch (err) {
-          if (!isRefusedProduct(err)) throw err;
+          if (!isRefusedForItsValues(err)) throw err;
           console.warn('[commerce.sync] product passed over', { connectionId: job.connection_id, externalId: product.externalId, reason: (err as Error).message });
         }
       }

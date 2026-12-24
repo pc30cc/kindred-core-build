@@ -10,7 +10,7 @@
  * server/routes/conversations.ts reproduce every queue/filter/enrichment
  * behavior, and reject cross-workspace access on every id-based operation.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import http from 'node:http';
 import express from 'express';
 import cookieParser from 'cookie-parser';
@@ -30,6 +30,10 @@ const metadataPatches: Array<{ conversationId: unknown; patch: Row }> = [];
  */
 let holdMessageReads: Promise<void> | null = null;
 let heldMessageReads = 0;
+/** Called just before a delete takes its rows: what someone else did meanwhile. */
+let onDelete: ((table: string) => void) | null = null;
+/** Rows the database will not delete. */
+let undeletable = new Set<unknown>();
 
 /** What every fake query settles with. */
 type Result = { data: unknown; error: null; count?: number };
@@ -179,8 +183,10 @@ function fakeClient() {
             eq(col: string, val: unknown) { scoped.push((r: Row) => r[col] === val); return deleteBuilder; },
             in(col: string, vals: unknown[]) { scoped.push((r: Row) => vals.includes(r[col])); return deleteBuilder; },
             then(resolve: Resolve) {
-              const count = rows.filter((r) => scoped.every((f) => f(r))).length;
-              db[table] = rows.filter((r) => !scoped.every((f) => f(r)));
+              onDelete?.(table);
+              const goes = (r: Row) => scoped.every((f) => f(r)) && !undeletable.has(r.id);
+              const count = db[table].filter(goes).length;
+              db[table] = db[table].filter((r) => !goes(r));
               return resolve({ data: null, error: null, count });
             },
           };
@@ -830,6 +836,31 @@ describe('DELETE /api/conversations — delete-all is destructive, so it require
     expect(operatorEvents.map((e) => e.payload)).toEqual([
       expect.objectContaining({ kind: 'conversations_deleted', workspace_id: WS, conversation_id: null }),
     ]);
+  });
+
+  describe('a batch that deletes nothing', () => {
+    afterEach(() => { onDelete = null; undeletable = new Set(); });
+
+    it('was deleted by someone else at the same moment: what is left goes, and it is done', async () => {
+      onDelete = (table) => {
+        if (table !== 'conversations') return;
+        onDelete = null;
+        db.conversations = db.conversations.filter((c) => c.workspace_id !== WS);
+        // Written since.
+        db.conversations.push({ id: crypto.randomUUID(), workspace_id: WS, status: 'open' });
+      };
+      const res = await call('DELETE', '/api/conversations', { token: 'member-token', body: { workspace_id: WS } });
+      expect(res.status).toBe(200);
+      expect(res.json).toEqual({ deleted: 1 });
+      expect(db.conversations.filter((c) => c.workspace_id === WS)).toHaveLength(0);
+    });
+
+    it('and is read again as it was, ends the request with an error', async () => {
+      undeletable = new Set(db.conversations.map((c) => c.id));
+      const res = await call('DELETE', '/api/conversations', { token: 'member-token', body: { workspace_id: WS } });
+      expect(res.status).toBe(500);
+      expect(res.json).toEqual({ error: 'delete_made_no_progress', deleted: 0 });
+    });
   });
 
   it('nothing to delete is no news', async () => {

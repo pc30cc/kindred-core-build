@@ -21,8 +21,8 @@
 
 import os from 'node:os';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
-import { selfHostBillingUnlimited } from '../../server/services/billing/selfHostMode.js';
 import { workerDatabaseConfig } from '../../server/db/index.js';
+import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
 import { WEBSITE_JOB_TYPES } from '../../server/services/ai-agent/limits.js';
 import { processOne, getWorkerInfo } from '../../server/services/ai-agent/sourceWorker.js';
 import { IdleBackoff } from '../../server/services/jobs/idleBackoff.js';

@@ -121,6 +121,17 @@ describe('AI Runtime handlers', () => {
     expect(res).toMatchObject({ ok: false, code: 'unsupported_provider' });
   });
 
+  it('says of a refused embedding what it says of a refused completion: the status and the class', async () => {
+    const answer = async (status: number, error: Record<string, unknown>) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ error }), { status }));
+      return handleEmbed({ config: { provider: 'openai', apiKey: 'k', model: 'text-embedding-3-small' }, texts: ['a'] });
+    };
+    expect(await answer(400, { message: "This model's maximum context length is 8192 tokens" }))
+      .toMatchObject({ ok: false, code: 'provider_error', providerStatus: 400, errorClass: 'bad_request' });
+    expect(await answer(404, { message: 'no such model', code: 'model_not_found' }))
+      .toMatchObject({ ok: false, code: 'provider_error', providerStatus: 404, providerCode: 'model_not_found', errorClass: 'model_unavailable' });
+  });
+
   it('blocks a private-network baseUrl during a connection test (SSRF)', async () => {
     const res = await handleTest({
       config: { provider: 'azure_openai', apiKey: 'k', model: 'm', baseUrl: 'https://127.0.0.1/v1' },

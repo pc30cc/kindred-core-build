@@ -19,6 +19,7 @@ import {
   internalSecretFingerprint,
   requireInternalService,
 } from '../lib/internalAuth.js';
+import { isRefusedForItsValues } from '../lib/refusedValues.js';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
 import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
@@ -888,45 +889,30 @@ internalChannelsRouter.post('/yahoo/reschedule-poll', async (req: Request, res) 
  * conversation this belongs to").
  */
 
+/**
+ * The longest message id kept as it came. A header line ends at 998 bytes
+ * (RFC 5322), and the unique indexes these ids are in take about 2,700.
+ */
+const MAIL_ID_MAX_BYTES = 1000;
+
+/**
+ * A message id as it is stored and looked up. One past the limit is replaced
+ * by an id made from it, always the same one, so the mail is known when it
+ * comes again and an answer that cites it still finds its thread.
+ */
+function storedMailId(id: string): string {
+  if (Buffer.byteLength(id) <= MAIL_ID_MAX_BYTES) return id;
+  return `<${createHash('sha256').update(id).digest('hex')}@long-id.invalid>`;
+}
+
 function deriveYahooThreadId(input: { messageIdHeader: string; inReplyTo: string | null; references: string[] }): string {
   return input.references[0] || input.inReplyTo || input.messageIdHeader;
 }
 
-/** Message ids are index keys, and an index entry holds about 2,700 bytes. */
-const HEADER_ID_MAX = 500;
 /** The ids a mail cites, at most: the thread's first one and the latest. */
 const REFERENCES_MAX = 100;
-
-/** A message id as it is stored: its own text, or a digest of one no mailer writes. The same id always gives the same one. */
-function storedHeaderId(id: string): string {
-  return id.length <= HEADER_ID_MAX ? id : `<${createHash('sha256').update(id).digest('hex')}@long-id.invalid>`;
-}
-
-/** The ids of a mail, all bounded alike, so that a thread is still found by any of them. */
-function withStoredIds(message: z.infer<typeof yahooUpsertSchema>['message']) {
-  const references = message.references ?? [];
-  const kept = references.length > REFERENCES_MAX ? [references[0], ...references.slice(1 - REFERENCES_MAX)] : references;
-  return {
-    ...message,
-    external_message_id: storedHeaderId(message.external_message_id),
-    in_reply_to: message.in_reply_to ? storedHeaderId(message.in_reply_to) : null,
-    references: kept.map(storedHeaderId),
-  };
-}
-
-/** A failed write, with PostgreSQL's code for the reason. */
-function writeError(error: { message?: string; code?: string } | null, fallback: string): Error {
-  return Object.assign(new Error(error?.message || fallback), { code: error?.code });
-}
-
-/**
- * Whether PostgreSQL refused the data itself (22: a value it cannot hold, 54:
- * one past its limits). Trying again gives the same answer, so the route says
- * 422 and the poller does not wait for that mail.
- */
-function isDataRefusal(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && /^(22|54)/.test(code);
+function citedIds(references: string[] = []): string[] {
+  return references.length > REFERENCES_MAX ? [references[0], ...references.slice(1 - REFERENCES_MAX)] : references;
 }
 
 /** The files stored for a message. One that is only noted as missing is not among them. */
@@ -935,7 +921,7 @@ async function storedAttachments(sb: ReturnType<typeof getServiceClient>, messag
     .from('email_attachments')
     .select('filename, content_id, storage_key')
     .eq('message_id', messageId);
-  if (error) throw writeError(error, 'attachments unreadable');
+  if (error) throw writeFailure(error, 'attachments unreadable');
   return ((data ?? []) as Array<{ filename: string; content_id: string | null; storage_key: string | null }>)
     .filter((row) => row.storage_key)
     .map(({ filename, content_id }) => ({ filename, content_id }));
@@ -1002,9 +988,9 @@ const yahooUpsertSchema = z.object({
   // The mail itself could not be stored: this row stands for it.
   content_missing: z.boolean().optional(),
   message: z.object({
-    external_message_id: z.string().min(1),
-    in_reply_to: z.string().nullable().optional(),
-    references: z.array(z.string()).optional(),
+    external_message_id: z.string().min(1).transform(storedMailId),
+    in_reply_to: z.string().transform(storedMailId).nullable().optional(),
+    references: z.array(z.string().transform(storedMailId)).optional(),
     from_address: z.string().min(1),
     reply_to_addresses: z.array(z.string()).optional(),
     to_addresses: z.array(z.string()).optional(),
@@ -1017,10 +1003,15 @@ const yahooUpsertSchema = z.object({
   }),
 });
 
+/** A failed write as an error that says which kind (its SQLSTATE); the row the database names with it stays out. */
+function writeFailure(error: { message?: string; code?: string } | null, fallback: string): Error {
+  return Object.assign(new Error(error?.message || fallback), { code: error?.code });
+}
+
 internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request, res) => {
   const parsed = yahooUpsertSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
-  const data = { ...parsed.data, message: withStoredIds(parsed.data.message) };
+  const data = { ...parsed.data, message: { ...parsed.data.message, references: citedIds(parsed.data.message.references) } };
 
   try {
     const config = serverConfigOf(req);
@@ -1075,7 +1066,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
       // Another message of this thread was stored at the same moment: this one
       // goes on with that thread.
       if (threadError?.code === '23505') existingThread = await threadByRoot();
-      if (!existingThread && !newThread) throw writeError(threadError, 'thread insert failed');
+      if (!existingThread && !newThread) throw writeFailure(threadError, 'thread insert failed');
       if (newThread) threadId = newThread.id;
     }
     if (existingThread) {
@@ -1134,12 +1125,12 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
           .eq('thread_id', threadId)
           .eq('external_message_id', data.message.external_message_id)
           .maybeSingle();
-        if (existingError || !existingMessage) throw writeError(existingError, 'known message unreadable');
+        if (existingError || !existingMessage) throw writeFailure(existingError, 'known message unreadable');
         return res.json(await knownAnswer(threadId, existingMessage.id));
       }
       // A thread made for this message is nothing without it.
       if (!existingThread) await sb.from('email_threads').delete().eq('id', threadId);
-      throw writeError(insertError, 'message insert failed');
+      throw writeFailure(insertError, 'message insert failed');
     }
 
     // Only now that the message is there: a mail that is not stored does not
@@ -1163,8 +1154,14 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
     scheduleYahooMailboxChanged(config, data.workspace_id, data.integration_id);
     notifyNewEmail(config, { ...data, message: { ...data.message, sent_at: mailTime } }, threadId, inserted!.id, 'yahoo');
   } catch (err) {
+    // Refused for what the mail holds, as it would be every time: the poll
+    // passes over it (a 4xx) instead of stopping at it (a 5xx). The database's
+    // own words may quote the mail, so only its code is logged.
+    if (isRefusedForItsValues(err)) {
+      console.error('[internal-channels] yahoo mail cannot be stored:', (err as { code?: string }).code);
+      return res.status(422).json({ error: 'mail_not_storable' });
+    }
     console.error('[internal-channels] yahoo upsert-thread-message failed:', err);
-    if (isDataRefusal(err)) return res.status(422).json({ error: 'mail_not_storable' });
     res.status(500).json({ error: 'yahoo_upsert_failed' });
   }
 });
@@ -1194,14 +1191,14 @@ internalChannelsRouter.post(
         .select('id, workspace_id')
         .eq('id', messageId)
         .maybeSingle();
-      if (messageError) throw writeError(messageError, 'message unreadable');
+      if (messageError) throw writeFailure(messageError, 'message unreadable');
       if (!message) return res.status(404).json({ error: 'unknown_message' });
 
       const sameFile = sb.from('email_attachments').select('id, storage_key').eq('message_id', messageId).eq('filename', filename);
       const { data: known, error: knownError } = await (contentId === null ? sameFile.is('content_id', null) : sameFile.eq('content_id', contentId))
         .limit(1)
         .maybeSingle();
-      if (knownError) throw writeError(knownError, 'attachment unreadable');
+      if (knownError) throw writeFailure(knownError, 'attachment unreadable');
       if (known?.storage_key) return res.json({ ok: true, already_stored: true });
       const noteMissing = async (size: number) => {
         if (known) return;
@@ -1214,7 +1211,7 @@ internalChannelsRouter.post(
           storage_key: null,
           content_id: contentId,
         });
-        if (error) throw writeError(error, 'attachment insert failed');
+        if (error) throw writeFailure(error, 'attachment insert failed');
       };
       if (req.query.failed === '1') {
         await noteMissing(Number(req.query.size_bytes));
@@ -1252,13 +1249,16 @@ internalChannelsRouter.post(
       if (rowError) {
         // It is sent again: a file no row names would stay behind each time.
         await deleteFile(config, message.workspace_id, uploadResult.fileKey).catch(() => {});
-        throw writeError(rowError, 'attachment insert failed');
+        throw writeFailure(rowError, 'attachment insert failed');
       }
 
       res.json({ ok: true });
     } catch (err) {
+      if (isRefusedForItsValues(err)) {
+        console.error('[internal-channels] yahoo attachment cannot be stored:', (err as { code?: string }).code);
+        return res.status(422).json({ error: 'attachment_not_storable' });
+      }
       console.error('[internal-channels] yahoo attachment-ingest failed:', err);
-      if (isDataRefusal(err)) return res.status(422).json({ error: 'attachment_not_storable' });
       res.status(500).json({ error: 'yahoo_attachment_ingest_failed' });
     }
   },

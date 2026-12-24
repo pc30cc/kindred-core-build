@@ -326,6 +326,13 @@ class AppGraph(private val app: Application) {
             appScope.launch { push.bind(PushSession(user.id, workspace.id), reason = "workspace") }
         }
 
+        override fun workspaceLeft() {
+            session.workspaceIds = emptySet()
+            session.workspaceId = null
+            realtime.setWorkspace(null)
+            sync.leaveInbox()
+        }
+
         override fun appLockChanged(locked: Boolean) {
             // The plan has the mobile app off for the workspace on screen:
             // its socket closes and its sync stands still until the plan says

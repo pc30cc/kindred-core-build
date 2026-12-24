@@ -34,6 +34,8 @@ export interface InsertAiMessageInput {
   agentLogoUrl?: string | null;
   /** Answer-strategy decision type — read back by the retrieval query builder. */
   decisionType?: string | null;
+  /** The turn was about the business (answerStrategy.ts): the next one reads it here (engine/retrievalStage.ts). */
+  requiresBusinessKnowledge?: boolean;
   /**
    * The order this reply answered about (commerce-tools/orderCard.ts). Stored
    * as `metadata.kind = 'order_status'` + `metadata.order`; without one the
@@ -78,7 +80,10 @@ export async function insertAiMessage(
     // key-only model removes. Readers derive the agent's logo from
     // ai_agent_settings.metadata.ai_avatar_storage_key at render time.
     decision_type: input.decisionType ?? null,
-    answer_strategy: { decision_type: input.decisionType ?? null },
+    answer_strategy: {
+      decision_type: input.decisionType ?? null,
+      ...(input.requiresBusinessKnowledge === undefined ? {} : { requires_business_knowledge: input.requiresBusinessKnowledge }),
+    },
     ...(offlineScreenQueued ? { channel_delivery_skip: 'true', telegram_offline_screen: true } : {}),
     // Only templates that draw the card read these; every other reader (the
     // default widget, the inbox, channels, the apps) shows the body.

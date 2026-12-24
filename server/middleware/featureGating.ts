@@ -17,9 +17,9 @@ import {
 import { CAPABILITY_REGISTRY, getCapability } from '../services/billing/capabilityRegistry.js';
 import { assignedPlanApplies, type SubscriptionPlanState } from '../services/billing/planSelection.js';
 import { getTrustedGateWorkspaceId, isVisitorGateCaller } from './gateWorkspace.js';
-import { selfHostBillingUnlimited } from '../services/billing/selfHostMode.js';
 import { SELF_HOST_UNLIMITED_PLAN, UNLIMITED } from '../../shared/planLimits.js';
 import { invalidateLocal, onInvalidate } from '../lib/cacheBus.js';
+import { selfHostBillingUnlimited } from '../lib/selfHostMode.js';
 
 export interface EntitlementResult {
   allowed: boolean;
@@ -168,6 +168,9 @@ function registryDefault(feature: string, plan: string | undefined): Entitlement
 }
 
 // ─── Core entitlement check ───
+// An unlimited install is asked here, by every check below, so a caller
+// without a config at hand gets the same answer (selfHostMode.ts); the option
+// is for a caller whose config says so.
 export async function checkEntitlementFromDB(
   supabaseUrl: string,
   serviceRoleKey: string,
@@ -175,20 +178,20 @@ export async function checkEntitlementFromDB(
   feature: string,
   opts: { numeric?: boolean; selfHostBillingUnlimited?: boolean } = {}
 ): Promise<EntitlementResult> {
-  const unlimited = opts.selfHostBillingUnlimited ?? selfHostBillingUnlimited();
+  const unlimited = opts.selfHostBillingUnlimited === true || selfHostBillingUnlimited();
   const key = `${cacheKey(workspaceId, feature)}:${opts.numeric ? 'num' : 'bool'}:${unlimited ? 'shu' : 'std'}`;
   const cached = cache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.result;
 
   // SELF_HOST_BILLING_MODE=unlimited is an explicit, server-only deployment
-  // decision (read from the environment, never from a request; a caller may
-  // pass its own answer): this install runs without plan
-  // limits. It no longer depends on check_workspace_entitlement being absent
-  // — the migration chain installs the billing gate everywhere (251), so a
-  // database moved from the hosted service enforces plans exactly as it did
-  // there, and an unlimited install stays unlimited. Without the flag (the
-  // default, and every hosted deployment) any RPC failure below fails
-  // closed, a missing function included.
+  // decision (read from the process's environment, never from a request):
+  // this install runs without plan limits. It no longer depends on
+  // check_workspace_entitlement being absent: the migration chain installs
+  // the billing gate everywhere (251), so a database moved from the hosted
+  // service enforces plans exactly as it did there, and an unlimited install
+  // stays unlimited. Without the flag (the default, and every hosted
+  // deployment) any RPC failure below fails closed, a missing function
+  // included.
   if (unlimited) {
     const result: EntitlementResult = {
       allowed: true,
@@ -280,7 +283,7 @@ export async function checkModuleAccess(
   moduleKey: string,
   opts: { selfHostBillingUnlimited?: boolean } = {},
 ): Promise<EntitlementResult> {
-  if (opts.selfHostBillingUnlimited ?? selfHostBillingUnlimited()) {
+  if (opts.selfHostBillingUnlimited || selfHostBillingUnlimited()) {
     const unlimited = await selfHostUnlimited(supabaseUrl, serviceRoleKey, workspaceId, moduleKey);
     if (unlimited) return unlimited;
   }
@@ -313,7 +316,7 @@ export async function checkChannelAccess(
   channelKey: string,
   opts: { selfHostBillingUnlimited?: boolean } = {},
 ): Promise<EntitlementResult> {
-  if (opts.selfHostBillingUnlimited ?? selfHostBillingUnlimited()) {
+  if (opts.selfHostBillingUnlimited || selfHostBillingUnlimited()) {
     const unlimited = await selfHostUnlimited(supabaseUrl, serviceRoleKey, workspaceId, channelKey);
     if (unlimited) return unlimited;
   }

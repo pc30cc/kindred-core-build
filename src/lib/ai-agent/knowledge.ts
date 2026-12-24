@@ -134,7 +134,7 @@ export interface KnowledgeIndexStatus {
 
 export interface KnowledgeIndexRebuildResult {
   ok: boolean;
-  terminalState?: 'completed' | 'deferred_provider_unavailable' | 'failed';
+  terminalState?: 'completed' | 'deferred_provider_unavailable' | 'deferred_ai_credit' | 'failed';
   errorCode?: string;
   chunksCreated: number;
   chunksUpdated: number;
@@ -142,6 +142,8 @@ export interface KnowledgeIndexRebuildResult {
   chunksDeleted: number;
   embeddingsGenerated: number;
   embeddingFailures: number;
+  /** Chunks the provider will not embed as they are: no later pass is planned for them. */
+  embeddingsRefused?: number;
   /** Chunks without a vector that a later pass embeds. */
   embeddingsPending?: number;
   embeddingProvider: string;

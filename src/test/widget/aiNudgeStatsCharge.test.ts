@@ -2,8 +2,9 @@
 /**
  * GET /api/workspaces/:id/ai-nudge-settings/stats: a workspace sees what it
  * was charged for the AI, in its account's currency, and never the
- * provider's cost (server/routes/aiBilling.ts: final numbers only). The
- * figures come counted from the database (widget_ai_nudge_stats, migration
+ * provider's cost (server/routes/aiBilling.ts: final numbers only). A page
+ * loaded before this answer changed formats `costUsd` as a number, so the two
+ * old fields are still there, always 0. The figures come counted from the database (widget_ai_nudge_stats, migration
  * 323b; its own test: src/test/integration/smartEngagementStats323b.pg.test.ts).
  *
  * The REAL router over an in-memory data layer.
@@ -56,14 +57,17 @@ beforeEach(() => {
   state.rate = 1;
 });
 
+/** What an open page of the release before still reads: numbers, that say nothing. */
+const OLD = { costUsd: 0, chargeIrr: 0 };
 const stats = () => request(app).get('/api/workspaces/ws-1/ai-nudge-settings/stats');
 
 describe('AI nudge statistics: the workspace\'s own charge only', () => {
   it('in Rial for a Rial account, without the provider\'s cost', async () => {
     const res = await stats();
     expect(res.status).toBe(200);
-    expect(res.body.aiUsage).toEqual({ charge: 2000, currency: 'IRR', runs: 2 });
-    expect(JSON.stringify(res.body)).not.toMatch(/usd|provider/i);
+    expect(res.body.aiUsage).toEqual({ charge: 2000, currency: 'IRR', runs: 2, ...OLD });
+    expect(res.body.aiUsage.costUsd.toFixed(3)).toBe('0.000');
+    expect(JSON.stringify({ ...res.body, aiUsage: { ...res.body.aiUsage, costUsd: undefined } })).not.toMatch(/usd|provider/i);
     const call = state.db.rpcs.find((c) => c.fn === 'widget_ai_nudge_stats');
     expect(call?.args.p_workspace_id).toBe('ws-1');
     expect(Date.now() - Date.parse(String(call?.args.p_since))).toBeGreaterThan(29.9 * 86_400_000);
@@ -81,25 +85,28 @@ describe('AI nudge statistics: the workspace\'s own charge only', () => {
   it('in the account\'s currency elsewhere', async () => {
     state.currency = 'USD';
     state.rate = 1_600_000;
-    expect((await stats()).body.aiUsage).toEqual({ charge: 0.00125, currency: 'USD', runs: 2 });
+    expect((await stats()).body.aiUsage).toEqual({ charge: 0.00125, currency: 'USD', runs: 2, ...OLD });
   });
 
   it('no amount without a rate or a currency, and the counters still load', async () => {
     state.currency = 'USD';
     state.rate = null;
-    expect((await stats()).body.aiUsage).toEqual({ charge: null, currency: 'USD', runs: 2 });
+    expect((await stats()).body.aiUsage).toEqual({ charge: null, currency: 'USD', runs: 2, ...OLD });
     state.currency = null;
     const res = await stats();
     expect(res.status).toBe(200);
-    expect(res.body.aiUsage).toEqual({ charge: null, currency: null, runs: 2 });
+    expect(res.body.aiUsage).toEqual({ charge: null, currency: null, runs: 2, ...OLD });
     expect(res.body.counters.shown).toBe(12000);
   });
 
-  it('an error when the figures cannot be read, never zeros', async () => {
-    answer = { data: null, error: { message: 'read failed' } };
+  it('an error when the figures cannot be read, never zeros: a code, and the reason in the log only', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    answer = { data: null, error: { message: 'function widget_ai_nudge_stats(uuid) does not exist' } };
     const res = await stats();
     expect(res.status).toBe(500);
-    expect(res.body).toEqual({ error: 'read failed' });
+    expect(res.body).toEqual({ error: 'internal_error' });
+    expect(log.mock.calls.flat()).toContain('function widget_ai_nudge_stats(uuid) does not exist');
+    log.mockRestore();
   });
 });
 

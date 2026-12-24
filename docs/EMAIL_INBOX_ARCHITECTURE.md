@@ -111,6 +111,18 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   every mail read. When newer mail is still waiting, the next poll follows
   after 5 s, so a backlog is worked off in turns with every other channel's
   jobs. A connection lost half-way keeps what was read before it.
+- **One mail never stops a mailbox.** A mail that could not be stored for a
+  passing reason (Core or the storage did not answer, a 5xx) holds its folder's
+  checkpoint back, and the next poll reads it again: 12 polls at most
+  (`worker/channels/yahooMail.ts`), counted per mail in the job, next to the
+  checkpoint. One the database refuses for what it says (`mail_not_storable`,
+  422), one the parser refuses and one that ran out of tries are passed; a row
+  without content stands in the thread for each, and the Worker's log names the
+  mailbox and the UID, never what is in the mail. Few mails come to that: NULs
+  leave the texts, ids and addresses, a time later than now is now, and a
+  message id over 1,000 bytes is stored as one made from it
+  (`<sha256@long-id.invalid>`), wherever it is named, because the unique
+  indexes take no longer ones.
 - **The spam folder** has its own checkpoint. Only replies are read from it;
   the headers of up to 250 mails are looked at in one poll.
 - **A checkpoint is two numbers:** the folder's last UID and the UIDVALIDITY it
@@ -119,14 +131,6 @@ The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
   anew, its old checkpoint says nothing and the folder is read as at the first
   poll: its newest 25 mails, those already stored recognised by their
   Message-ID.
-- **A mail that could not be stored** holds its folder's checkpoint back when
-  the reason may pass (Core or the storage did not answer), and the next poll
-  reads it again: 12 polls at most (`worker/channels/yahooMail.ts`), counted
-  per mail in the job, next to the checkpoint. One the database can never take
-  (Core answers 422), one the parser refuses and one that ran out of tries are
-  passed; a row without content stands in the thread for each, and the Worker's
-  log names the mailbox and the UID. Text, dates and message ids are cleaned
-  by Core first, so few mails come to that.
 - **Files** follow the mail one by one, once per message, name and content id
   (`/internal/channels/yahoo/attachment-ingest`), also when Core knew the mail
   already. A file that ran out of tries, that Core refuses or that the plan's

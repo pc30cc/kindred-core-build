@@ -269,7 +269,7 @@ aiKbRouter.get('/source', async (req: Request, res: Response) => {
       limits: limitsInfo.limits,
       unlimited: limitsInfo.unlimited,
       jobs_used_this_month: jobsThisMonth,
-      can_start_job: auth.isAdmin || jobsThisMonth < limitsInfo.limits.jobsPerMonth,
+      can_start_job: auth.isAdmin || limitsInfo.limits.jobsPerMonth < 0 || jobsThisMonth < limitsInfo.limits.jobsPerMonth,
     },
     credits,
     modules: capabilities,

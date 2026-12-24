@@ -140,7 +140,7 @@ import {
   upsertVisitorPresence,
 } from '../services/widget/crossWidgetIdentity.js';
 import { widgetIdentityRouter } from './widgetIdentity.js';
-import { widgetAttachmentsRouter, attachUploadedFileToMessage, enrichMessagesWithAttachments, enrichMessagesWithReplyTo, isVisitorVisibleMessageMeta, filterVisitorVisibleMessages, visitorReplyPreview, type ReplyToPreview } from './widgetAttachments.js';
+import { widgetAttachmentsRouter, attachUploadedFileToMessage, visitorFileSendable, enrichMessagesWithAttachments, enrichMessagesWithReplyTo, isVisitorVisibleMessageMeta, filterVisitorVisibleMessages, visitorReplyPreview, type ReplyToPreview } from './widgetAttachments.js';
 import { widgetCallbacksRouter } from './widgetCallbacks.js';
 import { widgetDepartmentsRouter } from './widgetDepartments.js';
 import { departmentSupportsChannel, resolveKnownDepartments } from '../services/calls/departments.js';
@@ -895,12 +895,14 @@ widgetRouter.get('/poll', widgetRateLimit('poll'), async (req: Request, res: Res
       return res.json({ status: 'unknown', messages: [], operator: null, operator_typing: false, conversation_id: null });
     }
 
-    const { data: msgs } = await supabase
+    const { data: msgs, error: msgsError } = await supabase
       .from('conversation_messages')
       .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
       .eq('conversation_id', activeConversationId)
       .order('created_at', { ascending: false })
+      .order('id', { ascending: false }) // as the thread's index (304): one instant, one order
       .limit(200);
+    if (msgsError) return res.status(500).json({ error: 'Poll failed' });
 
     const baseMessages = (msgs || []).slice().reverse().filter((m) => !isInternalMessage(m)).map((m) => ({
       id: m.id,
@@ -1012,6 +1014,7 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
     .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
     .eq('conversation_id', conversationId)
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false }) // as /poll
     .limit(200);
   if (msgsError) return res.status(500).json({ error: 'History failed' });
 
@@ -1210,6 +1213,7 @@ widgetRouter.get('/conversations', widgetRateLimit('poll'), async (req: Request,
         .select('conversation_id, body, created_at, sender_type, metadata')
         .in('conversation_id', convIds)
         .order('created_at', { ascending: false })
+        .order('id', { ascending: false }) // as the thread itself
         .limit(CONVERSATION_LIST_MESSAGE_WINDOW);
       const windowFull = (msgs || []).length >= CONVERSATION_LIST_MESSAGE_WINDOW;
       for (const m of (msgs || [])) {
@@ -2077,6 +2081,9 @@ function runAiAfterVisitorMessage(
     );
 }
 
+/** 409: the file a message names cannot be sent (any more), and the message is nothing without it. */
+const ATTACHMENT_UNAVAILABLE = { error: 'This file can no longer be sent. Attach it again.', code: 'attachment_unavailable' } as const;
+
 widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const parsed = messageSchema.safeParse(req.body);
@@ -2249,6 +2256,16 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
     // contact, nor prove a conversation theirs (the ownership check below is
     // given none), nor land in their conversation.
     const signedVisitorId = (req as WidgetScopedRequest).visitorId || null;
+    // A message that is only a file is nothing without it: one that cannot be
+    // sent any more (its time as an unsent upload is over, another message
+    // carries it, it is not theirs) is refused here, before a conversation is
+    // made or reopened, and the widget shows the message as not sent.
+    const fileOnly = !!data.attachment_id && !messageText;
+    const fileSendable = () => visitorFileSendable(config, {
+      attachmentId: data.attachment_id!, workspaceId, visitorId: signedVisitorId, clientMessageId,
+    });
+    if (fileOnly && !(await fileSendable())) return res.status(409).json(ATTACHMENT_UNAVAILABLE);
+
     let visitorScopeRead: Promise<VisitorConversationScope | null> | null = null;
     const visitorScope = () => (visitorScopeRead ??= signedVisitorId
       ? resolveVisitorConversationScope(supabase, workspaceId, signedVisitorId)
@@ -2798,6 +2815,31 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       }
     }
 
+    // Phase 6a — Bind uploaded attachment to this message + conversation.
+    // Skipped on a duplicate replay — already bound by the original send.
+    // Before anything is told, reopened or routed: a message that is only a
+    // file and lost it is taken back.
+    if (!duplicate && data.attachment_id && insertedMsg?.id) {
+      // The signed visitor's own upload only (widgetAttachments.ts UPLOADER_COLUMN).
+      const ok = await attachUploadedFileToMessage(
+        config, data.attachment_id, workspaceId, convId!, insertedMsg.id, { visitorId: signedVisitorId },
+      );
+      if (!ok) {
+        // With a text the text goes on alone; the attachment just won't be linked.
+        console.warn('[widget] Failed to attach', data.attachment_id, 'to message', insertedMsg.id);
+        if (fileOnly) {
+          const { error: dropErr } = await supabase.from('conversation_messages').delete().eq('id', insertedMsg.id);
+          if (dropErr) console.warn('[widget] could not take back the empty message:', dropErr.message);
+          // The file is still free: the write failed, and the widget sends
+          // the message again (into this conversation, by its client key).
+          if (await fileSendable()) throw new Error('attachment_bind_failed');
+          // Another message took it meanwhile. The conversation stays, even one
+          // made for this message: the visitor's next one may be landing in it.
+          return res.status(409).json(ATTACHMENT_UNAVAILABLE);
+        }
+      }
+    }
+
     // AI Proactive Nudge attribution — best-effort, never blocks the message.
     // Skipped on a duplicate replay: the original send already attributed
     // this nudge exactly once.
@@ -2867,19 +2909,6 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       });
     }
 
-
-    // Phase 6a — Bind uploaded attachment to this message + conversation.
-    // Skipped on a duplicate replay — already bound by the original send.
-    if (!duplicate && data.attachment_id && insertedMsg?.id) {
-      // The signed visitor's own upload only (widgetAttachments.ts UPLOADER_COLUMN).
-      const ok = await attachUploadedFileToMessage(
-        config, data.attachment_id, workspaceId, convId!, insertedMsg.id, { visitorId: signedVisitorId },
-      );
-      if (!ok) {
-        // Don't fail the message; the attachment just won't be linked.
-        console.warn('[widget] Failed to attach', data.attachment_id, 'to message', insertedMsg.id);
-      }
-    }
 
     // Pass E12-Hardening — when platform AI is OFF, ensure this conversation
     // is NOT stuck in Automated (restoreMainInboxWhenAiOff).
@@ -3494,7 +3523,7 @@ widgetRouter.put('/action', widgetRateLimit('default'), perfHttpMiddleware('widg
       // Phase 5C.1 — suppress typing entirely while the
       // disable_typing_temporarily auto-action is active. We still
       // return 200 ok so the widget never sees an error or retries.
-      if (isActionActive('disable_typing_temporarily')) {
+      if (isActionActive('disable_typing_temporarily', workspaceId)) {
         emitLog(config, 'info', 'auto_action_effect_applied', {
           action_type: 'disable_typing_temporarily',
           workspace_id: workspaceId,
@@ -4625,9 +4654,11 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
       // the email card): `visitor_id` proves it is this visitor's even with
       // no session row, and the client id finds it again on a retry (and on
       // a /message retry of the same bubble, as /message's own key).
+      // The form's own conversation names the visitor as well: it is in their
+      // list even when they have no session and left no contact.
       ...(threadKey
         ? { metadata: { source: 'offline_capture', ...(visitorId ? { visitor_id: visitorId } : {}), channel_thread_key: threadKey } }
-        : {}),
+        : visitorId ? { metadata: { visitor_id: visitorId } } : {}),
     })
     .select('id')
     .single();

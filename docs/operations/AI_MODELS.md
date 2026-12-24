@@ -447,6 +447,22 @@ row while it holds that vendor's key (the Remove-key dialog says so).
 is OpenAI-compatible), else keyword search. Never failed over to another
 model: stored vectors and `embedding_model` must match.
 
+A text without a vector is found by its words until a later pass of the
+Intelligence worker embeds it (`knowledgeIndex/kbEvents.ts`; a wait spends no
+attempt of the event):
+
+- the provider is down, or billing could not answer: after 15 minutes, twice as
+  long each time, 6 hours at most;
+- the plan's embedding budget is used: an hour later;
+- the AI credit is used up (`ai_credit_exhausted`): at once when a pack is
+  bought or a plan period starts, else every 6 hours;
+- the provider refuses the text itself (it takes a plain word), or a workspace's
+  own vendor takes no text, has no such model or makes other vectors: nothing
+  waits. The next change of the knowledge or "Rebuild index" asks again. The
+  platform's provider counts as down in those three cases.
+
+None of these keeps a deleted or unpublished article in the index.
+
 ### Nightly catalog check
 
 `server/services/ai/catalogSync.ts`: hourly ticks on the API, one replica at a

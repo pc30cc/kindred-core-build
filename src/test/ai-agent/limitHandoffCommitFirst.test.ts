@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * P0 — runLimitHandoff() must be COMMIT-FIRST.
  *

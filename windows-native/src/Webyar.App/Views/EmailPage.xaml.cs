@@ -31,12 +31,7 @@ namespace Webyar.App.Views;
 /// </summary>
 public sealed partial class EmailPage : Page
 {
-    private enum ComposeMode { Reply, ReplyAll, Forward, New }
-
     private enum ReadState { Placeholder, Thread, Error, New }
-
-    /// <summary>What was in the composer when Send was pressed. The body is as the box had it, a forward's quoted message included.</summary>
-    private sealed record Draft(ComposeMode Mode, string To, string Subject, string Body, string? ForwardPrefill);
 
     /// <summary>The address the reader's page has when it is too long for a string; no server answers there.</summary>
     private const string LongPageHost = "https://mail-page.invalid/";
@@ -60,11 +55,19 @@ public sealed partial class EmailPage : Page
     private readonly LatestSearch _loads = new();
     private ComposeMode _mode = ComposeMode.Reply;
     private string? _forwardPrefill;
-    private readonly MailComposer<Draft> _composer = new();
+    private readonly MailComposer _composer = new();
+    /// <summary>The draft being sent, by <see cref="MailComposer.Current"/>.</summary>
+    private int? _onItsWay;
     private int _longPages;
     private string? _longPageUri;
     private Windows.Storage.Streams.InMemoryRandomAccessStream? _longPage;
-    private readonly SendIds _sendIds = new();
+    /// <summary>
+    /// For the session, as the unsent mails are: one tried again on another page is still the same mail.
+    /// A day: it waits in its thread until the operator comes back to it.
+    /// </summary>
+    private static readonly SendIds _sendIds = new(keep: TimeSpan.FromDays(1));
+    /// <summary>The page on show, if any: a send that outlives its page reports to the one on screen by then.</summary>
+    private static EmailPage? _onScreen;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _noticeTimer;
 
     public EmailPage()
@@ -80,15 +83,23 @@ public sealed partial class EmailPage : Page
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _onScreen = this;
         Palette.ThemeChanged += OnThemeChanged;
         ApplyStrings();
         ShowState(ReadState.Placeholder);
+        if (Host.Workspace?.Id is { } ws && Unsent.MailNotices.Of(ws) is { Length: > 0 } unsent)
+        {
+            Unsent.MailNotices.Keep(ws, string.Empty);
+            ShowNotice(unsent, InfoBarSeverity.Error);
+        }
         await LoadAsync();
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        if (_onScreen == this) _onScreen = null;
+        LeaveComposer();
         Palette.ThemeChanged -= OnThemeChanged;
         _noticeTimer?.Stop();
     }
@@ -310,10 +321,8 @@ public sealed partial class EmailPage : Page
     {
         if (Host.Workspace is not { } ws) return;
         var s = Host.Strings;
-        _composer.Turn();
+        LeaveComposer();
         ExitNewMode();
-        _forwardPrefill = null;
-        BodyBox.Text = string.Empty;
         SetStatus(null);
         _openRow = row;
         _open = null;
@@ -647,7 +656,7 @@ public sealed partial class EmailPage : Page
             UpdateHeader();
             // Something else was opened meanwhile: it stays.
             if (!ReferenceEquals(_openRow, row)) return;
-            _composer.Turn();
+            LeaveComposer();
             _openRow = null;
             _open = null;
             _latest = null;
@@ -721,7 +730,7 @@ public sealed partial class EmailPage : Page
     private void BeginNewMail()
     {
         if (Host.Workspace is null) return;
-        _composer.Turn();
+        LeaveComposer();
         _openRow = null;
         _open = null;
         _latest = null;
@@ -729,10 +738,24 @@ public sealed partial class EmailPage : Page
         List.SelectedItem = null;
         _suppressSelect = false;
         EnterNewMode();
-        _forwardPrefill = null;
-        BodyBox.Text = string.Empty;
         StartCompose(ComposeMode.New, focus: true);
         RestoreUnsent(null);
+    }
+
+    /// <summary>
+    /// The boxes go to something else, or the page is left: what is written in
+    /// them waits for its thread. A mail on its way is settled by its send.
+    /// </summary>
+    private void LeaveComposer()
+    {
+        var written = MailText.Normalize(BodyBox.Text);
+        var threadId = _mode == ComposeMode.New ? null : _openRow?.Id;
+        if (written.Trim().Length > 0 && written != _forwardPrefill && _onItsWay != _composer.Current
+            && (threadId is not null || _mode == ComposeMode.New) && Host.Workspace is { } ws)
+            Unsent.Mails.Keep(ws.Id, threadId, new MailDraft(_mode, ToBox.Text, SubjectBox.Text, written, _forwardPrefill));
+        _composer.Turn();
+        _forwardPrefill = null;
+        BodyBox.Text = string.Empty;
     }
 
     /// <summary>New mail: the composer takes the whole reading pane.</summary>
@@ -923,12 +946,14 @@ public sealed partial class EmailPage : Page
             subject = SubjectBox.Text.Trim();
         }
 
-        var draft = new Draft(mode, ToBox.Text, SubjectBox.Text, MailText.Normalize(BodyBox.Text), _forwardPrefill);
+        var draft = new MailDraft(mode, ToBox.Text, SubjectBox.Text, MailText.Normalize(BodyBox.Text), _forwardPrefill);
         var draftThread = mode == ComposeMode.New ? null : _openRow?.Id;
         var ticket = _composer.Current;
+        var me = Host.User?.Id;
         // The same mail tried again keeps its id: the customer gets it once.
-        string?[] mail = [ws.Id, threadId, string.Join(',', recipients), subject, body];
+        string?[] mail = [me, ws.Id, threadId, string.Join(',', recipients), subject, body];
         _sending = true;
+        _onItsWay = ticket;
         UpdateSendEnabled();
         SetStatus(s["sending"]);
         try
@@ -939,26 +964,27 @@ public sealed partial class EmailPage : Page
         catch (Exception ex)
         {
             Log.Error("email send", ex);
-            var failed = $"{s["emailSendFailed"]} — {ErrorText.For(ex, s)}";
-            if (_composer.Holds(ticket)) SetStatus(failed, error: true);
-            else KeepUnsent(draftThread, draft, subject, failed);
+            if (_composer.Holds(ticket)) SetStatus($"{s["emailSendFailed"]} — {ErrorText.For(ex, s)}", error: true);
+            else if (me == Host.User?.Id) KeepUnsent(ws.Id, draftThread, draft, subject, ex);
             return;
         }
         finally
         {
             _sending = false;
+            _onItsWay = null;
             UpdateSendEnabled();
         }
 
         // The mail is out: nothing after this line may say otherwise.
-        ShowNotice(s["emailSent"], InfoBarSeverity.Success);
+        if (_onScreen is not { } page) return;
+        page.ShowNotice(s["emailSent"], InfoBarSeverity.Success);
         if (_composer.Holds(ticket)) ClearSent(draft);
-        if (threadId is not null && _openRow is { } row && row.Id == threadId) await ReloadOpenAsync(ws.Id, row);
-        await LoadAsync();
+        if (threadId is not null && page._openRow is { } row && row.Id == threadId) await page.ReloadOpenAsync(ws.Id, row);
+        await page.LoadAsync();
     }
 
     /// <summary>Empties the composer of a mail that has gone out; what was written since stays.</summary>
-    private void ClearSent(Draft sent)
+    private void ClearSent(MailDraft sent)
     {
         SetStatus(null);
         var rest = MailDraftText.AfterSend(sent.Body, MailText.Normalize(BodyBox.Text));
@@ -1010,31 +1036,37 @@ public sealed partial class EmailPage : Page
 
     /// <summary>
     /// A mail that did not go out, after its composer was given to something
-    /// else: back in the boxes when its thread is on show and nothing is
-    /// written there, else kept until it is opened again.
+    /// else or its page was left: back in the boxes when its thread is on show
+    /// and nothing is written there, else kept until it is opened again. With no
+    /// mailbox on show a notification says so.
     /// </summary>
-    private void KeepUnsent(string? threadId, Draft draft, string subject, string failed)
+    private static void KeepUnsent(string workspaceId, string? threadId, MailDraft draft, string subject, Exception error)
     {
         var s = Host.Strings;
-        _composer.Keep(threadId, draft);
-        var onShow = threadId is null
-            ? NewHeader.Visibility == Visibility.Visible
-            : _open is not null && _openRow?.Id == threadId;
-        if (onShow && string.IsNullOrWhiteSpace(BodyBox.Text))
+        var why = ErrorText.For(error, s);
+        var failed = $"{s["emailSendFailed"]} — {why}";
+        Unsent.Mails.Keep(workspaceId, threadId, draft);
+        if (_onScreen is { } on && Host.Workspace?.Id == workspaceId && on.HasRoomFor(threadId))
         {
-            RestoreUnsent(threadId);
-            ShowNotice(failed, InfoBarSeverity.Error);
+            on.RestoreUnsent(threadId);
+            on.ShowNotice(failed, InfoBarSeverity.Error);
             return;
         }
         var kept = threadId is null
             ? s["emailDraftKeptNew"]
             : s.Get("emailDraftKept", "subject", subject.Length > 0 ? subject : s["emailNoSubject"]);
-        ShowNotice($"{failed}\n{kept}", InfoBarSeverity.Error);
+        if (_onScreen is { } page) page.ShowNotice($"{failed}\n{kept}", InfoBarSeverity.Error);
+        else Unsent.NotifyMail(workspaceId, s["emailSendFailed"], why, kept);
     }
+
+    /// <summary>Whether this thread (null: a new mail) is on show with nothing written in the boxes.</summary>
+    private bool HasRoomFor(string? threadId) =>
+        (threadId is null ? NewHeader.Visibility == Visibility.Visible : _open is not null && _openRow?.Id == threadId)
+        && string.IsNullOrWhiteSpace(BodyBox.Text);
 
     private void RestoreUnsent(string? threadId)
     {
-        if (_composer.Take(threadId) is not { } draft) return;
+        if (Host.Workspace is not { } ws || Unsent.Mails.Take(ws.Id, threadId) is not { } draft) return;
         StartCompose(draft.Mode, focus: false);
         _forwardPrefill = draft.ForwardPrefill;
         ToBox.Text = draft.To;

@@ -265,7 +265,7 @@ final class BackgroundNotifier {
         }
         for c in sayable.prefix(3) {
             let name = Display.contactName(c.contacts, s, fallbackId: c.contactId ?? c.id)
-            let body = prefs.pushPreview ? Display.preview(c.lastMessage, s) : s["newMessage"]
+            let body = prefs.pushPreview ? Display.preview(c.lastMessage, me: app.user?.id, visitor: c.contacts?.name, s) : s["newMessage"]
             app.notifier.show(title: s.get("newMessageFrom", "name", name), body: body.isEmpty ? s["newMessage"] : body,
                               silent: !(prefs.playSound && app.settings.notificationSound),
                               arguments: ["conversation": c.id, "workspace": workspaceId])

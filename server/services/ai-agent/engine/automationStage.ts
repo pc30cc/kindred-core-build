@@ -21,9 +21,11 @@ import {
   PRE_STRATEGY_ROUTING_TRIGGER_TYPES,
 } from '../runtime/routingRuntime.js';
 import { evaluateMessageTriggers, type TriggerEvaluationResult } from '../runtime/triggerRuntime.js';
-import { evaluateWorkflows, buildWorkflowMetadata, type WorkflowEvaluationResult } from '../runtime/workflowRuntime.js';
+import { evaluateWorkflows, buildWorkflowMetadata, triggerMatchesEvent, type WorkflowEvaluationResult } from '../runtime/workflowRuntime.js';
 import { executeRuntimeActions } from '../runtime/actionExecutor.js';
 import { executeMatchedWorkflows, buildExecutedWorkflowMetadata } from '../runtime/workflowExecutor.js';
+import { isFirstVisitorTurn, readVisitorContactEmail } from '../conversationState.js';
+import { stoodDownMessages } from '../coalescing.js';
 import { applySafeRoutingSideEffects } from './helpers.js';
 import type { MaybeRunInput } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
@@ -95,6 +97,14 @@ export async function runAutomationStage(
   }
 
   // ─── C2B — message triggers + workflow planned (pre-retrieval) ──────
+  // The contact is read only when a condition of the owner asks for its e-mail.
+  const conditions = JSON.stringify([
+    (runtimeCfg?.messageTriggers || []).filter((t) => t.enabled).map((t) => t.conditions_json),
+    (runtimeCfg?.workflows || []).filter((w) => w.enabled && w.status === 'active').map((w) => [w.trigger_json, w.steps_json]),
+  ]);
+  const prechat = /"(?:visitor_email_exists|has_email)"/.test(conditions)
+    ? await readVisitorContactEmail(config, { workspaceId, conversationId }).catch(() => null)
+    : null;
   // Build a shared evaluation context once.
   const buildEvalCtx = (extra?: { answerStrategy?: any }) => ({
     workspaceId,
@@ -110,6 +120,8 @@ export async function runAutomationStage(
     settings,
     runtimeConfig: runtimeCfg,
     conversationState: state,
+    currentPageUrl: pre.pageContext?.currentPageUrl ?? null,
+    prechat,
     answerStrategy: extra?.answerStrategy ?? null,
     now: Date.now(),
   });
@@ -126,11 +138,17 @@ export async function runAutomationStage(
       // `aiRepliesCountInConversation === 0` stayed true for every turn of a
       // conversation the AI never answered, so first-message triggers and
       // workflows (including handoff ones) could re-fire on message #2, #3…
-      // The current visitor message is already persisted, so 1 means first.
+      // The current visitor message is already persisted, so 1 means first;
+      // with more, the earlier ones may have had no turn (isFirstVisitorTurn),
+      // which is read only for an automation that waits for it.
       const visitorTurns = state.visitorMessagesCountInConversation;
-      const isFirstVisitorMessage = visitorTurns > 0
-        ? visitorTurns <= 1
-        : state.aiRepliesCountInConversation === 0;
+      const firstMessageAwaited = runtimeCfg.messageTriggers?.some((t) => t.enabled && t.event_type === 'visitor_first_message')
+        || runtimeCfg.workflows?.some((w) => w.enabled && w.status === 'active' && triggerMatchesEvent(w, 'visitor_first_message'));
+      const isFirstVisitorMessage = visitorTurns > 1
+        ? !!firstMessageAwaited && await isFirstVisitorTurn(config, {
+            conversationId, visitorMessageId, stoodDown: stoodDownMessages(conversationId),
+          })
+        : visitorTurns === 1 || state.aiRepliesCountInConversation === 0;
       const triggerEvents: Array<'visitor_first_message' | 'topic_detected' | 'human_requested'> = [];
       if (isFirstVisitorMessage) triggerEvents.push('visitor_first_message');
       if ((detectedTopicsMeta as any)?.topTopic) triggerEvents.push('topic_detected');

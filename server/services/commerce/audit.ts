@@ -4,12 +4,13 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { insertAuditLogRows } from '../auditLog.js';
+import { recordAudit } from '../auditLog.js';
 
 export async function writeCommerceAudit(
   config: ServerConfig,
   input: {
     workspaceId: string;
+    /** Null: the store or the platform did it by itself. */
     userId?: string | null;
     action: string;
     entityType: 'commerce_connection' | 'commerce_pairing' | 'commerce_tool';
@@ -18,20 +19,15 @@ export async function writeCommerceAudit(
     ipAddress?: string | null;
   },
 ): Promise<void> {
-  try {
-    const sb = getServiceClient(config);
-    await insertAuditLogRows(config, sb, {
-      workspace_id: input.workspaceId,
-      user_id: input.userId ?? null,
-      entity_type: input.entityType,
-      entity_id: input.entityId,
-      action: input.action,
-      new_value: input.newValue ?? {},
-      ip_address: input.ipAddress ?? null,
-    });
-  } catch (err) {
-    console.warn('[commerce.audit] write failed:', err instanceof Error ? err.message : err);
-  }
+  await recordAudit(config, getServiceClient(config), {
+    workspace_id: input.workspaceId,
+    user_id: input.userId ?? null,
+    entity_type: input.entityType,
+    entity_id: input.entityId,
+    action: input.action,
+    new_value: input.newValue ?? {},
+    ip_address: input.ipAddress ?? null,
+  });
 }
 
 export interface CommerceToolAuditRow {
@@ -70,7 +66,8 @@ export async function recordCommerceToolAudit(config: ServerConfig, input: Comme
   if (config.complianceAuditLoggingEnabled === false) return;
   try {
     const sb = getServiceClient(config);
-    await sb.from('commerce_tool_audit').insert(toDbRow(input));
+    const { error } = await sb.from('commerce_tool_audit').insert(toDbRow(input));
+    if (error) console.warn('[commerce.audit] tool audit write failed:', error.message);
   } catch (err) {
     console.warn('[commerce.audit] tool audit write failed:', err instanceof Error ? err.message : err);
   }
@@ -93,7 +90,8 @@ export async function flushCommerceToolAudit(config: ServerConfig, rows: Commerc
   if (config.complianceAuditLoggingEnabled === false || !rows.length) return;
   try {
     const sb = getServiceClient(config);
-    await sb.from('commerce_tool_audit').insert(rows.slice(0, MAX_AUDIT_ROWS_PER_TURN).map(toDbRow));
+    const { error } = await sb.from('commerce_tool_audit').insert(rows.slice(0, MAX_AUDIT_ROWS_PER_TURN).map(toDbRow));
+    if (error) console.warn('[commerce.audit] tool audit batch write failed:', error.message);
   } catch (err) {
     console.warn('[commerce.audit] tool audit batch write failed:', err instanceof Error ? err.message : err);
   }

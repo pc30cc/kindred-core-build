@@ -15,8 +15,8 @@
  */
 import os from 'node:os';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
-import { selfHostBillingUnlimited } from '../../server/services/billing/selfHostMode.js';
 import { workerDatabaseConfig } from '../../server/db/index.js';
+import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
 import { claimNextSyncJob, runSyncJobOnce, enqueueSyncJob, pruneFinishedSyncJobs } from '../../server/services/commerce/sync.js';
 import { runCapabilityHandshake } from '../../server/services/commerce/pairing.js';
 import { catalogIndexedProviders } from '../../server/services/commerce/connectors/registry.js';

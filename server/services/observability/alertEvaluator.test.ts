@@ -228,7 +228,12 @@ describe('alertEvaluator — count kind', () => {
 
     expect(result.state_changes).toBe(1);
     expect(fakeState.updated).toHaveLength(1);
-    expect(fakeState.updated[0]).toMatchObject({ id: 'evt-1', patch: { state: 'resolved', severity: 'resolved' } });
+    expect(fakeState.updated[0]).toMatchObject({ id: 'evt-1', patch: { state: 'resolved' } });
+    // How severe it was stays on the row: the hourly figures and the
+    // alert-rate rule count resolved alerts by it.
+    expect(fakeState.updated[0].patch).not.toHaveProperty('severity');
+    // Its webhook is a new message: the attempts of the one before are not its.
+    expect(fakeState.updated[0].patch).toMatchObject({ webhook_status: 'pending', webhook_attempts: 0, webhook_last_attempt_at: null });
   });
 });
 
@@ -355,6 +360,7 @@ describe('alertEvaluator — lifecycle edge cases', () => {
     expect(result.state_changes).toBe(1);
     expect(fakeState.inserted).toHaveLength(0);
     expect(fakeState.updated[0]).toMatchObject({ id: 'evt-1', patch: { severity: 'critical' } });
+    expect(fakeState.updated[0].patch).toMatchObject({ webhook_status: 'pending', webhook_attempts: 0, webhook_last_attempt_at: null });
   });
 
   it('same severity persisting writes NOTHING (alert_events is lifecycle-only, not a live metric store)', async () => {
@@ -375,11 +381,22 @@ describe('alertEvaluator — lifecycle edge cases', () => {
   });
 
 
-  it('disabled rules are never evaluated (excluded by the enabled=true filter)', async () => {
-    fakeState.rules = []; // the fake sb.from('alert_rules') query already only returns what the "DB" would for eq('enabled', true)
+  it('a disabled rule is not evaluated, and its open alert ends', async () => {
+    fakeState.openEventsByRule['r-off'] = [{ id: 'evt-off', severity: 'critical' }];
+    fakeState.openEventsByRule['r-both'] = [{ id: 'evt-both', severity: 'warn' }];
+    const collector = getMonitoringCollector();
+    for (let i = 0; i < 12; i++) collector.recordRealtimeMetric({ metric: 'realtime.subscribe_failed' });
+    fakeState.rules = [
+      rule({ id: 'r-off', slug: 'off', kind: 'count', metric: 'realtime.subscribe_failed', enabled: false }),
+      rule({ id: 'r-both', slug: 'both', kind: 'combined', subrules: ['off'], warn_threshold: 1, critical_threshold: 2 }),
+    ];
     const { evaluateAlertRulesInMemory } = await importEvaluator();
     const result = await evaluateAlertRulesInMemory({} as ServerConfig);
-    expect(result.evaluated).toBe(0);
+
+    expect(result).toMatchObject({ evaluated: 1, state_changes: 2 });
+    // The combined rule no longer counts it.
+    expect(fakeState.updated.map((u) => [u.id, u.patch.state])).toEqual([['evt-off', 'resolved'], ['evt-both', 'resolved']]);
+    expect(fakeState.updated[0].patch).toMatchObject({ details: { resolved: { reason: 'rule_disabled' } }, webhook_status: 'pending' });
   });
 });
 

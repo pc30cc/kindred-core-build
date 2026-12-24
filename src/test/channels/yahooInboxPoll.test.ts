@@ -30,14 +30,14 @@ interface FakeMail {
   internalDate?: Date;
   date?: string;
   inReplyTo?: string;
+  /** Header lines of its own, besides the usual ones. */
+  headers?: string[];
   /** Reading its source breaks the connection. */
   breaks?: boolean;
   /** The connection closes once it has been read. */
   closesAfter?: boolean;
   /** Files, by name; every one of them holds its own name. */
   files?: string[];
-  /** A header no parser takes. */
-  hugeHeader?: boolean;
 }
 
 const imap = vi.hoisted(() => ({
@@ -54,9 +54,8 @@ function sourceOf(mail: FakeMail): Buffer {
     '--part', 'Content-Type: application/json', `Content-Disposition: attachment; filename="${name}"`, '', name,
   ].join('\r\n'));
   return Buffer.from([
-    ...(mail.hugeHeader ? [`X-Trace: ${'a'.repeat(2 * 1024 * 1024)}`] : []),
     ...(parts.length ? ['Content-Type: multipart/mixed; boundary=part'] : []),
-    `Message-ID: <mail-${mail.uid}@example.test>`,
+    ...(mail.headers ?? [`Message-ID: <mail-${mail.uid}@example.test>`]),
     `Date: ${mail.date ?? 'Tue, 01 Dec 2026 10:00:00 +0000'}`,
     'From: ali@example.test',
     'To: support@acme.test',
@@ -216,6 +215,38 @@ describe('one poll of the inbox', () => {
   });
 });
 
+describe('a mail unlike the others', () => {
+  it('is handed on as its envelope when it cannot be parsed, and the mail behind it is read', async () => {
+    // A header block past what the parser takes.
+    const headers = Array.from({ length: 1_200 }, (_, i) => `X-Filler-${i}: ${'y'.repeat(900)}`);
+    const read = (folder: { messages: Array<{ uid: number; unreadable?: boolean }> }) => folder.messages.map((m) => [m.uid, !!m.unreadable]);
+    imap.folders = { INBOX: [{ uid: 1, headers }, ...mails(2, 3)], Bulk: [{ uid: 7, headers, inReplyTo: '<ours@acme.test>' }] };
+    const result = await poll({ sinceUid: null, spam: { sinceUid: null } });
+    expect(read(result)).toEqual([[1, true], [2, false], [3, false]]);
+    expect(result.messages[0]).toMatchObject({ messageIdHeader: '<mail-1@example.test>', fromAddress: 'ali@example.test', textBody: null });
+    expect(read(result.spam!)).toEqual([[7, true]]);
+    expect(result).toMatchObject({ lastUid: 3, spam: { lastUid: 7 } });
+
+    // Alone, and with the connection lost right after it.
+    imap.folders.INBOX = [{ uid: 1, headers }, { uid: 2, breaks: true }];
+    const alone = await poll({ sinceUid: null });
+    expect(read(alone)).toEqual([[1, true]]);
+    expect(alone).toMatchObject({ lastUid: 1, more: true });
+  });
+
+  it('is read without the NULs in its ids and addresses, and an empty id is none', async () => {
+    imap.folders.INBOX = [
+      { uid: 1, headers: ['Message-ID: <a\0b@x.test>', 'References: <r\0oot@x.test>', 'Cc: =?utf-8?Q?a=00b?=@c.test', 'Reply-To: =?utf-8?Q?a=00b?=@c.test'], inReplyTo: '<o\0urs@x.test>' },
+      { uid: 2, headers: ['Message-ID: \0', 'References: <>'], inReplyTo: '<>' },
+    ];
+    const { messages: [first, second] } = await poll({ sinceUid: null });
+    expect(first).toMatchObject({
+      messageIdHeader: '<ab@x.test>', references: ['<root@x.test>'], inReplyTo: '<ours@x.test>', ccAddresses: ['ab@c.test'], replyToAddresses: ['ab@c.test'],
+    });
+    expect(second).toMatchObject({ messageIdHeader: null, references: [], inReplyTo: null });
+  });
+});
+
 describe('replies filed as spam', () => {
   it('are found behind a flood of spam, and nothing else is downloaded', async () => {
     imap.folders = {
@@ -256,16 +287,6 @@ describe('a folder the server numbered anew', () => {
     const result = await poll({ sinceUid: 10 });
     expect(result.messages.map((m) => m.uid)).toEqual([11, 12]);
     expect(result).toMatchObject({ lastUid: 12, uidValidity: 100 });
-  });
-});
-
-describe('a mail that cannot be parsed', () => {
-  it('is handed on as its envelope, and the mail behind it is read', async () => {
-    imap.folders.INBOX = [{ uid: 1 }, { uid: 2, hugeHeader: true }, { uid: 3 }];
-    const result = await poll({ sinceUid: null });
-    expect(result).toMatchObject({ lastUid: 3, more: false });
-    expect(result.messages.map((m) => [m.uid, !!m.unreadable])).toEqual([[1, false], [2, true], [3, false]]);
-    expect(result.messages[1]).toMatchObject({ messageIdHeader: '<mail-2@example.test>', fromAddress: 'ali@example.test', textBody: null });
   });
 });
 

@@ -120,7 +120,7 @@ describe('"Rebuild index" says how it ended', () => {
     ['done', DONE, { title: train.rebuilt, description: fill(train.rebuildSummary, { embeddings: '12', sources: '4' }) }],
     ['done, with a rest that follows', { ...DONE, ok: false, terminalState: 'deferred_provider_unavailable', embeddingFailures: 3, embeddingsPending: 5 },
       { title: train.rebuilt, description: fill(train.rebuildLeft, { count: '8' }) }],
-    ['refused by the AI credit', { ...DONE, ok: false, terminalState: 'failed', errorCode: 'embedding_failed' },
+    ['refused by the AI credit', { ...DONE, ok: false, terminalState: 'deferred_ai_credit', errorCode: 'embedding_failed', embeddingsPending: 5 },
       { title: train.rebuildFailed, description: fa.aiAgent.overview.syncCode.ai_billing_denied, variant: 'destructive' }],
     ['not done', { ...DONE, ok: false, terminalState: 'failed', errorCode: 'qna_query_failed' },
       { title: train.rebuildFailed, variant: 'destructive' }],

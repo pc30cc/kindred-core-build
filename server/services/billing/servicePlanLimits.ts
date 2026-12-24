@@ -79,10 +79,10 @@ export const UNLIMITED_IS: Readonly<Record<string, number>> = {
   ai_agent_web_source_jobs_per_month: ANY_COUNT,
   ai_kb_file_count: ANY_COUNT,
   ai_kb_file_size_mb: 50, // the platform's own most
-  ai_kb_max_pages: 1_000,
+  ai_kb_max_pages: 5_000,
   ai_kb_max_depth: 10,
   ai_kb_jobs_per_month: ANY_COUNT,
-  ai_kb_max_articles: 1_000,
+  ai_kb_max_articles: 5_000,
   ai_kb_max_chars: 5_000_000,
   ai_kb_monthly_credits: ANY_COUNT,
 };

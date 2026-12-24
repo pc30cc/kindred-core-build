@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Behavioral (not source-string) tests over the REAL `widgetRouter` from
  * server/routes/widget.ts, mounted in an in-process Express app with every
@@ -63,7 +64,7 @@ function resetFakeDb() {
  * instead of throwing. */
 function makeFakeSupabase() {
   function conversationMessagesBuilder() {
-    let filters: Array<(m: FakeMessage) => boolean> = [];
+    const filters: Array<(m: FakeMessage) => boolean> = [];
     const b: any = {
       select: () => b,
       eq: (col: string, val: any) => {

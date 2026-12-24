@@ -16,6 +16,8 @@ final class NotificationSettingsModel {
     private var stored = NotificationPrefs()
     /// The save under way, if any. There is one at a time.
     private var saving: Task<Void, Never>?
+    /// The changes made since that save was sent.
+    private var newer: [(inout NotificationPrefs) -> Void] = []
 
     private let api: any WebyarAPI
 
@@ -24,8 +26,8 @@ final class NotificationSettingsModel {
     }
 
     /// Whether the switches show what the server holds. Until they do, none
-    /// of them may be touched: a change sends the whole row, and a row built
-    /// from defaults would overwrite whatever the operator saved before.
+    /// of them may be touched: what a change sends is told from the row the
+    /// server holds, and the defaults are not that row.
     var canEdit: Bool { !isLoading && !loadFailed }
 
     func load(appState: AppState) async {
@@ -52,14 +54,15 @@ final class NotificationSettingsModel {
     /// where it was put while the server disagrees is a lie about what will
     /// reach this phone tonight.
     ///
-    /// Every change sends the whole row, so changes are saved one after
-    /// another: one made while a save is under way goes with the next.
-    func change(appState: AppState, _ edit: (inout NotificationPrefs) -> Void) {
+    /// Only what was changed is sent (`NotificationPrefsUpdate`), one save
+    /// after another: a change made while one is under way goes with the next.
+    func change(appState: AppState, _ edit: @escaping (inout NotificationPrefs) -> Void) {
         guard canEdit else { return }
         var next = prefs
         edit(&next)
         guard next != prefs else { return }
         prefs = next
+        newer.append(edit)
         saveFailed = false
 
         guard saving == nil else { return }
@@ -70,11 +73,12 @@ final class NotificationSettingsModel {
     private func save(appState: AppState) async {
         defer { saving = nil }
         while prefs != stored {
-            let sent = prefs
+            newer = []
             do {
-                stored = try await api.updateNotificationPrefs(sent)
-                // A switch moved in the meantime is newer than this answer.
-                if prefs == sent { prefs = stored }
+                stored = try await api.updateNotificationPrefs(NotificationPrefsUpdate(before: stored, after: prefs))
+                // The answer also says what another phone changed. A switch
+                // moved here in the meantime is newer than it.
+                prefs = newer.reduce(into: stored) { row, edit in edit(&row) }
             } catch APIError.unauthorized {
                 await appState.handleUnauthorized()
                 return

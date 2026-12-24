@@ -1662,8 +1662,8 @@ actor APIClient {
         return try await perform(request, as: NotificationPrefsResponse.self).prefs
     }
 
-    func updateNotificationPrefs(_ prefs: NotificationPrefs) async throws -> NotificationPrefs {
-        let request = try makeRequest("PATCH", "/api/notifications/prefs", body: PrefsPatch(prefs: prefs))
+    func updateNotificationPrefs(_ changes: NotificationPrefsUpdate) async throws -> NotificationPrefs {
+        let request = try makeRequest("PATCH", "/api/notifications/prefs", body: PrefsPatch(changes: changes))
         return try await perform(request, as: NotificationPrefsResponse.self).prefs
     }
 
@@ -1869,19 +1869,19 @@ actor APIClient {
         return try await perform(request, as: WebAnalyticsRows<WebAnalyticsEvent>.self)
     }
 
-    /// The preference fields plus the surface they belong to, in one flat
+    /// The changed settings plus the surface they belong to, in one flat
     /// object — which is the shape the endpoint reads.
     ///
     /// Encoding both into the same keyed container rather than nesting is
     /// what keeps `NotificationPrefs` a description of the settings and
     /// nothing else: the surface is a fact about the client, not a setting.
     private struct PrefsPatch: Encodable {
-        let prefs: NotificationPrefs
+        let changes: NotificationPrefsUpdate
 
         private enum SurfaceKey: String, CodingKey { case platform }
 
         func encode(to encoder: Encoder) throws {
-            try prefs.encode(to: encoder)
+            try changes.encode(to: encoder)
             var container = encoder.container(keyedBy: SurfaceKey.self)
             try container.encode(NotificationPrefs.surface, forKey: .platform)
         }

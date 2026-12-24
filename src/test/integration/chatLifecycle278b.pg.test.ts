@@ -358,9 +358,11 @@ suite('who has a conversation, on a real database (278b)', () => {
     expect(await introducedFirst(cid, b)).toBe(true);
     // A reply to a conversation somebody has claims nothing; it is activity.
     const { getOperatorLastActivity } = await import('../../../server/services/widget/operatorActivity.js');
-    expect((await getOperatorLastActivity(config, ws, [lead])).has(lead)).toBe(false);
+    const lastActive = async () => (await getOperatorLastActivity(config, ws, [lead])).get(lead) ?? 0;
+    const before = await lastActive(); // a claim won in an earlier case is activity too
+    await new Promise((r) => setTimeout(r, 5));
     await send(lead, cid, 'من هم هستم');
-    expect((await getOperatorLastActivity(config, ws, [lead])).has(lead)).toBe(true);
+    expect(await lastActive()).toBeGreaterThan(before);
     await new Promise((r) => setTimeout(r, 150));
     expect(await assignee(cid)).toBe(winner);
     expect(await events(cid, 'assigned')).toHaveLength(1);

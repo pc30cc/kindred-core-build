@@ -23,6 +23,7 @@ type FakeSession = {
   expiresAt: Date;
   revoked: boolean;
   ttlMs?: number;
+  impersonatorSessionId?: string;
 };
 const sessions = new Map<string, FakeSession>();
 const identities = new Map<string, { id: string; email: string; status: string; fullName: string | null; passwordHash?: string }>();
@@ -58,11 +59,12 @@ vi.mock('../../../server/services/auth/sessions.js', async (importOriginal) => {
         lastRenewedAt: null,
       };
     }),
-    createSession: vi.fn(async (_c: unknown, input: { userId: string; email: string; ttlMs?: number }) => {
+    createSession: vi.fn(async (_c: unknown, input: { userId: string; email: string; ttlMs?: number; impersonatorSessionId?: string }) => {
       const token = `tok-${nextId++}`;
       addSession(token, input.userId, input.email);
       const s = sessions.get(token)!;
       s.ttlMs = input.ttlMs;
+      s.impersonatorSessionId = input.impersonatorSessionId;
       return { token, sessionId: s.sessionId, expiresAt: s.expiresAt, clientType: 'web' };
     }),
     revokeSession: vi.fn(async (_c: unknown, sessionId: string) => {
@@ -210,6 +212,8 @@ describe('login as user', () => {
     expect(jar.gs_session).not.toBe('admin-token');
     expect(sessions.get(jar.gs_session)?.userId).toBe(USER);
     expect(sessions.get(jar.gs_session)?.ttlMs).toBe(8 * 60 * 60 * 1000);
+    // The admin's own session, which it ends with (migration 413c).
+    expect(sessions.get(jar.gs_session)?.impersonatorSessionId).toBe(sessions.get('admin-token')!.sessionId);
 
     const during = await call('GET', '/api/auth/session', jar);
     expect(during.json.user.email).toBe('user@example.com');

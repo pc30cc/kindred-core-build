@@ -3,7 +3,7 @@ import { api, ApiError, type InboxFilter } from '@/api/client'
 import type { Conversation, ConversationStatus, InboxCounts, VisitorProfile } from '@/api/types'
 import { attachmentPreview, channelKeyOf, parseDate, preview, systemText } from '@/lib/format'
 import { forgetWithAccount } from '@/lib/accountData'
-import type { Language } from '@/i18n'
+import { translate, type Language } from '@/i18n'
 
 export interface FieldFilter {
   name: string
@@ -207,12 +207,19 @@ export function aiStateOf(c: Conversation): 'ai_managed' | 'needs_human' | 'huma
   return raw === 'ai_managed' || raw === 'needs_human' || raw === 'human_active' ? raw : null
 }
 
-export function conversationPreview(c: Conversation, language: Language): string {
+/** The line under a name. "You" is `me` alone: a colleague's file, and the AI's, are named as theirs, as in the web panel's list. */
+export function conversationPreview(c: Conversation, language: Language, me: string | null | undefined): string {
   const last = c.last_message
   const sys = systemText(last?.system_meta ?? null, language)
   if (sys) return sys
   if (last?.attachment_kind && !preview(last.body)) {
-    return attachmentPreview(last.attachment_kind, last.sender_type === 'agent', last.sender_name ?? c.contacts?.name, language)
+    const mine = last.sender_type === 'agent' && !!last.sender_id && last.sender_id === me
+    const name =
+      last.sender_type === 'agent' ? last.sender_name?.trim() || translate(language, 'previewColleague')
+      : last.sender_type === 'ai' || last.sender_type === 'bot' ? translate(language, 'aiReply')
+      // The server names its own team only: a visitor's name is the contact's.
+      : c.contacts?.name
+    return attachmentPreview(last.attachment_kind, mine, name, language)
   }
   return preview(last?.body) || preview(c.subject)
 }

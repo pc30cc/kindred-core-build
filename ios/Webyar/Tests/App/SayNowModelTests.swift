@@ -41,6 +41,23 @@ final class SayNowModelTests: XCTestCase {
         XCTAssertTrue((8...64).contains(ids[0].count), "the server's rule for the id")
     }
 
+    /// The answer takes a while and the field stays open: only what was sent
+    /// leaves it, so the visitor is not told the same thing with the next send.
+    func testWordsAddedWhileTheAIWritesStayAndTheSentOnesLeave() {
+        let sent = "It ships tomorrow"
+        for (now, left) in [
+            (sent, ""), (sent + " ", ""),
+            (sent + " and ask for a number", "and ask for a number"),
+            (sent + "\n\nnext", "next"),
+            // Changed, not added to: all of it stays.
+            ("", ""), ("It ships on Monday", "It ships on Monday"), (sent + "s", sent + "s"), ("Hello. " + sent, "Hello. " + sent),
+        ] {
+            XCTAssertEqual(SayNowModel.typed(since: sent, in: now), left, now)
+        }
+        XCTAssertEqual(SayNowModel.typed(since: "فردا می\u{200C}رسد ", in: "فردا می\u{200C}رسد شماره بگیر"), "شماره بگیر")
+        XCTAssertEqual(SayNowModel.typed(since: "می", in: "می\u{200C}رسد"), "می\u{200C}رسد")
+    }
+
     func testOtherWordsAnotherVoiceAndANewDictationEachGetTheirOwnID() async {
         await api.fail(with: .transport)
         _ = await model.send("We open at nine", language: .en)

@@ -422,7 +422,7 @@ workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings/stats', async (re
       sb.rpc('widget_ai_nudge_stats', { p_workspace_id: workspaceId, p_since: since }),
       accountCurrency(config, workspaceId).catch(() => null),
     ]);
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     const found = (data || {}) as {
       events?: Record<string, number>;
       nudges?: number;
@@ -446,7 +446,9 @@ workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings/stats', async (re
       nudgesGenerated: Number(found.nudges) || 0,
       topTopics: found.topics || [],
       topPages: found.pages || [],
-      aiUsage: { charge, currency, runs: Number(found.runs) || 0 },
+      // costUsd and chargeIrr: a page opened before 2026-12-24's release formats them as numbers and
+      // breaks without them. Always 0; to be removed with the next release after that one.
+      aiUsage: { charge, currency, runs: Number(found.runs) || 0, costUsd: 0, chargeIrr: 0 },
     });
   } catch (err) {
     res.status(500).json({ error: errorText(err) });

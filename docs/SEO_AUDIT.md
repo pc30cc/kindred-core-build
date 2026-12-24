@@ -184,6 +184,12 @@ image). Env vars: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` (required),
   started a second time beside the first. Every claim has a holder id of its
   own, also within one process: a run that lost its job stops, without ending
   the job or writing results.
+- A run ends with its job. The database closes the run in the step that ends the
+  job (trigger `background_jobs_seo_run_ends_t`, migration 416e): cancelled with
+  a cancelled job, failed otherwise, with the job's error. What the worker wrote
+  before stays. When the worker is stopped during every attempt of a job (a
+  deploy, memory), the queue gives the job up at the next poll. An open run takes
+  one of the workspace's places, so none may stay behind.
 - **A crawl that read no page is a failure**, never an audit with a score: the
   site is down, unknown to the DNS, closed by its robots.txt or guarded against
   bots, or its home page leads to another site or is no web page
@@ -339,6 +345,12 @@ server/index.ts (Backend API process)
   in `seo_rank_check_times`, so a keyword (or its website) removed and added
   again waits for the rest of the hour by hand and for the rest of the plan's
   interval on the schedule.
+- **Another keyword in the place of one waits for its turn.** Within the plan's
+  interval the schedule asks for no more keywords of a website than the plan
+  tracks (`seo_rank_tracking_max_keywords`, desktop and mobile counted apart),
+  so a keyword that takes the place of one already checked has its first check
+  when the interval of the oldest check ends, or at once by hand. A keyword
+  that stays on the list is not counted again: it keeps its own interval.
 - **Only what the plan in force covers is checked.** Before each vendor call
   the workspace's `seo` and `seo_rank_tracking` modules and its
   `seo_rank_tracking_max_keywords` are read: without them nothing is asked,

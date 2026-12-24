@@ -25,6 +25,7 @@ import { resolveRolePermissions, type RoleSlug } from './permissions.js';
 import { listWorkspaceAvailability, isEligible } from './availability.js';
 import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
+import { blockedAccounts, isAccountBlocked } from '../auth/blockedAccounts.js';
 import { isRoutableChatRole } from '../../../shared/chatRoles.js';
 import { readWithColumnFallback } from '../../lib/missingColumn.js';
 
@@ -211,10 +212,11 @@ export function departmentSupportsChannel(
 
 /**
  * The members routing must never pick: suspended ones (they cannot act on
- * the workspace) and those whose seat the plan has paused (simple billing
- * phase 4, design §5: the most recently joined past `max_agents`). Applied
- * after the 30 s caches above, so a pause or a ban counts at once; the lock
- * state is the shared 60 s one, and an unreadable state pauses nobody.
+ * the workspace), those whose account the platform blocked, and those whose
+ * seat the plan has paused (simple billing phase 4, design §5: the most
+ * recently joined past `max_agents`). Applied after the 30 s caches above, so
+ * a pause or a ban counts at once; the lock state is the shared 60 s one, and
+ * an unreadable state pauses nobody.
  */
 async function routableMembers(
   config: ServerConfig,
@@ -222,7 +224,8 @@ async function routableMembers(
   userIds: string[],
   suspended: ReadonlySet<string> = new Set(),
 ): Promise<string[]> {
-  const active = userIds.filter((id) => !suspended.has(id));
+  const blocked = await blockedAccounts(config);
+  const active = userIds.filter((id) => !suspended.has(id) && !blocked.has(id));
   if (!active.length) return active;
   const state = await resolveLockState(config, workspaceId, ['member']);
   if (!state.member?.locked) return active;
@@ -242,9 +245,9 @@ async function routableMembers(
  *
  * Returning [] means the workspace truly has no members.
  *
- * Suspended members and members whose seat the plan has paused are never
- * candidates (routableMembers); a department or pool left with nobody else
- * falls through to the next step, as an empty one does.
+ * Suspended members, blocked accounts and members whose seat the plan has
+ * paused are never candidates (routableMembers); a department or pool left
+ * with nobody else falls through to the next step, as an empty one does.
  */
 export async function resolveRoutingCandidates(
   config: ServerConfig,
@@ -310,7 +313,8 @@ export async function resolveChatRoutingPool(
 
 /**
  * One member's chat-routing row (role, suspension, switch), from the same
- * cache; null: not a member. Throws when the members could not be read.
+ * cache; null: not a member. A blocked account reads as suspended: it cannot
+ * act here either. Throws when the members could not be read.
  */
 export async function resolveChatRoutingMember(
   config: ServerConfig,
@@ -319,7 +323,9 @@ export async function resolveChatRoutingMember(
 ): Promise<{ role: string | null; suspended: boolean; receivesChats: boolean } | null> {
   const rows = await known(memberRowsCache, workspaceId, resolveMemberRows(config, workspaceId));
   const row = rows.find((r) => r.user_id === userId);
-  return row ? { role: row.role, suspended: row.suspended, receivesChats: row.receives_chats } : null;
+  if (!row) return null;
+  const suspended = row.suspended || await isAccountBlocked(config, userId);
+  return { role: row.role, suspended, receivesChats: row.receives_chats };
 }
 
 // ---------------------------------------------------------------------------

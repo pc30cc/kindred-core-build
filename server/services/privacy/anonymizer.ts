@@ -29,14 +29,13 @@
 import * as crypto from 'crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { deleteFile, deleteForOwner, deleteWithConfig, type StorageResult } from '../storage/index.js';
+import { deleteFile, deleteWithConfig, type StorageResult } from '../storage/index.js';
 import { resolveRecordingStorageConfig } from '../calls/recordingStorageResolver.js';
 import { filterValueList } from '../../lib/filterValues.js';
 import { keyPage, readRowsByKey } from '../../lib/pagedRows.js';
 import { scrubPii } from './scrub.js';
 import type { PrivacyJobRow, ResolvedSubject } from './types.js';
-import { publishCacheInvalidation } from '../../lib/cacheBus.js';
-import { disconnectMember } from '../realtime/memberConnections.js';
+import { deleteOwnAccount } from '../userDeletion/ownAccount.js';
 import {
   SUBJECT_UPLOADER_TYPES,
   UUID_RE,
@@ -50,7 +49,7 @@ import {
   subjectVisitorIds,
   type Row,
 } from './subject.js';
-import { deleteNotificationJobsAboutConversations, deleteNotificationJobsOfUser } from '../notificationEmail/erasure.js';
+import { deleteNotificationJobsAboutConversations } from '../notificationEmail/erasure.js';
 
 // public.sender_type enum = { agent, contact, system, bot, ai }. 'visitor' is
 // NOT a member; including it made both message queries below fail with 22P02,
@@ -106,8 +105,10 @@ export interface AnonymizeSummary {
   shared_visitor_ids_kept: number;
   /** The rest keyed by the visitor or contact: live presence, read markers, store links, AI intro log, the tokens that recognize them. */
   visitor_links_deleted: number;
-  /** Operator notification emails (queued or sent) about their conversations, or addressed to the erased user. */
+  /** Operator notification emails (queued or sent) about their conversations. */
   notification_emails_deleted: number;
+  /** 1 for a person's own account (subject_type `user`). */
+  accounts_deleted: number;
 }
 
 /**
@@ -561,64 +562,18 @@ export async function runAnonymize(
     shared_visitor_ids_kept: 0,
     visitor_links_deleted: 0,
     notification_emails_deleted: 0,
+    accounts_deleted: 0,
   };
 
   // ─── User-subject branch ───────────────────────────────────────
   if (job.subject_type === 'user') {
-    const userId = job.subject_id;
-    // Anonymize audit_logs entries by this user (never delete — kept for audit trail)
-    const anonHash = `anon_${crypto.createHash('sha256').update(`u:${userId}`).digest('hex').slice(0, 16)}`;
-    // Soft-revoke active sessions
-    const revoked = await sb.from('auth_sessions').update({ revoked_at: new Date().toISOString() }).eq('user_id', userId).is('revoked_at', null);
-    check('revoking sessions', revoked.error);
-    void disconnectMember(config, userId);
-
-    // Avatar is a user-owned storage object (docs/STORAGE_ARCHITECTURE_AUDIT.md
-    // §4/§9) — anonymizing PII means actually deleting the image, not just
-    // clearing the DB pointer. avatar_storage_key covers rows written by the
-    // canonical uploader; legacy pre-migration rows (no avatar_storage_key,
-    // only the old avatars/<userId>/... URL) are left as a known orphan here
-    // — same acceptance as the rest of this migration's legacy window.
-    const { data: priorProfile, error: priorError } = await sb
-      .from('profiles')
-      .select('avatar_storage_key')
-      .eq('id', userId)
-      .maybeSingle();
-    check('reading the profile', priorError);
-    const avatarKey = (priorProfile as { avatar_storage_key?: string | null } | null)?.avatar_storage_key;
-    if (avatarKey) {
-      // The key is the photo's only record: it is cleared once the photo is gone.
-      const photo = await deleteForOwner(config, { kind: 'user', userId }, avatarKey);
-      if (!isGone(photo)) throw new Error(`anonymize: deleting the profile photo failed: ${photo.error}`);
-    }
-
-    // Clear PII from profile
-    const cleared = await sb
-      .from('profiles')
-      .update({
-        full_name: null,
-        phone: null,
-        company_name: null,
-        avatar_url: null,
-        avatar_storage_key: null,
-        website_domain: null,
-        signup_ip: null,
-        // email kept hashed for FK integrity if referenced; replace with synthetic
-        email: `${anonHash}@anonymized.local`,
-      })
-      .eq('id', userId);
-    check('clearing the profile', cleared.error);
-    for (const table of ['user_phone_verifications', 'phone_verification_challenges']) {
-      const { error } = await sb.from(table).delete().eq('user_id', userId);
-      check(`deleting ${table}`, error);
-    }
-    // Their notification emails, queued or sent: the address they went to
-    // is the one just replaced.
-    const jobs = await deleteNotificationJobsOfUser(config, userId);
-    check('deleting notification emails', jobs.error);
-    summary.notification_emails_deleted = jobs.count;
-    // The erased name and avatar leave every widget team stack now.
-    publishCacheInvalidation([`user:${userId}`]);
+    // "Delete my account": the same deletion as DELETE /api/account, so the
+    // sign-in, the memberships, the phone and the devices go with the
+    // profile. It asks for ownership to be handed over first, as the route
+    // did when it took the job.
+    const deleted = await deleteOwnAccount(config, job.subject_id);
+    if (deleted.ok !== true) throw new Error(`anonymize: the account was not deleted: ${deleted.error}`);
+    summary.accounts_deleted = 1;
     return summary;
   }
 

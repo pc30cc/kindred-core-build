@@ -35,7 +35,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -225,7 +224,14 @@ fun AppShell(
     // badge matters most when the Inbox is not the tab on screen. The inbox
     // model is bound here too, not only by the inbox, so a workspace switched
     // from another tab counts the new workspace's Open queue at once.
-    LaunchedEffect(workspace?.id) { workspace?.id?.let(conversations::bind) }
+    //
+    // Removed from the last workspace they had, the operator is left with
+    // none: its rows leave the screen, and what was opened from them with it.
+    LaunchedEffect(workspace?.id) {
+        val id = workspace?.id
+        if (id != null) conversations.bind(id)
+        else if (conversations.unbind()) AppTab.entries.forEach(navigator::popToRoot)
+    }
     val openUnread by conversations.openUnread.collectAsStateWithLifecycle()
     val plan by appState.entitlements.collectAsStateWithLifecycle()
     val teamChatAllowed = plan.value?.featureEnabled("inbox_team_chat") == true
@@ -735,7 +741,20 @@ fun AppShell(
     )
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
-    Box(modifier.fillMaxSize()) {
+    // A ring's tap that waits — for the workspaces read again, for a plan
+    // — with the app already over the phone's lock screen for it: a blank
+    // page until its call opens or it is dropped, never the inbox. Gone
+    // too the moment the phone is unlocked.
+    val ringWaits = (pendingCall != null || checkingTap) && !ringInFront()
+    var covered by remember(ringWaits) { mutableStateOf(ringWaits && keyguardLocked()) }
+    LaunchedEffect(ringWaits) {
+        while (covered) {
+            delay(KEYGUARD_LOOK_MS)
+            covered = keyguardLocked()
+        }
+    }
+
+    BlankCover(covered, modifier) {
         NavigationSuiteScaffold(
             navigationItems = {
                 tabs.forEach { tab ->
@@ -824,20 +843,6 @@ fun AppShell(
                 onDismiss = promotions::dismissFullScreen,
             )
         }
-
-        // A ring's tap that waits — for the workspaces read again, for a plan
-        // — with the app already over the phone's lock screen for it: a blank
-        // page until its call opens or it is dropped, never the inbox. Gone
-        // too the moment the phone is unlocked.
-        val ringWaits = (pendingCall != null || checkingTap) && !ringInFront()
-        var covered by remember(ringWaits) { mutableStateOf(ringWaits && keyguardLocked()) }
-        LaunchedEffect(ringWaits) {
-            while (covered) {
-                delay(KEYGUARD_LOOK_MS)
-                covered = keyguardLocked()
-            }
-        }
-        if (covered) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
     }
 }
 

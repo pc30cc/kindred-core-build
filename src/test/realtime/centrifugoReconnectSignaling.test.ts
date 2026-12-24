@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Regression coverage for the operator-side Centrifugo reconnect-labeling
  * fix (round 2). Drives the REAL CentrifugoClientProvider through a mocked

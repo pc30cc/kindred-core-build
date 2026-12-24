@@ -44,6 +44,7 @@ import { MacosMaintenanceTab } from '@/components/admin/macos/MacosMaintenanceTa
 import { macosProblems, maintenanceShowing, type MacosTab } from '@/components/admin/macos/macosModel';
 import { DesktopCampaignsTab } from '@/components/admin/desktop/DesktopCampaignsTab';
 import { DesktopLiveTab } from '@/components/admin/desktop/DesktopLiveTab';
+import { refusalText } from '@/lib/refusedFields';
 import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const TABS: ReadonlyArray<{ value: MacosTab; icon: typeof Download }> = [
@@ -79,8 +80,7 @@ export default function MacosAppPage() {
     } catch (e) {
       toast({
         title: t('admin.macosApp.common.saveFailed'),
-        // The server's 400 names each rejected field ("Invalid input — …").
-        description: e instanceof Error ? e.message : undefined,
+        description: refusalText(e, t, ''),
         variant: 'destructive',
       });
     }

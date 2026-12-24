@@ -145,14 +145,13 @@ export function useModuleAccess(workspaceId: string | undefined, moduleKey: stri
 // runs before any handler here).
 // ═══════════════════════════════════════════════════════════
 
+async function readAdminPlans(): Promise<PlanRow[]> {
+  const { plans } = await plansFetch<{ plans: PlanRow[] }>('/api/plans/admin/all');
+  return plans ?? [];
+}
+
 export function useAdminPlans() {
-  return useQuery({
-    queryKey: ['admin-plans'],
-    queryFn: async () => {
-      const { plans } = await plansFetch<{ plans: PlanRow[] }>('/api/plans/admin/all');
-      return plans ?? [];
-    },
-  });
+  return useQuery({ queryKey: ['admin-plans'], queryFn: readAdminPlans });
 }
 
 export function useCreatePlan() {
@@ -169,8 +168,14 @@ export function useCreatePlan() {
 export function useUpdatePlan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ planId, ...updates }: { planId: string } & PlanPayload) => {
-      const { id, created_at, ...clean } = updates;
+    /**
+     * `changesOver`: what of the plan is saved, asked with the plan as it is
+     * stored now: another admin may have saved it since the form was opened.
+     */
+    mutationFn: async ({ planId, changesOver, ...updates }: { planId: string; changesOver?: (stored: PlanRow | null) => PlanPayload } & PlanPayload) => {
+      const { id, created_at, ...clean } = changesOver
+        ? changesOver((await readAdminPlans()).find((plan) => plan.id === planId) ?? null)
+        : updates;
       const { plan } = await plansFetch<{ plan: PlanRow }>(`/api/plans/admin/${planId}`, {
         method: 'PUT',
         body: JSON.stringify(clean),

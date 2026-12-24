@@ -74,10 +74,11 @@ export async function readText(res: Response, maxBytes: number): Promise<string 
   return bytes && new TextDecoder().decode(bytes);
 }
 
-/** The first characters of an error answer, for a message; '' when they cannot be read. */
+/** An error answer in short, for a message: the code of an S3-style XML one, else the first characters of a plain text; '' for another page's markup or when it cannot be read. */
 export async function readErrorText(res: Response): Promise<string> {
   try {
-    return new TextDecoder().decode((await readStart(res, 4096)).bytes).slice(0, 200);
+    const text = new TextDecoder().decode((await readStart(res, 4096)).bytes);
+    return /<Code>([A-Za-z0-9._-]{1,100})<\/Code>/.exec(text)?.[1] ?? (/^\s*</.test(text) ? '' : text.slice(0, 200));
   } catch {
     return '';
   }

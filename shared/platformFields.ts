@@ -14,7 +14,7 @@ import { unknownTilePlaceholders } from './mapTiles.js';
 export const FIELD_PROBLEM_CODES = [
   'invalid', 'required', 'too_short', 'too_long', 'too_small', 'too_big',
   'email', 'phone', 'address', 'https_address', 'web_address', 'domain', 'color',
-  'tile_address', 'tile_placeholder', 'zoom_order', 'threshold_order',
+  'tile_address', 'tile_placeholder', 'zoom_order', 'threshold_order', 'version', 'support_link',
 ] as const;
 export type FieldProblemCode = (typeof FIELD_PROBLEM_CODES)[number];
 

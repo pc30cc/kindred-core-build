@@ -9,7 +9,7 @@
  *   · while the channel is disconnected a line above the composer says it,
  *     with the way to the channel's settings for owners and admins only;
  *   · the call invitation, a card in the website's chat, is offered in the
- *     website's conversations and in platform support, not on a channel.
+ *     website's conversations, not on a channel nor in platform support.
  *
  * @vitest-environment jsdom
  */
@@ -175,7 +175,7 @@ describe('a conversation of a messaging channel', () => {
 });
 
 describe('the call invitation', () => {
-  it.each([['telegram', false], ['whatsapp', false], ['x', false], ['platform_support', true], ['widget', true], [undefined, true]])(
+  it.each([['telegram', false], ['whatsapp', false], ['x', false], ['platform_support', false], ['widget', true], [undefined, true]])(
     'in a %s conversation: %s', async (channel, offered) => {
       held.channel = channel as string | undefined;
       const container = await open();

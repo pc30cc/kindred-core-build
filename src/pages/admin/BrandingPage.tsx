@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import EmailTemplatesTab from '@/components/admin/EmailTemplatesTab';
 import { SettingsUnread } from '@/features/providers/SettingsUnread';
 import { BrandAssetUploads } from '@/components/admin/BrandAssetUploads';
@@ -66,6 +66,12 @@ function useStillHeld<T>(form: T) {
   return (sent: T) => latest.current === sent;
 }
 
+/** A row that is not there yet, and the fields of one its form never writes. */
+const NO_ROW = {};
+const NO_CHOICES: Record<string, string> = {};
+const ROW_KEPT = ['id', 'created_at', 'updated_at'] as const;
+const BRANDING_NOT_EDITED = [...ROW_KEPT, 'logo_url', 'favicon_url', 'pwa_icon_url'] as const;
+
 // ── Reusable field row ──
 function FieldRow({
   label, desc, value, onChange, type = 'text', placeholder, problem,
@@ -99,30 +105,22 @@ function VisualIdentitySection() {
   const { t } = useTranslation();
   const { data: branding, isLoading, isError, refetch } = usePlatformBranding();
   const update = useUpdatePlatformBranding();
-  const [form, setForm] = useState<Partial<PlatformBranding>>({});
-  const stillHeld = useStillHeld(form);
-  const [dirty, setDirty] = useState(false);
+  // The old URL fields are not edited here any more (only cleared, below): a
+  // save never writes them back.
+  const { draft, set: change, changes, dirty, adoptSaved } = useSettingsDraft<Partial<PlatformBranding>>(
+    branding ?? (branding === null ? NO_ROW : undefined), BRANDING_NOT_EDITED);
+  const form: Partial<PlatformBranding> = draft ?? NO_ROW;
   useUnsavedChanges(dirty);
 
-  // A refetch never overwrites edits not saved yet.
-  useEffect(() => { if (branding && !dirty) setForm(branding); }, [branding, dirty]);
-
-  const set = (key: keyof PlatformBranding, val: string | boolean) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
+  const set = (key: keyof PlatformBranding, val: string | boolean) => change({ [key]: val });
 
   // Colours typed here that are none; one stored earlier may stay.
   const problems = changedFieldProblems(form as Record<string, unknown>, branding as unknown as Record<string, unknown> | null);
   const problemOf = (field: string) => problems.find((p) => p.field === field);
 
   const handleSave = () => {
-    // The old URL fields are not edited here any more (only cleared, below):
-    // a save never writes them back. The interface defaults are the next
-    // tab's to save.
-    const {
-      id, created_at, updated_at, logo_url, favicon_url, pwa_icon_url,
-      default_ui_font_size, default_ui_accent, default_ui_chroma, default_ui_skin, ...rest
-    } = form as Partial<PlatformBranding> & Partial<Record<`default_ui_${'font_size' | 'accent' | 'chroma' | 'skin'}`, string>>;
-    update.mutate(rest, {
-      onSuccess: () => { toast({ title: t('admin.brandingPage.identity.saved') }); if (stillHeld(form)) setDirty(false); },
+    update.mutate(changes, {
+      onSuccess: (saved) => { toast({ title: t('admin.brandingPage.identity.saved') }); adoptSaved(form, saved ?? form); },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
     });
   };
@@ -229,30 +227,27 @@ function UiDefaultsSection() {
   const qc = useQueryClient();
   const { data: branding, isLoading, isError, refetch } = usePlatformBranding();
   const update = useUpdatePlatformBranding();
-  const [form, setForm] = useState<Record<string, string>>({});
-  const stillHeld = useStillHeld(form);
-  const [dirty, setDirty] = useState(false);
+  const stored = useMemo(() => {
+    if (branding === undefined) return undefined;
+    const row = branding as unknown as Record<string, string | null> | null;
+    return {
+      default_ui_font_size: row?.default_ui_font_size || 'md',
+      default_ui_accent: row?.default_ui_accent || 'blue',
+      default_ui_chroma: row?.default_ui_chroma || 'color',
+      default_ui_skin: row?.default_ui_skin || 'cloud',
+    } as Record<string, string>;
+  }, [branding]);
+  const { draft, set: change, changes, dirty, adoptSaved } = useSettingsDraft<Record<string, string>>(stored, []);
+  const form = draft ?? NO_CHOICES;
   useUnsavedChanges(dirty);
 
-  // A refetch never overwrites edits not saved yet.
-  useEffect(() => {
-    if (!branding || dirty) return;
-    const row = branding as unknown as Record<string, string | null>;
-    setForm({
-      default_ui_font_size: row.default_ui_font_size || 'md',
-      default_ui_accent: row.default_ui_accent || 'blue',
-      default_ui_chroma: row.default_ui_chroma || 'color',
-      default_ui_skin: row.default_ui_skin || 'cloud',
-    });
-  }, [branding, dirty]);
-
-  const set = (key: string, val: string) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
+  const set = (key: string, val: string) => change({ [key]: val });
 
   const handleSave = () => {
-    update.mutate(form, {
+    update.mutate(changes, {
       onSuccess: () => {
         toast({ title: t('admin.brandingPage.uiDefaults.saved') });
-        if (stillHeld(form)) setDirty(false);
+        adoptSaved(form, form);
         qc.invalidateQueries({ queryKey: ['platform_ui_defaults'] });
       },
       onError: (e: Error) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
@@ -394,6 +389,8 @@ import { PLATFORM_PUBLIC_CONFIG_QUERY_KEY } from '@/lib/platformPublicConfig';
 import { TimeZoneSelect } from '@/components/common/TimeZoneSelect';
 import { timeZoneSelectLabels } from '@/lib/timeZones';
 import type { PlatformRegionSettings } from '@/hooks/usePlatformRegion';
+import { changedPart } from '@/lib/changedPart';
+import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const REGION_META: Record<RegionMode, { flag: string; languages: string }> = {
@@ -433,6 +430,8 @@ function SettingsSection() {
 
   const [activeLocale, setActiveLocale] = useState('en');
   const [forms, setForms] = useState<Record<string, Partial<PlatformBrandingLocalized>>>({});
+  /** The rows the edits started from, by language: a save sends what differs from them. */
+  const seenRows = useRef<Record<string, Partial<PlatformBrandingLocalized>>>({});
   const [dirtyLocales, setDirtyLocales] = useState<Set<string>>(new Set());
   const [settingsTab, setSettingsTab] = useSessionTab('branding-settings-tab', 'general', SETTINGS_TABS);
 
@@ -483,6 +482,8 @@ function SettingsSection() {
     if (rows) {
       const map: Record<string, Partial<PlatformBrandingLocalized>> = {};
       rows.forEach((r) => (map[r.locale] = r));
+      const kept = Object.fromEntries([...editing.current.locales].map((locale) => [locale, seenRows.current[locale] ?? {}]));
+      seenRows.current = { ...map, ...kept };
       // Saving one language re-reads them all: the others keep their edits.
       setForms((p) => {
         for (const locale of editing.current.locales) if (p[locale]) map[locale] = p[locale];
@@ -500,12 +501,17 @@ function SettingsSection() {
     const row = forms[locale];
     if (!row) return;
     const { id, created_at, updated_at, ...rest } = row;
-    upsert.mutate({ ...rest, locale }, {
+    const changes = changedPart(seenRows.current[locale] ?? {}, rest);
+    upsert.mutate({ ...changes, locale }, {
       onSuccess: (saved) => {
+        seenRows.current[locale] = { ...seenRows.current[locale], ...changes };
         toast({ title: t('admin.brandingPage.settings.localized.saved', { locale: locale.toUpperCase() }) });
         // Text typed while it was being saved still waits for its own save.
         if (editing.current.forms[locale] !== row) return;
-        if (saved) setForms((p) => ({ ...p, [locale]: saved }));
+        if (saved) {
+          seenRows.current[locale] = saved;
+          setForms((p) => ({ ...p, [locale]: saved }));
+        }
         setDirtyLocales((p) => { const n = new Set(p); n.delete(locale); return n; });
       },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
@@ -882,23 +888,19 @@ function DomainUrlsSection() {
   const { t } = useTranslation();
   const { data: domains, isLoading, isError, refetch } = usePlatformDomains();
   const update = useUpdatePlatformDomains();
-  const [form, setForm] = useState<Partial<PlatformDomains>>({});
-  const stillHeld = useStillHeld(form);
-  const [dirty, setDirty] = useState(false);
+  const { draft, set: change, changes, dirty, adoptSaved } = useSettingsDraft<Partial<PlatformDomains>>(
+    domains ?? (domains === null ? NO_ROW : undefined), ROW_KEPT);
+  const form: Partial<PlatformDomains> = draft ?? NO_ROW;
   useUnsavedChanges(dirty);
 
-  // A refetch never overwrites edits not saved yet.
-  useEffect(() => { if (domains && !dirty) setForm(domains); }, [domains, dirty]);
-
-  const set = (key: keyof PlatformDomains, val: string) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
+  const set = (key: keyof PlatformDomains, val: string) => change({ [key]: val });
 
   // Addresses typed here that are none; one stored earlier may stay.
   const problems = changedFieldProblems(form as Record<string, unknown>, domains as unknown as Record<string, unknown> | null);
 
   const handleSave = () => {
-    const { id, created_at, updated_at, ...rest } = form;
-    update.mutate(rest, {
-      onSuccess: () => { toast({ title: t('admin.brandingPage.domains.saved') }); if (stillHeld(form)) setDirty(false); },
+    update.mutate(changes, {
+      onSuccess: (saved) => { toast({ title: t('admin.brandingPage.domains.saved') }); adoptSaved(form, saved ?? form); },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
     });
   };

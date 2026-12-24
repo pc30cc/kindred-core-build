@@ -80,7 +80,8 @@ export function TextField({
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
-  invalid?: boolean;
+  /** Refused as it stands; a sentence is shown under the field. */
+  invalid?: boolean | string;
   type?: string;
   disabled?: boolean;
   dir?: 'ltr' | 'rtl';
@@ -101,8 +102,11 @@ export function TextField({
         maxLength={maxLength}
         onBlur={onBlur}
         onChange={(e) => onChange(e.target.value)}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby={typeof invalid === 'string' && invalid ? `${id}-problem` : undefined}
         className={cn(invalid && 'border-destructive focus-visible:ring-destructive')}
       />
+      {typeof invalid === 'string' && invalid && <p id={`${id}-problem`} className="text-xs text-destructive">{invalid}</p>}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
@@ -131,7 +135,8 @@ export function TextAreaField({
   maxLength?: number;
   /** Writing direction of the text itself, e.g. `rtl` for a Persian message on an English screen. */
   dir?: 'ltr' | 'rtl';
-  invalid?: boolean;
+  /** Refused as it stands; a sentence is shown under the field. */
+  invalid?: boolean | string;
 }) {
   const id = useId();
   return (
@@ -157,8 +162,11 @@ export function TextAreaField({
         placeholder={placeholder}
         maxLength={maxLength}
         onChange={(e) => onChange(e.target.value)}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby={typeof invalid === 'string' && invalid ? `${id}-problem` : undefined}
         className={cn(invalid && 'border-destructive focus-visible:ring-destructive')}
       />
+      {typeof invalid === 'string' && invalid && <p id={`${id}-problem`} className="text-xs text-destructive">{invalid}</p>}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );

@@ -31,6 +31,7 @@ import { ReadPending } from '@/components/common/ReadPending';
 import { pollState } from '@/lib/queryRetry';
 import { valueAxisWidth } from '@/lib/chartAxis';
 import { cn } from '@/lib/utils';
+import { trailActionWords, trailEntityWords } from '@/lib/adminTrailWords';
 import { OperatorAvatar } from '@/components/ui/operator-avatar';
 import { WorkspaceMark } from '@/components/ui/workspace-mark';
 import { WorkspaceBadge } from '@/components/admin/AdminUi';
@@ -408,8 +409,8 @@ export default function AdminDashboardPage() {
               <li key={log.id} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-5 py-2.5 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,14rem)_auto]">
                 <span className="h-2 w-2 rounded-full bg-primary/70" />
                 <div className="min-w-0">
-                  <p className="truncate font-mono text-xs text-foreground" dir="ltr" data-latin-digits="" style={{ textAlign: dir === 'rtl' ? 'right' : 'left' }}>{log.action || '—'}</p>
-                  <p className="truncate text-[11px] text-muted-foreground">{log.entity_type || t('admin.dashboard.audit.platform' as TranslationKey)}</p>
+                  <p className="truncate text-xs text-foreground">{trailActionWords(t, log.action)}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">{log.entity_type ? trailEntityWords(t, log.entity_type) : t('admin.dashboard.audit.platform' as TranslationKey)}</p>
                 </div>
                 <p className="hidden truncate text-xs text-muted-foreground sm:block">{log.actor_name || log.actor_email || log.workspace_name || ''}</p>
                 <span className="text-[11px] text-muted-foreground tabular-nums">{log.created_at ? new Intl.DateTimeFormat(dateLocale, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(log.created_at)) : '—'}</span>

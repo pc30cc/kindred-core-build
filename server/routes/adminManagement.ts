@@ -66,11 +66,14 @@ import { takeEmailQuota } from '../services/email/sendQuota.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { PANEL_THEME_IDS, isValidPanelThemeOptions, resolvePanelThemeOptions } from '../../shared/panelThemes.js';
 import {
+  decodeEmailProviderRow,
   isEmailProviderKey,
   readEmailProviderForAdmin,
   writeEmailProviderConfig,
   type EmailProviderKey,
 } from '../services/email/providerConfigStore.js';
+import { dataDriver } from '../db/index.js';
+import { emailProviderReadiness } from '../services/email/providers/index.js';
 
 
 /** The types whose saved platform vendor is `default_<type>_provider` and is read by the server. */
@@ -530,12 +533,19 @@ adminManagementRouter.get('/feature-flags', async (req, res) => {
 // ── Audit logs (platform-wide, read-only) ───────────────────────────────
 // Filterable, paginated, and enriched with the actor's identity and the
 // workspace name so the operator never has to read raw UUIDs.
+/** Names of the trail's rows, by commas (a name is letters, digits and `._:-`). */
+const trailNames = z.string().max(8000).optional().default('')
+  .transform((v) => v.split(',').map((name) => name.trim()).filter((name) => /^[\w.:-]{1,120}$/.test(name)));
+
 const auditLogsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
   search: z.string().trim().max(200).optional().default(''),
-  action: z.string().trim().max(120).optional().default(''),
-  entityType: z.string().trim().max(120).optional().default(''),
+  // What the page's own words for a row stand for, beside the text itself.
+  searchActions: trailNames,
+  searchEntityTypes: trailNames,
+  action: trailNames,
+  entityType: trailNames,
   userId: z.string().uuid().optional(),
   workspaceId: z.string().uuid().optional(),
   // Must be parseable (or empty = no bound): the handler calls
@@ -553,8 +563,8 @@ adminManagementRouter.get('/audit-logs', async (req, res) => {
   const sb = getServiceClient(config);
 
   let query = sb.from('audit_logs').select('*', { count: 'exact' });
-  if (q.action) query = query.eq('action', q.action);
-  if (q.entityType) query = query.eq('entity_type', q.entityType);
+  if (q.action.length) query = query.in('action', q.action);
+  if (q.entityType.length) query = query.in('entity_type', q.entityType);
   if (q.userId) query = query.eq('user_id', q.userId);
   if (q.workspaceId) query = query.eq('workspace_id', q.workspaceId);
   if (q.from) query = query.gte('created_at', new Date(q.from).toISOString());
@@ -567,7 +577,15 @@ adminManagementRouter.get('/audit-logs', async (req, res) => {
   }
   if (q.search) {
     const s = likeLiteral(q.search.replace(/[,()]/g, ' '));
-    query = query.or(`action.ilike.%${s}%,entity_type.ilike.%${s}%,ip_address.ilike.%${s}%`);
+    const quoted = (names: string[]) => names.map((name) => `"${name}"`).join(',');
+    const people = await sb.from('profiles').select('id').or(`email.ilike.%${s}%,full_name.ilike.%${s}%`).limit(200);
+    if (people.error) return res.status(500).json({ error: people.error.message });
+    query = query.or([
+      ...['action', 'entity_type', 'ip_address'].map((column) => `${column}.ilike.%${s}%`),
+      ...(people.data?.length ? [`user_id.in.(${people.data.map((p) => p.id).join(',')})`] : []),
+      ...(q.searchActions.length ? [`action.in.(${quoted(q.searchActions)})`] : []),
+      ...(q.searchEntityTypes.length ? [`entity_type.in.(${quoted(q.searchEntityTypes)})`] : []),
+    ].join(','));
   }
 
   const { data, error, count } = await readCountedPage(query.order('created_at', { ascending: false }), q.offset, q.limit);
@@ -642,12 +660,21 @@ adminManagementRouter.get('/provider-states', async (req, res) => {
     const rows = new Map(((data ?? []) as Array<{ key: string; value: unknown }>).map((row) => [row.key, row.value]));
     const saved: Record<string, string> = {};
     for (const type of SAVED_PROVIDER_TYPES) {
-      const name = (rows.get(`default_${type}_provider`) as Record<string, unknown> | null | undefined)?.provider_name;
-      if (typeof name === 'string' && name) saved[type] = name;
+      const row = rows.get(`default_${type}_provider`) as Record<string, unknown> | null | undefined;
+      // An older realtime row names its vendor at the top (services/realtime/store.ts).
+      const name = row?.provider_name ?? (type === 'realtime' ? row?.vendor : undefined);
+      if (typeof name === 'string' && name && name !== 'disabled') saved[type] = name;
     }
+    // A mail provider is one only when it can send, its blank fields filled
+    // from the environment as a send fills them, whichever way its row names it.
+    const mail = decodeEmailProviderRow(rows.get('default_email_provider'), config.pluginSecretsMasterKey);
+    if (mail && emailProviderReadiness(mail) === 'configured') saved.email = mail.provider_name;
+    else delete saved.email;
     const head = readStoredRouting(rows.get(AI_MODEL_ROUTING_KEY) ?? null)?.chain[0];
     if (head) saved.ai = head.provider;
     if (sms.configured && sms.enabled) saved.sms = sms.providerName;
+    // Not a choice of the page: the database this server is running on.
+    saved.database = dataDriver() === 'supabase-rest' ? 'supabase' : 'postgres_self_hosted';
     return res.json({ saved });
   } catch (err) {
     return res.status(500).json({ error: err instanceof Error ? err.message : 'provider_states_unavailable' });

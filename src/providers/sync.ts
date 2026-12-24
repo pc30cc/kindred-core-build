@@ -294,16 +294,10 @@ export async function testProviderConnection(
   const health = await providerRegistry.checkHealth(type, providerName);
   const checkedAt = Date.now();
 
-  const messages: Record<string, string> = {
-    healthy: 'Connection successful — provider is responding normally.',
-    degraded: 'Provider is responding but with degraded performance.',
-    down: 'Connection failed — provider is not responding.',
-    unknown: 'No health check available for this provider.',
-  };
-
   return {
     status: health,
-    message: messages[health] ?? 'Status unknown.',
+    // The page has the words of each state.
+    message: '',
     checkedAt,
   };
 }

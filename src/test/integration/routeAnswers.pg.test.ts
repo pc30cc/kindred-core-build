@@ -446,6 +446,18 @@ suite('what the routes answer to a request they cannot carry out', () => {
       expectAnswer(audit, 200);
       expect(audit.body).toMatchObject({ logs: [], total: 3 });
       expect((await send('get', '/api/admin/management/audit-logs?action=past.last.row&limit=2&offset=2', undefined, superAdmin)).body.logs).toHaveLength(1);
+      // By the person, by the names the page's words stand for, and by several names at once.
+      await q(`INSERT INTO public.audit_logs (action, entity_type, user_id) VALUES ('trail.by.person', 'test', $1), ('trail.by.words', 'test_words', NULL)`, [superAdmin]);
+      const found = async (query: string) => {
+        const answer = await send('get', `/api/admin/management/audit-logs?${query}`, undefined, superAdmin);
+        expectAnswer(answer, 200);
+        return (answer.body.logs as Array<{ action: string }>).map((row) => row.action).filter((action) => action.startsWith('trail.')).sort();
+      };
+      const [person] = await q('SELECT email FROM public.profiles WHERE id = $1', [superAdmin]);
+      expect(await found(`limit=200&search=${encodeURIComponent(String(person.email))}`)).toEqual(['trail.by.person']);
+      expect(await found('search=no-such-text&searchActions=trail.by.words,trail.by.person')).toEqual(['trail.by.person', 'trail.by.words']);
+      expect(await found('search=no-such-text&searchEntityTypes=test_words')).toEqual(['trail.by.words']);
+      expect(await found('action=trail.by.words,trail.by.person')).toEqual(['trail.by.person', 'trail.by.words']);
       const recordings = await send('get', '/api/admin/calls/recordings?offset=50&status=on_hold', undefined, superAdmin);
       expectAnswer(recordings, 200);
       expect(recordings.body).toMatchObject({ items: [], total: 0, offset: 50 });

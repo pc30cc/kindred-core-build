@@ -120,6 +120,19 @@ describe('one deadline for headers and body', () => {
     expect(result.error!.length).toBeLessThan(300);
   });
 
+  it('an XML error text is quoted by its code', async () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?><Error>${'<Detail>x</Detail>'.repeat(30)}<Code>SignatureDoesNotMatch</Code><Message>No.</Message></Error>`;
+    const config = await serve((_req, res) => { res.statusCode = 403; res.end(xml); });
+    const result = await uploadWithConfig(config, { fileKey: KEY, data: Buffer.from('zip'), contentType: 'application/zip' });
+    expect(result.error).toBe('S3 upload failed: 403 SignatureDoesNotMatch');
+  });
+
+  it("a page of markup without a code is not quoted; the status is", async () => {
+    const config = await serve((_req, res) => { res.statusCode = 502; res.end('<html><body>Bad gateway 10.0.0.1</body></html>'); });
+    const result = await uploadWithConfig(config, { fileKey: KEY, data: Buffer.from('zip'), contentType: 'application/zip' });
+    expect(result.error).toBe('S3 upload failed: 502 ');
+  });
+
   it('a download, a listing and a delete end too', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('fetch', endless(200));

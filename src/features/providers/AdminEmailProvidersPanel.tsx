@@ -118,11 +118,15 @@ interface TestOutcome {
   detail: string;
 }
 
-function SlotStatus({ slot, state }: { slot: EmailProviderSlot; state: EmailProvidersState }) {
+function SlotStatus({ slot, state, testFailed }: { slot: EmailProviderSlot; state: EmailProvidersState; testFailed: boolean }) {
   const { t, locale } = useI18n();
   const slotState = state.slots[slot];
   const provider = slotState.provider_name;
-  const tone = slotState.readiness === 'configured'
+  // Filled in, but the saved settings did not work when they were last tried.
+  const failed = testFailed && slotState.readiness === 'configured';
+  const tone = failed
+    ? 'border-destructive/30 bg-destructive/10 text-destructive'
+    : slotState.readiness === 'configured'
     ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
     : slotState.readiness === 'invalid'
       ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
@@ -135,7 +139,7 @@ function SlotStatus({ slot, state }: { slot: EmailProviderSlot; state: EmailProv
           {provider ?? t('adminProviders.email.notSet')}
         </span>
         <Badge variant="outline" className={cn('h-5 text-[10px]', tone)} data-readiness={slotState.readiness}>
-          {t(`adminProviders.email.status.${slotState.readiness}` as never)}
+          {failed ? t('adminProviders.email.lastTestFailed') : t(`adminProviders.email.status.${slotState.readiness}` as never)}
         </Badge>
         <span className="text-[11px] text-muted-foreground">
           {change
@@ -202,6 +206,8 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<TestOutcome | null>(null);
+  // What the last test that ran said of the saved provider.
+  const [testFailed, setTestFailed] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [saves, setSaves] = useState(0);
 
@@ -217,6 +223,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
     onSuccess: (next) => {
       applyState(next);
       clearMessages();
+      setTestFailed(false);
       setSaves((n) => n + 1);
       toast({ title: t('adminProviders.email.saved'), description: vendor?.label ?? selected });
     },
@@ -238,6 +245,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
     onSuccess: (next) => {
       applyState(next);
       clearMessages();
+      setTestFailed(false);
       setRemoveOpen(false);
       setPicked(null);
       toast({ title: t('adminProviders.email.removed') });
@@ -253,11 +261,14 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
   const verify = useMutation({
     mutationFn: () => verifyEmailProviderSlot(slot),
     onMutate: () => setOutcome(null),
-    onSuccess: (r) => setOutcome({
-      ok: r.ok,
-      title: r.ok ? t('adminProviders.email.testOk') : t('adminProviders.email.testFailed'),
-      detail: r.detail,
-    }),
+    onSuccess: (r) => {
+      setTestFailed(!r.ok);
+      setOutcome({
+        ok: r.ok,
+        title: r.ok ? t('adminProviders.email.testOk') : t('adminProviders.email.testFailed'),
+        detail: r.detail,
+      });
+    },
     onError: (err) => setOutcome({
       ok: false,
       title: t('adminProviders.email.testFailed'),
@@ -268,7 +279,10 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
   const sendTest = useMutation({
     mutationFn: () => sendEmailProviderTest(slot),
     onMutate: () => setOutcome(null),
-    onSuccess: (r) => setOutcome(r.success
+    onSuccess: (r) => {
+      // An address that cannot be mailed says nothing about the provider.
+      if (r.errorCode !== 'suppressed' && r.errorCode !== 'invalid_recipient') setTestFailed(!r.success);
+      setOutcome(r.success
       ? {
           ok: true,
           title: t('adminProviders.email.sendOk', { email: r.to ?? state.testRecipient ?? '' }),
@@ -278,7 +292,8 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
           ok: false,
           title: tOr(t, `adminProviders.email.sendErrors.${r.errorCode ?? ''}`, t('adminProviders.email.sendFailed')),
           detail: r.error ?? '',
-        }),
+        });
+    },
     onError: (err) => setOutcome({
       ok: false,
       title: t('adminProviders.email.sendFailed'),
@@ -311,7 +326,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
           </div>
         </div>
 
-        <SlotStatus slot={slot} state={state} />
+        <SlotStatus slot={slot} state={state} testFailed={testFailed} />
 
         {slot === 'default' && state.legacyReplyTo && (
           <p className="flex items-start gap-1.5 rounded-lg border border-border bg-muted/20 p-2.5 text-[11px] text-muted-foreground leading-relaxed">
@@ -331,7 +346,8 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
               }}
               stateOf={stateOf}
               badgeLabel={badgeLabel}
-              subtitleOf={(v) => (v.comingSoon ? t('adminProviders.email.notAvailable') : null)}
+              // The badge says a vendor is not available; once is enough.
+              subtitleOf={() => null}
             />
           </div>
 

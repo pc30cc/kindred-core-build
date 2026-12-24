@@ -114,6 +114,7 @@ import {
 import { formatDate } from '@/lib/date';
 import { AI_ALLOWANCE_LIMIT_KEY, creditLimitUnit, isTomanLimit, isUsdLimit, limitFieldText, limitOverrideValue, limitShowsUnlimited, limitValueText } from '@/lib/aiCreditLimit';
 import { useEdition } from '@/hooks/useEdition';
+import { changedPart } from '@/lib/changedPart';
 
 // ─── Constants ───
 const CURRENCIES = PLAN_PRICE_CURRENCIES;
@@ -496,6 +497,8 @@ function PlanFormDialog({
   const [form, setForm] = useState<PlanFormData>(() =>
     buildFormFromRegistry(capabilities, locales, plan, aiAllowanceCurrencies(edition.edition, undefined)),
   );
+  /** The plan as the form was opened with it: a save sends what differs from it. */
+  const [opened] = useState(() => formToPayload(form));
   const [priceDrafts, setPriceDrafts] = useState<PriceDrafts>(() => priceDraftsFrom(form.prices));
   /** What the admin typed in each limit field, until the form closes. */
   const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
@@ -592,7 +595,17 @@ function PlanFormDialog({
     }
     try {
       if (isEdit) {
-        await updatePlan.mutateAsync({ planId: plan.id, ...payload });
+        // Only what was changed here is saved, over the plan as it is stored
+        // by then: a price another admin set meanwhile stays.
+        await updatePlan.mutateAsync({
+          planId: plan.id,
+          ...payload,
+          changesOver: (stored: AdminPlan | null) => changedPart(
+            opened,
+            payload,
+            stored ? formToPayload(buildFormFromRegistry(capabilities, locales, stored, Object.keys(form.ai_allowance))) : opened,
+          ),
+        });
         toast.success(t('admin.plans.messages.updated'));
       } else {
         await createPlan.mutateAsync(payload);

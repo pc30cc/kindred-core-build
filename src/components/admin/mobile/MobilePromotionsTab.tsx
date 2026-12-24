@@ -27,7 +27,7 @@ import {
 } from '@/components/admin/settings/SettingsFields';
 import type { MobileAppSettings } from '@/hooks/useMobileApp';
 import { isValidUrl, normalizeUrl } from '@/components/admin/settings/links';
-import { pacingInvalid } from './fieldRules';
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 const LOCALES = ['en', 'fa', 'tr'] as const;
 type Locale = (typeof LOCALES)[number];
@@ -48,6 +48,7 @@ export function MobilePromotionsTab({
   set: (patch: Partial<MobileAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(mobileProblems(draft));
 
   const creative = (slot: Slot): Creative => (draft[slot] ?? {}) as Creative;
 
@@ -98,7 +99,7 @@ export function MobilePromotionsTab({
         value={creative(slot).cta_url ?? ''}
         onChange={(v) => setShared(slot, 'cta_url', v)}
         onBlur={() => completeUrl(slot, 'cta_url')}
-        invalid={!isValidUrl(creative(slot).cta_url)}
+        invalid={words(`${slot}.cta_url`)}
         placeholder="https://"
         dir="ltr"
       />
@@ -108,7 +109,7 @@ export function MobilePromotionsTab({
         value={creative(slot).image_url ?? ''}
         onChange={(v) => setShared(slot, 'image_url', v)}
         onBlur={() => completeUrl(slot, 'image_url')}
-        invalid={!isValidUrl(creative(slot).image_url)}
+        invalid={words(`${slot}.image_url`)}
         placeholder="https://"
         dir="ltr"
       />
@@ -186,7 +187,7 @@ export function MobilePromotionsTab({
             hint={t('admin.mobileApp.promotions.intervalHint') as string}
             value={String(draft.ads_min_interval_minutes ?? 360)}
             onChange={(v) => set({ ads_min_interval_minutes: Number(v) || 0 })}
-            invalid={pacingInvalid(draft.ads_min_interval_minutes ?? 360, 'ads_min_interval_minutes')}
+            invalid={words('ads_min_interval_minutes')}
             type="number"
             dir="ltr"
           />
@@ -195,7 +196,7 @@ export function MobilePromotionsTab({
             hint={t('admin.mobileApp.promotions.perDayHint') as string}
             value={String(draft.ads_max_per_day ?? 3)}
             onChange={(v) => set({ ads_max_per_day: Number(v) || 0 })}
-            invalid={pacingInvalid(draft.ads_max_per_day ?? 3, 'ads_max_per_day')}
+            invalid={words('ads_max_per_day')}
             type="number"
             dir="ltr"
           />
@@ -204,7 +205,7 @@ export function MobilePromotionsTab({
             hint={t('admin.mobileApp.promotions.afterLaunchesHint') as string}
             value={String(draft.ads_start_after_launches ?? 2)}
             onChange={(v) => set({ ads_start_after_launches: Number(v) || 0 })}
-            invalid={pacingInvalid(draft.ads_start_after_launches ?? 2, 'ads_start_after_launches')}
+            invalid={words('ads_start_after_launches')}
             type="number"
             dir="ltr"
           />

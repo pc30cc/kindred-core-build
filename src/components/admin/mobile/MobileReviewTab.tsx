@@ -21,8 +21,8 @@ import {
   useAppReviewAccount, useSeedAppReviewAccount, useSetAppReviewEnabled,
   type MobileAppSettings,
 } from '@/hooks/useMobileApp';
-import { httpsInvalid } from './fieldRules';
 import { appReviewAccountFallback } from './nativeBuild';
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 /**
  * The account Apple signs in with (migration 248): whether it may sign in,
@@ -154,6 +154,7 @@ export function MobileReviewTab({
   set: (patch: Partial<MobileAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(mobileProblems(draft));
 
   return (
     <div className="space-y-4">
@@ -245,7 +246,7 @@ export function MobileReviewTab({
           value={draft.account_deletion_url ?? ''}
           dir="ltr"
           onChange={(value) => set({ account_deletion_url: value || null })}
-          invalid={httpsInvalid(draft.account_deletion_url)}
+          invalid={words('account_deletion_url')}
         />
       </SettingsSection>
     </div>

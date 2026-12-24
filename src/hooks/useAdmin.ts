@@ -346,6 +346,10 @@ export interface AdminAuditLogFilters {
   limit?: number;
   offset?: number;
   search?: string;
+  /** The rows' names whose words on the page hold `search`, by commas. */
+  searchActions?: string;
+  searchEntityTypes?: string;
+  /** One name, or the several that read the same, by commas. */
   action?: string;
   entityType?: string;
   from?: string;
@@ -353,12 +357,14 @@ export interface AdminAuditLogFilters {
 }
 
 export function useAdminAuditLogs(filters: AdminAuditLogFilters = {}) {
-  const { limit = 50, offset = 0, search = '', action = '', entityType = '', from = '', to = '' } = filters;
+  const { limit = 50, offset = 0, search = '', searchActions = '', searchEntityTypes = '', action = '', entityType = '', from = '', to = '' } = filters;
   return useQuery({
-    queryKey: ['admin-audit-logs', limit, offset, search, action, entityType, from, to],
+    queryKey: ['admin-audit-logs', limit, offset, search, searchActions, searchEntityTypes, action, entityType, from, to],
     queryFn: async () => {
       const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
       if (search) params.set('search', search);
+      if (searchActions) params.set('searchActions', searchActions);
+      if (searchEntityTypes) params.set('searchEntityTypes', searchEntityTypes);
       if (action) params.set('action', action);
       if (entityType) params.set('entityType', entityType);
       if (from) params.set('from', from);

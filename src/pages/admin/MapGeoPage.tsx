@@ -16,6 +16,7 @@ import { MapTilesPreview } from '@/components/admin/MapTilesPreview';
 import { unknownTilePlaceholders } from '../../../shared/mapTiles';
 import { tileAddressProblem } from '../../../shared/platformFields';
 import { fieldProblemText, refusalText } from '@/lib/refusedFields';
+import { changedPart, withMyChanges } from '@/lib/changedPart';
 import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /**
@@ -230,22 +231,20 @@ export default function MapGeoPage() {
 
   useEffect(() => { load(); }, []);
 
-  /** Persist a tab's sections (one or more) in one PUT; the other tabs' edits stay unsaved. */
+  /** Persist what was changed in a tab's sections (one or more) in one PUT; the other tabs' edits stay unsaved. */
   const saveSections = async (sections: (keyof MapGeoSettings)[]) => {
-    if (!draft) return;
+    if (!draft || !settings) return;
     setSaving(true);
     try {
       const patch: Record<string, unknown> = {};
-      for (const s of sections) patch[s] = draft[s];
+      for (const s of sections) if (isDirty(s)) patch[s] = changedPart(settings[s], draft[s]);
       const r = await mapGeoApi.updateSettings(patch as Partial<MapGeoSettings>);
       setSettings(r.settings);
-      setDraft((prev) => {
-        if (!prev) return r.settings;
-        const next = { ...prev };
-        // A section changed while it was being saved keeps its edits for its own save.
-        for (const s of sections) if (prev[s] === draft[s]) (next as Record<string, unknown>)[s] = r.settings[s];
-        return next;
-      });
+      // What is stored now, another admin's changes included, with the edits
+      // that wait for their own save: the other tabs', and those made while
+      // this one ran.
+      const sent = { ...settings, ...Object.fromEntries(sections.map((s) => [s, draft[s]])) };
+      setDraft((prev) => (prev ? withMyChanges(sent, prev, r.settings) : r.settings));
       toast.success(t('admin.mapGeo.saved'));
       mapGeoApi.health().then(setHealth).catch(() => {});
     } catch (e: unknown) {
@@ -600,12 +599,12 @@ export default function MapGeoPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="space-y-2">
                     <Label htmlFor="map-default-lat">{t('admin.mapGeo.display.defaultLat')}</Label>
-                    <NumberInput id="map-default-lat" step={0.0001} value={draft.behavior.default_center_lat}
+                    <NumberInput id="map-default-lat" min={-90} max={90} step={0.0001} value={draft.behavior.default_center_lat}
                       onNumber={(n) => setField('behavior', { default_center_lat: n })} />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="map-default-lng">{t('admin.mapGeo.display.defaultLng')}</Label>
-                    <NumberInput id="map-default-lng" step={0.0001} value={draft.behavior.default_center_lng}
+                    <NumberInput id="map-default-lng" min={-180} max={180} step={0.0001} value={draft.behavior.default_center_lng}
                       onNumber={(n) => setField('behavior', { default_center_lng: n })} />
                   </div>
                   <div className="space-y-2">

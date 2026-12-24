@@ -218,6 +218,9 @@ export function usePurgeDispatchLog() {
   });
 }
 
+/** A device the test did not reach, with the push service's own code. */
+export interface PushTestFailure { platform: string; status?: number; error?: string }
+
 export function useSendTestNotification() {
   return useMutation({
     mutationFn: (input: { event_type: PushEventType; locale: string; preview: boolean }) =>
@@ -225,7 +228,7 @@ export function useSendTestNotification() {
         success: boolean;
         devices: number;
         accepted: number;
-        failures: { platform: string; status?: number; error?: string }[];
+        failures: PushTestFailure[];
       }>('/api/admin/notifications/test', { method: 'POST', body: JSON.stringify(input) }),
   });
 }

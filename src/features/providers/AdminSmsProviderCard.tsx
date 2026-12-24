@@ -273,7 +273,9 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
       onChanged?.();
       setApiKey('');
       setDialogOpen(false);
-      toast({ title: 'SMS provider saved' });
+      // A test spoke of the settings before this save.
+      setTestResult(null);
+      toast({ title: t('adminProviders.smsCard.saved') });
     } catch (err) {
       toast({
         title: t('adminProviders.smsErrors.saveFailed'),
@@ -307,7 +309,7 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
       setInfo(await adminDeleteSmsProvider());
       onChanged?.();
       setTestResult(null);
-      toast({ title: 'SMS provider removed' });
+      toast({ title: t('adminProviders.smsCard.removed') });
     } catch (err) {
       toast({
         title: t('adminProviders.smsErrors.removeFailed'),
@@ -325,15 +327,15 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
         <div className="flex items-start justify-between gap-2">
           <CardTitle className="text-sm flex items-center gap-2 text-foreground">
             <Smartphone className="h-4 w-4 text-primary" />
-            SMS Provider
+            {t('adminProviders.smsCard.title')}
           </CardTitle>
           {info && (
             <div className="flex items-center gap-1.5">
               <Badge variant={info.configured ? 'default' : 'outline'} className="text-[10px]">
-                {info.configured ? 'Configured' : 'Not Configured'}
+                {info.configured ? t('adminProviders.smsCard.configured') : t('adminProviders.smsCard.notConfigured')}
               </Badge>
               <Badge variant={info.enabled ? 'default' : 'secondary'} className="text-[10px]">
-                {info.enabled ? 'Enabled' : 'Disabled'}
+                {info.enabled ? t('adminProviders.smsCard.enabled') : t('adminProviders.smsCard.disabled')}
               </Badge>
             </div>
           )}
@@ -343,7 +345,7 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
       <CardContent className="space-y-3">
         {loading ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('common.loading')}
           </div>
         ) : !info ? (
           <SettingsUnread failed onRetry={() => void load()} />
@@ -351,19 +353,19 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
           <>
             <div className="space-y-1.5 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Vendor</span>
+                <span className="text-muted-foreground">{t('adminProviders.smsCard.vendor')}</span>
                 <span className="text-foreground font-medium">
                   {vendorLabel(info?.providerName ?? 'disabled')}
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Credential</span>
+                <span className="text-muted-foreground">{t('adminProviders.smsCard.credential')}</span>
                 {info?.hasApiKey ? (
                   <span className="flex items-center gap-1 text-emerald-500" data-testid="sms-credential-saved">
-                    <ShieldCheck className="h-3 w-3" /> Credential saved
+                    <ShieldCheck className="h-3 w-3" /> {t('adminProviders.smsCard.credentialSaved')}
                   </span>
                 ) : (
-                  <span className="text-muted-foreground">Not set</span>
+                  <span className="text-muted-foreground">{t('adminProviders.smsCard.notSet')}</span>
                 )}
               </div>
               {info?.providerName === 'telnyx' ? (
@@ -396,27 +398,27 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
               ) : info?.providerName === 'smsir' ? (
                 <>
                   <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Line number</span>
+                    <span className="text-muted-foreground">{t('adminProviders.smsCard.lineNumber')}</span>
                     <span className="text-foreground" data-testid="sms-line-number">{info.lineNumber ?? '—'}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Verification template ID</span>
+                    <span className="text-muted-foreground">{t('adminProviders.smsCard.templateId')}</span>
                     <span className="text-foreground">{info.verifyTemplateId ?? '—'}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Code parameter</span>
+                    <span className="text-muted-foreground">{t('adminProviders.smsCard.codeParameter')}</span>
                     <span className="text-foreground">{info.verifyParameterName ?? '—'}</span>
                   </div>
                 </>
               ) : (
                 <>
                   <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">Verification template</span>
+                    <span className="text-muted-foreground">{t('adminProviders.smsCard.template')}</span>
                     <span className="text-foreground">{info?.verifyTemplate ?? '—'}</span>
                   </div>
                   {info?.sender && (
                     <div className="flex items-center justify-between">
-                      <span className="text-muted-foreground">Default sender</span>
+                      <span className="text-muted-foreground">{t('adminProviders.smsCard.defaultSender')}</span>
                       <span className="text-foreground">{info.sender}</span>
                     </div>
                   )}
@@ -442,7 +444,7 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
                 {testResult.success ? (
                   <div className="space-y-0.5">
                     <span className="flex items-center gap-1">
-                      <CheckCircle2 className="h-3 w-3" /> Connection OK ({testResult.latencyMs ?? 0} ms)
+                      <CheckCircle2 className="h-3 w-3" /> {t('adminProviders.smsCard.connectionOk', { ms: testResult.latencyMs ?? 0 })}
                     </span>
                     {testResult.provider === 'telnyx' ? (
                       <span className="flex items-center gap-1 text-foreground" data-testid="sms-test-profile">
@@ -468,21 +470,21 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
             )}
 
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={openDialog}>Configure</Button>
+              <Button size="sm" variant="outline" onClick={openDialog}>{t('adminProviders.smsCard.configure')}</Button>
               <Button size="sm" variant="outline" onClick={handleTest} disabled={testing || !info?.configured}>
                 {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin me-1" /> : null}
-                Test Connection
+                {t('adminProviders.smsCard.test')}
               </Button>
               {info?.configured && (
                 <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setRemoveOpen(true)} disabled={removing}>
-                  Remove
+                  {t('adminProviders.smsCard.remove')}
                 </Button>
               )}
             </div>
 
             {comingSoon.length > 0 && (
               <div className="pt-1">
-                <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">Coming soon</p>
+                <p className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">{t('adminProviders.smsCard.comingSoon')}</p>
                 <div className="flex flex-wrap gap-1">
                   {comingSoon.map((v) => (
                     <Badge key={v.name} variant="outline" className="text-[9px] opacity-60" data-testid={`sms-vendor-soon-${v.name}`}>
@@ -500,18 +502,18 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-sm">
-              <Smartphone className="h-4 w-4 text-primary" /> Configure SMS Provider
+              <Smartphone className="h-4 w-4 text-primary" /> {t('adminProviders.smsCard.dialogTitle')}
             </DialogTitle>
             <DialogDescription className="text-xs">
               {offered.includes('telnyx') && !offered.includes('kavenegar')
                 ? t('adminProviders.smsTelnyx.dialogDescription')
-                : 'Kavenegar and SMS.ir have live runtimes today. Credentials are stored server-side and are never sent back to the browser.'}
+                : t('adminProviders.smsCard.dialogDescription')}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <Label className="text-xs">Vendor</Label>
+              <Label className="text-xs">{t('adminProviders.smsCard.vendor')}</Label>
               <div className={`grid gap-2 ${offered.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
                 {offered.map((name) => (
                   <Button
@@ -530,28 +532,28 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
               {activeVendorSchema?.docsUrl && (
                 <a href={activeVendorSchema.docsUrl} target="_blank" rel="noreferrer"
                   className="flex items-center gap-1 text-[11px] text-primary hover:underline">
-                  Docs <ExternalLink className="h-3 w-3" />
+                  {t('adminProviders.smsCard.docs')} <ExternalLink className="h-3 w-3" />
                 </a>
               )}
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="sms-api-key" className="text-xs">API Key</Label>
+              <Label htmlFor="sms-api-key" className="text-xs">{t('adminProviders.smsCard.apiKey')}</Label>
               <Input
                 id="sms-api-key"
                 type="password"
                 autoComplete="off"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder={keyKept ? 'Leave blank to keep the current key' : 'Required'}
+                placeholder={keyKept ? t('adminProviders.smsCard.keepKey') : t('adminProviders.smsCard.required')}
               />
               {keyKept ? (
                 <p className="flex items-center gap-1 text-[11px] text-emerald-500">
-                  <ShieldCheck className="h-3 w-3" /> Credential saved
+                  <ShieldCheck className="h-3 w-3" /> {t('adminProviders.smsCard.credentialSaved')}
                 </p>
               ) : info?.hasApiKey ? (
                 <p className="text-[11px] text-amber-500" data-testid="sms-switch-key-warning">
-                  Switching vendors requires a new API key.
+                  {t('adminProviders.smsCard.switchNeedsKey')}
                 </p>
               ) : null}
             </div>
@@ -599,7 +601,7 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
             ) : vendor === 'kavenegar' ? (
             <>
             <div className="space-y-1.5">
-              <Label htmlFor="sms-template" className="text-xs">OTP / Verification Template</Label>
+              <Label htmlFor="sms-template" className="text-xs">{t('adminProviders.smsCard.otpTemplate')}</Label>
               <Input
                 id="sms-template"
                 value={verifyTemplate}
@@ -607,12 +609,12 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
                 placeholder="verifyLogin"
               />
               <p className="text-[11px] text-muted-foreground">
-                Template name from your Kavenegar panel — letters and digits only.
+                {t('adminProviders.smsCard.otpTemplateHint')}
               </p>
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="sms-sender" className="text-xs">Default Sender (optional)</Label>
+              <Label htmlFor="sms-sender" className="text-xs">{t('adminProviders.smsCard.senderOptional')}</Label>
               <Input
                 id="sms-sender"
                 value={sender}
@@ -620,14 +622,14 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
                 placeholder="10008663"
               />
               <p className="text-[11px] text-muted-foreground">
-                Used for plain SMS only. Verification messages use Kavenegar's approved line.
+                {t('adminProviders.smsCard.senderHint')}
               </p>
             </div>
             </>
             ) : (
             <>
             <div className="space-y-1.5">
-              <Label htmlFor="sms-line-number" className="text-xs">Line Number</Label>
+              <Label htmlFor="sms-line-number" className="text-xs">{t('adminProviders.smsCard.lineLabel')}</Label>
               <Input
                 id="sms-line-number"
                 value={lineNumber}
@@ -636,12 +638,12 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
                 inputMode="numeric"
               />
               <p className="text-[11px] text-muted-foreground">
-                Dedicated line from your SMS.ir panel — digits only.
+                {t('adminProviders.smsCard.lineHint')}
               </p>
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="sms-template-id" className="text-xs">Verification Template ID</Label>
+              <Label htmlFor="sms-template-id" className="text-xs">{t('adminProviders.smsCard.templateIdLabel')}</Label>
               <Input
                 id="sms-template-id"
                 value={verifyTemplateId}
@@ -650,12 +652,12 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
                 inputMode="numeric"
               />
               <p className="text-[11px] text-muted-foreground">
-                Numeric template ID of the approved OTP template.
+                {t('adminProviders.smsCard.templateIdHint')}
               </p>
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="sms-parameter-name" className="text-xs">Code Parameter Name</Label>
+              <Label htmlFor="sms-parameter-name" className="text-xs">{t('adminProviders.smsCard.parameterLabel')}</Label>
               <Input
                 id="sms-parameter-name"
                 value={verifyParameterName}
@@ -663,8 +665,7 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
                 placeholder="CODE"
               />
               <p className="text-[11px] text-muted-foreground">
-                The template placeholder that receives the verification code, without its
-                # delimiters — for a template reading #code#, enter code.
+                {t('adminProviders.smsCard.parameterHint')}
               </p>
             </div>
             </>
@@ -686,15 +687,15 @@ export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } =
             )}
 
             <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
-              <Label htmlFor="sms-enabled" className="text-xs">Enabled</Label>
+              <Label htmlFor="sms-enabled" className="text-xs">{t('adminProviders.smsCard.enabled')}</Label>
               <Switch id="sms-enabled" checked={enabled} onCheckedChange={setEnabled} />
             </div>
           </div>
 
           <DialogFooter>
-            <Button size="sm" variant="ghost" onClick={() => setDialogOpen(false)}>Cancel</Button>
+            <Button size="sm" variant="ghost" onClick={() => setDialogOpen(false)}>{t('adminProviders.smsCard.cancel')}</Button>
             <Button size="sm" onClick={handleSave} disabled={saving}>
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin me-1" /> : null} Save
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin me-1" /> : null} {t('adminProviders.smsCard.save')}
             </Button>
           </DialogFooter>
         </DialogContent>

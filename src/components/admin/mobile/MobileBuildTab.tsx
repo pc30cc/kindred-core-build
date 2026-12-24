@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import type { MobileAppSettings } from '@/hooks/useMobileApp';
 import { useIosProjectText } from './useIosProjectText';
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 const ORIENTATIONS = ['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right'] as const;
 
@@ -24,6 +25,7 @@ export function MobileBuildTab({
   set: (patch: Partial<MobileAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(mobileProblems(draft));
   const ios = useIosProjectText();
 
   const toggleOrientation = (value: string, on: boolean) => {
@@ -48,7 +50,7 @@ export function MobileBuildTab({
             value={draft.marketing_version}
             dir="ltr"
             onChange={(marketing_version) => set({ marketing_version })}
-            invalid={!/^\d+(\.\d+){0,2}$/.test(draft.marketing_version)}
+            invalid={words('marketing_version')}
           />
           <TextField
             label={t('admin.mobileApp.build.buildNumber')}
@@ -162,7 +164,7 @@ export function MobileBuildTab({
           value={draft.url_scheme ?? ''}
           dir="ltr"
           onChange={(value) => set({ url_scheme: value.trim().toLowerCase() || null })}
-          invalid={Boolean(draft.url_scheme) && !/^[a-z][a-z0-9+.-]*$/i.test(draft.url_scheme ?? '')}
+          invalid={words('url_scheme')}
         />
         <ListField
           label={t('admin.mobileApp.build.associatedDomains')}

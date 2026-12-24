@@ -288,8 +288,8 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
                 >
                   <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-medium">{m.message}</p>
-                    <p className="opacity-80 mt-0.5">{m.detail}</p>
+                    <p className="font-medium">{t(`admin.widgetSettingsPage.urls.mismatch.${m.kind}.title`)}</p>
+                    <p className="opacity-80 mt-0.5">{t(`admin.widgetSettingsPage.urls.mismatch.${m.kind}.detail`, { first: m.first, second: m.second })}</p>
                   </div>
                 </div>
               ))}

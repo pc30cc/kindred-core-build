@@ -14,10 +14,7 @@ import {
   SettingsSection, FieldGrid, TextField, TextAreaField, SwitchField, SelectField,
 } from '@/components/admin/settings/SettingsFields';
 import type { DesktopAppSettings } from '@/hooks/useDesktopApp';
-
-const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
-const isHttpsOrEmpty = (value: string | null) => !value || /^https:\/\//i.test(value.trim());
-const isVersionOrEmpty = (value: string | null) => !value || VERSION_RE.test(value.trim());
+import { desktopProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 export function DesktopUpdatesTab({
   draft,
@@ -27,6 +24,7 @@ export function DesktopUpdatesTab({
   set: (patch: Partial<DesktopAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(desktopProblems(draft));
 
   return (
     <div className="space-y-4">
@@ -44,7 +42,7 @@ export function DesktopUpdatesTab({
           hint={t('admin.desktopApp.updates.feedUrlHint')}
           value={draft.update_feed_url ?? ''}
           dir="ltr"
-          invalid={!isHttpsOrEmpty(draft.update_feed_url)}
+          invalid={words('update_feed_url')}
           onChange={(value) => set({ update_feed_url: value || null })}
         />
         <FieldGrid>
@@ -63,7 +61,7 @@ export function DesktopUpdatesTab({
             hint={t('admin.desktopApp.updates.downloadUrlHint')}
             value={draft.download_url ?? ''}
             dir="ltr"
-            invalid={!isHttpsOrEmpty(draft.download_url)}
+            invalid={words('download_url')}
             onChange={(value) => set({ download_url: value || null })}
           />
           <TextField
@@ -71,7 +69,7 @@ export function DesktopUpdatesTab({
             hint={t('admin.desktopApp.updates.latestVersionHint')}
             value={draft.latest_version ?? ''}
             dir="ltr"
-            invalid={!isVersionOrEmpty(draft.latest_version)}
+            invalid={words('latest_version')}
             onChange={(value) => set({ latest_version: value || null })}
           />
           <TextField
@@ -79,7 +77,7 @@ export function DesktopUpdatesTab({
             hint={t('admin.desktopApp.updates.minimumVersionHint')}
             value={draft.minimum_supported_version ?? ''}
             dir="ltr"
-            invalid={!isVersionOrEmpty(draft.minimum_supported_version)}
+            invalid={words('minimum_supported_version')}
             onChange={(value) => set({ minimum_supported_version: value || null })}
           />
         </FieldGrid>
@@ -97,7 +95,7 @@ export function DesktopUpdatesTab({
             value={String(draft.update_check_interval_minutes)}
             dir="ltr"
             disabled={!draft.auto_update_enabled}
-            invalid={draft.update_check_interval_minutes < 15 || draft.update_check_interval_minutes > 1440}
+            invalid={words('update_check_interval_minutes')}
             onChange={(value) => set({ update_check_interval_minutes: Number(value) || 0 })}
           />
         </FieldGrid>
@@ -107,6 +105,7 @@ export function DesktopUpdatesTab({
           value={draft.release_notes ?? ''}
           rows={6}
           counter={4000}
+          invalid={words('release_notes')}
           onChange={(value) => set({ release_notes: value || null })}
         />
       </SettingsSection>

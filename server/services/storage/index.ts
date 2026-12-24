@@ -407,7 +407,7 @@ async function bunnyUpload(config: StorageConfig, req: ProviderUploadRequest): P
     // `Uint8Array<ArrayBufferLike>`). Copy the exact same bytes into a fresh
     // `ArrayBuffer` so the payload is byte-identical and the type checks.
     body: new Uint8Array(req.data).buffer,
-  }, PROVIDER_UPLOAD_TIMEOUT_MS, (res) => (res.ok ? null : `BunnyCDN upload failed: ${res.statusText}`));
+  }, PROVIDER_UPLOAD_TIMEOUT_MS, (res) => (res.ok ? null : `BunnyCDN upload failed: ${`${res.status} ${res.statusText}`.trim()}`));
 
   if (failure) return { success: false, error: failure };
 

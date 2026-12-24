@@ -537,8 +537,6 @@ export default function InboxPage() {
       : { scope },
   );
   const conversations = listedConversations as InboxConversation[] | undefined;
-  // How many are listed; "+" while the list goes on past the pages read.
-  const listedCount = conversations ? `${conversations.length}${listHasOlder ? '+' : ''}` : '—';
   const linkHeld = !!linkedId && linkedId === selectedId;
   const { data: linkedRows, isPending: isLinkPending } = useLinkedConversation(workspace?.id, linkHeld ? linkedId : null);
   const rawSelected = conversations?.find((c) => c.id === selectedId)
@@ -1324,10 +1322,10 @@ export default function InboxPage() {
 
   }, [conversations, search, t, locale, channelParam, departmentParam]);
 
-  const totalUnread = useMemo(() => {
-    if (!conversations) return 0;
-    return (conversations ?? []).reduce((n, c) => n + (c.unread_count ?? 0), 0);
-  }, [conversations]);
+  // The header counts the list below it, with its channel, department and
+  // search; "+" while the list goes on past the pages read.
+  const listedCount = conversations ? `${filteredConvos.length}${listHasOlder ? '+' : ''}` : '—';
+  const totalUnread = useMemo(() => filteredConvos.reduce((n, c) => n + (c.unread_count ?? 0), 0), [filteredConvos]);
 
   // One name per status on every operator surface (src/lib/conversationStatus.ts).
   const statusLabels: Record<string, string> = Object.fromEntries(
@@ -3244,8 +3242,8 @@ export default function InboxPage() {
 
 
           {/* Invitation-first call entry point (replaces legacy queue dock + panel) */}
-          {/* An invitation is a card in the website's chat: there is none to show it on a channel's side. */}
-          {workspace?.id && selectedId && !isBotProvider(selectedChannel) && (
+          {/* An invitation is a card in the website's chat: neither a channel nor the support window shows one. */}
+          {workspace?.id && selectedId && !isBotProvider(selectedChannel) && selectedChannel !== 'platform_support' && (
             <div data-inbox="info-call" className="p-2.5 border-b border-border bg-card/40">
               <SidebarCallCard
                 workspaceId={workspace.id}

@@ -40,6 +40,7 @@ import {
   invalidateCampaignCache,
   targetsPlatform,
 } from '../services/desktopApp/campaigns.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 import {
   addBroadcast,
   listBroadcasts,
@@ -220,7 +221,8 @@ export const campaignPatchSchema = campaignSchema.innerType().partial();
 export function invalidInput(error: z.ZodError) {
   const issues = error.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
   const detail = issues.map((i) => (i.path ? `${i.path}: ${i.message}` : i.message)).join('; ');
-  return { error: detail ? `Invalid input — ${detail}` : 'Invalid input', issues };
+  // `fields`: the codes the panel has words for; `error` and `issues` stay for the pages of before.
+  return { error: detail ? `Invalid input — ${detail}` : 'Invalid input', issues, fields: refusedFieldsOf(error) };
 }
 
 /** `?platform=windows|macos` narrows a list to what that app shows; anything else means all. */

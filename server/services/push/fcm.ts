@@ -275,7 +275,8 @@ export function readFcmError(text: string): { unregistered: boolean; error: stri
     body = JSON.parse(text);
   } catch { /* not FCM's own answer (a proxy's page): a plain failure */ }
   const error = body?.error;
-  if (!error || typeof error !== 'object') return { unregistered: false, error: text.slice(0, 300) };
+  // Markup is some proxy's page: the status beside it says as much.
+  if (!error || typeof error !== 'object') return { unregistered: false, error: /^\s*</.test(text) ? 'unreadable_answer' : text.slice(0, 300) };
   const details = (Array.isArray(error.details) ? error.details : []) as Array<{
     errorCode?: unknown;
     fieldViolations?: Array<{ field?: unknown }>;

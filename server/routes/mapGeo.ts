@@ -106,8 +106,8 @@ const settingsPatchSchema = z.object({
   }).partial().optional(),
   behavior: z.object({
     default_center_mode: z.enum(['auto', 'fixed']).optional(),
-    default_center_lat: z.number().optional(),
-    default_center_lng: z.number().optional(),
+    default_center_lat: z.number().min(-90).max(90).optional(),
+    default_center_lng: z.number().min(-180).max(180).optional(),
     default_zoom: z.number().int().min(0).max(22).optional(),
   }).partial().optional(),
   display: z.object({

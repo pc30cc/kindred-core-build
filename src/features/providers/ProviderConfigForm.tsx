@@ -93,13 +93,14 @@ function FieldInput({
           placeholder={field.placeholder}
           value={value || ''}
           onChange={(e) => onChange(e.target.value)}
-          className={cn('pe-9 font-mono text-xs', invalid && 'border-destructive')}
+          // The key reads left to right in every language, so its eye stands on the right.
+          className={cn('pr-9 font-mono text-xs', invalid && 'border-destructive')}
         />
         <button
           type="button"
           onClick={() => setRevealed((v) => !v)}
           aria-label={revealed ? t('adminProviders.form.hide') : t('adminProviders.form.show')}
-          className="absolute top-1/2 -translate-y-1/2 end-2 text-muted-foreground hover:text-foreground"
+          className="absolute top-1/2 -translate-y-1/2 right-2 text-muted-foreground hover:text-foreground"
         >
           {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
         </button>

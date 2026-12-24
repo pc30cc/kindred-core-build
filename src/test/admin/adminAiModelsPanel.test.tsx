@@ -321,6 +321,16 @@ it('a price typed on a Persian keyboard is previewed and published as the figure
 });
 
 describe('the copy comes from the locale', () => {
+  it('a provider whose last test failed does not read as ready', async () => {
+    const base = overview('iran');
+    current = { ...base, providers: [{ ...base.providers[0], lastTest: { at: '2026-12-16T00:00:00.000Z', ok: false, error: 'refused', latencyMs: 90 } }] };
+    renderPanel('fa');
+    await screen.findByRole('tab', { name: fa.adminAiModels.tabs.models });
+    await openTab(fa.adminAiModels.tabs.providers);
+    expect(await screen.findByText(fa.adminAiModels.providers.lastTestFailed)).toBeInTheDocument();
+    expect(screen.queryByText(fa.adminAiModels.providers.ready)).toBeNull();
+  });
+
   it('Persian: no English word outside the Latin islands, on every tab and in the price dialog', async () => {
     current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: true },
       health: [{ provider: 'openai', model: 'gpt-5-nano', state: 'dead', failureClass: 'model_unavailable', cooldownUntil: new Date(Date.now() + 3600_000).toISOString(), consecutiveFailures: 1, lastError: 'The model does not exist', lastFailureAt: null, lastSuccessAt: null, updatedAt: null }] };

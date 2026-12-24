@@ -80,16 +80,14 @@ describe('a second invitation while one waits', () => {
     ]));
   });
 
-  it('a chat of another messenger takes none, and what waits elsewhere is left alone', async () => {
-    db.conversations[0].metadata = { channel: 'telegram' };
+  it.each(['telegram', 'platform_support'])('a chat of %s takes none, and what waits elsewhere is left alone', async (channel) => {
+    db.conversations[0].metadata = { channel };
     const refused = await createInvitation({} as never, { workspaceId: 'ws-1', conversationId: 'conv-1', operatorUserId: 'op-1', channel: 'audio' });
     expect(refused).toEqual({ ok: false, reason: 'channel_has_no_calls' });
     expect(db.call_invitations).toEqual([]);
     expect(told).toEqual([]);
 
-    // The website's own chats and platform support keep it.
-    db.conversations[0].metadata = { channel: 'platform_support' };
-    expect(await invite('op-1')).toMatchObject({ status: 'pending' });
+    // The website's own chats keep it.
     db.conversations[1].metadata = { channel: 'widget' };
     expect(await invite('op-1', 'conv-2')).toMatchObject({ status: 'pending' });
   });

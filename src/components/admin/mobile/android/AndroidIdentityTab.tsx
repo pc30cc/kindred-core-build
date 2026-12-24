@@ -16,16 +16,10 @@ import { Button } from '@/components/ui/button';
 import { SettingsSection, FieldGrid, TextField } from '@/components/admin/settings/SettingsFields';
 import type { MobileAppSettings } from '@/hooks/useMobileApp';
 import {
-  FIREBASE_ANDROID_APP_ID,
-  FIREBASE_API_KEY,
-  FIREBASE_PROJECT_ID,
-  FIREBASE_SENDER_ID,
   firebaseProjectsMatch,
   readGoogleServices,
 } from './googleServices';
-
-const PACKAGE = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/;
-const HTTPS = /^https:\/\//i;
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 export function AndroidIdentityTab({
   draft,
@@ -38,10 +32,9 @@ export function AndroidIdentityTab({
   pushConfigured: boolean;
 }) {
   const { t } = useTranslation();
-  const httpsInvalid = (value: string | null) => Boolean(value) && !HTTPS.test(value ?? '');
+  const words = useProblemWords(mobileProblems(draft));
   const file = useRef<HTMLInputElement>(null);
   const [fileNote, setFileNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const formatInvalid = (value: string | null, pattern: RegExp) => Boolean(value) && !pattern.test(value ?? '');
 
   const readFile = async (picked: File | undefined) => {
     if (!picked) return;
@@ -82,7 +75,7 @@ export function AndroidIdentityTab({
             hint={t('admin.mobileApp.android.identity.packageNameHint')}
             value={draft.android_package_name}
             dir="ltr"
-            invalid={!PACKAGE.test(draft.android_package_name)}
+            invalid={words('android_package_name')}
             onChange={(android_package_name) => set({ android_package_name })}
           />
         </FieldGrid>
@@ -100,7 +93,7 @@ export function AndroidIdentityTab({
             value={draft.android_play_store_url ?? ''}
             dir="ltr"
             placeholder="https://"
-            invalid={httpsInvalid(draft.android_play_store_url)}
+            invalid={words('android_play_store_url')}
             onChange={(value) => set({ android_play_store_url: value || null })}
           />
           <TextField
@@ -109,7 +102,7 @@ export function AndroidIdentityTab({
             value={draft.privacy_policy_url ?? ''}
             dir="ltr"
             placeholder="https://"
-            invalid={httpsInvalid(draft.privacy_policy_url)}
+            invalid={words('privacy_policy_url')}
             onChange={(value) => set({ privacy_policy_url: value || null })}
           />
           <TextField
@@ -118,7 +111,7 @@ export function AndroidIdentityTab({
             value={draft.support_url ?? ''}
             dir="ltr"
             placeholder="https://"
-            invalid={httpsInvalid(draft.support_url)}
+            invalid={words('support_url')}
             onChange={(value) => set({ support_url: value || null })}
           />
         </FieldGrid>
@@ -159,7 +152,7 @@ export function AndroidIdentityTab({
             hint={t('admin.mobileApp.android.identity.firebaseAppIdHint')}
             value={draft.android_firebase_app_id ?? ''}
             dir="ltr"
-            invalid={formatInvalid(draft.android_firebase_app_id, FIREBASE_ANDROID_APP_ID)}
+            invalid={words('android_firebase_app_id')}
             onChange={(value) => set({ android_firebase_app_id: value.trim() || null })}
           />
           <TextField
@@ -167,14 +160,14 @@ export function AndroidIdentityTab({
             hint={t('admin.mobileApp.android.identity.firebaseApiKeyHint')}
             value={draft.android_firebase_api_key ?? ''}
             dir="ltr"
-            invalid={formatInvalid(draft.android_firebase_api_key, FIREBASE_API_KEY)}
+            invalid={words('android_firebase_api_key')}
             onChange={(value) => set({ android_firebase_api_key: value.trim() || null })}
           />
           <TextField
             label={t('admin.mobileApp.android.identity.firebaseProjectId')}
             value={draft.android_firebase_project_id ?? ''}
             dir="ltr"
-            invalid={formatInvalid(draft.android_firebase_project_id, FIREBASE_PROJECT_ID)}
+            invalid={words('android_firebase_project_id')}
             onChange={(value) => set({ android_firebase_project_id: value.trim() || null })}
           />
           <TextField
@@ -186,7 +179,7 @@ export function AndroidIdentityTab({
             }
             value={draft.android_firebase_sender_id ?? ''}
             dir="ltr"
-            invalid={formatInvalid(draft.android_firebase_sender_id, FIREBASE_SENDER_ID) || !firebaseProjectsMatch(draft)}
+            invalid={words('android_firebase_sender_id')}
             onChange={(value) => set({ android_firebase_sender_id: value.trim() || null })}
           />
         </FieldGrid>

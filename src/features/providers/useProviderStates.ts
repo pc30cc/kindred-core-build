@@ -16,32 +16,44 @@ export const PROVIDER_STATES_KEY = ['admin-provider-states'] as const;
 
 type Summary = ReturnType<typeof useProviderSummary>;
 
-/** The registry's placeholders do nothing: they are no provider. */
-const real = (name: string | null | undefined): string | null => (name && name !== 'stub' ? name : null);
+/**
+ * The registry's placeholders do nothing: they are no provider. For the mail
+ * and the realtime its `self-hosted` entry only stands for "the server does
+ * it", so the server's answer alone says whether one is set.
+ */
+const real = (type: ProviderTypeKey, name: string | null | undefined): string | null => (
+  !name || name === 'stub' || (name === 'self-hosted' && (type === 'email' || type === 'realtime')) ? null : name
+);
 
 export function providerTypeState(
   type: ProviderTypeKey, saved: Record<string, string>, summary: Partial<Summary>,
 ): { state: ProviderTypeState; serving: string | null } {
   if (saved[type]) return { state: 'configured', serving: saved[type] };
-  const active = real(summary[type]?.active);
+  const active = real(type, summary[type]?.active);
   if (active) return { state: 'configured', serving: active };
-  const effective = real(summary[type]?.effective);
+  const effective = real(type, summary[type]?.effective);
   // A memory cache nothing reads serves nobody.
   if (!effective || PROVIDER_SCHEMAS[type]?.notInUse) return { state: 'none', serving: null };
   return { state: 'fallback', serving: effective };
 }
 
-export function useProviderStates() {
-  const summary = useProviderSummary();
-  const query = useQuery({
+/** The names the server gives: the saved vendors, and the database it runs on. */
+export function useSavedProviders(enabled = true) {
+  return useQuery({
     queryKey: PROVIDER_STATES_KEY,
+    enabled,
     queryFn: async () => (await adminFetch<{ saved: Record<string, string> }>('/api/admin/management/provider-states')).saved,
   });
+}
+
+export function useProviderStates() {
+  const summary = useProviderSummary();
+  const query = useSavedProviders();
   const saved = query.data;
   /** Null until the saved settings were read: "not set" would not be true before. */
   const stateOf = (type: ProviderTypeKey) => (saved ? providerTypeState(type, saved, summary) : null);
   // The types a vendor can be chosen for, or that run on one of their own.
-  const types = PROVIDER_TYPE_KEYS.filter((type) => !PROVIDER_SCHEMAS[type]?.notInUse || real(summary[type]?.active));
+  const types = PROVIDER_TYPE_KEYS.filter((type) => !PROVIDER_SCHEMAS[type]?.notInUse || real(type, summary[type]?.active));
   const configured = saved ? types.filter((type) => stateOf(type)?.state === 'configured').length : null;
   return { query, stateOf, configured, total: types.length };
 }

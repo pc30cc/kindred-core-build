@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
+import fa from '@/i18n/locales/fa';
 import { keepStoredRuntimeSecrets, redactRuntimeConfigValue } from '../../../server/lib/secretRedaction';
 
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
@@ -32,6 +33,7 @@ vi.mock('@/components/ui/select', () => ({
 }));
 
 import { PrivacyExportStorageCard } from '@/features/providers/PrivacyExportStorageCard';
+import { AdminAuthStatusCard } from '@/features/providers/AdminAuthStatusCard';
 
 const T = en.adminProviders.privacyExport;
 const S3 = { provider: 's3', config: { bucket: 'exports', access_key_id: 'dummy-id', secret_access_key: 'dummy-secret' } };
@@ -59,7 +61,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const mount = () => render(<I18nProvider initialLocale="en" initialTranslations={en}><PrivacyExportStorageCard /></I18nProvider>);
 const picker = () => screen.findByLabelText('provider') as Promise<HTMLSelectElement>;
-const saveButton = () => screen.queryByRole('button', { name: 'Save policy' });
+const saveButton = () => screen.queryByRole('button', { name: T.save });
 async function save() {
   const before = puts;
   fireEvent.click(saveButton()!);
@@ -107,4 +109,11 @@ describe('the platform\'s privacy export storage', () => {
     expect(screen.queryByRole('switch')).toBeNull();
     expect(container.textContent).not.toMatch(/fallback/i);
   });
+});
+
+it('this card and the sign-in one speak Persian; only names stay Latin', async () => {
+  render(<I18nProvider initialLocale="fa" initialTranslations={fa}><AdminAuthStatusCard /><PrivacyExportStorageCard /></I18nProvider>);
+  await screen.findByRole('button', { name: fa.adminProviders.privacyExport.save });
+  const names = /Supabase Auth|Auth0|Clerk|Firebase Auth|Supabase|HttpOnly|Argon2id|Amazon S3|Cloudflare R2|MinIO|DigitalOcean Spaces|BunnyCDN Storage|Region|Endpoint/g;
+  expect((document.body.textContent ?? '').replace(names, ' ').match(/[A-Za-z]+/g) ?? []).toEqual([]);
 });

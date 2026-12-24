@@ -26,6 +26,7 @@ import {
 import { isBotProvider } from '../../../shared/channels/botProviders.js';
 import { recordConversationEvent } from '../conversationEvents.js';
 import { reopenForOperator } from '../conversationReopen.js';
+import { SUPPORT_CHANNEL } from '../platformSupport/service.js';
 import { conversationLockedBody, conversationLockedNow } from '../contactChatLocks.js';
 
 export type InvitationChannel = 'audio' | 'video';
@@ -192,8 +193,8 @@ export async function createInvitation(
     return { ok: false, reason: 'workspace_mismatch' };
   }
   // The invitation is a card in the website's chat. Someone who writes from
-  // Telegram, WhatsApp, … would never see it.
-  if (ctx.provider && isBotProvider(ctx.provider)) return { ok: false, reason: 'channel_has_no_calls' };
+  // Telegram, WhatsApp, … or from the panel's support window would never see it.
+  if (ctx.provider && (isBotProvider(ctx.provider) || ctx.provider === SUPPORT_CHANNEL)) return { ok: false, reason: 'channel_has_no_calls' };
   // A chat the plan's data_retention_days locks takes no invitation, as it
   // takes no reply: reopened, it would be out of the lock.
   const lock = await conversationLockedNow(config, input.workspaceId, ctx);

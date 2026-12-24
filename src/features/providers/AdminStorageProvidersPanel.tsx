@@ -69,6 +69,12 @@ function clearedSettings(vendor: ProviderVendor): Record<string, string> {
   return Object.fromEntries(vendor.fields.filter((f) => f.type !== 'password').map((f) => [f.key, '']));
 }
 
+/** Why the test upload failed: the service's own status and error code, said in the panel's words. */
+function testRefusal(error: string | undefined, t: ReturnType<typeof useI18n>['t']): string {
+  const said = /^(?:S3|BunnyCDN) upload failed: (.+)$/.exec(error ?? '')?.[1];
+  return said ? t('adminProviders.storage.testRefused', { code: said }) : error ?? '';
+}
+
 /**
  * A sync is a sequence of bounded batches, not one request. The panel
  * therefore has to say which of three things happened — a batch landed and
@@ -358,7 +364,7 @@ export function AdminStorageProvidersPanel() {
         title: result.success ? t('adminProviders.panel.testOk') : t('adminProviders.panel.testFailed'),
         description: result.success
           ? t('adminProviders.storage.testLatency', { ms: result.latencyMs })
-          : (result.error ?? ''),
+          : testRefusal(result.error, t),
         variant: result.success ? 'default' : 'destructive',
       });
     } catch (err) {

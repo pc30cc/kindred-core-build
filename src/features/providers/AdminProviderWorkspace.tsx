@@ -44,7 +44,7 @@ import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderHealthBadge, ProviderHealthDot } from './ProviderHealthBadge';
 import { ProviderIcon } from './ProviderIcon';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
-import { providerTypeState } from './useProviderStates';
+import { providerTypeState, useSavedProviders } from './useProviderStates';
 import { SettingsUnread } from './SettingsUnread';
 import { readableError } from '@/lib/errorText';
 
@@ -208,8 +208,17 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   });
 
   const configuredVendor = globalConfig?.provider_name ?? null;
+  const notInUse = !!schema?.notInUse;
   // What serves the type: the saved vendor first (useProviderStates.ts).
   const effectiveName = providerTypeState(type, configuredVendor ? { [type]: configuredVendor } : {}, summary).serving;
+  // The database the server really runs on; what is saved here does not choose it.
+  const savedProviders = useSavedProviders(type === 'database').data;
+  const usedDatabase = savedProviders?.database;
+  const servingNow = usedDatabase
+    ? schema?.vendors.find((v) => v.name === usedDatabase)?.label ?? usedDatabase
+    // Not read yet, or the read failed: that is not "not set".
+    : type === 'database' && !savedProviders ? '—'
+    : notInUse ? null : effectiveName;
   // The browser can test the runtimes it holds; it has no test for the others.
   const hasRuntime = providers.some((p) => p.name !== 'stub');
   const testable = (name: string | null): name is string => !!name && providers.some((p) => p.name === name);
@@ -325,7 +334,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
         title: result.status === 'healthy'
           ? t('adminProviders.panel.testOk')
           : t('adminProviders.panel.testFailed'),
-        description: result.message,
+        description: result.status === 'healthy' ? undefined : t(`adminProviders.panel.testStates.${result.status}` as never),
         variant: result.status === 'healthy' ? 'default' : 'destructive',
       });
     } finally {
@@ -336,7 +345,6 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   // The rail states this panel can show: one vendor is the platform default,
   // every other one is either catalogued-but-idle or has no runtime yet. In a
   // type nothing reads, a saved vendor is stored and off.
-  const notInUse = !!schema?.notInUse;
   const vendorStateOf = useCallback((vendor: ProviderVendor): VendorState => {
     if (vendor.name === configuredVendor) return notInUse ? 'saved' : 'primary';
     if (vendor.name === effectiveName && !notInUse) return 'active';
@@ -447,7 +455,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                 icon={Zap}
                 tone="text-primary"
                 label={t('adminProviders.panel.runtimeProvider')}
-                value={(notInUse ? null : effectiveName) ?? t('adminProviders.status.none')}
+                value={servingNow ?? t('adminProviders.status.none')}
                 trailing={effectiveHealth ? <ProviderHealthDot health={effectiveHealth.health} /> : undefined}
               />
             )}

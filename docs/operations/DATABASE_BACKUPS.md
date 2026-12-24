@@ -219,7 +219,8 @@ Super Admin → Database's two deletions (`admin_purge_database`, 331):
   what ships with the product (`admin_reset_shipped_tables`, a part of the
   settings list): the edition and its languages, the brand's name, logos and
   addresses, the email templates, plans, legal texts, permissions, retention
-  policies, AI models and prices, alert rules. The operator's own keys and
+  policies, AI models and prices (since 447 with the exchange rate and the
+  sell multiplier they are counted with), alert rules. The operator's own keys and
   connections go: providers, `app_runtime_config`, the settings of the payment
   gateways and the alert webhook. Download the full database first.
 

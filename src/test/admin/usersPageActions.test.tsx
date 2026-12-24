@@ -130,6 +130,12 @@ it('the edit form of someone with no language chosen says so', async () => {
   } finally { PROFILE.preferred_locale = chosen; }
 });
 
+it('the edit form says what a new e-mail address does', async () => {
+  open(`/admin/users?user=${ID}`);
+  fireEvent.click((await screen.findAllByRole('button', { name: u.editUser }))[0]);
+  expect(await screen.findByText(u.emailEditHint)).toBeInTheDocument();
+});
+
 describe('the phone in the edit form', () => {
   const phoneField = (dialog: HTMLElement) =>
     within(dialog).getByText(u.phoneNumber).parentElement!.querySelector('input')!;

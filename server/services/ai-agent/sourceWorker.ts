@@ -25,6 +25,7 @@ import { resolveAiAgentDataLimits } from './limits.js';
 import { crawlWebsiteSource } from './crawler/crawlWebsiteSource.js';
 import { normalizeHost, DEFAULT_INCLUDE, DEFAULT_EXCLUDE } from './crawler/urlRules.js';
 import { runFileIngestJob, IngestError, logFileEvent } from './files/fileIngestion.js';
+import { underPlanLimit } from '../../../shared/planLimits.js';
 
 const WORKER_ID =
   process.env.AI_KB_WORKER_ID ||
@@ -255,8 +256,9 @@ async function runJob(config: ServerConfig, job: SourceSyncJob): Promise<void> {
 
   // Resolve plan limits and cap source config.
   const { limits } = await resolveAiAgentDataLimits(config, job.workspace_id);
-  const maxPages = Math.max(1, Math.min(source.max_pages || 50, limits.ai_kb_max_pages));
-  const maxDepth = Math.max(1, Math.min(source.crawl_depth || 2, limits.ai_kb_max_depth));
+  // A source keeps a positive page count and depth; one that has neither gets the defaults.
+  const maxPages = Math.max(1, underPlanLimit(source.max_pages > 0 ? source.max_pages : 50, limits.ai_kb_max_pages));
+  const maxDepth = Math.max(1, underPlanLimit(source.crawl_depth > 0 ? source.crawl_depth : 2, limits.ai_kb_max_depth));
 
   // last_error stays until the sync succeeds: a cancel must find it as it was.
   const { data: begun, error: beginError } = await sb.from('ai_data_sources')

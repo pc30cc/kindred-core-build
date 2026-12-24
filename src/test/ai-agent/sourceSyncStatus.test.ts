@@ -63,8 +63,10 @@ function fakeClient() {
   };
 }
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
+const PLAN = { ai_kb_max_pages: 50, ai_kb_max_depth: 3, ai_kb_file_count: 5, ai_kb_file_size_mb: 5 };
+let plan = PLAN;
 vi.mock('../../../server/services/ai-agent/limits.js', () => ({
-  resolveAiAgentDataLimits: async () => ({ limits: { ai_kb_max_pages: 50, ai_kb_max_depth: 3 } }),
+  resolveAiAgentDataLimits: async () => ({ limits: plan }),
 }));
 vi.mock('../../../server/services/ai-agent/crawler/robots.js', () => ({
   getRobotsRules: async () => ({ allow: [], disallow: [] }),
@@ -125,7 +127,7 @@ vi.mock('../../../server/services/ai-agent/files/parsers.js', () => ({
 const { processOne } = await import('../../../server/services/ai-agent/sourceWorker.js');
 const { cancelSourceSyncJob, claimNextSourceSyncJob, failSourceSyncJob, releaseStrandedSources } =
   await import('../../../server/services/ai-agent/sourceJobs.js');
-const { resumeAiFile } = await import('../../../server/services/ai-agent/files/fileIngestion.js');
+const { resumeAiFile, resolveFileLimits } = await import('../../../server/services/ai-agent/files/fileIngestion.js');
 const { buildTrainOverview } = await import('../../../server/services/ai-agent/train.js');
 const { isFileSourceAllowed, isWebsiteSourceAllowed } = await import('../../../server/services/ai-agent/sourcePolicy.js');
 const { urlHash } = await import('../../../server/services/ai-agent/crawler/urlRules.js');
@@ -152,6 +154,7 @@ const owner = {
 };
 
 beforeEach(() => {
+  plan = PLAN;
   duringWrite = (_patch, write) => write();
   onFetch = () => {};
   siteDown = false;
@@ -199,6 +202,28 @@ describe('a sync that ends well', () => {
     expect(source()).toMatchObject({ status: 'active', last_error: null });
     expect(source().last_synced_at).not.toBe(LAST_SYNC);
     expect(job().status).toBe('completed');
+  });
+});
+
+describe('how much of a site a plan reads', () => {
+  it.each([
+    ['fewer pages than the source asks for', { ai_kb_max_pages: 2 }, {}, 2],
+    ['unlimited pages and depth (-1): what the source asks for', { ai_kb_max_pages: -1, ai_kb_max_depth: -1 }, {}, 4],
+    ['unlimited, and a source without a page count or depth of its own', { ai_kb_max_pages: -1, ai_kb_max_depth: -1 }, { max_pages: -1, crawl_depth: -1 }, 4],
+  ])('%s', async (_name, limits, asked, pages) => {
+    plan = { ...PLAN, ...limits };
+    Object.assign(source(), asked);
+    await processOne(CONFIG);
+    expect(fetched).toHaveLength(pages);
+  });
+
+  it('an unlimited file size (-1) is what the platform takes, a smaller one holds', async () => {
+    plan = { ...PLAN, ai_kb_file_size_mb: -1 };
+    const open = await resolveFileLimits(CONFIG, WS);
+    expect(open.maxFileSizeMB).toBe(50);
+    expect(open.effectiveMaxFileSizeMB).toBe(open.transportMaxFileSizeMB);
+    plan = PLAN;
+    expect(await resolveFileLimits(CONFIG, WS)).toMatchObject({ maxFileSizeMB: 5, effectiveMaxFileSizeMB: 5 });
   });
 });
 

@@ -141,6 +141,15 @@ describe('how far one scan goes on a site', () => {
     expect(job).toMatchObject({ status: 'completed', articles_generated: 1 });
   });
 
+  it('an unlimited plan (-1) reads and drafts every page of the site', async () => {
+    site.pages = {
+      [HOME]: links(4, (i) => `/p-${i}`),
+      ...Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`https://acme.test/p-${i}`, `page ${i}`])),
+    };
+    const { job } = await runJob([], { maxPages: -1, maxDepth: -1, maxArticles: -1 });
+    expect(job).toMatchObject({ status: 'completed', pages_crawled: 5, articles_generated: 5 });
+  });
+
   it('files are not pages: they are not asked for', async () => {
     site.pages = { [HOME]: `${links(60, (i) => `/files/catalog-${i}.pdf`)} <img> ${links(60, (i) => `/img/${i}.JPG?v=2`)} <a href="/about">about</a>`, [ABOUT]: 'about us' };
     const { job } = await runJob([], { maxPages: 3 });

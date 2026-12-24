@@ -29,6 +29,7 @@ import {
 } from '../sourceJobs.js';
 import { errorMessage } from '../../../lib/errorMessage.js';
 import { cutText } from '../../../../shared/cutText.js';
+import { underPlanLimit } from '../../../../shared/planLimits.js';
 
 const HARD_FILE_CAP_MB = 50;
 /**
@@ -267,7 +268,7 @@ export async function resolveFileLimits(
   const { limits } = await resolveAiAgentDataLimits(config, workspaceId);
   const storage = await resolveStorageConfig(config, workspaceId);
   const providerCap = storage?.maxFileSizeMB || HARD_FILE_CAP_MB;
-  const maxFileSizeMB = Math.min(limits.ai_kb_file_size_mb, providerCap, HARD_FILE_CAP_MB);
+  const maxFileSizeMB = underPlanLimit(Math.min(providerCap, HARD_FILE_CAP_MB), limits.ai_kb_file_size_mb);
   const effectiveMaxFileSizeMB = Math.min(maxFileSizeMB, JSON_TRANSPORT_MAX_FILE_MB);
   const readiness = checkStorageReadiness(storage);
   return {

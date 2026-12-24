@@ -23,6 +23,8 @@ const state: {
   user: { data: { user: { id: string } | null }; error: null } | null;
   isMember: { data: boolean; error: { message: string } | null } | null;
   role: string | null;
+  jobsPerMonth: number;
+  jobsUsed: number;
 } = {
   isAdmin: false,
   gateAllow: true,
@@ -30,6 +32,8 @@ const state: {
   user: null,
   isMember: null,
   role: null,
+  jobsPerMonth: 5,
+  jobsUsed: 0,
 };
 
 const sbMock = {
@@ -143,11 +147,11 @@ vi.mock("../../../server/services/ai-kb/limits.js", () => ({
     ok: true,
     value: {
       planSlug: "pro",
-      limits: { jobsPerMonth: 5, maxPagesPerJob: 50, maxArticlesPerJob: 10 },
+      limits: { jobsPerMonth: state.jobsPerMonth, maxPagesPerJob: 50, maxArticlesPerJob: 10 },
     },
   }),
   countJobsThisMonth: async () => 0,
-  countJobsThisMonthDetailed: async () => ({ ok: true, value: 0 }),
+  countJobsThisMonthDetailed: async () => ({ ok: true, value: state.jobsUsed }),
 }));
 
 vi.mock("../../../server/services/ai-kb/credits.js", () => ({
@@ -247,6 +251,27 @@ describe("POST /api/ai-kb/jobs — admin bypass + cap gate", () => {
     expect(ins).toBeTruthy();
     expect(ins!.row.admin_override).toBe(false);
     expect(get().statusCode).toBe(201);
+  });
+});
+
+describe("GET /api/ai-kb/source — whether a scan may start", () => {
+  beforeEach(() => {
+    state.user = { data: { user: { id: "user-1" } }, error: null };
+    state.isMember = { data: true, error: null };
+    state.isAdmin = false;
+    state.role = "owner";
+  });
+
+  it.each([
+    [5, 4, true],
+    [5, 5, false],
+    [-1, 40, true],
+  ])("a plan of %i jobs a month with %i used: %s", async (jobsPerMonth, jobsUsed, canStart) => {
+    Object.assign(state, { jobsPerMonth, jobsUsed });
+    const { req, res, get } = makeReqRes({});
+    req.query = { workspaceId: "33333333-3333-3333-3333-333333333333" };
+    await getHandler("get", "/source")(req, res, () => {});
+    expect(get().jsonBody).toMatchObject({ plan: { jobs_used_this_month: jobsUsed, can_start_job: canStart } });
   });
 });
 

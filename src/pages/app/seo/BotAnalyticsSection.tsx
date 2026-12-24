@@ -54,8 +54,9 @@ function formatDateTime(iso: string): string {
   try { return new Date(iso).toLocaleString(); } catch { return iso; }
 }
 
-function botAnalyticsErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
+function botAnalyticsErrorMessage(err: unknown, t: (k: TranslationKey, params?: Record<string, string>) => string): string {
   if (err instanceof BotAnalyticsApiError) {
+    if (err.uploadedAt) return t('seo.botAnalytics.errors.bot_import_duplicate_on', { date: new Date(err.uploadedAt).toLocaleDateString() });
     const key = `seo.botAnalytics.errors.${err.code}`;
     const translated = t(key as TranslationKey);
     if (translated !== key) return translated;

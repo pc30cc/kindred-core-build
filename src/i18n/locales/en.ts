@@ -13654,6 +13654,8 @@ const en = {
         bot_import_not_in_plan: 'Your plan does not include uploading server logs.',
         bot_import_too_large: 'This file is too large. Please upload a smaller log (under 15MB).',
         bot_import_empty: 'This file is empty.',
+        bot_import_duplicate: 'This log is already uploaded.',
+        bot_import_duplicate_on: 'This log was already uploaded on {{date}}. To upload it again, delete that one first.',
         bot_import_no_bot_lines: 'No bot/crawler requests were found in this file. Check that it\'s a raw access log with a time and a User-Agent on every line.',
         generic: 'Could not process this request. Please try again.',
       },

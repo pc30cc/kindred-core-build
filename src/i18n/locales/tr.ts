@@ -13635,6 +13635,8 @@ const tr: TranslationKeys = {
         bot_import_not_in_plan: 'Planınız sunucu günlüğü yüklemeyi içermiyor.',
         bot_import_too_large: 'Bu dosya çok büyük. Lütfen daha küçük bir günlük yükleyin (15MB altı).',
         bot_import_empty: 'Bu dosya boş.',
+        bot_import_duplicate: 'Bu günlük zaten yüklendi.',
+        bot_import_duplicate_on: 'Bu günlük {{date}} tarihinde yüklendi. Yeniden yüklemek için önce onu silin.',
         bot_import_no_bot_lines: 'Bu dosyada bot/crawler isteği bulunamadı. Her satırında zaman ve User-Agent bulunan ham bir erişim günlüğü olduğunu kontrol edin.',
         generic: 'Bu istek işlenemedi. Lütfen tekrar deneyin.',
       },

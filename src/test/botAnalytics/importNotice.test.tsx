@@ -1,6 +1,7 @@
 /**
  * Uploading a log that was read only in part says so, when it is uploaded and
- * in the list of recent imports; a log read whole is told as processed.
+ * in the list of recent imports; a log read whole is told as processed, and
+ * one uploaded before names that day.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -22,6 +23,7 @@ vi.mock('@/lib/botAnalytics-api', async (original) => ({
   uploadBotLog: spies.upload,
 }));
 
+const { BotAnalyticsApiError } = await import('@/lib/botAnalytics-api');
 const { BotAnalyticsSection } = await import('@/pages/app/seo/BotAnalyticsSection');
 
 const summary = (over: object = {}) => ({
@@ -41,7 +43,8 @@ const openDialog = async () => {
   return screen.findByRole('dialog');
 };
 const upload = async (result: object) => {
-  spies.upload.mockResolvedValue({ import: result });
+  if (result instanceof Error) spies.upload.mockRejectedValue(result);
+  else spies.upload.mockResolvedValue({ import: result });
   const dialog = await openDialog();
   fireEvent.change(dialog.querySelector('input[type=file]')!, { target: { files: [new File(['x'], 'access.log')] } });
   fireEvent.click(within(dialog).getByRole('button', { name: /Upload & Process/ }));
@@ -68,6 +71,14 @@ describe('an uploaded log that was read only in part', () => {
     await upload(summary());
     await waitFor(() => expect(spies.toast.success).toHaveBeenCalledWith('Log processed — 12 bot request(s) found.'));
     expect(spies.toast.warning).not.toHaveBeenCalled();
+  });
+
+  it('one uploaded before names the day', async () => {
+    const at = '2026-12-20T10:00:00.000Z';
+    await upload(new BotAnalyticsApiError(409, { error: 'bot_import_duplicate', uploadedAt: at }));
+    await waitFor(() => expect(spies.toast.error).toHaveBeenCalledWith(
+      `This log was already uploaded on ${new Date(at).toLocaleDateString()}. To upload it again, delete that one first.`,
+    ));
   });
 
   it('keeps its note in the recent imports', async () => {

@@ -282,7 +282,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
   return (
     <div className="flex flex-col gap-4">
       {data.truncated && <TruncatedNotice />}
-      <div data-figure-grid className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <GradientStatCard icon={Eye} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={f.compact(data.pageviews)} label={t('seo.webAnalytics.stat.pageviews')} />
         <GradientStatCard icon={TrendingUp} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.compact(data.uniqueVisitors)} label={t('seo.webAnalytics.stat.uniqueVisitors')} />
         <GradientStatCard icon={Users} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={f.compact(data.sessions)} label={t('seo.webAnalytics.stat.sessions')} />

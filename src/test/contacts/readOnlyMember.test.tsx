@@ -4,13 +4,14 @@
  * them. Every other role sees the pages as before.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { PlanLockedError } from '@/lib/contacts-api';
 
 const h = vi.hoisted(() => ({
   role: 'viewer' as string | undefined,
   contacts: [] as Array<Record<string, unknown>>,
   contactError: null as unknown,
+  conversationsOf: vi.fn(),
 }));
 
 vi.mock('@/i18n', () => ({
@@ -34,7 +35,7 @@ vi.mock('@/hooks/useWorkspaceRole', async (original) => ({
 vi.mock('@/hooks/useEntitlements', () => ({ usePlanAccess: () => ({ feature: () => true }) }));
 vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
 vi.mock('@/hooks/usePlatformRegion', () => ({ usePlatformRegion: () => ({ allowedLocales: ['en'], canSwitchLanguage: false }) }));
-vi.mock('@/hooks/useContactChannels', () => ({ useContactChannels: () => ({ data: {} }), useContactCalls: () => ({ data: [] }) }));
+vi.mock('@/hooks/useContactChannels', () => ({ useContactChannels: (ws?: string) => ({ data: ws ? { 'c-1': { chat: true, call: false, calls: 0, lastCallAt: null } } : undefined }), useContactCalls: () => ({ data: [] }) }));
 vi.mock('@/hooks/useVisitorNetwork', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useVisitorNetwork')>()),
   useVisitorNetworkBatchByContact: () => ({ data: {}, isPending: false }),
@@ -48,7 +49,7 @@ vi.mock('@/hooks/useContacts', () => ({
   useCreateContact: () => ({ mutateAsync: vi.fn() }),
   useBulkDeleteContacts: () => ({ mutateAsync: vi.fn() }),
   useContact: () => ({ data: h.contactError ? undefined : h.contacts[0], isLoading: false, error: h.contactError, refetch: vi.fn() }),
-  useContactConversations: () => ({ data: [] }),
+  useContactConversations: (id?: string) => { h.conversationsOf(id); return { data: id ? [] : undefined }; },
   useUpdateContact: () => ({ mutateAsync: vi.fn() }),
   useDeleteContact: () => ({ mutateAsync: vi.fn() }),
 }));
@@ -69,6 +70,7 @@ import CannedResponsesPage from '@/pages/app/settings/CannedResponsesPage';
 beforeEach(() => {
   h.role = 'viewer';
   h.contactError = null;
+  h.conversationsOf.mockClear();
   h.contacts = [{ id: 'c-1', workspace_id: 'ws-1', name: 'Ada', email: 'ada@example.com', tags: [], metadata: {}, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', locked: false }];
 });
 
@@ -109,6 +111,29 @@ describe('the contact page', () => {
     render(<ContactDetailPage />);
     expect(screen.queryByText('contacts.edit')).toBeNull();
     expect(screen.queryByText('contacts.delete')).toBeNull();
+  });
+
+  it('says nothing of chats to a member without the Inbox, whose chats they are', () => {
+    render(<ContactDetailPage />);
+    expect(screen.queryByText('contacts.tabChats')).toBeNull();
+    expect(h.conversationsOf).toHaveBeenCalled();
+    expect(h.conversationsOf.mock.calls.every(([id]) => id === undefined)).toBe(true);
+    // Where the contact comes from is still said, as in the list.
+    expect(screen.getAllByText('contacts.sourceChat').length).toBeGreaterThan(0);
+  });
+
+  it('shows the chats to a member with the Inbox', () => {
+    h.role = 'agent';
+    render(<ContactDetailPage />);
+    expect(screen.getByRole('tab', { name: 'contacts.tabChats' })).toBeTruthy();
+    expect(h.conversationsOf).toHaveBeenCalledWith('c-1');
+  });
+
+  it.each([['viewer', 'inbox.noNotes'], ['agent', 'contacts.notesEmpty']])('asks only who may edit for a note: %s', (role, text) => {
+    h.role = role;
+    render(<ContactDetailPage />);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'contacts.tabNotes' }), { button: 0 });
+    expect(screen.getByText(text)).toBeTruthy();
   });
 
   it('nor deleting a contact the plan locks', () => {

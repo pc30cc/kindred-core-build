@@ -11,6 +11,8 @@ import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { z } from 'zod';
 import { issueRecoveryEmail } from '../services/auth-email.js';
 import { forgetLoginFailures } from '../middleware/security.js';
+import { blockedAccountsChanged } from '../services/auth/blockedAccounts.js';
+import { afterAccountBlocked } from '../services/auth/afterAccountBlocked.js';
 import { redactEmailLogRows } from '../services/email/redactLogMetadata.js';
 import { deleteFile, deleteForOwner } from '../services/storage/index.js';
 import { adminWidgetRouter } from './adminWidget.js';
@@ -334,6 +336,10 @@ adminRouter.post('/block-user', async (req, res) => {
     if (error) {
       return res.status(500).json({ error: error.message });
     }
+    blockedAccountsChanged();
+    // Nobody waits on the workspaces: their chats go back to routing after
+    // the answer, as after a suspension.
+    if (blocked) void afterAccountBlocked(config, userId);
 
     res.json({ success: true, blocked });
   } catch (err: unknown) {

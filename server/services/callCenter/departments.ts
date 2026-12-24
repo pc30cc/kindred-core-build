@@ -11,6 +11,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
+import { isAccountBlocked } from '../auth/blockedAccounts.js';
 import { CALL_OPERATOR_ROLES, answeringOperators } from './operators.js';
 import { syncAgentActiveCallCount } from '../calls/callStateGuards.js';
 
@@ -274,8 +275,8 @@ export async function decrementAgentActiveCallCount(
  * operator role (operators.ts), whatever department the call is in. When the
  * request names a department for them too ([departmentId]), they must take its
  * calls, or be the owner or an admin. A member who cannot act on the
- * workspace (suspended, seat paused) could not answer it, and is refused like
- * someone who is not there.
+ * workspace (suspended, seat paused, account blocked) could not answer it, and
+ * is refused like someone who is not there.
  */
 export async function assertAssignableAgent(
   config: ServerConfig,
@@ -290,7 +291,8 @@ export async function assertAssignableAgent(
     .eq('user_id', agentId)
     .maybeSingle();
   if (!member || (member as { suspended_at?: string | null }).suspended_at
-    || isMemberLocked(await resolveLockState(config, workspaceId, ['member']), agentId)) {
+    || isMemberLocked(await resolveLockState(config, workspaceId, ['member']), agentId)
+    || await isAccountBlocked(config, agentId)) {
     throw new DepartmentException('agent_not_found', 404);
   }
   const role = String((member as { role?: string | null }).role || '');

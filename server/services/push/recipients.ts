@@ -28,6 +28,7 @@ import { isMemberLocked } from '../billing/locks/predicates.js';
 import { operatorLocales } from '../operatorLocale.js';
 import { canUseInbox } from '../../../shared/chatRoles.js';
 import { mobileAppAllowed } from '../mobileApp/planGate.js';
+import { blockedAccounts } from '../auth/blockedAccounts.js';
 import { hiddenMembersByWorkspace } from '../teamVisibility.js';
 
 /**
@@ -252,12 +253,12 @@ export async function resolveRecipients(
   }
 
   const mentioned = new Set(ctx.mentionedUserIds ?? []);
-  const locks = await resolveLockState(config, ctx.workspaceId, ['member']);
+  const [locks, blocked] = await Promise.all([resolveLockState(config, ctx.workspaceId, ['member']), blockedAccounts(config)]);
   const eligible = (members as MemberRow[] | null ?? [])
     .filter((m) => !m.suspended_at)
     .filter((m) => mayHear(ctx, m.role))
     .map((m) => String(m.user_id))
-    .filter((id) => id !== ctx.actorId)
+    .filter((id) => id !== ctx.actorId && !blocked.has(id))
     .filter((id) => !isMemberLocked(locks, id));
 
   if (!eligible.length) return [];

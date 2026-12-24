@@ -23,6 +23,18 @@ describe('ProcessCollector', () => {
     expect(Number.isFinite(snap.event_loop_lag_ms)).toBe(true);
   });
 
+  it('event-loop lag is the delay beyond the interval it is measured at', () => {
+    const c = new ProcessCollector();
+    const lagAt = (meanMs: number) => {
+      Object.assign(c, { elDelay: { mean: meanMs * 1e6 } });
+      return c.snapshotNow().event_loop_lag_ms;
+    };
+    expect(lagAt(20)).toBe(0);
+    expect(lagAt(19.9)).toBe(0);
+    expect(lagAt(95.5)).toBe(75.5);
+    expect(lagAt(NaN)).toBe(0);
+  });
+
   it('queryTrend always returns a fresh latest snapshot, not a stale trend entry', () => {
     const c = new ProcessCollector();
     c.startTrendSampler(60_000);

@@ -275,6 +275,14 @@ describe('signing in on X\'s own page', () => {
     expect((await comeBack({ state: String(consent.get('state')), code: 'late' })).searchParams.get('reason')).toBe('x_sign_in_expired');
   });
 
+  it('ended by a newer one, still comes back to the workspace it was started in', async () => {
+    const first = String(consentOf(await start()).get('state'));
+    await start({});
+    const landed = await comeBack({ state: first, error: 'access_denied' });
+    expect(landed.pathname + landed.search).toBe('/acme/plugins/x?x=error&reason=x_sign_in_expired');
+    expect((await comeBack({ state: 'not-one-of-ours', code: 'c' })).pathname).toBe('/app/plugins/x');
+  });
+
   it.each([
     ['the owner declined', { error: 'access_denied' }, () => undefined, 'x_access_denied'],
     ['a permission was not given', { code: 'c' }, () => void (x.scope = 'tweet.read users.read offline.access'), 'x_dm_permission_missing'],

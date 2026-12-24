@@ -73,7 +73,7 @@ export const pluginsErrorsEn = {
   },
   not_connected: {
     title: '{{provider}} is not connected',
-    body: 'Connect it on this plugin’s page, then try again.',
+    body: 'Connect it on the plugin’s page, then try again.',
   },
 
   invalid_token: {
@@ -102,19 +102,19 @@ export const pluginsErrorsEn = {
   },
   provider_refused: {
     title: '{{provider}} refused this request',
-    body: 'If it is only one customer, they may have blocked you. Otherwise check at {{provider}} that your account is not restricted.',
+    body: 'If this happens with only one customer, they may have blocked you. Otherwise check at {{provider}} that your account is not restricted.',
   },
   payment_required: {
     title: 'Your {{provider}} account has a payment problem',
-    body: 'That is why Meta did not send your message. In WhatsApp Manager, check that a payment method is active, that no bill is unpaid and that your tax details are complete, then send it again. It can take up to a day before messages go out again.',
+    body: 'That is why Meta did not send your message. In WhatsApp Manager, check that a payment method is active, that no bill is unpaid and that your tax details are complete. After that, it can take up to 24 hours before messages go out. Then send the message again.',
   },
   account_restricted: {
     title: 'Meta has restricted your {{provider}} account',
-    body: 'No message goes out until this is put right. The reason, and the button to ask for a review, are in Business Support Home, under All tools in Meta Business Suite.',
+    body: 'No message goes out until the restriction is lifted. The reason, and the button to ask for a review, are in Business Support Home, under “All tools” in Meta Business Suite.',
   },
   name_not_approved: {
     title: 'Meta has not approved this number’s display name',
-    body: 'No message goes out from this number until it does. Check the name in WhatsApp Manager, under Phone numbers, and correct it if Meta did not accept it.',
+    body: 'No message goes out from this number until it does. Check the name in WhatsApp Manager, under “Phone numbers”, and correct it if Meta did not accept it.',
   },
   country_not_reached: {
     title: 'Meta does not let you write to this customer’s country',
@@ -126,7 +126,7 @@ export const pluginsErrorsEn = {
   },
   webhook_failed: {
     title: 'We could not start receiving messages from {{provider}}',
-    body: 'Try again in a moment. If the account was already connected, repair it in the Connection section.',
+    body: 'Try again in a moment. If the account was already connected, press “Repair” in the Connection section.',
   },
   webhook_delete_failed: {
     title: 'Disconnected here, but {{provider}} did not confirm it',
@@ -138,7 +138,7 @@ export const pluginsErrorsEn = {
   },
   invalid_signature: {
     title: 'The App secret does not match your app at Meta',
-    body: 'That is why messages are refused. Copy the App secret from your app’s Basic settings, then press “Enter new details” in the Connection section. You enter the token there again too.',
+    body: 'That is why messages are refused. Copy the App secret from your app’s Basic settings, then press “Enter new details” in the Connection section. You will need to enter the token again there.',
   },
   operation_in_flight: {
     title: 'The previous attempt is still running',
@@ -171,7 +171,7 @@ export const pluginsErrorsEn = {
   },
   account_not_subscribed: {
     title: 'Meta is not sending this account’s messages yet',
-    body: 'Repair it in the Connection section. If that does not help, check that the token has access to this account.',
+    body: 'Press “Repair” in the Connection section. If that does not help, check that the token has access to this account.',
   },
   number_not_registered: {
     title: 'This number is not registered yet',
@@ -195,19 +195,19 @@ export const pluginsErrorsEn = {
   },
   instagram_login_token: {
     title: 'This token was created another way',
-    body: 'In your app at Meta, open the tab API setup with Unified login, create a new token there and enter that one.',
+    body: 'In your app at Meta, open the tab “API setup with Unified login”, create a new token there and enter that one.',
   },
   x_dm_permission_missing: {
     title: 'Your X app does not have the access it needs',
-    body: 'In the app’s settings, select Read and write and Direct message and save. Also make sure the app is in the Pay-per-use package and the Production environment in X’s console. Then sign in with X again.',
+    body: 'In the app’s settings, select “Read and write and Direct message” and save. Also make sure the app is in the “Pay-per-use” package and the “Production” environment in X’s console. Then sign in with X again.',
   },
   x_credits_exhausted: {
     title: 'Your X credits have run out',
-    body: 'Buy credits in X’s console, under Billing, or raise the spending limit. Messages then come in again within about ten minutes.',
+    body: 'Buy credits in X’s console, under “Billing”, or raise the spending limit. Messages then come in again within about ten minutes.',
   },
   x_poll_failed: {
     title: 'New messages on X could not be read',
-    body: 'This usually passes, and we keep trying. If it does not, check the connection in the Connection section.',
+    body: 'This usually passes, and we keep trying. If it does not, press “Check connection” in the Connection section.',
   },
   x_message_refused: {
     title: 'X did not accept this message',
@@ -236,7 +236,7 @@ export const pluginsErrorsEn = {
   },
   x_keys_retiring: {
     title: 'This account is connected with X’s older keys',
-    body: 'X switches them off on 31 March 2027. Before then, sign in with X in the Connection section.',
+    body: 'X switches them off on March 31, 2027. Before then, sign in with X in the Connection section.',
   },
 
   mail_auth_failed: {
@@ -272,12 +272,12 @@ export const pluginsErrorsEn = {
     body: 'This usually passes. Try again in a few minutes.',
   },
   mail_watch_failed: {
-    title: 'Alerts for new email are not arriving',
-    body: 'Your emails are still there, and you see them when you open the Email Inbox. We keep trying. If it does not pass, connect the mailbox again.',
+    title: 'Notifications about new email are not arriving',
+    body: 'Your emails are still there, and you see them when you open the Email Inbox. We keep trying. If it does not pass, press “Reconnect”.',
   },
   mail_poll_failed: {
     title: 'New email from {{provider}} arrives late',
-    body: 'We have not been able to check this mailbox for a while. We keep trying. If it does not pass in a few hours, connect the mailbox again.',
+    body: 'We have not been able to check this mailbox for a while. We keep trying. If it does not pass in a few hours, press “Reconnect”.',
   },
   mail_send_failed: {
     title: 'The email was not sent',
@@ -294,11 +294,11 @@ export const pluginsErrorsEn = {
 
   store_offline: {
     title: 'Your site did not answer',
-    body: 'Check that it opens and that its address starts with https. If it does, a firewall or a security plugin may be blocking us.',
+    body: 'Check that it opens and that its address starts with https. If it does, a firewall or a security plugin may be blocking us. If your site has moved to another address, connect it again from its admin.',
   },
   store_authentication_error: {
     title: 'Your site’s connection key was not accepted',
-    body: 'This usually happens after our plugin was reinstalled or a backup was restored, or when your server’s clock is more than 5 minutes off. Check the clock first, then connect it again from your site’s admin.',
+    body: 'This usually happens after our plugin was reinstalled or a backup was restored, or when your server’s clock is more than 5 minutes off. Check the clock first, then connect our plugin again from your site’s admin.',
   },
   store_plugin_outdated: {
     title: 'Our plugin on your site is out of date',
@@ -306,7 +306,7 @@ export const pluginsErrorsEn = {
   },
   store_plugin_inactive: {
     title: 'Our plugin is not active on your site',
-    body: 'Activate it in your site’s admin, then check the connection again.',
+    body: 'Activate it in your site’s admin, then press “Check connection” here.',
   },
   store_protocol_mismatch: {
     title: 'The plugin version on your site is not compatible',
@@ -318,7 +318,7 @@ export const pluginsErrorsEn = {
   },
   store_invalid_response: {
     title: 'Your site’s answer could not be read',
-    body: 'Another plugin, a cache or a firewall may be changing it. Check those, or contact support.',
+    body: 'Another plugin, a cache or a firewall may be changing it. Check those, or contact support. If your site has moved to another address, connect it again from its admin.',
   },
   store_timeout: {
     title: 'Your site took too long to answer',

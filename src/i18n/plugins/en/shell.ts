@@ -11,18 +11,18 @@ export const pluginsShellEn = {
   group: {
     messaging: { title: 'Messaging apps', hint: 'Messages arrive in your Inbox, and you reply from there.' },
     mail: { title: 'Email', hint: 'Emails are read and answered in the Email Inbox.' },
-    store: { title: 'Store and billing', hint: 'The AI assistant answers from the real data of your store.' },
+    store: { title: 'Store and billing', hint: 'The AI assistant answers from your store’s real data.' },
     other: { title: 'More', hint: 'Other services you can connect.' },
     comingSoon: { title: 'Coming soon', hint: 'Announced, but not available yet.' },
   },
   /** One word for what a plugin is in this workspace (shared/plugins/state.ts). */
   state: {
     coming_soon: 'Coming soon',
-    unavailable: 'Not available now',
+    unavailable: 'Not available right now',
     maintenance: 'Under maintenance',
     locked: 'Not in your plan',
     available: 'Ready to install',
-    setup: 'Set-up not finished',
+    setup: 'Setup not finished',
     active: 'Active',
     attention: 'Needs attention',
     paused: 'Switched off',
@@ -37,7 +37,7 @@ export const pluginsShellEn = {
   card: {
     install: 'Install',
     setUp: 'Set up',
-    continueSetUp: 'Continue set-up',
+    continueSetUp: 'Continue setup',
     manage: 'Manage',
     fix: 'See the problem',
     plans: 'See plans',
@@ -74,7 +74,7 @@ export const pluginsShellEn = {
   },
   section: {
     label: 'Sections of {{name}}',
-    setup: 'Set-up',
+    setup: 'Setup',
     connection: 'Connection',
     messages: 'Messages',
     menu: 'Menu',
@@ -120,7 +120,7 @@ export const pluginsShellEn = {
     title: 'Remove the plugin',
     body: 'If you no longer need {{name}} in this workspace, remove it here.',
     switchOffInstead: 'To stop it for a while, switch it off instead.',
-    bodyNotConnected: 'If you no longer want to set up {{name}}, take it out of this workspace.',
+    bodyNotConnected: 'If you no longer want to set up {{name}}, remove it from this workspace.',
     action: 'Remove plugin',
     confirmTitle: 'Remove {{name}} from this workspace?',
     confirmBody: 'Its connection ends. To use this plugin again, you will need to install and connect it again.',
@@ -148,7 +148,11 @@ export const pluginsShellEn = {
     connectedBlocked: {
       title: 'A new connection is not possible right now',
       body: 'What is connected keeps working. If you switch it off, you cannot switch it on again for now.',
-      bodyStore: 'Your connection and its settings are kept. If you switch it off, you cannot switch it on again for now.',
+    },
+    readsHeld: {
+      title: 'The AI assistant reads nothing from {{name}} for now',
+      body: 'We have paused this on our side. Your connection and its settings are kept. If you need it, contact support.',
+      bodyBlocked: 'Your connection and its settings are kept. If you switch it off, you cannot switch it on again for now.',
     },
     plans: 'See plans',
     contactSupport: 'Contact support',

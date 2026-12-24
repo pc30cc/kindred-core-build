@@ -42,14 +42,20 @@ function Receiving({ t, className }: { t: (key: string) => string; className?: s
   );
 }
 
+/** Longer than the server lets a file take, its retries included. */
+const FILE_WAIT_MS = 60 * 60_000;
+
 /**
  * Stands for a customer's file the messenger has not handed over yet: until
  * then a message without words would be an empty bubble. The server ends the
- * wait, with the file or with a line that says why it did not come.
+ * wait, with the file or with a line that says why it did not come; an old
+ * message it never heard of again does not wait for ever.
  */
-export function FileOnTheWay({ metadata, t }: { metadata: unknown; t: (key: string) => string }) {
+export function FileOnTheWay({ metadata, since, t }: { metadata: unknown; since: string; t: (key: string) => string }) {
   const files = (metadata as { attachments?: unknown } | null | undefined)?.attachments;
-  const waits = Array.isArray(files) && files.some((file: { status?: unknown } | null) => file?.status === 'pending');
+  const waits = Array.isArray(files)
+    && files.some((file: { status?: unknown } | null) => file?.status === 'pending')
+    && Date.now() - Date.parse(since) < FILE_WAIT_MS;
   return waits ? <Receiving t={t} /> : null;
 }
 

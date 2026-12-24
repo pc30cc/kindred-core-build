@@ -82,7 +82,7 @@ const guide: PluginGuide = {
       body: [
         'Eklentiyi henüz kurmadıysanız önce bu sayfanın üstündeki **Kur** düğmesine basın. Sonra iki kimliği, erişim belirtecini ve **App secret** değerini bu sayfaya girin.',
         'Numara yeniyse altı haneli bir PIN de belirleyin ve bir yere not edin. Numarada zaten iki adımlı doğrulama varsa mevcut PIN’i yazın.',
-        '**Bağla** düğmesine basın. Birkaç saniye sonra bu sayfa bağlandığını yazar ve kalan işleri gösterir.',
+        '**Bağla** düğmesine basın. Birkaç saniye sonra bu sayfada bağlantının kurulduğunu ve kalan adımları görürsünüz.',
       ],
       slot: 'connect',
     },
@@ -126,8 +126,8 @@ const guide: PluginGuide = {
     'Meta, her numara için ayda 1.000 yanıtı ücretsiz iletir, sonrakilerin ücretini ödeme yönteminizden alır. Ödeme yöntemi eklemediyseniz bu sayıdan sonra gönderim durur.',
     'Bir çalışma alanına bir numara bağlanır ve o numara aynı anda WhatsApp veya WhatsApp Business uygulamasında çalışmaz.',
     'Müşteriden 25 MB’a kadar fotoğraf, ses, MP4 video, PDF ve metin dosyası gelir. Word, Excel ve zip dosyaları gelmez; sohbette yalnızca müşterinin bir dosya gönderdiği yazar.',
-    'Çıkartma sabit bir görsel, konum haritayı açan bir bağlantı, kişi kartı ve kataloğunuzdan verilen sipariş ise metin olarak gelir. Anket gibi WhatsApp’ın bize iletmediği içerikler görünmez; sohbette yalnızca müşterinin burada gösterilemeyen bir mesaj gönderdiği yazar.',
-    'WhatsApp, müşterilerin numaralarını bir kullanıcı adının arkasına gizlemesine izin verir. O zaman adını ve kullanıcı adını görür, her zamanki gibi yanıt verirsiniz.',
+    'Çıkartma sabit bir görsel; konum, haritayı açan bir bağlantı; kişi kartı ve kataloğunuzdan verilen sipariş ise metin olarak gelir. Anket gibi WhatsApp’ın bize iletmediği içerikler görünmez; sohbette yalnızca müşterinin burada gösterilemeyen bir mesaj gönderdiği yazar.',
+    'WhatsApp, müşterilerin numarasını gizleyip kullanıcı adıyla yazmasına izin verir. Bu durumda müşterinin adını ve kullanıcı adını görür, her zamanki gibi yanıt verirsiniz.',
     'Gelen Kutusu’ndan 25 MB’a kadar PDF ve metin dosyası, 5 MB’a kadar JPG veya PNG görsel gönderebilirsiniz. WhatsApp daha büyük görselleri kabul etmez.',
   ],
   privacy: [
@@ -158,7 +158,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Yanıtınız müşteriye ulaşmıyor',
-      body: 'Nedeni Gelen Kutusu’nda o mesajın altında yazar. Müşterinin son mesajının üzerinden 24 saatten fazla geçtiyse yeniden yazmasını bekleyin. Geçmediyse [WhatsApp Manager](https://business.facebook.com/wa/manage/home/) içinde ödeme yönteminizin çalıştığını, ödenmemiş borcunuz olmadığını ve hesabın kısıtlanmadığını kontrol edin. Ödeme sorunu çözüldükten sonra 24 saate kadar sürebilir.',
+      body: 'Nedeni Gelen Kutusu’nda o mesajın altında yazar. Müşterinin son mesajının üzerinden 24 saatten fazla geçtiyse yeniden yazmasını bekleyin. Geçmediyse [WhatsApp Manager](https://business.facebook.com/wa/manage/home/) içinde ödeme yönteminizin çalıştığını, ödenmemiş borcunuz olmadığını ve hesabın kısıtlanmadığını kontrol edin. Ödeme sorununu giderdikten sonra gönderimin yeniden başlaması 24 saati bulabilir.',
     },
     {
       title: 'Numarayı eklerken Meta kabul etmiyor',
@@ -180,7 +180,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Önceki WhatsApp sohbetlerim buraya gelir mi?',
-      body: 'Hayır. Yalnızca bağladıktan sonra gelen mesajlar gelir.',
+      body: 'Hayır. Burada yalnızca bağladıktan sonra gelen mesajları görürsünüz.',
     },
     {
       title: 'Bir gün sonra müşteriye neden yanıt veremiyorum?',

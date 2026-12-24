@@ -100,7 +100,7 @@ const guide: PluginGuide = {
     'Önce müşterinin bota yazması gerekir. Telegram, botların sohbet başlatmasına izin vermez.',
     'Müşteriden 20 MB’a kadar fotoğraf, ses, MP4 video, PDF ve metin dosyası gelir; bu sınırı botlar için Telegram koyar. Word, Excel ve zip dosyaları gelmez; sohbette yalnızca müşterinin bir dosya gönderdiği yazar.',
     'Gelen Kutusu’ndan 10 MB’a kadar görsel, 25 MB’a kadar PDF ve metin dosyası gönderebilirsiniz.',
-    'Çıkartma sabit bir görsel, konum haritayı açan bir bağlantı, kişi kartı ve anket ise metin olarak gelir. Canlı konumun yalnızca başladığı noktayı görürsünüz.',
+    'Çıkartma sabit bir görsel; konum, haritayı açan bir bağlantı; kişi kartı ve anket ise metin olarak gelir. Canlı konumun yalnızca başladığı noktayı görürsünüz.',
     'Bot, her müşteriyle özel sohbet içindir. Gruplara eklemeyin.',
     'Bir çalışma alanına bir Telegram botu bağlanır ve bir bot yalnızca bir çalışma alanında çalışır.',
   ],
@@ -142,11 +142,11 @@ const guide: PluginGuide = {
     },
     {
       title: 'Zaten kullandığım bir botu bağlayabilir miyim?',
-      body: 'Evet. Yalnızca şunu bilin: Buraya bağlandıktan sonra mesajları bu Gelen Kutusu’na gelir, önceki hizmete artık ulaşmaz.',
+      body: 'Evet. Ancak bot buraya bağlandıktan sonra mesajları bu Gelen Kutusu’na gelir, önceki hizmete artık ulaşmaz.',
     },
     {
       title: 'Henüz yazmamış müşterilere mesaj gönderebilir miyim?',
-      body: 'Hayır. Telegram, botun ilk yazan olmasına izin vermez. Botun adresini müşterilerin göreceği yerlere koyun, sohbeti onlar başlatsın.',
+      body: 'Hayır. Telegram, botun ilk mesajı yazmasına izin vermez. Botun adresini müşterilerin göreceği yerlere koyun, sohbeti onlar başlatsın.',
     },
     {
       title: 'Yapay zekâ asistanı Telegram’da da yanıt verir mi?',

@@ -79,6 +79,7 @@ import { getOrCreateSettings } from '../services/ai-agent/settings.js';
 
 import { getServiceClient } from '../supabase.js';
 import { queueMetrics } from '../services/channels/jobs.js';
+import { requeueFailedJobs } from '../services/channels/outbound.js';
 import { xSignInView } from '../services/channels/x/signIn.js';
 import { channelsWorkerOffline, connectChannel, ensureIntegration } from './pluginConnect.js';
 import { pluginXSignInRouter } from './pluginXSignIn.js';
@@ -965,27 +966,9 @@ adminPluginsRouter.post('/channels/jobs/retry', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid request' });
 
   try {
-    const sb = getServiceClient(serverConfigOf(req));
-    const { data, error } = await sb
-      .from('channel_jobs')
-      .update({
-        status: 'pending',
-        attempt_count: 0,
-        available_at: new Date().toISOString(),
-        claim_token: null,
-        claim_expires_at: null,
-        last_error: null,
-        updated_at: new Date().toISOString(),
-      })
-      .in('id', parsed.data.job_ids)
-      .eq('status', 'failed')
-      .select('id');
-    if (error) throw new Error(error.message);
-
-    console.info(
-      `[plugins] platform admin ${(req as PlatformAdminRequest).platformAdminId} requeued ${(data ?? []).length} channel jobs`,
-    );
-    res.json({ ok: true, requeued: (data ?? []).length });
+    const requeued = await requeueFailedJobs(serverConfigOf(req), parsed.data.job_ids);
+    console.info(`[plugins] platform admin ${(req as PlatformAdminRequest).platformAdminId} requeued ${requeued} channel jobs`);
+    res.json({ ok: true, requeued });
   } catch (err) {
     console.error('[plugins] admin channel job retry failed:', err);
     res.status(500).json({ error: 'Failed to retry channel jobs' });

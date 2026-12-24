@@ -66,9 +66,9 @@ export const pluginsChannelsEn = {
       token: 'Replace the token',
       tokenHint: 'Enter the new token of the same bot. Your chats and settings stay.',
       details: 'Enter new details',
-      detailsHint: 'Fill in all the details of the same account again, for example after you created a new token. Your chats and settings stay.',
+      detailsHint: 'Fill in all the details of the same account again, for example after creating a new token. Your chats and settings stay.',
       signIn: 'Sign in again',
-      signInHint: 'Sign in at {{provider}} with the same account. Your chats and settings stay.',
+      signInHint: 'Sign in to {{provider}} with the same account. Your chats and settings stay.',
       switchesOn: '{{provider}} is switched off now. Connecting it again switches it on.',
       submit: 'Save and check',
     },
@@ -135,7 +135,7 @@ export const pluginsChannelsEn = {
       offlineNotice: 'Away message',
       offlineLocked: 'Message while support is closed',
       offlineInputHint: 'Text in the empty message box',
-      offlineInputHintHint: 'Appears in grey where the customer writes, together with the message above, and stays until they open the menu again.',
+      offlineInputHintHint: 'Appears in gray where the customer writes, together with the message above, and stays until they open the menu again.',
       departments: 'Choosing a department',
       departmentsHint: 'Only sent when your workspace has two or more chat departments. The customer chooses one after the first message that goes to the team; while the AI assistant answers, nothing is asked.',
       deptTitle: 'Question',
@@ -168,7 +168,7 @@ export const pluginsChannelsEn = {
       guides: 'Help articles',
       guidesHint: 'The published articles of your Knowledge Base, read inside the chat as plain text, without pictures or links. A very long one is cut short.',
       guidesManage: 'Edit articles',
-      newAlways: '“New conversation” cannot be taken out of the menu; only the away message comes without it. Pressing it shows the welcome message and the menu again, and the chat in your Inbox goes on.',
+      newAlways: '“New conversation” is always in the menu, except under the away message. Pressing it shows the welcome message and the menu again, and the chat in your Inbox continues.',
       words: 'Menu texts',
       main: 'First page',
       names: 'Names of the entries',
@@ -257,7 +257,7 @@ export const pluginsChannelsEn = {
     field: {
       phone_number_id: {
         label: 'Phone number ID',
-        hint: 'In your app at Meta, on the page **API Setup**. It is not the phone number itself.',
+        hint: 'In your app at Meta, on the **API Setup** page. It is not the phone number itself.',
         wrong: 'This ID has digits only, without spaces, a plus sign or dashes.',
       },
       business_account_id: {
@@ -272,7 +272,7 @@ export const pluginsChannelsEn = {
       },
       app_secret: {
         label: 'App secret',
-        hint: 'In **App settings**, **Basic**. With it we check that every message really comes from Meta.',
+        hint: 'Under **App settings**, then **Basic**. We use it to check that every message really comes from Meta.',
         wrong: 'This is not the App secret. It is a string of letters and digits. The number beside it is the App ID.',
       },
       pin: {
@@ -315,7 +315,7 @@ export const pluginsChannelsEn = {
       },
       app_secret: {
         label: 'App secret',
-        hint: 'In **App settings**, **Basic**. With it we check that every message really comes from Meta.',
+        hint: 'Under **App settings**, then **Basic**. We use it to check that every message really comes from Meta.',
         wrong: 'This is not the App secret. It is a string of letters and digits. The number beside it is the App ID.',
       },
     },
@@ -323,7 +323,7 @@ export const pluginsChannelsEn = {
   x: {
     name: 'X (Twitter)',
     description: 'Answer the direct messages of your business’s X account in the Inbox. X charges you for reading and sending them.',
-    afterDisconnect: 'Your app and your credits at X stay. To end its access completely, remove the app in the settings of your X account.',
+    afterDisconnect: 'Your app and your credits at X stay. To withdraw its access completely, remove the app in the settings of your X account.',
     address: {
       label: 'Callback address',
       hint: 'Paste it into **Callback URI / Redirect URL** in your X app, without changing anything in it.',

@@ -37,7 +37,8 @@ vi.mock('../../../server/supabase.js', () => {
   });
   return { getServiceClient: () => ({ from: () => builder, rpc: async () => ({ data: null, error: null }) }) };
 });
-vi.mock('../../../server/services/commerce/productIndex.js', () => ({
+vi.mock('../../../server/services/commerce/productIndex.js', async (original) => ({
+  ...(await original<typeof import('../../../server/services/commerce/productIndex.js')>()),
   searchIndexedProducts: async () => ({ rows: indexRows, totalMatched: indexRows.length }),
   listIndexedCategories: async () => categories,
 }));
@@ -144,6 +145,7 @@ describe('one turn reads as one turn', () => {
   });
 
   it('and a question that is not about the shop records nothing', async () => {
+    indexRows = [];
     await ask('سلام خوبی؟');
     expect(audited).toEqual([]);
   });

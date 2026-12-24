@@ -24,6 +24,7 @@ vi.mock('../../../worker/channels/outboundMedia.js', async (importOriginal) => (
 const { internalChannelsRouter } = await import('../../../server/routes/internalChannels.js');
 const { __channelsWorkerTesting: worker } = await import('../../../worker/channels/index.js');
 const { storePluginSecret } = await import('../../../server/services/plugins/secrets.js');
+const { requeueFailedJobs } = await import('../../../server/services/channels/outbound.js');
 
 const WORKSPACE = '11111111-1111-4111-8111-111111111111';
 const INSTALLATION = '33333333-3333-4333-8333-333333333333';
@@ -217,6 +218,26 @@ describe('what the messenger said, while Core cannot be told', () => {
     expect(said()).toHaveLength(2);
     expect(job().status).toBe('failed');
     expect(delivery()).toMatchObject({ channel_delivery: 'failed', channel_delivery_error: 'telegram_403' });
+  });
+
+  it('a refused reply is really sent again once the platform’s team queues it anew', async () => {
+    await queueReply('telegram');
+    instead[2] = blocked;
+    await worker.processBatch();
+    expect([job().status, delivery().channel_delivery]).toEqual(['failed', 'failed']);
+
+    expect(await requeueFailedJobs(config, [String(job().id)])).toBe(1);
+    // It is on its way again, and what came before the refusal is not said twice.
+    expect(delivery()).not.toHaveProperty('channel_delivery');
+    instead = {};
+    await worker.processBatch();
+    const [first, , ...rest] = said();
+    expect(words([first, ...rest])).toEqual(LONG.split(' '));
+    expect(job().status).toBe('succeeded');
+    expect(delivery()).toMatchObject({ channel_delivery: 'sent' });
+    expect(delivery()).not.toHaveProperty('channel_delivery_error');
+    // Only what failed is queued anew.
+    expect(await requeueFailedJobs(config, [String(job().id)])).toBe(0);
   });
 
   it('a reply that went out is never reported as failed, however often Core is asked in vain', async () => {

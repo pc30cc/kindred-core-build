@@ -154,6 +154,59 @@ export async function cancelStoppedDeliveries(
 }
 
 /**
+ * Super Admin's "Retry": failed jobs run again from where they stopped. What
+ * went out stays written on the job and is not sent twice. The provider's
+ * "no" of the earlier run goes, and so does "not delivered" under the reply:
+ * the report of the new run could not replace it, and the team would send
+ * the reply again. Returns how many were queued.
+ */
+export async function requeueFailedJobs(config: ServerConfig, jobIds: string[]): Promise<number> {
+  const sb = getServiceClient(config);
+  const { data, error } = await sb.from('channel_jobs').select('id, job_type, payload').in('id', jobIds).eq('status', 'failed');
+  if (error) throw new Error(error.message);
+  let requeued = 0;
+  for (const job of (data ?? []) as Array<{ id: string; job_type: string; payload: Record<string, unknown> | null }>) {
+    const payload = { ...job.payload };
+    delete payload.outbound_refused;
+    if (isChatReply(job.job_type) && payload.message_id) {
+      await takeBackUnsent(sb, String(payload.message_id));
+    }
+    const now = new Date().toISOString();
+    const { data: queued, error: writeError } = await sb
+      .from('channel_jobs')
+      .update({
+        status: 'pending',
+        payload,
+        attempt_count: 0,
+        available_at: now,
+        claim_token: null,
+        claim_expires_at: null,
+        last_error: null,
+        updated_at: now,
+      })
+      .eq('id', job.id)
+      .eq('status', 'failed')
+      .select('id');
+    if (writeError) throw new Error(writeError.message);
+    requeued += queued?.length ?? 0;
+  }
+  return requeued;
+}
+
+const isChatReply = (jobType: string): boolean => (CHAT_OUTBOUND_JOB_TYPES as readonly string[]).includes(jobType);
+
+async function takeBackUnsent(sb: ReturnType<typeof getServiceClient>, messageId: string): Promise<void> {
+  const { data, error } = await sb.from('conversation_messages').select('metadata').eq('id', messageId).maybeSingle();
+  if (error) throw new Error(error.message);
+  const metadata = { ...(data as { metadata: Record<string, unknown> | null } | null)?.metadata };
+  if (metadata.channel_delivery !== 'failed') return;
+  delete metadata.channel_delivery;
+  delete metadata.channel_delivery_error;
+  const { error: writeError } = await sb.from('conversation_messages').update({ metadata }).eq('id', messageId);
+  if (writeError) throw new Error(writeError.message);
+}
+
+/**
  * Backstop: ensures a delivery intent exists for an already-committed
  * canonical message. Idempotent — the unique index on
  * (payload->>'message_id') makes a duplicate insert a no-op.

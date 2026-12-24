@@ -14,7 +14,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   session_ended: {
     title: 'Oturumunuz sona erdi',
-    body: 'Yeniden giriş yapın, sonra bunu tekrarlayın.',
+    body: 'Yeniden giriş yapıp işlemi tekrarlayın.',
   },
   not_allowed: {
     title: 'Bunu yalnızca sahip veya yönetici yapabilir',
@@ -104,27 +104,27 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   payment_required: {
     title: '{{provider}} hesabınızda ödeme sorunu var',
-    body: 'Meta mesajı bu yüzden göndermedi. WhatsApp Manager’da ödeme yönteminin etkin olduğunu, ödenmemiş fatura bulunmadığını ve vergi bilgilerinin tam olduğunu kontrol edin, sonra mesajı yeniden gönderin. Mesajların yeniden gitmesi bir günü bulabilir.',
+    body: 'Meta mesajı bu yüzden göndermedi. WhatsApp Manager’da ödeme yönteminin etkin olduğunu, ödenmemiş fatura bulunmadığını ve vergi bilgilerinin tam olduğunu kontrol edin. Sorunu giderdikten sonra gönderimin yeniden başlaması 24 saati bulabilir; mesajı o zaman yeniden gönderin.',
   },
   account_restricted: {
     title: 'Meta, {{provider}} hesabınızı kısıtladı',
-    body: 'Bu düzelene kadar hiçbir mesaj gönderilmez. Nedeni ve inceleme isteme düğmesi Business Support Home sayfasındadır (Meta Business Suite, All tools bölümü).',
+    body: 'Kısıtlama kalkana kadar hiçbir mesaj gönderilmez. Nedeni ve inceleme isteme düğmesi Business Support Home sayfasındadır (Meta Business Suite, “All tools” bölümü).',
   },
   name_not_approved: {
     title: 'Meta bu numaranın görünen adını henüz onaylamadı',
-    body: 'Onaylanana kadar bu numaradan mesaj gitmez. WhatsApp Manager’da, Phone numbers bölümünde adın durumuna bakın; Meta kabul etmediyse adı düzeltin.',
+    body: 'Onaylanana kadar bu numaradan mesaj gitmez. WhatsApp Manager’da “Phone numbers” bölümünde adın durumuna bakın; Meta kabul etmediyse adı düzeltin.',
   },
   country_not_reached: {
     title: 'Meta, bu müşterinin ülkesine yazmanıza izin vermiyor',
     body: 'Bu sınır beklemekle kalkmaz. Müşteriye telefon veya e-posta gibi başka bir yoldan yanıt verin.',
   },
   test_number_only: {
-    title: 'Meta’nın test numarası bu müşteriye yazamaz',
-    body: 'Test numarası yalnızca Meta’daki kendi listesinde bulunan numaralara yazar. Gerçek işletme numaranızı Meta’ya ekleyin ve test numarasının yerine onu bağlayın.',
+    title: 'Meta’nın deneme numarası bu müşteriye yazamaz',
+    body: 'Deneme numarası yalnızca Meta’daki kendi listesinde bulunan numaralara yazar. Gerçek işletme numaranızı Meta’ya ekleyin ve deneme numarasının yerine onu bağlayın.',
   },
   webhook_failed: {
     title: '{{provider}} mesajlarını almaya başlayamadık',
-    body: 'Biraz sonra yeniden deneyin. Hesap zaten bağlıysa Bağlantı bölümünde onarın.',
+    body: 'Biraz sonra yeniden deneyin. Hesap zaten bağlıysa Bağlantı bölümünde “Onar” düğmesine basın.',
   },
   webhook_delete_failed: {
     title: 'Bağlantı burada kesildi, {{provider}} ise onaylamadı',
@@ -169,7 +169,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   account_not_subscribed: {
     title: 'Meta bu hesabın mesajlarını henüz göndermiyor',
-    body: 'Bağlantı bölümünde onarın. Düzelmezse belirtecin bu hesaba erişimi olduğunu kontrol edin.',
+    body: 'Bağlantı bölümünde “Onar” düğmesine basın. Düzelmezse belirtecin bu hesaba erişimi olduğunu kontrol edin.',
   },
   number_not_registered: {
     title: 'Bu numara henüz kayıtlı değil',
@@ -193,19 +193,19 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   instagram_login_token: {
     title: 'Bu belirteç başka bir yolla oluşturulmuş',
-    body: 'Meta’daki uygulamanızda API setup with Unified login sekmesini açın, orada yeni bir belirteç oluşturup onu girin.',
+    body: 'Meta’daki uygulamanızda “API setup with Unified login” sekmesini açın, orada yeni bir belirteç oluşturup onu girin.',
   },
   x_dm_permission_missing: {
     title: 'X uygulamanızın gerekli erişimi yok',
-    body: 'Uygulama ayarlarında Read and write and Direct message seçeneğini seçip kaydedin. Uygulamanın X konsolunda Pay-per-use paketinde ve Production ortamında olduğundan da emin olun. Sonra X ile yeniden giriş yapın.',
+    body: 'Uygulama ayarlarında “Read and write and Direct message” seçeneğini seçip kaydedin. Uygulamanın X konsolunda “Pay-per-use” paketinde ve “Production” ortamında olduğundan da emin olun. Sonra X ile yeniden giriş yapın.',
   },
   x_credits_exhausted: {
     title: 'X krediniz bitti',
-    body: 'X konsolunda Billing bölümünden kredi alın veya harcama sınırını yükseltin. Ardından mesajlar en geç on dakika içinde yeniden gelir.',
+    body: 'X konsolunda “Billing” bölümünden kredi alın veya harcama sınırını yükseltin. Ardından mesajlar en geç on dakika içinde yeniden gelir.',
   },
   x_poll_failed: {
     title: 'X’teki yeni mesajlar okunamadı',
-    body: 'Genellikle geçicidir ve denemeyi sürdürürüz. Devam ederse Bağlantı bölümünde bağlantıyı kontrol edin.',
+    body: 'Genellikle geçicidir, denemeyi sürdürüyoruz. Düzelmezse Bağlantı bölümünde “Bağlantıyı kontrol et” düğmesine basın.',
   },
   x_message_refused: {
     title: 'X bu mesajı kabul etmedi',
@@ -271,11 +271,11 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   mail_watch_failed: {
     title: 'Yeni e-posta bildirimleri gelmiyor',
-    body: 'E-postalarınız duruyor, E-posta Kutusu’nu açtığınızda görürsünüz. Denemeyi sürdürüyoruz; devam ederse posta kutusunu yeniden bağlayın.',
+    body: 'E-postalarınız duruyor, E-posta Kutusu’nu açtığınızda görürsünüz. Denemeyi sürdürüyoruz; düzelmezse “Yeniden bağlan” düğmesine basın.',
   },
   mail_poll_failed: {
-    title: 'Yeni e-postalar geç geliyor',
-    body: 'Bir süredir bu posta kutusunu kontrol edemiyoruz. Denemeyi sürdürüyoruz; birkaç saat içinde düzelmezse posta kutusunu yeniden bağlayın.',
+    title: 'Yeni {{provider}} e-postaları geç geliyor',
+    body: 'Bir süredir bu posta kutusunu kontrol edemiyoruz. Denemeyi sürdürüyoruz; birkaç saat içinde düzelmezse “Yeniden bağlan” düğmesine basın.',
   },
   mail_send_failed: {
     title: 'E-posta gönderilemedi',
@@ -292,11 +292,11 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
 
   store_offline: {
     title: 'Siteniz yanıt vermedi',
-    body: 'Sitenizin açıldığına ve adresinin https ile başladığına bakın. Açılıyorsa bir güvenlik duvarı veya güvenlik eklentisi bizi engelliyor olabilir.',
+    body: 'Sitenizin açıldığına ve adresinin https ile başladığına bakın. Açılıyorsa bir güvenlik duvarı veya güvenlik eklentisi bizi engelliyor olabilir. Sitenizi başka bir adrese taşıdıysanız eklentimizi sitenizin yönetim panelinden yeniden bağlayın.',
   },
   store_authentication_error: {
     title: 'Sitenizin bağlantı anahtarı kabul edilmedi',
-    body: 'Genellikle eklentimiz yeniden kurulunca, yedekten dönülünce ya da sunucunuzun saati 5 dakikadan fazla kayınca olur. Önce sunucunun saatini kontrol edin, sonra sitenizin yönetim panelinden yeniden bağlayın.',
+    body: 'Genellikle eklentimiz yeniden kurulunca, yedekten dönülünce ya da sunucunuzun saati 5 dakikadan fazla kayınca olur. Önce sunucunun saatini kontrol edin, sonra sitenizin yönetim panelinden eklentimizi yeniden bağlayın.',
   },
   store_plugin_outdated: {
     title: 'Sitenizdeki eklentimiz eski',
@@ -304,7 +304,7 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   store_plugin_inactive: {
     title: 'Eklentimiz sitenizde etkin değil',
-    body: 'Sitenizin yönetim panelinde etkinleştirin, sonra bağlantıyı yeniden kontrol edin.',
+    body: 'Sitenizin yönetim panelinde etkinleştirin, sonra burada “Bağlantıyı kontrol et” düğmesine basın.',
   },
   store_protocol_mismatch: {
     title: 'Sitenizdeki eklenti sürümü uyumlu değil',
@@ -316,11 +316,11 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
   },
   store_invalid_response: {
     title: 'Sitenizin yanıtı okunamadı',
-    body: 'Başka bir eklenti, önbellek veya güvenlik duvarı yanıtı değiştiriyor olabilir. Bunlara bakın ya da destek ekibimizle iletişime geçin.',
+    body: 'Başka bir eklenti, önbellek veya güvenlik duvarı yanıtı değiştiriyor olabilir. Bunlara bakın ya da destek ekibimizle iletişime geçin. Sitenizi başka bir adrese taşıdıysanız eklentimizi sitenizin yönetim panelinden yeniden bağlayın.',
   },
   store_timeout: {
     title: 'Siteniz geç yanıt verdi',
-    body: 'Birkaç dakika sonra yeniden deneyin. Sık oluyorsa barındırma firmanızdan sitenin hızına bakmasını isteyin.',
+    body: 'Birkaç dakika sonra yeniden deneyin. Sık oluyorsa barındırma şirketinizden sitenin hızına bakmasını isteyin.',
   },
   store_schema_unsupported: {
     title: 'WHMCS’inizin bazı bölümleri okunamıyor',

@@ -15,8 +15,8 @@ export const pluginsMailTr: typeof pluginsMailEn = {
     },
     afterDisconnect: {
       stops: 'Bu posta kutusu artık E-posta Kutusu bölümünde görünmez; e-postaları burada okunmaz ve yanıtlanmaz.',
-      access: 'Gmail’inize erişimimiz silinir.',
-      kept: 'E-postalarınız Gmail’de kalır. Orada hiçbir şey silinmez veya taşınmaz.',
+      access: 'Gmail’inize erişimimiz sona erer.',
+      kept: 'E-postalarınız Gmail’de kalır. Orada hiçbir şey silinmez ve taşınmaz.',
     },
   },
   yahoomail: {
@@ -25,11 +25,11 @@ export const pluginsMailTr: typeof pluginsMailEn = {
     connect: 'Yahoo ile bağlan',
     beforeConnect: {
       mailbox: 'Müşterilerinizin yazdığı Yahoo adresiyle giriş yapın. Yanıtlarınız bu adresten gönderilir.',
-      permissions: 'Yahoo, e-postalarınızı okumak ve göndermek için izin ister. Onaylayın; aksi hâlde posta kutusu çalışmaz.',
+      permissions: 'Yahoo, e-postalarınızı okumak ve göndermek için izin ister. **Agree** (Kabul ediyorum) düğmesine basın; aksi hâlde posta kutusu bağlanmaz.',
     },
     afterDisconnect: {
       stops: 'Bu posta kutusu artık E-posta Kutusu bölümünde görünmez; e-postaları burada okunmaz, yanıtlanmaz ve yeni e-postalar kopyalanmaz.',
-      access: 'Yahoo Mail’inize erişimimiz silinir.',
+      access: 'Yahoo Mail’inize erişimimiz sona erer.',
       kept: 'E-postalarınız Yahoo’da kalır. Buraya kopyalanmış olanlar da saklanır; ekleri planınızın depolama alanında yer tutmaya devam eder.',
     },
   },
@@ -42,7 +42,7 @@ export const pluginsMailTr: typeof pluginsMailEn = {
     disconnectTitle: '{{name}} bağlantısı kesilsin mi?',
     disconnectBody: 'Burada yeniden kullanmak için tekrar bağlamanız gerekir.',
     switchOffInstead: 'Yalnızca bir süre durdurmak istiyorsanız kapatmanız yeterli.',
-    cancel: 'Vazgeç',
+    cancel: 'Bağlı kalsın',
     disconnected: '{{name}} bağlantısı kesildi.',
   },
 };

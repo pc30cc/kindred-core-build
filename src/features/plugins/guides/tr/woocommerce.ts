@@ -4,15 +4,15 @@ const guide: PluginGuide = {
   benefits: [
     {
       title: 'Gerçek ürünlerinizden yanıtlar',
-      body: 'Yapay zekâ asistanı ürünü bulur; fiyat, stok, renk, beden ve alıcı yorumlarını ürünün bağlantısıyla birlikte yanıtlar.',
+      body: 'Yapay zekâ asistanı ürünü bulur; fiyat, stok, renk, beden ve alıcı yorumlarıyla ilgili soruları ürünün bağlantısıyla birlikte yanıtlar.',
     },
     {
       title: '“Siparişim nerede?” anında yanıtlanır',
-      body: 'Mağazanızda oturum açmış müşteri, siparişinin durumunu ve varsa kargo takip kodunu sohbette hemen öğrenir.',
+      body: 'Mağazanıza giriş yapmış müşteri, siparişinin durumunu ve varsa kargo takip kodunu sohbette hemen öğrenir.',
     },
     {
       title: 'Kod yazmadan mağazada sohbet',
-      body: 'Eklenti sohbet aracını mağazada kendisi gösterir ve oturum açmış müşteriyi tanır.',
+      body: 'Eklenti sohbet aracını mağazada kendisi gösterir ve giriş yapmış müşteriyi tanır.',
     },
     {
       title: 'Yalnızca okur, neyi okuyacağını siz seçersiniz',
@@ -61,7 +61,7 @@ const guide: PluginGuide = {
       title: 'Sohbeti mağazada gösterin',
       body: [
         'Aynı WordPress sayfasında **Show the chat widget in the store** kutusunu işaretleyip **Save** düğmesine basın.',
-        'Temanıza daha önce elle sohbet kodu eklediyseniz onu kaldırın. O kod durdukça asistan oturum açmış müşteriyi tanımaz.',
+        'Temanıza daha önce elle sohbet kodu eklediyseniz onu kaldırın. O kod durdukça asistan giriş yapmış müşteriyi tanımaz.',
       ],
     },
     {
@@ -75,10 +75,10 @@ const guide: PluginGuide = {
   check: [
     'Bu sayfada mağaza **Sağlıklı** görünür ve ürün sayısı yazar.',
     'Sitenizde sohbeti açıp bir ürünün fiyatını veya stoğunu sorun.',
-    'Siparişlere izin verdiyseniz mağazada bir müşteri olarak oturum açıp “Siparişim nerede?” diye sorun.',
+    'Siparişlere izin verdiyseniz mağazaya bir müşteri olarak giriş yapıp “Siparişim nerede?” diye sorun.',
   ],
   turnOff: [
-    'Yapay zekâ asistanı mağazayı okumayı hemen bırakır ve oturum açmış müşterileri artık tanımaz.',
+    'Yapay zekâ asistanı mağazayı okumayı hemen bırakır ve giriş yapmış müşterileri artık tanımaz.',
     'Bağlantı, ayarlar ve okunmuş ürünler kalır. Yeniden açtığınızda ürünler baştan okunur.',
     'Sohbet sitenizde görünmeye devam eder. Kaldırmak için WordPress’te sohbet aracının işaretini kaldırın.',
   ],
@@ -98,7 +98,7 @@ const guide: PluginGuide = {
   limits: [
     'Bir çalışma alanına bir WooCommerce mağazası bağlanır. Başka bir mağaza bağlarsanız öncekinin yerini alır.',
     'Asistan yalnızca okur. Sipariş vermez, iptal etmez, para iadesi yapmaz ve kupon oluşturmaz.',
-    'Sipariş bilgisi yalnızca mağazanızda oturum açmış müşteriye söylenir. Üye olmadan alışveriş yapan biri sohbette sipariş durumunu öğrenemez.',
+    'Sipariş bilgisi yalnızca mağazanıza giriş yapmış müşteriye söylenir. Üye olmadan alışveriş yapan biri sohbette sipariş durumunu öğrenemez.',
     'Sipariş yanıtları planınıza da bağlıdır. Planınız kapsamıyorsa bu sayfada yanında **Planınızda yok** yazar.',
     'Takip kodu, WooCommerce Shipment Tracking eklentisinden veya onunla uyumlu bir eklentiden okunur. Yalnızca sipariş notuna yazılmış bir kod okunmaz.',
     'Yayınlanmamış ürünler ve kupon kodları okunmaz.',
@@ -108,7 +108,7 @@ const guide: PluginGuide = {
   privacy: [
     'Asistan hızlı yanıt versin diye yayınlanmış ürünlerinizin bilgileri buraya kopyalanır. Bağlantıyı kesince silinir.',
     'Siparişler kopyalanmaz. Müşteri kendi siparişini sorduğunda bilgi o anda mağazadan okunur.',
-    'Oturum açmış müşterinin adı, e-postası ve telefonu sohbetle birlikte gelir; ekibiniz kiminle konuştuğunu bilir.',
+    'Giriş yapmış müşterinin adı, e-postası ve telefonu sohbetle birlikte gelir; ekibiniz kiminle konuştuğunu bilir.',
     'WordPress şifreleri ve kart bilgileri hiçbir zaman okunmaz. Bağlantı anahtarı şifrelenir.',
   ],
   problems: [
@@ -142,15 +142,15 @@ const guide: PluginGuide = {
     },
     {
       title: 'Sohbet sitede görünmüyor',
-      body: 'WordPress’te sohbet kutusunun işaretli ve kaydedilmiş olduğuna bakın. Panelde **Widget → Alan adları** bölümünde bir listeniz varsa mağazanın alan adı da orada olmalı. Son olarak sitenin önbelleğini temizleyin.',
+      body: 'WordPress’te sohbet aracının işaretli ve kaydedilmiş olduğuna bakın. Panelde **Widget → Alan adları** bölümünde bir listeniz varsa mağazanın alan adı da orada olmalı. Son olarak sitenin önbelleğini temizleyin.',
     },
     {
-      title: 'Asistan, oturum açmış müşteriden giriş yapmasını istiyor',
+      title: 'Asistan, giriş yapmış müşteriden yeniden giriş yapmasını istiyor',
       body: 'Ya daha önce elle eklediğiniz sohbet kodu hâlâ temadadır ya da sitenin önbelleği ona ziyaretçi sayfasını gösteriyordur. Kodu kaldırın ve hesap sayfalarını önbelleğin dışında tutun.',
     },
     {
       title: 'Asistan sipariş sorularını yanıtlamıyor',
-      body: 'Üç şeye bakın: bu sayfada **Siparişler** açık olmalı, yanında **Planınızda yok** yazmamalı ve müşteri mağazanızda oturum açmış olmalı. Takip kodu için **Kargo takibi** de açık olmalı.',
+      body: 'Üç şeye bakın: bu sayfada **Siparişler** açık olmalı, yanında **Planınızda yok** yazmamalı ve müşteri mağazanıza giriş yapmış olmalı. Takip kodu için **Kargo takibi** de açık olmalı.',
     },
     {
       title: 'Asistan yeni bir ürünü bilmiyor',
@@ -164,7 +164,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Biri başkasının siparişini görebilir mi?',
-      body: 'Hayır. Yalnızca mağazanızda oturum açmış müşteriye kendi siparişi söylenir. Sohbete sipariş numarası, e-posta veya telefon yazmak yetmez.',
+      body: 'Hayır. Yalnızca mağazanıza giriş yapmış müşteriye kendi siparişi söylenir. Sohbete sipariş numarası, e-posta veya telefon yazmak yetmez.',
     },
     {
       title: 'Birden fazla WooCommerce mağazası bağlayabilir miyim?',

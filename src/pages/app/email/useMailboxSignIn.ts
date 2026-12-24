@@ -3,7 +3,7 @@ import { useCallback, useState } from 'react';
 import { pluginIdOfMailbox } from '@/features/plugins/mail/mailboxes';
 import { usePluginNames } from '@/features/plugins/pluginNames';
 import { useConsentReturn, type ConsentOutcome } from '@/features/plugins/useConsentReturn';
-import { useRefreshPlugins } from '@/features/plugins/usePlugins';
+import { usePluginCatalog, useRefreshPlugins } from '@/features/plugins/usePlugins';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/lib/toast';
 
@@ -29,5 +29,14 @@ export function useMailboxSignIn(workspaceId: string | undefined): MailboxSignIn
     [refresh, nameOf, t],
   );
   const finishing = useConsentReturn(onConsent);
+
+  const { data: plugins } = usePluginCatalog(workspaceId);
+  const state = (refused && plugins?.find(({ id }) => id === refused.pluginId)?.state) ?? null;
+  const [seen, setSeen] = useState(state);
+  if (state !== seen) {
+    setSeen(state);
+    // It works after all: tried again elsewhere, or only the answer was lost.
+    if (seen && state === 'active') setRefused(null);
+  }
   return { finishing: finishing && pluginIdOfMailbox(finishing), refused };
 }

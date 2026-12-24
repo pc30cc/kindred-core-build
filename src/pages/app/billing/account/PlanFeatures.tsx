@@ -33,6 +33,8 @@ const CAP_KEYS = [
   'data_retention_days',
 ] as const;
 
+// `yahoomail` is not named either, though plans still carry the key: set
+// aside (owner, 2026-12-24) and offered to nobody.
 const FEATURE_KEYS = [
   'chat_widget',
   'omnichannel',
@@ -42,7 +44,6 @@ const FEATURE_KEYS = [
   'x',
   'email',
   'gmail',
-  'yahoomail',
   'sms',
   'bale',
   'ai_assistant',
@@ -73,7 +74,6 @@ const FEATURE_KEYS = [
 /** What gives nothing without its module: the mailboxes open in the Email Inbox, the rest reads a connected store. */
 const NEEDS_MODULE: Partial<Record<(typeof FEATURE_KEYS)[number], string>> = {
   gmail: 'email_inbox',
-  yahoomail: 'email_inbox',
   commerce_orders: 'commerce',
   commerce_customer_history: 'commerce',
 };

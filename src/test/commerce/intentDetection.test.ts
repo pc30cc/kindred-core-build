@@ -7,6 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { detectCommerceIntent } from '../../../server/services/ai-agent/commerce-tools/intent.js';
+import { buildSearchTerms } from '../../../server/services/commerce/productIndex.js';
 
 describe('commerce intent detection', () => {
   it('Scenario B — "این محصول موجوده؟" is a commerce availability question (routed via search since it names "this product", not a specific SKU)', () => {
@@ -202,7 +203,30 @@ describe('the questions the store guides give, and how customers really put them
     'How much is shipping?', 'How much does it cost to ship to Berlin?', 'How much time does it take?', 'How much do I owe?',
     // «red» is inside nerede, sürede and credit; it is not a color there.
     'Mağazanız nerede?', 'Ne kadar sürede gelir?', 'Can I pay with a credit card?',
+    // Nor is a name.
+    'My name is James Brown', 'Are you open on Black Friday?', 'تلفن شما چنده؟', 'What does your phone number cost to call?',
   ])('%s does not ask the store', (text) => {
     expect(detectCommerceIntent(text)).toEqual({ kind: 'none' });
   });
+
+  it.each([
+    'چنده؟', 'این چنده؟', 'سلام، همین یکی الان چنده؟', 'قیمتش چنده؟', 'قیمتش چقدره؟', 'قیمت لطفا', 'دونه‌ای چند تومنه؟',
+    'How much is it?', 'how much does this one cost?', "What's the price?", 'price please', 'Bu ne kadar?', 'Tanesi ne kadar?', 'Bunun fiyatı ne kadar?', 'Kaç para?',
+  ])('%s is about what was just said: there is nothing to look for', (text) => {
+    expect(detectCommerceIntent(text)).toEqual({ kind: 'none' });
+  });
+
+  it.each(['این کیف چرمی چنده؟', 'تلفن همراه چنده؟', 'How much is an iPhone 15?', 'how much is the phone case?', 'Telefon kılıfı ne kadar?', 'مشکی چنده؟', 'زیر ۵ میلیون چنده؟'])(
+    '%s names something to look for', (text) => {
+      expect(detectCommerceIntent(text).kind).toBe('search_products');
+    });
+
+  it.each(['نظر خریداران دربارهٔ کیف چرمی چیست؟', 'نظرات کیف چرمی چیه؟', 'Deri çantanın müşteri yorumları nasıl?', 'Alıcı yorumu var mı?'])('%s → product_reviews', (text) => {
+    expect(detectCommerceIntent(text).kind).toBe('product_reviews');
+  });
+});
+
+it('the shop is searched for what a question names, not for the words around it', () => {
+  expect(buildSearchTerms('How much does the blue one of these cost?')).toEqual(['blue']);
+  expect(buildSearchTerms('همین گوشی الان چنده؟')).toEqual(['گوشی']);
 });

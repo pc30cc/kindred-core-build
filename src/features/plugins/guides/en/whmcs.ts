@@ -4,7 +4,7 @@ const guide: PluginGuide = {
   benefits: [
     {
       title: 'Answers to what clients ask every day',
-      body: 'When a service is due, when a domain expires, how an invoice or a ticket stands: clients ask in the chat and hear it at once.',
+      body: 'When a service is due, when a domain expires, the status of an invoice or a ticket: clients ask in the chat and get the answer at once.',
     },
     {
       title: 'Live from your WHMCS',
@@ -60,7 +60,7 @@ const guide: PluginGuide = {
       title: 'Choose what the assistant may read',
       body: [
         'Come back to this page. At first only **Products and prices** is on.',
-        'Turn on the sections you want: services, domains, invoices, orders, tickets and the others.',
+        'Switch on the sections you want: services, domains, invoices, orders, tickets and the others.',
       ],
     },
   ],
@@ -72,7 +72,7 @@ const guide: PluginGuide = {
   turnOff: [
     'The AI assistant stops reading your WHMCS right away and no longer recognizes signed-in clients.',
     'The connection and the sections you chose stay, so you do not have to connect again when you switch it back on.',
-    'The chat still shows in the client area. To take it away, untick the widget on the addon’s page in WHMCS.',
+    'The chat still shows in the client area. To hide it, untick the widget on the addon’s page in WHMCS.',
   ],
   remove: [
     'Your WHMCS is disconnected and its connection key is deleted here. The data in WHMCS does not change.',
@@ -91,7 +91,7 @@ const guide: PluginGuide = {
   limits: [
     'A workspace holds one WHMCS. If you connect another one, it takes the place of the first.',
     'The assistant only reads. It does not pay invoices, renew or cancel services, change passwords or DNS, or open tickets.',
-    'A section has to be on in two places: on this page and on the addon’s page in WHMCS. In WHMCS all of them are on from the start. If you turn one on in WHMCS later, press **Check connection** on this page afterwards.',
+    'A section has to be on in two places: on this page and on the addon’s page in WHMCS. In WHMCS all of them are on from the start. If you switch one on in WHMCS later, press **Check connection** on this page.',
     'For a ticket, only its status and a short part of the latest replies are read.',
     'After you change a product or a price in WHMCS, the old answer may still be given for up to 5 minutes (10 for knowledge base articles).',
     'Orders, services, domains, invoices and tickets also depend on your plan. A section it does not include says **Not in your plan** on this page.',
@@ -118,15 +118,15 @@ const guide: PluginGuide = {
     },
     {
       title: 'Your WHMCS is shown as “Unreachable”',
-      body: 'Open the client area on a phone that uses mobile data: it has to load. Then add `{{folder}}api.php` to the end of your WHMCS address and open it in a browser: if you see one short line with `method_not_allowed` in it, the way is open. If another page comes up, a firewall or maintenance mode is blocking us. Visitors from other countries must not be blocked either. Finally, press **Check connection** on this page.',
+      body: 'Open the client area on a phone that uses mobile data: it has to load. Then add `{{folder}}api.php` to the end of your WHMCS address and open it in a browser: if you see one short line with `method_not_allowed` in it, nothing is blocking that address. If another page comes up, a firewall or maintenance mode is blocking us. Visitors from other countries must not be blocked either. Finally, press **Check connection** on this page.',
     },
     {
       title: 'The connection key is not accepted',
-      body: 'This usually follows a restored backup, or the server’s clock is more than 5 minutes off. Correct the clock, then press **Disconnect** on the addon’s page and connect again.',
+      body: 'This usually happens after a backup was restored, or when the server’s clock is more than 5 minutes off. Correct the clock, then press **Disconnect** on the addon’s page and connect again.',
     },
     {
       title: 'The assistant does not answer about an invoice or a service',
-      body: 'Check three things: the section is on here, it is also on under **Addons → {{addon}}**, and the client is signed in to the client area. If you have just turned it on in WHMCS, press **Check connection** here.',
+      body: 'Check three things: the section is on here, it is also on under **Addons → {{addon}}**, and the client is signed in to the client area. If you have just switched it on in WHMCS, press **Check connection** here.',
     },
     {
       title: 'The assistant asks a signed-in client to sign in',
@@ -144,7 +144,7 @@ const guide: PluginGuide = {
   faq: [
     {
       title: 'What can someone ask who is not signed in?',
-      body: 'What is public on your site: products and prices and, if you turned them on, announcements, knowledge base articles and network status.',
+      body: 'What is public on your site: products and prices and, if you switched them on, announcements, knowledge base articles and network status.',
     },
     {
       title: 'Does a client’s employee see all of that client’s invoices?',
@@ -156,11 +156,11 @@ const guide: PluginGuide = {
     },
     {
       title: 'Can the assistant open a ticket for a client?',
-      body: 'No, it only tells how a ticket stands. When a client needs help, the chat is handed to your team.',
+      body: 'No. It can only tell clients the status of a ticket. When a client needs help, the chat is handed to your team.',
     },
     {
       title: 'Does deactivating the addon delete my WHMCS data?',
-      body: 'No. Only the addon’s own tables and settings go. Clients, invoices and services are not touched.',
+      body: 'No. Only the addon’s own tables and settings are deleted. Clients, invoices and services are not touched.',
     },
   ],
 };

@@ -47,11 +47,11 @@ a WooCommerce dependency, not a new one).
 
 ## What the owner allows
 
-Products, prices, stock, orders, order status, tracking and customer history
-are switches on the store's page in Plugins. A price or a stock level that is
-switched off is left out of what the assistant receives, from the index and
-live, and a stated budget then no longer filters the list. Coupons are not
-offered: nothing reads them.
+Products, prices, stock, orders (with their status and the customer's history)
+and shipment tracking are switches on the store's page in Plugins. A price or a
+stock level that is switched off is left out of what the assistant receives,
+from the index and live, and a stated budget then no longer filters the list.
+Coupons are not offered: nothing reads them.
 
 ## Tracking abstraction
 

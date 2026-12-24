@@ -51,7 +51,7 @@ const guide: PluginGuide = {
     {
       title: 'İlk e-postanızı yanıtlayın',
       body: [
-        'Menüden **E-posta Kutusu** bölümünü açın. Mevcut e-postalarınız baştan itibaren oradadır.',
+        'Menüden **E-posta Kutusu** bölümünü açın. Mevcut e-postalarınızı orada hemen görürsünüz.',
         'Başka bir adresten bu kutuya bir deneme e-postası gönderin, panelde açın ve yanıtlayın.',
       ],
     },
@@ -67,8 +67,8 @@ const guide: PluginGuide = {
     'Erişim izni saklanır; yeniden açtığınızda tekrar giriş yapmanız gerekmez.',
   ],
   remove: [
-    'Gmail’inize erişimimiz silinir ve posta kutusu panelden kaldırılır.',
-    'E-postalarınız Gmail’de kalır. Orada hiçbir şey silinmez veya taşınmaz.',
+    'Gmail’inize erişimimiz sona erer ve posta kutusu panelden kaldırılır.',
+    'E-postalarınız Gmail’de kalır. Orada hiçbir şey silinmez ve taşınmaz.',
     'Daha sonra yeniden gerekirse Google ile baştan giriş yaparsınız.',
   ],
   limits: [
@@ -80,7 +80,7 @@ const guide: PluginGuide = {
     'Yapay zekâ asistanı e-postaları okumaz ve yanıtlamaz.',
   ],
   privacy: [
-    'İzninizle {{brand}} bu kutuyu okur, e-postaları okundu veya yıldızlı olarak işaretler ve adresinizden e-posta gönderir. Hepsi bu: hiçbir e-postayı silmeyiz veya taşımayız.',
+    'İzninizle {{brand}} bu kutuyu okur, e-postaları okundu veya yıldızlı olarak işaretler ve adresinizden e-posta gönderir. Hepsi bu: hiçbir e-postayı silmeyiz ve taşımayız.',
     'E-postalarınızın metni, gönderenler ve ekler sunucularımızda saklanmaz.',
     'Tarayıcınız açtıklarınızın bir kopyasını en fazla 7 gün, yalnızca o cihazda tutar. Çıkış yaptığınızda veya bağlantıyı kestiğinizde silinir.',
     'Bizim sakladığımız, posta kutusunun adresi ve erişim anahtarıdır. Anahtar şifrelenir ve kimseye gösterilmez.',
@@ -92,23 +92,23 @@ const guide: PluginGuide = {
     },
     {
       title: 'Google bu uygulamayı doğrulamadığını belirtiyor',
-      body: 'Uyarı bizim uygulamamızla ilgilidir, hesabınızla değil. Devam etmeden önce destek ekibine yazın.',
+      body: 'Uyarı bizim uygulamamızla ilgilidir, hesabınızla değil. Devam etmeden önce destek ekibimizle iletişime geçin.',
     },
     {
-      title: 'Giriş yaptıktan sonra izinlerden birinin verilmediğini söylüyor',
+      title: 'Giriş yaptıktan sonra izinlerden birinin verilmediği yazıyor',
       body: 'Google’ın sayfasında iki izinden biri işaretlenmemiş. **Google ile bağlan** düğmesine yeniden basın ve ikisini de işaretleyin.',
     },
     {
-      title: 'Giriş süresinin dolduğunu söylüyor',
+      title: 'Giriş süresinin dolduğu yazıyor',
       body: 'Giriş 15 dakika içinde, aynı tarayıcıda ve aynı panel hesabıyla tamamlanmalıdır. Bu sayfadan yeniden başlayın.',
     },
     {
-      title: 'Posta kutusunun başka bir çalışma alanında bağlı olduğunu söylüyor',
+      title: 'Posta kutusunun başka bir çalışma alanında bağlı olduğu yazıyor',
       body: 'Bir posta kutusu yalnızca bir çalışma alanında çalışır. Diğer çalışma alanındaki bağlantısını kesin veya buraya başka bir posta kutusu bağlayın.',
     },
     {
-      title: 'Çalışıyordu, şimdi erişimin geri alındığını söylüyor',
-      body: 'Genellikle Google şifresi değişince veya Google hesabındaki erişim kaldırılınca olur. **Yeniden bağlan** düğmesine basın ve aynı kutuyu seçin. Birkaç gün içinde yeniden olursa destek ekibine yazın.',
+      title: 'Çalışıyordu, şimdi erişimin geri alındığı yazıyor',
+      body: 'Genellikle Google şifresi değişince veya Google hesabındaki erişim kaldırılınca olur. **Yeniden bağlan** düğmesine basın ve aynı kutuyu seçin. Birkaç gün içinde yeniden olursa destek ekibimizle iletişime geçin.',
     },
     {
       title: 'Gmail’de olan bir e-posta panelde yok',
@@ -126,11 +126,11 @@ const guide: PluginGuide = {
     },
     {
       title: 'Kendi alan adımızdaki şirket e-postasını bağlayabilir miyim?',
-      body: 'Alan adınızın e-postası Google Workspace üzerindeyse evet. Barındırma hizmetinin veya başka servislerin e-postası bu yolla bağlanmaz.',
+      body: 'Alan adınızın e-postası Google Workspace üzerindeyse evet. Barındırma şirketinizin veya başka bir hizmetin e-postası bu yolla bağlanamaz.',
     },
     {
       title: 'Gmail’in kendisinde yanıt verirsem panelde görünür mü?',
-      body: 'Evet. İkisi de aynı kutuyu gösterir; Gmail’de yazdığınız yanıt buradaki aynı konuşmada yer alır.',
+      body: 'Evet. İkisi de aynı kutuyu gösterir; Gmail’de yazdığınız yanıt buradaki aynı yazışmada yer alır.',
     },
     {
       title: 'Yapay zekâ asistanı e-postaları yanıtlar mı?',

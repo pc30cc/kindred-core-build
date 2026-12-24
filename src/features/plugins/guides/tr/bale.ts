@@ -101,7 +101,7 @@ const guide: PluginGuide = {
     'Önce müşterinin bota yazması gerekir. Buradan sohbet başlatamazsınız.',
     'Müşteriden 20 MB’a kadar fotoğraf, ses, MP4 video, PDF ve metin dosyası gelir; bu sınırı botlar için Bale koyar. Word, Excel ve zip dosyaları gelmez; sohbette yalnızca müşterinin bir dosya gönderdiği yazar.',
     'Gelen Kutusu’ndan 10 MB’a kadar görsel, 25 MB’a kadar PDF ve metin dosyası gönderebilirsiniz.',
-    'Çıkartma sabit bir görsel, konum haritayı açan bir bağlantı, kişi kartı ise metin olarak gelir.',
+    'Çıkartma sabit bir görsel; konum, haritayı açan bir bağlantı; kişi kartı ise metin olarak gelir.',
     'Bot, her müşteriyle özel sohbet içindir. Gruplara eklemeyin.',
     'Bir çalışma alanına bir Bale botu bağlanır ve bir bot yalnızca bir çalışma alanında çalışır.',
     'Botu kullananların sayısı artınca Bale, botun çalışmaya devam etmesi için sahibinden kimlik doğrulaması ister. Bunu Bale’nin BotFather’ında, **ارتقا به سطح ۲** (2. seviyeye yükselt) bölümünde yaparsınız.',
@@ -148,7 +148,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Zaten kullandığım bir botu bağlayabilir miyim?',
-      body: 'Evet. Yalnızca şunu bilin: Buraya bağlandıktan sonra mesajları bu Gelen Kutusu’na gelir, önceki hizmete artık ulaşmaz.',
+      body: 'Evet. Ancak bot buraya bağlandıktan sonra mesajları bu Gelen Kutusu’na gelir, önceki hizmete artık ulaşmaz.',
     },
     {
       title: 'Henüz yazmamış müşterilere mesaj gönderebilir miyim?',

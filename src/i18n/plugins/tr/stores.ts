@@ -51,8 +51,8 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       firstTitle: 'Ürünleriniz ilk kez okunuyor',
       firstBody: 'Büyük mağazalarda daha uzun sürer. Tamamlanana kadar asistan ürün ve sipariş sorularını yanıtlayamaz.',
       failedTitle: 'Ürünleriniz eşitlenemedi',
-      failedBody: 'Asistan en son okuduğu ürünlerle yanıt vermeyi sürdürür. Yeniden denemek için “Şimdi eşitle”ye basın.',
-      firstFailedBody: 'Bu tamamlanana kadar asistan ürün ve sipariş sorularını yanıtlayamaz. 15 dakikada bir kendiliğinden yeniden denenir. Hemen denemek için “Şimdi eşitle”ye basın.',
+      failedBody: 'Asistan en son okuduğu ürünlerle yanıt vermeyi sürdürür. Yeniden denemek için “Şimdi eşitle” düğmesine basın.',
+      firstFailedBody: 'Bu tamamlanana kadar asistan ürün ve sipariş sorularını yanıtlayamaz. 15 dakikada bir kendiliğinden yeniden denenir. Hemen denemek için “Şimdi eşitle” düğmesine basın.',
     },
     actions: {
       check: 'Bağlantıyı kontrol et',
@@ -61,9 +61,9 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       syncing: 'Eşitleniyor…',
     },
     check: {
-      ok: 'Kontrol saati {{time}}: siteniz yanıt verdi.',
-      problem: 'Kontrol saati {{time}}: {{problem}}.',
-      unclear: 'Kontrol saati {{time}}: siteniz gerektiği gibi yanıt vermedi. Bir dakika sonra yeniden deneyin.',
+      ok: 'Son kontrol ({{time}}): siteniz yanıt verdi.',
+      problem: 'Son kontrol ({{time}}): {{problem}}.',
+      unclear: 'Son kontrol ({{time}}): siteniz gerektiği gibi yanıt vermedi. Bir dakika sonra yeniden deneyin.',
     },
     download: {
       again: 'Eklentiyi yeniden indir',
@@ -74,7 +74,7 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       versions: 'Sitenizdeki sürüm {{installed}}, son sürüm {{latest}}.',
     },
     permissions: {
-      title: 'Yapay zekâ asistanı neleri okuyabilir',
+      title: 'Yapay zekâ asistanı neleri okuyabilir?',
       partly: {
         order_status: 'Yalnızca bir kısmı açık: asistan müşterinin son siparişini bulur, numarasıyla sorulan siparişi bulamaz.',
         customer_history: 'Yalnızca bir kısmı açık: asistan siparişi numarasıyla bulur, müşterinin son siparişini bulamaz.',
@@ -86,7 +86,7 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       action: 'Bağlantıyı kes',
       title: '{{name}} bağlantısı kesilsin mi?',
       body: 'Bundan sonra yapay zekâ asistanı bu siteyi okuyamaz.',
-      switchOffInstead: 'Yalnızca bir süre durdurmak istiyorsanız bunun yerine kapatın.',
+      switchOffInstead: 'Yalnızca bir süre durdurmak istiyorsanız kapatmanız yeterli.',
       copies: 'Bu mağazadan kopyalanan ürünler burada silinir. Mağazanızda hiçbir şey değişmez.',
       stays: 'Sohbetleriniz ve kişileriniz kalır.',
       cancel: 'Bağlı kalsın',
@@ -103,7 +103,7 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
     description: 'Yapay zekâ asistanı ürün, fiyat, stok ve sipariş sorularını mağazanızın gerçek verileriyle yanıtlar.',
     download: 'WordPress eklentisini indir',
     address: 'Eklentinin istediği adres',
-    disconnectThere: 'Siteniz bundan haberdar edilmez: WordPress’te de “{{label}}” sayfasını açıp “Disconnect” düğmesine basın. O zamana kadar orada bağlı görünür ve sohbet mağazada kalır.',
+    disconnectThere: 'Sitenizin bundan haberi olmaz: WordPress’te de “{{label}}” sayfasını açıp “Disconnect” düğmesine basın. O zamana kadar orada bağlı görünür ve sohbet mağazada kalır.',
     permissions: {
       description: 'Değişiklik bir sonraki mesajdan itibaren geçerli olur. Ekibinizin WordPress erişimi etkilenmez.',
       products: 'Ürünler',
@@ -113,16 +113,16 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       stock: 'Stok',
       stockHint: 'Asistan bir ürünün stokta olup olmadığını söyleyebilir.',
       orders: 'Siparişler',
-      ordersHint: 'Mağazanızda oturum açmış müşteri kendi siparişini sorabilir. Kimse başkasının siparişini göremez.',
+      ordersHint: 'Mağazanıza giriş yapmış müşteri kendi siparişini sorabilir. Kimse başkasının siparişini göremez.',
       tracking: 'Kargo takibi',
       trackingHint: 'Mağazanızda kayıtlıysa müşterinin siparişinin kargo firması ve takip kodu. Yalnızca siparişler açıkken çalışır.',
     },
   },
   whmcs: {
     name: 'WHMCS',
-    description: 'Yapay zekâ asistanı, oturum açmış müşterinin hizmet, alan adı, fatura, sipariş ve talep sorularını WHMCS’inizden canlı yanıtlar.',
+    description: 'Yapay zekâ asistanı, giriş yapmış müşterinin hizmet, alan adı, fatura, sipariş ve talep sorularını WHMCS’inizden canlı olarak yanıtlar.',
     download: 'WHMCS eklentisini indir',
-    disconnectThere: 'WHMCS’iniz bundan haberdar edilmez: orada da Addons → {{addon}} sayfasını açıp “Disconnect” düğmesine basın. O zamana kadar orada bağlı görünür ve sohbet müşteri alanında kalır.',
+    disconnectThere: 'WHMCS’inizin bundan haberi olmaz: orada da Addons → {{addon}} sayfasını açıp “Disconnect” düğmesine basın. O zamana kadar orada bağlı görünür ve sohbet müşteri alanında kalır.',
     platform: {
       title: 'Tüm çalışma alanlarında WHMCS özellikleri',
       description: 'Kapatılan özellik, önbellekteki yanıtlar dahil tüm çalışma alanlarında engellenir. Değişiklikler 15 saniye içinde uygulanır. Çalışma alanı ve WHMCS izinleri de gereklidir.',
@@ -130,7 +130,7 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
     autoUpdate: 'Otomatik eklenti güncellemeleri',
     autoUpdateHint: 'Bağlı WHMCS siteleri her saat kontrol eder. Yeni güncellemeleri durdurmak için kapatın.',
     permissions: {
-      description: 'Değişiklik bir sonraki mesajdan itibaren geçerli olur. Bir bölümün WHMCS’te de (Addons → {{addon}}) açık olması gerekir. Müşteriye ait bilgiler yalnızca müşteri alanında oturum açmış o müşteriye söylenir.',
+      description: 'Değişiklik bir sonraki mesajdan itibaren geçerli olur. Bir bölümün WHMCS’te de (Addons → {{addon}}) açık olması gerekir. Müşteriye ait bilgiler yalnızca müşteri alanına giriş yapmış o müşteriye söylenir.',
       announcements: 'Duyurular',
       announcementsHint: 'Yayınladığınız duyurular.',
       knowledgebase: 'Bilgi bankası',
@@ -138,13 +138,13 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       networkstatus: 'Ağ durumu',
       networkstatusHint: 'Yayınladığınız güncel arıza ve bakım bildirimleri.',
       catalog: 'Ürünler ve fiyatlar',
-      catalogHint: 'Sipariş formunuzdaki ürün ve fiyatların aynısı. Oturum açmak gerekmez.',
+      catalogHint: 'Sipariş formunuzdaki ürün ve fiyatların aynısı. Giriş yapmak gerekmez.',
       services: 'Hizmetler',
       servicesHint: 'Müşterinin barındırma ve diğer hizmetlerinin durumu, sonraki vade tarihi ve yenileme tutarı.',
       domains: 'Alan adları',
       domainsHint: 'Müşterinin alan adlarının durumu, bitiş tarihi ve otomatik yenilemesi.',
       invoices: 'Faturalar',
-      invoicesHint: 'Tutar ve vade tarihleriyle ödenmiş, ödenmemiş ve gecikmiş faturalar.',
+      invoicesHint: 'Ödenmiş, ödenmemiş ve gecikmiş faturalar; tutarları ve vade tarihleriyle.',
       orders: 'Siparişler',
       ordersHint: 'Bir siparişin onaylanıp onaylanmadığı ve ödenip ödenmediği.',
       tickets: 'Destek talepleri',
@@ -156,10 +156,10 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
     description: 'Yapay zekâ asistanı ürün, fiyat, stok, yorum ve sipariş sorularını OpenCart mağazanızdan canlı olarak yanıtlar.',
     download: 'OpenCart {{version}} için indir',
     downloadHint: 'Sürümünüz OpenCart yönetim sayfasının altında yazar. 4.0 sürümü ve 3.0.5’ten eski sürümler desteklenmez.',
-    disconnectThere: 'Mağazanız bundan haberdar edilmez: OpenCart’ta da modülümüzü açıp bu mağaza için “Bağlantıyı kes”e basın. O zamana kadar orada bağlı görünür ve sohbet mağazada kalır.',
+    disconnectThere: 'Mağazanızın bundan haberi olmaz: OpenCart’ta da modülümüzü açıp bu mağaza için “Bağlantıyı kes” düğmesine basın. O zamana kadar orada bağlı görünür ve sohbet mağazada kalır.',
     connect: {
       title: 'Başka bir mağaza bağlayın',
-      body: 'OpenCart’ınızdaki her mağaza, oradaki modülümüzden ayrı ayrı bağlanır. Başka bir OpenCart için önce eklentiyi ona kurun.',
+      body: 'OpenCart’ınızdaki her mağaza, oradaki modülümüzden ayrı ayrı bağlanır. Başka bir OpenCart için önce eklentiyi oraya kurun.',
     },
     platform: {
       title: 'Tüm çalışma alanlarında OpenCart özellikleri',
@@ -176,9 +176,9 @@ export const pluginsStoresTr: typeof pluginsStoresEn = {
       reviews: 'Onaylı yorumlar',
       reviewsHint: 'Alıcıların ürün hakkında yazdıkları. Yalnızca onayladığınız yorumlar.',
       orders: 'Siparişler',
-      ordersHint: 'Mağazanızda oturum açmış müşteri kendi siparişini sorabilir. Kimse başkasının siparişini göremez.',
+      ordersHint: 'Mağazanıza giriş yapmış müşteri kendi siparişini sorabilir. Kimse başkasının siparişini göremez.',
       tracking: 'Kargo takibi',
-      trackingHint: 'Mağazanızda kayıtlıysa o siparişin kargo firması ve takip kodu. Yalnızca siparişler açıkken çalışır.',
+      trackingHint: 'Mağazanızda kayıtlıysa müşterinin siparişinin kargo firması ve takip kodu. Yalnızca siparişler açıkken çalışır.',
     },
   },
 };
@@ -227,6 +227,6 @@ export const commerceAuthorizeTr: typeof commerceAuthorizeEn = {
   expiredHint: 'Bir istek on dakika geçerlidir.',
   noWorkspace: {
     title: 'Hiçbir çalışma alanına site bağlayamıyorsunuz',
-    body: 'Bunu yalnızca bir çalışma alanının sahibi veya yöneticisi yapabilir. Birinden siteyi bağlamasını ya da sizi yönetici yapmasını isteyin, sonra sitenizden yeniden başlayın.',
+    body: 'Bunu yalnızca bir çalışma alanının sahibi veya yöneticisi yapabilir. Onlardan siteyi bağlamalarını ya da sizi yönetici yapmalarını isteyin, sonra sitenizden yeniden başlayın.',
   },
 };

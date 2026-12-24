@@ -11,6 +11,7 @@
 import type { ServerConfig } from '../../config.js';
 import { acquireTickerLease, releaseTickerLease } from '../observability/tickerLease.js';
 import { completeOperation, getOperation, listAbandonedOperations, type ProviderOperation } from './operations.js';
+import { recordOutboundRefusal } from './integrations.js';
 import { postponeProfileFetch } from './telegram/avatarSync.js';
 import { recordMediaFetchFailure } from './telegram/mediaIngest.js';
 import { applyConnectFailure, applyDisconnectResult, applyWebhookRepairResult } from './telegram/setup.js';
@@ -29,6 +30,10 @@ export async function applyOperationFailure(
       return applyDisconnectResult(config, operation, { webhookRemoved: false, ...failure });
     case 'webhook_repair':
       return applyWebhookRepairResult(config, operation, { repaired: false, ...failure });
+    case 'diagnostics':
+      // "Check connection" that finds the token refused: the plugin's page says it too.
+      if (operation.integration_id) await recordOutboundRefusal(config, operation.integration_id, failure.errorCode);
+      break;
     case 'media_fetch':
       await recordMediaFetchFailure(config, operation, failure.errorMessage ?? failure.errorCode);
       break;

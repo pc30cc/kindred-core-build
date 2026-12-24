@@ -4,7 +4,7 @@ const guide: PluginGuide = {
   benefits: [
     {
       title: 'X direct messages next to your other chats',
-      body: 'Messages people send to your business’s X account land in the Inbox, and the team answers from there.',
+      body: 'Messages people send to your business’s X account arrive in the Inbox, and the team answers from there.',
     },
     {
       title: 'Without giving away the password',
@@ -40,7 +40,7 @@ const guide: PluginGuide = {
       title: 'Buy credits',
       body: [
         'In X’s console, go to **Billing**, then **Credits**, and buy credits. Without credits, no message is read or sent.',
-        'X takes about $0.01 for each message read, your own replies included, and about $0.015 for each message sent.',
+        'X charges about $0.01 for each message read, your own replies included, and about $0.015 for each message sent.',
         'You can set a **Spending limit** per billing period in the same place.',
       ],
     },
@@ -100,10 +100,10 @@ const guide: PluginGuide = {
   remove: [
     'The X account is disconnected from this workspace, and its access keys are deleted from our servers.',
     'Earlier chats, messages and your settings stay. Nothing is deleted on X either.',
-    'Your app and credits at X stay. To close the access completely, remove the app under [X’s connected apps](https://x.com/settings/connected_apps).',
+    'Your app and credits at X stay. To withdraw the access completely, remove the app under [X’s connected apps](https://x.com/settings/connected_apps).',
   ],
   limits: [
-    'Encrypted X Chat messages do not come through this connection. From 1 January 2027, a one-to-one conversation is encrypted when both sides have set up X Chat, and its messages do not reach the Inbox. An account that never set up X Chat stays on ordinary direct messages.',
+    'Encrypted X Chat messages do not come through this connection. From January 1, 2027, a one-to-one conversation is encrypted when both sides have set up X Chat, and its messages do not reach the Inbox. An account that never set up X Chat stays on ordinary direct messages.',
     'X charges the owner of the app about $0.01 for each message read, your own replies included, and about $0.015 for each message sent. To see whether something new has come in, we read the latest messages again, and X charges for those once more each day: about $0.01 on a day without messages, up to about $0.10 on a day with some. You pay this to X, not to us.',
     'Each account can send at most 15 messages every 15 minutes and 1,440 a day. This is X’s limit.',
     'We look for new messages about once a minute, so they arrive a little later than on other messengers.',
@@ -138,13 +138,13 @@ const guide: PluginGuide = {
     },
     {
       title: 'It asks you to sign in with X again',
-      body: 'Either you withdrew the access on X, or this account is still connected with the older keys that X switches off on 31 March 2027. Sign in with X again in the **Connection** section. Your chats and settings stay as they are.',
+      body: 'Either you withdrew the access on X, or this account is still connected with the older keys that X switches off on March 31, 2027. Sign in with X again in the **Connection** section. Your chats and settings stay as they are.',
     },
   ],
   faq: [
     {
       title: 'Do encrypted X Chat messages come in too?',
-      body: 'No. From 1 January 2027, if both you and the customer have set up X Chat, your conversation is encrypted and its messages do not come through this connection. Do not create a passcode for X Chat on the business’s account. If you already have one, you see those messages on X only.',
+      body: 'No. From January 1, 2027, if both you and the customer have set up X Chat, your conversation is encrypted and its messages do not come through this connection. Do not create a passcode for X Chat on the business’s account. If you already have one, you see those messages on X only.',
     },
     {
       title: 'How much does it cost?',
@@ -152,10 +152,10 @@ const guide: PluginGuide = {
     },
     {
       title: 'Why do I have to create the app myself?',
-      body: 'Because X charges the owner of the app for the messages. This way you pay only for your own account, and you can close the access whenever you like.',
+      body: 'Because X charges the owner of the app for the messages. This way you pay only for your own account, and you can withdraw the access whenever you like.',
     },
     {
-      title: 'Do messages from before connecting come in?',
+      title: 'Do my earlier direct messages come in too?',
       body: 'No. Only messages that arrive after connecting come in.',
     },
     {

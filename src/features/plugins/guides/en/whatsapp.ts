@@ -4,7 +4,7 @@ const guide: PluginGuide = {
   benefits: [
     {
       title: 'Your WhatsApp number for the whole team',
-      body: 'Messages to your business number land in the Inbox, and several people can answer at the same time, without sharing a phone.',
+      body: 'Messages to your business number arrive in the Inbox, and several people can answer at the same time, without sharing a phone.',
     },
     {
       title: 'Meta’s official way',
@@ -21,7 +21,7 @@ const guide: PluginGuide = {
   ],
   requirements: [
     'A business and customers in countries Meta serves. According to Meta, businesses in Cuba, Iran, North Korea, Syria, Crimea, Donetsk and Luhansk cannot use the WhatsApp Business Platform, and its messages do not reach people there.',
-    'A Facebook account registered at [Meta for Developers](https://developers.facebook.com/). If your Facebook is not in English, switch it to English for the set-up, so that the buttons have the names used here.',
+    'A Facebook account registered at [Meta for Developers](https://developers.facebook.com/). If your Facebook is not in English, switch it to English for the setup, so that the buttons have the names used here.',
     'A **Business portfolio**, which is your business’s account at Meta. If you have none, open [business.facebook.com](https://business.facebook.com/) and press **Create a business portfolio** in the menu at the top left.',
     'A phone number that can receive an SMS or a call and is not active in WhatsApp or the WhatsApp Business app. If it is, first delete that number’s account inside the app. Its chats are then gone from the phone.',
     'A payment method for Meta, such as a credit card. Meta charges for the messages, we do not.',
@@ -55,7 +55,7 @@ const guide: PluginGuide = {
         'In the app’s menu, go to **App settings**, then **Basic**.',
         'Next to **App secret**, press **Show** and copy the value. It lets us make sure that every message we receive really comes from Meta.',
         'On the same page, fill in and save **Privacy Policy URL**, **Terms of Service URL**, **User data deletion**, **App icon** (a square picture of 1024 × 1024 pixels) and **Category**.',
-        'For **User data deletion**, choose **Data deletion instructions URL**. If your privacy policy explains how data is deleted, its address will do.',
+        'For **User data deletion**, choose **Data deletion instructions URL**. If your privacy policy explains how data is deleted, you can enter its address there.',
         'Open **Publish** in the app’s menu, complete whatever is still on the list and press **Go live** (on some screens **Publish**). Until the app is published, Meta does not send customers’ messages.',
       ],
     },
@@ -123,7 +123,7 @@ const guide: PluginGuide = {
     'According to Meta, the WhatsApp Business Platform is not available to businesses in Cuba, Iran, North Korea, Syria, Crimea, Donetsk and Luhansk, and its messages do not reach WhatsApp users there.',
     'You can answer for 24 hours after the customer’s last message. After that you wait until they write again. This is WhatsApp’s rule.',
     'The customer has to write first. You cannot start a chat or send bulk or marketing messages from here.',
-    'Meta delivers 1,000 replies per number and month for free and charges your payment method for the rest. Without a payment method, sending stops after those.',
+    'Meta delivers 1,000 replies per number each month for free and charges your payment method for the rest. Without a payment method, sending stops after those.',
     'One number per workspace, and that number does not work in WhatsApp or the WhatsApp Business app at the same time.',
     'You receive photos, audio, MP4 videos, PDFs and text files up to 25 MB. Word, Excel and zip files do not arrive; the chat only says that the customer sent a file.',
     'A sticker arrives as a still picture, a location as a link that opens the map, and a contact card or an order from your catalog as text. What WhatsApp does not hand over, such as a poll, is not shown; the chat only says that the customer sent a message that cannot be shown here.',
@@ -158,7 +158,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Your reply does not reach the customer',
-      body: 'The reason is under that message in the Inbox. If the customer’s last message is more than 24 hours old, wait until they write again. Otherwise check in [WhatsApp Manager](https://business.facebook.com/wa/manage/home/) that your payment method works, no bill is unpaid and the account is not restricted. After a payment problem is solved, it can take up to 24 hours.',
+      body: 'The reason is under that message in the Inbox. If the customer’s last message is more than 24 hours old, wait until they write again. Otherwise check in [WhatsApp Manager](https://business.facebook.com/wa/manage/home/) that your payment method works, no bill is unpaid and the account is not restricted. After a payment problem is solved, it can take up to 24 hours before messages go out again.',
     },
     {
       title: 'Meta refuses the number when you add it',
@@ -172,14 +172,14 @@ const guide: PluginGuide = {
     },
     {
       title: 'What do messages cost, and whom do I pay?',
-      body: 'You pay Meta, not us. 1,000 replies per number and month are free. After that, each reply is charged at Meta’s rate to the payment method you added at Meta.',
+      body: 'You pay Meta, not us. Each month, 1,000 replies per number are free. After that, each reply is charged at Meta’s rate to the payment method you added at Meta.',
     },
     {
       title: 'Can I keep using the same number on my phone?',
       body: 'No. A number works either in the WhatsApp app or this way. It is better to use a separate number for customer service.',
     },
     {
-      title: 'Do my earlier WhatsApp chats come along?',
+      title: 'Do my earlier WhatsApp chats come in too?',
       body: 'No. Only messages that arrive after connecting come in.',
     },
     {
@@ -188,7 +188,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Do I have to verify my business with Meta?',
-      body: 'Not to start and to answer customers. **App Review** is not needed either, because the app only serves your own business. If Meta asks for **Business verification** later, you do it in Meta’s business settings.',
+      body: 'Not to get started or to answer customers. **App Review** is not needed either, because the app only serves your own business. If Meta asks for **Business verification** later, you do it in Meta’s business settings.',
     },
     {
       title: 'How do customers open the menu?',

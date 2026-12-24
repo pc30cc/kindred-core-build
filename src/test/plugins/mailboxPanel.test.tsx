@@ -277,6 +277,49 @@ describe('the Email page', () => {
     expect(await screen.findByText('No emails yet')).toBeTruthy();
   });
 
+  it('shows the mailbox that was just connected, however slow the reading from before it is', async () => {
+    const answer = vi.mocked(fetch).getMockImplementation();
+    let readings = 0;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await answer(input, init);
+      if (String(input).includes('/plugins/catalog') && ++readings === 1) await new Promise((resolve) => { setTimeout(resolve, 150); });
+      return response;
+    });
+    api.catalog = [plugin('yahoomail', 'setup')];
+    api.answers['/oauth/complete'] = new Promise<Answer>((resolve) => {
+      setTimeout(() => {
+        api.catalog = [plugin('yahoomail', 'active')];
+        resolve({ status: 200, body: { ok: true } });
+      }, 50);
+    });
+    show(<EmailInboxPage />, '/shop/email?mail_oauth=yahoo&state=s1&code=c1');
+    expect(await screen.findByText('No emails yet')).toBeTruthy();
+  });
+
+  it('takes back a refusal once the mailbox works: only the answer had been lost', async () => {
+    let lose = null as ((answer: Answer) => void) | null;
+    api.catalog = [plugin('yahoomail', 'setup')];
+    api.answers['/oauth/complete'] = new Promise<Answer>((resolve) => { lose = resolve; });
+    show(<EmailInboxPage />, '/shop/email?mail_oauth=yahoo&state=s1&code=c1');
+    await screen.findByText('Connect your mailbox');
+    api.catalog = [plugin('yahoomail', 'active')];
+    lose?.('lost');
+    expect(await screen.findByText('No emails yet')).toBeTruthy();
+    expect(document.querySelector('[data-plugin-notice]')).toBeNull();
+  });
+
+  it('takes back a refusal once the mailbox works: a colleague signed in', async () => {
+    const { title } = errors.mail_access_denied;
+    api.catalog = [plugin('yahoomail', 'setup')];
+    show(<EmailInboxPage />, '/shop/email?yahoo=error&reason=mail_access_denied');
+    await screen.findByText('Connect your mailbox');
+    expect(screen.getByText(naming(title))).toBeTruthy();
+    api.catalog = [plugin('yahoomail', 'active')];
+    fireEvent(window, new Event('visibilitychange'));
+    expect(await screen.findByText('No emails yet')).toBeTruthy();
+    expect(screen.queryByText(naming(title))).toBeNull();
+  });
+
   it('a mailbox that is switched off can be switched on here, and nothing else is offered', async () => {
     api.catalog = [plugin('gmail', 'paused')];
     show(<EmailInboxPage />);
@@ -384,6 +427,18 @@ describe('the Email page', () => {
     expect(String(description).includes(TRANSLATIONS.en.inbox.replyRefused.kept)).toBe(stays);
   });
 
+  it.each(['gmail', 'yahoomail'] as const)('%s that lost its access and is not in the plan leads to the plans, not to a sign-in', async (id) => {
+    const lost = plugin(id, 'attention', { ...broken(`${id === 'gmail' ? 'gmail' : 'yahoo'}_token_revoked`), blockedReason: 'plan_locked' });
+    api.catalog = [lost];
+    show(<EmailInboxPage />);
+    expect((await screen.findByRole('link', { name: notice.plans })).getAttribute('href')).toBe('/shop/billing');
+    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    cleanup();
+
+    show(<MailboxPanel workspaceId={WS} plugin={lost} section="setup" canSetUp={canSetUp(lost)} finishing={false} onChanged={onChanged} />);
+    expect(screen.getByRole('link', { name: notice.plans })).toBeTruthy();
+  });
+
   it('a mailbox whose new email comes late is read as before, and says so with the sign-in', async () => {
     api.catalog = [plugin('gmail', 'active', late('mail_watch_failed'))];
     show(<EmailInboxPage />);
@@ -401,7 +456,7 @@ describe('the Email page', () => {
     api.answers['/threads/t1'] = answer;
     show(<EmailInboxPage />, '/shop/email/t1');
     expect(await screen.findByText(words)).toBeTruthy();
-    expect(!!screen.queryByRole('button', { name: 'Retry' })).toBe(retry);
+    expect(!!screen.queryByRole('button', { name: 'Try again' })).toBe(retry);
     fireEvent.click(screen.getByRole('button', { name: 'Back to emails' }));
     expect(screen.getByTestId('address').textContent).toBe('/shop/email');
   });

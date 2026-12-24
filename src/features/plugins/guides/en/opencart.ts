@@ -85,7 +85,7 @@ const guide: PluginGuide = {
   turnOff: [
     'The AI assistant stops reading the store right away and no longer recognizes signed-in customers.',
     'You do not have to connect again when you switch it back on. With several stores, you can also switch each one off or on by itself.',
-    'The chat still shows on your site. To take it away, switch the chat widget off in the OpenCart module.',
+    'The chat still shows on your site. To hide it, switch the chat widget off in the OpenCart module.',
   ],
   remove: [
     'Every OpenCart store is disconnected from this workspace and its connection key is deleted here. Nothing changes in the stores themselves.',
@@ -107,7 +107,7 @@ const guide: PluginGuide = {
     'The assistant only reads. It does not place or cancel orders, give refunds or create coupons.',
     'Order details are given only to a customer who is signed in to your store. A guest buyer cannot get an order’s status in the chat.',
     'Answers about orders also depend on your plan. If it does not include them, this page says **Not in your plan** beside them.',
-    'OpenCart does not record separately whether an order is paid, so the assistant tells the order’s own status only.',
+    'OpenCart does not record separately whether an order is paid, so the assistant can only give the status of the order itself.',
     'OpenCart has no field of its own for a tracking code. When you add to the order’s history, write the code in **Comment** and tick **Notify Customer**: the assistant reads it with the details of that order.',
     'A changed price or stock shows in the answers within about a minute, a new review within 5 minutes and a new category within 10.',
     'Version 4.0 and versions older than 3.0.5 are not supported.',
@@ -133,19 +133,19 @@ const guide: PluginGuide = {
     },
     {
       title: 'The connection is not completed',
-      body: 'From the button to the approval you have ten minutes. Sign in to the panel in this browser and start again from the module. If a message mentions the `storage` folder, ask your hosting company to make it writable. If the result page shows `store_already_connected`, the store is connected to another workspace: disconnect it there first.',
+      body: 'You have ten minutes to approve the connection after you press the button. Sign in to the panel in this browser and start again from the module. If a message mentions the `storage` folder, ask your hosting company to make it writable. If the result page shows `store_already_connected`, the store is connected to another workspace: disconnect it there first.',
     },
     {
       title: 'The store is shown as “Unreachable”',
       body: 'Open your site on a phone that uses mobile data: it has to load and must not be in maintenance mode. In the module, **Assistant enabled** has to be on. If the site is behind Cloudflare or a firewall, allow our requests there. Visitors from other countries must not be blocked either. Finally, press **Check connection** on this page.',
     },
     {
-      title: 'It says the store’s address has changed',
+      title: 'It says your site’s address has changed',
       body: 'The site moved to another address, or this is a copy of the store. In the module press **Reconnect** beside that store.',
     },
     {
       title: 'The connection key is not accepted',
-      body: 'This usually follows a restored backup, or the server’s clock is more than 5 minutes off. Correct the clock, then press **Reconnect** beside that store in the module.',
+      body: 'This usually happens after a backup was restored, or when the server’s clock is more than 5 minutes off. Correct the clock, then press **Reconnect** beside that store in the module.',
     },
     {
       title: 'The chat does not show on the site',
@@ -157,7 +157,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'The assistant does not answer about orders or reviews',
-      body: 'Each has to be on in two places: on this page and in the module (**Read customers’ own orders**, **Read approved reviews**). After turning one on in the module, press **Save changes** there and then **Check connection** here. For orders, the customer also has to be signed in to the store.',
+      body: 'Each has to be on in two places: on this page and in the module (**Read customers’ own orders**, **Read approved reviews**). After switching one on in the module, press **Save changes** there and then **Check connection** here. For orders, the customer also has to be signed in to the store.',
     },
   ],
   faq: [

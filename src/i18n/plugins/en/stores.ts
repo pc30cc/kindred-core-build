@@ -84,10 +84,10 @@ export const pluginsStoresEn = {
       action: 'Disconnect',
       title: 'Disconnect {{name}}?',
       body: 'After this, the AI assistant can no longer read this site.',
-      switchOffInstead: 'If you only want to stop for a while, switch it off instead.',
+      switchOffInstead: 'If you only want to stop it for a while, switch it off instead.',
       copies: 'The products copied from this store are deleted here. Nothing changes in the store itself.',
       stays: 'Your chats and contacts stay.',
-      cancel: 'Keep connected',
+      cancel: 'Stay connected',
       done: '{{name}} was disconnected.',
     },
   },
@@ -103,7 +103,7 @@ export const pluginsStoresEn = {
     address: 'The address the plugin asks for',
     disconnectThere: 'Your site is not told about this: in WordPress open “{{label}}” and press “Disconnect” too. Until then it still shows as connected there, and the chat stays on the store.',
     permissions: {
-      description: 'A change counts from the next message. Your team’s own access to WordPress is not affected.',
+      description: 'A change applies from the next message. Your team’s own access to WordPress is not affected.',
       products: 'Products',
       productsHint: 'Visitors can search for products and ask about their details.',
       prices: 'Prices',
@@ -128,7 +128,7 @@ export const pluginsStoresEn = {
     autoUpdate: 'Automatic addon updates',
     autoUpdateHint: 'Connected WHMCS sites check hourly. Disable to pause new installations of updates.',
     permissions: {
-      description: 'A change counts from the next message. A section must also be on in WHMCS under Addons → {{addon}}. What belongs to a client is told only to that client, signed in to your client area.',
+      description: 'A change applies from the next message. A section must also be on in WHMCS, under Addons → {{addon}}. A client’s account details are given only to that client, once they are signed in to your client area.',
       announcements: 'Announcements',
       announcementsHint: 'Your published announcements.',
       knowledgebase: 'Knowledge base',
@@ -164,7 +164,7 @@ export const pluginsStoresEn = {
       description: 'Disabled features are blocked for all workspaces, including cached answers. Changes take effect within 15 seconds.',
     },
     permissions: {
-      description: 'A change counts from the next message. The store can also switch orders and reviews off on its own side.',
+      description: 'A change applies from the next message. The store can also switch orders and reviews off on its own side.',
       products: 'Products',
       productsHint: 'Visitors can search for products and ask about their details.',
       prices: 'Prices',
@@ -176,7 +176,7 @@ export const pluginsStoresEn = {
       orders: 'Orders',
       ordersHint: 'A customer signed in to your store can ask about their own order. Nobody sees another person’s order.',
       tracking: 'Shipment tracking',
-      trackingHint: 'The shipping company and tracking code of that order, if your store has them. Works only while orders are allowed.',
+      trackingHint: 'The shipping company and tracking code of the customer’s order, if your store has them. Works only while orders are allowed.',
     },
   },
 };
@@ -188,7 +188,7 @@ export const commerceAuthorizeEn = {
   workspacePlaceholder: 'Choose a workspace',
   workspaceHint: 'Only workspaces where you are the owner or an admin are listed.',
   permissionsHint: 'You can change this at any time in the panel, under Plugins → {{plugin}}.',
-  whmcsPermissions: 'At first the assistant reads only your public products and prices. Everything else (announcements, knowledge base, network status, services, domains, invoices, orders and tickets) stays off until you turn it on in the panel, under Plugins → WHMCS.',
+  whmcsPermissions: 'At first the assistant reads only your public products and prices. Everything else (announcements, knowledge base, network status, services, domains, invoices, orders and tickets) stays off until you switch it on in the panel, under Plugins → WHMCS.',
   readOnly: 'The assistant only reads: it cannot change anything on your site.',
   reconnects: {
     title: 'This site has been connected here before',
@@ -222,7 +222,7 @@ export const commerceAuthorizeEn = {
   expired: 'This request has expired. Go back to your WordPress admin and press “Connect to {{label}}” again.',
   expiredWhmcs: 'This request has expired. In WHMCS open Addons → {{addon}} and press “Connect to {{addon}}” again.',
   expiredOpencart: 'This request has expired. In the OpenCart admin open our module and press the connect button again.',
-  expiredHint: 'A request is good for ten minutes.',
+  expiredHint: 'A request is valid for ten minutes.',
   noWorkspace: {
     title: 'You cannot connect a site to any workspace',
     body: 'Only the owner or an admin of a workspace can. Ask one of them to connect the site, or to make you an admin, and then start again from your site.',

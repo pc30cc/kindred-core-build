@@ -49,6 +49,8 @@ export function usePluginCatalog(workspaceId: string | null | undefined) {
 export function useRefreshPlugins(workspaceId: string | null | undefined): () => Promise<void> {
   const client = useQueryClient();
   return useCallback(async () => {
+    // A first reading still under way would be waited for in place of a new one, and it began before the change.
+    await client.cancelQueries({ queryKey: ['plugins'] });
     await Promise.all([
       client.invalidateQueries({ queryKey: ['plugins'] }),
       client.invalidateQueries({ queryKey: ['sidebar-plugin-channels'] }),

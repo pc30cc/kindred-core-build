@@ -498,7 +498,7 @@ export default function MobileConversationPage() {
                         ))}
                       </div>
                     )}
-                    <FileOnTheWay metadata={m.metadata} t={displayT} />
+                    <FileOnTheWay metadata={m.metadata} since={m.created_at} t={displayT} />
                     {m.body && (
                       <p data-latin-digits="" className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">
                         <MessageText text={m.body} />

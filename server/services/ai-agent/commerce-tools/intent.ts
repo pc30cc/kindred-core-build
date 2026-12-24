@@ -15,6 +15,7 @@
  * extraction call) if recall on more varied phrasing is needed later.
  */
 import type { ProductSearchFilters } from '../../../../shared/commerce/types.js';
+import { namesSomething } from '../../commerce/productIndex.js';
 
 export type CommerceIntent =
   | { kind: 'none' }
@@ -63,7 +64,7 @@ export const STORE_INFO_KEYWORDS = /(?:نام|اسم)\s*(?:این\s*)?فروشگ
 // missed the most obvious phrasing of all — «نظرات در مورد این محصول چیه».
 // The plural/compound forms are listed instead, which also keeps «نظرت چیه»
 // (the visitor asking the ASSISTANT's opinion) out of it.
-const REVIEW_KEYWORDS = /نظرات|نظرها|نظرهای|نظر مشتری|نظر کاربر|ریویو|reviews?|امتیاز|چند ستاره|ستاره گرفته|rating|yorumlar|yorumları|değerlendirme|kaç yıldız/i;
+const REVIEW_KEYWORDS = /نظرات|نظرها|نظرهای|نظر مشتری|نظر کاربر|نظر خریدار|ریویو|reviews?|امتیاز|چند ستاره|ستاره گرفته|rating|yorumlar|yorumları|(?:alıcı|müşteri) yorum|değerlendirme|kaç yıldız/i;
 const BROWSE_KEYWORDS = /چی\s*(?:دارید|دارین|داری)|چیا\s*(?:دارید|دارین)|چه\s*محصولات|لیست\s*محصولات|همه[\s\u200c]*محصولات|محصولات\s*(?:شما|تون|خودتون)|what\s+(?:do\s+you\s+)?(?:have|sell)|product\s+list|show\s+me\s+(?:your\s+)?products|neler var|ne satıyorsunuz|ürünleriniz|ürün listesi/i;
 // «دسته بندی», «دسته‌بندی» and «دسته‌بندی‌ها» — the space and the ZWNJ are
 // both ordinary spellings of the same word.
@@ -71,9 +72,9 @@ const CATEGORY_KEYWORDS = /دسته[\s\u200c]*بندی|دسته[\s\u200c]*ها\b
 const PRODUCT_INTENT_KEYWORDS = /محصول|کفش|لباس|قیمت|خرید|بخرم|می‌خوام|میخوام|می‌خواستم|میخواستم|معرفی کن|پیشنهاد|product|buy|price|recommend|looking for|ürün|fiyat|satın al|önerir misin|arıyorum/i;
 
 // «کیف چرمی چنده؟», "how much is the leather bag?", «deri çanta ne kadar?»: a price asked for without the word itself.
-// What sending costs, how long it takes, a phone number or what somebody owes is not a product.
+// What sending costs, how long it takes, the shop's phone number or what somebody owes is not a product.
 const PRICE_QUESTION = /چنده|چند\s*(?:است|هست|توم(?:ن|ان))|چقدره|how much (?:is|are|does|do|for)\b|what (?:does|do) .{1,60} cost|ne kadar(?!\s*s[üu]r)|kaç\s*(?:para|lira|tl)/i;
-const NOT_A_PRODUCT = /ارسال|حمل و نقل|پست(?!ان)|پیک|تحویل|مدت|ساعت چند|شماره|تلفن|تماس|بدهی|\bship|deliver|postage|\bowe\b|my balance|kargo|gönderim|teslimat|zaman|bor[cç]u|phone|telefon/i;
+const NOT_A_PRODUCT = /ارسال|حمل و نقل|پست(?!ان)|پیک|تحویل|مدت|ساعت چند|شماره|تلفن[\s\u200c]*(?:تون|تان|شما|فروشگاه)|تماس|بدهی|\bship|deliver|postage|\bowe\b|my balance|kargo|gönderim|teslimat|zaman|bor[cç]u|phone (?:number|no)\b|your phone\b|telefon(?:unuz| numara)/i;
 
 const MILLION_TOMAN_RE = /(\d+(?:[.,]\d+)?)\s*میلیون/;
 const THOUSAND_TOMAN_RE = /(\d+(?:[.,]\d+)?)\s*هزار/;
@@ -129,7 +130,8 @@ function extractAttributes(text: string): Record<string, string> {
   const sizeMatch = text.match(SIZE_RE);
   if (sizeMatch) attrs.size = sizeMatch[1] || sizeMatch[2];
   for (const [term, canonical] of Object.entries(COLOR_MAP)) {
-    if (/^[a-z]+$/.test(term) ? new RegExp(`\\b${term}\\b`, 'i').test(text) : text.includes(term)) {
+    // In small letters only: with a capital it is as often a name (James Brown, Black Friday).
+    if (/^[a-z]+$/.test(term) ? new RegExp(`\\b${term}\\b`).test(text) : text.includes(term)) {
       attrs.color = canonical;
       break;
     }
@@ -173,7 +175,8 @@ export function detectCommerceIntent(question: string): CommerceIntent {
   }
   if (hasAvailabilityWord) return { kind: 'get_availability', text };
 
-  if (PRODUCT_INTENT_KEYWORDS.test(scan) || (PRICE_QUESTION.test(scan) && !NOT_A_PRODUCT.test(scan)) || Object.keys(attrs).length > 0 || maxPrice) {
+  const asksForProduct = PRODUCT_INTENT_KEYWORDS.test(scan) || (PRICE_QUESTION.test(scan) && !NOT_A_PRODUCT.test(scan));
+  if ((asksForProduct && namesSomething(text)) || Object.keys(attrs).length > 0 || maxPrice) {
     return {
       kind: 'search_products',
       filters: {

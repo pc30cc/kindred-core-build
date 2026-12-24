@@ -4,7 +4,7 @@ const guide: PluginGuide = {
   benefits: [
     {
       title: 'Instagram Direct for the whole team',
-      body: 'Direct messages land in the Inbox and several people can answer at the same time, without sharing the Instagram password.',
+      body: 'Direct messages arrive in the Inbox, and several people can answer at the same time, without sharing the Instagram password.',
     },
     {
       title: 'Everyone sees who answers whom',
@@ -21,7 +21,7 @@ const guide: PluginGuide = {
   ],
   requirements: [
     'A professional Instagram account (Business or Creator). You do not need a Facebook Page.',
-    'A Facebook account registered at [Meta for Developers](https://developers.facebook.com/). If your Facebook is not in English, switch it to English for the set-up, so that the buttons have the names used here.',
+    'A Facebook account registered at [Meta for Developers](https://developers.facebook.com/). If your Facebook is not in English, switch it to English for the setup, so that the buttons have the names used here.',
     'A **Business portfolio**, which is your business’s account at Meta. If you have none, open [business.facebook.com](https://business.facebook.com/) and press **Create a business portfolio** in the menu at the top left.',
     'The addresses of your website’s privacy policy and terms of service. Meta asks for both, and the privacy policy has to say how someone can have their data deleted.',
     'A computer, if you have one at hand: copying several values between Meta’s pages and this one is hard on a phone.',
@@ -78,7 +78,7 @@ const guide: PluginGuide = {
         'In the app’s menu, go to **App settings**, then **Basic**.',
         'Next to **App secret**, press **Show** and copy the value. It lets us make sure that every message we receive really comes from Meta.',
         'On the same page, fill in and save **Privacy Policy URL**, **Terms of Service URL**, **User data deletion**, **App icon** (a square picture of 1024 × 1024 pixels) and **Category**.',
-        'For **User data deletion**, choose **Data deletion instructions URL**. If your privacy policy explains how data is deleted, its address will do.',
+        'For **User data deletion**, choose **Data deletion instructions URL**. If your privacy policy explains how data is deleted, you can enter its address there.',
         'Open **Publish** in the app’s menu, complete whatever is still on the list and press **Go live** (on some screens **Publish**). Until the app is published, Meta does not send customers’ messages.',
       ],
     },
@@ -177,7 +177,7 @@ const guide: PluginGuide = {
       body: 'No, only direct messages do. Answer comments in Instagram itself.',
     },
     {
-      title: 'Do my earlier direct messages come along?',
+      title: 'Do my earlier direct messages come in too?',
       body: 'No. Only messages that arrive after connecting come in. Earlier chats stay in the Instagram app.',
     },
     {

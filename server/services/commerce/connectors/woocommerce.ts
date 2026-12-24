@@ -231,7 +231,11 @@ export class WooCommerceConnector implements CommerceConnector {
     });
 
     if (res.status === 401 || res.status === 403) throw refusedByShop(res.status, res.json);
-    if (res.status === 404) throw new CommerceError('product_not_found', 'not found');
+    if (res.status === 404) {
+      // `found: false` is our plugin's word, of an order or a product; without it there is no such address.
+      const order = route.startsWith('/orders') && wire(res.json).found === false;
+      throw new CommerceError(order ? 'order_not_found' : 'product_not_found', 'not found');
+    }
     if (res.status >= 500) throw new CommerceError('commerce_live_unavailable', `plugin error: ${res.status}`);
     if (res.status >= 400) throw new CommerceError('commerce_invalid_response', `plugin rejected request: ${res.status}`);
 

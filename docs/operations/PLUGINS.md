@@ -96,7 +96,9 @@ The Super Admin's switches (Super Admin → Plugins) are about offering a
 plugin: they stop new set-ups. They do not stop what is already connected: its
 settings, check, repair and disconnecting stay usable, and only a new
 credential has to wait. One exception: the AI assistant reads no WHMCS or
-OpenCart shop while its plugin is switched off or under maintenance there.
+OpenCart shop while its plugin is switched off, under maintenance or without
+its AI switch there (`platformAllowsLiveReads`, within 15 s; the catalogue says
+so in `readsHeld`, and the plugin's page tells its owner).
 
 ## Messengers
 
@@ -298,21 +300,49 @@ No migration. A merge deploys the apps two at a time, so old and new ones run
 side by side for about a quarter of an hour. The new Channels Worker and
 Gateway work with the old Core; the new Core needs the new Worker for a reply
 with a file and its words, a long reply, X's sign-in and the registration of a
-WhatsApp number. So, at a quiet hour:
+WhatsApp number. So, at a quiet hour (the merge restarts LiveKit too, which
+ends the calls in progress):
 
 1. Coolify → Advanced → Auto Deploy off for WebYar's 25 (Core) and 24 (panel),
    and RESPOK's 32 and 33.
 2. Merge, and wait until 20 and 19 (Channels Worker, Gateway) have finished;
    RESPOK's are 36 and 31.
-3. Queue by hand: 25 and 32; when they run, 24 and 33; then 26 and 39 (the
+3. Look in each brand's database (reading only) that the new Worker reports
+   itself, since nothing can be connected without it
+   (`channels_worker_offline`), and that nothing is left half done:
+
+   ```sql
+   SELECT max(last_seen_at) FROM channel_worker_heartbeats; -- within two minutes
+   SELECT operation, status, count(*) FROM channel_provider_operations
+    WHERE status IN ('pending', 'running') GROUP BY 1, 2;
+   ```
+4. Queue by hand: 25 and 32; when they run, 24 and 33; then 26 and 39 (the
    commerce-sync workers, never deployed by a push).
-4. Auto Deploy on again for the four apps of step 1.
-5. Try each connected plugin once: a message in, a reply with a picture out,
+5. Auto Deploy on again for the four apps of step 1.
+6. Try each connected plugin once: a message in, a reply with a picture out,
    and "Check connection" of each store.
 
-Way back: the previous image of each app, Core and panel first, then the
-Worker. Once somebody has connected X with the new sign-in the Worker must not
-go back: the old one cannot read that credential, and X stands still.
+Way back: the previous image of each app, Core and panel first, then, with no
+operation open (the second query above), the Worker. Three things the old
+version does not know:
+
+- X's new sign-in. Once somebody has connected X with it the Worker must not go
+  back: the old one cannot read that credential, and X stands still.
+- A plugin that is switched off. It receives, answers and reads the store
+  again, and the old panel has no switch for it. Find them first, and tell
+  their owners:
+
+  ```sql
+  SELECT i.workspace_id, i.plugin_id FROM workspace_plugin_installations i
+   WHERE i.status = 'disabled' AND (
+     EXISTS (SELECT 1 FROM channel_integrations c WHERE c.installation_id = i.id
+                AND c.status <> 'disconnected' AND c.external_account_id IS NOT NULL)
+     OR EXISTS (SELECT 1 FROM commerce_connections s WHERE s.installation_id = i.id
+                AND s.revoked_at IS NULL));
+  ```
+- This version's words on a bot's buttons. A tap on the FAQ, help articles or
+  (Turkish) new chat button of a keyboard sent meanwhile arrives as an ordinary
+  message until the bot sends its next keyboard.
 
 What customers notice: the away message ("nobody is online") now really
 reaches the customers of the messengers, and with two or more visible

@@ -86,7 +86,7 @@ const guide: PluginGuide = {
       title: 'Değerleri buraya girin',
       body: [
         'Eklentiyi henüz kurmadıysanız önce bu sayfanın üstündeki **Kur** düğmesine basın. Sonra hesap kimliğini, erişim belirtecini ve **App secret** değerini bu sayfaya girin. **Facebook Sayfa kimliği** alanını boş bırakın.',
-        '**Bağla** düğmesine basın. Birkaç saniye sonra bu sayfa bağlandığını yazar ve kalan işleri gösterir.',
+        '**Bağla** düğmesine basın. Birkaç saniye sonra bu sayfada bağlantının kurulduğunu ve kalan adımları görürsünüz.',
       ],
       slot: 'connect',
     },
@@ -127,7 +127,7 @@ const guide: PluginGuide = {
     'Yalnızca bire bir direkt mesajlar gelir. Yorumlar, grup sohbetleri ve tepkiler Gelen Kutusu’na gelmez.',
     'Müşteriden metin ve 25 MB’a kadar fotoğraf, ses, video ve PDF gelir. Word, Excel ve zip dosyaları gelmez; sohbette yalnızca müşterinin bir dosya gönderdiği yazar.',
     'Müşterinin adı ve kullanıcı adı, ilk mesajından kısa bir süre sonra görünür. Instagram bunları bize vermezse siz **Kişiler** bölümünde bir ad yazana kadar müşteri adsız kalır.',
-    'Müşterinin paylaştığı gönderi, kendi görseli veya videosu olarak gelir. Hikâye ise yalnızca bağlantı olarak gelir, çünkü Instagram saklanmasına izin vermez; hikâye bitince bu bağlantı artık açılmaz.',
+    'Müşterinin paylaştığı gönderi, gönderideki görsel veya video olarak gelir. Hikâye ise yalnızca bağlantı olarak gelir, çünkü Instagram saklanmasına izin vermez; hikâye bitince bu bağlantı artık açılmaz.',
     'Gelen Kutusu’ndan 8 MB’a kadar JPG veya PNG görsel ve 25 MB’a kadar PDF gönderebilirsiniz.',
     'Instagram uzun mesajları kabul etmez. Yaklaşık 1.000 karakterden uzun bir yanıt, art arda birkaç mesaj olarak gider.',
     'Bir çalışma alanına bir Instagram hesabı bağlanır ve bir hesap yalnızca bir çalışma alanında çalışır.',
@@ -160,7 +160,7 @@ const guide: PluginGuide = {
     },
     {
       title: '**API setup with Unified login** sekmesini görmüyorsunuz',
-      body: 'Uygulamanız bir **Business portfolio** ile bağlı değildir. Meta’daki uygulamanızda **App settings**, ardından **Basic** sayfasına gidin ve **Business portfolio ownership** bölümünde işletme portföyünüzü ekleyin.',
+      body: 'Uygulamanız bir işletme portföyüne (**Business portfolio**) bağlı değildir. Meta’daki uygulamanızda **App settings**, ardından **Basic** sayfasına gidin ve **Business portfolio ownership** bölümünde işletme portföyünüzü ekleyin.',
     },
   ],
   faq: [
@@ -178,7 +178,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Önceki direkt mesajlarım buraya gelir mi?',
-      body: 'Hayır. Yalnızca bağladıktan sonra gelen mesajlar gelir. Önceki sohbetler Instagram uygulamasında kalır.',
+      body: 'Hayır. Burada yalnızca bağladıktan sonra gelen mesajları görürsünüz. Önceki sohbetler Instagram uygulamasında kalır.',
     },
     {
       title: 'Instagram uygulamasından da yanıt verebilir miyim?',

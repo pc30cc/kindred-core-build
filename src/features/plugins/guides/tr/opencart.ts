@@ -12,7 +12,7 @@ const guide: PluginGuide = {
     },
     {
       title: '“Siparişim nerede?” anında yanıtlanır',
-      body: 'Mağazanızda oturum açmış müşteri kendi sipariş ve iade durumunu sohbette öğrenir.',
+      body: 'Mağazanıza giriş yapmış müşteri kendi sipariş ve iade durumunu sohbette öğrenir.',
     },
     {
       title: 'Birden çok mağaza, tek panel',
@@ -72,7 +72,7 @@ const guide: PluginGuide = {
       title: 'Sohbeti mağazada gösterin',
       body: [
         'Modülde **Bu mağazada sohbet aracını göster** seçeneğini açın. Kendiliğinden kaydedilir.',
-        'Temanıza daha önce elle sohbet kodu eklediyseniz onu kaldırın. O kod durdukça asistan oturum açmış müşteriyi tanımaz.',
+        'Temanıza daha önce elle sohbet kodu eklediyseniz onu kaldırın. O kod durdukça asistan giriş yapmış müşteriyi tanımaz.',
         'Birden fazla mağazanız mı var? 4. ve 5. adımları her biri için yineleyin.',
       ],
     },
@@ -80,10 +80,10 @@ const guide: PluginGuide = {
   check: [
     'Bu sayfada mağaza **Sağlıklı** görünür. **Bağlantıyı kontrol et** düğmesi bunu o anda dener.',
     'Sitenizde sohbeti açıp ürünlerinizden birinin fiyatını sorun; örneğin “Deri çantanın fiyatı nedir?”',
-    'Siparişlere izin verdiyseniz mağazada bir müşteri olarak oturum açıp “Siparişim nerede?” diye sorun.',
+    'Siparişlere izin verdiyseniz mağazaya bir müşteri olarak giriş yapıp “Siparişim nerede?” diye sorun.',
   ],
   turnOff: [
-    'Yapay zekâ asistanı mağazayı okumayı hemen bırakır ve oturum açmış müşterileri artık tanımaz.',
+    'Yapay zekâ asistanı mağazayı okumayı hemen bırakır ve giriş yapmış müşterileri artık tanımaz.',
     'Yeniden açtığınızda tekrar bağlamanız gerekmez. Birden fazla mağazanız varsa her birini ayrı ayrı da açıp kapatabilirsiniz.',
     'Sohbet sitenizde görünmeye devam eder. Kaldırmak için OpenCart modülünde sohbet aracını kapatın.',
   ],
@@ -93,7 +93,7 @@ const guide: PluginGuide = {
     'İşi OpenCart’ta da tamamlayın: **Extensions → Extensions → Modules** sayfasında **{{module}}** yanındaki **Uninstall** düğmesine basın. 4.1 sürümünde ardından **Extensions → Installer** sayfasında paketin satırında önce **Uninstall**, sonra **Delete** düğmesine basın. O zamana kadar sohbet sitenizde kalır.',
   ],
   update: [
-    'Kendiliğinden: modülde **Otomatik güncelle** açık olduğu sürece yeni sürüm kendisi kurulur. **Güncellemeleri kontrol et** düğmesi o anda bakar.',
+    'Kendiliğinden: modülde **Otomatik güncelle** açık olduğu sürece yeni sürümü modül kendisi kurar. **Güncellemeleri kontrol et** düğmesi yeni sürüm olup olmadığına o anda bakar.',
     '3.0.5 sürümünde elle: yeni sürümü bu sayfadan indirip **Installer** sayfasında yükleyin; eskisinin yerini alır.',
     '4.1 sürümünde elle: yeni sürümü bu sayfadan indirin, örneğin barındırma panelinizin dosya yöneticisiyle sunucunuzdaki `extension/{{code}}/` klasörüne yükleyin ve orada eski dosyaların üzerine çıkarın. Sonra modülü bir kez açın.',
     'Güncellemek için modülü **Uninstall** ile kaldırmayın; bu, bütün mağazaların bağlantısını keser.',
@@ -105,7 +105,7 @@ const guide: PluginGuide = {
   limits: [
     'Her mağaza ayrı bağlanır. Bir çalışma alanına birden fazla OpenCart mağazası bağlayabilirsiniz.',
     'Asistan yalnızca okur. Sipariş vermez, iptal etmez, para iadesi yapmaz ve kupon oluşturmaz.',
-    'Sipariş bilgisi yalnızca mağazanızda oturum açmış müşteriye söylenir. Üye olmadan alışveriş yapan biri sohbette sipariş durumunu öğrenemez.',
+    'Sipariş bilgisi yalnızca mağazanıza giriş yapmış müşteriye söylenir. Üye olmadan alışveriş yapan biri sohbette sipariş durumunu öğrenemez.',
     'Sipariş yanıtları planınıza da bağlıdır. Planınız kapsamıyorsa bu sayfada yanında **Planınızda yok** yazar.',
     'OpenCart bir siparişin ödenip ödenmediğini ayrıca kaydetmez; asistan yalnızca siparişin kendi durumunu söyler.',
     'OpenCart’ta takip kodu için ayrı bir alan yoktur. Sipariş geçmişine kayıt eklerken kodu **Comment** alanına yazıp **Notify Customer** kutusunu işaretleyin; asistan onu o siparişin ayrıntılarıyla birlikte okur.',
@@ -114,7 +114,7 @@ const guide: PluginGuide = {
   ],
   privacy: [
     'Ürünler ve siparişler kopyalanmaz. Biri sorduğunda mağazadan okunur.',
-    'Oturum açmış müşterinin adı, e-postası ve telefonu sohbetle birlikte gelir; ekibiniz kiminle konuştuğunu bilir.',
+    'Giriş yapmış müşterinin adı, e-postası ve telefonu sohbetle birlikte gelir; ekibiniz kiminle konuştuğunu bilir.',
     'Yalnızca onayladığınız yorumlar okunur: puan, metin, tarih ve alıcının yazdığı ad. E-postası okunmaz.',
     'Şifreler ve kart bilgileri hiçbir zaman okunmaz. Bağlantı anahtarı şifrelenir.',
   ],
@@ -133,14 +133,14 @@ const guide: PluginGuide = {
     },
     {
       title: 'Bağlantı tamamlanmıyor',
-      body: 'Düğmeye basmanızdan onaya kadar on dakikanız var. Bu tarayıcıda panele giriş yapın ve modülden yeniden başlayın. Mesajda `storage` klasörü geçiyorsa barındırma şirketinizden onu yazılabilir yapmasını isteyin. Sonuç sayfasında `store_already_connected` yazıyorsa mağaza başka bir çalışma alanına bağlıdır; önce orada bağlantısını kesin.',
+      body: 'Düğmeye bastıktan sonra bağlantıyı onaylamak için on dakikanız var. Bu tarayıcıda panele giriş yapın ve modülden yeniden başlayın. Mesajda `storage` klasörü geçiyorsa barındırma şirketinizden onu yazılabilir yapmasını isteyin. Sonuç sayfasında `store_already_connected` yazıyorsa mağaza başka bir çalışma alanına bağlıdır; önce orada bağlantısını kesin.',
     },
     {
       title: 'Mağaza “Ulaşılamıyor” görünüyor',
       body: 'Sitenizi mobil veri kullanan bir telefonda açın; açılmalı ve bakım modunda olmamalı. Modülde **Asistan etkin** seçeneği açık olmalı. Site Cloudflare’in veya bir güvenlik duvarının arkasındaysa isteklerimize orada izin verin. Yurt dışından erişim de kapalı olmamalı. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın.',
     },
     {
-      title: 'Mağazanın adresinin değiştiğini söylüyor',
+      title: 'Mağazanın adresinin değiştiği yazıyor',
       body: 'Site başka bir adrese taşınmış veya bu, mağazanın bir kopyası. Modülde o mağazanın yanındaki **Yeniden bağlan** düğmesine basın.',
     },
     {
@@ -152,12 +152,12 @@ const guide: PluginGuide = {
       body: 'Modülde o mağaza için sohbet aracının açık olduğuna bakın. Panelde **Widget → Alan adları** bölümünde bir listeniz varsa mağazanın alan adı da orada olmalı. Son olarak temanın önbelleğini temizleyin.',
     },
     {
-      title: 'Asistan, oturum açmış müşteriden giriş yapmasını istiyor',
+      title: 'Asistan, giriş yapmış müşteriden yeniden giriş yapmasını istiyor',
       body: 'Ya daha önce elle eklediğiniz sohbet kodu hâlâ temadadır ya da sitenin önbelleği ona ziyaretçi sayfasını gösteriyordur. Kodu kaldırın ve hesap sayfalarını önbelleğin dışında tutun.',
     },
     {
       title: 'Asistan siparişler veya yorumlar hakkında yanıt vermiyor',
-      body: 'Her biri iki yerde açık olmalı: bu sayfada ve modülde (**Müşterinin kendi siparişlerini oku**, **Onaylı yorumları oku**). Modülde birini açtıktan sonra orada **Değişiklikleri kaydet**, burada **Bağlantıyı kontrol et** düğmesine basın. Siparişler için müşterinin mağazada oturum açmış olması da gerekir.',
+      body: 'Her biri iki yerde açık olmalı: bu sayfada ve modülde (**Müşterinin kendi siparişlerini oku**, **Onaylı yorumları oku**). Modülde birini açtıktan sonra orada **Değişiklikleri kaydet**, burada **Bağlantıyı kontrol et** düğmesine basın. Siparişler için müşterinin mağazaya giriş yapmış olması da gerekir.',
     },
   ],
   faq: [
@@ -167,7 +167,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Biri başkasının siparişini görebilir mi?',
-      body: 'Hayır. Yalnızca mağazanızda oturum açmış müşteriye kendi siparişi söylenir. Sohbete sipariş numarası veya e-posta yazmak yetmez.',
+      body: 'Hayır. Yalnızca mağazanıza giriş yapmış müşteriye kendi siparişi söylenir. Sohbete sipariş numarası veya e-posta yazmak yetmez.',
     },
     {
       title: 'Her şeyi mağaza tarafından geçici olarak durdurabilir miyim?',

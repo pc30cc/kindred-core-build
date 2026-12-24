@@ -62,14 +62,14 @@ const guide: PluginGuide = {
     'Yeniden açtığınızda bu arada gelen e-postalar da okunur. Tekrar giriş yapmanız gerekmez.',
   ],
   remove: [
-    'Yahoo Mail’inize erişimimiz silinir ve posta kutusu panelden kaldırılır.',
+    'Yahoo Mail’inize erişimimiz sona erer ve posta kutusu panelden kaldırılır.',
     'E-postalarınız Yahoo’da kalır. Buraya kopyalanmış olanlar da saklanır; ekleri planınızın depolama alanında yer tutmaya devam eder.',
-    'Uygulamamızı Yahoo’dan da kaldırmak için Yahoo hesabınızın güvenlik sayfasında **External connections** (Harici bağlantılar) bölümünü açın ve uygulamamızı oradan kaldırın.',
+    'Uygulamamızı Yahoo’dan da kaldırmak için Yahoo hesabınızın güvenlik sayfasında **External connections** (Harici bağlantılar) bölümünü açın ve oradan kaldırın.',
   ],
   limits: [
     'Bir çalışma alanına bir Yahoo kutusu bağlanır ve bir kutu yalnızca bir çalışma alanında çalışır.',
     'E-posta Kutusu bölümünü yalnızca bu çalışma alanının sahibi ve yöneticileri görür.',
-    'Bağlanınca yalnızca son 25 e-posta gelir. Sonrasında yaklaşık dakikada bir yeni e-postaya bakarız.',
+    'Bağlanınca yalnızca son 25 e-posta gelir. Sonrasında yeni e-posta gelip gelmediğine yaklaşık dakikada bir bakarız.',
     'Okundu işareti ve yıldızlar yalnızca panelde kalır, Yahoo’ya kaydedilmez.',
     'Yanıtlara dosya ekleyebilirsiniz; Yahoo bir e-postanın bütün ekleri için birlikte en fazla 25 MB kabul eder.',
     'Web panelinde yeni e-postaya şimdilik dosya, bilgi (Cc) veya gizli (Bcc) alıcı ekleyemez, tümünü yanıtlayamaz ve e-posta iletemezsiniz. Bunların hepsini {{brand}} mobil uygulamasında veya Yahoo’nun kendisinde yapabilirsiniz.',
@@ -77,22 +77,22 @@ const guide: PluginGuide = {
   ],
   privacy: [
     'Gelen kutunuzdaki yeni e-postalar, panelden gönderdikleriniz ve bunların ekleri, panelde okuyabilmeniz için sunucularımızda saklanır. Ekler planınızın depolama alanını kullanır.',
-    'Burada saklananlar, bağlantıyı kesseniz veya eklentiyi kaldırsanız da kalır. Silinmesini isterseniz destek ekibine yazın.',
-    'Yahoo’nun Spam klasörüne de bakarız ama oradan yalnızca buradaki konuşmalarınıza gelen yanıtları saklarız.',
-    'Yahoo’daki hiçbir e-postayı silmeyiz veya taşımayız.',
+    'Burada saklananlar, bağlantıyı kesseniz veya eklentiyi kaldırsanız da kalır. Silinmesini isterseniz destek ekibimizle iletişime geçin.',
+    'Yahoo’nun Spam klasörüne de bakarız ama oradan yalnızca buradaki yazışmalarınıza gelen yanıtları saklarız.',
+    'Yahoo’daki hiçbir e-postayı silmeyiz ve taşımayız.',
     'Erişim anahtarı şifrelenir ve kimseye gösterilmez.',
   ],
   problems: [
     {
       title: 'Yahoo bu uygulamanın e-postaya erişemeyeceğini söylüyor',
-      body: 'Bunu sizin değil, bizim düzeltmemiz gerekir. Lütfen destek ekibine yazın.',
+      body: 'Bunu sizin değil, bizim düzeltmemiz gerekir. Destek ekibimizle iletişime geçin.',
     },
     {
-      title: 'Giriş süresinin dolduğunu söylüyor',
+      title: 'Giriş süresinin dolduğu yazıyor',
       body: 'Giriş 15 dakika içinde, aynı tarayıcıda ve aynı panel hesabıyla tamamlanmalıdır. Bu sayfadan yeniden başlayın.',
     },
     {
-      title: 'Posta kutusunun başka bir çalışma alanında bağlı olduğunu söylüyor',
+      title: 'Posta kutusunun başka bir çalışma alanında bağlı olduğu yazıyor',
       body: 'Bir posta kutusu yalnızca bir çalışma alanında çalışır. Diğer çalışma alanındaki bağlantısını kesin veya buraya başka bir posta kutusu bağlayın.',
     },
     {

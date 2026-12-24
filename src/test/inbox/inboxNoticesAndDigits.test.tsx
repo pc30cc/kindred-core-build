@@ -127,8 +127,11 @@ describe('the attachment views speak the panel\'s language', () => {
   });
 
   it('a customer’s file that is still on its way is said, and only while it is', () => {
-    const said = (metadata: unknown) => render(<FileOnTheWay metadata={metadata} t={faT} />).container.textContent;
-    expect(said({ attachments: [{ fileId: 'a', status: 'stored' }, { fileId: 'b', status: 'pending' }] })).toBe('در حال دریافت…');
+    const said = (metadata: unknown, hoursAgo = 0) =>
+      render(<FileOnTheWay metadata={metadata} since={new Date(Date.now() - hoursAgo * 3_600_000).toISOString()} t={faT} />).container.textContent;
+    const waiting = { attachments: [{ fileId: 'a', status: 'stored' }, { fileId: 'b', status: 'pending' }] };
+    expect(said(waiting)).toBe('در حال دریافت…');
+    expect(said(waiting, 2)).toBe('');
     for (const over of [{ attachments: [{ status: 'stored' }, { status: 'failed' }] }, { attachments: ['a.pdf', null] }, { attachments: 'pending' }, {}, null]) {
       expect(said(over)).toBe('');
     }

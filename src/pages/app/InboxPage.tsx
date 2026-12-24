@@ -2596,7 +2596,7 @@ export default function InboxPage() {
                             </div>
                           );
                         })()}
-                        <FileOnTheWay metadata={msg.metadata} t={t} />
+                        <FileOnTheWay metadata={msg.metadata} since={msg.created_at} t={t} />
 
                         {(() => {
                           // Quoted replies arrive as leading "> author: text" lines.

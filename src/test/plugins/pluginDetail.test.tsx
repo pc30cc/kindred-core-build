@@ -374,16 +374,23 @@ describe('connected', () => {
   });
 
   it.each([
-    ['telegram', 'Telegram', 'messaging', text.notice.connectedBlocked.body],
+    ['telegram', 'Telegram', 'messaging', false, text.notice.connectedBlocked.title, text.notice.connectedBlocked.body],
     // The assistant reads no WHMCS meanwhile: nothing is said to keep working.
-    ['whmcs', 'WHMCS', 'whmcs', text.notice.connectedBlocked.bodyStore],
-  ] as const)('%s: keeps what is connected manageable while the platform takes no new connection', async (id, provider, name, body) => {
-    open(id, 'active', { over: { blockedReason: 'maintenance_mode' } });
-    await screen.findByText(text.notice.connectedBlocked.title);
+    ['whmcs', 'WHMCS', 'whmcs', true, text.notice.readsHeld.title, text.notice.readsHeld.bodyBlocked],
+  ] as const)('%s: keeps what is connected manageable while the platform takes no new connection', async (id, provider, name, readsHeld, title, body) => {
+    open(id, 'active', { over: { blockedReason: 'maintenance_mode', readsHeld } });
+    await screen.findByText(fill(title, { name: provider }));
     screen.getByText(`${fill(text.errors.maintenance_mode.title, { provider })}. ${body}`);
     expect(screen.getByTestId('panel').textContent).toBe(`${name} setup (closed)`);
     expect(screen.getByRole('switch').getAttribute('aria-disabled')).toBeNull();
     expect(screen.getByRole('button', { name: text.remove.action })).toBeTruthy();
+  });
+
+  it('says that the assistant is kept from a connected store, also when nothing else is held back', async () => {
+    open('opencart', 'active', { over: { readsHeld: true } });
+    await screen.findByText(fill(text.notice.readsHeld.title, { name: 'OpenCart' }));
+    screen.getByText(text.notice.readsHeld.body);
+    screen.getByRole('link', { name: text.notice.contactSupport });
   });
 
   it('says why it cannot be switched on again, instead of offering what would be refused', async () => {
@@ -444,11 +451,16 @@ describe('out of reach', () => {
   });
 
   it.each([
-    ['maintenance', 'maintenance_mode'], ['unavailable', 'not_configured'], ['coming_soon', 'coming_soon'],
-  ] as const)('%s: says why', async (state, reason) => {
-    open('gmail', state);
-    await screen.findByText(fill(text.errors[reason].title, { provider: 'Gmail' }));
+    ['maintenance', 'maintenance_mode', false], ['coming_soon', 'coming_soon', false],
+    // Only our side can put these right.
+    ['unavailable', 'not_configured', true], ['unavailable', 'disabled_by_platform', true], ['unavailable', 'not_installable', true],
+    ['paused', 'disabled_by_platform', true],
+  ] as const)('%s, %s: says why, with a way to our support: %s', async (state, reason, support) => {
+    open('gmail', state, { over: { blockedReason: reason } });
+    await screen.findByText(new RegExp(fill(text.errors[reason].title, { provider: 'Gmail' })));
     expect(screen.queryByRole('button', { name: text.install.action })).toBeNull();
+    const link = screen.queryByRole('link', { name: text.notice.contactSupport });
+    expect(link?.getAttribute('href').startsWith('mailto:') ?? false).toBe(support);
   });
 });
 

@@ -63,8 +63,8 @@ const guide: PluginGuide = {
   ],
   remove: [
     'Our access to your Yahoo Mail is deleted and the mailbox leaves the panel.',
-    'Your emails stay at Yahoo. The copies already made here are kept too, and their attachments still count towards your plan’s storage.',
-    'To remove our app at Yahoo as well, open **External connections** on your Yahoo account’s security page and remove our app there.',
+    'Your emails stay at Yahoo. The copies already made here are kept too, and their attachments still count toward your plan’s storage.',
+    'To remove our app at Yahoo as well, open **External connections** on your Yahoo account’s security page and remove it there.',
   ],
   limits: [
     'A workspace holds one Yahoo mailbox, and a mailbox works in one workspace only.',
@@ -78,7 +78,7 @@ const guide: PluginGuide = {
   privacy: [
     'New emails of your inbox, the emails you send from the panel and the attachments of both are stored on our servers so that you can read them in the panel. The attachments use your plan’s storage.',
     'What is stored here stays after you disconnect or remove the plugin. If you want it deleted, contact support.',
-    'We also look into Yahoo’s Spam folder, but keep only replies to conversations you already have here.',
+    'We also look in Yahoo’s Spam folder, but keep only replies to conversations you already have here.',
     'We never delete or move an email at Yahoo.',
     'The access key is encrypted and never shown to anyone.',
   ],
@@ -101,7 +101,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'The email came without its attachment',
-      body: 'Your plan’s storage is full, so the attachment was not copied; it is still at Yahoo. To receive attachments here again, delete files you no longer need in the Knowledge Base or move to a larger plan.',
+      body: 'Your plan’s storage is full, so the attachment was not copied; it is still at Yahoo. To receive attachments here again, delete files from the Knowledge Base that you no longer need, or move to a larger plan.',
     },
     {
       title: 'It says it cannot tell whether an email was sent',

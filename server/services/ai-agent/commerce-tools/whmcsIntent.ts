@@ -58,7 +58,9 @@ export function normalizeForIntent(input: string): string {
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[يى]/g, 'ی')
     .replace(/ك/g, 'ک')
-    .replace(/[ًٌٍَُِّْٰ]/g, '')
+    // The marks over a letter, the «ٔ» of «دامنهٔ من» with them, whichever way it is typed.
+    .replace(/ۀ/g, 'ه')
+    .replace(/[\u064b-\u0652\u0654\u0670]/g, '')
     // ZWNJ joins a word with its suffix: «سرویس‌هام» and «سرویسهام» are one token.
     .replace(/‌/g, '')
     .replace(/[‍‎‏]/g, '')
@@ -115,7 +117,7 @@ const RESOURCE_STEMS: Record<WhmcsResource, { fa: string[]; tr: string[]; en: st
     en: ['domain'],
   },
   invoices: {
-    fa: ['فاکتور', 'صورتحساب', 'قبض', 'بدهی', 'بدهکاری'],
+    fa: ['فاکتور', 'صورتحساب', 'قبض', 'بدهی', 'بدهکار'],
     tr: ['fatura', 'borç', 'borc'],
     en: ['invoice', 'bill'],
   },
@@ -151,7 +153,7 @@ const RESOURCE_PHRASES: Array<[RegExp, WhmcsResource]> = [
 
 const EN_POSSESSIVE = /(?:^| )(?:my|mine|i have|do i|am i|i owe|i paid|my account|i need to pay|i have to pay)(?: |$|\?)/;
 const FA_POSSESSIVE_WORDS = /(?:^| )(?:من|مال من|حسابم|اکانتم|حساب کاربریم|پنلم)(?: |$)/;
-const TR_POSSESSIVE_WORDS = /(?:^| )(?:benim|hesabım|hesabim|alan ?adım|alan ?adlarım|alan ?adımı|alan ?adlarımı)(?: |$)/;
+const TR_POSSESSIVE_WORDS = /(?:^| )(?:benim|hesabım|hesabim|alan ?ad(?:lar)?ım(?:ı|ın)?)(?: |$)/;
 
 /** Account-state words: asking about these only makes sense for something the visitor owns. */
 const ACCOUNT_SIGNAL = /تمدید|منقضی|انقضا|سررسید|سر ?رسید|معلق|تعلیق|ساسپند|وضعیت|پرداخت|بدهکار|مانده|سر رسید|renew|expir|due|suspend|status|unpaid|overdue|balance|outstanding|yenile|sona er|vade|askı|askiya|durum|ödeme|odeme|bakiye/;

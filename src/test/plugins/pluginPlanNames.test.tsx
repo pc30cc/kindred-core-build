@@ -14,7 +14,7 @@ import { TRANSLATIONS } from './pluginsPages';
 
 vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ features: { bale: true } }) }));
 
-const PLAN_KEYS = ['telegram', 'bale', 'whatsapp', 'instagram', 'x', 'gmail', 'yahoomail', 'commerce', 'commerce_orders', 'commerce_customer_history'];
+const PLAN_KEYS = ['telegram', 'bale', 'whatsapp', 'instagram', 'x', 'gmail', 'commerce', 'commerce_orders', 'commerce_customer_history'];
 
 function cardOf(keys: string[], locale: Locale = 'en'): (string | null)[] {
   render(
@@ -37,6 +37,10 @@ describe('the plugins on a plan card', () => {
   });
 
   it('leave out what does nothing without its module', () => {
-    expect(cardOf(['gmail', 'yahoomail', 'commerce_orders', 'commerce_customer_history'])).toEqual([]);
+    expect(cardOf(['gmail', 'commerce_orders', 'commerce_customer_history'])).toEqual([]);
+  });
+
+  it('leave Yahoo Mail out: nobody can have it for now', () => {
+    expect(cardOf(['yahoomail', 'email_inbox'])).toEqual([]);
   });
 });

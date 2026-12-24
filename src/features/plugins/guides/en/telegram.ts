@@ -4,7 +4,7 @@ const guide: PluginGuide = {
   benefits: [
     {
       title: 'Telegram next to your other chats',
-      body: 'Every message a customer sends to your bot lands in the Inbox, and the team answers from there. No more passing one phone around.',
+      body: 'Every message a customer sends to your bot arrives in the Inbox, and the team answers from there. No more passing one phone around.',
     },
     {
       title: 'Under your own name',
@@ -93,7 +93,7 @@ const guide: PluginGuide = {
   ],
   remove: [
     'The bot is disconnected from this workspace and its token is deleted from our servers.',
-    'Earlier chats and messages stay in the Inbox. The bot’s settings and texts are kept too, so you do not write them again if you connect it later.',
+    'Earlier chats and messages stay in the Inbox. The bot’s settings and texts are kept too, so you do not have to write them again if you connect it later.',
     'The bot itself is not deleted on Telegram. If you no longer want it, send `/deletebot` to BotFather. That cannot be undone.',
   ],
   limits: [
@@ -132,7 +132,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'The chat says a customer’s file could not be received',
-      body: 'It was larger than 20 MB, its type is not accepted, or your plan’s storage is full. The message itself says which. Ask the customer to send the file as an image or a smaller PDF. If the storage is full, choose a larger plan or delete files you no longer need under **Files** in the **Knowledge Base**.',
+      body: 'It was larger than 20 MB, its type is not accepted, or your plan’s storage is full. The message itself says which. Ask the customer to send the file as an image or a smaller PDF. If the storage is full, choose a larger plan, or go to **Files** in the **Knowledge Base** and delete what you no longer need.',
     },
   ],
   faq: [

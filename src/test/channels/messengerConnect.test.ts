@@ -766,8 +766,11 @@ describe('a WhatsApp number', () => {
 
     meta.answers[`GET ${BUSINESS}/subscribed_apps`] = () => ({ data: [] });
     expect((await drive(ask('whatsapp', 'diagnostics'))).body).toMatchObject({ accountSubscribed: false });
+    expect((await status('whatsapp')).integration.problem).toBe('webhook_not_confirmed');
     meta.answers[`GET ${NUMBER}`] = () => metaError(190);
     expect((await drive(ask('whatsapp', 'diagnostics'))).body).toMatchObject({ probeStatus: 'failed', probeError: 'whatsapp_190' });
+    // Not only in the answer to the button: the plugin is no longer said to work.
+    expect((await status('whatsapp')).integration).toMatchObject({ status: 'connected', problem: 'credential_rejected' });
     expect((await drive(ask('whatsapp', 'reconnect'))).body).toMatchObject({ reason: 'whatsapp_190' });
     expect((await status('whatsapp')).integration).toMatchObject({ status: 'error', problem: 'whatsapp_190' });
   });

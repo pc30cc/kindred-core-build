@@ -23,7 +23,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
     },
     account: {
       title: 'Bağlı hesap',
-      open: 'Aç',
+      open: 'Hesaba git',
       name: 'Adı',
       lastOutbound: 'Son gönderilen mesaj',
       link: 'Müşterileriniz için bağlantı',
@@ -43,7 +43,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
       unsigned: 'App secret olmadan bir mesajın gerçekten Meta’dan geldiğini kontrol edemeyiz. “Yeni bilgileri gir” düğmesiyle ekleyin.',
     },
     care: {
-      title: 'Bağlantının bakımı',
+      title: 'Bağlantı yönetimi',
       hint: 'Mesajlar gelmiyorsa önce “Bağlantıyı kontrol et” düğmesine, sorun çıkarsa “Onar” düğmesine basın.',
       check: 'Bağlantıyı kontrol et',
       repair: 'Onar',
@@ -55,7 +55,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
         unknown: '{{provider}} henüz yanıt vermedi. Bir dakika sonra yeniden kontrol edin.',
       },
       registered: 'Mesajlar doğru adrese gönderiliyor.',
-      confirmed: 'Meta geri çağırma adresimizi biliyor.',
+      confirmed: 'Geri çağırma adresimiz Meta’da kayıtlı.',
       number: 'Numara kayıtlı.',
       account: 'Meta bu hesabın mesajlarını bize gönderiyor.',
       waiting: '{{provider}} tarafında bekleyen mesaj: {{count}}. Genellikle birkaç dakika içinde gelir.',
@@ -68,7 +68,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
       token: 'Belirteci değiştir',
       tokenHint: 'Aynı botun yeni belirtecini girin. Sohbetleriniz ve ayarlarınız kalır.',
       details: 'Yeni bilgileri gir',
-      detailsHint: 'Aynı hesabın tüm bilgilerini yeniden girin; örneğin yeni bir belirteç oluşturduysanız. Sohbetleriniz ve ayarlarınız kalır.',
+      detailsHint: 'Örneğin yeni bir belirteç oluşturduysanız aynı hesabın tüm bilgilerini yeniden girin. Sohbetleriniz ve ayarlarınız kalır.',
       signIn: 'Yeniden giriş yap',
       signInHint: '{{provider}} sayfasında aynı hesapla giriş yapın. Sohbetleriniz ve ayarlarınız kalır.',
       switchesOn: '{{provider}} şu anda kapalı; yeniden bağlandığında açılır.',
@@ -86,7 +86,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
       done: '{{provider}} bağlantısı kesildi.',
     },
     ai: {
-      title: 'Önce kim yanıtlasın',
+      title: 'Önce kim yanıtlasın?',
       team: 'Yalnızca ekip',
       teamHint: 'Tüm mesajlar doğrudan operatörlerinize gider.',
       assistant: 'Önce yapay zekâ asistanı',
@@ -158,7 +158,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
       next: '“Sonraki sayfa” düğmesi',
     },
     menu: {
-      entries: 'Menüde neler var',
+      entries: 'Menüde neler var?',
       opens: {
         ai: 'Önce yapay zekâ asistanı yanıtlıyorsa müşteriyi kendisi karşılar. Müşteri menüyü `/new` yazarak açar.',
         start: 'Müşteri **Start** (Başlat) düğmesine basınca veya `/menu` yazınca menü açılır.',
@@ -189,10 +189,10 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
     },
     profile: {
       title: '{{provider}} profiliniz',
-      hint: 'Burada kaydettikleriniz {{provider}} içinde değişir. Boş bıraktığınız alan orada hiçbir şeyi değiştirmez.',
-      hintBot: 'Burada kaydettikleriniz {{provider}} içinde değişir. Bir açıklamayı boşaltırsanız orada da silinir. Ad boş bırakılamaz.',
-      save: '{{provider}} içinde kaydet',
-      delay: 'Herkesin {{provider}} içinde görmesi birkaç dakika sürebilir.',
+      hint: 'Burada kaydettikleriniz {{provider}} profilinize yansır. Boş bıraktığınız alan orada hiçbir şeyi değiştirmez.',
+      hintBot: 'Burada kaydettikleriniz {{provider}} profilinize yansır. Bir açıklamayı boşaltırsanız orada da silinir. Ad boş bırakılamaz.',
+      save: '{{provider}} profiline kaydet',
+      delay: 'Değişikliğin {{provider}} içinde herkese görünmesi birkaç dakika sürebilir.',
       putBack: '“{{field}}” boş olamaz; önceki metin geri geldi.',
     },
     save: {
@@ -325,7 +325,7 @@ export const pluginsChannelsTr: typeof pluginsChannelsEn = {
   x: {
     name: 'X (Twitter)',
     description: 'İşletmenizin X hesabına gelen direkt mesajları Gelen Kutusu’ndan yanıtlayın. Mesaj okuma ve gönderme ücretini X alır.',
-    afterDisconnect: 'X’teki uygulamanız ve krediniz kalır. Erişimi tamamen kapatmak için uygulamayı X hesabınızın ayarlarından kaldırın.',
+    afterDisconnect: 'X’teki uygulamanız ve krediniz kalır. Erişimi tamamen geri almak için uygulamayı X hesabınızın ayarlarından kaldırın.',
     address: {
       label: 'Geri dönüş adresi',
       hint: 'X uygulamanızda **Callback URI / Redirect URL** alanına hiçbir şeyini değiştirmeden yapıştırın.',

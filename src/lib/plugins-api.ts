@@ -93,6 +93,8 @@ export interface PluginCatalogItem {
   blockedReason: PluginBlockReason | null;
   /** What is connected: one entry, or one per store. */
   accounts: PluginAccount[];
+  /** The platform's own switches keep the assistant from reading the connected store. Absent in an older answer. */
+  readsHeld?: boolean;
   /** What a plan must have for it. */
   planKeys: { channel: string | null; modules: string[] };
 }

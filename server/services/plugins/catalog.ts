@@ -11,6 +11,7 @@ import { PLUGIN_REGISTRY } from '../../plugins/registry.js';
 import { isChannelAllowedInEdition } from '../../../shared/edition.js';
 import { pluginStateOf, type PluginAccount, type PluginBlockReason, type PluginState } from '../../../shared/plugins/state.js';
 import { planStopsActive } from '../billing/planStops.js';
+import { platformAllowsLiveReads, providerProfile } from '../commerce/providers.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
 import { listPluginAccounts } from './accounts.js';
 import { isStoppedByPlan, planBlockOf, planKeysOf, platformBlockOf, pluginPlanReader, type PluginPlanKeys } from './availability.js';
@@ -28,6 +29,8 @@ export type PluginCatalogItem = ReturnType<typeof toCatalogEntry> & {
   blockedReason: PluginBlockReason | null;
   /** What is connected: one entry, or one per store. */
   accounts: PluginAccount[];
+  /** The platform's own switches keep the assistant from reading what is connected (a store that answers it live). */
+  readsHeld: boolean;
   /** What a plan must have for it, to name the plan that does. */
   planKeys: PluginPlanKeys;
 };
@@ -76,6 +79,7 @@ export async function listPluginCatalog(config: ServerConfig, workspaceId: strin
         }),
         blockedReason,
         accounts,
+        readsHeld: accounts.length > 0 && def.category === 'commerce' && !providerProfile(def.id).catalogSync && !platformAllowsLiveReads(state),
         planKeys: planKeysOf(def),
       };
     }),

@@ -40,7 +40,7 @@ const guide: PluginGuide = {
       title: 'Kredi satın alın',
       body: [
         'X konsolunda **Billing**, ardından **Credits** sayfasına gidin ve kredi alın. Kredi olmadan hiçbir mesaj okunmaz ve gönderilmez.',
-        'X, okunan her mesaj için (kendi yanıtlarınız dahil) yaklaşık 0,01 doları, gönderilen her mesaj için yaklaşık 0,015 doları kredinizden düşer.',
+        'X, okunan her mesaj için (kendi yanıtlarınız dahil) kredinizden yaklaşık 0,01 dolar, gönderilen her mesaj için yaklaşık 0,015 dolar düşer.',
         'Aynı yerde her dönem için bir harcama sınırı (**Spending limit**) koyabilirsiniz.',
       ],
     },
@@ -66,8 +66,8 @@ const guide: PluginGuide = {
       title: 'Direkt mesajları herkese açın',
       body: [
         'X uygulamasında, işletmenizin hesabıyla **Settings and privacy** (Ayarlar ve gizlilik), **Privacy and safety** (Gizlilik ve güvenlik), ardından **Direct Messages** (Direkt Mesajlar) bölümüne gidin. Yeni sürümlerde bu bölümün adı **Chat** (Sohbet).',
-        'Herkesin size yazabilmesini sağlayın: **Allow message requests from everyone** (herkesten mesaj isteğine izin ver) seçeneğini açın ya da **Allow message requests from** altında **Everyone** (Herkes) seçeneğini seçin. Yoksa takip etmediğiniz kişiler size yazamaz.',
-        'X bu hesapta X Chat için bir şifre (passcode) oluşturmanızı isterse oluşturmayın; şifreli mesajları Gelen Kutusu’na ulaşmaz.',
+        'Herkesin size yazabilmesini sağlayın: **Allow message requests from everyone** (herkesten mesaj isteğine izin ver) seçeneğini açın ya da **Allow message requests from** altında **Everyone** (Herkes) seçeneğini seçin. Aksi hâlde takip etmediğiniz kişiler size yazamaz.',
+        'X bu hesapta X Chat için bir şifre (passcode) oluşturmanızı isterse oluşturmayın; X Chat’in şifreli mesajları Gelen Kutusu’na ulaşmaz.',
       ],
     },
     {
@@ -90,7 +90,7 @@ const guide: PluginGuide = {
   check: [
     'Bu sayfanın üstünde **Etkin** durumunu, **Bağlantı** bölümünde de X hesabınızı görürsünüz.',
     'Deneme mesajı bir iki dakika içinde Gelen Kutusu’na geldi.',
-    'Gelen Kutusu’ndan yazdığınız yanıt X’te aynı konuşmaya ulaştı.',
+    'Gelen Kutusu’ndan yazdığınız yanıt X’te aynı sohbete ulaştı.',
   ],
   turnOff: [
     'Yeni mesajlar okunmaz ve buradan yanıt gitmez; ne ekipten ne de yapay zekâ asistanından. X krediniz de kullanılmaz.',
@@ -100,13 +100,13 @@ const guide: PluginGuide = {
   remove: [
     'X hesabının bu çalışma alanıyla bağlantısı kesilir ve erişim anahtarları sunucularımızdan silinir.',
     'Önceki sohbetler, mesajlar ve ayarlarınız kalır. X’te de hiçbir şey silinmez.',
-    'X’teki uygulamanız ve krediniz kalır. Erişimi tamamen kapatmak için uygulamayı [X’in bağlı uygulamalar sayfasından](https://x.com/settings/connected_apps) kaldırın.',
+    'X’teki uygulamanız ve krediniz kalır. Erişimi tamamen geri almak için uygulamayı [X’in bağlı uygulamalar sayfasından](https://x.com/settings/connected_apps) kaldırın.',
   ],
   limits: [
-    'Şifreli X Chat mesajları bu yolla gelmez. 1 Ocak 2027’den itibaren iki taraf da X Chat’i kurmuşsa bire bir konuşma şifrelenir ve mesajları Gelen Kutusu’na ulaşmaz. X Chat’i hiç kurmamış bir hesap normal direkt mesajlarda kalır.',
+    'Şifreli X Chat mesajları bu yolla gelmez. 1 Ocak 2027’den itibaren iki taraf da X Chat’i kurmuşsa bire bir sohbet şifrelenir ve mesajları Gelen Kutusu’na ulaşmaz. X Chat’i hiç kurmamış bir hesap, normal direkt mesajları kullanmaya devam eder.',
     'X, uygulamanın sahibinden okunan her mesaj için (kendi yanıtlarınız dahil) yaklaşık 0,01 dolar, gönderilen her mesaj için yaklaşık 0,015 dolar alır. Yeni bir mesaj gelip gelmediğini görmek için son mesajları yeniden okuruz ve X bunları her gün bir kez daha ücretlendirir: mesajsız bir günde yaklaşık 0,01 dolar, mesaj gelen bir günde en fazla yaklaşık 0,10 dolar. Bunu bize değil, X’e ödersiniz.',
     'Her hesap 15 dakikada en fazla 15, günde en fazla 1.440 mesaj gönderebilir. Bu, X’in koyduğu sınırdır.',
-    'Yeni mesajlara yaklaşık dakikada bir bakarız; bu yüzden diğer mesajlaşma uygulamalarından biraz geç gelirler.',
+    'Yeni mesajlara yaklaşık dakikada bir bakarız; bu yüzden mesajlar diğer mesajlaşma uygulamalarına göre biraz geç gelir.',
     'X direkt mesajlarında düğme yoktur; bu yüzden diğer mesajlaşma uygulamalarındaki soru ve yardım makaleleri menüsü burada bulunmaz.',
     'Gelen Kutusu’ndan 5 MB’a kadar görseller görsel olarak gider. Diğer dosyalar mesajın içinde, 30 gün geçerli bir bağlantı olarak gönderilir.',
   ],
@@ -118,7 +118,7 @@ const guide: PluginGuide = {
   problems: [
     {
       title: '**X ile devam et** düğmesine basınca hata görüyorsunuz',
-      body: 'X uygulamanızdaki geri dönüş adresi bu sayfadakiyle aynı değildir ya da **Client ID** ve **Client Secret** doğru kopyalanmamıştır. Adresi yeniden kopyalayın, değiştirmeden **User authentication settings** içine yapıştırın (3. adım) ve kaydedin. Ardından iki değeri de yeniden girin. Alanlarını görmüyorsanız **Başka bir uygulama kullan** düğmesine basın.',
+      body: 'X uygulamanızdaki geri dönüş adresi bu sayfadakiyle aynı değildir ya da **Client ID** ve **Client Secret** doğru kopyalanmamıştır. Adresi yeniden kopyalayın, değiştirmeden **User authentication settings** içine yapıştırın (3. adım) ve kaydedin. Ardından iki değeri de yeniden girin. Alanları görmüyorsanız **Başka bir uygulama kullan** düğmesine basın.',
     },
     {
       title: 'Bağlanmıyor ve X uygulamanızın gerekli erişimi olmadığı yazıyor',
@@ -130,7 +130,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Biri yazmış, ama mesajı Gelen Kutusu’nda yok',
-      body: 'İki dakika bekleyin. Yine gelmezse ya o konuşma X Chat ile şifrelenmiştir ve buradan geçmez ya da X bu kişinin size yazmasına izin vermemiştir. X’in ayarlarında herkesin size yazabildiğinden emin olun (5. adım).',
+      body: 'İki dakika bekleyin. Yine gelmezse ya o sohbet X Chat ile şifrelenmiştir ve buradan geçmez ya da X bu kişinin size yazmasına izin vermemiştir. X’in ayarlarında herkesin size yazabildiğinden emin olun (5. adım).',
     },
     {
       title: 'Yanıtınız birine ulaşmıyor',
@@ -144,7 +144,7 @@ const guide: PluginGuide = {
   faq: [
     {
       title: 'Şifreli X Chat mesajları da gelir mi?',
-      body: 'Hayır. 1 Ocak 2027’den itibaren siz ve müşteri X Chat’i kurduysanız konuşmanız şifrelenir ve mesajları bu yolla gelmez. İşletme hesabında X Chat için şifre oluşturmayın. Daha önce oluşturduysanız bu mesajları yalnızca X’in kendisinde görürsünüz.',
+      body: 'Hayır. 1 Ocak 2027’den itibaren siz ve müşteri X Chat’i kurduysanız sohbetiniz şifrelenir ve mesajları bu yolla gelmez. İşletme hesabında X Chat için şifre oluşturmayın. Daha önce oluşturduysanız bu mesajları yalnızca X’in kendisinde görürsünüz.',
     },
     {
       title: 'Ne kadar tutar?',
@@ -152,11 +152,11 @@ const guide: PluginGuide = {
     },
     {
       title: 'Uygulamayı neden kendim oluşturuyorum?',
-      body: 'Çünkü X, mesajların ücretini uygulamanın sahibinden alır. Böylece yalnızca kendi hesabınızın masrafını ödersiniz ve erişimi istediğiniz an kapatırsınız.',
+      body: 'Çünkü X, mesajların ücretini uygulamanın sahibinden alır. Böylece yalnızca kendi hesabınızın masrafını ödersiniz ve erişimi istediğiniz an geri alabilirsiniz.',
     },
     {
-      title: 'Bağlamadan önceki mesajlar da gelir mi?',
-      body: 'Hayır. Yalnızca bağladıktan sonra gelen mesajlar gelir.',
+      title: 'Önceki direkt mesajlarım buraya gelir mi?',
+      body: 'Hayır. Burada yalnızca bağladıktan sonra gelen mesajları görürsünüz.',
     },
     {
       title: 'Yapay zekâ asistanı X’te de yanıt verir mi?',

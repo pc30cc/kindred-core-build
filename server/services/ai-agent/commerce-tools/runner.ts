@@ -29,7 +29,7 @@ import { resolveConversationConnection, withCommerceConnector, assertPermission,
 import { isDirectProvider } from '../../commerce/providers.js';
 import { recordNoStoreCall } from '../../commerce/metrics.js';
 import { runDirectCommerceStage } from './directRunner.js';
-import { searchIndexedProducts, listIndexedCategories, buildSearchTerms, type IndexedProductRow } from '../../commerce/productIndex.js';
+import { searchIndexedProducts, listIndexedCategories, namesSomething, type IndexedProductRow } from '../../commerce/productIndex.js';
 import { detectCommerceIntent, detectFollowUp } from './intent.js';
 import { MAX_COMMERCE_CALLS_PER_TURN, MAX_RESULTS_PER_TOOL, COMMERCE_TOOL_DEADLINE_MS } from './limits.js';
 import { randomUUID } from 'node:crypto';
@@ -253,11 +253,12 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
      * in a message name something the shop stocks, it is a product question,
      * whatever verb it was asked with. It is self-limiting — a message that
      * matches nothing adds nothing — and it costs one bounded index query.
-     * An owner who switched products off has no catalogue to ask.
+     * An owner who switched products off has no catalogue to ask, and a
+     * message that names nothing («این چنده؟») would only match its fillers.
      */
     let intent = keywordIntent;
     if (intent.kind === 'none') {
-      if (connection.permissions?.products !== true || !buildSearchTerms(input.question).length) return empty;
+      if (connection.permissions?.products !== true || !namesSomething(input.question)) return empty;
       const probeStartedAt = Date.now();
       const { rows } = await searchIndexedProducts(config, connection.id, { text: input.question, limit: MAX_RESULTS_PER_TOOL })
         .catch(() => ({ rows: [] as IndexedProductRow[] }));

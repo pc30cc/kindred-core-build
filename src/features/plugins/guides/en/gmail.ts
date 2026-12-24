@@ -62,7 +62,7 @@ const guide: PluginGuide = {
     'The test email appeared in the panel within a minute, and your reply reached the sender.',
   ],
   turnOff: [
-    'This mailbox closes in the panel: no email is read or sent, and new email is not announced.',
+    'This mailbox closes in the panel: no email is read or sent, and you get no notifications about new email.',
     'Emails keep arriving in your Gmail as always. Nothing is lost.',
     'The permission is kept, so switching it on again works without signing in.',
   ],
@@ -108,7 +108,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'It worked, and now it says access was withdrawn',
-      body: 'This usually follows a changed Google password, or our access being removed in the Google account. Press **Reconnect** and choose the same mailbox. If it happens again within days, contact support.',
+      body: 'This usually happens after the Google password was changed or our access was removed in the Google account. Press **Reconnect** and choose the same mailbox. If it happens again within days, contact support.',
     },
     {
       title: 'An email is in Gmail but not in the panel',

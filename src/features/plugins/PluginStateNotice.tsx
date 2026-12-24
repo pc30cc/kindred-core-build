@@ -2,17 +2,15 @@
  * The one thing to know about a plugin before its sections: why it stands
  * still, and the button that puts it right. Nothing while all is well.
  */
-import { Link } from 'react-router-dom';
 import { Clock, Loader2, Lock, PauseCircle, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
-import { useBrandTokens } from '@/lib/brand';
 import type { PluginCatalogItem } from '@/lib/plugins-api';
 import { pluginKindOf } from './panel';
 import { usePluginErrors } from './pluginErrors';
 import { usePluginNames } from './pluginNames';
 import { Notice } from './ui';
-import { usePlansWith } from './usePlansWith';
+import { useBlockedReason } from './useBlockedReason';
 import { usePluginActions } from './usePlugins';
 
 export function PluginStateNotice({ plugin, workspaceId, billingPath, onOpenConnection }: {
@@ -22,25 +20,13 @@ export function PluginStateNotice({ plugin, workspaceId, billingPath, onOpenConn
   /** Leads to the connection, where a problem is put right; null when it is the section on screen. */
   onOpenConnection: (() => void) | null;
 }) {
-  const { t, locale } = useTranslation();
+  const { t } = useTranslation();
   const { nameOf } = usePluginNames();
   const name = nameOf(plugin.id);
   const { words } = usePluginErrors(name);
-  const { supportEmail } = useBrandTokens(locale);
-  const { state, blockedReason, accounts } = plugin;
+  const { plans, getPlan, askSupport, reason } = useBlockedReason(plugin, billingPath);
+  const { state, blockedReason, accounts, readsHeld } = plugin;
   const kind = pluginKindOf(plugin);
-
-  const plans = usePlansWith()(plugin.planKeys);
-  // No plan on sale has it: only our support can add it.
-  const getPlan = plans !== null ? (
-    <Button asChild size="sm">
-      <Link to={billingPath}>{t('plugins.notice.plans')}</Link>
-    </Button>
-  ) : supportEmail && (
-    <Button asChild variant="outline" size="sm">
-      <a href={`mailto:${supportEmail}`}>{t('plugins.notice.contactSupport')}</a>
-    </Button>
-  );
 
   if (state === 'locked') {
     return (
@@ -59,14 +45,9 @@ export function PluginStateNotice({ plugin, workspaceId, billingPath, onOpenConn
     );
   }
 
-  // Why nothing can be connected, replaced or switched on now, and what helps.
-  const planLocked = blockedReason === 'plan_locked';
-  const reason = blockedReason && words(blockedReason);
-  const advice = planLocked && plans === null ? t('plugins.notice.locked.bodyNoPlan') : reason?.body;
-  const remedy = planLocked && getPlan;
   const held = reason && (
-    <Notice tone="neutral" icon={blockedReason === 'maintenance_mode' ? Wrench : Clock} title={reason.title} action={remedy}>
-      <p>{advice}</p>
+    <Notice tone="neutral" icon={blockedReason === 'maintenance_mode' ? Wrench : Clock} title={reason.title} action={reason.remedy}>
+      <p>{reason.body}</p>
     </Notice>
   );
 
@@ -76,9 +57,9 @@ export function PluginStateNotice({ plugin, workspaceId, billingPath, onOpenConn
         tone="neutral"
         icon={PauseCircle}
         title={t('plugins.notice.paused.title', { name })}
-        action={reason ? remedy : <SwitchOn pluginId={plugin.id} workspaceId={workspaceId} />}
+        action={reason ? reason.remedy : <SwitchOn pluginId={plugin.id} workspaceId={workspaceId} />}
       >
-        <p>{reason ? `${reason.title}. ${advice}` : t(kind === 'store' ? 'plugins.notice.paused.bodyStore' : 'plugins.notice.paused.body')}</p>
+        <p>{reason ? `${reason.title}. ${reason.body}` : t(kind === 'store' ? 'plugins.notice.paused.bodyStore' : 'plugins.notice.paused.body')}</p>
       </Notice>
     );
   }
@@ -104,10 +85,18 @@ export function PluginStateNotice({ plugin, workspaceId, billingPath, onOpenConn
     );
   }
 
+  if (state === 'active' && readsHeld) {
+    return (
+      <Notice tone="neutral" icon={PauseCircle} title={t('plugins.notice.readsHeld.title', { name })} action={askSupport}>
+        <p>{reason ? `${reason.title}. ${t('plugins.notice.readsHeld.bodyBlocked')}` : t('plugins.notice.readsHeld.body')}</p>
+      </Notice>
+    );
+  }
+
   if (state === 'active' && reason) {
     return (
-      <Notice tone="neutral" title={t('plugins.notice.connectedBlocked.title')} action={remedy}>
-        <p>{`${reason.title}. ${t(kind === 'store' ? 'plugins.notice.connectedBlocked.bodyStore' : 'plugins.notice.connectedBlocked.body')}`}</p>
+      <Notice tone="neutral" title={t('plugins.notice.connectedBlocked.title')} action={blockedReason === 'plan_locked' && getPlan}>
+        <p>{`${reason.title}. ${t('plugins.notice.connectedBlocked.body')}`}</p>
       </Notice>
     );
   }

@@ -80,7 +80,7 @@ const guide: PluginGuide = {
   turnOff: [
     'The AI assistant stops reading the store right away and no longer recognizes signed-in customers.',
     'The connection, the settings and the products already read stay. When you switch it on, the products are read again.',
-    'The chat still shows on your site. To take it away, untick the chat widget in WordPress.',
+    'The chat still shows on your site. To hide it, untick the chat widget in WordPress.',
   ],
   remove: [
     'The store is disconnected; its connection key and the products copied here are deleted. Nothing changes in the store itself.',
@@ -138,7 +138,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'The store’s connection key is not accepted',
-      body: 'This usually follows a restored backup or a moved site, or the server’s clock is more than 5 minutes off. Correct the clock, then press **Disconnect** in WordPress and connect again.',
+      body: 'This usually happens after a backup was restored or the site was moved, or when the server’s clock is more than 5 minutes off. Correct the clock, then press **Disconnect** in WordPress and connect again.',
     },
     {
       title: 'The chat does not show on the site',

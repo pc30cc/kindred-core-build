@@ -1,5 +1,6 @@
 import type { ServerConfig } from '../../../config.js';
 import { getPlatformState } from '../../plugins/state.js';
+import { platformAllowsLiveReads } from '../providers.js';
 import { WHMCS_CONNECTION_PERMISSIONS, type WhmcsConnectionPermission } from '../../../../shared/commerce/whmcs.js';
 
 export interface WhmcsPolicy {
@@ -24,7 +25,7 @@ export function getWhmcsPolicy(config: ServerConfig): Promise<WhmcsPolicy> {
     const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     const sections: WhmcsPolicy['sections'] = {};
     for (const key of WHMCS_CONNECTION_PERMISSIONS) sections[key] = source[key] !== false;
-    return { enabled: state.enabled && !state.maintenance_mode && state.policy?.aiEnabled !== false, sections };
+    return { enabled: platformAllowsLiveReads(state), sections };
   }).catch(() => ({ enabled: false, sections: {} }));
   cache.set(config, { until: Date.now() + 15_000, value });
   return value;

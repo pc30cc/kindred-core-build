@@ -36,7 +36,7 @@ import {
   takeSecretVersion,
   type SecretSlot,
 } from '../../plugins/secrets.js';
-import { ensureInstalled, getInstallation } from '../../plugins/state.js';
+import { ensureInstalled, getInstallation, getInstallationById } from '../../plugins/state.js';
 import { XTokenError, exchangeXCode, grantsDirectMessages, xAuthorizeUrl, type XApp, type XTokens } from './oauth.js';
 
 const PLUGIN_ID = 'x';
@@ -85,9 +85,12 @@ async function readOpen(slot: SecretSlot): Promise<Found | null> {
   return secret ? { slot, version: secret.version, open: JSON.parse(secret.value) as OpenSignIn } : null;
 }
 
+/** The installation a state names and its random half; nothing for what is no state of ours. */
+const stateParts = (state: string) => /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/.exec(state)?.slice(1) ?? [];
+
 /** The sign-in this state belongs to, expired or not; null for any other state. */
 async function findByState(config: ServerConfig, state: string): Promise<Found | null> {
-  const [, installationId, token] = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.([A-Za-z0-9_-]{43})$/.exec(state) ?? [];
+  const [installationId, token] = stateParts(state);
   if (!installationId) return null;
   const found = await readOpen(secretSlot(config, installationId, slots.signIn));
   return found && safeEqual(found.open.token, token) ? found : null;
@@ -145,7 +148,7 @@ export async function startXSignIn(
 }
 
 export interface XCallbackOutcome {
-  /** Where the sign-in was started; null when the state belongs to none. */
+  /** Where the sign-in was started; null when the state names no workspace. */
   workspaceId: string | null;
   /** What the panel completes the sign-in with; null when there is nothing to complete. */
   receipt: string | null;
@@ -159,7 +162,12 @@ export async function receiveXCallback(
   query: { state: string; code: string; error: string },
 ): Promise<XCallbackOutcome> {
   const found = await findByState(config, query.state);
-  if (!found) return { workspaceId: null, receipt: null, problem: 'x_sign_in_expired' };
+  if (!found) {
+    // A newer one has ended it. It still names the workspace whose page says so.
+    const [installationId] = stateParts(query.state);
+    const installation = installationId ? await getInstallationById(config, installationId).catch(() => null) : null;
+    return { workspaceId: installation?.workspace_id ?? null, receipt: null, problem: 'x_sign_in_expired' };
+  }
   const { slot, version, open } = found;
   const refused = (problem: XSignInProblem): XCallbackOutcome => ({ workspaceId: open.workspaceId, receipt: null, problem });
 

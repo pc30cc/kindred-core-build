@@ -175,6 +175,21 @@ describe('the list', () => {
     expect(await item('yahoomail')).toMatchObject({ state: 'stopped', planAllowed: true });
   });
 
+  it.each([[{ enabled: false }], [{ maintenance_mode: true }], [{ policy: { aiEnabled: false } }]])(
+    'says that the assistant is kept from the stores that answer it live, and from no other: %j',
+    async (patch) => {
+      for (const id of ['opencart', 'whmcs', 'woocommerce', 'telegram']) {
+        platform(id, patch);
+        if (id === 'telegram') connect(id);
+        else rows('commerce_connections').push({ id, workspace_id: WS, installation_id: `inst-${id}`, provider_type: id, store_id: null, health: 'connected', revoked_at: null });
+      }
+      const list = await listPluginCatalog(config, WS);
+      expect(list.filter((entry) => entry.readsHeld).map((entry) => entry.id).sort()).toEqual(['opencart', 'whmcs']);
+      rows('commerce_connections').length = 0;
+      expect((await listPluginCatalog(config, WS)).some((entry) => entry.readsHeld)).toBe(false);
+    },
+  );
+
   it('an unreadable plan stops nothing that works', async () => {
     connect('telegram');
     world.unreadable.add('telegram');

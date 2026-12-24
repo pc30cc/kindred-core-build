@@ -12,7 +12,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Her müşteri yalnızca kendi hesabını görür',
-      body: 'Hesap bilgileri yalnızca müşteri alanında oturum açmış ve orada bunları görme izni olan kişiye söylenir.',
+      body: 'Hesap bilgileri yalnızca müşteri alanına giriş yapmış ve orada bunları görme izni olan kişiye söylenir.',
     },
     {
       title: 'Müşteri alanında sohbet',
@@ -53,7 +53,7 @@ const guide: PluginGuide = {
       title: 'Sohbetin müşteri alanında göründüğüne bakın',
       body: [
         'WHMCS müşteri alanını, yani müşterilerinizin gördüğü sayfayı açın. Sohbet düğmesi sayfanın köşesindedir.',
-        'Şablona daha önce elle sohbet kodu eklediyseniz onu kaldırın. O kod durdukça asistan oturum açmış müşteriyi tanımaz.',
+        'Şablona daha önce elle sohbet kodu eklediyseniz onu kaldırın. O kod durdukça asistan giriş yapmış müşteriyi tanımaz.',
       ],
     },
     {
@@ -67,10 +67,10 @@ const guide: PluginGuide = {
   check: [
     'Bu sayfada WHMCS’iniz **Sağlıklı** görünür. **Bağlantıyı kontrol et** düğmesi bunu o anda dener.',
     'Müşteri alanında sohbeti açıp hizmetlerinizden birinin fiyatını sorun; örneğin “Linux hosting fiyatı nedir?”',
-    'Müşteri alanında bir deneme müşterisiyle oturum açıp “Hizmetim ne zaman yenilenecek?” diye sorun. Yönetim alanındaki **Login as Owner** ile girerseniz müşteri tanınmaz.',
+    'Müşteri alanına bir deneme müşterisiyle giriş yapıp “Hizmetim ne zaman yenilenecek?” diye sorun. Yönetim alanındaki **Login as Owner** ile girerseniz müşteri tanınmaz.',
   ],
   turnOff: [
-    'Yapay zekâ asistanı WHMCS’inizi okumayı hemen bırakır ve oturum açmış müşterileri artık tanımaz.',
+    'Yapay zekâ asistanı WHMCS’inizi okumayı hemen bırakır ve giriş yapmış müşterileri artık tanımaz.',
     'Bağlantı ve seçtiğiniz bölümler kalır. Yeniden açtığınızda tekrar bağlamanız gerekmez.',
     'Sohbet müşteri alanında görünmeye devam eder. Kaldırmak için WHMCS’teki eklenti sayfasında sohbet aracının işaretini kaldırın.',
   ],
@@ -80,7 +80,7 @@ const guide: PluginGuide = {
     'İşi WHMCS’te de tamamlayın: **System Settings → Addon Modules** sayfasında **{{addon}}** yanındaki **Deactivate** düğmesine basın, sonra `{{folder}}` klasörünü silin. O zamana kadar sohbet müşteri alanında kalır.',
   ],
   update: [
-    'Kendiliğinden: WHMCS’teki eklenti sayfasında **Install addon updates automatically** işaretli olduğu sürece WHMCS’in cron görevi (zamanlanmış görevler) her saat yeni sürüme bakar ve onu kurar.',
+    'Kendiliğinden: WHMCS’teki eklenti sayfasında **Install addon updates automatically** işaretli olduğu sürece WHMCS’in cron görevi (zamanlanmış görevler) her saat yeni sürüm olup olmadığına bakar, varsa kurar.',
     'Elle: yeni sürümü bu sayfadan indirin, WHMCS’in ana klasörüne yükleyin ve orada eski dosyaların üzerine çıkarın. Sonra WHMCS’teki eklenti sayfasında **Check connection** düğmesine basın.',
     'Güncellemek için **Deactivate** düğmesine basmayın; bu, bağlantıyı ve eklentinin ayarlarını siler.',
   ],
@@ -90,7 +90,7 @@ const guide: PluginGuide = {
   ],
   limits: [
     'Bir çalışma alanına bir WHMCS bağlanır. Başka bir WHMCS bağlarsanız öncekinin yerini alır.',
-    'Asistan yalnızca okur. Fatura ödemez, hizmet yenilemez veya iptal etmez, şifre ya da DNS değiştirmez ve talep açmaz.',
+    'Asistan yalnızca okur. Fatura ödemez, hizmet yenilemez, iptal etmez, şifre ya da DNS değiştirmez ve talep açmaz.',
     'Bir bölümün iki yerde açık olması gerekir: bu sayfada ve WHMCS’teki eklenti sayfasında. WHMCS’te hepsi baştan açıktır. Bir bölümü sonradan WHMCS’te açarsanız ardından bu sayfada **Bağlantıyı kontrol et** düğmesine basın.',
     'Bir talebin yalnızca durumu ve son yanıtlarının kısa bir bölümü okunur.',
     'WHMCS’te bir ürünü veya fiyatı değiştirdikten sonra 5 dakikaya kadar (bilgi bankası makalelerinde 10 dakikaya kadar) eski yanıt verilebilir.',
@@ -99,7 +99,7 @@ const guide: PluginGuide = {
   ],
   privacy: [
     'Hizmetler, alan adları, faturalar, siparişler ve talepler kopyalanmaz. Müşteri sorduğunda WHMCS’ten okunur.',
-    'Oturum açmış müşterinin adı ve e-postası sohbetle birlikte gelir; ekibiniz kiminle konuştuğunu bilir. Bunu WHMCS’teki eklenti sayfasından kapatabilirsiniz.',
+    'Giriş yapmış müşterinin adı ve e-postası sohbetle birlikte gelir; ekibiniz kiminle konuştuğunu bilir. Bunu WHMCS’teki eklenti sayfasından kapatabilirsiniz.',
     'Şifreler ve kart bilgileri hiçbir zaman okunmaz. Bağlantı anahtarı şifrelenir.',
     'WHMCS’teki eklenti sayfasında **Sign out all customers from the assistant** düğmesi, tanınan bütün müşterilerin erişimini o anda bitirir.',
   ],
@@ -109,7 +109,7 @@ const guide: PluginGuide = {
       body: 'Yönetim sayfasını **System URL** dışında bir adresle açtınız; örneğin `www` ile veya `www` olmadan. **System URL** adresinin kendisinden yönetim alanına giriş yapın ve bağlanma düğmesine yeniden basın.',
     },
     {
-      title: 'Bağlanırken işlemin tamamlanamadığını söylüyor',
+      title: 'Bağlanırken işlemin tamamlanamadığı yazıyor',
       body: 'Genellikle **System URL** `https://` ile başlamıyordur. **System Settings → General Settings** sayfasında düzeltip yeniden bağlanın.',
     },
     {
@@ -118,7 +118,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'WHMCS’iniz “Ulaşılamıyor” görünüyor',
-      body: 'Müşteri alanını mobil veri kullanan bir telefonda açın; açılması gerekir. Sonra WHMCS adresinizin sonuna `{{folder}}api.php` ekleyip tarayıcıda açın; içinde `method_not_allowed` yazan kısa bir satır görürseniz yol açıktır. Başka bir sayfa çıkıyorsa bir güvenlik duvarı veya bakım modu bizi engelliyordur. Yurt dışından erişim de kapalı olmamalı. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın.',
+      body: 'Müşteri alanını mobil veri kullanan bir telefonda açın; açılması gerekir. Sonra WHMCS adresinizin sonuna `{{folder}}api.php` ekleyip tarayıcıda açın; içinde `method_not_allowed` yazan kısa bir satır görürseniz o adresi hiçbir şey engellemiyordur. Başka bir sayfa çıkıyorsa bir güvenlik duvarı veya bakım modu bizi engelliyordur. Yurt dışından erişim de kapalı olmamalı. Son olarak bu sayfada **Bağlantıyı kontrol et** düğmesine basın.',
     },
     {
       title: 'Bağlantı anahtarı kabul edilmiyor',
@@ -126,15 +126,15 @@ const guide: PluginGuide = {
     },
     {
       title: 'Asistan bir fatura veya hizmet hakkında yanıt vermiyor',
-      body: 'Üç şeye bakın: o bölüm burada açık olmalı, **Addons → {{addon}}** sayfasında da açık olmalı ve müşteri, müşteri alanında oturum açmış olmalı. WHMCS’te yeni açtıysanız burada **Bağlantıyı kontrol et** düğmesine basın.',
+      body: 'Üç şeye bakın: o bölüm burada açık olmalı, **Addons → {{addon}}** sayfasında da açık olmalı ve müşteri, müşteri alanına giriş yapmış olmalı. WHMCS’te yeni açtıysanız burada **Bağlantıyı kontrol et** düğmesine basın.',
     },
     {
-      title: 'Asistan, oturum açmış müşteriden giriş yapmasını istiyor',
+      title: 'Asistan, giriş yapmış müşteriden yeniden giriş yapmasını istiyor',
       body: 'Genellikle daha önce elle eklediğiniz sohbet kodu hâlâ şablondadır. Onu kaldırın; eklentinin kendi sohbet aracı gösterilsin.',
     },
     {
       title: 'Sohbet müşteri alanında görünmüyor',
-      body: 'Eklenti sayfasında WHMCS’in bağlı ve sohbet kutusunun işaretli olduğuna bakın. Panelde **Widget → Alan adları** bölümünde bir listeniz varsa WHMCS’in alan adı da orada olmalı.',
+      body: 'Eklenti sayfasında WHMCS’in bağlı ve sohbet aracının işaretli olduğuna bakın. Panelde **Widget → Alan adları** bölümünde bir listeniz varsa WHMCS’in alan adı da orada olmalı.',
     },
     {
       title: 'Yeni sürüm kendiliğinden kurulmuyor',
@@ -143,7 +143,7 @@ const guide: PluginGuide = {
   ],
   faq: [
     {
-      title: 'Oturum açmamış biri neleri sorabilir?',
+      title: 'Giriş yapmamış biri neleri sorabilir?',
       body: 'Sitenizde herkese açık olanları: ürünler ve fiyatlar; açtıysanız duyurular, bilgi bankası makaleleri ve ağ durumu.',
     },
     {
@@ -156,7 +156,7 @@ const guide: PluginGuide = {
     },
     {
       title: 'Asistan müşteri için talep açabilir mi?',
-      body: 'Hayır, yalnızca taleplerin durumunu söyler. Müşterinin yardıma ihtiyacı olduğunda sohbet ekibinize aktarılır.',
+      body: 'Hayır, yalnızca taleplerin durumunu söyler. Müşterinin yardıma ihtiyacı olduğunda sohbet ekibinize devredilir.',
     },
     {
       title: 'Eklentiyi devre dışı bırakınca WHMCS verilerim silinir mi?',

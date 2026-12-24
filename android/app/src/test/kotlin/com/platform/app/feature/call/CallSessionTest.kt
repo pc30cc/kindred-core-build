@@ -16,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -70,6 +71,8 @@ class CallSessionTest {
             wantsVideo: Boolean,
         ): CallRoom.Result {
             connected = true
+            joinedWithVideo = wantsVideo
+            if (connectMillis > 0) delay(connectMillis)
             // As LiveKit does: the room joins with the microphone on.
             if (result is CallRoom.Result.Joined) micEnabled = true
             return result
@@ -98,7 +101,13 @@ class CallSessionTest {
         }
         override fun setSpeaker(on: Boolean) { speaker = on }
         override suspend fun switchCamera(front: Boolean) = true
-        override val hasRemoteParticipant = false
+        /** The visitor is in the room when this phone joins it. */
+        var present = true
+        /** Whether the camera was asked for with the join. */
+        var joinedWithVideo: Boolean? = null; private set
+        /** How long the join takes. */
+        var connectMillis = 0L
+        override val hasRemoteParticipant: Boolean get() = present
         override suspend fun disconnect() { disconnected = true }
         override fun release() { released = true }
     }
@@ -166,7 +175,17 @@ class CallSessionTest {
 
         override suspend fun hangUp(callSessionId: String) { hungUp = callSessionId }
 
-        override suspend fun cancelInvitation(id: String) { cancelled = id }
+        /** What a cancel finds the invitation to be, and how long it takes to say so. */
+        var cancelAnswer: CallInvitation? = CallInvitation(id = "inv-1", status = "cancelled", channel = "audio")
+        var cancelMillis = 0L
+        var cancels = 0; private set
+
+        override suspend fun cancelInvitation(id: String): CallInvitation {
+            cancelled = id
+            cancels++
+            if (cancelMillis > 0) delay(cancelMillis)
+            return cancelAnswer ?: throw ApiError.Transport()
+        }
     }
 
     private fun invitation(status: String, sessionId: String? = null) = CallInvitation(
@@ -335,6 +354,126 @@ class CallSessionTest {
             assertNotNull(call.connectedAt.value)
         }
 
+    // MARK: - Waiting for the visitor in the room
+
+    /**
+     * They answered, and are not in the room: their page is still joining it,
+     * or was closed. Nobody is on the line yet, so nothing says there is.
+     */
+    @Test
+    fun `alone in the room is connecting, and the visitor coming in connects it`() = runTest(dispatcher) {
+        val room = FakeRoom().apply { present = false }
+        val call = session(ScriptedApi(listOf(invitation("joined", sessionId = "cs-1"))), room)
+        call.dial()
+        testScheduler.advanceTimeBy(20_000)
+        testScheduler.runCurrent()
+
+        assertTrue(room.connected)
+        assertEquals(CallPhase.Connecting, call.phase.value)
+        assertNull(call.connectedAt.value)
+
+        room.emitted.emit(CallRoom.Event.VisitorPresenceChanged(present = true))
+        testScheduler.advanceUntilIdle()
+        assertEquals(CallPhase.Connected, call.phase.value)
+        assertNotNull(call.connectedAt.value)
+    }
+
+    @Test
+    fun `a visitor who never comes into the room ends the call, on the server too`() = runTest(dispatcher) {
+        val room = FakeRoom().apply { present = false }
+        val api = ScriptedApi(listOf(invitation("joined", sessionId = "cs-1")))
+        val call = session(api, room)
+        call.dial()
+        testScheduler.advanceTimeBy(44_000)
+        testScheduler.runCurrent()
+        assertEquals(CallPhase.Connecting, call.phase.value)
+
+        testScheduler.advanceUntilIdle()
+        assertEquals(CallPhase.Ended(CallOutcome.VisitorLeft), call.phase.value)
+        assertTrue(room.disconnected)
+        assertEquals("cs-1", api.hungUp)
+    }
+
+    /** The call was ended elsewhere while this phone waited: its room is gone. */
+    @Test
+    fun `the room closing while the visitor is awaited ends the call`() = runTest(dispatcher) {
+        val room = FakeRoom().apply { present = false }
+        val call = session(ScriptedApi(listOf(invitation("joined", sessionId = "cs-1"))), room)
+        call.dial()
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+
+        room.emitted.emit(CallRoom.Event.Disconnected)
+        testScheduler.runCurrent()
+        assertEquals(CallPhase.Ended(CallOutcome.VisitorLeft), call.phase.value)
+    }
+
+    @Test
+    fun `a visitor who left while this phone was joining is not waited for`() = runTest(dispatcher) {
+        val room = FakeRoom().apply { present = false; connectMillis = 1_000 }
+        val call = session(ScriptedApi(listOf(invitation("joined", sessionId = "cs-1"))), room)
+        call.dial()
+        testScheduler.advanceTimeBy(500)
+        room.emitted.emit(CallRoom.Event.VisitorPresenceChanged(present = true))
+        room.emitted.emit(CallRoom.Event.VisitorPresenceChanged(present = false))
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+
+        assertEquals(CallPhase.Ended(CallOutcome.VisitorLeft), call.phase.value)
+    }
+
+    /** In the room before this phone, which only their leaving says. */
+    @Test
+    fun `a visitor who was in the room first and left is not waited for`() = runTest(dispatcher) {
+        val room = FakeRoom().apply { present = false; connectMillis = 1_000 }
+        val api = ScriptedApi(listOf(invitation("joined", sessionId = "cs-1")))
+        val call = session(api, room)
+        call.dial()
+        testScheduler.advanceTimeBy(500)
+        room.emitted.emit(CallRoom.Event.VisitorPresenceChanged(present = false))
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+
+        assertEquals(CallPhase.Ended(CallOutcome.VisitorLeft), call.phase.value)
+        assertEquals("cs-1", api.hungUp)
+    }
+
+    /** The microphone and the camera are on from the join, so their buttons work from the answer. */
+    @Test
+    fun `the microphone and the camera can be turned off before the visitor is in`() = runTest(dispatcher) {
+        val room = FakeRoom().apply { present = false }
+        val call = session(ScriptedApi(listOf(invitation("joined", sessionId = "cs-1"))), room)
+        call.dial(CallChannel.VIDEO)
+        testScheduler.advanceTimeBy(1_000)
+        testScheduler.runCurrent()
+        assertEquals(CallPhase.Connecting, call.phase.value)
+
+        call.toggleMute()
+        call.toggleCamera()
+        testScheduler.runCurrent()
+        assertEquals(false, room.micEnabled)
+        assertEquals(false, room.cameraEnabled)
+        assertTrue(call.muted.value)
+        assertFalse(call.cameraOn.value)
+        testScheduler.advanceUntilIdle()
+    }
+
+    @Test
+    fun `a camera turned off while the call connects never comes on`() = runTest(dispatcher) {
+        val room = FakeRoom()
+        val api = ScriptedApi(listOf(invitation("joined", sessionId = "cs-1")), tokenMillis = 1_000)
+        val call = session(api, room)
+        call.dial(CallChannel.VIDEO)
+        testScheduler.advanceTimeBy(500)
+        call.toggleCamera()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(CallPhase.Connected, call.phase.value)
+        assertEquals(false, room.joinedWithVideo)
+        assertFalse(call.cameraOn.value)
+        assertNull(call.degraded.value)
+    }
+
     // MARK: - Joining
 
     @Test
@@ -469,6 +608,124 @@ class CallSessionTest {
         assertEquals("inv-1", api.cancelled)
         // No session was ever created, so there is nothing to hang up.
         assertNull(api.hungUp)
+    }
+
+    /**
+     * The visitor accepted a moment before End was pressed, and the poll had
+     * not said so yet. They are in a live call: it is joined, never shown as
+     * ended.
+     */
+    @Test
+    fun `an invitation the visitor accepted first is joined, not cancelled`() = runTest(dispatcher) {
+        val room = FakeRoom()
+        val api = ScriptedApi(listOf(invitation("pending")))
+        api.cancelAnswer = invitation("joined", sessionId = "cs-1")
+        val call = session(api, room)
+        val seen = mutableListOf<CallPhase>()
+        backgroundScope.launch { call.phase.collect { seen += it } }
+        call.dial()
+        testScheduler.advanceTimeBy(1)
+
+        call.hangUp()
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(CallPhase.Connected, call.phase.value)
+        assertTrue(room.connected)
+        assertTrue(seen.none { it is CallPhase.Ended })
+        assertNull(api.hungUp)
+        // And it ends like any other.
+        call.hangUp()
+        testScheduler.advanceUntilIdle()
+        assertEquals("cs-1", api.hungUp)
+        assertEquals(1, api.cancels)
+    }
+
+    /** End pressed twice means it: the call ends at once, and the visitor's with it. */
+    @Test
+    fun `ending again while the offer is taken back ends an accepted call`() = runTest(dispatcher) {
+        val room = FakeRoom()
+        val api = ScriptedApi(listOf(invitation("pending")))
+        api.cancelAnswer = invitation("joined", sessionId = "cs-1")
+        api.cancelMillis = 1_000
+        val call = session(api, room)
+        call.dial()
+        testScheduler.advanceTimeBy(1)
+
+        call.hangUp()
+        testScheduler.advanceTimeBy(100)
+        call.hangUp()
+        assertEquals(CallPhase.Ended(CallOutcome.HungUp), call.phase.value)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(CallPhase.Ended(CallOutcome.HungUp), call.phase.value)
+        assertFalse(room.connected)
+        assertEquals("cs-1", api.hungUp)
+        assertEquals(1, api.cancels)
+    }
+
+    @Test
+    fun `a slow or failed cancel does not hold the end of the call`() = runTest(dispatcher) {
+        val slow = ScriptedApi(listOf(invitation("pending")))
+        slow.cancelAnswer = invitation("joined", sessionId = "cs-1")
+        slow.cancelMillis = 10_000
+        val held = session(slow, FakeRoom())
+        held.dial()
+        testScheduler.advanceTimeBy(1)
+        held.hangUp()
+        testScheduler.advanceTimeBy(3_100)
+        assertEquals(CallPhase.Ended(CallOutcome.HungUp), held.phase.value)
+        testScheduler.advanceUntilIdle()
+        // Joined after all, with nobody here for it.
+        assertEquals("cs-1", slow.hungUp)
+
+        val failing = ScriptedApi(listOf(invitation("pending")))
+        failing.cancelAnswer = null
+        val call = session(failing, FakeRoom())
+        call.dial()
+        testScheduler.advanceTimeBy(1)
+        call.hangUp()
+        testScheduler.advanceUntilIdle()
+        assertEquals(CallPhase.Ended(CallOutcome.HungUp), call.phase.value)
+        assertEquals(1, failing.cancels)
+    }
+
+    /** The screen gone while the offer stands: nobody is left to join, so an accepted call is hung up. */
+    @Test
+    fun `leaving the screen hangs up a call the visitor accepted first`() = runTest(dispatcher) {
+        val room = FakeRoom()
+        val api = ScriptedApi(listOf(invitation("pending")))
+        api.cancelAnswer = invitation("joined", sessionId = "cs-1")
+        val store = ViewModelStore()
+        owned(store, api, room).dial()
+        testScheduler.advanceTimeBy(1)
+
+        store.clear()
+        testScheduler.advanceUntilIdle()
+
+        assertFalse(room.connected)
+        assertEquals("cs-1", api.hungUp)
+    }
+
+    /** A sign-out waits for this: once it returns there is nothing left to tell. */
+    @Test
+    fun `ending for a sign-out returns once the server has been told`() = runTest(dispatcher) {
+        val waiting = ScriptedApi(listOf(invitation("pending")))
+        waiting.cancelAnswer = invitation("joined", sessionId = "cs-1")
+        waiting.cancelMillis = 1_000
+        val call = session(waiting, FakeRoom())
+        call.dial()
+        testScheduler.advanceTimeBy(1)
+        call.endAndTellServer()
+        assertEquals("inv-1", waiting.cancelled)
+        assertEquals("cs-1", waiting.hungUp)
+
+        // Still being placed: the invitation is made, and withdrawn.
+        val placing = ScriptedApi(listOf(invitation("pending")), inviteMillis = 2_000)
+        val early = session(placing, FakeRoom())
+        early.dial()
+        testScheduler.advanceTimeBy(1)
+        early.endAndTellServer()
+        assertEquals("inv-1", placing.cancelled)
     }
 
     /** An answered call ends as a call, not as a withdrawn offer. */

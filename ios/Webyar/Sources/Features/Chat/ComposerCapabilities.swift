@@ -50,12 +50,11 @@ struct ComposerCapabilities: Sendable, Equatable {
     /// no emoji strip — the same composer the Android app gives it.
     static let support = ComposerCapabilities(canAttach: true, canRecordVoice: false, canUseEmoji: false, isAIManaged: false)
 
-    /// `takenOver`: the operator took the thread over on this phone. The
-    /// conversation in hand still says `ai_managed` until it is read again,
-    /// and without this the composer stayed in AI mode after the take-over
-    /// until the screen was reopened.
-    static func resolve(conversation: Conversation, takenOver: Bool = false) -> ComposerCapabilities {
-        let aiManaged = AIState.resolve(conversation) == .aiManaged && !takenOver
+    /// `aiState` is who answers now (`ConversationActionsModel.aiState`), not
+    /// what the row the chat was opened with said: the composer changes the
+    /// moment the AI lets go of the thread, or gets it back.
+    static func resolve(aiState: AIState?) -> ComposerCapabilities {
+        let aiManaged = aiState == .aiManaged
         return ComposerCapabilities(
             canAttach: !aiManaged,
             canRecordVoice: !aiManaged,

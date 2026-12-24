@@ -9,6 +9,7 @@ import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../../lib/boundedZod.js';
 import { wholeNumberIn } from '../../lib/pageParams.js';
+import { keyPage, readRowsByKey } from '../../lib/pagedRows.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { recordSourceSyncLog } from '../../services/ai-agent/sourceSyncLog.js';
@@ -16,10 +17,11 @@ import { routeParam } from '../../lib/routeParams.js';
 import { requireModule } from '../../middleware/featureGating.js';
 import { getSourceHealth, type HealthSourceType } from '../../services/ai-agent/sourceHealth.js';
 import { syncKnowledgeSource, rebuildWorkspaceIndex, getKnowledgeIndexStatus } from '../../services/ai-agent/knowledgeIndex/sync.js';
+import { enqueueKnowledgeBaseCatchup } from '../../services/ai-agent/knowledgeIndex/kbEvents.js';
 import { buildTrainOverview, listChunks, rebuildSingleSource } from '../../services/ai-agent/train.js';
 import { resolveAiAgentDataLimits, countSourceJobsThisMonth } from '../../services/ai-agent/limits.js';
-import { enqueueSourceSyncJob, cancelSourceSyncJob } from '../../services/ai-agent/sourceJobs.js';
-import { processOne as processOneSourceJob, getWorkerInfo } from '../../services/ai-agent/sourceWorker.js';
+import { queueWebsiteCrawl, cancelSourceSyncJob, type QueuedWebsiteCrawl } from '../../services/ai-agent/sourceJobs.js';
+import { processOne as processOneSourceJob, getWorkerInfo, sourceSyncRunsInProcess } from '../../services/ai-agent/sourceWorker.js';
 import { generatePendingCandidates } from '../../services/ai-agent/learning/generator.js';
 import { normalizeQuestion } from '../../services/ai-agent/learning/normalize.js';
 import {
@@ -34,11 +36,24 @@ import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
 import { resolveKbArticleQuota, isKbQuotaDenied, kbArticleLimitReached } from '../../services/billing/kbArticleQuota.js';
 import { insertWithinPlanLimit } from '../../services/billing/planLimitedInsert.js';
+import { kbSearchText } from '../../services/knowledge-base/widgetSearch.js';
 
 export const knowledgeRouter: Router = express.Router();
 
 
+/** Entries per page of GET /qna, and its largest page. */
+const QNA_PAGE = 500;
+
+/** A whole number from a query string, within its bounds. */
+function queryNumber(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof raw === 'string' && /^\d{1,9}$/.test(raw) ? Number(raw) : fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 // ─── Q&A CRUD ───
+// Newest first, a page at a time (`offset`, `limit`), of one language
+// (`locale`) or with a text in the question or the answer (`q`) when asked.
+// `total` is how many match, `counts` what the workspace has in all.
 knowledgeRouter.get('/qna', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
@@ -46,15 +61,62 @@ knowledgeRouter.get('/qna', async (req: Request, res: Response) => {
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   const sb = getServiceClient(config);
-  const { data, error } = await sb
-    .from('ai_agent_qna')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .order('created_at', { ascending: false })
-    .limit(500);
+  const limit = queryNumber(req.query.limit, QNA_PAGE, 1, QNA_PAGE);
+  const offset = queryNumber(req.query.offset, 0, 0, 1_000_000);
+  const locale = typeof req.query.locale === 'string' ? req.query.locale.trim().slice(0, 10) : '';
+  const search = typeof req.query.q === 'string' ? kbSearchText(req.query.q).trim().slice(0, 200) : '';
+  const listed = () => sb.from('ai_agent_qna').select('*').eq('workspace_id', workspaceId);
+  const counted = () => sb.from('ai_agent_qna').select('id', { count: 'exact', head: true }).eq('workspace_id', workspaceId);
+  const matching = <Q extends ReturnType<typeof listed>>(query: Q): Q => {
+    const ofLocale = locale ? query.eq('locale', locale) : query;
+    if (!search) return ofLocale;
+    // LIKE's and the filter syntax's own characters stand for any one character.
+    const like = `%${search.replace(/[\\%_*,()"]/g, '_')}%`;
+    return ofLocale.or(`question.ilike.${like},answer.ilike.${like}`);
+  };
+  const [page, total, all, enabled] = await Promise.all([
+    // An import gives its entries one created_at: the id keeps the pages apart.
+    // Counted by itself: a page past the end is an error once it is counted, and
+    // entries deleted meanwhile put the next page there.
+    matching(listed()).order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + limit - 1),
+    matching(counted()),
+    counted(),
+    counted().eq('enabled', true),
+  ]);
+  const error = page.error || total.error || all.error || enabled.error;
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ items: data || [] });
+  return res.json({
+    items: page.data || [],
+    total: total.count ?? 0,
+    counts: { all: all.count ?? 0, enabled: enabled.count ?? 0 },
+  });
 });
+
+type QnaQuestionRow = { id: string; question: string | null; locale: string | null };
+
+/**
+ * Every Q&A question of the workspace (of one language when given), read page
+ * by page past the data layer's rows per read. On an error the set is
+ * incomplete: a caller writes nothing on it.
+ */
+function readQnaQuestions(config: ServerConfig, workspaceId: string, locale?: string) {
+  const sb = getServiceClient(config);
+  return readRowsByKey<QnaQuestionRow>('id', (after, size) => {
+    const q = sb.from('ai_agent_qna').select('id, question, locale').eq('workspace_id', workspaceId);
+    return keyPage(locale === undefined ? q : q.eq('locale', locale), 'id', after, size);
+  });
+}
+
+/** The entry of that language that already asks a normalized question, `exceptId` aside. */
+async function findQnaByQuestion(
+  config: ServerConfig,
+  args: { workspaceId: string; locale: string; normalized: string; exceptId?: string },
+): Promise<{ id: string | null; error: string | null }> {
+  const { data, error } = await readQnaQuestions(config, args.workspaceId, args.locale);
+  if (error) return { id: null, error: error.message || 'qna_read_failed' };
+  const hit = data.find((r) => r.id !== args.exceptId && normalizeQuestion(r.question || '') === args.normalized);
+  return { id: hit?.id ?? null, error: null };
+}
 
 const qnaSchema = z.object({
   workspaceId: z.string().uuid(),
@@ -86,14 +148,9 @@ knowledgeRouter.post('/qna', async (req: Request, res: Response) => {
   // Dedupe by workspace + locale + normalized question.
   const normalized = normalizeQuestion(trimmedQuestion);
   if (!normalized) return res.status(400).json({ error: 'question_required' });
-  const { data: existingRows } = await sb
-    .from('ai_agent_qna')
-    .select('id, question, locale')
-    .eq('workspace_id', workspaceId)
-    .eq('locale', trimmedLocale)
-    .limit(2000);
-  const dup = (existingRows || []).find((r: { id: string; question: string | null }) => normalizeQuestion(r.question || '') === normalized);
-  if (dup) {
+  const dup = await findQnaByQuestion(config, { workspaceId, locale: trimmedLocale, normalized });
+  if (dup.error) return res.status(500).json({ error: dup.error });
+  if (dup.id) {
     return res.status(409).json({ error: 'duplicate_qna', existing_id: dup.id });
   }
   const { data, error } = await sb
@@ -120,7 +177,7 @@ knowledgeRouter.patch('/qna/:id', async (req: Request, res: Response) => {
   const sb = getServiceClient(config);
   const { data: existing } = await sb
     .from('ai_agent_qna')
-    .select('workspace_id, enabled, question, locale')
+    .select('id, workspace_id, enabled, question, locale')
     .eq('id', req.params.id)
     .maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
@@ -145,15 +202,11 @@ knowledgeRouter.patch('/qna/:id', async (req: Request, res: Response) => {
     const finalLocale = ('locale' in patch ? String(patch.locale) : ((existing as { locale?: string | null }).locale || 'en')) || 'en';
     const normalized = normalizeQuestion(finalQuestion);
     if (!normalized) return res.status(400).json({ error: 'question_required' });
-    const { data: siblings } = await sb
-      .from('ai_agent_qna')
-      .select('id, question, locale')
-      .eq('workspace_id', existing.workspace_id)
-      .eq('locale', finalLocale)
-      .neq('id', req.params.id)
-      .limit(2000);
-    const dup = (siblings || []).find((r: { id: string; question: string | null }) => normalizeQuestion(r.question || '') === normalized);
-    if (dup) return res.status(409).json({ error: 'duplicate_qna', existing_id: dup.id });
+    const dup = await findQnaByQuestion(config, {
+      workspaceId: existing.workspace_id, locale: finalLocale, normalized, exceptId: existing.id,
+    });
+    if (dup.error) return res.status(500).json({ error: dup.error });
+    if (dup.id) return res.status(409).json({ error: 'duplicate_qna', existing_id: dup.id });
   }
   const { data, error } = await sb.from('ai_agent_qna').update(patch).eq('id', req.params.id).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
@@ -205,13 +258,10 @@ knowledgeRouter.post('/qna/bulk', async (req: Request, res: Response) => {
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   const sb = getServiceClient(config);
   // Pull existing normalized questions per locale to dedupe in-memory.
-  const { data: existingRows } = await sb
-    .from('ai_agent_qna')
-    .select('question, locale')
-    .eq('workspace_id', workspaceId)
-    .limit(5000);
+  const existing = await readQnaQuestions(config, workspaceId);
+  if (existing.error) return res.status(500).json({ error: existing.error.message || 'qna_read_failed' });
   const existingKeys = new Set(
-    (existingRows || []).map((r: { question: string | null; locale: string | null }) => `${(r.locale || 'en')}::${normalizeQuestion(r.question || '')}`)
+    existing.data.map((r) => `${(r.locale || 'en')}::${normalizeQuestion(r.question || '')}`)
   );
   const created: string[] = [];
   const skipped: { question: string; reason: string }[] = [];
@@ -288,6 +338,9 @@ knowledgeRouter.post('/knowledge-index/rebuild', async (req: Request, res: Respo
   }
   try {
     const summary = await rebuildWorkspaceIndex(config, workspaceId);
+    // What it could not finish (its budget, a provider that is down) is gone
+    // on with by the worker.
+    if (!summary.ok || summary.embeddingsPending > 0) await enqueueKnowledgeBaseCatchup(config, workspaceId);
     return res.json(summary);
   } catch (err) {
     return res.status(500).json({ error: 'rebuild_failed', details: errorMessage(err) });
@@ -360,6 +413,27 @@ knowledgeRouter.get('/knowledge-index/chunks', async (req: Request, res: Respons
   }
 });
 
+/** A crawl that was not started: over the plan's monthly sync jobs, or a retry with nothing to retry. */
+function crawlRefused(res: Response, refused: Extract<QueuedWebsiteCrawl, { ok: false }>) {
+  if (refused.error === 'plan_limit_reached') {
+    return res.status(403).json({
+      error: refused.error, detail: 'ai_kb_jobs_per_month', limit: refused.limit, used: refused.used,
+    });
+  }
+  return res.status(409).json({ error: refused.error });
+}
+
+/**
+ * The website routes do not act on a file: the file routes (/files/:id) keep a
+ * file's chunks, jobs, stored original and place in the plan's file count in
+ * step with its status.
+ */
+function refuseFileSource(res: Response, source: { source_type?: unknown }): boolean {
+  if (source.source_type !== 'file') return false;
+  res.status(400).json({ error: 'not_a_website_source' });
+  return true;
+}
+
 const rebuildSourceSchema = z.object({
   workspaceId: z.string().uuid(),
   sourceType: z.enum(['kb_article', 'qna', 'business_profile', 'website', 'web_page']),
@@ -380,18 +454,21 @@ knowledgeRouter.post('/knowledge-index/rebuild-source', async (req: Request, res
     const sb = getServiceClient(config);
     const websiteId = sourceType === 'website' ? sourceId : sourceId.split(':')[0];
     const { data: src } = await sb.from('ai_data_sources')
-      .select('id, workspace_id, status').eq('id', websiteId).maybeSingle();
+      .select('id, workspace_id, source_type, status').eq('id', websiteId).maybeSingle();
     if (!src || src.workspace_id !== workspaceId) {
       return res.status(404).json({ error: 'source_not_found' });
     }
+    if (refuseFileSource(res, src)) return;
     if (src.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
-    const job = await enqueueSourceSyncJob(config, {
+    const queued = await queueWebsiteCrawl(config, {
       workspaceId, sourceId: src.id, jobType: 'website_rebuild', createdBy: auth.userId,
+      withoutPlanLimit: auth.isAdmin,
     });
-    if (process.env.AI_KB_WORKER_INPROC === '1') {
+    if (queued.ok === false) return crawlRefused(res, queued);
+    if (sourceSyncRunsInProcess()) {
       setImmediate(() => { processOneSourceJob(config).catch(() => {}); });
     }
-    return res.json({ ok: true, jobId: job.id, status: 'queued' });
+    return res.json({ ok: true, jobId: queued.job.id, status: queued.job.status });
   }
   const r = await rebuildSingleSource(config, workspaceId, sourceType, sourceId);
   return res.json(r);
@@ -510,26 +587,23 @@ knowledgeRouter.patch('/learning-candidates/:id', async (req: Request, res: Resp
       return res.status(400).json({ error: 'answer_required' });
     }
   }
-  const { data, error } = await sb.from('ai_agent_learning_candidates').update(patch).eq('id', req.params.id).select('*').single();
-  if (error) return res.status(500).json({ error: error.message });
   if (willReindex) {
     const finalQuestion = (patch.question_text as string | undefined) ?? cand.question_text;
     const finalAnswer = (patch.suggested_answer as string | undefined) ?? cand.suggested_answer ?? cand.answer_text;
     const finalLocale = (patch.locale as string | undefined) ?? cand.locale ?? 'en';
-    try {
-      await reindexLearnedCandidate(config, {
-        workspaceId: cand.workspace_id,
-        candidateId: cand.id,
-        question: finalQuestion,
-        answer: finalAnswer,
-        locale: finalLocale,
-        actorId: auth.userId,
-        markReindexed: true,
-      });
-    } catch (err) {
-      console.warn('[learning-candidates.patch] reindex failed:', errorMessage(err));
-    }
+    const indexed = await reindexLearnedCandidate(config, {
+      workspaceId: cand.workspace_id,
+      candidateId: cand.id,
+      question: finalQuestion,
+      answer: finalAnswer,
+      locale: finalLocale,
+      actorId: auth.userId,
+      markReindexed: true,
+    });
+    if (!indexed) return res.status(500).json({ error: 'index_failed' });
   }
+  const { data, error } = await sb.from('ai_agent_learning_candidates').update(patch).eq('id', req.params.id).select('*').single();
+  if (error) return res.status(500).json({ error: error.message });
   return res.json({ item: data });
 });
 
@@ -566,9 +640,20 @@ knowledgeRouter.post('/learning-candidates/:id/approve', async (req: Request, re
   if (!normalized) return res.status(400).json({ error: 'question_required' });
   const locale = ((parsed.data.locale ?? cand.locale ?? 'en') + '').trim().toLowerCase().slice(0, 10) || 'en';
   const nowIso = new Date().toISOString();
-  const sb = getServiceClient(config);
+  // Indexed first: 'approved' says that the assistant answers from it. Until
+  // then its chunk is not used (retrieval asks for an approved candidate).
+  const indexed = await reindexLearnedCandidate(config, {
+    workspaceId: cand.workspace_id,
+    candidateId: cand.id,
+    question,
+    answer,
+    locale,
+    actorId: auth.userId,
+    markReindexed: false,
+  });
+  if (!indexed) return res.status(500).json({ error: 'index_failed' });
   // Persist final_answer + status.
-  await sb.from('ai_agent_learning_candidates').update({
+  const saved = await updateCandidate(config, cand.id, {
     status: 'approved',
     question_text: question,
     normalized_question: normalized,
@@ -578,20 +663,8 @@ knowledgeRouter.post('/learning-candidates/:id/approve', async (req: Request, re
     reviewed_by: auth.userId,
     reviewed_at: nowIso,
     metadata: { ...(cand.metadata || {}), approved_by: auth.userId, approved_at: nowIso },
-  }).eq('id', cand.id);
-  try {
-    await reindexLearnedCandidate(config, {
-      workspaceId: cand.workspace_id,
-      candidateId: cand.id,
-      question,
-      answer,
-      locale,
-      actorId: auth.userId,
-      markReindexed: false,
-    });
-  } catch (err) {
-    console.warn('[learning-candidates.approve] reindex failed:', errorMessage(err));
-  }
+  });
+  if (!saved) return res.status(500).json({ error: 'candidate_update_failed' });
   return res.json({ ok: true, candidate_id: cand.id });
 });
 
@@ -664,9 +737,16 @@ async function loadCandidate(config: ServerConfig, id: string): Promise<Learning
   return (data as LearningCandidateRow | null) ?? null;
 }
 
-// Shared helper: (re)index a learned_qna chunk for an approved candidate.
-// Always wipes prior learned_qna chunks for this candidate first so retrieval
-// never returns stale duplicates.
+/** Writes a review's outcome. False when it was not stored: the review has not happened, and the route says so. */
+async function updateCandidate(config: ServerConfig, id: string, patch: Record<string, unknown>): Promise<boolean> {
+  const { error } = await getServiceClient(config).from('ai_agent_learning_candidates').update(patch).eq('id', id);
+  if (error) console.error('[learning-candidates] update failed:', error.message);
+  return !error;
+}
+
+// Shared helper: (re)index a learned_qna chunk for an approved candidate. The
+// answer is one chunk, written over the one it has, so a failed write leaves
+// that one in place. False when the index was not written.
 async function reindexLearnedCandidate(
   config: ServerConfig,
   args: {
@@ -678,28 +758,29 @@ async function reindexLearnedCandidate(
     actorId: string | null;
     markReindexed?: boolean;
   },
-): Promise<void> {
-  const sb = getServiceClient(config);
-  await sb.from('ai_knowledge_chunks').delete()
-    .eq('workspace_id', args.workspaceId)
-    .eq('source_type', 'learned_qna')
-    .eq('source_id', args.candidateId);
-  const { indexSource, getEmbedderForWorkspace } = await import('../../services/ai-agent/knowledgeIndex/indexer.js');
-  const { chunkQna } = await import('../../services/ai-agent/knowledgeIndex/chunker.js');
-  const embedder = await getEmbedderForWorkspace(config, args.workspaceId);
-  await indexSource(config, {
-    workspaceId: args.workspaceId,
-    sourceType: 'learned_qna',
-    sourceId: args.candidateId,
-    title: (args.question || '').slice(0, 300),
-    locale: args.locale,
-    chunks: chunkQna(args.question, args.answer),
-    metadata: {
-      candidate_id: args.candidateId,
-      approved_by: args.actorId,
-      reindexed_at: args.markReindexed ? new Date().toISOString() : undefined,
-    },
-  }, embedder);
+): Promise<boolean> {
+  try {
+    const { indexSource, getEmbedderForWorkspace } = await import('../../services/ai-agent/knowledgeIndex/indexer.js');
+    const { chunkQna } = await import('../../services/ai-agent/knowledgeIndex/chunker.js');
+    const embedder = await getEmbedderForWorkspace(config, args.workspaceId);
+    const result = await indexSource(config, {
+      workspaceId: args.workspaceId,
+      sourceType: 'learned_qna',
+      sourceId: args.candidateId,
+      title: (args.question || '').slice(0, 300),
+      locale: args.locale,
+      chunks: chunkQna(args.question, args.answer),
+      metadata: {
+        candidate_id: args.candidateId,
+        approved_by: args.actorId,
+        reindexed_at: args.markReindexed ? new Date().toISOString() : undefined,
+      },
+    }, embedder);
+    return result.ok;
+  } catch (err) {
+    console.warn('[learning-candidates] reindex failed:', errorMessage(err));
+    return false;
+  }
 }
 
 // Shared convert helpers — used by both new and legacy routes. Caller must
@@ -726,14 +807,9 @@ async function convertCandidateToQna(
   let qnaId: string | null = null;
   let duplicate = false;
   if (normalized) {
-    const { data: existingRows } = await sb
-      .from('ai_agent_qna')
-      .select('id, question, locale')
-      .eq('workspace_id', cand.workspace_id)
-      .eq('locale', locale)
-      .limit(2000);
-    const hit = (existingRows || []).find((r: { id: string; question: string | null }) => normalizeQuestion(r.question || '') === normalized);
-    if (hit) { qnaId = hit.id; duplicate = true; }
+    const hit = await findQnaByQuestion(config, { workspaceId: cand.workspace_id, locale, normalized });
+    if (hit.error) return { status: 500, payload: { error: hit.error } };
+    if (hit.id) { qnaId = hit.id; duplicate = true; }
   }
   if (!qnaId) {
     const { data: qna, error: qErr } = await sb
@@ -743,12 +819,16 @@ async function convertCandidateToQna(
     if (qErr) return { status: 500, payload: { error: qErr.message } };
     qnaId = qna.id;
   }
-  await sb.from('ai_agent_learning_candidates').update({
+  const saved = await updateCandidate(config, cand.id, {
     status: 'converted_to_qna',
     reviewed_by: auth.userId,
     reviewed_at: new Date().toISOString(),
     metadata: { ...(cand.metadata || {}), converted_qna_id: qnaId, deduped_to_existing: duplicate },
-  }).eq('id', cand.id);
+  });
+  if (!saved) {
+    if (!duplicate) await sb.from('ai_agent_qna').delete().eq('id', qnaId);
+    return { status: 500, payload: { error: 'candidate_update_failed' } };
+  }
   const { count: removedStale } = await sb.from('ai_knowledge_chunks').delete({ count: 'exact' })
     .eq('workspace_id', cand.workspace_id).eq('source_type', 'learned_qna').eq('source_id', cand.id);
   syncKnowledgeSource(config, { workspaceId: cand.workspace_id, sourceType: 'qna', sourceId: qnaId }).catch(() => {});
@@ -789,12 +869,17 @@ async function convertCandidateToKb(
     return { status: 500, payload: { error: made.verdict === 'error' ? made.error.message : 'insert_failed' } };
   }
   const art = made.row;
-  await sb.from('ai_agent_learning_candidates').update({
+  const saved = await updateCandidate(config, cand.id, {
     status: 'converted_to_kb',
     reviewed_by: auth.userId,
     reviewed_at: new Date().toISOString(),
     metadata: { ...(cand.metadata || {}), converted_kb_id: art.id, kb_published: publish },
-  }).eq('id', cand.id);
+  });
+  if (!saved) {
+    // Kept, it would be a second article once the conversion is tried again.
+    await sb.from('knowledge_base_articles').delete().eq('id', art.id);
+    return { status: 500, payload: { error: 'candidate_update_failed' } };
+  }
   const { count: removedStale } = await sb.from('ai_knowledge_chunks').delete({ count: 'exact' })
     .eq('workspace_id', cand.workspace_id).eq('source_type', 'learned_qna').eq('source_id', cand.id);
   if (publish) {
@@ -855,15 +940,13 @@ knowledgeRouter.post('/learning-candidates/:id/reject', async (req: Request, res
   }
   const sb = getServiceClient(config);
   const reason = typeof req.body?.reason === 'string' ? String(req.body.reason).slice(0, 500) : null;
-  await sb
-    .from('ai_agent_learning_candidates')
-    .update({
-      status: 'rejected',
-      reviewed_by: auth.userId,
-      reviewed_at: new Date().toISOString(),
-      metadata: { ...(cand.metadata || {}), rejection_reason: reason },
-    })
-    .eq('id', cand.id);
+  const saved = await updateCandidate(config, cand.id, {
+    status: 'rejected',
+    reviewed_by: auth.userId,
+    reviewed_at: new Date().toISOString(),
+    metadata: { ...(cand.metadata || {}), rejection_reason: reason },
+  });
+  if (!saved) return res.status(500).json({ error: 'candidate_update_failed' });
   // Defense-in-depth: any prior learned_qna chunk for this candidate is hard-deleted.
   const { count: removedStale } = await sb.from('ai_knowledge_chunks').update({ status: 'deleted' }, { count: 'exact' })
     .eq('workspace_id', cand.workspace_id).eq('source_type', 'learned_qna').eq('source_id', cand.id);
@@ -1015,7 +1098,8 @@ knowledgeRouter.post('/data-sources/website', async (req: Request, res: Response
 
 const dataSourcePatchSchema = z.object({
   name: z.string().min(1).max(160).optional(),
-  status: z.enum(['active','paused','syncing','failed','deleted']).optional(),
+  // Pause and resume. The worker sets syncing and failed; DELETE deletes.
+  status: z.enum(['active','paused']).optional(),
   include_rules: z.array(z.string().max(500)).max(50).optional(),
   exclude_rules: z.array(z.string().max(500)).max(50).optional(),
   crawl_depth: z.number().int().min(1).max(5).optional(),
@@ -1026,11 +1110,13 @@ const dataSourcePatchSchema = z.object({
 knowledgeRouter.patch('/data-sources/:id', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data: existing } = await sb.from('ai_data_sources').select('workspace_id').eq('id', req.params.id).maybeSingle();
+  const { data: existing } = await sb.from('ai_data_sources').select('workspace_id, source_type, status').eq('id', req.params.id).maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (refuseFileSource(res, existing)) return;
+  if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
   const parsed = dataSourcePatchSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
   // Cap by plan limits when caller is editing crawl_depth/max_pages.
@@ -1044,9 +1130,11 @@ knowledgeRouter.patch('/data-sources/:id', async (req: Request, res: Response) =
     .from('ai_data_sources')
     .update(patch)
     .eq('id', req.params.id)
+    .neq('status', 'deleted')
     .select('*')
-    .single();
+    .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(400).json({ error: 'source_deleted' });
   // If transitioned to paused → deactivate active chunks (fail-closed retrieval).
   if (parsed.data.status === 'paused') {
     // ai_knowledge_chunks CHECK allows active|stale|deleted only.
@@ -1068,11 +1156,12 @@ knowledgeRouter.patch('/data-sources/:id', async (req: Request, res: Response) =
 knowledgeRouter.delete('/data-sources/:id', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data: existing } = await sb.from('ai_data_sources').select('workspace_id').eq('id', req.params.id).maybeSingle();
+  const { data: existing } = await sb.from('ai_data_sources').select('workspace_id, source_type').eq('id', req.params.id).maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (refuseFileSource(res, existing)) return;
   // Soft-delete + cancel queued jobs + deactivate chunks (fail-closed retrieval).
   const { error } = await sb.from('ai_data_sources').update({ status: 'deleted' }).eq('id', req.params.id);
   if (error) return res.status(500).json({ error: error.message });
@@ -1090,7 +1179,7 @@ knowledgeRouter.delete('/data-sources/:id', async (req: Request, res: Response) 
 });
 
 // Manual sync trigger — enqueues a DB-backed sync job (ai_source_sync_jobs).
-// If AI_KB_WORKER_INPROC=1 the local server will pick it up immediately;
+// If this process runs them (sourceSyncRunsInProcess) the local server will pick it up immediately;
 // otherwise a standalone worker can claim it.
 knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
@@ -1100,39 +1189,21 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (refuseFileSource(res, existing)) return;
   if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
-  // Plan: monthly job ceiling. Platform admins bypass for operational use.
-  if (!auth.isAdmin) {
-    const { limits } = await resolveAiAgentDataLimits(config, existing.workspace_id);
-    const monthly = await countSourceJobsThisMonth(config, existing.workspace_id);
-    if (monthly >= limits.ai_kb_jobs_per_month) {
-      return res.status(403).json({ error: 'plan_limit_reached', detail: 'ai_kb_jobs_per_month', limit: limits.ai_kb_jobs_per_month, used: monthly });
-    }
-  }
-  // Block if a queued/running job already exists. Otherwise (including when
-  // the latest job is failed/max-attempts), enqueue a fresh queued job —
-  // failed jobs are never auto-claimed; this is the explicit retry path.
-  const { data: active } = await sb
-    .from('ai_source_sync_jobs')
-    .select('id, status')
-    .eq('source_id', existing.id)
-    .in('status', ['queued', 'running'])
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  let job: { id: string; status: string };
-  if (active) {
-    job = active as { id: string; status: string };
-  } else {
-    const created = await enqueueSourceSyncJob(config, {
-      workspaceId: existing.workspace_id,
-      sourceId: existing.id,
-      jobType: 'website_sync',
-      createdBy: auth.userId || null,
-      metadata: auth.isAdmin ? { admin_override: true } : {},
-    });
-    job = created;
-  }
+  // A job of this source that waits or runs is the answer. Otherwise (also
+  // when the latest one failed) a new one is queued, within the plan's
+  // monthly ceiling, which does not hold platform admins (operational use).
+  const queued = await queueWebsiteCrawl(config, {
+    workspaceId: existing.workspace_id,
+    sourceId: existing.id,
+    jobType: 'website_sync',
+    createdBy: auth.userId || null,
+    metadata: auth.isAdmin ? { admin_override: true } : {},
+    withoutPlanLimit: auth.isAdmin,
+  });
+  if (queued.ok === false) return crawlRefused(res, queued);
+  const job = queued.job;
   await recordSourceSyncLog(config, {
     workspaceId: existing.workspace_id,
     sourceId: existing.id,
@@ -1141,43 +1212,41 @@ knowledgeRouter.post('/data-sources/:id/sync', async (req: Request, res: Respons
     metadata: { job_id: job.id },
   }, sb);
   // In-process opportunistic kick.
-  if (process.env.AI_KB_WORKER_INPROC === '1') {
+  if (sourceSyncRunsInProcess()) {
     setImmediate(() => { processOneSourceJob(config).catch(() => {}); });
   }
   return res.json({ ok: true, jobId: job.id, status: job.status, bypass: auth.isAdmin || undefined, worker: getWorkerInfo() });
 });
 
-// Explicit retry of the latest job for a source. Creates a fresh queued job
-// (preferred for clean audit history) when no queued/running job already
-// exists. Failed jobs are NEVER auto-claimed by the worker.
+// Explicit retry of a source whose latest job failed (409 no_failed_job
+// otherwise). Creates a fresh queued job (the old one stays as it ended)
+// when no queued/running job already exists; it is a sync job like any other
+// and counts in the plan's month. Failed jobs are NEVER auto-claimed by the
+// worker.
 knowledgeRouter.post('/data-sources/:id/retry-failed-job', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data: existing } = await sb.from('ai_data_sources').select('id, workspace_id, status').eq('id', req.params.id).maybeSingle();
+  const { data: existing } = await sb.from('ai_data_sources').select('id, workspace_id, source_type, status').eq('id', req.params.id).maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (refuseFileSource(res, existing)) return;
   if (existing.status === 'deleted') return res.status(400).json({ error: 'source_deleted' });
-  const { data: active } = await sb
-    .from('ai_source_sync_jobs')
-    .select('id, status')
-    .eq('source_id', existing.id)
-    .in('status', ['queued', 'running'])
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (active) {
-    const reused = active as { id: string; status: string };
-    return res.json({ ok: true, jobId: reused.id, status: reused.status, reused: true, worker: getWorkerInfo() });
-  }
-  const created = await enqueueSourceSyncJob(config, {
+  const queued = await queueWebsiteCrawl(config, {
     workspaceId: existing.workspace_id,
     sourceId: existing.id,
     jobType: 'website_sync',
     createdBy: auth.userId || null,
     metadata: { retry: true, ...(auth.isAdmin ? { admin_override: true } : {}) },
+    afterFailureOnly: true,
+    withoutPlanLimit: auth.isAdmin,
   });
+  if (queued.ok === false) return crawlRefused(res, queued);
+  const created = queued.job;
+  if (queued.reused) {
+    return res.json({ ok: true, jobId: created.id, status: created.status, reused: true, worker: getWorkerInfo() });
+  }
   await recordSourceSyncLog(config, {
     workspaceId: existing.workspace_id,
     sourceId: existing.id,
@@ -1185,7 +1254,7 @@ knowledgeRouter.post('/data-sources/:id/retry-failed-job', async (req: Request, 
     message: auth.isAdmin ? 'Retry sync job queued (admin bypass)' : 'Retry sync job queued',
     metadata: { job_id: created.id, retry: true },
   }, sb);
-  if (process.env.AI_KB_WORKER_INPROC === '1') {
+  if (sourceSyncRunsInProcess()) {
     setImmediate(() => { processOneSourceJob(config).catch(() => {}); });
   }
   return res.json({ ok: true, jobId: created.id, status: created.status, retried: true, bypass: auth.isAdmin || undefined, worker: getWorkerInfo() });

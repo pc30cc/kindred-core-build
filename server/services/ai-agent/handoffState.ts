@@ -17,6 +17,9 @@ import { getServiceClient } from '../../supabase.js';
 import { publishOperatorEvent } from '../realtime/publish.js';
 import { routeConversationToOperator } from '../chatRouting.js';
 import { shouldDeferRoutingForPrechat, deferRoutingForPrechat } from '../chatRoutingPrechat.js';
+import { readConversationHold, type ChatHolder, type ConversationHold, type HoldSwitches } from './conversationHold.js';
+
+export { isHumanOperatorMessage, isAiAgentMessage } from './messageAuthor.js';
 
 export type AiConversationState =
   | 'ai_managed'
@@ -81,18 +84,6 @@ export async function clearAiManagementForPlatformOff(
   const meta = ((data as { metadata?: unknown } | null)?.metadata || {}) as Record<string, unknown>;
   const previousAiState = (meta.ai_state as string) || null;
 
-  // Build a new metadata object explicitly omitting `ai_state` so the
-  // generated `conversations.ai_state` column becomes NULL and Main Inbox
-  // surfaces this conversation again.
-  const next: Record<string, unknown> = { ...meta };
-  delete next.ai_state;
-  next.managed_by_ai = false;
-  next.ai_managed_by_ai = false;
-  next.ai_handoff_requested = false;
-  next.ai_handoff_reason = null;
-  next.ai_platform_disabled_at = new Date().toISOString();
-  next.ai_platform_disabled_reason = args.reason;
-
   const wasManaged =
     previousAiState === 'ai_managed' ||
     meta.managed_by_ai === true ||
@@ -109,10 +100,18 @@ export async function clearAiManagementForPlatformOff(
     return { changed: false, previousAiState };
   }
 
-  await sb
-    .from('conversations')
-    .update({ metadata: next, updated_at: new Date().toISOString() })
-    .eq('id', args.conversationId);
+  // These keys only, on the row as it is now. A null `ai_state` makes the
+  // generated `conversations.ai_state` column NULL, so the Main Inbox
+  // surfaces this conversation again.
+  await patchMeta(config, args.conversationId, {
+    ai_state: null,
+    managed_by_ai: false,
+    ai_managed_by_ai: false,
+    ai_handoff_requested: false,
+    ai_handoff_reason: null,
+    ai_platform_disabled_at: new Date().toISOString(),
+    ai_platform_disabled_reason: args.reason,
+  }, args.workspaceId);
 
   if (wasManaged) {
     try {
@@ -204,8 +203,60 @@ async function patchMeta(
   return !updErr;
 }
 
+/** What the holder of a chat is read from: a write that depends on it names these. */
+const HOLD_KEYS = ['ai_state', 'human_takeover_at', 'human_takeover_reason', 'ai_handoff_requested', 'routing_pending'] as const;
+
+function asText(value: unknown): string | null {
+  return value === null || value === undefined ? null : String(value);
+}
+
+/**
+ * Write a state that depends on who holds the chat: read the row, let
+ * `decide` say what to write (or nothing), and write it only while the row
+ * still reads the same (migration 377). A row that changed in between is read
+ * and judged again, so a person who steps in at that moment keeps the chat.
+ *
+ * `hold` is the last one read. `written` is true only when the patch was
+ * persisted. Before migration 377 the write is the plain patch, right after
+ * the read.
+ */
+async function patchMetaByHold(
+  config: ServerConfig,
+  args: { workspaceId: string; conversationId: string; settings?: HoldSwitches | null },
+  decide: (hold: ConversationHold) => Record<string, unknown> | null,
+): Promise<{ written: boolean; hold: ConversationHold }> {
+  for (let attempt = 0; ; attempt++) {
+    const hold = await readConversationHold(config, args);
+    const patch = decide(hold);
+    if (!patch) return { written: false, hold };
+    if (!hold.found) {
+      return { written: await patchMeta(config, args.conversationId, patch, args.workspaceId), hold };
+    }
+    const { data, error } = await getServiceClient(config).rpc('patch_conversation_metadata', {
+      p_conversation_id: args.conversationId,
+      p_workspace_id: args.workspaceId,
+      p_patch: patch,
+      p_expected: {
+        status: hold.status,
+        assigned_to: hold.assignedTo,
+        ...Object.fromEntries(HOLD_KEYS.map((key) => [key, asText(hold.metadata[key])])),
+      },
+    });
+    if (error) {
+      return { written: await patchMeta(config, args.conversationId, patch, args.workspaceId), hold };
+    }
+    if (data) return { written: true, hold };
+    if (attempt >= 4) return { written: false, hold };
+  }
+}
+
 /**
  * Mark a conversation as managed by AI (placed into the Automated inbox).
+ *
+ * Only a chat nobody has is taken: not one a person holds or is assigned,
+ * not one that waits for the team, not one that has ended. An operator can
+ * step in while the AI's reply is being written, and the chat is theirs from
+ * then on.
  *
  * Announced when it is a MOVE — the thread was not the AI's a moment ago —
  * so an operator's list and an open chat see it leave the human queue and
@@ -218,25 +269,18 @@ export async function markAiManaged(
   config: ServerConfig,
   args: { workspaceId: string; conversationId: string },
 ): Promise<void> {
-  let wasManaged = false;
-  try {
-    const { data } = await getServiceClient(config)
-      .from('conversations')
-      .select('metadata')
-      .eq('id', args.conversationId)
-      .maybeSingle();
-    wasManaged = ((data as { metadata?: Record<string, unknown> } | null)?.metadata?.ai_state) === 'ai_managed';
-  } catch {
-    // Unknown: announce it; a spare event costs one read.
-  }
-  const ok = await patchMeta(config, args.conversationId, {
-    ai_state: 'ai_managed',
-    managed_by_ai: true,
-    ai_managed_by_ai: true,
-    ai_handoff_requested: false,
-    last_ai_reply_at: new Date().toISOString(),
-  }, args.workspaceId);
-  if (!ok || wasManaged) return;
+  const { written, hold } = await patchMetaByHold(config, args, (now) => {
+    const ended = now.status === 'closed' || now.status === 'resolved';
+    if (!now.found || now.holder || now.assignedTo || ended) return null;
+    return {
+      ai_state: 'ai_managed',
+      managed_by_ai: true,
+      ai_managed_by_ai: true,
+      ai_handoff_requested: false,
+      last_ai_reply_at: new Date().toISOString(),
+    };
+  });
+  if (!written || hold.metadata.ai_state === 'ai_managed') return;
   try {
     await publishOperatorEvent(config, {
       kind: 'conversation_updated',
@@ -255,6 +299,12 @@ export interface HandoffCommit {
   ok: boolean;
   /** Routing was deferred until the visitor completes pre-chat. */
   routingDeferred: boolean;
+  /**
+   * Set when there was nothing to hand off: a person already has the chat, or
+   * an earlier handoff already waits for one. Nothing was written, and the
+   * caller announces nothing.
+   */
+  held?: ChatHolder;
 }
 
 /**
@@ -262,21 +312,26 @@ export interface HandoffCommit {
  *
  * Callers must await this BEFORE telling the visitor anything. If it returns
  * `ok: false`, no "I'm connecting you to a human" acknowledgement may be
- * sent: the conversation is not actually in the human queue.
+ * sent: the conversation is not actually in the human queue, or (`held`) it
+ * is already with the team.
  */
 export async function commitNeedsHuman(
   config: ServerConfig,
-  args: { workspaceId: string; conversationId: string; reason: HandoffReason },
+  args: { workspaceId: string; conversationId: string; reason: HandoffReason; settings?: HoldSwitches | null },
 ): Promise<HandoffCommit> {
-  const ok = await patchMeta(config, args.conversationId, {
-    ai_state: 'needs_human',
-    managed_by_ai: false,
-    ai_managed_by_ai: false,
-    ai_handoff_requested: true,
-    ai_handoff_reason: args.reason,
-    ai_handoff_at: new Date().toISOString(),
-  }, args.workspaceId).catch(() => false);
-  if (!ok) return { ok: false, routingDeferred: false };
+  let held: ChatHolder | null = null;
+  const written = await patchMetaByHold(config, args, (now) => {
+    held = now.holder;
+    return held ? null : {
+      ai_state: 'needs_human',
+      managed_by_ai: false,
+      ai_managed_by_ai: false,
+      ai_handoff_requested: true,
+      ai_handoff_reason: args.reason,
+      ai_handoff_at: new Date().toISOString(),
+    };
+  }).then((r) => r.written, () => false);
+  if (!written) return { ok: false, routingDeferred: false, ...(held ? { held } : {}) };
 
   try {
     await publishOperatorEvent(config, {
@@ -328,7 +383,8 @@ export async function routeAfterHandoff(
  * Mark a conversation as needing a human (handoff). AI stops auto-replying.
  *
  * Compatibility wrapper: commit + route in one call, for callers that do not
- * send a visitor-facing acknowledgement of their own.
+ * send a visitor-facing acknowledgement of their own. A chat the team already
+ * has (`held`) is left as it is.
  */
 export async function markNeedsHuman(
   config: ServerConfig,
@@ -336,6 +392,7 @@ export async function markNeedsHuman(
     workspaceId: string;
     conversationId: string;
     reason: HandoffReason;
+    settings?: HoldSwitches | null;
   },
 ): Promise<HandoffCommit> {
   const commit = await commitNeedsHuman(config, args);
@@ -388,57 +445,4 @@ export async function markHumanTakeover(
       reason: args.reason,
     });
   } catch { /* best-effort */ }
-}
-
-/**
- * Helper: detect whether a conversation_messages row was sent by a human
- * operator (as opposed to the visitor, the system, or the AI).
- *
- * We check both sender_type and metadata defensively because:
- *   - the legacy enum had `'agent'` for operators
- *   - some integrations may write `'operator'`/`'admin'`/`'user'` later
- *   - AI replies use sender_type='ai' OR metadata.source starting with 'ai_agent'
- */
-export function isHumanOperatorMessage(message: {
-  sender_type?: string | null;
-  metadata?: Record<string, unknown> | null;
-  sender_id?: string | null;
-}): boolean {
-  if (!message) return false;
-  const st = (message.sender_type || '').toLowerCase();
-  const meta = (message.metadata || {}) as Record<string, unknown>;
-  const source = String(meta.source || '').toLowerCase();
-  const actorType = String(meta.actor_type || '').toLowerCase();
-
-  // Hard excludes — AI / visitor / system are never human operators.
-  if (st === 'ai' || st === 'bot') return false;
-  if (st === 'contact' || st === 'visitor') return false;
-  if (st === 'system') return false;
-  if (source.startsWith('ai_agent')) return false;
-  if (actorType === 'ai' || actorType === 'bot') return false;
-
-  // Positive signals.
-  const HUMAN_SENDER_TYPES = new Set(['agent', 'operator', 'admin', 'user']);
-  if (HUMAN_SENDER_TYPES.has(st)) return true;
-  if (['agent', 'operator', 'admin', 'user'].includes(actorType)) return true;
-  if (source === 'inbox' || source === 'operator' || source.startsWith('inbox_')) return true;
-
-  // Fallback: if there's a sender_id and not excluded above, treat as human.
-  // (The widget visitor flow sets sender_type='contact' which is excluded.)
-  if (message.sender_id) return true;
-  return false;
-}
-
-/** Same predicate but for AI-authored messages. */
-export function isAiAgentMessage(message: {
-  sender_type?: string | null;
-  metadata?: Record<string, unknown> | null;
-}): boolean {
-  if (!message) return false;
-  const st = (message.sender_type || '').toLowerCase();
-  const meta = (message.metadata || {}) as Record<string, unknown>;
-  const source = String(meta.source || '').toLowerCase();
-  if (st === 'ai') return true;
-  if (source.startsWith('ai_agent')) return true;
-  return false;
 }

@@ -88,6 +88,7 @@ export async function assertContactsBatchFits(
     config.supabaseServiceRoleKey,
     workspaceId,
     'max_contacts',
+    { selfHostBillingUnlimited: config.selfHostBillingUnlimited === true },
   );
   if (isUnreadableEntitlementReason(ent.reason)) {
     res.status(503).json({ error: 'entitlement_status_unavailable', feature: 'max_contacts', retryable: true });
@@ -135,8 +136,9 @@ function batchOverLimit(ent: EntitlementResult | undefined, used: number, reques
 
 /**
  * Writes the contacts one of the two checks above let through, all or none,
- * within the limit it read. Returns null when the limit was met meanwhile
- * (the same 403 as the check's own is written) or the write failed (500).
+ * within the limit it read. Null when the limit was met meanwhile (the same
+ * 403 as the check's own is written); `error` is the database's refusal, which
+ * the route answers.
  */
 export async function insertContactsWithinLimit<T = Record<string, unknown>>(
   req: Request,
@@ -145,14 +147,11 @@ export async function insertContactsWithinLimit<T = Record<string, unknown>>(
   workspaceId: string,
   rows: Array<Record<string, unknown>>,
   surface: 'single' | 'bulk',
-): Promise<{ count: number; row: T | null } | null> {
+): Promise<{ count: number; row: T | null; error: { code?: string; message?: string } | null } | null> {
   const ent = (req as CheckedRequest).entitlement;
   const made = await insertWithinPlanLimit<T>(sb, 'contact', workspaceId, rows, ent?.limit);
-  if (made.verdict === 'inserted') return { count: made.count, row: made.row };
-  if (made.verdict === 'error') {
-    res.status(500).json({ error: made.error.message, ...(surface === 'bulk' ? { inserted: 0 } : {}) });
-    return null;
-  }
+  if (made.verdict === 'inserted') return { count: made.count, row: made.row, error: null };
+  if (made.verdict === 'error') return { count: 0, row: null, error: made.error };
   res.status(403).json(surface === 'bulk'
     ? batchOverLimit(ent, made.used, rows.length)
     : { error: 'Limit reached: max_contacts', feature: 'max_contacts', plan: ent?.plan, limit: ent?.limit, used: made.used, upgrade_required: true });

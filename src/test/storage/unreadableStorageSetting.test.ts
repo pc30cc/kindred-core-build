@@ -138,10 +138,10 @@ describe('a privacy erasure', () => {
 
   it('fails while the file cannot be deleted, and keeps the row and the link to the chat', async () => {
     state.db.failing.add('app_runtime_config');
-    await expect(runAnonymize(config, job())).rejects.toThrow(/attached file/);
+    await expect(runAnonymize(config, job())).rejects.toThrow(/could not be deleted/);
     state.db.failing.clear();
     fetchMock.mockImplementation(async () => new Response(null, { status: 503 }));
-    await expect(runAnonymize(config, job())).rejects.toThrow(/attached file/);
+    await expect(runAnonymize(config, job())).rejects.toThrow(/could not be deleted/);
     expect(state.db.tables.conversation_attachments).toHaveLength(1);
     expect(state.db.tables.conversations[0].contact_id).toBe('c1');
   });

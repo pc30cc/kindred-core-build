@@ -16,6 +16,7 @@ import { Router, raw, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
+import { readBody } from '../middleware/bodyParsers.js';
 import { enforceModule } from '../middleware/featureGating.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import {
@@ -25,6 +26,7 @@ import {
   setThreadRead,
   setThreadStarred,
   stageComposeAttachment,
+  composeAttachmentName,
   composeReply,
   getAttachmentFile,
   listChanges,
@@ -266,6 +268,8 @@ emailInboxRouter.get('/:workspaceId/attachments/:attachmentId/file', async (req,
   }
 });
 
+const stagedFileParser = raw({ type: '*/*', limit: '25mb' });
+
 /**
  * POST /:workspaceId/attachments?filename=&content_type= — raw bytes,
  * staged under a fresh storage key. The returned `storageKey` is passed back
@@ -273,13 +277,16 @@ emailInboxRouter.get('/:workspaceId/attachments/:attachmentId/file', async (req,
  * `email_attachments` row (that table's `message_id` is NOT NULL, so an
  * attachment cannot be persisted before the message it belongs to exists).
  */
-emailInboxRouter.post('/:workspaceId/attachments', raw({ type: '*/*', limit: '25mb' }), async (req, res) => {
+emailInboxRouter.post('/:workspaceId/attachments', async (req, res, next) => {
   const { workspaceId } = req.params;
   const provider = mailboxOf(req, res);
   if (provider === null) return;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
+  // The file's bytes are read only now, for a caller who may stage one.
+  const unread = await readBody(stagedFileParser, req, res);
+  if (unread) return next(unread);
   try {
     const filename = typeof req.query.filename === 'string' ? req.query.filename : 'attachment';
     const contentType = typeof req.query.content_type === 'string' ? req.query.content_type : 'application/octet-stream';
@@ -290,10 +297,9 @@ emailInboxRouter.post('/:workspaceId/attachments', raw({ type: '*/*', limit: '25
     // return it with /send; nothing is written anywhere in between.
     if (await isLiveInbox(serverConfigOf(req), workspaceId, provider)) {
       if (bytes.byteLength > MAX_INLINE_ATTACHMENT_BYTES) return res.status(413).json({ error: 'attachments_too_large' });
-      const safeName = filename.replace(/[^\w.-]+/g, '_').slice(0, 150) || 'attachment';
       const inline: StagedAttachment = {
         storageKey: `${INLINE_KEY_PREFIX}${bytes.toString('base64')}`,
-        filename: safeName,
+        filename: composeAttachmentName(filename),
         contentType,
         sizeBytes: bytes.byteLength,
       };
@@ -315,7 +321,8 @@ const sendSchema = z.object({
   to: boundedArray(z.string().email(), 100, 1),
   cc: boundedArray(z.string().email(), 100).optional(),
   bcc: boundedArray(z.string().email(), 100).optional(),
-  subject: z.string().min(1).max(500),
+  // May be empty: a mail without a subject is a legal one, new or answered.
+  subject: z.string().max(500),
   text_body: z.string().min(1).max(200_000),
   html_body: z.string().max(500_000).nullable().optional(),
   attachments: boundedArray(z.object({

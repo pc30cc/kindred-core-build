@@ -12,18 +12,29 @@ const WS = 'ws1';
 
 let nextContactId = 1;
 
-function fakeSb(state: { contacts: any[] }): any {
+/** visitor_sessions: writes are accepted, the read answers the contact this visitor is linked to. */
+function sessionsChain(linked?: string | null, readError?: string): any {
+  const chain: any = {
+    select() { return chain; },
+    update() { return chain; },
+    eq() { return chain; },
+    is() { return chain; },
+    not() { return chain; },
+    order() { return chain; },
+    limit() { return chain; },
+    maybeSingle: async () => (readError
+      ? { data: null, error: { message: readError } }
+      : { data: linked ? { contact_id: linked } : null, error: null }),
+    then: (resolve: any) => resolve({ data: [], error: null }),
+  };
+  return chain;
+}
+
+function fakeSb(state: { contacts: any[]; linked?: string; sessionReadError?: string }): any {
   return {
+    rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'no such function' } }),
     from(table: string) {
-      if (table === 'visitor_sessions') {
-        const chain: any = {
-          update() { return chain; },
-          eq() { return chain; },
-          is() { return chain; },
-          then: (resolve: any) => resolve({ data: [], error: null }),
-        };
-        return chain;
-      }
+      if (table === 'visitor_sessions') return sessionsChain(state.linked, state.sessionReadError);
       // contacts
       const filters: Record<string, any> = {};
       let containsMeta: Record<string, any> | null = null;
@@ -145,72 +156,34 @@ describe('ensureVisitorContact — visitor_code stability', () => {
     expect(state.contacts[0].visitor_code).toBeTruthy();
   });
 
-  // Updated for C6 (visitor identity takeover): adopting the race winner is
-  // only correct for a PROVEN identity (signed store assertion). A visitor-
-  // typed email must never adopt another contact — see the next test and
-  // src/test/security/widgetClaimedIdentityTakeover.test.ts.
-  it('adopts the contact created by a concurrent email insert instead of returning null (proven identity only)', async () => {
-    let lookups = 0;
-    const winner = {
-      id: 'contact-race-winner', workspace_id: WS,
-      email: 'visitor@example.com', visitor_code: 'RACE', metadata: {},
-    };
-    const sb: any = {
-      from(table: string) {
-        if (table === 'visitor_sessions') {
-          const c: any = { update() { return c; }, eq() { return c; }, is() { return c; }, then: (r: any) => r({ data: [], error: null }) };
-          return c;
-        }
-        const filters: Record<string, any> = {};
-        const chain: any = {
-          select() { return chain; },
-          eq(col: string, val: any) { filters[col] = val; return chain; },
-          contains() { return chain; },
-          limit() { return chain; },
-          maybeSingle: async () => {
-            lookups++;
-            // Initial visitor-id and email lookups both miss. After the
-            // unique violation, the re-lookup sees the concurrently-created row.
-            return { data: lookups >= 3 && filters.email === winner.email ? winner : null };
-          },
-          insert() {
-            const insertChain: any = {
-              select() { return insertChain; },
-              single: async () => ({
-                data: null,
-                error: {
-                  code: '23505',
-                  message: 'duplicate key value violates unique constraint "contacts_workspace_email_unique_not_blank"',
-                },
-              }),
-            };
-            return insertChain;
-          },
-        };
-        return chain;
-      },
-    };
-
-    const id = await ensureVisitorContact(sb, {
-      workspaceId: WS,
-      visitorId: 'visitor-race',
-      sessionId: 'session-race',
-      email: winner.email,
-      identityVerified: true,
+  it('the contact the visitor\'s session is linked to is theirs, though its metadata names another device', async () => {
+    // A signed store sign-in on this device linked the session to the
+    // customer's contact, made on their first device.
+    state.contacts.push({
+      id: 'customer', workspace_id: WS, visitor_code: 'CUST', metadata: { visitor_id: 'first-device' },
     });
+    const id = await ensureVisitorContact(fakeSb({ ...state, linked: 'customer' }), {
+      workspaceId: WS, visitorId: 'second-device', sessionId: 's2',
+    });
+    expect(id).toBe('customer');
+    expect(state.contacts).toHaveLength(1);
+  });
 
-    expect(id).toBe(winner.id);
+  it('a failed read creates no contact', async () => {
+    const id = await ensureVisitorContact(fakeSb({ ...state, sessionReadError: 'timeout' }), {
+      workspaceId: WS, visitorId: 'v1', sessionId: 's1',
+    });
+    expect(id).toBeNull();
+    expect(state.contacts).toHaveLength(0);
   });
 
   it('an UNVERIFIED email that loses the unique-index race keeps its own new contact (claim in metadata), never the winner', async () => {
     const inserted: any[] = [];
     const winner = { id: 'contact-race-winner', workspace_id: WS, email: 'victim@example.com', metadata: {} };
     const sb: any = {
+      rpc: async () => ({ data: [], error: null }),
       from(table: string) {
-        if (table === 'visitor_sessions') {
-          const c: any = { update() { return c; }, eq() { return c; }, is() { return c; }, then: (r: any) => r({ data: [], error: null }) };
-          return c;
-        }
+        if (table === 'visitor_sessions') return sessionsChain();
         const filters: Record<string, any> = {};
         const chain: any = {
           select() { return chain; },
@@ -270,10 +243,7 @@ describe('ensureVisitorContact — visitor_code stability', () => {
     let insertAttempts = 0;
     const sbCollideThenSucceed: any = {
       from(table: string) {
-        if (table === 'visitor_sessions') {
-          const c: any = { update() { return c; }, eq() { return c; }, is() { return c; }, then: (r: any) => r({ data: [], error: null }) };
-          return c;
-        }
+        if (table === 'visitor_sessions') return sessionsChain();
         const chain: any = {
           select() { return chain; },
           eq() { return chain; },
@@ -313,10 +283,7 @@ describe('ensureVisitorContact — visitor_code stability', () => {
   it('contact creation still succeeds (with visitor_code left null, then immediately backfilled) when every attempt collides', async () => {
     const sbAllTaken: any = {
       from(table: string) {
-        if (table === 'visitor_sessions') {
-          const c: any = { update() { return c; }, eq() { return c; }, is() { return c; }, then: (r: any) => r({ data: [], error: null }) };
-          return c;
-        }
+        if (table === 'visitor_sessions') return sessionsChain();
         const chain: any = {
           select() { return chain; },
           eq() { return chain; },

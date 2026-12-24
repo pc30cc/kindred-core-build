@@ -9,6 +9,10 @@
  *     UNIQUE (provider, external_account_id) WHERE external_account_id IS NOT NULL
  *   * `claim_channel_provider_account()` / `release_channel_provider_account()`
  *   * `plugin_secrets` upsert on (installation_id, secret_key)
+ *   * `channel_provider_operations_{change,avatar}_inflight_uq`: one open
+ *     operation of a kind per integration, a contact's photo per contact, a
+ *     message's files any number
+ *   * `claim_channel_jobs()` and the claim-fenced job updates
  *
  * so the lifecycle tests exercise real ownership/rollback behaviour instead of
  * grepping source files.
@@ -48,11 +52,45 @@ export type FakeSecret = {
 
 const UNIQUE_VIOLATION = '23505';
 
+/** A row of any table: the client this replaces is untyped too. */
+type Row = Record<string, any>;
+
+/** A column, one key of a JSON column (`payload->>operation_id`), or a column of an embedded row (`conversations.workspace_id`). */
+function valueOf(row: Row, column: string): unknown {
+  if (column.includes('.')) return column.split('.').reduce<unknown>((value, key) => (value as Row | undefined)?.[key], row);
+  const [name, key] = column.split('->>');
+  if (key === undefined) return row[name];
+  const value = row[name]?.[key];
+  return value === undefined || value === null ? null : String(value);
+}
+
 export class FakeChannelsDb {
   integrations: FakeIntegration[] = [];
   secrets: FakeSecret[] = [];
+  operations: Row[] = [];
+  jobs: Row[] = [];
+  /** `conversation_messages`, each with its conversation embedded: `{ id, conversation_id, metadata, conversations: { workspace_id } }`. */
+  messages: Row[] = [];
+  /** How often each table was read. */
+  reads: Record<string, number> = {};
   /** Forces the next update of a table to fail (DB transition failure tests). */
   failNextUpdate: string | null = null;
+  /** Forces the next insert into a table to fail. */
+  failNextInsert: string | null = null;
+  /** Forces the next read of a table to fail. */
+  failNextSelect: string | null = null;
+
+  reset() {
+    this.integrations = [];
+    this.secrets = [];
+    this.operations = [];
+    this.jobs = [];
+    this.messages = [];
+    this.reads = {};
+    this.failNextUpdate = null;
+    this.failNextInsert = null;
+    this.failNextSelect = null;
+  }
 
   newIntegration(input: Partial<FakeIntegration> & { workspace_id: string; installation_id: string }): FakeIntegration {
     const now = new Date().toISOString();
@@ -99,14 +137,53 @@ export class FakeChannelsDb {
   private rowsFor(table: string): any[] {
     if (table === 'channel_integrations') return this.integrations;
     if (table === 'plugin_secrets') return this.secrets;
+    if (table === 'channel_provider_operations') return this.operations;
+    if (table === 'channel_jobs') return this.jobs;
+    if (table === 'conversation_messages') return this.messages;
+    if (table === 'channel_delivery_attempts') return [];
     throw new Error(`FakeChannelsDb: unsupported table ${table}`);
+  }
+
+  /** Column defaults and unique indexes of the runtime tables. */
+  private insertRow(table: string, row: Row): { data: Row | null; error: { code?: string; message: string } | null } {
+    if (this.failNextInsert === table) {
+      this.failNextInsert = null;
+      return { data: null, error: { message: 'simulated insert failure' } };
+    }
+    const rows = this.rowsFor(table);
+    const now = new Date().toISOString();
+    if (table === 'channel_provider_operations') {
+      const open = (r: Row) => r.status === 'pending' || r.status === 'running';
+      const inTheWay = (r: Row) => open(r) && r.integration_id === row.integration_id && r.operation === row.operation
+        && (row.operation !== 'avatar_fetch' || valueOf(r, 'request->>contact_id') === valueOf(row, 'request->>contact_id'));
+      if (row.integration_id && row.operation !== 'media_fetch' && rows.some(inTheWay)) {
+        return { data: null, error: { code: UNIQUE_VIOLATION, message: 'duplicate key' } };
+      }
+      const created = {
+        id: crypto.randomUUID(), status: 'pending', request: {}, result: null, error_code: null, error_message: null,
+        created_at: now, updated_at: now, completed_at: null, ...structuredClone(row),
+      };
+      rows.push(created);
+      return { data: created, error: null };
+    }
+    if (table === 'channel_jobs') {
+      const created = {
+        id: crypto.randomUUID(), status: 'pending', attempt_count: 0, max_attempts: 8, payload: {}, available_at: now,
+        claim_token: null, claim_expires_at: null, last_error: null, created_at: now, updated_at: now, ...structuredClone(row),
+      };
+      rows.push(created);
+      return { data: created, error: null };
+    }
+    const created = { id: `row_${rows.length + 1}`, ...row };
+    rows.push(created);
+    return { data: created, error: null };
   }
 
   client(): any {
     const db = this;
 
     const selectBuilder = (table: string, columns?: string) => {
-      const filters: Array<(row: any) => boolean> = [];
+      const filters: Array<(row: Row) => boolean> = [];
       // PostgREST returns ONLY the selected columns. Projecting here matters:
       // code that re-inserts a selected row (credential copy) must not carry
       // hidden identity columns along with it.
@@ -114,15 +191,19 @@ export class FakeChannelsDb {
         columns && !columns.includes('*') && !columns.includes('(')
           ? columns.split(',').map((c) => c.trim()).filter(Boolean)
           : null;
-      const project = (row: any) =>
+      const project = (row: Row) =>
         row && projected ? Object.fromEntries(projected.map((c) => [c, row[c]])) : row;
       const api: any = {
         eq(col: string, value: unknown) {
-          filters.push((row) => row[col] === value);
+          filters.push((row) => valueOf(row, col) === value);
           return api;
         },
+        filter(col: string, operator: string, value: unknown) {
+          if (operator !== 'eq') throw new Error(`FakeChannelsDb: unsupported filter ${operator}`);
+          return api.eq(col, value);
+        },
         in(col: string, values: unknown[]) {
-          filters.push((row) => values.includes(row[col]));
+          filters.push((row) => values.includes(valueOf(row, col)));
           return api;
         },
         contains(col: string, value: Record<string, unknown>) {
@@ -140,12 +221,24 @@ export class FakeChannelsDb {
         rows() {
           return db.rowsFor(table).filter((row) => filters.every((f) => f(row))).map(project);
         },
+        /** A failed read, once, when the test asked for one. */
+        failure() {
+          db.reads[table] = (db.reads[table] ?? 0) + 1;
+          if (db.failNextSelect !== table) return null;
+          db.failNextSelect = null;
+          return { data: null, error: { message: 'simulated read failure' } };
+        },
         async maybeSingle() {
-          return { data: api.rows()[0] ?? null, error: null };
+          return api.failure() ?? { data: api.rows()[0] ?? null, error: null };
         },
         async single() {
+          const failure = api.failure();
+          if (failure) return failure;
           const row = api.rows()[0];
           return row ? { data: row, error: null } : { data: null, error: { message: 'not found' } };
+        },
+        then(resolve: (v: unknown) => void) {
+          resolve(api.failure() ?? { data: api.rows(), error: null });
         },
       };
       return api;
@@ -156,19 +249,16 @@ export class FakeChannelsDb {
         return {
           select: (columns?: string) => selectBuilder(table, columns),
 
-          insert(row: any) {
+          insert(row: Row) {
+            const result = db.insertRow(table, row);
             return {
-              select: () => ({
-                async single() {
-                  const rows = db.rowsFor(table);
-                  const created = { id: `row_${rows.length + 1}`, ...row };
-                  rows.push(created);
-                  return { data: created, error: null };
-                },
-              }),
+              select: () => ({ single: async () => structuredClone(result) }),
+              then(resolve: (v: unknown) => void) {
+                resolve({ data: null, error: result.error });
+              },
             };
           },
-          upsert(row: any) {
+          upsert(row: Row) {
             const rows = db.rowsFor(table);
             const existing = rows.find(
               (r) => r.installation_id === row.installation_id && r.secret_key === row.secret_key,
@@ -177,14 +267,23 @@ export class FakeChannelsDb {
             else rows.push({ id: `row_${rows.length + 1}`, ...row });
             return Promise.resolve({ data: null, error: null });
           },
-          update(patch: any) {
-            const filters: Array<(row: any) => boolean> = [];
+          update(patch: Row) {
+            const filters: Array<(row: Row) => boolean> = [];
+            let returning = false;
             const runner: any = {
               eq(col: string, value: unknown) {
-                filters.push((row) => row[col] === value);
+                filters.push((row) => valueOf(row, col) === value);
                 return runner;
               },
-              then(resolve: (v: any) => void) {
+              in(col: string, values: unknown[]) {
+                filters.push((row) => values.includes(valueOf(row, col)));
+                return runner;
+              },
+              select() {
+                returning = true;
+                return runner;
+              },
+              then(resolve: (v: unknown) => void) {
                 if (db.failNextUpdate === table) {
                   db.failNextUpdate = null;
                   resolve({ data: null, error: { message: 'simulated transition failure' } });
@@ -200,21 +299,21 @@ export class FakeChannelsDb {
                     resolve({ data: null, error: { code: UNIQUE_VIOLATION, message: 'duplicate key' } });
                     return;
                   }
-                  Object.assign(row, patch);
+                  Object.assign(row, structuredClone(patch));
                 }
-                resolve({ data: null, error: null });
+                resolve({ data: returning ? targets.map((row) => structuredClone(row)) : null, error: null });
               },
             };
             return runner;
           },
           delete() {
-            const filters: Array<(row: any) => boolean> = [];
+            const filters: Array<(row: Row) => boolean> = [];
             const runner: any = {
               eq(col: string, value: unknown) {
                 filters.push((row) => row[col] === value);
                 return runner;
               },
-              then(resolve: (v: any) => void) {
+              then(resolve: (v: unknown) => void) {
                 const rows = db.rowsFor(table);
                 for (let i = rows.length - 1; i >= 0; i -= 1) {
                   if (filters.every((f) => f(rows[i]))) rows.splice(i, 1);
@@ -229,6 +328,9 @@ export class FakeChannelsDb {
 
       async rpc(fn: string, args: any) {
         if (fn === 'claim_channel_provider_account') {
+          if (!String(args._external_account_id ?? '').trim()) {
+            return { data: null, error: { message: 'external account id is required' } };
+          }
           const row = db.integration(args._integration_id);
           if (!row) return { data: 'missing', error: null };
           if (row.external_account_id === args._external_account_id) return { data: 'owned', error: null };
@@ -243,6 +345,24 @@ export class FakeChannelsDb {
           const row = db.integration(args._integration_id);
           if (row) row.external_account_id = null;
           return { data: null, error: null };
+        }
+        if (fn === 'claim_channel_jobs') {
+          const now = Date.now();
+          const claimable = db.jobs.filter(
+            (job) =>
+              (job.status === 'pending' || job.status === 'running') &&
+              Date.parse(job.available_at) <= now &&
+              (!job.claim_expires_at || Date.parse(job.claim_expires_at) <= now),
+          );
+          for (const job of claimable) {
+            Object.assign(job, {
+              status: 'running',
+              attempt_count: job.attempt_count + 1,
+              claim_token: crypto.randomUUID(),
+              claim_expires_at: new Date(now + 120_000).toISOString(),
+            });
+          }
+          return { data: structuredClone(claimable), error: null };
         }
         throw new Error(`FakeChannelsDb: unsupported rpc ${fn}`);
       },

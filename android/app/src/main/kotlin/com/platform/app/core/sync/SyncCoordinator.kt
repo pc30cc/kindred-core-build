@@ -43,7 +43,10 @@ enum class RealtimeHealth {
     CONNECTING,
     CONNECTED,
 
-    /** Trying and failing, or the server has no socket to offer: polling carries the app. */
+    /**
+     * Trying and failing, the server has no socket to offer, or this member's
+     * socket carries no inbox (a role without one): polling carries the queue.
+     */
     DEGRADED,
 }
 

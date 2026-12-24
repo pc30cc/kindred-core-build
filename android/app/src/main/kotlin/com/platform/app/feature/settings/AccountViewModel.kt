@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.platform.app.core.model.AccountSession
 import com.platform.app.core.net.ServerApi
+import com.platform.app.core.runCatchingUnlessCancelled
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
 import com.platform.app.i18n.StrAndroid
@@ -24,6 +25,8 @@ data class ProfileForm(
     val busy: Boolean = false,
     val error: String? = null,
     val loaded: Boolean = false,
+    /** Why the account could not be read, while this form has nothing of it yet. */
+    val loadError: String? = null,
     /**
      * Somebody has edited this form.
      *
@@ -76,6 +79,9 @@ data class SecurityForm(
  */
 class AccountViewModel(
     private val api: ServerApi,
+    /** The id this phone registers for push with (`PushRegistrar.deviceId`), when there is one. */
+    private val deviceId: suspend () -> String? = { null },
+    /** Last, so a caller can write `AccountViewModel(api) { language }`. */
     private val language: () -> Language,
 ) : ViewModel() {
 
@@ -93,8 +99,13 @@ class AccountViewModel(
     // MARK: - Profile
 
     fun loadProfile() {
+        _profile.update { it.copy(loadError = null) }
         viewModelScope.launch {
-            runCatching { api.account() }.onSuccess { account ->
+            runCatching { api.account() }.onFailure { error ->
+                // A form that was read once keeps what it has; one that never
+                // was says so, because until it is, nothing here can be saved.
+                _profile.update { if (it.loaded) it else it.copy(loadError = error.displayText(language())) }
+            }.onSuccess { account ->
                 _profile.update {
                     // Only seed the field if the operator has not started
                     // typing: re-reading the account after a save must not
@@ -121,6 +132,7 @@ class AccountViewModel(
                         phone = seed(it.phone, account.phone.orEmpty()),
                         avatarUrl = account.profile?.avatarUrl,
                         loaded = true,
+                        loadError = null,
                     )
                 }
             }
@@ -145,6 +157,10 @@ class AccountViewModel(
      * A locked field is left out rather than sent back unchanged: the server
      * treats a missing key as "leave it", so a name renamed on the web while
      * this screen was open is not overwritten with the copy the phone loaded.
+     *
+     * Nor before the account has been read: an empty family name or number
+     * is then one this form does not know, not one the operator cleared, and
+     * the server cannot tell the two apart.
      */
     fun saveProfile(
         nameEditable: Boolean = true,
@@ -153,6 +169,7 @@ class AccountViewModel(
     ) {
         if (!nameEditable && !phoneEditable) return
         val form = _profile.value
+        if (!form.loaded) return
         val first = form.firstName.trim()
         val last = form.lastName.trim()
         // A family name is optional — plenty of people have one name — but a
@@ -310,11 +327,17 @@ class AccountViewModel(
      * long-lived on purpose, so an operator who has signed in from a few
      * phones over a few months is looking at a page of their own devices
      * with no idea which are still theirs. One button is the answer.
+     *
+     * This phone names itself, so that the others stop receiving
+     * notifications too: a phone signed out from here goes on drawing
+     * customers' messages until its registration is turned off.
      */
     fun revokeOthers() {
         viewModelScope.launch {
             _security.update { it.copy(busy = true, message = null, isError = false) }
-            runCatching { api.revokeOtherSessions() }
+            // A phone that cannot say who it is still signs the others out.
+            val keep = runCatchingUnlessCancelled { deviceId() }.getOrNull()
+            runCatching { api.revokeOtherSessions(keep) }
                 .onSuccess {
                     _security.update { it.copy(busy = false) }
                     loadSessions()

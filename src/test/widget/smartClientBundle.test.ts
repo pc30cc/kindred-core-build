@@ -61,7 +61,7 @@ describe('the visitor side, started with a host', () => {
   const doms: JSDOM[] = [];
   afterEach(() => { while (doms.length) doms.pop()!.window.close(); });
 
-  function page(opts: { tracking?: boolean; engine?: unknown } = {}) {
+  function page(opts: { tracking?: boolean; engine?: unknown; ai?: boolean } = {}) {
     const dom = new JSDOM('<!doctype html><title>Shoes</title><body></body>', { url: 'https://shop.example/shoes', runScripts: 'outside-only' });
     doms.push(dom);
     const win = dom.window as unknown as SmartWin;
@@ -90,7 +90,12 @@ describe('the visitor side, started with a host', () => {
       injectPresentationFonts: () => {}, onOpenIntent: () => {}, isPhoneViewport: () => false,
       preloadRuntimeForSmart: () => {}, triggerOpen: () => {}, onHistoryChange: () => {},
     };
-    const config = { smart: { rules: [{ id: 'r1', version: 1, presentation_config: { mode: 'launcher_nudge', dismissible: true } }] } };
+    const config = {
+      smart: {
+        rules: [{ id: 'r1', version: 1, presentation_config: { mode: 'launcher_nudge', dismissible: true } }],
+        ...(opts.ai ? { aiProactive: { enabled: true, mode: 'active' } } : {}),
+      },
+    };
     return { win, shell, posts, warn, host, start: () => win.__gs_smart_start(host, config) };
   }
 
@@ -190,6 +195,27 @@ describe('the visitor side, started with a host', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('after a dismissed AI nudge the page leaves "stop after a dismissal" to the server, which knows the workspace\'s choice', () => {
+    const seen: Array<{ config: Dict; freq: Dict }> = [];
+    const { win, start } = page({
+      ai: true,
+      engine: {
+        evaluateSmartRule: () => ({ outcome: 'not_matched', reasons: [] }),
+        evaluateAiProactiveEligibility: (config: Dict, _ctx: Dict, _journey: Dict, freq: Dict) => {
+          seen.push({ config, freq });
+          return { eligible: false, reasons: [] };
+        },
+      },
+    });
+    win.sessionStorage.setItem('gs:smart:v1:ws-1:session', JSON.stringify({
+      pages: 1, journey: [], aiFreq: { shownInSession: 1, lastShownAt: 1, dismissedTopics: ['shoe-size-help'], lastTopic: 'shoe-size-help' },
+    }));
+    start();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0].freq.dismissedTopics).toEqual(['shoe-size-help']);
+    expect(seen[0].config.stopAfterDismiss).toBe(false);
   });
 
   it('stores its session state only while the page tracks (consent)', () => {

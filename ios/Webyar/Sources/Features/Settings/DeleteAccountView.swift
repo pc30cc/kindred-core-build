@@ -59,7 +59,7 @@ struct DeleteAccountView: View {
                 Section {
                     Text(Str.deleteAccountOwnsBody(
                         language,
-                        workspaces: blockedBy.joined(separator: "، ")
+                        workspaces: blockedBy.joined(separator: language.listSeparator)
                     ))
                     .font(.app(.footnote))
                     .foregroundStyle(Theme.Palette.label)

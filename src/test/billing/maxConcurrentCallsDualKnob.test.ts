@@ -17,6 +17,7 @@
  *      shape (`error: 'limit_reached', kind: 'concurrent'`) — meaning
  *      preserved.
  */
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ── Mocks for the helper module ────────────────────────────
@@ -113,6 +114,20 @@ describe("max_concurrent_calls — dual-knob plan ceiling helper", () => {
       expect(body.error).toBe("plan_limit_reached");
       expect(body.capability).toBe("max_concurrent_calls");
       expect(body.upgrade_required).toBe(true);
+      expect(body).toMatchObject({ limit: 1, used: 1, plan: "pro" });
+      // A visitor of the site is not told the workspace's plan or its numbers.
+      expect(planConcurrencyDenialBody(d, { visitor: true })).toEqual({
+        error: "plan_limit_reached",
+        capability: "max_concurrent_calls",
+        upgrade_required: true,
+      });
     }
+  });
+
+  it("the call widget's denials are a visitor's", () => {
+    const src = readFileSync("server/routes/callWidget.ts", "utf8");
+    const denials = src.split("\n").filter((line) => /\.json\(plan(?:Concurrency|Minutes)DenialBody\(/.test(line));
+    expect(denials).toHaveLength(3);
+    for (const line of denials) expect(line).toContain("{ visitor: true }");
   });
 });

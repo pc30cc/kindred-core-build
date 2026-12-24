@@ -21,6 +21,10 @@ import { downloadDatabaseBackup, restoreDatabaseBackup, purgeDatabase, testSelfh
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : '');
 
+/** What to say when an export was not downloaded. */
+const downloadError = (e: unknown, t: ReturnType<typeof useTranslation>['t']): string =>
+  (errorMessage(e) === 'download_incomplete' ? t('admin.database.downloadIncomplete') : errorMessage(e)) || t('admin.database.opFailed');
+
 /** One action of a panel: what it does on the start, its button on the end (under it on a phone). */
 function ActionRow({ title, hint, tone, children }: { title: string; hint: string; tone?: 'warning' | 'danger'; children: ReactNode }) {
   return (
@@ -55,7 +59,7 @@ function MaintenanceCard() {
       await downloadDatabaseBackup(full);
       toast.success(t('admin.database.backupDownloaded'));
     } catch (e) {
-      toast.error(errorMessage(e) || t('admin.database.opFailed'));
+      toast.error(downloadError(e, t));
     } finally {
       setBusy(null);
     }
@@ -70,10 +74,11 @@ function MaintenanceCard() {
       if (res.schema && res.schema.failed_count > 0) {
         toast.warning(t('admin.database.schemaPartial', { count: res.schema.failed_count }));
       } else {
-        toast.success(t('admin.database.restoreDone'));
+        toast.success(t(res.schemaKept ? 'admin.database.restoreDoneSchemaKept' : 'admin.database.restoreDone'));
       }
     } catch (e) {
-      toast.error(errorMessage(e) || t('admin.database.opFailed'));
+      const message = errorMessage(e);
+      toast.error(message === 'backup_incomplete' ? t('admin.database.backupIncomplete') : message || t('admin.database.opFailed'));
     } finally {
       setBusy(null);
       if (fileRef.current) fileRef.current.value = '';
@@ -394,7 +399,7 @@ function SqlDumpSection() {
       await downloadSqlDump();
       toast.success(t('admin.database.dumpReady'));
     } catch (e) {
-      toast.error(errorMessage(e) || t('admin.database.opFailed'));
+      toast.error(downloadError(e, t));
     } finally {
       setBusy(false);
     }

@@ -13,6 +13,7 @@
  * or the indexing pipeline. Indexing happens asynchronously from a neutral
  * database event (see the knowledge_base_change_events outbox).
  */
+import { randomBytes } from 'node:crypto';
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
@@ -31,6 +32,7 @@ import {
 } from '../services/knowledge-base/locks.js';
 import type { KbQuotaAllow } from '../services/billing/kbArticleQuota.js';
 import { insertWithinPlanLimit } from '../services/billing/planLimitedInsert.js';
+import { kbArticleSlug, kbSlugHasName } from '../../shared/kbArticleSlug.js';
 
 export const knowledgeBaseRouter: Router = express.Router();
 
@@ -41,7 +43,8 @@ export const KB_ARTICLE_STATUSES = ['draft', 'published', 'archived'] as const;
 
 const articleInputSchema = z.object({
   title: z.string().trim().min(1).max(300),
-  slug: z.string().trim().min(1).max(300),
+  // Empty or absent: made from the title (withFreeSlug).
+  slug: z.string().trim().max(300).default(''),
   content: z.string().max(500_000).default(''),
   excerpt: z.string().max(2_000).default(''),
   locale: z.string().trim().min(2).max(10),
@@ -52,7 +55,11 @@ const articleInputSchema = z.object({
   // Absent on create: its creator; null: no author shown.
   author_user_id: z.string().uuid().nullable().optional(),
 });
-const articlePatchSchema = articleInputSchema.partial();
+const articlePatchSchema = articleInputSchema.partial().extend({
+  // The `updated_at` of the version the edit was made on: saved since by
+  // someone else, 409 article_changed. Absent (an older panel): not checked.
+  expected_updated_at: z.string().datetime({ offset: true }).optional(),
+});
 
 const categoryInputSchema = z.object({
   name: z.string().trim().min(1).max(200),
@@ -246,6 +253,28 @@ function isMissingAuthorColumn(error: { code?: string; message?: string } | null
   return error.code === '42703' || (error.code === 'PGRST204' && /author_user_id/.test(String(error.message || '')));
 }
 
+/** A row's unique value is another row's: here, the slug in its language. */
+const isTaken = (error: { code?: string } | null | undefined): boolean => error?.code === '23505';
+
+/**
+ * Writes an article under the slug of its title: the slug itself, else with a
+ * number, else with a tail of its own. A title without a letter or digit
+ * gets `article-<tail>`.
+ */
+async function withFreeSlug<R extends { error: { code?: string } | null }>(
+  title: string,
+  write: (slug: string) => Promise<R>,
+): Promise<R> {
+  const tail = () => randomBytes(4).toString('hex');
+  const base = kbArticleSlug(title);
+  if (!base) return write(`article-${tail()}`);
+  for (const slug of [base, `${base}-2`, `${base}-3`]) {
+    const result = await write(slug);
+    if (!isTaken(result.error)) return result;
+  }
+  return write(`${base}-${tail()}`);
+}
+
 // ─── Articles ───
 
 
@@ -274,6 +303,13 @@ export function countArticleFeedback(
   return counts;
 }
 
+/** Articles of one page of the list. */
+const ARTICLES_PAGE = 500;
+
+/**
+ * One page of the articles, the last edited first, from `offset` (0) on.
+ * `has_more` says whether older ones follow.
+ */
 knowledgeBaseRouter.get('/articles', async (req: Request, res: Response) => {
   const g = await guard(req, res, workspaceIdOf(req));
   if (!g) return;
@@ -283,13 +319,16 @@ knowledgeBaseRouter.get('/articles', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'invalid_status' });
   }
   const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 200) : undefined;
+  const offset = /^\d{1,9}$/.test(String(req.query.offset ?? '')) ? Number(req.query.offset) : 0;
 
   let q = getServiceClient(g.config)
     .from('knowledge_base_articles')
     .select('*, knowledge_base_categories(name, slug)')
     .eq('workspace_id', g.workspaceId)
     .order('updated_at', { ascending: false })
-    .limit(500);
+    .order('id', { ascending: false })
+    // One more than the page: whether another follows.
+    .range(offset, offset + ARTICLES_PAGE);
   if (locale) q = q.eq('locale', locale);
   if (status && status !== 'all') q = q.eq('status', status);
   if (search) q = q.ilike('title', `%${search}%`);
@@ -302,7 +341,8 @@ knowledgeBaseRouter.get('/articles', async (req: Request, res: Response) => {
     locked?: boolean;
     feedback?: ArticleFeedbackCounts;
   };
-  const articles = (data ?? []) as ListedArticle[];
+  const rows = (data ?? []) as ListedArticle[];
+  const articles = rows.slice(0, ARTICLES_PAGE);
 
   // Simple billing phase 4: an article over the plan's max_kb_articles is
   // listed (the owner still sees, exports and can delete it) but marked
@@ -332,7 +372,28 @@ knowledgeBaseRouter.get('/articles', async (req: Request, res: Response) => {
     }
   }
 
-  return res.json({ articles });
+  return res.json({ articles, has_more: rows.length > ARTICLES_PAGE });
+});
+
+/** One article, for the editor: whatever its place in the list. */
+knowledgeBaseRouter.get('/articles/:articleId', async (req: Request, res: Response) => {
+  const g = await guard(req, res, workspaceIdOf(req));
+  if (!g) return;
+  const articleId = String(req.params.articleId);
+  if (!UUID_RE.test(articleId)) return res.status(400).json({ error: 'invalid_id' });
+  const [{ data, error }, kbLock] = await Promise.all([
+    getServiceClient(g.config)
+      .from('knowledge_base_articles')
+      .select('*, knowledge_base_categories(name, slug)')
+      .eq('id', articleId)
+      .eq('workspace_id', g.workspaceId)
+      .maybeSingle(),
+    resolveKbLock(g.config, g.workspaceId),
+  ]);
+  if (error) return res.status(500).json({ error: 'query_failed' });
+  if (!data) return res.status(404).json({ error: 'not_found' });
+  const article = data as { id: string; created_at: string | null };
+  return res.json({ article: { ...article, locked: isKbArticleLocked(kbLock, article) } });
 });
 
 knowledgeBaseRouter.post('/articles', async (req: Request, res: Response) => {
@@ -353,11 +414,21 @@ knowledgeBaseRouter.post('/articles', async (req: Request, res: Response) => {
   const author = await resolveArticleAuthor(g, parsed.data.author_user_id, true, res);
   if (!author) return;
   const { author_user_id: _requested, ...fields } = parsed.data;
-  const insert = (row: Record<string, unknown>) =>
-    insertWithinPlanLimit(getServiceClient(g.config), 'kb_article', g.workspaceId, [row], quota.limit);
-  let made = await insert({ ...fields, workspace_id: g.workspaceId, author_user_id: author.author ?? null });
-  // Before migration 276: the article without its author.
-  if (made.verdict === 'error' && isMissingAuthorColumn(made.error)) made = await insert({ ...fields, workspace_id: g.workspaceId });
+  const insertRow = async (row: Record<string, unknown>) => {
+    const made = await insertWithinPlanLimit(getServiceClient(g.config), 'kb_article', g.workspaceId, [row], quota.limit);
+    return { made, error: made.verdict === 'error' ? made.error : null };
+  };
+  const insert = async (slug: string) => {
+    const row = { ...fields, slug, workspace_id: g.workspaceId };
+    const result = await insertRow({ ...row, author_user_id: author.author ?? null });
+    // Before migration 276: the article without its author.
+    return isMissingAuthorColumn(result.error) ? insertRow(row) : result;
+  };
+  // Hyphens alone are what a panel opened before this one made of a Persian title.
+  const { made, error } = kbSlugHasName(fields.slug)
+    ? await insert(fields.slug)
+    : await withFreeSlug(fields.title, insert);
+  if (isTaken(error)) return res.status(409).json({ error: 'slug_taken' });
   if (made.verdict === 'limit_reached') {
     const { kbArticleLimitReached } = await import('../services/billing/kbArticleQuota.js');
     const denied = kbArticleLimitReached(quota, made.used);
@@ -387,19 +458,46 @@ knowledgeBaseRouter.patch('/articles/:articleId', async (req: Request, res: Resp
   }
   const author = await resolveArticleAuthor(g, parsed.data.author_user_id, false, res);
   if (!author) return;
-  const { author_user_id: _requested, ...fields } = parsed.data;
-  const update = (row: Record<string, unknown>) => getServiceClient(g.config)
-    .from('knowledge_base_articles')
-    .update(row)
-    .eq('id', articleId)
-    .eq('workspace_id', g.workspaceId)
-    .select()
-    .single();
-  const row = { ...fields, updated_at: new Date().toISOString() };
-  let { data, error } = await update(author.author === undefined ? row : { ...row, author_user_id: author.author });
-  // Before migration 276: the rest of the edit, without the author.
-  if (author.author !== undefined && isMissingAuthorColumn(error)) ({ data, error } = await update(row));
+  const { author_user_id: _requested, expected_updated_at: expected, ...fields } = parsed.data;
+  const updateRow = (row: Record<string, unknown>) => {
+    const q = getServiceClient(g.config)
+      .from('knowledge_base_articles')
+      .update(row)
+      .eq('id', articleId)
+      .eq('workspace_id', g.workspaceId);
+    return (expected ? q.eq('updated_at', expected) : q).select().maybeSingle();
+  };
+  const update = async (slug?: string) => {
+    const row = { ...fields, ...(slug === undefined ? {} : { slug }), updated_at: new Date().toISOString() };
+    if (author.author === undefined) return updateRow(row);
+    const result = await updateRow({ ...row, author_user_id: author.author });
+    // Before migration 276: the rest of the edit, without the author.
+    return isMissingAuthorColumn(result.error) ? updateRow(row) : result;
+  };
+  let result: Awaited<ReturnType<typeof update>>;
+  if (fields.slug === '') {
+    // Emptied: made from the title again, the edit's or the article's own.
+    let title = fields.title;
+    if (title === undefined) {
+      const { data: current, error: readError } = await getServiceClient(g.config)
+        .from('knowledge_base_articles')
+        .select('title')
+        .eq('id', articleId)
+        .eq('workspace_id', g.workspaceId)
+        .maybeSingle();
+      if (readError) return res.status(500).json({ error: 'update_failed' });
+      if (!current) return res.status(404).json({ error: 'not_found' });
+      title = (current as { title: string }).title;
+    }
+    result = await withFreeSlug(title, update);
+  } else {
+    result = await update();
+  }
+  const { data, error } = result;
+  if (isTaken(error)) return res.status(409).json({ error: 'slug_taken' });
   if (error) return res.status(500).json({ error: 'update_failed' });
+  // Nothing matched: saved by someone else since `expected`, or deleted meanwhile.
+  if (!data) return expected ? res.status(409).json({ error: 'article_changed' }) : res.status(404).json({ error: 'not_found' });
   return res.json({ article: data });
 });
 
@@ -448,6 +546,7 @@ knowledgeBaseRouter.post('/categories', async (req: Request, res: Response) => {
     .insert({ ...parsed.data, workspace_id: g.workspaceId })
     .select()
     .single();
+  if (isTaken(error)) return res.status(409).json({ error: 'slug_taken' });
   if (error) return res.status(500).json({ error: 'insert_failed' });
   return res.status(201).json({ category: data });
 });
@@ -466,6 +565,7 @@ knowledgeBaseRouter.patch('/categories/:categoryId', async (req: Request, res: R
     .eq('workspace_id', g.workspaceId)
     .select()
     .single();
+  if (isTaken(error)) return res.status(409).json({ error: 'slug_taken' });
   if (error) return res.status(500).json({ error: 'update_failed' });
   return res.json({ category: data });
 });

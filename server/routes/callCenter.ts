@@ -23,6 +23,7 @@ import type { WorkspaceCallCenterSettings, PlatformCallCenterSettings } from '..
 import { isGlobalAdmin } from '../middleware/adminBypass.js';
 import { resolveEffectiveCallProvider } from '../services/calls/providerResolver.js';
 import { publishQueueEvent, publishCallEvent } from '../services/callCenter/realtime.js';
+import { areHiddenFromEachOther, hiddenMembersFor } from '../services/teamVisibility.js';
 import { buildClientConnectInfo } from '../services/callCenter/connectInfo.js';
 import { buildTokenNetworkBundle } from '../services/calls/participantToken.js';
 import { memberParticipantIdentity, publicMemberName } from '../services/calls/operatorIdentity.js';
@@ -31,7 +32,9 @@ import {
   getLiveKitClientWsUrl,
 } from '../services/calls/livekitConfig.js';
 import { normalizeClientWsUrl } from '../services/calls/rtcResolver.js';
+import { listCallLog } from '../services/callCenter/callLog.js';
 import { computeRecordingCapability, disabledRecordingCapability } from '../services/callCenter/recording.js';
+import { loadWorkspaceCallChannels } from '../services/callCenter/planChannels.js';
 import {
   addsSitePastLimit, callWidgetDomainLimit, domainListAdditions, isAddableDomainEntry, registeredWebsiteDomains,
 } from '../services/callCenter/callWidgetDomains.js';
@@ -44,13 +47,13 @@ import {
 import { mintPlaybackToken } from '../services/calls/recordingPlaybackToken.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import { checkModuleAccess } from '../middleware/featureGating.js';
-import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadWithConfig, deleteWithConfig, getFileUrlWithConfig, downloadWithConfig } from '../services/storage/index.js';
+import { uploadFile, deleteFile, resolveStorageConfig, resolveGlobalStorageConfig, uploadWithConfig, deleteWithConfig, getFileUrlWithConfig } from '../services/storage/index.js';
 import { callCenterAvatarKey, platformCallCenterRingbackKey } from '../services/storage/keys.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
-import { resolveRecordingStorageConfig, RecordingStorageNotConfigured } from '../services/calls/recordingStorageResolver.js';
-import { buildStoreZip, safeArchiveName } from '../services/calls/zipStore.js';
+import { ARCHIVE_LIMIT, sendRecordingArchive, type ArchiveItem } from '../services/calls/recordingArchive.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
+import { callbackForPanel } from '../services/calls/callbacks.js';
 import {
   listDepartments, getDepartment, createDepartment, updateDepartment, deleteDepartment,
   listDepartmentAgents, addDepartmentAgent, updateDepartmentAgent, removeDepartmentAgent,
@@ -76,7 +79,10 @@ import {
 import {
   LIVE_CALL_STATES,
   isLiveCallState,
+  UNANSWERED_CALL_STATES,
+  closeQueueEntryOfEndedCall,
   isTerminalCallState,
+  isUnansweredCall,
   syncAgentActiveCallCount,
 } from '../services/calls/callStateGuards.js';
 import { publishOperatorEvent } from '../services/realtime/publish.js';
@@ -100,6 +106,7 @@ import {
   callbackHoursSchema,
 } from '../services/callCenter/presentation.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
+import { callCenterDayStart } from '../services/callCenter/callDay.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { MAX_OFFSET, wholeNumberIn } from '../lib/pageParams.js';
 import { normalizeCallLauncherStyle, normalizeCallWidgetPosition } from '../../shared/callLauncherStyles.js';
@@ -132,6 +139,8 @@ interface CallSessionRow {
 interface QueueEntryRow {
   id?: string;
   offered_to_user_id?: string | null;
+  /** Whom an unanswered call rings for (the router's pick or a colleague's), or null for everyone. */
+  assigned_agent_id?: string | null;
   accepted_at?: string | null;
 }
 interface RecordingWithSessionRow {
@@ -380,7 +389,10 @@ callCenterRouter.get('/settings', async (req, res) => {
   // The registered website the call widget runs on beside the list (Install
   // page; services/callCenter/callWidgetDomains.ts). A failed read shows none.
   const registered_domains = await registeredWebsiteDomains(ctx.config, wid).catch(() => [] as string[]);
-  res.json({ settings, platform, effective, recording, registered_domains });
+  // The channels the plan includes (null: it could not be read). A switch the
+  // plan does not back says so: the widget offers no such button.
+  const plan_channels = (await loadWorkspaceCallChannels(ctx.config, wid))?.plan ?? null;
+  res.json({ settings, platform, effective, recording, registered_domains, plan_channels });
 });
 
 /**
@@ -572,6 +584,18 @@ callCenterRouter.put('/settings', async (req, res) => {
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const ALLOWED_AVATAR_MIME = ['image/png', 'image/jpeg', 'image/webp'];
 
+/**
+ * What picture the bytes are, by their signature; null for anything else. A
+ * file host may serve a file by the ending of its name, so the stored name
+ * and type come from the bytes, never from what the upload calls itself.
+ */
+function avatarImageType(bytes: Buffer): { mime: string; ext: string } | null {
+  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return { mime: 'image/png', ext: 'png' };
+  if (bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return { mime: 'image/jpeg', ext: 'jpg' };
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') return { mime: 'image/webp', ext: 'webp' };
+  return null;
+}
+
 callCenterRouter.post('/settings/avatar', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   if (!wid) return res.status(400).json({ error: 'workspaceId_required' });
@@ -583,6 +607,8 @@ callCenterRouter.post('/settings/avatar', async (req, res) => {
   let buffer: Buffer;
   try { buffer = Buffer.from(String(data), 'base64'); } catch { return res.status(400).json({ error: 'invalid_data' }); }
   if (buffer.length === 0 || buffer.length > MAX_AVATAR_BYTES) return res.status(413).json({ error: 'file_too_large' });
+  const image = avatarImageType(buffer);
+  if (!image) return res.status(415).json({ error: 'unsupported_media_type' });
   // Verify a storage provider is actually configured. uploadFile would
   // otherwise silently fall back to local + fail with publicUrl errors.
   const storageConfig = await resolveStorageConfig(ctx.config, wid);
@@ -599,15 +625,14 @@ callCenterRouter.post('/settings/avatar', async (req, res) => {
     .eq('workspace_id', wid)
     .maybeSingle();
   const previousPath = (prevRow?.avatar_storage_path as string | null | undefined) ?? null;
-  const safe = String(fileName).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
   // Workspace-first storage finalization: now routed through the central
   // callCenterAvatarKey() builder (server/services/storage/keys.ts) —
   // supabase/migrations/20260915091500_call_center_settings_avatar_scope.sql's
   // CHECK constraint already accepts this shape alongside the prior
   // ad-hoc one, specifically anticipating this fix.
-  const fileKey = callCenterAvatarKey({ workspaceId: wid, fileName: safe });
+  const fileKey = callCenterAvatarKey({ workspaceId: wid, fileName: `avatar.${image.ext}` });
   const result = await uploadFile(ctx.config, {
-    workspaceId: wid, fileKey, data: buffer, contentType: String(contentType),
+    workspaceId: wid, fileKey, data: buffer, contentType: image.mime,
   });
   if (!result.success || !result.url) {
     return res.status(500).json({ error: 'avatar_upload_failed' });
@@ -655,12 +680,15 @@ callCenterRouter.get('/overview', async (req, res) => {
   const ctx = await requireMember(req, res, wid);
   if (!ctx) return;
   const sb = getServiceClient(ctx.config);
-  const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+  const wsRow = await getOrCreateWorkspaceSettings(ctx.config, wid);
+  const startOfDay = callCenterDayStart(wsRow.business_hours, await getPlatformEditionOrNull(ctx.config));
   const [todayCalls, waitingQ, activeCalls, missedToday, callbacks, providerInfo] = await Promise.all([
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
       .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).gte('created_at', startOfDay.toISOString()),
     sb.from('call_queue_entries').select('id', { count: 'exact', head: true })
-      .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered']),
+      .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered'])
+      // A call in progress handed to a colleague counts among the active ones.
+      .is('accepted_at', null),
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
       .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['active', 'ringing', 'connecting']),
     sb.from('call_sessions').select('id', { count: 'exact', head: true })
@@ -670,7 +698,6 @@ callCenterRouter.get('/overview', async (req, res) => {
     resolveEffectiveCallProvider(ctx.config, wid).then(p => ({ provider: p.id, ready: true })).catch(e => ({ provider: 'none', ready: false, error: String(e?.message || e) })),
   ]);
   const platform = await getPlatformCallCenterSettings(ctx.config);
-  const wsRow = await getOrCreateWorkspaceSettings(ctx.config, wid);
   const recording = await computeRecordingCapability(ctx.config, wid, platform, wsRow);
   res.json({
     today_calls: todayCalls.count || 0,
@@ -693,15 +720,20 @@ callCenterRouter.get('/calls', async (req, res) => {
   if (status && !isLiveCallState(status) && !isTerminalCallState(status)) return res.status(400).json({ error: 'invalid_status' });
   const limit = wholeNumberIn(req.query.limit, 50, 1, 200);
   const offset = wholeNumberIn(req.query.offset, 0, 0, MAX_OFFSET);
-  let q = sb.from('call_sessions').select('*').eq('workspace_id', wid)
-    .in('entry_source', CALL_CENTER_ENTRY_SOURCES)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
-  if (status) q = q.eq('state', status);
-  const { data, error } = await q;
-  if (error) return res.status(500).json({ error: error.message });
+  let calls: Awaited<ReturnType<typeof listCallLog>>;
+  try {
+    calls = await listCallLog(sb, wid, {
+      status,
+      callType: req.query.type ? String(req.query.type) : null,
+      search: req.query.search ? String(req.query.search) : null,
+      sameVisitorAs: req.query.same_visitor_as ? String(req.query.same_visitor_as) : null,
+      limit, offset,
+    });
+  } catch (e) {
+    console.error('[call-center/calls] not read:', (e as { message?: string } | null)?.message || e);
+    return res.status(500).json({ error: 'calls_read_failed' });
+  }
   // Attach the latest visitor rating per call (best-effort, single roundtrip)
-  const calls = data || [];
   if (calls.length > 0) {
     const ids = calls.map((c) => c.id);
     const { data: ratings } = await sb.from('call_ratings')
@@ -755,6 +787,18 @@ export function isInternalCallEvent(type: string | null | undefined): boolean {
 }
 
 // ── Live queue ────────────────────────────────────────────────────────────
+//
+// `queue` is what any operator may answer: the calls waiting for an answer,
+// and the calls in progress a colleague handed to the whole team
+// (`accepted_at` is set on those; the colleague who handed one over does not
+// see it). `handed_over` is the calls in progress handed to the reader by
+// name. A call that is over is in neither.
+interface LineEntryRow {
+  accepted_at?: string | null;
+  assigned_agent_id?: string | null;
+  call_session?: { state?: string | null; transfer_from_agent_id?: string | null } | null;
+}
+
 callCenterRouter.get('/queue', async (req, res) => {
   const wid = String(req.query.workspaceId || '');
   const ctx = await requireMember(req, res, wid);
@@ -765,7 +809,14 @@ callCenterRouter.get('/queue', async (req, res) => {
     .eq('workspace_id', wid).in('entry_source', CALL_CENTER_ENTRY_SOURCES)
     .in('state', ['queued', 'offered'])
     .order('priority', { ascending: false }).order('created_at', { ascending: true });
-  res.json({ queue: queue || [] });
+  const inLine = ((queue || []) as LineEntryRow[])
+    .filter((e) => !e.call_session || !isTerminalCallState(e.call_session.state));
+  const handedOver = (e: LineEntryRow) => !!e.accepted_at;
+  res.json({
+    queue: inLine.filter((e) => !handedOver(e)
+      || (!e.assigned_agent_id && e.call_session?.transfer_from_agent_id !== ctx.userId)),
+    handed_over: inLine.filter((e) => handedOver(e) && e.assigned_agent_id === ctx.userId),
+  });
 });
 
 // ── Accept / reject / end ─────────────────────────────────────────────────
@@ -837,10 +888,11 @@ async function transitionCall(
  * override rather than the only way to start.
  *
  * Deliberately best-effort and non-blocking:
- *   - Every gate (platform / plan / workspace / provider / consent /
- *     entitlement ceilings) is re-checked inside startCallCenterRecording,
- *     which fails closed. We pre-check the cheap ones so a workspace with
- *     recording off never pays for the entitlement RPCs.
+ *   - Every gate (platform / plan / the Voice & Video switches / workspace /
+ *     provider / consent / entitlement ceilings) is re-checked inside
+ *     startCallCenterRecording (recording.ts has the rule), which fails
+ *     closed. We pre-check the cheap ones so a workspace with recording off
+ *     never pays for the entitlement RPCs.
  *   - It runs AFTER the accept response is written, so answering a call is
  *     never slowed down or failed by the recorder.
  *   - Only a clean `disabled` state auto-starts. A `failed` state is left
@@ -928,6 +980,15 @@ async function operatorRelay(
   }
 }
 
+/**
+ * `takeover: false` in the body of an accept or an end: the client means a
+ * call that is free, or its own operator's, never one a colleague is on. A
+ * phone answering a ring sends it, because the ring may be over by then. The
+ * web console and the desktop apps leave it out, and an elevated role's
+ * accept or end of a colleague's call stays the takeover it is.
+ */
+const refusesTakeover = (req: Request): boolean => req.body?.takeover === false;
+
 callCenterRouter.post('/calls/:id/accept', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -943,8 +1004,11 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
     if (isTerminalCallState(prevState)) {
       return res.status(409).json({ error: 'call_not_active' });
     }
+    if (refusesTakeover(req) && call.assigned_agent_id && call.assigned_agent_id !== ctx.userId) {
+      return res.status(409).json({ error: 'call_already_accepted' });
+    }
     const { data: queueRowRaw } = await sb.from('call_queue_entries')
-      .select('id, offered_to_user_id, accepted_at')
+      .select('id, offered_to_user_id, assigned_agent_id, accepted_at')
       .eq('call_session_id', req.params.id).eq('workspace_id', wid).maybeSingle();
     const queueRow = queueRowRaw as QueueEntryRow | null;
     let decision: OwnershipDecision;
@@ -964,12 +1028,14 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
     // operators accepting the same unassigned call at once (broadcast) one
     // gets it and the other a 409, and nobody joins a call someone else
     // took. A takeover claims it from the operator it was read with, and
-    // the call must still be live.
+    // the call must still be live. A call nobody had answered is claimed only
+    // while nobody has.
+    const unanswered = isUnansweredCall(call);
     if (previousAssigned !== ctx.userId) {
       let claim = sb.from('call_sessions')
         .update({ assigned_agent_id: ctx.userId })
         .eq('id', req.params.id).eq('workspace_id', wid)
-        .in('state', LIVE_CALL_STATES as unknown as string[]);
+        .in('state', (unanswered ? UNANSWERED_CALL_STATES : LIVE_CALL_STATES) as unknown as string[]);
       claim = previousAssigned === null
         ? claim.is('assigned_agent_id', null)
         : claim.eq('assigned_agent_id', previousAssigned);
@@ -978,6 +1044,13 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       if (!claimed) {
         return res.status(409).json({ error: 'call_already_accepted' });
       }
+    } else if (unanswered) {
+      // It rings for this operator, who is answering: their time to answer
+      // starts again, so the call is not passed on to everyone meanwhile
+      // (routing.ts passOnUnansweredPicks).
+      await sb.from('call_queue_entries')
+        .update({ last_routing_at: new Date().toISOString() })
+        .eq('call_session_id', req.params.id).eq('workspace_id', wid);
     }
     /** Gives the call back to whoever had it when this accept cannot go on. */
     const releaseClaim = async () => {
@@ -1069,7 +1142,7 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
       });
       // The previous operator no longer holds it: their count follows.
       void syncAgentActiveCallCount(ctx.config, wid, previousAssigned);
-    } else if (!previousAssigned) {
+    } else if (previousAssigned !== ctx.userId) {
       await sb.from('call_events').insert({
         call_session_id: req.params.id,
         event_type: 'call_assigned_on_accept',
@@ -1113,6 +1186,19 @@ callCenterRouter.post('/calls/:id/accept', async (req, res) => {
   }
 });
 
+/** The call's room goes with the call (when it has one). Best-effort: an empty room closes itself. */
+async function closeCallRoom(
+  config: ServerConfig,
+  wid: string,
+  call: { provider?: string | null; provider_room_id?: string | null },
+): Promise<void> {
+  if (!call.provider || !call.provider_room_id) return;
+  try {
+    const { provider } = await resolveEffectiveCallProvider(config, wid);
+    await provider.closeRoom(config, call.provider_room_id);
+  } catch {/* best effort */}
+}
+
 /**
  * Take a call out of the line: cancel the session, record the detailed
  * reason in `metadata.call_center_reason` and close its queue entry.
@@ -1139,6 +1225,7 @@ async function removeCallFromQueue(
   }, 'call_rejected', actorId, opts);
   // Guarded transition lost the race (call moved on, or is over) — leave it alone.
   if (!updated) return false;
+  await closeCallRoom(config, wid, updated);
   // Annotate detailed reason in metadata (constraint allows 4 canonical
   // values only). Compare-and-set so a concurrent metadata writer (notes,
   // spam flag, recording pipeline) is never clobbered.
@@ -1160,7 +1247,7 @@ callCenterRouter.post('/calls/:id/reject', async (req, res) => {
   try {
     const sb = getServiceClient(ctx.config);
     const { data: existingRaw } = await sb.from('call_sessions')
-      .select('id, entry_source, assigned_agent_id, state')
+      .select('id, entry_source, assigned_agent_id, state, connected_at')
       .eq('id', req.params.id).eq('workspace_id', wid)
       .in('entry_source', CALL_CENTER_ENTRY_SOURCES).maybeSingle();
     if (!existingRaw) return res.status(404).json({ error: 'not_found' });
@@ -1182,10 +1269,16 @@ callCenterRouter.post('/calls/:id/reject', async (req, res) => {
       if (sendOwnershipError(res, e)) return;
       throw e;
     }
+    // Decline is for a call nobody has answered. One in progress goes on
+    // (a queue page or a ringing banner may show it a moment longer): it is
+    // ended with /end, which counts its minutes and closes its room.
+    if (!isUnansweredCall(existing)) {
+      return res.status(409).json({ error: 'call_already_accepted' });
+    }
     const removed = await removeCallFromQueue(ctx.config, wid, req.params.id, ctx.userId, {
       callCenterReason: 'operator_rejected',
       queueEndedReason: 'rejected',
-    });
+    }, { expectedState: prevState });
     // The active call count follows the calls the operator still holds
     // (callStateGuards.ts): a pre-accept reject leaves it as it was.
     const assigned = (existing.assigned_agent_id as string | null) || null;
@@ -1216,6 +1309,10 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
       void syncAgentActiveCallCount(ctx.config, wid, call.assigned_agent_id as string | null);
       return res.status(409).json({ error: 'call_not_active' });
     }
+    const onlyMine = refusesTakeover(req);
+    if (onlyMine && call.assigned_agent_id !== ctx.userId) {
+      return res.status(409).json({ error: 'call_not_yours' });
+    }
     const { data: qRowRaw } = await sb.from('call_queue_entries')
       .select('id, offered_to_user_id')
       .eq('call_session_id', req.params.id).eq('workspace_id', wid).maybeSingle();
@@ -1239,13 +1336,14 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
       end_reason: 'operator_ended',
       ended_by: 'operator',
       ended_by_user_id: ctx.userId,
-    }, 'call_ended', ctx.userId);
-    if (call.provider && call.provider_room_id) {
-      try {
-        const { provider } = await resolveEffectiveCallProvider(ctx.config, wid);
-        await provider.closeRoom(ctx.config, call.provider_room_id);
-      } catch {/* best effort */}
+    }, 'call_ended', ctx.userId, onlyMine ? { expectedAssignedAgentId: ctx.userId } : {});
+    if (!ended && onlyMine) {
+      // It went to a colleague meanwhile, who is in the room, or it is over.
+      void syncAgentActiveCallCount(ctx.config, wid, ctx.userId);
+      return res.status(409).json({ error: 'call_not_active' });
     }
+    await closeCallRoom(ctx.config, wid, call);
+    await closeQueueEntryOfEndedCall(ctx.config, wid, req.params.id);
     // The count follows the calls the operator still holds (calls-6).
     await syncAgentActiveCallCount(ctx.config, wid, (call.assigned_agent_id as string | null) || null);
     if (!ended) return res.status(409).json({ error: 'call_not_active' });
@@ -1259,6 +1357,39 @@ callCenterRouter.post('/calls/:id/end', async (req, res) => {
 // ── Recording start/stop/status (CC-2F) ────────────────────────────────────
 const recordingTypeSchema = z.enum(['composite', 'individual', 'audio_only']).optional();
 
+/**
+ * Starting and stopping a recording follows the call's ownership, as joining
+ * its room does (callOwnership.ts, `join`; the rule /api/calls keeps too): a
+ * colleague's call is recorded, or no longer recorded, only by an elevated
+ * role. False when the answer has been written.
+ */
+async function mayRecordCall(
+  ctx: { config: ServerConfig; userId: string },
+  res: Response,
+  wid: string,
+  callId: string,
+): Promise<boolean> {
+  const sb = getServiceClient(ctx.config);
+  const { data: call } = await sb.from('call_sessions')
+    .select('id, assigned_agent_id, transfer_from_agent_id, state, connected_at').eq('id', callId).eq('workspace_id', wid).maybeSingle();
+  if (!call) {
+    res.status(404).json({ error: 'not_found' });
+    return false;
+  }
+  const { data: queueRow } = await sb.from('call_queue_entries')
+    .select('id, offered_to_user_id').eq('call_session_id', callId).eq('workspace_id', wid).maybeSingle();
+  try {
+    await canOperateCall(
+      ctx.config, wid, ctx.userId, call as CallSessionRow, 'join', queueRow as QueueEntryRow | null,
+      { globalAdmin: await isGlobalAdmin(ctx.config, ctx.userId) },
+    );
+  } catch (e) {
+    if (sendOwnershipError(res, e)) return false;
+    throw e;
+  }
+  return true;
+}
+
 callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -1270,6 +1401,11 @@ callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
   // (voice_video ∧ call_recording ∧ runtime.recording_enabled).
   const eff = await loadEffectiveCallEntitlements(ctx.config, wid);
   if (!eff.recording_enabled) {
+    // The plan has recording but a Voice & Video switch is off: nothing to
+    // upgrade, recording is off here.
+    if (eff.plan.voice_video && eff.plan.call_recording) {
+      return res.status(409).json({ error: 'recording_disabled' });
+    }
     return res.status(403).json({
       error: 'plan_forbidden',
       capability: 'call_recording',
@@ -1279,6 +1415,7 @@ callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
   const recType = recordingTypeSchema.safeParse(req.body?.recording_type);
   if (!recType.success) return res.status(400).json({ error: 'invalid_recording_type' });
   try {
+    if (!(await mayRecordCall(ctx, res, wid, req.params.id))) return;
     const r = await startCallCenterRecording(ctx.config, {
       workspaceId: wid,
       callId: req.params.id,
@@ -1299,6 +1436,7 @@ callCenterRouter.post('/calls/:id/recording/stop', async (req, res) => {
   const ctx = await requireCallOperator(req, res, wid);
   if (!ctx) return;
   try {
+    if (!(await mayRecordCall(ctx, res, wid, req.params.id))) return;
     const r = await stopCallCenterRecording(ctx.config, {
       workspaceId: wid,
       callId: req.params.id,
@@ -1408,6 +1546,7 @@ callCenterRouter.get('/recordings', async (req, res) => {
     )
     .eq('call_sessions.workspace_id', wid)
     .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .range(offset, offset + limit - 1);
   if (error) return res.status(500).json({ error: error.message });
   const recordings = ((data || []) as unknown as WorkspaceRecordingListRow[]).map((r) => ({
@@ -1620,45 +1759,11 @@ callCenterRouter.post('/calls/:id/recordings/bulk-download-tokens', async (req, 
 //   POST /api/call-center/calls/:id/recordings/archive
 //   body: { workspaceId, recording_ids: string[] }
 //
-// Packages up to ARCHIVE_LIMIT recordings on a single call that the
-// current operator is already allowed to bulk-download into one ZIP
-// response. This is purely a packaging convenience around the same
-// canonical access model used by `bulk-download-tokens`:
-//
-//   • same operator gate (requireCallOperator)
-//   • same per-id workspace/call validation
-//   • same uniform "not_found" semantics — cross-workspace or cross-call
-//     ids never leak existence
-//   • bytes are read through the canonical storage abstraction
-//     (downloadFile), never via raw provider URLs/credentials
-//
-// Partial-failure model: any id that fails (missing, wrong workspace,
-// wrong call, storage missing, download error) is omitted from the
-// archive and recorded in an inline `manifest.txt` so the operator can
-// see exactly what was excluded and why. The archive itself only fails
-// the request if zero recordings could be packaged.
-//
-// Hard caps protect memory:
-//   • ARCHIVE_LIMIT  — max ids per request (matches bulk download)
-//   • ARCHIVE_MAX_TOTAL_BYTES — total uncompressed payload (per request)
-//
-// No persistent artifact is created on disk or in storage; the ZIP is
-// built in memory and streamed in a single response. No retention,
-// legal-hold, or deletion semantics change. The janitor remains the
-// sole deletion path.
+// One ZIP of up to ARCHIVE_LIMIT recordings of a single call that the
+// operator may already bulk-download: the same gate (requireCallOperator)
+// and the same per-id checks as `bulk-download-tokens`. What is packaged,
+// what is left out and how it is streamed: services/calls/recordingArchive.ts.
 // ─────────────────────────────────────────────────────────────────────────
-const ARCHIVE_LIMIT = 25;
-const ARCHIVE_MAX_TOTAL_BYTES = 500 * 1024 * 1024; // 500 MB
-
-function archiveExtForContentType(row: RecordingWithSessionRow): string {
-  const path = String(row?.storage_path || '').toLowerCase();
-  const ext = path.includes('.') ? path.split('.').pop() || '' : '';
-  const allowed = new Set(['mp4', 'webm', 'mkv', 'ogg', 'm4a', 'mp3', 'wav', 'opus']);
-  if (ext && allowed.has(ext)) return ext;
-  if (row?.recording_type === 'audio_only') return 'm4a';
-  return 'mp4';
-}
-
 callCenterRouter.post('/calls/:id/recordings/archive', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
@@ -1683,91 +1788,11 @@ callCenterRouter.post('/calls/:id/recordings/archive', async (req, res) => {
     if (!seen.has(id)) { seen.add(id); ids.push(id); }
   }
 
-  const sb = getServiceClient(ctx.config);
-  let recordingStorageConfig;
-  try {
-    recordingStorageConfig = await resolveRecordingStorageConfig(ctx.config);
-  } catch (err) {
-    if (err instanceof RecordingStorageNotConfigured) return res.status(502).json({ error: 'recording_storage_not_configured' });
-    throw err;
-  }
-  const entries: Array<{ name: string; data: Buffer }> = [];
-  const manifest: string[] = [
-    `# Call recording archive`,
-    `call_id: ${callId}`,
-    `workspace_id: ${wid}`,
-    `generated_at: ${new Date().toISOString()}`,
-    ``,
-  ];
-  let totalBytes = 0;
-  let included = 0;
-  let excluded = 0;
-
-  for (const recordingId of ids) {
-    const { data: row, error } = await sb
-      .from('call_recordings')
-      .select('id, storage_path, recording_type, created_at, call_session_id, call_sessions!inner(workspace_id)')
-      .eq('id', recordingId)
-      .maybeSingle();
-    if (error) { manifest.push(`EXCLUDED ${recordingId}  reason=lookup_failed`); excluded++; continue; }
-    if (!row) { manifest.push(`EXCLUDED ${recordingId}  reason=not_found`); excluded++; continue; }
-    const recRow = row as unknown as RecordingWithSessionRow;
-    if (recRow.call_session_id !== callId) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=not_found`); excluded++; continue;
-    }
-    if (recRow.call_sessions?.workspace_id !== wid) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=not_found`); excluded++; continue;
-    }
-    const storagePath = recRow.storage_path;
-    if (!storagePath) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=missing_storage_path`); excluded++; continue;
-    }
-
-    const dl = await downloadWithConfig(recordingStorageConfig, storagePath);
-    if (!dl.success || !dl.data) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=download_failed`);
-      excluded++;
-      continue;
-    }
-    if (totalBytes + dl.data.length > ARCHIVE_MAX_TOTAL_BYTES) {
-      manifest.push(`EXCLUDED ${recordingId}  reason=archive_size_cap_exceeded`);
-      excluded++;
-      continue;
-    }
-
-    const ext = archiveExtForContentType(recRow);
-    const ts = recRow.created_at
-      ? new Date(recRow.created_at).toISOString().replace(/[:.]/g, '-')
-      : 'recording';
-    const base = safeArchiveName(
-      `call-recording-${String(recRow.id || 'unknown').slice(0, 12)}-${ts}.${ext}`,
-      `recording-${recordingId.slice(0, 8)}.${ext}`,
-    );
-    entries.push({ name: base, data: dl.data });
-    manifest.push(`INCLUDED ${recordingId}  file=${base}  bytes=${dl.data.length}`);
-    totalBytes += dl.data.length;
-    included++;
-  }
-
-  if (included === 0) {
-    // Nothing safely packageable — surface a structured error rather than
-    // a misleading empty archive.
-    return res.status(404).json({ error: 'no_recordings_available', excluded });
-  }
-
-  manifest.push(``, `summary: included=${included} excluded=${excluded} bytes=${totalBytes}`);
-  entries.push({ name: 'manifest.txt', data: Buffer.from(manifest.join('\n') + '\n', 'utf8') });
-
-  const zip = buildStoreZip(entries);
-  const fname = `call-${callId.slice(0, 8)}-recordings-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Cache-Control', 'private, no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
-  res.setHeader('Content-Length', String(zip.length));
-  res.setHeader('X-Archive-Included', String(included));
-  res.setHeader('X-Archive-Excluded', String(excluded));
-  return res.status(200).send(zip);
+  await sendRecordingArchive(ctx.config, res, {
+    workspaceId: wid,
+    items: ids.map((id) => ({ call_id: callId, recording_id: id })),
+    scope: 'call',
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1776,25 +1801,9 @@ callCenterRouter.post('/calls/:id/recordings/archive', async (req, res) => {
 //   POST /api/call-center/workspaces/recordings/archive
 //   body: { workspaceId, items: Array<{ call_id, recording_id }> }
 //
-// Sibling of the single-call archive route above. Identical safety model:
-//
-//   • requireCallOperator gate on the supplied workspaceId
-//   • each item validated independently against
-//     call_recordings.id + call_session_id + call_sessions.workspace_id
-//   • cross-workspace / cross-call items are silently excluded via the
-//     manifest with a uniform `not_found` reason (no existence leak)
-//   • bytes flow through the canonical storage abstraction (downloadFile),
-//     never via raw provider URLs or credentials
-//   • same ARCHIVE_LIMIT / ARCHIVE_MAX_TOTAL_BYTES caps apply to the
-//     combined multi-call selection
-//   • partial-failure model is identical: included entries are packaged,
-//     excluded entries are listed in manifest.txt, zero successes returns
-//     a structured 404 instead of an empty archive
-//   • retention, legal-hold, override and deletion semantics are
-//     unchanged — the janitor remains the sole deletion path
-//
-// Archive layout groups files by call to avoid filename collisions across
-// calls:  `call-<call_id[:8]>/<safe-recording-name>.<ext>`
+// Sibling of the single-call archive route above, for recordings of several
+// calls of the workspace: the same gate, checks and caps, and each file in
+// its call's folder (`call-<call_id[:8]>/<name>.<ext>`).
 // ─────────────────────────────────────────────────────────────────────────
 callCenterRouter.post('/workspaces/recordings/archive', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
@@ -1809,8 +1818,7 @@ callCenterRouter.post('/workspaces/recordings/archive', async (req, res) => {
     return res.status(400).json({ error: 'too_many_recordings', limit: ARCHIVE_LIMIT });
   }
 
-  type Item = { call_id: string; recording_id: string };
-  const items: Item[] = [];
+  const items: ArchiveItem[] = [];
   const seen = new Set<string>();
   for (const raw of rawItems) {
     const callId = String(raw?.call_id || '');
@@ -1825,92 +1833,7 @@ callCenterRouter.post('/workspaces/recordings/archive', async (req, res) => {
     if (!seen.has(key)) { seen.add(key); items.push({ call_id: callId, recording_id: recordingId }); }
   }
 
-  const sb = getServiceClient(ctx.config);
-  let recordingStorageConfig;
-  try {
-    recordingStorageConfig = await resolveRecordingStorageConfig(ctx.config);
-  } catch (err) {
-    if (err instanceof RecordingStorageNotConfigured) return res.status(502).json({ error: 'recording_storage_not_configured' });
-    throw err;
-  }
-  const entries: Array<{ name: string; data: Buffer }> = [];
-  const manifest: string[] = [
-    `# Workspace recording archive`,
-    `workspace_id: ${wid}`,
-    `generated_at: ${new Date().toISOString()}`,
-    ``,
-  ];
-  let totalBytes = 0;
-  let included = 0;
-  let excluded = 0;
-  const callsTouched = new Set<string>();
-
-  for (const { call_id: callId, recording_id: recordingId } of items) {
-    const { data: row, error } = await sb
-      .from('call_recordings')
-      .select('id, storage_path, recording_type, created_at, call_session_id, call_sessions!inner(workspace_id)')
-      .eq('id', recordingId)
-      .maybeSingle();
-    if (error) { manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=lookup_failed`); excluded++; continue; }
-    if (!row) { manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=not_found`); excluded++; continue; }
-    const recRow = row as unknown as RecordingWithSessionRow;
-    if (recRow.call_session_id !== callId) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=not_found`); excluded++; continue;
-    }
-    if (recRow.call_sessions?.workspace_id !== wid) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=not_found`); excluded++; continue;
-    }
-    const storagePath = recRow.storage_path;
-    if (!storagePath) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=missing_storage_path`); excluded++; continue;
-    }
-
-    const dl = await downloadWithConfig(recordingStorageConfig, storagePath);
-    if (!dl.success || !dl.data) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=download_failed`);
-      excluded++;
-      continue;
-    }
-    if (totalBytes + dl.data.length > ARCHIVE_MAX_TOTAL_BYTES) {
-      manifest.push(`EXCLUDED call=${callId} rec=${recordingId}  reason=archive_size_cap_exceeded`);
-      excluded++;
-      continue;
-    }
-
-    const ext = archiveExtForContentType(recRow);
-    const ts = recRow.created_at
-      ? new Date(recRow.created_at).toISOString().replace(/[:.]/g, '-')
-      : 'recording';
-    const base = safeArchiveName(
-      `recording-${String(recRow.id || 'unknown').slice(0, 12)}-${ts}.${ext}`,
-      `recording-${recordingId.slice(0, 8)}.${ext}`,
-    );
-    const dir = `call-${callId.slice(0, 8)}`;
-    entries.push({ name: `${dir}/${base}`, data: dl.data });
-    manifest.push(`INCLUDED call=${callId} rec=${recordingId}  file=${dir}/${base}  bytes=${dl.data.length}`);
-    totalBytes += dl.data.length;
-    included++;
-    callsTouched.add(callId);
-  }
-
-  if (included === 0) {
-    return res.status(404).json({ error: 'no_recordings_available', excluded });
-  }
-
-  manifest.push(``, `summary: calls=${callsTouched.size} included=${included} excluded=${excluded} bytes=${totalBytes}`);
-  entries.push({ name: 'manifest.txt', data: Buffer.from(manifest.join('\n') + '\n', 'utf8') });
-
-  const zip = buildStoreZip(entries);
-  const fname = `workspace-${wid.slice(0, 8)}-recordings-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`;
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Cache-Control', 'private, no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
-  res.setHeader('Content-Length', String(zip.length));
-  res.setHeader('X-Archive-Included', String(included));
-  res.setHeader('X-Archive-Excluded', String(excluded));
-  res.setHeader('X-Archive-Calls', String(callsTouched.size));
-  return res.status(200).send(zip);
+  await sendRecordingArchive(ctx.config, res, { workspaceId: wid, items, scope: 'workspace' });
 });
 
 // ── Agent status ──────────────────────────────────────────────────────────
@@ -1918,6 +1841,12 @@ callCenterRouter.get('/agent-status', async (req, res) => {
   const wid = String(req.query.workspaceId || '');
   const ctx = await requireMember(req, res, wid);
   if (!ctx) return;
+  let hidden: Set<string>;
+  try {
+    hidden = await hiddenMembersFor(ctx.config, wid, ctx.userId);
+  } catch (e) {
+    return res.status(500).json({ error: 'list_failed', message: e instanceof Error ? e.message : String(e) });
+  }
   const sb = getServiceClient(ctx.config);
   const { data } = await sb.from('operator_call_availability').select('*').eq('workspace_id', wid);
   // The status routing, the ring and the call widget read is the call
@@ -1929,6 +1858,7 @@ callCenterRouter.get('/agent-status', async (req, res) => {
   for (const row of (presence || []) as { user_id: string; status: string }[]) {
     byUser.set(String(row.user_id), { ...(byUser.get(String(row.user_id)) || { workspace_id: wid, user_id: row.user_id }), status: row.status });
   }
+  for (const id of hidden) byUser.delete(id);
   res.json({ agents: [...byUser.values()] });
 });
 
@@ -1952,7 +1882,9 @@ callCenterRouter.post('/agent-status', async (req, res) => {
     return res.status(500).json({ error: 'update_failed', message: e instanceof Error ? e.message : String(e) });
   }
   publishCacheInvalidation([`callpresence:${wid}`]);
-  await publishQueueEvent(ctx.config, wid, 'agent_status_changed', { user_id: ctx.userId, status });
+  // The desks read the list again; the event names nobody (the queue's
+  // channel is the whole team's, and a member may be hidden from another).
+  await publishQueueEvent(ctx.config, wid, 'agent_status_changed', {});
   res.json({ ok: true });
 });
 
@@ -1965,65 +1897,124 @@ callCenterRouter.get('/callbacks', async (req, res) => {
   const sb = getServiceClient(ctx.config);
   let q = sb.from('callback_requests').select('*').eq('workspace_id', wid).order('created_at', { ascending: false });
   if (status) q = q.eq('status', status);
-  const { data } = await q;
-  res.json({ callbacks: data || [] });
+  const { data, error } = await q;
+  if (error) return res.status(500).json({ error: 'list_failed' });
+  res.json({ callbacks: (data || []).map(callbackForPanel) });
 });
+
+interface CallbackStateRow {
+  status: string;
+  handled_by: string | null;
+  notes: string | null;
+  metadata: Record<string, unknown> | null;
+}
+
+/** A callback nobody finished yet. */
+const OPEN_CALLBACK_STATES = ['requested', 'scheduled', 'in_progress'];
+
+/**
+ * Moves a callback, only from one of `from`, and writes the answer: `ok` once
+ * it is saved, or when `alreadyDone` says this operator's same action was
+ * saved before; 409 when a colleague got there first, 404 when the workspace
+ * has no such callback, 500 when it was not saved.
+ */
+async function moveCallback(
+  config: ServerConfig,
+  res: Response,
+  args: {
+    workspaceId: string;
+    callbackId: string;
+    from: string[];
+    patch: Record<string, unknown>;
+    alreadyDone: (row: CallbackStateRow) => boolean;
+  },
+): Promise<void> {
+  const sb = getServiceClient(config);
+  const { data: moved, error } = await sb.from('callback_requests')
+    .update({ ...args.patch, updated_at: new Date().toISOString() })
+    .eq('id', args.callbackId).eq('workspace_id', args.workspaceId)
+    .in('status', args.from)
+    .select('id').maybeSingle();
+  if (error) {
+    res.status(500).json({ error: 'callback_update_failed' });
+    return;
+  }
+  if (moved) {
+    res.json({ ok: true });
+    return;
+  }
+  const { data: current, error: readError } = await readCallback(config, args.workspaceId, args.callbackId);
+  if (readError) res.status(500).json({ error: 'callback_update_failed' });
+  else if (!current) res.status(404).json({ error: 'not_found' });
+  else if (args.alreadyDone(current)) res.json({ ok: true });
+  else res.status(409).json({ error: 'callback_already_handled', status: current.status });
+}
+
+async function readCallback(
+  config: ServerConfig, workspaceId: string, callbackId: string,
+): Promise<{ data: CallbackStateRow | null; error: unknown }> {
+  const { data, error } = await getServiceClient(config).from('callback_requests')
+    .select('status, handled_by, notes, metadata')
+    .eq('id', callbackId).eq('workspace_id', workspaceId)
+    .maybeSingle();
+  return { data: data as CallbackStateRow | null, error };
+}
 
 callCenterRouter.post('/callbacks/:id/assign', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
   if (!ctx) return;
-  const sb = getServiceClient(ctx.config);
-  await sb.from('callback_requests').update({
-    status: 'in_progress', handled_by: ctx.userId, updated_at: new Date().toISOString(),
-  }).eq('id', req.params.id).eq('workspace_id', wid);
-  res.json({ ok: true });
+  await moveCallback(ctx.config, res, {
+    workspaceId: wid,
+    callbackId: req.params.id,
+    from: ['requested', 'scheduled'],
+    patch: { status: 'in_progress', handled_by: ctx.userId },
+    alreadyDone: (row) => row.status === 'in_progress' && row.handled_by === ctx.userId,
+  });
 });
 
 callCenterRouter.post('/callbacks/:id/complete', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
   if (!ctx) return;
-  const sb = getServiceClient(ctx.config);
   const now = new Date().toISOString();
   const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
-  const patch: Record<string, unknown> = {
-    status: 'completed', completed_at: now, handled_by: ctx.userId, updated_at: now,
-  };
+  const patch: Record<string, unknown> = { status: 'completed', completed_at: now, handled_by: ctx.userId };
   if (note) {
-    // Read current row to merge notes + metadata.resolution_note
-    const { data: existing } = await sb
-      .from('callback_requests')
-      .select('notes, metadata')
-      .eq('id', req.params.id)
-      .eq('workspace_id', wid)
-      .maybeSingle();
+    // The note goes beside what the callback already says.
+    const { data: existing, error } = await readCallback(ctx.config, wid, req.params.id);
+    if (error) return res.status(500).json({ error: 'callback_update_failed' });
     const prevNotes = (existing?.notes || '').trim();
-    const stamp = new Date().toISOString();
-    const line = `[${stamp}] (resolution) ${note}`;
+    const line = `[${now}] (resolution) ${note}`;
     patch.notes = prevNotes ? `${prevNotes}\n${line}` : line;
-    const meta = (existing?.metadata as Record<string, unknown> | null) || {};
     patch.metadata = {
-      ...meta,
+      ...(existing?.metadata || {}),
       resolution_note: note,
-      resolved_at: stamp,
+      resolved_at: now,
       resolved_by: ctx.userId,
     };
   }
-  await sb.from('callback_requests').update(patch).eq('id', req.params.id).eq('workspace_id', wid);
-  res.json({ ok: true });
+  await moveCallback(ctx.config, res, {
+    workspaceId: wid,
+    callbackId: req.params.id,
+    from: OPEN_CALLBACK_STATES,
+    patch,
+    alreadyDone: (row) => row.status === 'completed' && row.handled_by === ctx.userId
+      && (!note || row.metadata?.resolution_note === note),
+  });
 });
 
 callCenterRouter.post('/callbacks/:id/cancel', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
   const ctx = await requireCallOperator(req, res, wid);
   if (!ctx) return;
-  const sb = getServiceClient(ctx.config);
-  const now = new Date().toISOString();
-  await sb.from('callback_requests').update({
-    status: 'cancelled', cancelled_at: now, updated_at: now,
-  }).eq('id', req.params.id).eq('workspace_id', wid);
-  res.json({ ok: true });
+  await moveCallback(ctx.config, res, {
+    workspaceId: wid,
+    callbackId: req.params.id,
+    from: OPEN_CALLBACK_STATES,
+    patch: { status: 'cancelled', cancelled_at: new Date().toISOString() },
+    alreadyDone: (row) => row.status === 'cancelled',
+  });
 });
 
 // ── Super Admin: Platform Call Center settings ────────────────────────────
@@ -2038,7 +2029,9 @@ callCenterRouter.get('/admin/platform', async (req, res) => {
   const [{ count: enabledWorkspaces }, { count: activeCalls }, { count: waitingCalls }] = await Promise.all([
     sb.from('call_center_settings').select('id', { count: 'exact', head: true }).eq('enabled', true),
     sb.from('call_sessions').select('id', { count: 'exact', head: true }).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['active', 'ringing', 'connecting']),
-    sb.from('call_queue_entries').select('id', { count: 'exact', head: true }).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered']),
+    sb.from('call_queue_entries').select('id', { count: 'exact', head: true }).in('entry_source', CALL_CENTER_ENTRY_SOURCES).in('state', ['queued', 'offered'])
+      // As the overview's: a call in progress handed to a colleague is an active one.
+      .is('accepted_at', null),
   ]);
   res.json({
     settings,
@@ -2113,7 +2106,11 @@ callCenterRouter.put('/admin/platform', async (req, res) => {
 });
 
 const MAX_RINGBACK_AUDIO_BYTES = 12 * 1024 * 1024;
-const ALLOWED_RINGBACK_AUDIO_MIME = new Set(['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/mp4', 'audio/aac']);
+/** The audio types taken, and the ending each is stored under (never the upload's own). */
+const RINGBACK_AUDIO_EXT: ReadonlyMap<string, string> = new Map([
+  ['audio/mpeg', 'mp3'], ['audio/mp3', 'mp3'], ['audio/wav', 'wav'], ['audio/x-wav', 'wav'],
+  ['audio/ogg', 'ogg'], ['audio/webm', 'webm'], ['audio/mp4', 'm4a'], ['audio/aac', 'aac'],
+]);
 const ringbackAudioUploadSchema = z.object({
   kind: z.enum(['music', 'announcement', 'queue']),
   queue_position: z.number().int().min(1).max(6).optional(),
@@ -2129,13 +2126,13 @@ callCenterRouter.post('/admin/platform/ringback-audio', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
   const input = parsed.data;
   if (input.kind === 'queue' && !input.queue_position) return res.status(400).json({ error: 'queue_position_required' });
-  if (!ALLOWED_RINGBACK_AUDIO_MIME.has(input.contentType)) return res.status(415).json({ error: 'unsupported_audio_type' });
+  const ext = RINGBACK_AUDIO_EXT.get(input.contentType);
+  if (!ext) return res.status(415).json({ error: 'unsupported_audio_type' });
   let buffer: Buffer;
   try { buffer = Buffer.from(input.data, 'base64'); } catch { return res.status(400).json({ error: 'invalid_data' }); }
   if (buffer.length === 0 || buffer.length > MAX_RINGBACK_AUDIO_BYTES) return res.status(413).json({ error: 'file_too_large' });
   const storage = await resolveGlobalStorageConfig(ctx.config);
   if (!storage) return res.status(500).json({ error: 'global_storage_not_configured' });
-  const safe = input.fileName.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
   const slot = input.kind === 'queue' ? `queue-${input.queue_position}` : input.kind;
   // Workspace-first storage finalization: routed through the central
   // platformCallCenterRingbackKey() builder. This object is genuinely
@@ -2143,7 +2140,7 @@ callCenterRouter.post('/admin/platform/ringback-audio', async (req, res) => {
   // the previous all-zero-UUID sentinel workspaceId was dead code
   // (uploadWithConfig() never reads it for key construction or scope
   // enforcement) and is removed rather than perpetuated.
-  const fileKey = platformCallCenterRingbackKey({ slot, fileName: safe });
+  const fileKey = platformCallCenterRingbackKey({ slot, fileName: `${slot}.${ext}` });
   const uploaded = await uploadWithConfig(storage, { fileKey, data: buffer, contentType: input.contentType });
   // The link is derived, never persisted — see resolvePlatformRingbackUrls.
   const url = getFileUrlWithConfig(storage, fileKey);
@@ -2295,8 +2292,9 @@ callCenterRouter.get('/departments/:id/agents', async (req, res) => {
   const ctx = await requireMember(req, res, wid);
   if (!ctx) return;
   try {
+    const hidden = await hiddenMembersFor(ctx.config, wid, ctx.userId);
     const agents = await listDepartmentAgents(ctx.config, wid, req.params.id);
-    res.json({ agents });
+    res.json({ agents: agents.filter((a) => !hidden.has(a.user_id)) });
   } catch (e) {
     if (handleDeptErr(e, res, 'list_failed')) return;
     res.status(500).json({ error: 'list_failed', message: e instanceof Error ? e.message : String(e) });
@@ -2366,7 +2364,8 @@ callCenterRouter.get('/agents/presence', async (req, res) => {
   const ctx = await requireMember(req, res, wid);
   if (!ctx) return;
   try {
-    const presence = await getAgentPresence(ctx.config, wid);
+    const hidden = await hiddenMembersFor(ctx.config, wid, ctx.userId);
+    const presence = (await getAgentPresence(ctx.config, wid)).filter((p) => !hidden.has(p.user_id));
     // Operator surfaces (transfer picker, wallboard) need a human label for
     // each agent. Presence rows only carry user_id, so resolve display names
     // in ONE batched read — never one request per agent.
@@ -2856,6 +2855,9 @@ callCenterRouter.post('/calls/:id/assign', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
   try {
     if (!(await mayReassignCall(ctx, res, wid, req.params.id, 'assign'))) return;
+    if (parsed.data.agent_id && await areHiddenFromEachOther(ctx.config, wid, ctx.userId, parsed.data.agent_id)) {
+      return res.status(404).json({ error: 'agent_not_found' });
+    }
     const r = await assignCallToAgent(ctx.config, {
       workspaceId: wid,
       callSessionId: req.params.id,
@@ -2888,6 +2890,9 @@ callCenterRouter.post('/calls/:id/transfer', async (req, res) => {
   }
   try {
     if (!(await mayReassignCall(ctx, res, wid, req.params.id, 'transfer'))) return;
+    if (parsed.data.to_agent_id && await areHiddenFromEachOther(ctx.config, wid, ctx.userId, parsed.data.to_agent_id)) {
+      return res.status(404).json({ error: 'agent_not_found' });
+    }
     const r = await transferCall(ctx.config, {
       workspaceId: wid,
       callSessionId: req.params.id,

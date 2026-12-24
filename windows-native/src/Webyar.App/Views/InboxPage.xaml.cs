@@ -147,7 +147,10 @@ public sealed partial class InboxPage : Page
         EmptyBody.Text = s["inboxEmptyBody"];
     }
 
-    private void OnInboxChanged(InboxEvent e) => _poller?.Kick();
+    private void OnInboxChanged(InboxEvent e)
+    {
+        if (!e.IsPersonal) _poller?.Kick();
+    }
 
     /// <summary>Back online, or realtime dropped: check at once rather than at the next (slow) tick.</summary>
     private void OnRealtimeChanged(bool up) => _poller?.Kick();
@@ -188,7 +191,14 @@ public sealed partial class InboxPage : Page
 
     private async Task LoadAsync(CancellationToken ct)
     {
-        if (Host.Workspace is not { } ws) return;
+        if (Host.Workspace is not { } ws)
+        {
+            // In no workspace: an empty inbox, not one that keeps loading.
+            Apply([]);
+            Loading.IsActive = false;
+            Loading.Visibility = Visibility.Collapsed;
+            return;
+        }
         var generation = _generation;
         var scope = Host.Scope;
         var filter = _filter;

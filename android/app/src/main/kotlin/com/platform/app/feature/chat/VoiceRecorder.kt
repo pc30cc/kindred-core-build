@@ -3,6 +3,7 @@ package com.platform.app.feature.chat
 import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
+import com.platform.app.ui.components.VoiceNotePlayer
 import java.io.File
 
 /**
@@ -38,7 +39,7 @@ class VoiceRecorder(private val context: Context) {
     private var output: File? = null
 
     val mimeType: String get() = "audio/mp4"
-    val fileName: String get() = "voice-note.m4a"
+    val fileName: String get() = FILE_NAME
 
     /**
      * Starts, or says why it could not.
@@ -47,8 +48,11 @@ class VoiceRecorder(private val context: Context) {
      * launched a permission dialog would be a model reaching into the UI — so
      * arriving here without it is [Failure.PERMISSION_DENIED] rather than an
      * exception.
+     *
+     * [onFull] is called when the note reaches [MAX_SECONDS]: from there on
+     * nothing more is captured, so the caller finishes it.
      */
-    fun start(): Failure? {
+    fun start(onFull: () -> Unit): Failure? {
         if (isRecording) return null
         val file = File(context.cacheDir, "voice-${System.currentTimeMillis()}.m4a")
 
@@ -61,6 +65,9 @@ class VoiceRecorder(private val context: Context) {
             MediaRecorder()
         }
 
+        // Before the microphone opens: a note playing from the speaker would
+        // be recorded along with the operator.
+        VoiceNotePlayer.microphoneOpen = true
         return try {
             instance.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -73,6 +80,9 @@ class VoiceRecorder(private val context: Context) {
                 setAudioChannels(1)
                 setAudioEncodingBitRate(96_000)
                 setMaxDuration(MAX_SECONDS * 1000)
+                setOnInfoListener { full, what, _ ->
+                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED && full === recorder) onFull()
+                }
                 setOutputFile(file.absolutePath)
                 prepare()
                 start()
@@ -84,10 +94,12 @@ class VoiceRecorder(private val context: Context) {
         } catch (e: SecurityException) {
             instance.release()
             file.delete()
+            VoiceNotePlayer.microphoneOpen = false
             Failure.PERMISSION_DENIED
         } catch (e: Exception) {
             instance.release()
             file.delete()
+            VoiceNotePlayer.microphoneOpen = false
             Failure.UNAVAILABLE
         }
     }
@@ -139,18 +151,22 @@ class VoiceRecorder(private val context: Context) {
         // which is the whole reason this is one funnel rather than two.
         runCatching { instance.stop() }
         runCatching { instance.release() }
+        VoiceNotePlayer.microphoneOpen = false
         return file
     }
 
-    private companion object {
+    companion object {
+        /** What every note is called; a thread shows it as "Voice note" ([Composer]). */
+        const val FILE_NAME = "voice-note.m4a"
+
         /**
          * Five minutes, matching the console's recorder. A voice note longer
          * than that is a phone call somebody should have made instead.
          */
-        const val MAX_SECONDS = 300
+        private const val MAX_SECONDS = 300
 
         /** Roughly a second of 96kbps AAC, plus the container's own header. */
-        const val MINIMUM_BYTES = 12_000
+        private const val MINIMUM_BYTES = 12_000
     }
 }
 

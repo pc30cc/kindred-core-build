@@ -63,7 +63,19 @@ public sealed class EngagementService : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
-            await LoadCampaignsAsync(ct);
+            try
+            {
+                await LoadCampaignsAsync(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                // A lapsed session too: the loop is started once, and goes on after the next sign-in.
+                Log.Error("campaigns", e);
+            }
             try { await Task.Delay(CampaignsEvery, ct); }
             catch (OperationCanceledException) { return; }
         }
@@ -124,16 +136,22 @@ public sealed class EngagementService : IDisposable
         }
     }
 
-    public void Dispose()
+    /// <summary>The app is quitting. Best effort, for <paramref name="wait"/> at most: counted out at once instead of after the timeout.</summary>
+    public async Task GoodbyeAsync(TimeSpan wait)
     {
+        // No heartbeat after it, or this copy would count as running again.
         _stop.Cancel();
+        if (_host.User is null) return;
+        using var limit = new CancellationTokenSource(wait);
         try
         {
-            // Best effort: counted out at once instead of after the timeout.
-            if (_host.User is not null) _host.Api.DesktopGoodbyeAsync(_sessionId).Wait(TimeSpan.FromSeconds(2));
+            await _host.Api.DesktopGoodbyeAsync(_sessionId, limit.Token);
         }
-        catch
+        catch (Exception e)
         {
+            Log.Write($"goodbye not sent: {e.Message}");
         }
     }
+
+    public void Dispose() => _stop.Cancel();
 }

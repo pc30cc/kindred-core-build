@@ -32,8 +32,13 @@ final class OrderController {
 			return new \WP_REST_Response( array( 'orders' => $orders ), 200 );
 		}
 
+		// A signed-in customer names the order by the number on their receipt.
+		// A guest's order was named, and their contact checked, by its id.
 		$order_id = (string) $request->get_param( 'order_id' );
-		$order    = OrderReader::find( $order_id );
+		$customer = (string) ( $authorization['externalCustomerId'] ?? '' );
+		$order    = self::authorizes_customer( $authorization, $customer )
+			? OrderReader::find_for_customer( $customer, $order_id )
+			: OrderReader::find( $order_id );
 		if ( ! $order || ! self::authorizes( $authorization, (string) $order->get_customer_id(), $order_id ) ) {
 			return new \WP_REST_Response( array( 'found' => false ), 404 );
 		}

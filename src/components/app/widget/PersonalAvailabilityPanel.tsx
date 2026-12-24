@@ -22,6 +22,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchAvailability,
   updateAvailability,
+  type AvailabilityDay,
   type AvailabilityPrefs,
   type AvailabilityResponse,
   type DayKey,
@@ -40,6 +41,7 @@ import {
 } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { intervalsProblem } from './businessHoursProblems';
 import {
   CheckCircle2,
   Loader2,
@@ -106,6 +108,21 @@ function formatTzOffset(tz: string): string {
   } catch {
     return 'UTC';
   }
+}
+
+/** Why the hours of a day that is on cannot be saved, or null (a day that is off applies to nothing). */
+function dayProblem(day: AvailabilityDay | undefined) {
+  return day?.enabled ? intervalsProblem(day.intervals) : null;
+}
+
+/** The saved availability, keeping the hours on this page that cannot be saved yet. */
+function withUnsavedHours(saved: AvailabilityPrefs, shown: AvailabilityPrefs | null): AvailabilityPrefs {
+  const weekly = { ...saved.weekly_schedule };
+  for (const day of DAY_KEYS) {
+    const draft = shown?.weekly_schedule[day];
+    if (draft && dayProblem(draft)) weekly[day] = draft;
+  }
+  return { ...saved, weekly_schedule: weekly };
 }
 
 interface DayChipProps {
@@ -244,16 +261,17 @@ export function PersonalAvailabilityPanel() {
 
   const [prefs, setPrefs] = useState<AvailabilityPrefs | null>(null);
   useEffect(() => {
-    if (data?.prefs) setPrefs(data.prefs);
+    const saved = data?.prefs;
+    if (saved) setPrefs((shown) => withUnsavedHours(saved, shown));
   }, [data?.prefs]);
 
   const [savingKey, setSavingKey] = useState<string | null>(null);
 
   const mutation = useMutation({
-    mutationFn: updateAvailability,
+    mutationFn: (updates: Partial<AvailabilityPrefs>) => updateAvailability(updates, locale),
     onSuccess: (resp: AvailabilityResponse) => {
       qc.setQueryData(['availability', locale], resp);
-      setPrefs(resp.prefs);
+      setPrefs((shown) => withUnsavedHours(resp.prefs, shown));
       setSavingKey(null);
       // Invalidate workspace-wide team presence so the dot in Team
       // page / inbox flips immediately for the rest of the team too.
@@ -286,10 +304,14 @@ export function PersonalAvailabilityPanel() {
       [day]: { ...prefs.weekly_schedule[day], ...patch },
     };
     setPrefs({ ...prefs, weekly_schedule: next });
+    // Hours that end before they start stay on the screen, with the reason
+    // under the day, until they are fixed: the server refuses them.
+    if (dayProblem(next[day])) return;
     setSavingKey(`day:${day}`);
     mutation.mutate({ weekly_schedule: { [day]: next[day] } } as Partial<AvailabilityPrefs>);
   };
 
+  const hasUnsavedHours = !!prefs && DAY_KEYS.some((day) => dayProblem(prefs.weekly_schedule[day]));
   const headerStatus = useMemo(() => {
     if (mutation.isPending || savingKey) {
       return (
@@ -299,13 +321,14 @@ export function PersonalAvailabilityPanel() {
         </span>
       );
     }
+    if (hasUnsavedHours) return null;
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">
         <CheckCircle2 className="h-3 w-3" />
         {t('account.autoSaved')}
       </span>
     );
-  }, [mutation.isPending, savingKey, t]);
+  }, [mutation.isPending, savingKey, hasUnsavedHours, t]);
 
   if (isLoading || !prefs) {
     return (
@@ -470,7 +493,7 @@ export function PersonalAvailabilityPanel() {
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {TIMEZONES.map((tz) => (
+              {(TIMEZONES.includes(prefs.timezone) ? TIMEZONES : [prefs.timezone, ...TIMEZONES]).map((tz) => (
                 <SelectItem key={tz} value={tz}>
                   {tzLabel(tz, locale)} <span dir="ltr">({formatTzOffset(tz)})</span>
                 </SelectItem>
@@ -492,6 +515,7 @@ export function PersonalAvailabilityPanel() {
             const cfg = prefs.weekly_schedule[day];
             const active = !!cfg?.enabled;
             const dayLocked = intervalsLocked || !active;
+            const problem = dayProblem(cfg);
             return (
               <div
                 key={day}
@@ -551,6 +575,9 @@ export function PersonalAvailabilityPanel() {
                       />
                     ))}
                   </div>
+                )}
+                {problem && (
+                  <p className="mt-2 text-xs text-destructive" role="alert">{t(`widgetPage.availability.${problem}`)}</p>
                 )}
               </div>
             );

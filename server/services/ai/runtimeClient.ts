@@ -27,6 +27,7 @@ import type {
 } from '../../../shared/ai/types.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
 import { readBoundedEnvInt } from '../../../shared/ai/policy.js';
+import { wholeJson } from '../../../shared/wholeJson.js';
 
 /** Wall clock for the Core→Runtime hop. Must exceed the runtime's own budget. */
 const RUNTIME_TIMEOUT_MS = readBoundedEnvInt('AI_RUNTIME_TIMEOUT_MS', 45000, 1000, 180000);
@@ -141,7 +142,9 @@ async function callRuntime<T>(
           [AI_RUNTIME_SECRET_HEADER]: secret,
           [AI_RUNTIME_CONTRACT_HEADER]: AI_RUNTIME_CONTRACT_VERSION,
         },
-        body: JSON.stringify(body),
+        // A prompt quotes customers' text and cuts it to length: half a
+        // character in it would have the provider refuse the request.
+        body: wholeJson(body),
         signal: ctrl.signal,
       });
     } catch (err: unknown) {

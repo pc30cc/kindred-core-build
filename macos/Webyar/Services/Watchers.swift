@@ -45,7 +45,7 @@ final class PresenceService {
 
     func kick() { team?.kick() }
 
-    /// A key, a click or the window coming forward: the operator is at the desk.
+    /// A key, a click, the pointer or the app coming forward: the operator is at the desk.
     func noteInteraction() { interacted = true }
 
     func setInvisible(_ invisible: Bool) async throws {
@@ -240,6 +240,10 @@ final class BackgroundNotifier {
     func kick() { poller?.kick() }
 
     private func tick() async throws {
+        guard app.plan.canUseInbox else {
+            onUnread?(0)
+            return
+        }
         // The inbox reads the same queue: asked at about the same time, one request serves both.
         guard let lists = app.lists, lists.workspaceId == workspaceId else { return }
         let open = try await lists.fetch(.open)

@@ -3,6 +3,8 @@
  * from any I/O so they are tested as plain functions.
  */
 
+import { cutText } from '../../../shared/cutText.js';
+
 export const MAX_BODY_LENGTH = 4000;
 export const MAX_RATING_COMMENT_LENGTH = 1000;
 /** A file the operator attaches: 2 MB, decoded. */
@@ -37,7 +39,7 @@ export function normalizeClientMessageId(raw: unknown): string | null {
 export function subjectFromBody(body: string): string {
   const line = body.split('\n').find((part) => part.trim()) ?? body;
   const trimmed = line.trim();
-  return trimmed.length > 80 ? `${trimmed.slice(0, 79)}…` : trimmed;
+  return trimmed.length > 80 ? `${cutText(trimmed, 79)}…` : trimmed;
 }
 
 /** 1–5 stars; anything else is not a rating. */

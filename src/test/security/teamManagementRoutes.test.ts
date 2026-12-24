@@ -15,6 +15,7 @@
  * support_agent, marketing_manager, seo_manager, analyst, developer,
  * billing, and viewer — all real, UI-exposed roles).
  */
+/* eslint-disable @typescript-eslint/no-explicit-any -- the PostgREST and HTTP doubles and the JSON reads of this suite are untyped since it was written, before the changed-file lint gate. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
@@ -38,6 +39,9 @@ function fakeClient() {
         order: () => builder,
         limit: () => builder,
         insert(payload: any) {
+          if (db.__failingInserts?.includes(table)) {
+            return { then: (resolve: any) => resolve({ data: null, error: { message: `insert into ${table} refused` } }) };
+          }
           const items = Array.isArray(payload) ? payload : [payload];
           const inserted = items.map((it) => ({ id: it.id ?? crypto.randomUUID(), created_at: new Date().toISOString(), ...it }));
           rows.push(...inserted);
@@ -80,6 +84,9 @@ function fakeClient() {
           return deleteBuilder;
         },
         async maybeSingle() {
+          if (db.__failingReads?.includes(table)) {
+            return { data: null, error: { message: `connection lost while reading ${table}` } };
+          }
           const matched = rows.filter((r) => filters.every((f) => f(r)));
           return { data: matched[0] ?? null, error: null };
         },
@@ -105,6 +112,7 @@ function fakeClient() {
       // inside one database function so it cannot half-happen. The stub does
       // the part this test can observe.
       if (name === 'offboard_workspace_member') {
+        if (db.__offboardError) return { data: null, error: { message: db.__offboardError } };
         db.workspace_members = (db.workspace_members || []).filter(
           (m) => !(m.workspace_id === args._workspace_id && m.user_id === args._user_id),
         );
@@ -118,7 +126,7 @@ function fakeClient() {
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
 
 vi.mock('../../../server/middleware/adminBypass.js', () => ({
-  isGlobalAdmin: async () => false,
+  isGlobalAdmin: async (_config: unknown, userId: string) => db.__platformAdmins?.includes(userId) ?? false,
 }));
 
 vi.mock('../../../server/services/auth/sessions.js', () => ({
@@ -132,6 +140,8 @@ vi.mock('../../../server/services/auth/sessions.js', () => ({
 }));
 
 const { workspaceMembersRouter } = await import('../../../server/routes/workspaceMembers.js');
+const { workspaceDepartmentsRouter } = await import('../../../server/routes/workspaceDepartments.js');
+const { resolveDepartmentMembers, invalidateDepartmentCache } = await import('../../../server/services/calls/departments.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -141,6 +151,7 @@ app.use((req, _res, next) => {
 app.use(cookieParser());
 app.use(express.json());
 app.use('/api/workspace-members', workspaceMembersRouter);
+app.use('/api/workspace-departments', workspaceDepartmentsRouter);
 
 const server = http.createServer(app).listen(0);
 const port = () => (server.address() as any).port;
@@ -490,6 +501,102 @@ describe('Owner/admin privilege boundary — ADMIN cannot touch ownership', () =
   });
 });
 
+describe('admins are the owner\'s to manage', () => {
+  // The rule of invitations and offboarding (wi_can_manage_invitation), kept
+  // by the role change and the suspension too: an admin manages everybody
+  // else, only the owner makes, changes, suspends or removes an admin.
+  const OTHER_ADMIN = crypto.randomUUID();
+  let otherAdminRowId: string;
+  const roleOf = (id: string) => db.workspace_members.find((m: Row) => m.id === id)?.role;
+  const patchRole = (id: string, role: string, token: string) => call(
+    'PATCH', `/api/workspace-members/${id}?workspaceId=${WS}`, { token, body: { role } });
+  const suspend = (id: string, suspended: boolean, token: string) => call(
+    'PATCH', `/api/workspace-members/${id}/suspension?workspaceId=${WS}`, { token, body: { suspended } });
+
+  beforeEach(() => {
+    otherAdminRowId = crypto.randomUUID();
+    db.workspace_members.push({
+      id: otherAdminRowId, workspace_id: WS, user_id: OTHER_ADMIN, role: 'admin', created_at: new Date().toISOString(),
+    });
+  });
+
+  it('an admin makes nobody an admin', async () => {
+    const res = await patchRole(agentMemberRowId, 'admin', 'admin-token');
+    expect(res.status).toBe(403);
+    expect(res.json.error).toBe('FORBIDDEN_ROLE_ESCALATION');
+    expect(roleOf(agentMemberRowId)).toBe('agent');
+  });
+
+  it('an admin changes no other admin: not the role, not the suspension', async () => {
+    const demoted = await patchRole(otherAdminRowId, 'viewer', 'admin-token');
+    expect(demoted.status).toBe(403);
+    expect(demoted.json.error).toBe('FORBIDDEN_ROLE_ESCALATION');
+    expect(roleOf(otherAdminRowId)).toBe('admin');
+
+    for (const suspended of [true, false]) {
+      const res = await suspend(otherAdminRowId, suspended, 'admin-token');
+      expect(res.status).toBe(403);
+      expect(res.json.error).toBe('FORBIDDEN_ROLE_ESCALATION');
+    }
+    expect(db.workspace_members.find((m: Row) => m.id === otherAdminRowId)).not.toHaveProperty('suspended_at');
+  });
+
+  it('an admin still manages everybody else', async () => {
+    expect((await patchRole(agentMemberRowId, 'viewer', 'admin-token')).status).toBe(200);
+    expect(roleOf(agentMemberRowId)).toBe('viewer');
+    expect((await suspend(agentMemberRowId, true, 'admin-token')).status).toBe(200);
+  });
+
+  it('the owner and the platform\'s admin manage admins', async () => {
+    expect((await suspend(otherAdminRowId, true, 'owner-token')).status).toBe(200);
+    expect((await patchRole(otherAdminRowId, 'viewer', 'owner-token')).status).toBe(200);
+    db.__platformAdmins = [OUTSIDER];
+    expect((await patchRole(otherAdminRowId, 'admin', 'outsider-token')).status).toBe(200);
+    expect(roleOf(otherAdminRowId)).toBe('admin');
+  });
+
+  // Removal is decided by offboard_workspace_member; the route says it in the
+  // same words as the routes above.
+  it.each([
+    ['FORBIDDEN_ROLE_ESCALATION', 403, 'FORBIDDEN_ROLE_ESCALATION'],
+    ['CANNOT_REMOVE_WORKSPACE_OWNER', 403, 'cannot_remove_owner'],
+    ['MEMBER_NOT_FOUND', 404, 'member_not_found'],
+    ['connection terminated', 500, 'connection terminated'],
+  ])('a removal refused with %s answers %i', async (raised, status, error) => {
+    db.__offboardError = raised;
+    const res = await call('DELETE', `/api/workspace-members/${otherAdminRowId}?workspaceId=${WS}`, { token: 'admin-token' });
+    expect(res.status).toBe(status);
+    expect(res.json.error).toBe(error);
+    expect(roleOf(otherAdminRowId)).toBe('admin');
+  });
+});
+
+describe('the owner stays protected when the workspace cannot be read', () => {
+  // Without an answer nobody knows whether the member is the owner, so the
+  // change is not made: 500, never "not the owner".
+  const attempts = [
+    ['a role change', 'PATCH', () => `/api/workspace-members/${ownerMemberRowId}?workspaceId=${WS}`, { role: 'agent' }],
+    ['a suspension', 'PATCH', () => `/api/workspace-members/${ownerMemberRowId}/suspension?workspaceId=${WS}`, { suspended: true }],
+    ['a removal', 'DELETE', () => `/api/workspace-members/${ownerMemberRowId}?workspaceId=${WS}`, undefined],
+  ] as const;
+
+  it.each(attempts)('refuses %s', async (_what, method, path, body) => {
+    const before = structuredClone(db.workspace_members);
+    db.__failingReads = ['workspaces'];
+    const failed = await call(method, path(), { token: 'admin-token', body });
+    expect(failed.status).toBe(500);
+    expect(failed.json.error).toBe('workspace_unreadable');
+    expect(db.workspace_members).toEqual(before);
+
+    // The same when the row is not there at all.
+    db.__failingReads = [];
+    db.workspaces = db.workspaces.filter((w: Row) => w.id !== WS);
+    expect((await call(method, path(), { token: 'admin-token', body })).status).toBe(500);
+    expect(db.workspace_members).toEqual(before);
+    expect(db.__rpcCalls.some((c: any) => c.name === 'offboard_workspace_member')).toBe(false);
+  });
+});
+
 describe('GET/PUT /api/workspace-members/user/:userId/departments', () => {
   it('round-trips a department assignment set', async () => {
     const put = await call('PUT', `/api/workspace-members/user/${AGENT}/departments?workspaceId=${WS}`, {
@@ -501,6 +608,46 @@ describe('GET/PUT /api/workspace-members/user/:userId/departments', () => {
     const get = await call('GET', `/api/workspace-members/user/${AGENT}/departments?workspaceId=${WS}`, { token: 'owner-token' });
     expect(get.status).toBe(200);
     expect(get.json.department_ids).toEqual([deptId]);
+  });
+
+  // Routing reads a department's members from a 30-second cache that the
+  // routes which change them drop.
+  describe('routing follows a change of departments at once', () => {
+    const membersOf = (id: string) => resolveDepartmentMembers({} as Parameters<typeof resolveDepartmentMembers>[0], id);
+    const supportId = crypto.randomUUID();
+    const saveFor = {
+      'the member': (deptIds: string[]) => call('PUT', `/api/workspace-members/user/${AGENT}/departments?workspaceId=${WS}`, {
+        token: 'owner-token', body: { department_ids: deptIds },
+      }),
+      'the department': (deptIds: string[]) => call('PUT', `/api/workspace-departments/${WS}/${deptId}/members`, {
+        token: 'owner-token', body: { user_ids: deptIds.includes(deptId) ? [AGENT] : [ADMIN] },
+      }),
+    };
+
+    beforeEach(async () => {
+      invalidateDepartmentCache(WS);
+      db.workspace_departments.push({ id: supportId, workspace_id: WS, name: 'Support' });
+      db.workspace_department_members = [{ workspace_id: WS, user_id: AGENT, department_id: deptId }];
+      expect(await membersOf(deptId)).toEqual([AGENT]);
+      expect(await membersOf(supportId)).toEqual([]);
+    });
+
+    it('saved from the member', async () => {
+      expect((await saveFor['the member']([supportId])).status).toBe(200);
+      expect(await membersOf(deptId)).toEqual([]);
+      expect(await membersOf(supportId)).toEqual([AGENT]);
+    });
+
+    it('saved from the department', async () => {
+      expect((await saveFor['the department']([supportId])).status).toBe(200);
+      expect(await membersOf(deptId)).toEqual([ADMIN]);
+    });
+
+    it.each(['the member', 'the department'] as const)('and when only the first half was written, from %s', async (from) => {
+      db.__failingInserts = ['workspace_department_members'];
+      expect((await saveFor[from]([supportId])).status).toBe(500);
+      expect(await membersOf(deptId)).toEqual([]);
+    });
   });
 
   it('a non-manager cannot reassign another member\'s departments', async () => {

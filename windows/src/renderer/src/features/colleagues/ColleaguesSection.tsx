@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AtSign, Search, Users, WifiOff } from 'lucide-react'
-import { toast } from 'sonner'
 import { api, ApiError } from '@/api/client'
 import type { Colleague, TeamMessage } from '@/api/types'
 import { useApp } from '@/store/app'
@@ -10,6 +9,7 @@ import { attachmentPreview, dayHeader, errorText, listTimestamp, parseDate, prev
 import { Avatar } from '@/components/Avatar'
 import { CountBadge, EmptyState, ErrorState, Skeleton, Spinner, TextField } from '@/components/ui'
 import { cx } from '@/lib/cx'
+import { sendInOrder, toastSendFailure } from '@/lib/outgoing'
 import { AttachmentView } from '@/features/chat/Attachments'
 import { Composer, type PendingFile } from '@/features/chat/Composer'
 import { colleagueName, refreshColleagues, useColleagues } from './colleaguesStore'
@@ -105,7 +105,6 @@ function TeamThread({ colleague, workspaceId }: { colleague: Colleague; workspac
   const [failed, setFailed] = useState<ApiError | null>(null)
   const [sending, setSending] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
-  const lastUnread = useRef(-1)
 
   const load = useCallback(async () => {
     try {
@@ -113,9 +112,8 @@ function TeamThread({ colleague, workspaceId }: { colleague: Colleague; workspac
       setMessages(r.messages)
       setMe(r.me ?? null)
       setFailed(null)
-      const unread = r.messages.filter((m) => m.sender_id === colleague.user_id && !m.read_at).length
-      if (unread > 0 && unread !== lastUnread.current && document.hasFocus()) {
-        lastUnread.current = unread
+      // As long as the server still has one unread: marking is idempotent, and a mark that failed is due again.
+      if (r.messages.some((m) => m.sender_id === colleague.user_id && !m.read_at) && document.hasFocus()) {
         await api.markTeamRead(workspaceId, colleague.user_id).catch(() => undefined)
         void refreshColleagues(workspaceId)
       }
@@ -135,29 +133,30 @@ function TeamThread({ colleague, workspaceId }: { colleague: Colleague; workspac
   }, [lastId])
 
   const onSend = useCallback(
-    async (text: string, files: PendingFile[]) => {
+    async (text: string, files: PendingFile[], key: string) => {
       setSending(true)
       try {
-        if (files.length === 0) {
-          await api.sendTeamMessage(workspaceId, colleague.user_id, text)
-        } else {
-          for (let i = 0; i < files.length; i++) {
+        const unsent = await sendInOrder(text, files, key, async (body, file) => {
+          try {
             // A file between operators is reserved against the workspace, never bound to a visitor's thread.
-            const id = await api.uploadAttachment({ workspaceId, conversationId: null, fileName: files[i].name, mimeType: files[i].mime, data: files[i].data })
-            await api.sendTeamMessage(workspaceId, colleague.user_id, i === 0 ? text : '', id)
+            const id = file ? await api.uploadAttachment({ workspaceId, conversationId: null, fileName: file.name, mimeType: file.mime, data: file.data }) : null
+            await api.sendTeamMessage(workspaceId, colleague.user_id, body, id)
+            return true
+          } catch (e) {
+            toastSendFailure(e, useApp.getState().language)
+            return false
           }
-        }
-        await load()
+        })
+        // Whatever did go is shown, also when a later file did not; what did not goes back at once.
+        if (unsent) void load()
+        else await load()
         void refreshColleagues(workspaceId)
-        return true
-      } catch {
-        toast.error(t('offlineTitle'), { description: t('offlineBody') })
-        return false
+        return unsent
       } finally {
         setSending(false)
       }
     },
-    [workspaceId, colleague.user_id, load, t],
+    [workspaceId, colleague.user_id, load],
   )
 
   const days = useMemo(() => {

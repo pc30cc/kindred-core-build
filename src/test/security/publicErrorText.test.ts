@@ -16,6 +16,12 @@ const entitled = {
   recording_enabled: true, queue_enabled: true, callbacks_enabled: true, call_center_enabled: true, plan: {}, runtime: {},
 };
 vi.mock('../../../server/services/calls/entitlementComposer.js', () => ({ loadEffectiveCallEntitlements: async () => entitled }));
+vi.mock('../../../server/services/callCenter/settings.js', async (original) => ({
+  ...(await original<typeof import('../../../server/services/callCenter/settings.js')>()),
+  getPlatformCallCenterSettings: async () => ({}),
+  findWorkspaceSettings: async () => ({}),
+  computeEffectiveCallCenterCaps: () => ({ callback_enabled: true }),
+}));
 vi.mock('../../../server/services/calls/callbacks.js', () => ({
   createCallbackRequest: async () => { throw new Error(FROM_DATABASE); },
 }));

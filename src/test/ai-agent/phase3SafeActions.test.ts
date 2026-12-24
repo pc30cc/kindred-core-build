@@ -6,6 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  stripUnverifiedClaims,
   parseActionPlan, evaluateActionPlan, runActionPipeline,
   buildIdempotencyKey, createMemoryIdempotencyStore,
   MAX_ACTIONS_PER_TURN, ACTION_CATALOG,
@@ -51,6 +52,17 @@ describe('Phase 3 — action planning (3.2)', () => {
     const p = parseActionPlan('hi <ai_actions>{not json}</ai_actions>');
     expect(p.parseError).toBe('malformed_json');
     expect(p.actions).toHaveLength(0);
+  });
+
+  it('a block the model never closed is a block: nothing of it is left in the reply', () => {
+    for (const rest of ['', '{"actions":[{"name":"mark_priority","arg', '{"actions":[]}</ai_action>', '\n{"actions":[]}\n\nBye.']) {
+      const p = parseActionPlan(`Hello.\n<ai_actions>${rest}`);
+      expect(p).toEqual({ text: 'Hello.', actions: [], blockPresent: true, parseError: 'unclosed_block', droppedForBound: 0 });
+    }
+    // A finished block still counts when a second one was cut short.
+    const both = parseActionPlan('Hi. <ai_actions>{"actions":[{"name":"handoff_to_operator"}]}</ai_actions> <ai_actions>{"act');
+    expect(both.text).toBe('Hi.');
+    expect(both.actions).toHaveLength(1);
   });
 
   it('bounds actions per turn', () => {
@@ -229,6 +241,43 @@ describe('Phase 3 — pipeline ordering, truthfulness, observability (3.8, 3.10,
     expect(res.anySideEffectExecuted).toBe(false);
     expect((res.metadata as any).human_takeover_blocked).toBe(true);
     expect(containsCompletionClaim(res.text)).toBe(false);
+  });
+});
+
+describe('which sentences say something was done', () => {
+  it.each([
+    'اگر بخواهید شما را به پشتیبانی وصل می‌کنم.',
+    'سفارش شما ثبت شد و مرسوله به پست ارجاع شد.',
+    'If you like, I can send the steps again.',
+    'Siparişiniz oluşturuldu, kargo yolda.',
+  ])('a fact or an offer stays: %s', (text) => {
+    expect(stripUnverifiedClaims(text, 'fallback')).toBe(text);
+  });
+
+  it('a conversation passed on is one, and an emptied list line goes with its number', () => {
+    expect(stripUnverifiedClaims('گفتگو به پشتیبانی ارجاع شد. سفارش شما ثبت شد.', 'fallback')).toBe('سفارش شما ثبت شد.');
+    expect(stripUnverifiedClaims("1. I've marked this as urgent.\n2. Your order is on its way.", 'fallback')).toBe('2. Your order is on its way.');
+  });
+});
+
+describe('a reply that only tells what it knows', () => {
+  const block = '<ai_actions>{"actions":[{"name":"handoff_to_operator","arguments":{}}]}</ai_actions>';
+  const run = (rawText: string, gate = baseGate()) => runActionPipeline({
+    rawText, gate, runner: okRunner(), idempotency: createMemoryIdempotencyStore(), fallbackText: 'fallback',
+  }).then((r) => r.text);
+
+  it('is delivered as written when it proposed no action', async () => {
+    for (const text of [
+      'سفارش شماره ۱۲۳۴ در تاریخ ۳ دی ثبت شد. وضعیت آن در حال پردازش است.',
+      "I've added the steps below:\n1. Open settings.\n2. Click save.",
+    ]) expect(await run(text)).toBe(text);
+  });
+
+  it('beside a blocked action only the claim goes, and a list keeps its lines', async () => {
+    const held = baseGate({ humanTakeover: true });
+    expect(await run(`سفارش شما ثبت شد. گفتگو را ارجاع دادم.\n- مرحله اول\n- مرحله دوم ${block}`, held))
+      .toBe('سفارش شما ثبت شد.\n- مرحله اول\n- مرحله دوم');
+    expect(await run(`شما را به همکارم وصل می‌کنم. ${block}`, held)).toBe('fallback');
   });
 });
 

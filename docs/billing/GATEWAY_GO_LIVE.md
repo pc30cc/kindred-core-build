@@ -180,7 +180,7 @@ These are refused on save, with a message saying why:
 3. The page returns to `…/billing?…&_ptxn=txn_…` and shows **succeeded** with a receipt.
 4. Server log (backend app 32 for RESPOK): `transaction.paid` arrives with no `[billing-webhook] rejected provider=paddle`.
 5. **Card renewal:** buy a plan with "Save my card" ticked. The account shows the saved card, and Paddle shows an active subscription.
-6. **Refund:** in Paddle, refund the top-up transaction. Once Paddle approves it, the `adjustment.updated` event records the refund once, and the balance goes down.
+6. **Refund:** in Paddle, refund the top-up transaction. Once Paddle approves it, the `adjustment.updated` event records the refund once, and the balance goes down. (A refund of a payment that is not settled here yet is answered 500, and Paddle sends it again until it is.)
 7. Optional: in Paddle, cancel the test subscription, or turn auto-renew off on the account. The card is cancelled at Paddle.
 
 ---
@@ -202,7 +202,7 @@ What every one of them now has, the same as ZarinPal and Paddle:
 - **Settings check.** Each gateway's required credentials are checked (`gatewaySettingsProblem`, `server/services/billing/account/gateways.ts`). An active gateway with an empty or wrong field is not offered to customers. The readiness card shows **Settings incomplete** and names the field.
 - **Test mode is admins-only.** A Stripe test key (`sk_test_…`) or a sandbox switch (PayPal, iyzico, PayTR, Craftgate, Lemon Squeezy Test Mode) puts the gateway in its provider's test mode. Customers are not offered it; Super Admins are, so they can try it.
 - **Switches are read strictly.** The Providers screen stores toggles as strings, and the string `'false'` used to read as on. That is the defect that sent live ZarinPal to its sandbox. Now only `true`, `'true'`, `'1'`, `'on'` and `'yes'` are on, for every gateway.
-- **Timeouts.** Every call to a gateway gives up after **20 s**, except SEP's verify, which waits up to **120 s**: SEP does not undo a verify, and a retry only gets "already verified" (ResultCode 2), which settles nothing on its own. Checkout then fails with "<gateway> gateway unreachable: no answer within 20 s" instead of holding the customer's page. A non-JSON answer (an HTML error page, a firewall) is reported with the gateway's name and HTTP status.
+- **Timeouts.** Every call to a gateway gives up when its whole answer (not only the headers) has not arrived after **20 s** (Paddle's subscription calls: 15 s), except SEP's verify, which waits up to **120 s**: SEP does not undo a verify, and a retry only gets "already verified" (ResultCode 2), which settles nothing on its own. Checkout then fails with "<gateway> gateway unreachable: no answer within 20 s" instead of holding the customer's page. A non-JSON answer (an HTML error page, a firewall) is reported with the gateway's name and HTTP status.
 - **A real Test button.** **Test** in Providers makes a real call: a payment request that is never paid, a token request, or a signed lookup. It shows success only when the gateway accepts it; otherwise it shows the gateway's own code and message. Before, several of them reported success for almost any answer, and Sipay's never called Sipay at all.
 - **Readiness notes.** The card shows a caveat under some gateways (IDPay, SEP, PayPing, and the gateways that cannot take account payments).
 
@@ -247,7 +247,7 @@ Going live since 2026-10-30: steps, probe and smoke test in section 1b. This sec
 - The adapter now uses **API v3**: `api.payping.ir/v3/pay` → `paymentCode`, `/v3/pay/start/{code}`, and `/v3/pay/verify` with `paymentRefId`, `paymentCode` and `amount`. v2 (`/v2/pay`, `gotoipg`) is retired, so the old adapter would no longer work.
 - **Amounts are Toman** in every PayPing service. The Rial amount is divided by 10, and only an exact division is sent. When VAT makes the total land on an odd Rial, the VAT of a PayPing checkout is rounded to whole Toman (down by the odd Rial, or up to the next Toman when the VAT is smaller than that; at most 9 Rial; the credit itself never changes). An amount without VAT that is not whole Toman is refused before any payment row exists (400 `AMOUNT_NOT_WHOLE_TOMAN`, with a message to the customer), never sent to PayPing.
 - Callback: PayPing **POSTs** a form (`status`, `errorCode`, `data` JSON with `paymentCode`, `paymentRefId`, `amount`). It goes to the API hop: register `api.webyar.ai` (and `app.webyar.ai`) as the return domain.
-- PayPing returns an unverified payment to the payer after **10 minutes**. A verify that answers 202 or 5xx is still settling and stays pending. A 4xx ends the payment.
+- PayPing returns an unverified payment to the payer after **10 minutes**. A verify that answers 202 or 5xx is still settling and stays pending, and so does one PayPing refuses for the call itself (401 or 403 the token, 408 a timeout, 429 the rate limit). Any other 4xx ends the payment.
 
 ### 4.3 NextPay (WebYar, IRR)
 
@@ -271,6 +271,7 @@ Going live since 2026-10-30: steps, probe and smoke test in section 1b. This sec
 - Callback: SEP **POSTs** a form (`State`, `Status`, `RefNum`, `ResNum`, `Token`, `TraceNo`, `Amount`, …). It goes to the API hop. A return without `RefNum` (cancelled at the bank) ends the payment without calling SEP.
 - The verified amount is read from `TransactionDetail.OrginalAmount` (SEP's own spelling), then `OriginalAmount`, then `AffectiveAmount`.
 - SEP reverses a payment that is not verified within **30 minutes**.
+- Verify: only -2 (not found) and -6 (older than 30 minutes) end the payment. Anything else leaves it pending and the return page asks again: a terminal or IP problem (-104, -105, -106), an unknown code, an HTTP error.
 - **Reachability: warning.** SEP answers only registered server IPs, in practice from inside Iran. From the production server it did not answer within 15 s (probed 2026-10-12 from the old box in Canada, 192.99.68.134; the server is 5.39.70.213, an OVH box in Europe, since 2026-10-28). The readiness card says so. Before switching SEP on, have the server's IP registered with SEP and press **Test**. Without that, every checkout fails after 20 s.
 
 ### 4.5 IDPay (WebYar, IRR)

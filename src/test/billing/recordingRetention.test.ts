@@ -42,12 +42,23 @@ describe("recording_retention_days — effective resolver", () => {
     expect(r.source).toBe("workspace_or_plan");
   });
 
-  it("falls back to control-plane default when plan does not include the key", async () => {
+  it("falls back to control-plane default when the plan's answer has no number of days", async () => {
     ent.value = { allowed: false, reason: "feature_not_in_plan" };
     plane.value = { retention_default_days: 45 };
     const r = await resolveEffectiveRecordingRetentionDays(cfg, WS);
     expect(r.days).toBe(45);
     expect(r.source).toBe("control_plane_default");
+  });
+
+  it("knows no number of days while the plan cannot be read: never the platform's default", async () => {
+    for (const answer of [
+      { allowed: false, plan: "error", reason: "rpc_error" },
+      { allowed: false, plan: "error", reason: "exception" },
+      { allowed: false, plan: "business", reason: "invalid_entitlement_limit" },
+    ]) {
+      ent.value = answer;
+      expect(await resolveEffectiveRecordingRetentionDays(cfg, WS), answer.reason).toBeNull();
+    }
   });
 
   it("treats -1 (unlimited) as a real plan value, not a fallthrough", async () => {

@@ -135,16 +135,14 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
 ```
 
-```dockerfile
-# Dockerfile.server
-FROM node:24.22-alpine
-WORKDIR /app
-COPY server/package*.json ./
-RUN npm ci --omit=dev
-COPY server/ .
-RUN npm run build
-EXPOSE 3001
-CMD ["npm", "start"]
+The backend's image is the repository's own `Dockerfile.server`, built from
+the repository root. It lays `server/`, `shared/` and `channels/` out the way
+the backend's imports expect and runs the TypeScript directly (`tsx index.ts`),
+so there is no compile step:
+
+```bash
+docker build -f Dockerfile.server -t backend .
+docker run -p 3001:3001 --env-file server/.env backend
 ```
 
 ### Coolify / VPS

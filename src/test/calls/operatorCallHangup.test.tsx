@@ -14,7 +14,7 @@ type Track = { kind: string; stopped: boolean; stop(): void };
 const lk = vi.hoisted(() => ({
   /** What each request for devices waits for, in order; none: allowed at once. */
   prompts: [] as Promise<void>[],
-  rooms: [] as Array<{ tracks: Track[]; asked: string[]; published: string[] }>,
+  rooms: [] as Array<{ tracks: Track[]; asked: string[]; published: string[]; off: string[] }>,
 }));
 
 vi.mock('livekit-client', () => {
@@ -22,6 +22,7 @@ vi.mock('livekit-client', () => {
     tracks: Track[] = [];
     asked: string[] = [];
     published: string[] = [];
+    off: string[] = [];
     remoteParticipants = new Map();
     localParticipant = {
       videoTrackPublications: new Map(),
@@ -34,8 +35,8 @@ vi.mock('livekit-client', () => {
         return made;
       },
       publishTrack: async (t: Track) => { this.published.push(t.kind); return {}; },
-      setMicrophoneEnabled: async () => { this.asked.push('audio'); },
-      setCameraEnabled: async () => { this.asked.push('video'); },
+      setMicrophoneEnabled: (on: boolean) => { (on ? this.asked : this.off).push('audio'); return on ? Promise.resolve() : new Promise(() => {}); },
+      setCameraEnabled: async (on: boolean) => { (on ? this.asked : this.off).push('video'); if (!on) throw new Error('gone'); },
     };
     constructor() { lk.rooms.push(this); }
     on() { return this; }
@@ -100,5 +101,16 @@ describe('operator: a hang-up while the browser asks for the devices', () => {
     expect(lk.rooms[1].published).toEqual(['audio']);
     expect(lk.rooms[1].tracks.filter((t) => t.stopped)).toEqual([]);
     expect(result.current.state).toBe('connected');
+  });
+});
+
+describe('operator: a call on its way out', () => {
+  it('turns the microphone and the camera off at once, whatever the room answers', async () => {
+    const { result } = renderHook(() => useLiveKitCall({ publishMic: true, publishCamera: true }));
+    await act(async () => { await result.current.connect(INPUT); });
+    expect(result.current.micEnabled && result.current.cameraEnabled).toBe(true);
+    await act(async () => { result.current.stopSending(); });
+    expect(lk.rooms[0].off).toEqual(['audio', 'video']);
+    expect(result.current.micEnabled || result.current.cameraEnabled).toBe(false);
   });
 });

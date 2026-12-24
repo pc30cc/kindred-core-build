@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { api, ApiError, setUnauthorizedHandler } from '@/api/client'
 import type { AccountProfile, Entitlements, User, Workspace, CallInvitation } from '@/api/types'
 import { translate, type Language } from '@/i18n'
+import { forgetAccountData } from '@/lib/accountData'
 import { featureEnabled, moduleInPlan } from '@/lib/entitlements'
 
 export type Appearance = 'system' | 'light' | 'dark'
@@ -68,9 +69,14 @@ const DETAILS_KEY = 'app.detailsOpen'
 /** How soon the plan is asked for again: after a failure, and otherwise. */
 const PLAN_RETRY_MS = 20_000
 const PLAN_REFRESH_MS = 3 * 60_000
+const WORKSPACES_RETRY_MS = 15_000
 let planTimer: ReturnType<typeof setTimeout> | undefined
+/** Set while the workspace list could not be read and is due to be asked for again. */
+let workspacesTimer: ReturnType<typeof setTimeout> | undefined
 /** The workspace the loaded plan belongs to. */
 let planWorkspaceId: string | null = null
+/** Whose data the app has in memory. */
+let owner: string | null = null
 
 function stored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -144,6 +150,7 @@ export const useApp = create<AppStore>((set, get) => ({
     }
     try {
       const user = await api.currentUser()
+      owner = user.id
       save(SESSION_CACHE_KEY, JSON.stringify(user))
       set({ session: { kind: 'signedIn', user } })
       await get().loadWorkspaces()
@@ -159,6 +166,7 @@ export const useApp = create<AppStore>((set, get) => ({
       // last saw; the first 401 from any screen signs out properly.
       const cached = cachedUser()
       if (cached) {
+        owner = cached.id
         set({ session: { kind: 'signedIn', user: cached } })
         await get().loadWorkspaces()
       } else {
@@ -168,6 +176,9 @@ export const useApp = create<AppStore>((set, get) => ({
   },
 
   async signedIn(user) {
+    // After a session that ended by itself the same person finds their unsent text again; another one does not.
+    if (owner !== user.id) forgetAccountData()
+    owner = user.id
     save(SESSION_CACHE_KEY, JSON.stringify(user))
     set({ sessionEndedMessage: null, session: { kind: 'signedIn', user } })
     await get().loadWorkspaces()
@@ -180,6 +191,7 @@ export const useApp = create<AppStore>((set, get) => ({
       if (!(e instanceof ApiError && e.kind === 'unauthorized')) return false
     }
     reset(set)
+    forgetAccountData()
     return true
   },
 
@@ -193,6 +205,7 @@ export const useApp = create<AppStore>((set, get) => ({
   accountWasDeleted() {
     void api.discardSession()
     reset(set)
+    forgetAccountData()
     set({ sessionEndedMessage: translate(get().language, 'accountDeleted') })
   },
 
@@ -200,10 +213,16 @@ export const useApp = create<AppStore>((set, get) => ({
     set({ sessionEndedMessage: null })
   },
 
+  // Without a workspace no screen asks for anything, so a list that could not be read (the app
+  // starts with Windows, before the network is up) is asked for again until it comes.
   async loadWorkspaces() {
+    clearTimeout(workspacesTimer)
+    workspacesTimer = undefined
+    const session = get().session
     try {
       void get().loadProfile()
       const list = await api.workspaces()
+      if (get().session !== session) return
       const current = get().workspace
       const keep = current && list.some((w) => w.id === current.id)
       const savedId = localStorage.getItem('app.workspace')
@@ -211,8 +230,12 @@ export const useApp = create<AppStore>((set, get) => ({
       set({ workspaces: list, workspace: next })
       await get().loadPlan()
     } catch {
-      // Leave what we had; each screen surfaces its own error state.
+      // Leave what we had; with a workspace in hand each screen surfaces its own error state.
+      if (get().session !== session) return
       if (get().plan.kind === 'loading') set({ plan: { kind: 'failed' } })
+      if (get().workspace) return
+      clearTimeout(workspacesTimer)
+      workspacesTimer = setTimeout(() => void get().loadWorkspaces(), WORKSPACES_RETRY_MS)
     }
   },
 
@@ -302,6 +325,8 @@ export const useApp = create<AppStore>((set, get) => ({
 function reset(set: (partial: Partial<AppStore>) => void) {
   save(SESSION_CACHE_KEY, null)
   clearTimeout(planTimer)
+  clearTimeout(workspacesTimer)
+  workspacesTimer = undefined
   planWorkspaceId = null
   set({
     session: { kind: 'signedOut' },
@@ -321,6 +346,13 @@ function reset(set: (partial: Partial<AppStore>) => void) {
 }
 
 setUnauthorizedHandler(() => useApp.getState().handleUnauthorized())
+
+// The network is back, or the operator is: a workspace list that is due comes now.
+const retryWorkspaces = () => {
+  if (workspacesTimer !== undefined) void useApp.getState().loadWorkspaces()
+}
+window.addEventListener('online', retryWorkspaces)
+window.addEventListener('focus', retryWorkspaces)
 
 // Selectors — the plan gates, the same way round as the console's sidebar.
 export const planValue = (s: AppStore): Entitlements | null => (s.plan.kind === 'loaded' ? s.plan.value : null)

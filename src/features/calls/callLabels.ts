@@ -109,6 +109,15 @@ export function recordingTypeLabel(t: TFn, type: string | null | undefined): str
   return resolve(t, 'callCenter.recordingTypes', type, 'callCenter.recordingTypes.unknown');
 }
 
+/**
+ * A recording with a picture. The panel records every call as `composite`,
+ * so the call says it: a voice call's recording is sound only.
+ */
+export function isVideoRecording(recordingType: string | null, callType: string | null | undefined): boolean {
+  if (callType) return callType === 'video' && recordingType !== 'audio_only';
+  return recordingType === 'composite' || recordingType === 'individual';
+}
+
 /** `pending` / `in_progress` / … → localized callback status. */
 export function callbackStatusLabel(t: TFn, status: string | null | undefined): string {
   return resolve(t, 'callCenter.callbackStatus', status);

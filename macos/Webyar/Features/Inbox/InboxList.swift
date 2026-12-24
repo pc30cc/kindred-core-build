@@ -33,7 +33,9 @@ struct InboxList: View {
                     .arrowKeyPicking(list.map(\.id), selected: model.selectedId, proxy: proxy, select: { model.select($0, fromKeyboard: true) })
                 }
 
-                if model.loading && list.isEmpty {
+                if !app.plan.canUseInbox {
+                    EmptyState(systemImage: "tray", title: s["inboxNoAccessTitle"], message: s["inboxNoAccessBody"])
+                } else if model.loading && list.isEmpty {
                     ProgressView().controlSize(.regular)
                 } else if list.isEmpty {
                     EmptyState(systemImage: "tray", title: s["inboxEmptyTitle"], message: s["inboxEmptyBody"])

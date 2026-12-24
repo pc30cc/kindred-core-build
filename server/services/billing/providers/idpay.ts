@@ -165,8 +165,9 @@ export function idpayHandler(name: string, sandbox: boolean): BillingProviderHan
       if (status === 101 || status === 200) return { verified: true, providerRef, amount, status: 'already_verified' };
       // A status below 100 (unpaid, failed, cancelled) or error 53 ("not
       // paid, cannot be verified") ends it; any other error (a key or IP
-      // problem on our side, an outage) settles nothing and ends nothing.
-      const definitive = typeof status === 'number' || readIdPayErrorCode(data) === 53;
+      // problem on our side, an outage, whose body may carry the HTTP status
+      // as `status`) settles nothing and ends nothing.
+      const definitive = (typeof status === 'number' && status < 100) || readIdPayErrorCode(data) === 53;
       return { verified: false, providerRef, amount, status: definitive ? 'failed' : 'pending' };
     },
 

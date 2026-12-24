@@ -18,6 +18,7 @@ import {
 } from './platformSettings.js';
 import { validateSessionToken, SESSION_COOKIE_NAME } from '../auth/sessions.js';
 import { readSessionToken } from '../../lib/sessionTransport.js';
+import { authorizeWorkspaceAccess } from '../../lib/workspaceAuth.js';
 
 /** Transient, retryable: platform AI state could not be resolved. */
 export const PLATFORM_STATUS_UNAVAILABLE = 'ai_platform_status_unavailable';
@@ -466,19 +467,27 @@ export function aiAgentPlatformGuard() {
       return res.status(400).json({ error: 'ai_agent_workspace_unresolved' });
     }
 
-    // Resolve caller user (best-effort) early so we can:
-    //   1. let super admins bypass `customer_ai_agent_visible=false` for diagnostics
-    //   2. let super admins bypass advanced/regression/test_harness gates
+    // Who is asking comes first: what follows says how the workspace stands
+    // with the platform and which plan it has, and only its members (and the
+    // Super Admin) are told. The handler still authorizes for itself, with
+    // the role it needs. The caller also decides, for the Super Admin only:
+    //   1. `customer_ai_agent_visible=false` is passed, for diagnostics
+    //   2. the plan rule below is passed
     // BUT: super admins NEVER bypass `ai_agent_enabled=false` (true kill switch).
     let userId: string | null = null;
-    try {
-      const token = readSessionToken(req).token;
-      const session = await validateSessionToken(config, token);
-      userId = session?.userId || null;
-    } catch { /* ignore */ }
-    const isAdmin = userId
-      ? await isGlobalAdmin(config, userId).catch(() => false)
-      : false;
+    let isAdmin = false;
+    if (workspaceId) {
+      const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+      if (!auth) return;
+      ({ userId, isAdmin } = auth);
+    } else {
+      // A path that needs no workspace: best effort.
+      try {
+        const session = await validateSessionToken(config, readSessionToken(req).token);
+        userId = session?.userId || null;
+      } catch { /* ignore */ }
+      isAdmin = userId ? await isGlobalAdmin(config, userId).catch(() => false) : false;
+    }
 
     // Kill switch: applies whenever we have any AI Agent context.
     const killCheck = await assertAiAgentPlatformEnabledForWorkspace(

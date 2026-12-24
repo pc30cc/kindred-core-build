@@ -119,6 +119,13 @@ describe('the unread number, from realtime', () => {
     expect(invalidate.mock.calls.map(([f]) => (f as { queryKey?: unknown[] })?.queryKey)).toEqual([UNREAD]);
   });
 
+  it('every list and number is read again when all conversations were deleted', async () => {
+    const { qc, wrapper } = setup();
+    const { handlers, invalidate } = await listening(qc, wrapper);
+    handlers.onEvent!({ kind: 'conversations_deleted', conversation_id: null, workspace_id: WS, actor_id: 'colleague', at: 1 } as never);
+    for (const key of ['conversations', 'inbox-counts', 'inbox-tab-counts', 'inbox-unread']) expect(asked(invalidate, [key, WS]), key).toBe(true);
+  });
+
   it('is read again after a reconnect, as the lists and counters are', async () => {
     const { qc, wrapper } = setup();
     const { handlers, invalidate } = await listening(qc, wrapper);

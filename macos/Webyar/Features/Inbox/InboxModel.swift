@@ -20,8 +20,9 @@ final class InboxModel {
 
     /// The open conversation's thread; replaced when another one is picked.
     private(set) var chat: ChatModel?
-    /// Each conversation's replies still on their way or failed, kept while the operator moves between
-    /// threads: a reply that fails after they have moved on is there, with Retry, when they come back.
+    /// Each conversation's half-written reply, and its replies still on their way or failed, kept while the
+    /// operator moves between threads: a reply that fails after they have moved on is there, with Retry,
+    /// when they come back.
     @ObservationIgnored private var outboxes: [String: ChatOutbox] = [:]
     var selectedId: String? { chat?.id }
 
@@ -118,6 +119,12 @@ final class InboxModel {
         guard let ws = app.workspace, let lists = app.lists, lists.workspaceId == ws.id else { return }
         let gen = generation
         defer { if gen == generation { loading = false } }
+        // Never this role's to read (WorkspacePlan.inboxRoles): the page says so instead.
+        guard app.plan.canUseInbox else {
+            conversations = []
+            error = nil
+            return
+        }
         // Nothing on show yet (a launch, another queue): the list saved on this Mac first, while the server is asked.
         if conversations.isEmpty, let saved = await lists.cached(filter), !saved.isEmpty, gen == generation, conversations.isEmpty {
             apply(saved)
@@ -131,7 +138,8 @@ final class InboxModel {
             apply(list)
             if let id = closeIfNotListed {
                 closeIfNotListed = nil
-                if chat?.id == id, !list.contains(where: { $0.id == id }) { closeChat() }
+                // `conversations`, not what was fetched: a channel's inbox shows only its own part of the open queue.
+                if chat?.id == id, !conversations.contains(where: { $0.id == id }) { closeChat() }
             }
             error = nil
         } catch let e as ApiError where e.failure != .unauthorized {
@@ -167,8 +175,11 @@ final class InboxModel {
 
     /// Opens a conversation, e.g. from a notification, even when it is not in the current list.
     func open(_ id: String) {
-        // Already open: keep its draft, file and outbox.
-        guard id != chat?.id else { return }
+        // Already open: keep its draft, file and outbox. It was asked for, so it stays whatever the queue lists.
+        guard id != chat?.id else {
+            closeIfNotListed = nil
+            return
+        }
         if let c = conversations.first(where: { $0.id == id }) {
             openChat(id: id, conversation: c)
             return
@@ -179,7 +190,7 @@ final class InboxModel {
 
     private func openChat(id: String, conversation: Conversation?, focusComposer: Bool = true) {
         chat?.close()
-        // Only threads with something still out or failed keep an outbox.
+        // Only threads with something half-written, still out or failed keep an outbox.
         outboxes = outboxes.filter { !$0.value.isEmpty }
         let outbox = outboxes[id] ?? ChatOutbox()
         outboxes[id] = outbox

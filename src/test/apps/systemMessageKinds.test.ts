@@ -92,6 +92,19 @@ describe('native localizers know every system kind', () => {
     expect(read('windows/src/renderer/src/features/chat/ChatPane.tsx')).toMatch(/'platform_support_requester'[\s\S]{0,300}requesterCard \? m\.body : \(systemText\(/);
   });
 
+  it('every app writes a rating\'s score in the reader\'s digits', () => {
+    // The Persian sentence ends in a Persian ۵, so the score cannot be a Latin
+    // digit. A desktop app's string table localizes a number, never a string.
+    const FILLED: Record<string, RegExp> = {
+      'ios/Webyar/Sources/Localization/Strings.swift': /func sysSupportRating\(_[\s\S]{0,600}?"\{score\}", with: Format\.number\(score, language: l\)/,
+      'android/app/src/main/kotlin/com/platform/app/i18n/StringsManual.kt': /fun sysSupportRating\(l[\s\S]{0,400}?"\{score\}", Format\.number\(score, l\)/,
+      'macos/Webyar/Core/Inbox/NotificationRules.swift': /"sysSupportRating", "score", score\)/,
+      'windows/src/renderer/src/lib/format.ts': /'sysSupportRating', \{ score: formatNumber\(score, language\) \}/,
+      'windows-native/src/Webyar.Core/Inbox/SystemText.cs': /"sysSupportRating", "score", score\)/,
+    };
+    expect(Object.keys(FILLED).filter((file) => !FILLED[file].test(read(file)))).toEqual([]);
+  });
+
   it('every app reads the queue line from the operator\'s side', () => {
     for (const [app, { strings }] of Object.entries(LOCALIZERS)) {
       const copy = strings.map(read).join('\n');

@@ -90,6 +90,8 @@ Flow:
    inline (base64, 20 MB total) and are not stored. Apps that stage first
    (`POST /attachments`) get their bytes back as an `inline:` key and return
    it with `/send`; nothing is written in between.
+   The subject may be empty, new mail or answer: it is sent without one, and a
+   thread without a subject is answered without one (no bare `Re:`).
 7. **Errors:** a revoked grant (invalid_grant, 401, missing scope) answers
    409 `email_not_connected` and marks the integration errored, so every app
    shows it disconnected and drops its cache. Quota/rate limits answer 429
@@ -195,6 +197,8 @@ the names are the same for every mailbox (`server/services/email/folders.ts`).
     `includeSpamTrash`). Rows in `sent` and `drafts` name the recipients
     (`participants` = the To of the latest sent message or draft), as mail
     clients do there.
+    In the other folders a row names who wrote last, or, in a thread nobody
+    answered, whom our last mail was to.
   - Yahoo `sent` is the threads with an outbound message (the newest 500
     outbound messages are scanned); `starred` is `is_starred`.
 - **A thread from a folder:** `GET threads/:id?folder=<id>`. Gmail shows the
@@ -204,6 +208,13 @@ the names are the same for every mailbox (`server/services/email/folders.ts`).
   A thread with nothing in that folder is 404 there. With no `folder`, a
   thread that has nothing in the inbox is shown from Spam or Trash, and
   `POST send` answers its last message there: `/send` names no folder.
+
+- **Whom a reply goes to:** each message carries `replyToAddresses`
+  (`[{ email }]`, its Reply-To; empty when it names nowhere else; for Yahoo
+  stored in `email_messages.reply_to_addresses`, migration 383). A client
+  answers the last received message at those addresses, else at its
+  `fromAddress`; in a thread nobody answered, whom our last message was to;
+  never the connected mailbox itself (web: `src/lib/emailReply.ts`).
 
 ## Clients
 

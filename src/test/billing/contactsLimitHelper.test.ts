@@ -176,6 +176,16 @@ describe('contacts limit helper — bulk import (all-or-nothing)', () => {
     expect(getPayload()).toEqual({ error: 'usage_status_unavailable', feature: 'max_contacts', retryable: true });
   });
 
+  it('an install that runs without plan limits takes any batch, as it takes any single contact', async () => {
+    rpcMock.mockResolvedValue({ data: { allowed: true, limit: 100, plan: 'free' }, error: null });
+    countMock.mockResolvedValue({ count: 100, error: null });
+    const { req, res, getStatus } = makeReqRes();
+    (req as unknown as { serverConfig: Record<string, unknown> }).serverConfig.selfHostBillingUnlimited = true;
+    expect(await enforceMaxContactsCreate(req, res, 'ws-x')).toBe(true);
+    expect(await assertContactsBatchFits(req, res, 'ws-x', 500)).toBe(true);
+    expect(getStatus()).toBeUndefined();
+  });
+
   it('returns true immediately for zero-size batch', async () => {
     const { req, res } = makeReqRes();
     const ok = await assertContactsBatchFits(req, res, 'ws-x', 0);

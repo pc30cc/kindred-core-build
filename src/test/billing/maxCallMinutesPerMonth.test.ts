@@ -98,5 +98,11 @@ describe("max_call_minutes_per_month — plan ceiling helper", () => {
     expect(body.error).toBe("plan_limit_reached");
     expect(body.capability).toBe("max_call_minutes_per_month");
     expect(body.upgrade_required).toBe(true);
+    expect(body).toMatchObject({ limit: 10, used: 10, plan: "pro" });
+    expect(planMinutesDenialBody(d, { visitor: true })).toEqual({
+      error: "plan_limit_reached",
+      capability: "max_call_minutes_per_month",
+      upgrade_required: true,
+    });
   });
 });

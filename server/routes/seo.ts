@@ -30,7 +30,8 @@ import { resolveGscLimits } from '../services/seo/gscLimits.js';
 import {
   isGscPlatformConfigured,
   startGscOAuth,
-  handleGscOAuthCallback,
+  readGscOAuthState,
+  completeGscOAuth,
   getConnectionInfo as getGscConnectionInfo,
   disconnectGsc,
   listProperties as listGscProperties,
@@ -120,12 +121,14 @@ function configOf(req: Request): ServerConfig {
 
 // The whole SEO suite is the `seo` module (its parts — backlinks, keywords,
 // rank tracking… — are further modules gated per route below). A plan without
-// it is refused here, as the app hides the section. Only workspace-scoped
-// paths: the GSC OAuth callback carries no workspace id.
+// it is refused here, as the app hides the section, once the caller is known
+// to be a member (the refusal names the plan). Only workspace-scoped paths:
+// the GSC OAuth callback carries no workspace id.
 seoRouter.use('/:workspaceId', async (req, res, next) => {
   const { workspaceId } = req.params;
   if (!isUuid(workspaceId)) return next();
   // The path's workspace, never one named in the body or query.
+  if (!(await authorizeWorkspaceAccess(req, res, workspaceId))) return;
   if (await enforceModule(req, res, workspaceId, 'seo')) next();
 });
 
@@ -585,8 +588,13 @@ seoRouter.post('/:workspaceId/tracked-keywords/:keywordId/check', requireModule(
     res.json({ keyword });
   } catch (err) {
     if (err instanceof TrackedKeywordLimitError) {
-      const status = err.reason === 'keyword_not_found' ? 404 : 429;
-      return res.status(status).json({ error: err.reason, retryAfterSeconds: err.retryAfterSeconds, message: err.message });
+      const status = err.reason === 'keyword_not_found' ? 404 : err.reason === 'module_not_available' ? 403 : 429;
+      return res.status(status).json({
+        error: err.reason,
+        retryAfterSeconds: err.retryAfterSeconds,
+        message: err.message,
+        upgrade_required: err.reason === 'module_not_available',
+      });
     }
     const message = err instanceof Error ? err.message : 'rank_check_failed';
     res.status(502).json({ error: 'rank_check_failed', detail: message });
@@ -710,8 +718,10 @@ seoRouter.get('/:workspaceId/performance-audits/:auditId/results', requireModule
 // (server/services/seo/gsc). The consent-callback route below is the ONLY
 // route in this router that is NOT workspace-scoped in its path — Google
 // requires one fixed, pre-registered redirect_uri, so the workspace travels
-// instead inside the signed, single-use `state` token minted by the
-// /gsc/oauth/start route and verified server-side in handleGscOAuthCallback.
+// instead with the single-use `state` token minted by the /gsc/oauth/start
+// route. It carries no session, so it connects nothing: it sends the browser
+// back to that workspace's page with the code, and the page finishes the
+// connect as the signed-in member who started it (POST /gsc/oauth/complete).
 // ─────────────────────────────────────────────────────────────────────────
 
 const GSC_DIMENSIONS = ['query', 'page', 'device', 'country', 'date', 'searchAppearance'] as const;
@@ -787,32 +797,56 @@ seoRouter.post('/:workspaceId/gsc/oauth/start', requireModule('seo_gsc_insights'
   }
 });
 
-// NOT workspace-scoped — see file header. Never accepts a client-supplied
-// workspaceId; the only source of truth is the signed `state` row.
+// NOT workspace-scoped, and nobody is signed in here — see the header above.
+// The page it returns to belongs to the workspace the state names, for a
+// failure as well, so a member of several workspaces lands where they started.
 seoRouter.get('/gsc/oauth/callback', async (req, res) => {
   const config = configOf(req);
   const code = typeof req.query.code === 'string' ? req.query.code : '';
   const state = typeof req.query.state === 'string' ? req.query.state : '';
   const appBaseUrl = await resolveAppBaseUrl(config);
 
-  if (!code || !state) {
-    return res.redirect(`${appBaseUrl}/app/seo/gsc-insights/overview?gsc=error&reason=missing_params`);
-  }
-  try {
-    const { workspaceId } = await handleGscOAuthCallback(config, code, state);
-    const sb = getServiceClient(config);
-    const { data: ws } = await sb.from('workspaces').select('slug').eq('id', workspaceId).maybeSingle();
+  const pending = await readGscOAuthState(config, state).catch(() => null);
+  let base = `${appBaseUrl}/app`;
+  if (pending) {
+    const { data: ws } = await getServiceClient(config).from('workspaces').select('slug').eq('id', pending.workspaceId).maybeSingle();
     const slug = (ws as { slug?: string } | null)?.slug;
-    const base = slug ? `${appBaseUrl}/${slug}` : `${appBaseUrl}/app`;
-    return res.redirect(`${base}/seo/gsc-insights/overview?gsc=connected`);
+    if (slug) base = `${appBaseUrl}/${slug}`;
+  }
+  const page = `${base}/seo/gsc-insights/overview`;
+
+  if (!pending?.usable || !code) {
+    // Google comes back with `error` instead of `code` when the consent was
+    // refused (cancelled, or not accepted by the app registration).
+    const refused = typeof req.query.error === 'string' ? req.query.error : '';
+    const reason = !pending?.usable || !refused ? 'gsc_invalid_state'
+      : refused === 'access_denied' ? 'gsc_access_denied'
+        : 'gsc_auth_failed';
+    console.error(`[gsc] oauth callback without a usable code and state: ${reason}${refused ? ` (${refused.replace(/[^a-z0-9_]/gi, '').slice(0, 64)})` : ''}`);
+    return res.redirect(`${page}?gsc=error&reason=${reason}`);
+  }
+  return res.redirect(`${page}?${new URLSearchParams({ gsc_oauth: '1', state, code }).toString()}`);
+});
+
+/**
+ * Finishes a connect from the page: only for the member who started it, in
+ * the workspace it was started for (completeGscOAuth).
+ */
+seoRouter.post('/:workspaceId/gsc/oauth/complete', requireModule('seo_gsc_insights'), async (req, res) => {
+  const { workspaceId } = req.params;
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
+  if (!auth) return;
+  const code = typeof req.body?.code === 'string' ? req.body.code : '';
+  const state = typeof req.body?.state === 'string' ? req.body.state : '';
+  if (!code || !state || code.length > 2048 || state.length > 512) return res.status(400).json({ error: 'gsc_invalid_state' });
+  try {
+    await completeGscOAuth(configOf(req), workspaceId, auth.userId, code, state);
+    res.json({ ok: true });
   } catch (err) {
-    const code2 = isGscError(err) ? err.code : 'gsc_unexpected_error';
-    // The redirect only ever carries the normalized code (never a credential
-    // or raw provider payload — see google.ts's file header), so this is the
-    // ONLY place an operator can see WHY a connection attempt failed instead
-    // of the user's generic, localized "authentication failed" toast.
-    console.error(`[gsc] oauth callback failed: ${code2}${isGscError(err) ? '' : ` (${(err as Error)?.message || 'no message'})`}`);
-    return res.redirect(`${appBaseUrl}/app/seo/gsc-insights/overview?gsc=error&reason=${encodeURIComponent(code2)}`);
+    // The answer carries the normalized code; the log is where an operator
+    // sees why a connection attempt failed.
+    console.error(`[gsc] oauth completion failed: ${isGscError(err) ? err.code : (err as Error)?.message || 'no message'}`);
+    sendGscError(res, err);
   }
 });
 

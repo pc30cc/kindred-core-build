@@ -189,9 +189,11 @@ function isWithin(intervals: Array<{ from: string; to: string }>, h: number, min
 
 function nextOpenAt(weekly: WeeklyHours | null | undefined, overrides: HoursOverride[], now: Date, tz: string): string | null {
   // Walk up to 14 days forward looking for the next interval start strictly after `now`.
+  // Calendar days from today in the workspace's zone (a day there may have 23 or 25 hours).
+  const today = partsInTz(now, tz);
   for (let offset = 0; offset < 14; offset++) {
-    const probe = new Date(now.getTime() + offset * 86400000);
-    const parts = partsInTz(probe, tz);
+    const day = new Date(Date.UTC(today.y, today.mo - 1, today.d + offset));
+    const parts = { y: day.getUTCFullYear(), mo: day.getUTCMonth() + 1, d: day.getUTCDate(), dow: day.getUTCDay() };
     const { intervals } = intervalsForDate(weekly, overrides, parts);
     if (!intervals.length) continue;
     // Sort intervals by start time

@@ -33,10 +33,21 @@ const COMMON_PATH_HINTS: Record<string, string[]> = {
   help: ['/help', '/docs', '/kb', '/yardım', '/yardim', '/راهنما'],
 };
 
+/**
+ * An address as people read it, in small letters: a stored one has its
+ * Persian and Turkish letters percent-encoded, and a capital İ becomes an i
+ * with a dot of its own.
+ */
+function readable(url: string): string {
+  let text = url;
+  try { text = decodeURI(url); } catch { /* not valid percent-encoding: as it is */ }
+  return text.toLowerCase().replace(/\u0307/g, '');
+}
+
 function pickPath(urls: string[], hints: string[]): string | null {
   for (const u of urls) {
-    const lower = u.toLowerCase();
-    if (hints.some((h) => lower.includes(h))) return u;
+    const text = readable(u);
+    if (hints.some((h) => text.includes(h))) return u;
   }
   return null;
 }

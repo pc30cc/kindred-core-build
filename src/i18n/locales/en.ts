@@ -2502,6 +2502,9 @@ const en = {
         saved: 'Your storage was saved',
         removed: 'The platform\'s storage is used from now on',
         refused: 'The endpoint must be an https address on a public host, with a plain bucket name and region.',
+        fieldRequired: 'Fill in “{{field}}”.',
+        notComplete: 'Your own storage is not complete',
+        notCompleteHint: 'Missing: {{fields}}. Until you fill this in and save, the platform\'s storage is used.',
       },
       calls: {
         loadFailed: 'The call settings could not be loaded',

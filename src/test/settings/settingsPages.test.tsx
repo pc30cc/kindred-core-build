@@ -377,7 +377,11 @@ describe('Providers', () => {
     answers[storage] = { body: { storage: null } };
     answers[`PUT ${storage}`] = { status: 400, body: { error: 'invalid_storage_config', message: 'server words' } };
     mount(<ProvidersPage />);
-    fireEvent.click(await screen.findByRole('button', { name: en.settings.providersPage.storage.save }));
+    const save = await screen.findByRole('button', { name: en.settings.providersPage.storage.save });
+    for (const field of ['bucket', 'access_key_id', 'secret_access_key']) {
+      fireEvent.change(document.getElementById(`privacy-storage-${field}`)!, { target: { value: 'x' } });
+    }
+    fireEvent.click(save);
     await waitFor(() => expect(sonner.error).toHaveBeenCalledWith(
       en.settings.providersPage.saveFailed, { description: en.settings.providersPage.storage.refused },
     ));

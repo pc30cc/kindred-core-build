@@ -2492,6 +2492,9 @@ const tr: TranslationKeys = {
         saved: 'Depolamanız kaydedildi',
         removed: 'Bundan sonra platformun depolaması kullanılır',
         refused: 'Sunucu adresi herkese açık bir ana bilgisayarda https adresi olmalı; bucket adı ve bölge sade yazılmalıdır.',
+        fieldRequired: '“{{field}}” alanını doldurun.',
+        notComplete: 'Kendi depolamanızın ayarları eksik',
+        notCompleteHint: 'Eksik: {{fields}}. Bunları doldurup kaydedene kadar platformun depolaması kullanılır.',
       },
       calls: {
         loadFailed: 'Arama ayarları yüklenemedi',

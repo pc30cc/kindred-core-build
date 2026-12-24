@@ -136,6 +136,8 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side={dir === 'rtl' ? 'left' : 'right'} dir={dir} className="w-full sm:max-w-md p-0 flex flex-col">
+        {/* The panel has its name before the contact is read, and when it is not. */}
+        {(isLoading || !contact) && <SheetTitle className="sr-only">{t('contacts.profileDetails')}</SheetTitle>}
         {isLoading ? (
           <div className="flex-1 flex items-center justify-center">
             <Loader2 className="w-6 h-6 animate-spin text-primary" />

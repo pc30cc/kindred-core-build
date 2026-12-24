@@ -7,7 +7,9 @@
  *     who can answer (operators.ts) is `available`, the rule routing and the
  *     ring use (push/callRing.ts `availableAgents`). The widget's header dot and
  *     text and its launcher's dot follow it; whether calls can be placed
- *     does not (`isOnline()` is the channel switches, as before);
+ *     does not (`isOnline()` is the channel switches, as before). False too
+ *     while the month's call minutes are used up (monthMinutes.ts): no call
+ *     would be taken, so the widget goes straight to its callback;
  *   - `operators` only for `card` and `operator_face`
  *     (shared/callLauncherStyles.ts `callLauncherNeedsPresence`): at most 3
  *     available operators in the chat team's order (the order they joined the
@@ -31,6 +33,7 @@ import { getServiceClient } from '../../supabase.js';
 import { onInvalidate } from '../../lib/cacheBus.js';
 import { canonicalWorkspaceId } from '../../lib/workspaceId.js';
 import { answeringOperators } from './operators.js';
+import { usedUpCallMinutes } from './monthMinutes.js';
 import { createStorageUrlResolver, hydrateUserAvatars } from '../storage/urlResolver.js';
 import { widgetTeamMembers } from '../../../shared/widgetTeam.js';
 import { launcherInitial } from '../../../shared/launcherStyles.js';
@@ -134,6 +137,9 @@ async function loadPresence(
       .map((p) => String(p.user_id)),
   );
   const availableMembers = operators.filter((m) => available.has(String(m.user_id)));
+  if (availableMembers.length && await usedUpCallMinutes(config, workspaceId)) {
+    return { value: { any_available: false, operators: [] }, userIds: [] };
+  }
   if (!withOperators || !availableMembers.length) {
     return { value: { any_available: availableMembers.length > 0, operators: [] }, userIds: [] };
   }

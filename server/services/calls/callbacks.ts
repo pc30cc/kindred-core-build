@@ -6,6 +6,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { publishQueueEvent } from '../callCenter/realtime.js';
 import { notifyCallbackRequest } from '../push/index.js';
+import { toAsciiDigits } from '../phoneVerification/phone.js';
 
 export type CallbackChannel = 'audio' | 'video';
 export type CallbackStatus =
@@ -96,7 +97,7 @@ export async function createCallbackRequest(
       conversation_id: input.conversationId ?? null,
       contact_id: input.contactId ?? null,
       visitor_session_id: input.visitorSessionId ?? null,
-      contact_phone: input.contactPhone ?? null,
+      contact_phone: input.contactPhone ? toAsciiDigits(input.contactPhone) : null,
       contact_email: input.contactEmail ?? null,
       notes: input.notes ?? null,
       metadata: input.metadata ?? {},

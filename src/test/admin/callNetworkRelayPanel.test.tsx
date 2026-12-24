@@ -191,6 +191,35 @@ describe('the TURN shared secret', () => {
   });
 });
 
+describe('a number that saves when its field is left', () => {
+  const participants = () => screen.getByDisplayValue('10') as HTMLInputElement;
+  const leave = (el: HTMLInputElement, value: string) => { fireEvent.change(el, { target: { value } }); fireEvent.blur(el); };
+
+  it('out of its limits: said with the limits, not sent, and the stored one is back', async () => {
+    await renderPanel();
+    const el = participants();
+    for (const value of ['500', '0', '']) {
+      leave(el, value);
+      expect(el.value).toBe('10');
+    }
+    expect(puts()).toEqual([]);
+    expect(toastMock).toHaveBeenCalledWith({
+      title: c.saveFailed, description: fill(c.numberOutOfRange, { min: '1', max: '100' }), variant: 'destructive',
+    });
+  });
+
+  it('refused by the server: its reason, and the stored one is back', async () => {
+    await renderPanel();
+    const el = participants();
+    replies.push(on('PUT', '/api/admin/calls/control-plane', { error: 'max_participants: Too many for this server.' }, 400));
+    leave(el, '50');
+    await waitFor(() => expect(el.value).toBe('10'));
+    expect(toastMock).toHaveBeenCalledWith({
+      title: c.saveFailed, description: 'max_participants: Too many for this server.', variant: 'destructive',
+    });
+  });
+});
+
 describe('who gets the relay, and for how long', () => {
   it('sends the countries upper case, each once, split on the Persian comma too, and hours as seconds', async () => {
     await renderPanel();

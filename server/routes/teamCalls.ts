@@ -56,7 +56,7 @@ import { checkPlanConcurrencyCeiling } from '../services/calls/concurrencyLimit.
 import { checkPlanMonthlyMinutesCeiling } from '../services/calls/monthlyMinutesLimit.js';
 import { CALL_PLAN_UNREADABLE_BODY } from '../services/calls/planAnswers.js';
 import { resolveEffectiveCallProvider } from '../services/calls/providerResolver.js';
-import { CallProviderNotReadyError } from '../services/calls/providers/types.js';
+import { CallProviderNotReadyError, CallProviderUnreachableError } from '../services/calls/providers/types.js';
 import { CALL_ERROR_CODES, CALL_ERROR_HTTP_STATUS, callErrorBody } from '../services/calls/errorCodes.js';
 import { emitCallMetric } from '../services/calls/metrics.js';
 import { publicMemberName } from '../services/calls/operatorIdentity.js';
@@ -224,6 +224,13 @@ async function answerWithCall(
 function failure(res: Response, where: string, err: unknown): void {
   console.error(`[team-calls ${where}] error:`, err instanceof Error ? err.message : err);
   if (res.headersSent) return;
+  // Set up but not answering: try again. The apps show either one as a failed call.
+  if (err instanceof CallProviderUnreachableError) {
+    res.status(CALL_ERROR_HTTP_STATUS.provider_unreachable).json(
+      callErrorBody(CALL_ERROR_CODES.PROVIDER_UNREACHABLE, 'The call server did not answer.', { provider: err.providerId }),
+    );
+    return;
+  }
   if (err instanceof CallProviderNotReadyError) {
     res.status(CALL_ERROR_HTTP_STATUS.provider_not_ready).json(
       callErrorBody(CALL_ERROR_CODES.PROVIDER_NOT_READY, err.message, { provider: err.providerId }),

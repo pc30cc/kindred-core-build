@@ -87,7 +87,7 @@ export interface CallControlPlaneResponse {
 export async function fetchCallControlPlane(): Promise<CallControlPlaneResponse> {
   const res = await fetch(`${API_BASE}/api/admin/calls/control-plane`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -107,7 +107,7 @@ export interface PlatformCallbackSummary {
 export async function fetchPlatformCallbackSummary(): Promise<PlatformCallbackSummary> {
   const res = await fetch(`${API_BASE}/api/admin/calls/callbacks/summary`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -132,7 +132,7 @@ export interface UpcomingCallbacksResponse {
 export async function fetchUpcomingCallbacks(): Promise<UpcomingCallbacksResponse> {
   const res = await fetch(`${API_BASE}/api/admin/calls/callbacks/upcoming`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -144,7 +144,7 @@ export async function updateCallControlPlane(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -224,7 +224,7 @@ export interface AgoraConfigPatch {
 export async function fetchAgoraConfig(): Promise<{ agora: AgoraConfigPublicView }> {
   const res = await fetch(`${API_BASE}/api/admin/calls/agora`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -236,7 +236,7 @@ export async function updateAgoraConfig(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -256,7 +256,7 @@ export interface RolePermissionMatrixResponse {
 export async function fetchPlatformRolePermissions(): Promise<RolePermissionMatrixResponse> {
   const res = await fetch(`${API_BASE}/api/admin/calls/role-permissions`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -270,7 +270,7 @@ export async function updatePlatformRolePermission(input: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 

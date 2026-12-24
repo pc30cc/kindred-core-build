@@ -1,7 +1,9 @@
 /**
  * The Callbacks page when a colleague handled a callback first (the server's
  * 409 `callback_already_handled`): the operator reads why in their own
- * words, the list is read again, and a note being written is kept.
+ * words, the list is read again, and a note being written is kept. A cancel is
+ * asked about first; the phone is dialled in Latin digits, and the reference
+ * code reads as the visitor sees it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -17,7 +19,7 @@ vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCallbacks: () => ({
     data: { callbacks: [{
       id: '3fa85f64-5717-4562-b3fc-000000000001', workspace_id: 'ws-1', status: 'requested', channel: 'audio',
-      metadata: { name: 'Sara Ahmadi' }, created_at: '2026-12-20T10:00:00Z',
+      metadata: { name: 'Sara Ahmadi' }, contact_phone: '۰۹۱۲۳۴۵۶۷۸۹', created_at: '2026-12-20T10:00:00Z',
     }] },
     isFetching: false, refetch: vi.fn(), dataUpdatedAt: 0,
   }),
@@ -49,6 +51,24 @@ beforeEach(() => {
   );
 });
 afterEach(cleanup);
+
+describe('a callback in the list', () => {
+  it('is cancelled only once the question is answered', async () => {
+    fireEvent.click(screen.getByRole('button', { name: words.cancel }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: words.cancelKeep }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(h.toast).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: words.cancel }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: words.cancelConfirm }));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledTimes(1));
+  });
+
+  it('dials in Latin digits, and shows the visitor\'s own code', () => {
+    const links = [...document.querySelectorAll('a[href^="tel:"]')].map((a) => a.getAttribute('href'));
+    expect(links).toEqual(['tel:09123456789', 'tel:09123456789']);
+    expect(screen.getByText('#3FA85F64').hasAttribute('data-latin-digits')).toBe(true);
+  });
+});
 
 describe('a callback a colleague handled first', () => {
   it('assign to me: the reason, and the list is read again', async () => {

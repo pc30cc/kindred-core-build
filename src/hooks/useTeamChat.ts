@@ -166,6 +166,8 @@ export function useSendTeamMessage(workspaceId: string | undefined) {
 export function useMarkTeamThreadRead(workspaceId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
+    // Nobody waits for this one: read without a network, told once it is back.
+    networkMode: 'online',
     mutationFn: (peerId: string) =>
       api<{ ok: true }>('/api/team-chat/read', {
         method: 'POST',

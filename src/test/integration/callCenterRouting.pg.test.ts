@@ -4,7 +4,8 @@
  * chain, through the postgres-only data layer: the workspace's round robin
  * remembers its last pick, an unanswered pick becomes everyone's after the
  * offer time, and a call in progress handed over is in the line of whoever
- * it went to until they answer or the call ends. The rules themselves are
+ * it went to until they answer or the call ends; nobody taking it, it goes on
+ * to everyone, then back to the operator on it, or it ends. The rules themselves are
  * src/test/calls/callCenterRouting.test.ts; this is that PostgreSQL agrees.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
@@ -20,7 +21,12 @@ const suite = DSN ? describe : describe.skip;
 type Row = Record<string, unknown>;
 type Ring = { agentId: string | null; exceptUserIds?: readonly string[] };
 
-const fake = vi.hoisted(() => ({ rings: [] as Array<{ agentId: string | null; exceptUserIds?: readonly string[] }> }));
+const fake = vi.hoisted(() => ({
+  rings: [] as Array<{ agentId: string | null; exceptUserIds?: readonly string[] }>,
+  /** Who is in the call's room; null: it does not answer. */
+  inRoom: [] as string[] | null,
+  closed: [] as string[],
+}));
 
 vi.mock('../../../server/services/push/callRing.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/push/callRing.js')>()),
@@ -30,7 +36,11 @@ vi.mock('../../../server/services/push/callRing.js', async (orig) => ({
 vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueueEvent: async () => {}, publishCallEvent: async () => {} }));
 vi.mock('../../../server/services/calls/providerResolver.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/calls/providerResolver.js')>()),
-  resolveCallProvider: () => ({ id: 'livekit', closeRoom: async () => {}, revokeParticipant: async () => {} }),
+  resolveCallProvider: () => ({
+    id: 'livekit', revokeParticipant: async () => {},
+    closeRoom: async (_config: unknown, room: string) => { fake.closed.push(room); },
+    listRoomIdentities: async () => { if (!fake.inRoom) throw new Error('unreachable'); return fake.inRoom; },
+  }),
 }));
 vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/lib/workspaceAuth.js')>()),
@@ -120,6 +130,8 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
     await q(`DELETE FROM public.call_queue_entries WHERE workspace_id = $1`, [ws]);
     await q(`DELETE FROM public.call_sessions WHERE workspace_id = $1`, [ws]);
     fake.rings.length = 0;
+    fake.closed.length = 0;
+    fake.inRoom = [];
   });
 
   it('the overview counts how today\'s calls were served', async () => {
@@ -225,5 +237,92 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
       .map((e) => `${e.event_type} ${e.actor_type}`);
     expect(await events(id)).toEqual(['call_routed internal', 'call_routed internal']);
     expect(await events(chat)).toEqual(['ended internal']);
+  });
+
+  describe('a call in progress handed over that nobody takes', () => {
+    /** Ann's call, one minute in with the visitor, handed to Bob [seconds] ago. */
+    async function handedToBob(seconds: number): Promise<string> {
+      const id = await routedCall();
+      await answered(id, ann);
+      await q(`UPDATE public.call_sessions SET provider_room_id = $2 WHERE id = $1`, [id, `room-${id}`]);
+      expect((await as(ann).post<Row>(`/api/call-center/calls/${id}/transfer?workspaceId=${ws}`, { to_agent_id: bob })).status).toBe(200);
+      await waited(id, seconds);
+      fake.rings.length = 0;
+      return id;
+    }
+    const waited = (id: string, seconds: number) => q(
+      `UPDATE public.call_queue_entries SET last_routing_at = now() - make_interval(secs => $2::int) WHERE call_session_id = $1`, [id, seconds]);
+    const pass = async () => (await import('../../../server/services/callCenter/handOvers.js')).moveOnHandedOverCalls(config);
+    const identity = async (id: string, user: string) => (await import('../../../server/services/calls/operatorIdentity.js'))
+      .memberParticipantIdentity(config, id, 'operator', user);
+    const holder = (id: string) => one(`SELECT state, assigned_agent_id, transfer_from_agent_id FROM public.call_sessions WHERE id = $1`, [id]);
+
+    it('after 45 seconds it is everyone\'s who can take it', async () => {
+      const id = await handedToBob(40);
+      expect(await pass()).toBe(0);
+      expect(await desk(bob)).toEqual({ queue: [], handed: [id] });
+      await waited(id, 46);
+      expect(await pass()).toBe(1);
+      expect(await holder(id)).toEqual({ state: 'active', assigned_agent_id: null, transfer_from_agent_id: ann });
+      for (const user of [bob, can]) expect(await desk(user)).toEqual({ queue: [id], handed: [] });
+      expect(await desk(ann)).toEqual({ queue: [], handed: [] });
+      expect(fake.rings).toEqual([{ agentId: null, exceptUserIds: [bob, ann] }]);
+      expect(await pass()).toBe(0);
+    });
+
+    it('the colleague can refuse it, which is the same at once; nobody else can', async () => {
+      const id = await handedToBob(1);
+      expect((await as(ann).post<Row>(`/api/call-center/calls/${id}/reject?workspaceId=${ws}`, {})).status).toBe(403);
+      expect((await as(bob).post<Row>(`/api/call-center/calls/${id}/reject?workspaceId=${ws}`, {})).body).toEqual({ ok: true });
+      expect(await holder(id)).toEqual({ state: 'active', assigned_agent_id: null, transfer_from_agent_id: ann });
+      expect(await desk(can)).toEqual({ queue: [id], handed: [] });
+      // One they are on is not refused.
+      await answered(id, bob);
+      expect((await as(bob).post<Row>(`/api/call-center/calls/${id}/reject?workspaceId=${ws}`, {})).status).toBe(409);
+      expect(await holder(id)).toMatchObject({ state: 'active', assigned_agent_id: bob });
+    });
+
+    it('60 seconds later the operator still on it keeps it', async () => {
+      const id = await handedToBob(46);
+      await pass();
+      await waited(id, 61);
+      fake.inRoom = ['visitor:v1', await identity(id, ann)];
+      expect(await pass()).toBe(1);
+      expect(await holder(id)).toEqual({ state: 'active', assigned_agent_id: ann, transfer_from_agent_id: null });
+      expect(await entryOf(id)).toMatchObject({ state: 'accepted', assigned_agent_id: ann, offered_to_user_id: ann });
+      expect(await desk(bob)).toEqual({ queue: [], handed: [] });
+      expect(fake.closed).toEqual([]);
+    });
+
+    it('with nobody on it, it ends with the minutes the visitor talked, a missed call for their widget', async () => {
+      const id = await handedToBob(46);
+      await pass();
+      await waited(id, 61);
+      // A room that does not answer, and a lead who is in it: a later pass.
+      fake.inRoom = null;
+      expect(await pass()).toBe(0);
+      fake.inRoom = ['visitor:v1', await identity(id, owner)];
+      expect(await pass()).toBe(0);
+      expect(await holder(id)).toMatchObject({ state: 'active', assigned_agent_id: null });
+      fake.inRoom = ['visitor:v1'];
+      expect(await pass()).toBe(1);
+      const call = await one(`SELECT state, ended_by, end_reason, duration_seconds, metadata FROM public.call_sessions WHERE id = $1`, [id]);
+      expect(call).toMatchObject({ state: 'ended', ended_by: 'system', end_reason: 'system_ended' });
+      expect(Number(call.duration_seconds)).toBeGreaterThanOrEqual(60);
+      const { isUnansweredHandOver } = await import('../../../server/services/callCenter/handOvers.js');
+      expect(isUnansweredHandOver(call)).toBe(true);
+      expect(fake.closed).toEqual([`room-${id}`]);
+      expect(await entryOf(id)).toMatchObject({ state: 'cancelled' });
+    });
+
+    it('a colleague who answers keeps it', async () => {
+      const id = await handedToBob(46);
+      await pass();
+      await waited(id, 61);
+      // Their accept has claimed it, and is making their token.
+      await q(`UPDATE public.call_sessions SET assigned_agent_id = $2 WHERE id = $1`, [id, can]);
+      expect(await pass()).toBe(0);
+      expect(await holder(id)).toMatchObject({ state: 'active', assigned_agent_id: can });
+    });
   });
 });

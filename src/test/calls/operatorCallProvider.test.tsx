@@ -9,7 +9,9 @@
  *  - a call this side cannot join is ended for the visitor too;
  *  - a call is on once the visitor is in it, and over when they do not come;
  *  - a waiting invitation is followed wherever the operator is, over a
- *    reload too, and a cancel ends as the server says the invitation is.
+ *    reload too, and a cancel ends as the server says the invitation is;
+ *  - a call this side was in is offered again after a reload, and the browser
+ *    asks before the page is left during it.
  *
  * @vitest-environment jsdom
  */
@@ -34,6 +36,11 @@ const h = vi.hoisted(() => ({
   visitorIn: true,
   /** This side's own connection. */
   state: 'connected',
+  /** The call as the server has it. */
+  callState: vi.fn(),
+  /** What this side was last told to send. */
+  sends: {} as { publishMic?: boolean; publishCamera?: boolean },
+  micEnabled: true,
 }));
 
 vi.mock('@/hooks/useLiveKitCall', () => {
@@ -46,7 +53,10 @@ vi.mock('@/hooks/useLiveKitCall', () => {
     connect: h.connect, disconnect: h.disconnect, stopSending: h.stopSending,
   };
   const { remote } = live;
-  return { useLiveKitCall: () => Object.assign(live, { remote: h.visitorIn ? remote : [], state: h.state }) };
+  return { useLiveKitCall: (sends: typeof h.sends) => {
+    h.sends = sends;
+    return Object.assign(live, { remote: h.visitorIn ? remote : [], state: h.state, micEnabled: h.micEnabled });
+  } };
 });
 const INVITATION = {
   id: 'inv-1', workspace_id: 'ws-1', conversation_id: 'conv-1', channel: 'audio', status: 'pending', created_by_user_id: 'me',
@@ -60,7 +70,7 @@ vi.mock('@/lib/call-invitations-api', () => ({
     listForConversation: h.list,
   },
 }));
-vi.mock('@/lib/calls-api', () => ({ callsApi: { end: h.end, token: h.token } }));
+vi.mock('@/lib/calls-api', () => ({ callsApi: { end: h.end, token: h.token, state: h.callState } }));
 vi.mock('@/lib/workspace-calls-api', () => ({ fetchWorkspaceCallSettings: async () => ({ overrides: {} }) }));
 vi.mock('@/hooks/useLocalMediaPreview', () => ({ useLocalMediaPreview: () => ({ stream: null, state: 'idle' }) }));
 vi.mock('@/features/calls/callSound', () => ({ startRingback: () => undefined, stopRingback: () => undefined }));
@@ -75,6 +85,8 @@ vi.mock('@/hooks/useEntitlements', () => ({
 vi.mock('@/lib/entitlements-api', () => ({ fetchLimitUsage: async () => ({ usage: {} }) }));
 
 import { OperatorCallProvider, useOperatorCall, type OperatorCallContextValue } from '@/features/calls/OperatorCallContext';
+// Loaded here: the offer comes in its own chunk.
+import '@/features/calls/ReturnToChatCall';
 import { FloatingOperatorCallWindow } from '@/features/calls/FloatingOperatorCallWindow';
 import { SidebarCallCard } from '@/components/inbox/SidebarCallCard';
 import { runBeforeSignOut } from '@/features/auth/beforeSignOut';
@@ -141,6 +153,8 @@ beforeEach(() => {
   h.attached = [];
   h.visitorIn = true;
   h.state = 'connected';
+  h.micEnabled = true;
+  h.callState.mockReset().mockResolvedValue({ session: { id: 'call-1', state: 'active' } });
   h.connect.mockReset().mockResolvedValue(undefined);
   h.disconnect.mockReset().mockResolvedValue(undefined);
   h.stopSending.mockReset();
@@ -491,10 +505,72 @@ describe('a reload while waiting', () => {
     expect(window.sessionStorage).toHaveLength(0);
   });
 
-  it('a call that was on is not joined again', async () => {
+});
+
+describe('a reload during the call', () => {
+  const reload = async () => { cleanup(); render(<Panel open={null} />); await settle(); await settle(); };
+  const back = () => screen.queryByRole('button', { name: 'callCenter.desk.returnToCall' });
+  const leaves = () => {
+    const e = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(e);
+    return !e.defaultPrevented;
+  };
+
+  it('the browser asks first, while the call is on only', async () => {
+    await invited();
+    expect(leaves()).toBe(true);
+    await act(async () => { emitInvitationChanged({ workspace_id: 'ws-1', conversation_id: 'conv-1', invitation_id: 'inv-1', status: 'joined', channel: 'audio' }); });
+    await settle();
+    expect(leaves()).toBe(false);
+    await act(async () => { await api.hangup(); });
+    expect(leaves()).toBe(true);
+  });
+
+  it('is offered on the page as it comes back, and entered by a click: what was muted stays muted', async () => {
+    h.micEnabled = false;
     await joined();
     await reload();
     expect(api.surface.phase).toBe('idle');
+    expect(screen.getByText('Sara')).toBeTruthy();
+    h.connect.mockClear();
+    await act(async () => { fireEvent.click(back()!); });
+    await settle();
+    expect(api.surface).toMatchObject({ phase: 'connected', conversationId: 'conv-1', contactName: 'Sara', workspaceId: 'ws-1' });
+    expect(h.connect).toHaveBeenCalledTimes(1);
+    expect(h.sends.publishMic).toBe(false);
+    expect(back()).toBeNull();
+    // Another reload offers it again.
+    await reload();
+    expect(back()).not.toBeNull();
+  });
+
+  it('goes away once the call is over, or is put away, for good', async () => {
+    await joined();
+    await reload();
+    expect(back()).not.toBeNull();
+    h.callState.mockResolvedValue({ session: { id: 'call-1', state: 'ended' } });
+    await settle(5_000);
+    expect(back()).toBeNull();
+    h.callState.mockResolvedValue({ session: { id: 'call-1', state: 'active' } });
+    await reload();
+    expect(back()).toBeNull();
+
+    await joined();
+    await reload();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'inbox.callSurface.close' })); });
+    await reload();
+    expect(back()).toBeNull();
+  });
+
+  it('is not offered after a hang-up, nor to someone else signed in here', async () => {
+    await joined();
+    await act(async () => { await api.hangup(); });
+    await reload();
+    expect(back()).toBeNull();
+    await joined();
+    h.user = { id: 'other' };
+    await reload();
+    expect(back()).toBeNull();
   });
 });
 

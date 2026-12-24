@@ -282,11 +282,11 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
     expect(fresh.locked_by_retention).toBe(false);
     expect((fresh.last_message as Row).body).toBe('hello there');
     const contact = fresh.contacts as Row;
-    expect(contact).toMatchObject({ id: ct.c3, locked: true, name: null, email: null });
-    // Only the columns the list always carried (plus `locked`).
-    expect(contact).not.toHaveProperty('phone');
+    expect(contact).toMatchObject({ id: ct.c3, locked: true, name: null, email: null, phone: null });
     expect(contact).not.toHaveProperty('is_spam');
     expect((old.contacts as Row)).toMatchObject({ id: ct.c1, locked: false, name: 'Ada' });
+    // The Inbox's search finds an open contact by phone.
+    expect((old.contacts as Row).phone).toMatch(/^\+1555000010\d$/);
     // GET /:id has the same shape.
     const one_ = await request(app).get(`/api/conversations/${conv.old}`).query({ workspace_id: ws });
     expect(one_.body.conversation).toMatchObject({ id: conv.old, locked_by_retention: true, last_message: null });

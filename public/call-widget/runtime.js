@@ -56,7 +56,7 @@
       err_recording_required: 'Recording consent is required to continue.', err_recording_accept: 'Please accept the recording consent to start the call.', err_department: 'This department is not available for this call type. Please choose another department.', err_failed_start: 'Failed to start call.', err_wait_seconds: 'Please wait {n}s before sending another request.', err_contact_required: 'Please provide your email or phone so we can reach you.', err_email: 'Please enter a valid email address.', err_message_short: 'Please describe your request in at least {n} characters.', err_future_time: 'Please pick a valid future time.', err_too_fast: 'That was too fast. Please take a moment to fill in the form.', err_cooldown: 'You already requested a callback. Please wait {n}s before sending another.', err_rate_limited: 'Too many callback requests from your network. Please try again later.', err_callback_unavailable: 'Callback requests are currently unavailable.', err_failed: 'Failed.', err_try_again: 'Please try again.', err_media_unreachable: 'Could not reach the call media server. Please try again or contact support.', err_media_rtc_v1: 'The call media server does not support this client. Please ask the site owner to update it.',
       queue_wait_announce: 'You are in the waiting queue. Please wait, we will connect you shortly.',
       tap_to_hear: 'Tap to enable sound',
-      operator_label: 'Operator',
+      operator_muted: 'Operator is muted', operator_label: 'Operator',
       call_duration: 'Duration',
       transferring_call: 'Transferring to another operator…',
       rate_call_title: 'How was your call?',
@@ -93,7 +93,7 @@
       err_recording_required: 'برای ادامه، رضایت ضبط تماس الزامی است.', err_recording_accept: 'برای شروع تماس لطفاً رضایت ضبط را تأیید کنید.', err_department: 'این دپارتمان برای این نوع تماس در دسترس نیست. لطفاً دپارتمان دیگری انتخاب کنید.', err_failed_start: 'شروع تماس ناموفق بود.', err_wait_seconds: 'لطفاً {n} ثانیه قبل از ارسال درخواست بعدی صبر کنید.', err_contact_required: 'لطفاً ایمیل یا تلفن خود را وارد کنید تا بتوانیم با شما تماس بگیریم.', err_email: 'لطفاً یک ایمیل معتبر وارد کنید.', err_message_short: 'لطفاً درخواست خود را حداقل در {n} کاراکتر توضیح دهید.', err_future_time: 'لطفاً یک زمان معتبر در آینده انتخاب کنید.', err_too_fast: 'خیلی سریع بود. لطفاً کمی برای تکمیل فرم زمان بگذارید.', err_cooldown: 'قبلاً درخواست تماس ثبت کرده‌اید. لطفاً {n} ثانیه صبر کنید.', err_rate_limited: 'درخواست‌های زیادی از شبکه شما ارسال شده است. بعداً دوباره تلاش کنید.', err_callback_unavailable: 'درخواست تماس در حال حاضر در دسترس نیست.', err_failed: 'ناموفق بود.', err_try_again: 'لطفاً دوباره تلاش کنید.', err_media_unreachable: 'دسترسی به سرور رسانه تماس ممکن نشد. لطفاً دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.', err_media_rtc_v1: 'سرور رسانه تماس از این کلاینت پشتیبانی نمی‌کند. لطفاً از مدیر سایت بخواهید آن را به‌روز کند.',
       queue_wait_announce: 'شما در صف انتظار هستید. لطفاً صبر کنید، به‌زودی شما را به اپراتور متصل می‌کنیم.',
       tap_to_hear: 'برای شنیدن صدا کلیک کنید',
-      operator_label: 'اپراتور',
+      operator_muted: 'میکروفون اپراتور خاموش است', operator_label: 'اپراتور',
       call_duration: 'مدت مکالمه',
       transferring_call: 'در حال انتقال به اپراتور دیگر…',
       rate_call_title: 'تماس چطور بود؟',
@@ -130,7 +130,7 @@
       err_recording_required: 'Devam etmek için kayıt onayı gereklidir.', err_recording_accept: 'Aramayı başlatmak için lütfen kayıt onayını kabul edin.', err_department: 'Bu departman bu arama türü için uygun değil. Lütfen başka bir departman seçin.', err_failed_start: 'Arama başlatılamadı.', err_wait_seconds: 'Yeni istek göndermeden önce lütfen {n} sn bekleyin.', err_contact_required: 'Size ulaşabilmemiz için lütfen e-posta veya telefon girin.', err_email: 'Lütfen geçerli bir e-posta adresi girin.', err_message_short: 'Lütfen isteğinizi en az {n} karakterle açıklayın.', err_future_time: 'Lütfen gelecekte geçerli bir zaman seçin.', err_too_fast: 'Çok hızlı oldu. Lütfen formu doldurmak için biraz zaman ayırın.', err_cooldown: 'Zaten bir geri arama istediniz. Lütfen {n} sn bekleyin.', err_rate_limited: 'Ağınızdan çok fazla geri arama isteği geldi. Lütfen daha sonra deneyin.', err_callback_unavailable: 'Geri arama istekleri şu anda kullanılamıyor.', err_failed: 'Başarısız.', err_try_again: 'Lütfen tekrar deneyin.', err_media_unreachable: 'Arama medya sunucusuna ulaşılamadı. Lütfen tekrar deneyin veya destekle iletişime geçin.', err_media_rtc_v1: 'Arama medya sunucusu bu istemciyi desteklemiyor. Lütfen site sahibinden güncellemesini isteyin.',
       queue_wait_announce: 'Bekleme kuyruğundasınız. Lütfen bekleyin, kısa süre içinde sizi bir operatöre bağlayacağız.',
       tap_to_hear: 'Sesi açmak için dokunun',
-      operator_label: 'Operatör',
+      operator_muted: 'Operatör sessizde', operator_label: 'Operatör',
       call_duration: 'Süre',
       transferring_call: 'Başka bir operatöre aktarılıyor…',
       rate_call_title: 'Arama nasıldı?',
@@ -560,18 +560,11 @@
 
   function CallCenterWidgetCtor() {
     this.state = STATES.LOADING;
-    this.bootstrap = null;
-    this.apiBase = '';
-    this.origin = '';
-    this.assetsVersion = '';
-    this.runtimeAssetSuffix = '';
-    this.activeSessionKey = '';
-    this.session = null;
-    this.timer = null;
-    this.poll = null;
-    this.open = false;
-    this.callTimer = null;
-    this.transferring = false;
+    // Contract §3: the level meter running (E20), the label closed for the
+    // session (E14); the visitor's connection (E12), the callback booked for
+    // later (E11).
+    this.open = this.transferring = this.audioMeterLive = this.labelDismissed = false;
+    this.connectionQuality = this.callbackBooking = null;
     this._forget();
     this.formData = {
       name: '', email: '', phone: '', subject: '', message: '',
@@ -580,15 +573,7 @@
       callback_when: 'now', callback_scheduled_for: '',
       hp_company: '', custom: {},
     };
-    this.callbackOpenedAt = 0;
-    this.callbackCooldownUntil = 0;
-    // Contract §3: the visitor's connection (E12), the level meter running
-    // (E20), the label closed for the session (E14), the callback booked for
-    // later (E11).
-    this.connectionQuality = null;
-    this.audioMeterLive = false;
-    this.labelDismissed = false;
-    this.callbackBooking = null;
+    this.callbackOpenedAt = this.callbackCooldownUntil = 0;
     this.locale = 'en';
     this.availableLocales = ['en'];
     this.localeStorageKey = LOCALE_KEY;
@@ -600,7 +585,7 @@
    * on the launcher until its time, E11) and the error with its key (E15).
    */
   CallCenterWidgetCtor.prototype._forget = function () {
-    this.callId = this.call = this.queueStartedAt = this.queuePosition = this.queueEta = this.connectStatus = this.joinInfo = this.error = this.errorKey
+    this.callId = this.call = this._inAt = this.queueStartedAt = this.queuePosition = this.queueEta = this.connectStatus = this.joinInfo = this.error = this.errorKey
       = this.operatorName = this.callStartedAt = this.endedCallId = this.callbackId = this.callbackSending = this._lastAgentId = null;
     this.micOn = this.camOn = this.cameraDenied = this.ratingSubmitted = this.ratingSending = false;
     this.endedDuration = this.ratingValue = 0;
@@ -1104,6 +1089,9 @@
       else if (said === 'take') self._elsewhere(a);
     });
     if (bc) bc.postMessage('take');
+    // The media client comes while the call waits, not after the answer
+    // (one that does not come is asked for again then: connectMedia).
+    if (this.loadLiveKitSdk) this.loadLiveKitSdk(noop);
     this.heldCall = null;
     this._entered = a;
     this.session = a.session || this.session;
@@ -1195,13 +1183,17 @@
   CallCenterWidgetCtor.prototype.startPolling = function () {
     var self = this;
     this.stopPolling();
-    // No answer (no connection, a page that is not JSON): the next poll asks
-    // again; never an error on the customer's page.
-    var ask = function () { var p = self.pollOnce(); if (p) p.catch(noop); };
-    this.poll = setInterval(ask, 5000);
+    // Every 2 s while the visitor waits, so the answer shows at once; every
+    // 5 s in the call, and in a page nobody looks at. No answer (no
+    // connection, a page that is not JSON): the next poll asks again; never
+    // an error on the customer's page.
+    var ask = function () {
+      self.poll = setTimeout(ask, self.state === STATES.QUEUE && page.visibilityState !== 'hidden' ? 2000 : 5000);
+      var p = self.pollOnce(); if (p) p.catch(noop);
+    };
     ask();
   };
-  CallCenterWidgetCtor.prototype.stopPolling = function () { clearInterval(this.poll); this.poll = null; };
+  CallCenterWidgetCtor.prototype.stopPolling = function () { clearTimeout(this.poll); this.poll = null; };
 
   /** The status's operator reference as this release sends it (callWidget.ts operatorReference). */
   var AGENT_REF = /^[0-9a-f]{16}$/;
@@ -1270,17 +1262,13 @@
         self.operatorName = newOpName;
         self.render();
       }
-      // Initialise call-duration timer as soon as the call is connected.
-      // Prefer server `started_at`; fall back to "now" the first time we
-      // observe an active/ringing/connecting state so the visitor never
-      // sees a stuck 0:00 just because the DB column lags behind.
-      if (!self.callStartedAt) {
-        var ts = c.started_at ? Date.parse(c.started_at) : NaN;
-        if (!isNaN(ts)) {
-          self.callStartedAt = ts + skew;
-        } else if (isLive(c.state)) {
-          self.callStartedAt = Date.now();
-        }
+      // The call's time runs from when the visitor was in it (connected_at),
+      // as the server counts its length, set once; until that is known from
+      // the answer, or from "now", so it never stands at 0:00.
+      var inAt = c.connected_at;
+      if (!self._inAt && (inAt || !self.callStartedAt)) {
+        self._inAt = inAt;
+        self.callStartedAt = Date.parse(inAt || c.started_at) + skew || (isLive(c.state) ? Date.now() : null);
         if (self.callStartedAt && self.state === STATES.IN_CALL) self.startCallTimer();
       }
       if (['cancelled', 'ended', 'missed', 'failed'].indexOf(c.state) >= 0) {
@@ -1355,7 +1343,7 @@
 
   // Never rejects.
   function precaptureMedia(theRoom, wantAudio, wantVideo) {
-    var held = { audio: null, video: null };
+    var held = {};
     var disposed = false;
     var stopTrack = function (t) { if (t) { try { t.stop(); } catch (_) {} } };
     var ready = Promise.resolve();
@@ -1366,9 +1354,7 @@
           video: !!wantVideo,
         }).then(function (tracks) {
           tracks.forEach(function (t) {
-            if (disposed) { stopTrack(t); return; }
-            if (t.kind === 'audio') held.audio = t;
-            else if (t.kind === 'video') held.video = t;
+            if (disposed) stopTrack(t); else held[t.kind] = t;
           });
         }).catch(function () { /* the fallback at publish time reports it */ });
       } catch (_) {}
@@ -1377,8 +1363,7 @@
       take: function (kind) { return ready.then(function () { var t = held[kind]; held[kind] = null; return t; }); },
       dispose: function () {
         disposed = true;
-        stopTrack(held.audio); held.audio = null;
-        stopTrack(held.video); held.video = null;
+        Object.keys(held).forEach(function (kind) { stopTrack(held[kind]); held[kind] = null; });
       },
     };
   }
@@ -1423,7 +1408,7 @@
       return self._media('provider_client_not_supported');
     }
     self._media('loading_media_client');
-    var LK = window.LivekitClient || window.LiveKit || null;
+    var LK = window.LivekitClient || window.LiveKit;
     if (!LK && this.loadLiveKitSdk) {
       if (this._mediaLoadPending) return;
       this._mediaLoadPending = true;
@@ -1534,17 +1519,14 @@
           });
         } catch (_) {}
       }
-      function detach(track) {
+      // The operator's microphone or camera went off or on: the presentation reads which.
+      ['TrackMuted', 'TrackUnmuted'].forEach(function (name) { on(name, function () { self.render(); }); });
+      on('TrackSubscribed', function (track, _pub, participant) { attach(track, participant); });
+      on('TrackUnsubscribed', function (track) {
         try {
           delete self._attachedTracks[track.sid || track.trackSid];
           track.detach();
         } catch (_) {}
-      }
-      on('TrackSubscribed', function (track, _pub, participant) {
-        attach(track, participant);
-      });
-      on('TrackUnsubscribed', function (track) {
-        detach(track);
       });
       on('ParticipantConnected', function (p) {
         self._remoteCount = (self._remoteCount || 0) + 1;
@@ -1699,7 +1681,7 @@
     });
   };
   CallCenterWidgetCtor.prototype.disconnectRoom = function () {
-    try { if (this._pre) this._pre.dispose(); } catch (_) {}
+    if (this._pre) this._pre.dispose();
     this._pre = null;
     try { if (this.lkRoom) this.lkRoom.disconnect(); } catch (_) {}
     this.lkRoom = null;
@@ -1748,25 +1730,22 @@
       if (this._audioCtx.state === 'suspended') { try { this._audioCtx.resume(); } catch (_) {} }
       try { this._audioSource && this._audioSource.disconnect(); } catch (_) {}
       this._audioSource = this._audioCtx.createMediaStreamSource(mediaStream);
-      this._audioAnalyser = this._audioCtx.createAnalyser();
-      this._audioAnalyser.fftSize = 64;
-      this._audioAnalyser.smoothingTimeConstant = 0.75;
-      this._audioSource.connect(this._audioAnalyser);
+      var meter = this._audioAnalyser = this._audioCtx.createAnalyser();
+      meter.fftSize = 64;
+      meter.smoothingTimeConstant = 0.75;
+      this._audioSource.connect(meter);
       this._audioMeterStream = mediaStream;
-      this._audioBuf = new Uint8Array(this._audioAnalyser.frequencyBinCount);
+      var levels = new Uint8Array(meter.frequencyBinCount);
       this._meterLive();
       if (this._audioRaf) cancelAnimationFrame(this._audioRaf);
       var loop = function () {
         self._audioRaf = requestAnimationFrame(loop);
-        if (!self._audioAnalyser) return;
-        try { self._audioAnalyser.getByteFrequencyData(self._audioBuf); } catch (_) { return; }
         var bars = self._waveBars;
         if (!bars || !bars.length) return;
-        var n = bars.length;
-        var binStep = Math.max(1, Math.floor(self._audioBuf.length / n));
-        for (var i = 0; i < n; i++) {
-          var v = self._audioBuf[i * binStep] || 0;
-          var pct = Math.max(0.16, Math.min(1, v / 180));
+        meter.getByteFrequencyData(levels);
+        var binStep = Math.max(1, Math.floor(levels.length / bars.length));
+        for (var i = 0; i < bars.length; i++) {
+          var pct = Math.max(0.16, Math.min(1, (levels[i * binStep] || 0) / 180));
           bars[i].style.transform = 'scaleY(' + pct.toFixed(3) + ')';
         }
       };

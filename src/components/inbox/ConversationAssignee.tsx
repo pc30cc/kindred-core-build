@@ -37,6 +37,8 @@ type T = (key: string, vars?: Record<string, string>) => string;
 interface Props {
   workspaceId: string;
   conversationId: string;
+  /** A change made here is about to be asked for. */
+  onChange?: () => void;
   assignedTo: string | null;
   departmentId?: string | null;
   departmentName?: string | null;
@@ -58,7 +60,7 @@ function assignmentErrorText(err: unknown, t: T): string {
 }
 
 export function ConversationAssignee({
-  workspaceId, conversationId, assignedTo, departmentId, departmentName,
+  workspaceId, conversationId, onChange, assignedTo, departmentId, departmentName,
   viewerId, viewerRole, t, dir, locale,
 }: Props) {
   const qc = useQueryClient();
@@ -107,6 +109,7 @@ export function ConversationAssignee({
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true);
+    onChange?.();
     try {
       await action();
       toast({ title: done });

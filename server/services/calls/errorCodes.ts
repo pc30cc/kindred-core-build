@@ -16,6 +16,8 @@
 export const CALL_ERROR_CODES = {
   /** Resolver could not pick a ready provider. */
   PROVIDER_NOT_READY: 'provider_not_ready',
+  /** The provider is set up, but its server did not answer (or answered 5xx). */
+  PROVIDER_UNREACHABLE: 'provider_unreachable',
   /** Provider room create failed (LiveKit Twirp / equivalent). */
   ROOM_CREATE_FAILED: 'room_create_failed',
   /** Provider rejected token mint (bad creds, room missing, etc.). */
@@ -42,6 +44,7 @@ export type CallErrorCode = typeof CALL_ERROR_CODES[keyof typeof CALL_ERROR_CODE
 /** Canonical HTTP status for each code. */
 export const CALL_ERROR_HTTP_STATUS: Record<CallErrorCode, number> = {
   provider_not_ready: 503,
+  provider_unreachable: 503,
   room_create_failed: 502,
   token_mint_failed: 502,
   turn_missing: 503,

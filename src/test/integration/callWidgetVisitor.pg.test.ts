@@ -47,6 +47,7 @@ suite('the call widget\'s visitor routes on a real database', { timeout: 30_000 
   let site: TestServer;
   let limiter: typeof import('../../../server/services/calls/callRequestLimiter.js');
   let gating: typeof import('../../../server/middleware/featureGating.js');
+  let config: ReturnType<typeof import('../../../server/config.js')['loadConfig']>;
   const q = async (sql: string, params: unknown[] = []): Promise<Row[]> => (await chain.db.query(sql, params)).rows as Row[];
 
   const page = async (headers: Record<string, string> = {}) => (await site.get<Dict>(`/api/call-widget/bootstrap?workspaceId=${ws}`, headers)).body;
@@ -95,7 +96,7 @@ suite('the call widget\'s visitor routes on a real database', { timeout: 30_000 
       CORS_ORIGINS: 'http://127.0.0.1',
     });
     delete process.env.DATABASE_MODE;
-    const config = (await import('../../../server/config.js')).loadConfig();
+    config = (await import('../../../server/config.js')).loadConfig();
     limiter = await import('../../../server/services/calls/callRequestLimiter.js');
     gating = await import('../../../server/middleware/featureGating.js');
     const { callWidgetRouter } = await import('../../../server/routes/callWidget.js');
@@ -168,6 +169,23 @@ suite('the call widget\'s visitor routes on a real database', { timeout: 30_000 
         { call_session_id: first.body.call_id, state: 'cancelled' },
         { call_session_id: second.body.call_id, state: 'queued' },
       ]);
+    });
+
+    it('its page asking for the call\'s status is noted, and a call no page asks about any more is missed', async () => {
+      const made = await request(String((await page()).session));
+      const id = String(made.body.call_id);
+      const seen = async () => (await q('SELECT visitor_seen_at FROM public.call_queue_entries WHERE call_session_id = $1', [id]))[0].visitor_seen_at;
+      expect(await seen()).toBeNull();
+      const status = await site.get<Dict>(`/api/call-widget/calls/${id}/status`, { 'x-cc-session': String(made.body.session) });
+      expect(status.body).toMatchObject({ call: { state: 'pending' }, position: 1 });
+      await vi.waitFor(async () => expect(await seen()).not.toBeNull());
+
+      const { missLeftCalls } = await import('../../../server/services/calls/queue.js');
+      expect(await missLeftCalls(config as never)).toBe(0);
+      await q(`UPDATE public.call_queue_entries SET visitor_seen_at = now() - interval '151 seconds', last_routing_at = now() - interval '151 seconds'`);
+      expect(await missLeftCalls(config as never)).toBe(1);
+      expect((await calls()).map((c) => c.state)).toEqual(['missed']);
+      expect((await line()).map((e) => e.state)).toEqual(['missed']);
     });
 
     it('a call that gets no place in the line is closed and refused, never left waiting', async () => {

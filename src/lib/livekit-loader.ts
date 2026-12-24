@@ -6,23 +6,26 @@
  * Idempotent: concurrent callers share the same in-flight promise.
  */
 
+/** The build's types come from the npm package (types only: nothing of it is bundled here). */
+type LiveKitModule = typeof import('livekit-client');
+
 declare global {
   interface Window {
-    LivekitClient?: any;
-    LiveKit?: any;
+    LivekitClient?: LiveKitModule;
+    LiveKit?: LiveKitModule;
   }
 }
 
 const LOCAL_SDK_PATH = '/widget/vendor/livekit-client.umd.min.js';
 
-let inflight: Promise<any> | null = null;
+let inflight: Promise<LiveKitModule> | null = null;
 
-function resolveExisting(): any | null {
+function resolveExisting(): LiveKitModule | null {
   if (typeof window === 'undefined') return null;
   return window.LivekitClient || window.LiveKit || null;
 }
 
-export function loadLiveKitClient(): Promise<any> {
+export function loadLiveKitClient(): Promise<LiveKitModule> {
   const existing = resolveExisting();
   if (existing && existing.Room) return Promise.resolve(existing);
   if (inflight) return inflight;

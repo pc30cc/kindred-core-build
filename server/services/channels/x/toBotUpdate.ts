@@ -18,9 +18,7 @@
  */
 
 import type { XDmEvent } from '../../../../shared/channels/xDmEvent.js';
-import { updatesPerFile } from '../updatesPerFile.js';
-
-type BotUpdate = Record<string, any>;
+import { updatesPerFile, type BotUpdate } from '../updatesPerFile.js';
 
 /** Stable numeric-ish message id for an opaque X DM event id (a snowflake string). */
 function shortMessageId(id: string): number {

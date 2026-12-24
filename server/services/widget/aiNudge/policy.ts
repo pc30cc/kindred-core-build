@@ -112,12 +112,12 @@ export async function getWidgetAiNudgeSettings(config: ServerConfig, workspaceId
   try {
     const sb = getServiceClient(config);
     const { data } = await sb
-      .from('widget_ai_nudge_settings' as any)
+      .from('widget_ai_nudge_settings')
       .select('*')
       .eq('workspace_id', workspaceId)
       .maybeSingle();
     if (!data) return ROW_DEFAULTS;
-    return { ...ROW_DEFAULTS, ...(data as any) };
+    return { ...ROW_DEFAULTS, ...(data as WidgetAiNudgeSettingsRow) };
   } catch {
     return ROW_DEFAULTS;
   }
@@ -158,7 +158,7 @@ export async function resolveEffectiveAiNudgePolicy(
       return { ...disabled, unavailableReason: 'not_entitled' };
     }
     if (aiGate.allowed !== true) {
-      return { ...disabled, unavailableReason: `ai_agent_unavailable:${(aiGate as any).reason || 'unknown'}` };
+      return { ...disabled, unavailableReason: `ai_agent_unavailable:${aiGate.reason || 'unknown'}` };
     }
     if (!row.enabled || row.mode === 'off') {
       return { ...disabled, unavailableReason: 'workspace_disabled' };

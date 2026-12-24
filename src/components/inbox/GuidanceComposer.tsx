@@ -132,11 +132,11 @@ export function GuidanceComposer({
       await aiAgentApi.aiSayNow(conversationId, { body: text, attribution, client_message_id: taken?.clientMessageId });
       toast({ title: t('inbox.guidance.sayNowSent') });
       onChanged?.();
-    } catch (e: any) {
+    } catch (e) {
       taken?.restore();
       toast({
         title: t('inbox.guidance.sayNowFailed'),
-        description: e?.message || 'unknown',
+        description: (e as Error | null)?.message || 'unknown',
         variant: 'destructive',
       });
     } finally {
@@ -159,11 +159,11 @@ export function GuidanceComposer({
       onClearAnsweringRequest?.();
       onChanged?.();
       toast({ title: t('inbox.guidance.saved') });
-    } catch (e: any) {
+    } catch (e) {
       taken?.restore();
       toast({
         title: t('inbox.guidance.saveFailed'),
-        description: e?.message || 'unknown',
+        description: (e as Error | null)?.message || 'unknown',
         variant: 'destructive',
       });
     } finally {
@@ -200,11 +200,11 @@ export function GuidanceComposer({
         });
       }
       void loadEligibility();
-    } catch (e: any) {
+    } catch (e) {
       taken?.restore();
       toast({
         title: t('inbox.guidance.replyNowFailed'),
-        description: e?.message || 'unknown',
+        description: (e as Error | null)?.message || 'unknown',
         variant: 'destructive',
       });
       void loadEligibility();

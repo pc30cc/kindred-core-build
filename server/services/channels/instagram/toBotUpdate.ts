@@ -9,9 +9,28 @@
 
 import { readButtonTap } from '../buttonTap.js';
 import { UNSUPPORTED_CONTENT } from '../sharedContent.js';
-import { updatesPerFile, type SharedFile } from '../updatesPerFile.js';
+import { updatesPerFile, type BotUpdate, type SharedFile } from '../updatesPerFile.js';
 
-type BotUpdate = Record<string, any>;
+/** The parts of a Messenger Platform event read below. */
+type InstagramAttachment = { type?: unknown; payload?: { url?: unknown } };
+type InstagramEvent = {
+  sender?: { id?: unknown };
+  timestamp?: unknown;
+  read?: unknown;
+  delivery?: unknown;
+  reaction?: unknown;
+  postback?: { mid?: unknown; payload?: unknown; title?: unknown };
+  message?: {
+    mid?: unknown;
+    is_echo?: unknown;
+    is_deleted?: unknown;
+    is_unsupported?: unknown;
+    text?: unknown;
+    quick_reply?: { payload?: unknown };
+    attachments?: InstagramAttachment[];
+  };
+};
+type InstagramEntry = { messaging?: InstagramEvent[]; standby?: InstagramEvent[] };
 
 /** Stable numeric-ish message id for an opaque Instagram message id. */
 function shortMessageId(mid: string): number {
@@ -38,12 +57,12 @@ const ATTACHMENT_KINDS: Record<string, string> = {
  * Echoes (messages the business itself sent), reads, deliveries and
  * reactions carry no inbound conversational content and are dropped.
  */
-export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[] {
+export function instagramToBotUpdates(payload: Record<string, unknown>): BotUpdate[] {
   const updates: BotUpdate[] = [];
-  const entries: any[] = Array.isArray(payload?.entry) ? payload.entry : [];
+  const entries: InstagramEntry[] = Array.isArray(payload?.entry) ? payload.entry : [];
 
   for (const entry of entries) {
-    const events: any[] = Array.isArray(entry?.messaging)
+    const events: InstagramEvent[] = Array.isArray(entry?.messaging)
       ? entry.messaging
       : Array.isArray(entry?.standby)
         ? entry.standby
@@ -91,7 +110,7 @@ export function instagramToBotUpdates(payload: Record<string, any>): BotUpdate[]
       }
 
       const files: SharedFile[] = [];
-      const list: any[] = Array.isArray(event?.message?.attachments) ? event.message.attachments : [];
+      const list: InstagramAttachment[] = Array.isArray(event?.message?.attachments) ? event.message.attachments : [];
       for (const attachment of list) {
         const kind = ATTACHMENT_KINDS[String(attachment?.type ?? '').toLowerCase()];
         const url = attachment?.payload?.url ? String(attachment.payload.url) : null;

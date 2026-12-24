@@ -35,10 +35,10 @@ export function ReauthDialog({ open, onOpenChange, onConfirmed, description }: P
       const { token } = await reauthWithPassword(password);
       onConfirmed(token);
       onOpenChange(false);
-    } catch (e: any) {
+    } catch (e) {
       toast({
         title: t('privacy.reauth.failedTitle'),
-        description: e?.message || t('privacy.reauth.failedDescription'),
+        description: (e as Error)?.message || t('privacy.reauth.failedDescription'),
         variant: 'destructive',
       });
     } finally {

@@ -282,12 +282,18 @@ export function useInboxListRealtime(workspaceId: string | undefined, viewerId?:
         // (needs_reply) that the client cannot recompute from the patch
         // payload, so the list must be re-fetched rather than patched.
         // Rare (a permanent delivery failure), so not throttled.
-        // So is a message whose files came, or did not: its row is the server's.
         const reason = (payload as { reason?: string }).reason;
-        if (reason === 'outbound_delivery_failed' || reason === CHANNEL_FILES_SETTLED) {
+        if (reason === 'outbound_delivery_failed') {
           refreshConversations(qc, workspaceId, [payload.conversation_id]);
           invalidateThrottled(qc, ['inbox-counts', workspaceId]);
           invalidateThrottled(qc, ['inbox-unread', workspaceId]);
+          return;
+        }
+
+        // A message's files came, or did not: its row is the server's to
+        // word, and no count moves.
+        if (reason === CHANNEL_FILES_SETTLED) {
+          refreshConversations(qc, workspaceId, [payload.conversation_id]);
           return;
         }
 

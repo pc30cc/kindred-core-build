@@ -5,7 +5,7 @@
  * toasts likewise (src/lib/settingsErrors.ts).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
@@ -20,6 +20,7 @@ vi.mock('@/hooks/useWorkspaceDomains', () => ({
     data: [
       { id: 'd1', domain: 'shop.com', verified: true, is_primary: true },
       { id: 'd2', domain: 'pending.com', verified: false, is_primary: false },
+      { id: 'd3', domain: 'xn--mgbug1ed6a.xn--mgba3a4f16a', shown: 'فروشگاه.ایران', verified: false, is_primary: false },
     ],
     isLoading: false,
   }),
@@ -53,6 +54,33 @@ describe('Settings → Domains', () => {
     expect(text).toContain(P.unverified);
     expect(text).toContain(P.unverifiedHint);
     expect(screen.getByRole('button', { name: P.remove.replace('{{domain}}', 'pending.com') })).toBeTruthy();
+  });
+
+  it('a domain is removed only after a yes, and the question says what stops there', async () => {
+    const fetchSpy = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) }));
+    vi.stubGlobal('fetch', fetchSpy);
+    const P = fa.settings.domainsPage;
+    mount('fa');
+    const bin = (name: string) => screen.getByRole('button', { name: P.remove.replace('{{domain}}', name) });
+
+    fireEvent.click(bin('shop.com'));
+    const ask = screen.getByRole('alertdialog');
+    expect(ask.textContent).toContain(P.removeStops);
+    expect(ask.textContent).toContain(P.removePrimary);
+    expect(within(ask).getByText('shop.com').dir).toBe('ltr');
+    expect(within(ask).getByText('shop.com').hasAttribute('data-latin-digits')).toBe(true);
+    fireEvent.click(within(ask).getByRole('button', { name: fa.common.cancel }));
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Not verified: no widget runs by it, and the question does not say so.
+    // The name is the readable one; the request names the row.
+    fireEvent.click(bin('فروشگاه.ایران'));
+    const second = screen.getByRole('alertdialog');
+    expect(second.textContent).toContain(P.removeUnverified);
+    expect(second.textContent).not.toContain(P.removeStops);
+    await act(async () => { fireEvent.click(within(second).getByRole('button', { name: P.removeConfirm })); });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringMatching(/\/domains\/d3$/), expect.objectContaining({ method: 'DELETE' }));
   });
 
   it('a refused add says why, in a sentence', async () => {

@@ -5,6 +5,8 @@ import { API_BASE } from '@/lib/api';
 export interface WorkspaceDomain {
   id: string;
   domain: string;
+  /** The name as people read it: a Persian domain is stored as xn--…. Absent from an older server. */
+  shown?: string;
   verified: boolean;
   is_primary: boolean | null;
   /** The registered website (the account owner's, verified): never removed, keeps the primary flag. */

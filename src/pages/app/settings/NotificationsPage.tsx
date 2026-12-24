@@ -31,6 +31,7 @@ import {
   type NotificationPrefs,
   type NotificationScope,
 } from '@/lib/notifications-api';
+import { setOperatorMessageSoundEnabled } from '@/features/notifications/operatorMessageSound';
 import { Card } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
@@ -460,7 +461,11 @@ export default function SettingsNotificationsPage() {
             label={t('notifications.playSound')}
             checked={prefs.play_sound}
             disabled={masterDisabled}
-            onChange={(v) => save({ play_sound: v })}
+            onChange={(v) => {
+              // Said here last: the Inbox's speaker button follows it again.
+              setOperatorMessageSoundEnabled(null);
+              save({ play_sound: v });
+            }}
           />
         </div>
       </Card>

@@ -160,7 +160,7 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
     const result = await runPlayground(config, {
       workspaceId,
       question,
-      locale: locale || await firstMessageReplyLocale(config, workspaceId, await getOrCreateSettings(config, workspaceId), question),
+      locale,
       guidanceOverride,
       modelConfig,
     });

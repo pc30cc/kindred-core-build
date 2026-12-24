@@ -7,7 +7,9 @@
  *    the whole list and the cached workspace snapshot's availability (no
  *    query per row);
  *  - GET /history: `assigned_operator` ({ name, avatar, online } or null);
- *  - both only on request (`operator=1`, which runtime.js sends for a
+ *  - GET /history and /poll: `with_team`, whether the team has the chat (the
+ *    AI's "thinking" row waits for nothing there);
+ *  - the operator's fields only on request (`operator=1`, which runtime.js sends for a
  *    renderer that draws who answers): without it (the default template)
  *    the routes read and answer exactly what they did before, with no
  *    profile read and no workspace snapshot lookup of their own;
@@ -231,10 +233,30 @@ describe('GET /api/widget/history — assigned_operator', () => {
     ];
     const res = await call('GET', `/api/widget/history?workspace_id=${WS}&conversation_id=c-online`);
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body)).toEqual(['messages']);
+    // (That the team has the chat comes from the row already read.)
+    expect(Object.keys(res.body)).toEqual(['messages', 'with_team']);
+    expect(res.body.with_team).toBe(true);
     // The thread's own sender lookup only: one profile read, no snapshot.
     expect(db.reads.map((r) => r.table)).toEqual(['conversation_messages', 'profiles']);
     expect((res.body.messages as Array<Record<string, unknown>>)[0]).toMatchObject({ sender_name: 'سارا' });
+  });
+});
+
+describe('GET /api/widget/history and /poll — with_team', () => {
+  it.each([
+    ['assigned to somebody', { assigned_to: OP_AWAY }, true],
+    ['handed over, nobody has it yet', { assigned_to: null, metadata: { ai_state: 'needs_human' } }, true],
+    ['taken over from the AI', { assigned_to: null, metadata: { ai_state: 'human_active' } }, true],
+    ['the AI has it', { assigned_to: null, metadata: { ai_state: 'ai_managed' } }, false],
+    ['nobody has it', { assigned_to: null, metadata: {} }, false],
+  ])('%s', async (_what, chat, expected) => {
+    const row = db.tables.conversations.find((c) => c.id === 'c-none')!;
+    Object.assign(row, chat, { metadata: { ...(row.metadata as object || {}), ...(chat as Row).metadata as object } });
+    for (const path of ['history', 'poll']) {
+      const res = await call('GET', `/api/widget/${path}?workspace_id=${WS}&conversation_id=c-none`);
+      expect(res.status, path).toBe(200);
+      expect(res.body.with_team, path).toBe(expected);
+    }
   });
 });
 

@@ -278,8 +278,8 @@
       });
 
       // Phase 8B — `event` envelopes carry kind:'call:incoming' for ringing
-      // the widget instantly, 'call:ended' and 'message_reactions' (the
-      // runtime's hook). Every OTHER kind (note_added, conversation_updated,
+      // the widget instantly, 'call:ended', 'message_reactions' and 'chat_team'
+      // (the runtime's hooks). Every OTHER kind (note_added, conversation_updated,
       // …) is silently dropped — they have no widget UI surface. FSM untouched.
       ch.on('broadcast', { event: 'event' }, function (msg) {
         var p = unwrapPayload(msg);
@@ -299,6 +299,9 @@
           } else if (p.kind === 'message_reactions' && hooks.onReaction) {
             // A message's reactions changed: the runtime's hook.
             hooks.onReaction(p);
+          } else if (p.kind === 'chat_team' && hooks.onTeam) {
+            // Who answers the chat changed: the team, or the AI again.
+            hooks.onTeam(p);
           }
         } catch (_) {}
       });

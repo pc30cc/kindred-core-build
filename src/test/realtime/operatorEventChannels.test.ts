@@ -11,7 +11,8 @@
  *    (where the inbox list, an open thread and the apps hear it);
  *  - only a kind the widget acts on (WIDGET_EVENT_FIELDS: call:ended) also
  *    goes to the conversation channel, cut down to the fields the widget
- *    reads;
+ *    reads; and that the team has the chat (or the AI again) goes there as
+ *    `chat_team`, without who, why or what else changed;
  *  - the note routes publish ids, never the note's text;
  *  - the list of widget kinds is pinned to what the drivers forward and the
  *    fields to what the widget's handler reads, and no other server code
@@ -52,13 +53,11 @@ describe('publishOperatorEvent', () => {
   const OPERATOR_ONLY: Array<Record<string, unknown>> = [
     { kind: 'note_added', note_id: 'n1', created_at: '2026-10-18T00:00:00Z' },
     { kind: 'note_deleted', note_id: 'n1', created_at: '2026-10-18T00:00:00Z' },
-    { kind: 'conversation_updated', changes: { tags: { added: ['vip'], removed: [] }, assigned_to: { from: null, to: OP } } },
+    { kind: 'conversation_updated', changes: { tags: { added: ['vip'], removed: [] }, assigned_to: { from: OP, to: null } } },
     { kind: 'conversation_resolved', changes: { status: { from: 'open', to: 'resolved' } } },
     { kind: 'conversation_reopened', changes: { status: { from: 'resolved', to: 'open' } } },
     { kind: 'timeline_event', event_id: 'e1', event_type: 'tag_added', actor_type: 'agent' },
     { kind: 'spam_changed', is_spam: true },
-    { kind: 'ai_handoff_requested' },
-    { kind: 'ai_human_takeover' },
     { kind: 'ai_suggestion_created', suggestion_id: 's1' },
     { kind: 'ai_suggestion_updated', suggestion_id: 's1', status: 'used' },
     { kind: 'call_invitation_changed', invitation_id: 'i1', status: 'pending', channel: 'audio', expires_at: null },
@@ -69,6 +68,23 @@ describe('publishOperatorEvent', () => {
     const payload = { conversation_id: CID, workspace_id: WS, actor_id: OP, ...extra } as Parameters<typeof publishOperatorEvent>[1];
     await publishOperatorEvent({} as never, payload);
     expect(published).toEqual([{ channel: INBOX, envelope: { type: 'event', payload } }]);
+  });
+
+  it.each([
+    [{ kind: 'ai_human_takeover', reason: 'manual_takeover' }, true],
+    [{ kind: 'ai_handoff_requested', reason: 'human_request' }, true],
+    [{ kind: 'conversation_updated', changes: { tags: { added: ['vip'], removed: [] }, assigned_to: { from: null, to: OP } }, reason: 'manual_claim' }, true],
+    [{ kind: 'conversation_updated', reason: 'ai_not_answering' }, true],
+    [{ kind: 'conversation_updated', reason: 'platform_ai_disabled_main_inbox_restore' }, true],
+    [{ kind: 'conversation_updated', reason: 'ai_managed' }, false],
+  ])('%j: whole on the inbox channel, and only who answers (team: %s) on the conversation channel', async (extra, team) => {
+    const payload = { conversation_id: CID, workspace_id: WS, actor_id: OP, ...extra } as Parameters<typeof publishOperatorEvent>[1];
+    await publishOperatorEvent({} as never, payload);
+    const byChannel = Object.fromEntries(published.map((p) => [p.channel, p.envelope]));
+    expect(byChannel).toEqual({
+      [INBOX]: { type: 'event', payload },
+      [CONV_CHANNEL]: { type: 'event', payload: { kind: 'chat_team', conversation_id: CID, team } },
+    });
   });
 
   it('call:ended: whole on the inbox channel, and the widget\'s fields alone on the conversation channel', async () => {

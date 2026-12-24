@@ -125,6 +125,7 @@ type WidgetScopedRequest = Request & {
   visitorId?: string;
 };
 import { maybeRunAiAssistantAfterVisitorMessage } from '../services/ai-agent/engine.js';
+import { chatIsWithTeam } from '../services/ai-agent/conversationHold.js';
 import { logRun as logAiRun } from '../services/ai-agent/logs.js';
 import { clearAiManagementForPlatformOff, markNeedsHuman, type PlatformOffReason } from '../services/ai-agent/handoffState.js';
 import { resolveVisitorIdentity, readVisitorCookie } from '../services/widget/visitorIdentity.js';
@@ -971,6 +972,8 @@ widgetRouter.get('/poll', widgetRateLimit('poll'), async (req: Request, res: Res
       operator_typing: false,
       conversation_id: activeConversationId,
       active_call: activeCall,
+      // The team has the chat: no "thinking" row waits for the AI.
+      with_team: chatIsWithTeam(conv),
     });
   } catch (err) {
     console.error('[widget-poll] Error:', err.message);
@@ -1037,7 +1040,9 @@ widgetRouter.get('/history', widgetRateLimit('poll'), async (req: Request, res: 
   const withReplies = await enrichMessagesWithReplyTo(config, conversationId, enriched);
   const messages = await enrichMessagesWithSender(config, supabase, withReplies, workspaceId);
 
-  return res.json(withOperator ? { messages, assigned_operator: await assignedOperatorP } : { messages });
+  // The team has the chat (see /poll).
+  const with_team = !!ownership.conversation && chatIsWithTeam(ownership.conversation);
+  return res.json(withOperator ? { messages, with_team, assigned_operator: await assignedOperatorP } : { messages, with_team });
 });
 
 /** `{ name, avatar, online }` of an assigned operator, or null (cosmetic: never fails). */

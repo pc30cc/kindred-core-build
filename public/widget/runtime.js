@@ -1870,7 +1870,7 @@
   // and exposes typing/presence as no-op hooks that future drivers can fulfill.
   // ════════════════════════════════════════════════════════════════════
   function createTransport(ctx, transportStore, fsm, isPanelOpen) {
-    var subs = { message: [], typing: [], presence: [], reconnect: [], subscribed: [], connectionstate: [], seen: [], live: [], denied: [] };
+    var subs = { message: [], typing: [], presence: [], reconnect: [], subscribed: [], connectionstate: [], seen: [], live: [], denied: [], team: [], ended: [] };
     var waysBack = 0; // 'reconnect' events so far
     function on(event, fn) {
       if (!subs[event]) return function () {};
@@ -1880,6 +1880,7 @@
         if (i !== -1) subs[event].splice(i, 1);
       };
     }
+    var endedRow = null; // the closed line told last
     function emit(event, payload) {
       if (event === 'reconnect') waysBack += 1;
       // P0-4 — ONE choke point for inbound conversation frames, whatever
@@ -1888,6 +1889,13 @@
       // the chat store). `allMessages` = every frame, so unread counters and
       // call-invitation scanning still see other threads.
       if (event === 'message' && payload && payload.messages) {
+        // The conversation ended (a line after it reopened it), whether or
+        // not the template draws the row. Once: /poll brings it every time.
+        var end = payload.messages[payload.messages.length - 1];
+        if (closedRow(end) && end.id !== endedRow) {
+          endedRow = end.id;
+          emit('ended', { conversation_id: frameConversationId(end) });
+        }
         var all = Array.prototype.filter.call(payload.messages, function (m) { return !hiddenRow(m); });
         var owned = [];
         for (var f = 0; f < all.length; f++) {
@@ -2341,8 +2349,9 @@
             return isPanelOpen && isPanelOpen() ? 4000 : 20000;
           },
           getConversationId: function () { return subscribedConversation; },
-          onConversation: function (cid, status) {
+          onConversation: function (cid, status, team) {
             polledStatus = status;
+            emit('team', { conversation_id: cid, team: team });
             // P0-B — while a fresh intent is armed the poll runs without a
             // cid, so the server answers with the visitor's PREVIOUS thread.
             // Adopting it here is exactly the resurrection bug; refuse.
@@ -2581,6 +2590,8 @@
                   onPresence: function (e) { emit('presence', e); },
                   // A message's reactions changed (runtime-late.js; nothing without it).
                   onReaction: function (p) { ext('reaction', p); },
+                  // The team has the chat, or the AI has it again (server publish.ts chat_team).
+                  onTeam: function (p) { emit('team', p); },
                   // An operator read the visitor's messages (server visitorSeen.ts).
                   onSeen: function (p) { emit('seen', p); },
                   onReconnect: function () { emit('reconnect', {}); },
@@ -5726,6 +5737,7 @@
           if (rates[cid]) rates[cid].want = true;
           if (!result.failed) ext('history', cid, result);
           chatStore.set({ freshIntent: false, conversationId: cid });
+          if (callBridge.chatTeam) callBridge.chatTeam({ conversation_id: cid, team: result.withTeam });
           if (!readOnly) transport.subscribeConversation(cid);
           var st = chatStore.get();
           var first = st.historyLoading || String(st.historyFailed) === String(cid);
@@ -8229,6 +8241,8 @@
         sendChanged: function (again) {
           try { if (again ? deriveChatTabState().aiOwnsThread : lastSendFailed()) showAiThinking(); } catch (_) {}
         },
+        // What a thread's history says of who answers it (setChatTeam).
+        chatTeam: function (p) { try { setChatTeam(p); } catch (_) {} },
         // A message of the visitor's opened this conversation: the read
         // marker covers the lines already on screen (markSeenSoon below).
         threadStarted: function (cid) { markSeenSoon(cid, 1000); },
@@ -12041,7 +12055,8 @@
     // renderAiThinkingRow() — so it reads as "the AI's reply is on its way"
     // rather than a disconnected status line. Hidden as soon as any AI/
     // operator message actually arrives (see the newCount>0 branch in
-    // transport.on('message') below), with a generous timeout as a safety
+    // transport.on('message') below), the team has the chat (setChatTeam) or
+    // it ends, with a generous timeout as a safety
     // net so a provider failure or slow handoff never leaves it stuck.
     // It has its own timer: an operator's typing bar comes and goes beside it.
     var aiThinkingTimer = null;
@@ -12057,8 +12072,26 @@
       return !!msgs.length && msgs[msgs.length - 1].status === 'failed';
     }
     // Nothing answers a message that has not gone (it waits for the
-    // connection, or was refused): the row comes when it is sent again.
-    function showAiThinking() { setAiThinking(!lastSendFailed()); }
+    // connection, or was refused): the row comes when it is sent again. Nor
+    // does the AI in a chat the team has, though nobody wrote there yet.
+    function showAiThinking() { setAiThinking(!lastSendFailed() && (!teamChat || teamChat !== String(chatStore.get().conversationId))); }
+    // The conversation the team has (taken over, assigned, handed over), as the
+    // server last said: a realtime event, /poll or the thread's history. A
+    // backend that does not say (`team` undefined) changes nothing.
+    var teamChat = null;
+    function setChatTeam(p) {
+      var cid = String((p && p.conversation_id) || '');
+      if (!cid || typeof p.team !== 'boolean') return;
+      if (p.team) {
+        teamChat = cid;
+        if (cid === String(chatStore.get().conversationId)) setAiThinking(false);
+      } else if (teamChat === cid) teamChat = null;
+    }
+    transport.on('team', setChatTeam);
+    // Nobody answers a chat that ended, until the visitor writes again.
+    transport.on('ended', function (p) {
+      if (p.conversation_id && String(p.conversation_id) === String(chatStore.get().conversationId)) setAiThinking(false);
+    });
     function hideThinkingIndicator() {
       if (typingHideTimer) { clearTimeout(typingHideTimer); typingHideTimer = null; }
       // Also clears a stray operator-typing bar, if one happened to be

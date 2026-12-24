@@ -75,6 +75,48 @@ describe('the AI\'s thinking row and an operator\'s typing bar', () => {
   });
 });
 
+describe('the AI\'s thinking row in a chat the AI no longer answers', () => {
+  const ended = { id: 'x1', sender_type: 'system', role: 'system', text: 'closed', time: new Date().toISOString(), conversation_id: 'c1', metadata: { kind: 'conversation_closed', status: 'closed' } };
+
+  for (const renderer of ['default', 't1', 't2'] as const) {
+    it(`goes the moment the team has the chat, though nobody wrote yet (${renderer})`, async () => {
+      const h = await openThread({ renderer, config: AI });
+      send(h, 'question');
+      expect(thinkingRow(h)).toBe(true);
+      h.emitTeam({ kind: 'chat_team', conversation_id: 'other', team: true });
+      expect(thinkingRow(h)).toBe(true);
+      h.emitTeam({ kind: 'chat_team', conversation_id: 'c1', team: true });
+      expect(thinking(h)).toBe(false);
+      expect(thinkingRow(h)).toBe(false);
+      // Nor does the visitor's next line bring it, until the AI has the chat again.
+      send(h, 'are you there?');
+      expect(thinkingRow(h)).toBe(false);
+      h.emitTeam({ kind: 'chat_team', conversation_id: 'c1', team: false });
+      send(h, 'hello?');
+      expect(thinkingRow(h)).toBe(true);
+    });
+
+    it(`goes when the chat ends (${renderer})`, async () => {
+      const h = await openThread({ renderer, config: AI });
+      send(h, 'question');
+      expect(thinkingRow(h)).toBe(true);
+      h.emitMessages([ended]);
+      expect(thinking(h)).toBe(false);
+      expect(thinkingRow(h)).toBe(false);
+    });
+  }
+
+  it('a thread opened again knows the team has it; a server that does not say changes nothing', async () => {
+    const h = await openThread({ config: AI, withTeam: true });
+    send(h, 'question');
+    expect(thinking(h)).toBe(false);
+    resetWindow();
+    const old = await openThread({ config: AI });
+    send(old, 'question');
+    expect(thinking(old)).toBe(true);
+  });
+});
+
 /** How the chat module answers each send, in order; the last answer repeats. */
 function answers(...statuses: Array<number | 'ok'>) {
   const mod = win.__gs_mod_chat as { sendMessage: (o: Dict) => void };

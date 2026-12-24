@@ -51,7 +51,7 @@ export async function resolveSubject(
   // The SQL function accepts a workspace_id (uuid). For user-subject jobs
   // we still call it with NULL — the function handles that branch.
   const { data, error } = await sb.rpc('resolve_privacy_subject', {
-    _workspace_id: workspaceId as any,
+    _workspace_id: workspaceId,
     _subject_type: subjectType,
     _subject_id: subjectId,
   });
@@ -60,7 +60,7 @@ export async function resolveSubject(
     throw new Error(`resolve_privacy_subject failed: ${error.message}`);
   }
 
-  const raw = (data as any) || {};
+  const raw = (data ?? {}) as Partial<Record<keyof ResolvedSubject, unknown>>;
   const contactIds: string[] = Array.isArray(raw.contact_ids) ? raw.contact_ids : [];
   const emails: string[] = Array.isArray(raw.emails) ? raw.emails : [];
   const noted = workspaceId && contactIds.length ? await notedEmails(sb, workspaceId, contactIds, emails) : [];

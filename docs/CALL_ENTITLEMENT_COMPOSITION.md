@@ -581,7 +581,7 @@ blockers).
 ```
 HTTP 429 { error: 'plan_limit_reached', capability: 'max_call_minutes_per_month', limit, used, plan, upgrade_required: true }
 HTTP 403 { error: 'plan_forbidden',     capability: 'max_call_minutes_per_month', plan, upgrade_required: true }
-HTTP 503 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', ... }   // fail-closed: the plan or the count could not be read (403 at the visitor widget boundary)
+HTTP 503 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', ... }   // fail-closed: the plan or the count could not be read
 ```
 
 **Near-threshold behavior:** gate is `used >= limit` at create time. In-flight calls that settle after their own create-gate may push the total slightly past the cap; the next create attempt is then denied. No mid-call termination.

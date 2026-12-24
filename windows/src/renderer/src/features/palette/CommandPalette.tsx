@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AtSign, CornerDownLeft, Globe, Inbox, Mail, Moon, Search, Settings, Users, type LucideIcon } from 'lucide-react'
 import { LANGUAGES } from '@/i18n'
-import { useApp, colleaguesVisible, contactsVisible, emailVisible } from '@/store/app'
+import { useApp, colleaguesVisible, contactsVisible, currentUser, emailVisible } from '@/store/app'
 import { useT } from '@/hooks/useT'
 import { contactName } from '@/lib/format'
 import { Avatar } from '@/components/Avatar'
@@ -64,7 +64,7 @@ export function CommandPalette() {
             id: `c-${c.id}`,
             group: t('tabInbox'),
             title: contactName(c.contacts, language),
-            subtitle: conversationPreview(c, language),
+            subtitle: conversationPreview(c, language, currentUser(s)?.id),
             avatar: { name: contactName(c.contacts, language), url: c.contacts?.avatar_url, kind: 'visitor' },
             run: close(() => s.openConversation(c.id)),
           }))

@@ -46,6 +46,9 @@ struct MessagePreview: Codable, Hashable, Sendable {
     var body: String?
     var createdAt: Date?
     var senderType: String?
+    /// Which operator wrote it, for a message from the team.
+    var senderId: String?
+    /// That operator's name. The server fills it for the team's messages only.
     var senderName: String?
     var attachmentKind: String?
     var systemKind: String?

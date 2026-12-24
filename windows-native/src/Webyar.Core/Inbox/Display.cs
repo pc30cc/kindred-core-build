@@ -50,8 +50,10 @@ public static class Display
     /// <summary>
     /// A one-line preview of the last message; attachments get a sentence instead of an empty line.
     /// A system notice is written from its kind in the operator's language: its stored body is English.
+    /// "You" is <paramref name="me"/> alone: a colleague's file, and the AI's, are named as theirs, as in
+    /// the web panel's list. <paramref name="visitor"/> is the contact's name.
     /// </summary>
-    public static string Preview(MessagePreview? last, Strings s)
+    public static string Preview(MessagePreview? last, string? me, string? visitor, Strings s)
     {
         if (last is null) return string.Empty;
         if (!string.IsNullOrEmpty(last.SystemKind) && last.SystemMeta is { ValueKind: JsonValueKind.Object } meta)
@@ -63,8 +65,14 @@ public static class Display
         var body = OneLine(last.Body);
         if (body.Length > 0) return body;
         if (string.IsNullOrEmpty(last.AttachmentKind)) return string.Empty;
-        var outgoing = last.SenderType is SenderTypes.Agent or SenderTypes.Ai or SenderTypes.Bot;
-        return AttachmentPreview(last.AttachmentKind, outgoing, last.SenderName, s);
+        var mine = last.SenderType == SenderTypes.Agent && !string.IsNullOrEmpty(last.SenderId) && last.SenderId == me;
+        var sender = last.SenderType switch
+        {
+            SenderTypes.Agent => string.IsNullOrWhiteSpace(last.SenderName) ? s["previewColleague"] : last.SenderName,
+            SenderTypes.Ai or SenderTypes.Bot => s["aiReply"],
+            _ => visitor,
+        };
+        return AttachmentPreview(last.AttachmentKind, mine, sender, s);
     }
 
     /// <summary>"You sent a photo" / "Sara sent a photo" — windows/src/renderer/src/lib/format.ts, word for word.</summary>

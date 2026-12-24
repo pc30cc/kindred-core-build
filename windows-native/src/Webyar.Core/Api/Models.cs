@@ -28,7 +28,9 @@ public sealed record MessagePreview(
     string? SystemKind = null,
     // The notice's whole metadata, so the list writes it in the operator's
     // language (Inbox/SystemText) rather than print its English body.
-    JsonElement? SystemMeta = null);
+    JsonElement? SystemMeta = null,
+    // Which operator wrote it. SenderName is that operator's name: the server fills it for the team's messages only.
+    string? SenderId = null);
 
 public sealed record Conversation(
     string Id,

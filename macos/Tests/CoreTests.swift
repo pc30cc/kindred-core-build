@@ -48,9 +48,21 @@ final class CoreTests: XCTestCase {
     }
 
     func testPreviews() {
-        XCTAssertEqual(Display.preview(MessagePreview(body: "", senderType: SenderType.agent, attachmentKind: "image"), en), "You sent a photo")
-        XCTAssertEqual(Display.preview(MessagePreview(senderType: SenderType.contact, senderName: "Sara", attachmentKind: "image"), en), "Sara sent a photo")
-        XCTAssertEqual(Display.preview(MessagePreview(body: "a\n b"), en), "a b")
+        XCTAssertEqual(Display.preview(MessagePreview(body: "a\n b"), me: "u1", visitor: "Ali", en), "a b")
+    }
+
+    /// "You" is the reader alone, and everyone else is named.
+    func testAFileIsYoursOnlyWhenYouSentIt() throws {
+        func line(_ json: String, _ s: Strings) throws -> String {
+            Display.preview(try JSON.decoder().decode(MessagePreview.self, from: Data(json.utf8)), me: "u1", visitor: "Ali", s)
+        }
+        XCTAssertEqual(try line(#"{"body":"","sender_type":"agent","sender_id":"u1","sender_name":"Me","attachment_kind":"image"}"#, en), "You sent a photo")
+        XCTAssertEqual(try line(#"{"body":"","sender_type":"agent","sender_id":"u2","sender_name":"Sara","attachment_kind":"image"}"#, en), "Sara sent a photo")
+        XCTAssertEqual(try line(#"{"body":"","sender_type":"agent","sender_id":"u2","sender_name":null,"attachment_kind":"image"}"#, en), "Colleague sent a photo")
+        XCTAssertTrue(try line(#"{"sender_type":"agent","sender_id":"u2","attachment_kind":"image"}"#, fa).contains("همکار"))
+        XCTAssertEqual(try line(#"{"body":"","sender_type":"ai","sender_id":null,"attachment_kind":"file"}"#, en), "AI sent a file")
+        // The visitor's own name, which the message does not carry.
+        XCTAssertEqual(try line(#"{"body":"","sender_type":"contact","sender_id":null,"sender_name":null,"attachment_kind":"audio"}"#, en), "Ali sent a voice message")
     }
 
     func testDurationsAndDigits() {

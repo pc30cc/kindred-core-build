@@ -45,6 +45,9 @@ export interface MessagePreview {
   body?: string | null
   created_at?: string | null
   sender_type?: string | null
+  /** Which operator wrote it, for a message from the team. */
+  sender_id?: string | null
+  /** That operator's name. The server fills it for the team's messages only. */
   sender_name?: string | null
   attachment_kind?: string | null
   system_kind?: string | null

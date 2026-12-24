@@ -108,11 +108,17 @@ adminSimpleBillingRouter.get('/settings', async (req, res) => {
  */
 async function publishedUsdRate(cfg: ReturnType<typeof serverConfigOf>, edition: Edition): Promise<{ rate: number; since: string | null } | null> {
   if (edition === 'iran') return null;
-  const { data, error } = await getServiceClient(cfg).from('ai_exchange_rates').select('rate, effective_from')
-    .eq('from_currency', 'USD').eq('to_currency', 'IRR').is('effective_to', null).maybeSingle();
-  if (error) console.warn('[admin-simple-billing] exchange rate:', error.message);
-  const rate = Number(data?.rate);
-  return Number.isFinite(rate) && rate > 0 ? { rate, since: (data?.effective_from as string | null) ?? null } : null;
+  try {
+    const { data, error } = await getServiceClient(cfg).from('ai_exchange_rates').select('rate, effective_from')
+      .eq('from_currency', 'USD').eq('to_currency', 'IRR').is('effective_to', null).maybeSingle();
+    if (error) throw new Error(error.message);
+    const rate = Number(data?.rate);
+    return Number.isFinite(rate) && rate > 0 ? { rate, since: (data?.effective_from as string | null) ?? null } : null;
+  } catch (e) {
+    // The settings themselves were read or saved: they are answered without it.
+    console.warn('[admin-simple-billing] exchange rate:', (e as Error).message);
+    return null;
+  }
 }
 
 const settingsSchema = z.object({

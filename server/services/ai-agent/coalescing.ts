@@ -48,6 +48,13 @@ export function latestKnownVisitorMessage(conversationId: string): string | null
   return latestByConversation.get(conversationId)?.messageId ?? null;
 }
 
+/** conversationId → its latest messages that stood down here for a newer one: that one's turn answers them. */
+const stoodDownByConversation = new Map<string, string[]>();
+
+export function stoodDownMessages(conversationId: string): readonly string[] {
+  return stoodDownByConversation.get(conversationId) ?? [];
+}
+
 export interface CoalesceResult {
   /** False when a newer visitor message superseded this one mid-window. */
   proceed: boolean;
@@ -82,6 +89,8 @@ export async function coalesceVisitorBurst(args: {
 
   const latest = latestKnownVisitorMessage(conversationId);
   if (latest && latest !== visitorMessageId) {
+    if (stoodDownByConversation.size > MAX_TRACKED) stoodDownByConversation.clear();
+    stoodDownByConversation.set(conversationId, [...stoodDownMessages(conversationId).slice(-19), visitorMessageId]);
     return { proceed: false, waitedMs, supersededByMessageId: latest };
   }
   return { proceed: true, waitedMs, supersededByMessageId: null };
@@ -90,4 +99,5 @@ export async function coalesceVisitorBurst(args: {
 /** Test helper — clears the in-process burst tracker. */
 export function __resetCoalescingState(): void {
   latestByConversation.clear();
+  stoodDownByConversation.clear();
 }

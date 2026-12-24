@@ -132,7 +132,7 @@ export function classifyWorkflowStep(
   return { capability: 'blocked', reason: `not_in_allowlist:${a}` };
 }
 
-function triggerMatchesEvent(w: WorkflowRecord, event: WorkflowEventType): boolean {
+export function triggerMatchesEvent(w: WorkflowRecord, event: WorkflowEventType): boolean {
   const t = (w.trigger_json as any) || {};
   const ev = String(t.event || t.type || '').toLowerCase();
   return ev === event;

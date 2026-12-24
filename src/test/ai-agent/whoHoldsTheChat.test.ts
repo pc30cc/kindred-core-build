@@ -107,6 +107,7 @@ vi.mock('../../../server/services/ai-agent/queryBuilder.js', () => ({ buildRetri
 vi.mock('../../../server/services/ai-agent/workspaceContext.js', () => ({ loadWorkspaceContext: async () => null }));
 
 const { maybeRunAiAssistantAfterVisitorMessage } = await import('../../../server/services/ai-agent/engine.js');
+const { __resetCoalescingState } = await import('../../../server/services/ai-agent/coalescing.js');
 const { commitNeedsHuman, markAiManaged, markNeedsHuman } = await import('../../../server/services/ai-agent/handoffState.js');
 const { containsCompletionClaim } = await import('../../../server/services/ai-agent/actions/index.js');
 const { pickActionNotDone } = await import('../../../server/services/ai-agent/engine/helpers.js');
@@ -572,6 +573,56 @@ describe('messages sent right after each other', () => {
     expect(await question).toMatchObject({ action: 'replied' });
     expect(await photo).toMatchObject({ action: 'skipped', reason: 'empty_question' });
     expect(aiLines()).toHaveLength(2);
+  });
+});
+
+describe('the visitor\'s first message, for the owner\'s automations', () => {
+  const send = (row: Row) => maybeRunAiAssistantAfterVisitorMessage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', visitorMessageId: String(row.id), question: String(row.body ?? ''), locale: 'en' });
+  const welcomed = () => ({ lines: thread().filter((line) => line === 'ai: Welcome to Acme!').length, priority: conv.priority });
+  const ONCE = { lines: 1, priority: 'urgent' };
+
+  beforeEach(() => {
+    h.runtime = {
+      topics: [], guidanceRules: [], internalTools: [], warnings: [], routingRules: [],
+      messageTriggers: [{ id: 'mt1', name: 'Welcome', enabled: true, event_type: 'visitor_first_message', action_type: 'send_message', conditions_json: {}, action_json: { message: 'Welcome to Acme!', continue_ai: true, run_once_per_conversation: false } }],
+      workflows: [{ id: 'wf1', name: 'Priority', enabled: true, status: 'active', trigger_json: { type: 'visitor_first_message' }, steps_json: [{ type: 'action', action: { type: 'mark_priority', priority: 'urgent' } }] }],
+    };
+    h.db.tables.conversation_messages = [];
+    __resetCoalescingState();
+  });
+
+  it('two quick lines: the turn that answers both is the first, and a later one is not', async () => {
+    vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '20');
+    const [first, second] = [send(say('contact', 'Hello')), send(say('contact', 'How much is it?'))];
+    expect(await first).toMatchObject({ reason: 'superseded_by_newer_message' });
+    expect(await second).toMatchObject({ action: 'replied' });
+    expect(welcomed()).toEqual(ONCE);
+    expect(await visitor('And for a team?')).toMatchObject({ action: 'replied' });
+    expect(welcomed()).toEqual(ONCE);
+  });
+
+  it('a second line that comes while the first one is being answered leaves the first its turn', async () => {
+    const first = say('contact', 'Hello');
+    say('contact', 'How much is it?');
+    await send(first);
+    expect(welcomed()).toEqual(ONCE);
+  });
+
+  it.each([
+    ['a photo without a word', () => say('contact', null, { attachments: 1 })],
+    ['a tap on a channel\'s menu', () => say('contact', '/start', { channel_menu_command: 'start', channel_menu_event: 'true' })],
+  ])('after %s, the question is the first message', async (_name, before) => {
+    before();
+    expect(await visitor('Is this one in stock?')).toMatchObject({ action: 'replied' });
+    expect(welcomed()).toEqual(ONCE);
+    await visitor('And in blue?');
+    expect(welcomed()).toEqual(ONCE);
+  });
+
+  it('a message from before, that nobody answered, was the first one', async () => {
+    say('contact', 'Hello');
+    await visitor('Anybody there?');
+    expect(welcomed()).toEqual({ lines: 0, priority: 'normal' });
   });
 });
 

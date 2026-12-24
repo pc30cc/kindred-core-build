@@ -161,6 +161,32 @@ export async function getConversationState(
 }
 
 /**
+ * Is this message the first the visitor's conversation asks anything with? A
+ * file without a word, a tap on a channel's menu (inboundProcessing.ts) and a
+ * line that stood down for the next one (coalescing.ts) got no turn of their
+ * own, so the message after them is still the first. A failed read says no.
+ */
+export async function isFirstVisitorTurn(
+  config: ServerConfig,
+  args: { conversationId: string; visitorMessageId: string; stoodDown: readonly string[] },
+): Promise<boolean> {
+  const { data, error } = await getServiceClient(config)
+    .from('conversation_messages')
+    .select('id,body,metadata')
+    .eq('conversation_id', args.conversationId)
+    .eq('sender_type', 'contact')
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
+    .limit(50);
+  if (error) return false;
+  type VisitorRow = { id: string; body?: string | null; metadata?: Record<string, unknown> | null };
+  const hadTurn = (m: VisitorRow) => !!(m.body || '').trim()
+    && String(m.metadata?.channel_menu_event) !== 'true'
+    && !args.stoodDown.includes(m.id);
+  return ((data || []) as VisitorRow[]).find((m) => m.id === args.visitorMessageId || hadTurn(m))?.id === args.visitorMessageId;
+}
+
+/**
  * Mark the conversation as having a pending handoff so subsequent visitor
  * messages won't trigger another AI auto-reply.
  */

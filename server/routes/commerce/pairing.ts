@@ -13,9 +13,6 @@ import { z } from 'zod';
 import { boundedRecord } from '../../lib/boundedZod.js';
 import type { ServerConfig } from '../../config.js';
 import { authorizeWorkspaceAccess } from '../../lib/workspaceAuth.js';
-import { checkModuleAccess } from '../../middleware/featureGating.js';
-import { isUnreadableEntitlementReason } from '../../services/billing/entitlementParse.js';
-import { planLockedBody } from '../../services/billing/planStops.js';
 import {
   approvePairingRequest,
   exchangePairingCode,
@@ -110,15 +107,6 @@ commercePairingRouter.post('/:state/approve', pairingLimiter, async (req, res) =
   if (!auth) return; // response already sent
 
   try {
-    // A store needs the commerce module, as the plugin catalogue's install
-    // rules (routes/plugins.ts): said here, before a code is issued. A plan
-    // that cannot be read is an outage to retry, not a refusal.
-    const plan = await checkModuleAccess(config.supabaseUrl, config.supabaseServiceRoleKey, parsed.data.workspaceId, 'commerce', {
-      selfHostBillingUnlimited: config.selfHostBillingUnlimited,
-    });
-    if (isUnreadableEntitlementReason(plan.reason)) return res.status(503).json({ error: 'entitlement_status_unavailable', retryable: true });
-    if (!plan.allowed) return res.status(403).json(planLockedBody());
-
     const result = await approvePairingRequest(config, {
       state: req.params.state,
       workspaceId: parsed.data.workspaceId,

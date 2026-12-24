@@ -33,7 +33,7 @@ const suite = DSN ? describe : describe.skip;
 
 const DB = `planaicredit310_${Date.now()}`;
 const DIR = resolve(process.cwd(), 'database/migrations');
-const FILE = '310_plan_ai_credit_once_a_month.sql';
+const FILE = '311_plan_ai_credit_once_a_month.sql';
 
 type Row = Record<string, unknown>;
 

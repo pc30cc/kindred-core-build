@@ -1988,32 +1988,91 @@
       }
     }
     if (fsm) fsm.onChange(function () { syncLegacyState('fsm'); });
-    // Nothing is sent while the connection is being made, so a driver that
+    // Nothing arrives while the connection is being made, so a driver that
     // does not get there hands over to polling: after SUBSCRIBE_WAIT_MS
     // without the ack that ends 'subscribing' (its request failed, or was
     // never answered, on a socket that stays up), which leaves the driver its
     // own retries first, and after CONNECT_WAIT_MS without a live connection
-    // (a network that blocks the socket, a realtime server that is gone), its
-    // first four tries. It goes on trying to connect while the browser itself
-    // has no network, and under the strict policy.
+    // (a realtime server that is gone), its first four tries. A page that
+    // never had one (a network that blocks the socket) waits a quarter of
+    // that while the panel is open. It goes on trying to connect while the
+    // browser itself has no network, and under the strict policy.
     var SUBSCRIBE_WAIT_MS = 20000;
     var CONNECT_WAIT_MS = 45000;
+    var everLive = false; // a driver was connected once in this page
     var subscribeTimer = null;
     var connectTimer = null;
     var rtFallback = null; // the current negotiation's way to polling
     function clearConnectTimer() {
       if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
     }
-    function watchConnect() {
+    function watchConnect(waited) {
       if (!fsm || fsm.isSendable() || fsm.isOffline()) { clearConnectTimer(); return; }
       if (connectTimer || !rtDriver || !browserOnline || fallbackPolicy !== 'lenient') return;
+      var step = everLive ? CONNECT_WAIT_MS : CONNECT_WAIT_MS / 4;
       connectTimer = setTimeout(function () {
         connectTimer = null;
-        if (rtDriver) rtFallback('connect_timeout');
-      }, CONNECT_WAIT_MS);
+        if (!rtDriver) return;
+        var all = (waited || 0) + step;
+        if (all < CONNECT_WAIT_MS && !(isPanelOpen && isPanelOpen())) watchConnect(all);
+        else rtFallback('connect_timeout');
+      }, step);
+    }
+
+    // ─── Sending without the live connection ───
+    // A message is a plain request: it does not wait for the connection
+    // longer than DIRECT_WAIT_MS. From then on `transportStore.direct` says
+    // that a send may go (chatUI.canSend), until the connection is there or
+    // the browser has no network. A send that does not get through ends it:
+    // the messages wait, and the next one is tried after a longer time (30 s
+    // at most). Once a message went that way, its thread is polled beside
+    // the driver until the driver is live, so the answer comes too (not
+    // under the strict policy, which polls nothing).
+    var DIRECT_WAIT_MS = 3000;
+    var MAKING = { connecting: 1, subscribing: 1, reconnecting: 1, waking: 1 };
+    var directTimer = null;
+    var directWait = DIRECT_WAIT_MS;
+    var answerDue = false; // a message went without a live connection, and none came since
+    function goDirect() {
+      if (directTimer) { clearTimeout(directTimer); directTimer = null; }
+      transportStore.set({ direct: true });
+      pollBeside();
+    }
+    function watchDirect() {
+      if (!browserOnline || !MAKING[fsm.get()]) {
+        if (directTimer) { clearTimeout(directTimer); directTimer = null; }
+        directWait = DIRECT_WAIT_MS;
+        transportStore.set({ direct: false });
+      } else if (!directTimer && !transportStore.get().direct) {
+        directTimer = setTimeout(function () {
+          directTimer = null;
+          if (ctx.sessionToken) goDirect(); else watchDirect();
+        }, directWait);
+      }
+    }
+    function pollBeside() {
+      if (answerDue && !pollingHandle && MAKING[fsm.get()] && fallbackPolicy === 'lenient') startPolling();
+    }
+    /** What became of a request that carried the visitor's message: `ok`, or it did not get through. */
+    function sent(ok) {
+      if (!fsm) return;
+      if (ok) {
+        answerDue = !(rtDriver && fsm.isSendable());
+        pollBeside();
+      } else if (transportStore.get().direct) {
+        transportStore.set({ direct: false });
+        directWait = Math.min(30000, directWait * 2);
+        watchDirect();
+      }
     }
     if (fsm) fsm.onChange(function (e) {
+      if (e.state === 'connected' && rtDriver) {
+        everLive = true;
+        answerDue = false;
+        stopPolling(); // what ran beside the driver
+      }
       watchConnect();
+      watchDirect();
       if (subscribeTimer) { clearTimeout(subscribeTimer); subscribeTimer = null; }
       if (e.state !== 'subscribing') return;
       subscribeTimer = setTimeout(function () {
@@ -2838,6 +2897,7 @@
       } else {
         setConnectionState('connecting');
       }
+      if (transportStore.get().direct) pollBeside();
       resolveRealtimeAndStart('reconnect');
     }
 
@@ -2858,10 +2918,9 @@
       loadHistory: loadHistory,
       loadConversationHistory: loadConversationHistory,
       // The visitor does not wait for the live connection ("Try again" on a
-      // waiting message): polling takes over now, not after CONNECT_WAIT_MS.
-      retryNow: function () {
-        if (rtDriver && rtFallback && browserOnline && fallbackPolicy === 'lenient' && fsm && !fsm.isSendable() && !fsm.isOffline()) rtFallback('visitor_retry');
-      },
+      // waiting message): what waits goes now.
+      retryNow: function () { if (browserOnline && fsm && MAKING[fsm.get()]) goDirect(); },
+      sent: sent,
 
       on: on,
       getDriverName: function () { return capabilities.driver; },
@@ -3975,7 +4034,6 @@
         chips[i].addEventListener('click', function () {
           var question = this.getAttribute('data-qna-question');
           if (!question || ext('chip', question)) return;
-          if (transportStore.get().connectionState !== 'online') return;
           sendMessage(question, renderBody);
           // Chips only ever render while the AI still owns the thread (no
           // visitor message sent yet), so this is always the right moment.
@@ -4893,7 +4951,7 @@
     }
     function rateSubmit(cid, c) {
       if (c.state === 'sending' || c.state === 'done' || !c.rating) return;
-      if (transportStore.get().connectionState !== 'online') { c.state = 'error'; rateShow(cid); return; }
+      if (!canSendNow()) { c.state = 'error'; rateShow(cid); return; }
       c.state = 'sending';
       rateShow(cid);
       var at = c.at;
@@ -5505,6 +5563,7 @@
           // Bind canonical message id and flip to 'sent'. The next merge
           // (poll/history) will reconcile by __id and may promote to 'seen'.
           clearAutoResend(localId);
+          transport.sent(true);
           updateMessageByLocalId(localId, {
             status: 'sent',
             __id: info && info.messageId ? info.messageId : undefined,
@@ -5514,13 +5573,13 @@
           // Parked: its conversation's history brings the rest once it is back.
           if (parkedAt(localId) >= 0) {
             if (info && info.openingMessage && typeof ctx.smartOpened === 'function') ctx.smartOpened();
-            if (done) done();
+            sendOver(localId, onChange, done);
             return;
           }
           if (info && info.openingMessage) { adoptOpeningMessage(localId, info.openingMessage); if (onChange) onChange(); }
           if (info && info.introMessage) { adoptOpeningMessage(localId, info.introMessage, true); if (onChange) onChange(); }
           if (info && info.continued) continueIn(localId, onChange);
-          if (done) done();
+          sendOver(localId, onChange, done);
         },
         onReply: function (reply) {
           if (parkedAt(localId) >= 0) return;
@@ -5538,13 +5597,20 @@
           // (availability.quota_full present) and no thread exists yet.
           if (switchToQuotaForm(err, localId, text, onChange)) { if (done) done(); return; }
           Util.warn('Send failed');
-          markSendFailed(localId, sendFailure(err), onChange);
-          if (done) done();
+          var failure = sendFailure(err);
+          if (failure.reason === 'offline' || failure.reason === 'server') transport.sent(false);
+          markSendFailed(localId, failure, onChange);
+          sendOver(localId, onChange, done);
         },
       };
       // A renderer feature may deliver it another way (the message left
       // while the team is away), through these same callbacks.
       if (!ext('send', req, cbs)) transport.sendMessage(req, cbs);
+    }
+    /** A send is over: the next one that waits goes, unless this one still waits itself. */
+    function sendOver(localId, onChange, done) {
+      if (done) { done(); return; }
+      if (!stillWaits(findByLocalId(localId))) flushQueued(onChange);
     }
 
     /**
@@ -5598,21 +5664,22 @@
     function markSendFailed(localId, failure, onChange) {
       var msg = findByLocalId(localId);
       var tries = (msg && msg.autoTries) || 0;
+      // It failed while the connection is away: it waits for it like any
+      // message written meanwhile, and the try does not count.
+      var waits = (failure.reason === 'offline' || failure.reason === 'server') && !canSendNow();
+      if (waits) { failure = { reason: 'offline' }; tries = 0; }
       var key = FAIL_TEXT_KEYS[failure.reason];
       updateMessageByLocalId(localId, {
         status: 'failed',
         failReason: failure.reason,
         failText: key ? t(key) : null,
+        autoTries: tries,
       }, onChange);
       if (callBridge.sendChanged) callBridge.sendChanged();
-      if (tries >= (failure.reason === 'server' ? 2 : MAX_AUTO_RESENDS)) return;
-      var wait = failure.wait;
-      if (failure.reason === 'offline') {
-        // Without a usable connection the resend waits for it (flushQueued);
-        // a request that failed while the connection looks up backs off.
-        if (!canSendNow()) return;
-        wait = Math.min(30, 3 * Math.pow(2, tries));
-      }
+      // Without a usable connection the resend waits for it (flushQueued); a
+      // request that failed while the connection looks up backs off.
+      if (waits || tries >= (failure.reason === 'server' ? 2 : MAX_AUTO_RESENDS)) return;
+      var wait = failure.reason === 'offline' ? Math.min(30, 3 * Math.pow(2, tries)) : failure.wait;
       if (!wait) return;
       scheduleAutoResend(localId, wait * 1000, onChange);
     }
@@ -5636,46 +5703,65 @@
       var msg = findByLocalId(localId);
       // Parked (a past conversation on screen): once its own is back.
       if (msg && parkedAt(localId) >= 0) { parked.due[localId] = 1; msg = null; }
-      if (!msg || msg.status !== 'failed' || !canSendNow()) { if (done) done(); return; }
+      if (!msg || msg.status !== 'failed' || !canSendNow()) {
+        // Due while the connection is away: it waits for it with the others.
+        if (msg && msg.status === 'failed') updateMessageByLocalId(localId, { failReason: 'offline', failText: t('msgFailOffline') }, onChange);
+        if (done) done();
+        return;
+      }
       updateMessageByLocalId(localId, { status: 'sending', autoTries: (msg.autoTries || 0) + 1 }, onChange);
       if (callBridge.sendChanged) callBridge.sendChanged(true);
       attemptSend(localId, msg.body, msg.attachmentId, msg.departmentId, msg.replyToMessageId, onChange, done);
     }
-    /**
-     * The connection is back: send what waited for it, one at a time and in
-     * the order it was written (the first may create the conversation the
-     * next one belongs to).
-     */
-    var flushing = 0;
-    function flushQueued(onChange) {
-      // One at a time; a request that never answers holds the queue 30 s at most.
-      if ((flushing && Date.now() - flushing < 30000) || !canSendNow()) return;
+    /** A message flushQueued sends once it can. */
+    function queued(m) {
+      return m.sender === 'visitor' && m.status === 'failed' && m.failReason === 'offline' && !!m.localId
+        && (m.autoTries || 0) < MAX_AUTO_RESENDS;
+    }
+    /** It failed, and goes again by itself: what was written after it goes after it. */
+    function stillWaits(m) {
+      return !!m && m.status === 'failed' && (queued(m) || !!autoResendTimers[m.localId]);
+    }
+    /** Whether a message written before `localId` (none: before a new one) waits, or is on its way from the queue. */
+    function earlierWaits(localId) {
       var arr = chatStore.get().messages;
-      var next = null;
-      for (var i = 0; i < arr.length; i++) {
-        var m = arr[i];
-        if (m.sender === 'visitor' && m.status === 'failed' && m.failReason === 'offline' && m.localId
-            && (m.autoTries || 0) < MAX_AUTO_RESENDS) { next = m; break; }
+      for (var i = 0; i < arr.length && arr[i].localId !== localId; i++) {
+        if (queued(arr[i]) || (flushing && arr[i].localId === flushing.id && arr[i].status === 'sending')) return true;
       }
+      return false;
+    }
+    /**
+     * A send can go: what waited for that goes, one at a time and in the
+     * order it was written (the first may create the conversation the next
+     * one belongs to). A request that never answers holds the rest 30 s.
+     */
+    var flushing = null; // { id }: the one on its way
+    function flushQueued(onChange) {
+      var arr = chatStore.get().messages;
+      // (One left in another conversation holds nothing here.)
+      if ((flushing && arr.some(function (m) { return m.localId === flushing.id; })) || !canSendNow()) return;
+      var next = arr.filter(queued)[0];
       if (!next) return;
-      flushing = Date.now();
+      var turn = flushing = { id: next.localId };
       clearAutoResend(next.localId);
-      autoResend(next.localId, onChange, function () {
-        flushing = 0;
-        var sent = findByLocalId(next.localId);
-        if (sent && sent.status !== 'failed') flushQueued(onChange);
-      });
+      function over() {
+        if (flushing !== turn) return;
+        flushing = null;
+        if (!stillWaits(findByLocalId(turn.id))) flushQueued(onChange);
+      }
+      setTimeout(over, 30000);
+      autoResend(next.localId, onChange, over);
     }
     /**
      * Whether a send may go to the network now. Online, yes. While the
      * connection is being made (first connect, reconnecting) it waits for it
-     * (flushQueued). Realtime switched off or given up ('offline') says
-     * nothing about the plain HTTP send, which is tried unless the browser
-     * itself reports no network.
+     * a moment (`direct`, the transport's). Realtime switched off or given
+     * up ('offline') says nothing about the plain HTTP send, which is tried
+     * unless the browser itself reports no network.
      */
     function canSendNow() {
       var c = transportStore.get().connectionState;
-      if (c === 'online') return true;
+      if (c === 'online' || transportStore.get().direct) return true;
       return c === 'offline' && !(typeof navigator !== 'undefined' && navigator.onLine === false);
     }
 
@@ -5695,6 +5781,7 @@
           return d && d.getSelectedId ? d.getSelectedId() : null;
         } catch (_) { return null; }
       })();
+      var goes = canSendNow() && !earlierWaits();
       messages.push({
         body: text,
         sender: 'visitor',
@@ -5709,11 +5796,11 @@
         // feedback and a retry action, rather than the message silently
         // vanishing — but never attempt the network call while there is no
         // usable connection.
-        // Without a usable connection it waits, said in words, and goes by
-        // itself once connected (flushQueued).
-        status: canSendNow() ? 'sending' : 'failed',
-        failReason: canSendNow() ? null : 'offline',
-        failText: canSendNow() ? null : t('msgFailOffline'),
+        // Without a usable connection, or after a message that waits, it
+        // waits too, said in words, and goes by itself (flushQueued).
+        status: goes ? 'sending' : 'failed',
+        failReason: goes ? null : 'offline',
+        failText: goes ? null : t('msgFailOffline'),
         localId: localId,
         // The composer's own department selector can change before a retry;
         // pin the value the visitor actually had at compose time so a
@@ -5723,7 +5810,7 @@
       chatStore.set({ messages: messages });
       onChange();
 
-      if (!canSendNow()) return;
+      if (!goes) { flushQueued(onChange); return; }
       attemptSend(localId, text, attachmentId, departmentId, replyToMessageId, onChange);
     }
 
@@ -5741,12 +5828,13 @@
         if (cs.messages[i].localId === localId) { msg = cs.messages[i]; break; }
       }
       if (!msg || msg.status !== 'failed') return;
-      if (!canSendNow()) {
-        // It goes in its turn with the others that wait (flushQueued), as
-        // soon as polling is up, whatever it failed for before; the visitor's
-        // own retry starts its count over.
+      if (!canSendNow() || earlierWaits(localId)) {
+        // It goes in its turn with the others that wait (flushQueued),
+        // whatever it failed for before; the visitor's own retry does not
+        // wait for the connection, and starts its count over.
         updateMessageByLocalId(localId, { failReason: 'offline', failText: t('msgFailOffline'), autoTries: 0 }, onChange);
-        if (transport.retryNow) transport.retryNow();
+        if (canSendNow()) flushQueued(onChange);
+        else if (transport.retryNow) transport.retryNow();
         return;
       }
       clearAutoResend(localId);
@@ -6018,6 +6106,7 @@
           })
           .then(function (data) {
             sending(false);
+            transport.sent(true);
             fallbackDraft = {};
             fallbackDrawn = null; // the next one is a new form
             var msgKey = (data && data.transitioning) ? 'fallbackSentTransitioning' : 'fallbackSent';
@@ -6098,6 +6187,7 @@
       sendMessage: sendMessage,
       resendMessage: resendMessage,
       flushQueued: flushQueued,
+      canSend: canSendNow,
       applySeen: applySeen,
       bootstrapHistory: bootstrapHistory,
       // P0-C / P0-3 — explicit thread selection. Loads exactly `cid`, never
@@ -8085,6 +8175,7 @@
     var transportStore = createStore({
       connectionState: 'idle',
       lastConnectionChange: 0,
+      direct: false, // no live connection yet, but a send may go (createTransport)
     });
     var identityStore = createStore({
       loaded: false,
@@ -9630,14 +9721,14 @@
 
     function syncAttachButton() {
       if (!attachBtn) return;
-      var conn = transportStore.get().connectionState;
+      var can = chatUI.canSend(); // a file goes by a plain request, as a message does
       var pState = presenceStore.get();
       // Away, the leave-a-message form owns a new human thread (it hides
       // the composer); a renderer feature's thread may hold files back (ext 'away').
       var availOk = pState.liveChatEnabled !== false && ext('away', 'attach') !== false;
       if (ext('locked')) availOk = false;
-      attachBtn.disabled = !(conn === 'online' && availOk);
-      if (micBtn && !recordingActive) micBtn.disabled = !(conn === 'online' && availOk);
+      attachBtn.disabled = !(can && availOk);
+      if (micBtn && !recordingActive) micBtn.disabled = !(can && availOk);
     }
     transportStore.subscribe(syncAttachButton);
     presenceStore.subscribe(syncAttachButton);
@@ -9733,8 +9824,7 @@
       if (locked) canSend = false;
       msgInput.disabled = !canSend;
       sendBtn.disabled = !canSend;
-      var waits = conn === 'connecting' || conn === 'reconnecting' ||
-        (conn === 'offline' && typeof navigator !== 'undefined' && navigator.onLine === false);
+      var waits = conn !== 'idle' && !chatUI.canSend();
       var tip = locked ? '' : !canSend ? t('chatUnavailableTip') : waits ? t('connectingComposerTip') : '';
       if (tip) {
         msgInput.setAttribute('title', tip);

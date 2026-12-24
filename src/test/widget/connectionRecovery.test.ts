@@ -4,8 +4,11 @@
  * real Centrifugo driver over a fake WebSocket, driven by the browser's own
  * `offline` / `online` / `visibilitychange` events.
  *
- *   - a subscription the driver never confirms, or a socket that never opens,
- *     does not hold the messages: polling takes over;
+ *   - a message does not wait for the live connection: after 3 s it goes over
+ *     plain HTTP, in the order written, once, and its thread is polled until
+ *     the driver is live; one that does not get through waits again;
+ *   - a subscription the driver never confirms, or a socket that never opens:
+ *     polling takes over (sooner in a page that never was live);
  *   - the network's return negotiates again, once however often it flaps,
  *     whether the socket outlived the gap or not, and the thread on screen is
  *     read again for what it missed;
@@ -87,16 +90,19 @@ interface Net {
   down?: () => boolean;
   /** GET /history and /poll get no answer. */
   silent?: () => boolean;
+  /** Answers POST /message (null: accepted into the conversation it names, else c-new). */
+  message?: () => ApiAnswer | Promise<ApiAnswer> | null;
 }
 
 /** A visitor on thread c1; every request fails while the browser is offline. */
-function start(net: Net = {}) {
+function start(net: Net = {}, conversations = [{ id: CID }], config?: Dict) {
   const realFetches: string[] = [];
   const h = boot({
     chat: 'real',
-    hint: { tab: 'chat', conversationId: CID },
-    conversations: [{ id: CID }],
-    api: (url) => {
+    hint: conversations.length ? { tab: 'chat', conversationId: CID } : undefined,
+    conversations,
+    config,
+    api: (url, init) => {
       realFetches.push(url);
       if (!online) return Promise.reject(new TypeError('Failed to fetch'));
       if (url.includes('/api/realtime/connect')) {
@@ -112,6 +118,12 @@ function start(net: Net = {}) {
       }
       if (url.includes('/api/widget/history')) return { body: { messages: net.history ? net.history() : [] } };
       if (url.includes('/api/widget/poll')) return { body: { conversation_id: CID, status: 'open', messages: [] } };
+      if (url.endsWith('/api/widget/message')) {
+        const own = net.message ? net.message() : null;
+        if (own) return own;
+        const asked = JSON.parse(String((init as RequestInit).body)) as Dict;
+        return { body: { conversation_id: asked.conversation_id || 'c-new', message_id: `srv-${String(asked.client_message_id)}` } };
+      }
       return undefined;
     },
   });
@@ -184,29 +196,129 @@ describe('a subscription the driver never confirms', () => {
 });
 
 describe('a realtime server that cannot be reached', () => {
-  it('the socket never opens (a network that blocks it): polling takes over and the waiting message goes', async () => {
+  it('the socket never opens (a network that blocks it): the message goes over HTTP within 3 s, once, and polling brings the answer', async () => {
     const s = start();
     FakeSocket.up = false;
-    await wait(3_000);
+    await wait(500);
     s.send('is anyone there?');
     await wait(500);
     expect(s.sent()).toEqual([]);
+    await wait(2_700);
+    expect(s.sent()).toEqual(['is anyone there?']);
+    await wait(5_000);
+    expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
     await wait(60_000);
     expect(s.sent()).toEqual(['is anyone there?']);
-    expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
     const sockets = FakeSocket.all.length;
     await wait(120_000);
     expect(FakeSocket.all).toHaveLength(sockets);
   });
 
-  it('"Try again" on a waiting message does not wait for it: polling takes over at once, every waiting message goes, in order', async () => {
+  it.each([['open', 11, 5], ['closed', 45, 25]])('never live in this page, the panel %s: polling takes over after about %i s', async (panel, sec, poll) => {
+    FakeSocket.up = false;
+    const s = start();
+    if (panel === 'open') s.h.runtime.open(); else s.h.runtime.close();
+    await wait(sec * 1000);
+    expect(s.count('/api/widget/poll')).toBe(0);
+    await wait(poll * 1000);
+    expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
+  });
+
+  it('a first message without a socket: the next ones go into its conversation, in the order written, each once', async () => {
+    FakeSocket.up = false;
+    const s = start({}, []);
+    await wait(300);
+    s.send('one');
+    s.send('two');
+    await wait(3_000);
+    s.send('three');
+    await wait(500);
+    expect(s.sent()).toEqual(['one', 'two', 'three']);
+    const bodies = s.h.posts.filter((p) => p.url.endsWith('/api/widget/message')).map((p) => p.body);
+    expect(bodies.map((b) => b.conversation_id)).toEqual([undefined, 'c-new', 'c-new']);
+    expect(new Set(bodies.map((b) => b.client_message_id)).size).toBe(3);
+  });
+
+  it('a message written behind one that waits goes after it, connection or not', async () => {
+    let refuse = true;
+    const s = start({ message: () => (refuse ? Promise.reject(new TypeError('Failed to fetch')) : null) });
+    await wait(500);
+    s.send('first');
+    await wait(500);
+    refuse = false;
+    s.send('second');
+    await wait(500);
+    expect(s.sent()).toEqual(['first', 'first', 'second']);
+  });
+
+  it('nothing gets through: it waits again, said in words, is tried less and less often, never given up, and goes once something does', async () => {
+    let refuse: 'network' | 503 | null = 'network';
+    const s = start({ message: () => (refuse === 'network' ? Promise.reject(new TypeError('Failed to fetch')) : refuse ? { status: 503 } : null) });
+    await wait(500);
+    FakeSocket.up = false;
+    FakeSocket.all[0].drop();
+    s.send('hello');
+    await wait(4_000);
+    expect(s.sent()).toHaveLength(1);
+    expect(s.h.body.textContent).toContain('هنوز ارسال نشده');
+    await wait(20_000);
+    refuse = 503;
+    await wait(16_000);
+    expect(s.sent().length).toBeLessThanOrEqual(4);
+    expect(s.h.body.textContent).toContain('هنوز ارسال نشده');
+    refuse = null;
+    await wait(40_000);
+    expect(s.h.body.textContent).not.toContain('هنوز ارسال نشده');
+  });
+
+  it('dropped in the middle of a chat: the message goes after 3 s, its thread is polled until the driver is live again', async () => {
+    const s = start();
+    await wait(500);
+    FakeSocket.up = false;
+    FakeSocket.all[0].drop();
+    await wait(1_000);
+    expect(s.count('/api/widget/poll')).toBe(0);
+    s.send('hello');
+    await wait(2_200);
+    expect(s.sent()).toEqual(['hello']);
+    await wait(9_000);
+    expect(s.count('/api/widget/poll')).toBeGreaterThan(0);
+    // The page is woken meanwhile: the answer is still waited for.
+    document.dispatchEvent(new Event('visibilitychange'));
+    const before = s.count('/api/widget/poll');
+    await wait(9_000);
+    expect(s.count('/api/widget/poll')).toBeGreaterThan(before);
+    FakeSocket.up = true;
+    await wait(30_000);
+    expect(FakeSocket.all.filter((w) => w.readyState === 1)).toHaveLength(1);
+    const live = s.count('/api/widget/poll');
+    await wait(60_000);
+    expect(s.count('/api/widget/poll')).toBe(live);
+  });
+
+  it('dropped, and nothing written: no poll before 45 s, and a file can be attached after 3 s', async () => {
+    const s = start({}, undefined, { attachments: { enabled: true, maxSizeBytes: 5_000_000, allowedMime: ['image/png'] } });
+    s.h.runtime.open();
+    await wait(500);
+    FakeSocket.up = false;
+    FakeSocket.all[0].drop();
+    await wait(1_000);
+    const attach = s.h.panel.querySelector<HTMLButtonElement>('[data-attach-btn]')!;
+    expect(attach.disabled).toBe(true);
+    await wait(3_000);
+    expect(attach.disabled).toBe(false);
+    await wait(39_000);
+    expect(s.count('/api/widget/poll')).toBe(0);
+  });
+
+  it('"Try again" on a waiting message does not wait for it: every waiting message goes at once, in order, and polling runs', async () => {
     const s = start();
     await wait(500);
     FakeSocket.up = false;
     FakeSocket.all[0].drop();
     s.send('first');
     s.send('second');
-    await wait(5_000);
+    await wait(1_000);
     expect(s.sent()).toEqual([]);
     const retry = s.h.panel.querySelectorAll<HTMLElement>('[data-msg-retry]');
     expect(retry.length).toBe(2);
@@ -234,16 +346,18 @@ describe('a realtime server that cannot be reached', () => {
     expect(s.sent()).toHaveLength(before + 1);
   });
 
-  it('"Try again" under the strict policy: the message goes on waiting', async () => {
+  it('under the strict policy (nothing but realtime delivers) a message goes too, and nothing polls', async () => {
     const strict = start({ policy: 'strict' });
     await wait(500);
     FakeSocket.up = false;
     FakeSocket.all[0].drop();
     strict.send('hello');
     await wait(2_000);
-    strict.h.panel.querySelector<HTMLElement>('[data-msg-retry]')!.click();
-    await wait(2_000);
     expect(strict.sent()).toEqual([]);
+    strict.h.panel.querySelector<HTMLElement>('[data-msg-retry]')!.click();
+    await wait(500);
+    expect(strict.sent()).toEqual(['hello']);
+    await wait(60_000);
     expect(strict.count('/api/widget/poll')).toBe(0);
   });
 
@@ -261,11 +375,9 @@ describe('a realtime server that cannot be reached', () => {
     await wait(500);
     FakeSocket.up = false;
     FakeSocket.all[0].drop();
-    s.send('meanwhile');
     await wait(20_000);
     FakeSocket.up = true;
     await wait(60_000);
-    expect(s.sent()).toEqual(['meanwhile']);
     expect(FakeSocket.all.filter((w) => w.readyState === 1)).toHaveLength(1);
     expect(s.count('/api/widget/poll')).toBe(0);
   });

@@ -68,9 +68,9 @@ export type OwnAccountDeletion = { ok: true } | { ok: false; error: 'owns_worksp
 
 /**
  * A person's own account, whole or not at all. The caller has checked who
- * asks. A refusal changes nothing; a failure throws and changes nothing but
- * their part of a live call. An account that is gone already is `ok`:
- * deleted is what was asked for.
+ * asks. A refusal, or a failure (which throws), changes nothing but their part
+ * of a live call. An account that is gone already is `ok`: deleted is what was
+ * asked for.
  */
 export async function deleteOwnAccount(config: ServerConfig, userId: string): Promise<OwnAccountDeletion> {
   const sb = getServiceClient(config);

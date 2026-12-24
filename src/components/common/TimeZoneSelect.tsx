@@ -35,10 +35,11 @@ export function TimeZoneSelect({ value, onChange, locale, labels, disabled, id }
   // The option Enter picks: the first match of what is typed, until the arrow
   // keys (or the pointer) move it. '' leaves the choice to cmdk (the first one).
   const [highlighted, setHighlighted] = useState('');
-  const entries = useMemo(() => timeZoneEntries(locale), [locale]);
+  // Naming every zone takes a moment: done when the list opens, not with the page.
+  const entries = useMemo(() => (open ? timeZoneEntries(locale) : []), [locale, open]);
   const byId = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries]);
   // A stored zone the browser does not list (an old alias) is still shown.
-  const selected = byId.get(value) ?? timeZoneEntries(locale, [value || 'UTC'])[0];
+  const selected = useMemo(() => timeZoneEntries(locale, [value || 'UTC'])[0], [locale, value]);
   const visible = useMemo(() => filterTimeZones(entries, query), [entries, query]);
   const suggested = useMemo(
     () => (query ? [] : [...new Set([browserTimeZone(), ...SUGGESTED_TIME_ZONES])]

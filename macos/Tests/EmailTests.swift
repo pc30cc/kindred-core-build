@@ -146,4 +146,42 @@ final class EmailTests: XCTestCase {
         drafts.failed(reply("hello"), in: "t1")
         XCTAssertEqual(drafts.take("t1")?.text, "newer")
     }
+
+    // MARK: Mails that did not go out
+
+    func testAMailThatFailedAfterItsMailboxWasGoneWaitsForTheNextOne() {
+        var unsent = UnsentMail()
+        unsent.keep(reply("to thread a"), for: "a", in: "w1")
+        XCTAssertNil(unsent.takeReply("b", in: "w1"))
+        XCTAssertNil(unsent.takeReply("a", in: "w2"))
+        XCTAssertEqual(unsent.takeReply("a", in: "w1")?.text, "to thread a")
+        XCTAssertNil(unsent.takeReply("a", in: "w1"))
+
+        // Two new mails that both failed are both there, one after the other, with what they were given.
+        unsent.keep(NewMailDraft(to: "a@x.example", bcc: "b@x.example", subject: "Offer", text: "first"), in: "w1")
+        unsent.keep(NewMailDraft(text: "second"), in: "w1")
+        XCTAssertNil(unsent.takeNew(in: "w2"))
+        let first = unsent.takeNew(in: "w1")
+        XCTAssertEqual(first?.text, "first")
+        XCTAssertEqual(first?.subject, "Offer")
+        XCTAssertEqual(first?.bcc, "b@x.example")
+        XCTAssertEqual(unsent.takeNew(in: "w1")?.text, "second")
+        XCTAssertNil(unsent.takeNew(in: "w1"))
+    }
+
+    func testTheMailboxOpenedNextSaysItOnce() {
+        var unsent = UnsentMail()
+        unsent.say("not sent", in: "w1")
+        XCTAssertNil(unsent.takeNotice(in: "w2"))
+        XCTAssertEqual(unsent.takeNotice(in: "w1"), "not sent")
+        XCTAssertNil(unsent.takeNotice(in: "w1"))
+    }
+
+    /// The line that says a new mail is kept names the button that brings it back.
+    func testTheKeptNewMailIsFoundBehindItsButton() {
+        for language in Language.allCases {
+            let s = Strings(language)
+            XCTAssertTrue(s["emailDraftKeptNew"].contains(s["newEmail"]), s["emailDraftKeptNew"])
+        }
+    }
 }

@@ -71,6 +71,45 @@ struct ReplyDrafts {
     }
 }
 
+/// A new email as its window has it.
+struct NewMailDraft {
+    var to = "", cc = "", bcc = "", subject = "", text = ""
+    var files: [OutgoingAttachment] = []
+}
+
+/// Mails that did not go out after the place they were written in was gone: a new one's window closed,
+/// the app's window closed, another workspace opened. They are the session's, not a mailbox's: the one
+/// opened next in that workspace hands them back.
+struct UnsentMail {
+    private var new: [(workspace: String, draft: NewMailDraft)] = []
+    private var replies: [(workspace: String, thread: String, draft: ReplyDraft)] = []
+    private var notices: [String: String] = [:]
+    /// What each mail goes out under until it is known to have gone. A day: one that failed waits in its
+    /// box until the operator comes back to it.
+    var ids = SendIds(keep: 86_400)
+
+    mutating func keep(_ draft: NewMailDraft, in workspace: String) { new.append((workspace, draft)) }
+
+    /// The new mail waiting longest, handed back once.
+    mutating func takeNew(in workspace: String) -> NewMailDraft? {
+        guard let i = new.firstIndex(where: { $0.workspace == workspace }) else { return nil }
+        return new.remove(at: i).draft
+    }
+
+    mutating func keep(_ draft: ReplyDraft, for thread: String, in workspace: String) { replies.append((workspace, thread, draft)) }
+
+    /// The reply of a thread waiting longest, handed back once.
+    mutating func takeReply(_ thread: String, in workspace: String) -> ReplyDraft? {
+        guard let i = replies.firstIndex(where: { $0.workspace == workspace && $0.thread == thread }) else { return nil }
+        return replies.remove(at: i).draft
+    }
+
+    /// What the mailbox is to say when it is opened next.
+    mutating func say(_ message: String, in workspace: String) { notices[workspace] = message }
+
+    mutating func takeNotice(in workspace: String) -> String? { notices.removeValue(forKey: workspace) }
+}
+
 /// The workspace mailbox (the web console's email inbox, and the Windows
 /// app's EmailPage): folders, search and pages of threads on the left; the
 /// open thread with reply, reply all and forward on the right; a window to
@@ -120,12 +159,13 @@ final class EmailModel {
     var replyAttachments: [OutgoingAttachment] = []
     private(set) var sending = false
     var notice: (severity: Banner.Severity, message: String)?
-    /// What each mail goes out under until it is known to have gone. A day: one that failed waits in its
-    /// box until the operator comes back to it.
-    @ObservationIgnored private var sendIds = SendIds(keep: 86_400)
 
     // A new email
     var composing = false
+    /// The compose window on show, if any: a mail's failure is said there only while it is still open.
+    @ObservationIgnored private(set) var composeWindow: UUID?
+    /// The app's window was closed or another workspace opened: this mailbox is not shown again.
+    @ObservationIgnored private var closed = false
 
     init(app: AppModel) {
         self.app = app
@@ -140,6 +180,8 @@ final class EmailModel {
     #endif
 
     func start() {
+        closed = false
+        if let ws = app.workspace, let said = app.unsentMail.takeNotice(in: ws.id) { notice = (.error, said) }
         guard poller == nil else { return }
         // A mailbox is not a chat: a minute between looks is plenty, and ⌘R is there.
         poller = Poller("email", interval: { 60 }) { [weak self] in try await self?.load() }
@@ -153,6 +195,12 @@ final class EmailModel {
         poller?.stop()
         poller = nil
         searchTask?.cancel()
+    }
+
+    /// The pages are let go: a mail still on its way has no box here to come back to.
+    func close() {
+        closed = true
+        stop()
     }
 
     func refresh() { poller?.kick() }
@@ -273,7 +321,7 @@ final class EmailModel {
         detail = nil
         detailError = nil
         // Half-written, or failed after the operator had moved on: a reply comes back in its own thread.
-        let kept = replyDrafts.take(id)
+        let kept = replyDrafts.take(id) ?? app.workspace.flatMap { app.unsentMail.takeReply(id, in: $0.id) }
         let draft = kept ?? ReplyDraft()
         replyText = draft.text
         replyAttachments = draft.attachments
@@ -428,8 +476,8 @@ final class EmailModel {
         mail += people.map { $0.joined(separator: ",") }
         mail += attachments.map { "\($0.filename) \($0.storageKey.hashValue)" }
         try await app.api.sendEmail(workspaceId: workspaceId, threadId: threadId, to: people[0], cc: people[1], bcc: people[2],
-                                    subject: subject, body: body, attachments: attachments, clientRequestId: sendIds.id(for: mail))
-        sendIds.sent(mail)
+                                    subject: subject, body: body, attachments: attachments, clientRequestId: app.unsentMail.ids.id(for: mail))
+        app.unsentMail.ids.sent(mail)
     }
 
     func sendReply(to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress]) {
@@ -442,12 +490,14 @@ final class EmailModel {
         let draft = ReplyDraft(mode: mode, text: replyText, attachments: replyAttachments, addresses: replyAddresses)
         let body = mode == .forward ? text + forwardedText() : text
         let staged = replyAttachments.compactMap(\.staged)
+        let subject = self.subject(for: mode)
+        let me = app.user?.id
         Task {
             defer { sending = false }
             do {
                 // A forward starts a new conversation with its new recipient.
                 try await send(workspaceId: ws.id, threadId: mode == .forward ? nil : threadId, to: to, cc: cc, bcc: bcc,
-                               subject: subject(for: mode), body: body, attachments: staged)
+                               subject: subject, body: body, attachments: staged)
                 // Only the thread it was written in: another one may be open, with its own draft, by now.
                 if selectedId == threadId {
                     replyText = ""
@@ -460,27 +510,65 @@ final class EmailModel {
                 poller?.kick()
             } catch {
                 Log.error("email reply", error)
-                if selectedId == threadId {
-                    notice = (.error, "\(s["emailSendFailed"]) — \(ErrorText.of(error, s))")
-                } else {
-                    // Written elsewhere: say so where the operator is, and give it back in its own thread.
-                    notice = (.error, "\(s["emailSendFailed"]) — \(ErrorText.of(error, s))")
+                guard me == app.user?.id else { return }
+                // Its own box still has it while its thread is open; left, it is given back there.
+                if closed {
+                    app.unsentMail.keep(draft, for: threadId, in: ws.id)
+                } else if selectedId != threadId {
                     replyDrafts.failed(draft, in: threadId)
                 }
+                let onShow = !closed && app.route == .email && selectedId == threadId
+                notSent(error, kept: onShow ? nil : s.get("emailDraftKept", "subject", subject), workspaceId: ws.id)
             }
         }
     }
 
-    /// A new email from the compose window. Returns nil when it went, else the words of the failure.
-    func sendNew(to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress], subject: String, body: String, attachments: [StagedEmailAttachment]) async -> String? {
+    /// Says that a mail did not go out: in the mailbox, and in a notification that leads back to it when
+    /// another section, or no window, is on show.
+    private func notSent(_ error: Error, kept: String?, workspaceId: String) {
+        let s = app.strings
+        let why = ErrorText.of(error, s)
+        let message = ["\(s["emailSendFailed"]) — \(why)", kept].compactMap { $0 }.joined(separator: "\n")
+        if closed { app.unsentMail.say(message, in: workspaceId) } else { notice = (.error, message) }
+        guard closed || app.route != .email, app.showsNotifications else { return }
+        app.notifier.show(title: s["emailSendFailed"], body: [why, kept].compactMap { $0 }.joined(separator: "\n"),
+                          silent: !app.settings.notificationSound, arguments: ["page": "email", "workspace": workspaceId])
+    }
+
+    /// The compose window opened: a new mail that did not go out after its own was closed is in it again.
+    func composeOpened(_ window: UUID) -> NewMailDraft? {
+        guard composeWindow != window else { return nil }
+        composeWindow = window
+        return app.workspace.flatMap { app.unsentMail.takeNew(in: $0.id) }
+    }
+
+    /// It closed, or its section was left with it.
+    func composeClosed(_ window: UUID) {
+        guard composeWindow == window else { return }
+        composeWindow = nil
+        composing = false
+    }
+
+    /// A new email from the compose window. Returns the words of a failure while that window is open;
+    /// one that fails after it closed is kept for the next.
+    func sendNew(_ draft: NewMailDraft, from window: UUID) async -> String? {
         guard let ws = app.workspace else { return app.strings["offlineBody"] }
+        let me = app.user?.id
         do {
-            try await send(workspaceId: ws.id, threadId: nil, to: to, cc: cc, bcc: bcc, subject: subject, body: body, attachments: attachments)
+            try await send(workspaceId: ws.id, threadId: nil,
+                           to: EmailAddress.parse(draft.to), cc: EmailAddress.parse(draft.cc), bcc: EmailAddress.parse(draft.bcc),
+                           subject: draft.subject.trimmingCharacters(in: .whitespaces),
+                           body: draft.text.trimmingCharacters(in: .whitespacesAndNewlines),
+                           attachments: draft.files.compactMap(\.staged))
             poller?.kick()
             return nil
         } catch {
             Log.error("email send", error)
-            return "\(app.strings["emailSendFailed"]) — \(ErrorText.of(error, app.strings))"
+            if !closed, composeWindow == window { return "\(app.strings["emailSendFailed"]) — \(ErrorText.of(error, app.strings))" }
+            guard me == app.user?.id else { return nil }
+            app.unsentMail.keep(draft, in: ws.id)
+            notSent(error, kept: app.strings["emailDraftKeptNew"], workspaceId: ws.id)
+            return nil
         }
     }
 

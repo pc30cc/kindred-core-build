@@ -4,7 +4,7 @@
  * so a word of a question must never pass for small talk.
  */
 import { describe, expect, it } from 'vitest';
-import { isPlainSmallTalk } from '../../../server/services/ai-agent/smallTalk.js';
+import { asksNothing, isPlainSmallTalk } from '../../../server/services/ai-agent/smallTalk.js';
 
 describe('plain small talk', () => {
   it.each([
@@ -15,6 +15,11 @@ describe('plain small talk', () => {
     'Merhaba', 'MERHABA', 'İyi günler', 'iyi aksamlar', 'Teşekkürler', 'çok teşekkür ederim', 'sağ olun', 'Hoşça kalın', 'tamam', 'Evet', 'HAYIR', 'çok güzel',
     '👍', '?', '!!', '',
   ])('%s', (text) => { expect(isPlainSmallTalk(text)).toBe(true); });
+});
+
+describe('small talk that leaves nothing open', () => {
+  it.each(['Hello there!', 'ok thanks', 'No, thanks', 'سلام خوبی؟', 'باشه ممنون', 'نه مرسی', 'Teşekkürler', 'tamam', '👍'])('%s', (text) => { expect(asksNothing(text)).toBe(true); });
+  it.each(['yes please', 'Sure!', 'بله', 'آره، ممنون', 'EVET', 'Merhaba, kargo ne kadar?'])('not "%s"', (text) => { expect(asksNothing(text)).toBe(false); });
 });
 
 describe('a message with something to look up', () => {

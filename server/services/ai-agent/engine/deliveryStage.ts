@@ -19,6 +19,7 @@ import { checkGenerationFreshness, freshnessMeta } from '../freshness.js';
 import { persistWorkingMemory } from '../workingMemory.js';
 import { markGuidanceConsumed } from '../guidance.js';
 import { publishOperatorEvent } from '../../realtime/publish.js';
+import { undeliveredReplyOutcome } from './helpers.js';
 import type { MaybeRunInput, MaybeRunResult } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
@@ -100,20 +101,16 @@ export async function runDeliveryStage(
     });
     if (!freshDelivery.fresh) {
       decisionTimeline.push(`stale_${freshDelivery.reason}`);
+      const outcome = undeliveredReplyOutcome(freshDelivery.reason, { modelHandedOff: handoffExecuted, canAutoReply: true });
       const staleRunId = await logRun(config, {
         workspaceId, conversationId, visitorMessageId,
-        runType: 'auto_reply', mode: settings.mode, status: 'skipped',
+        ...outcome.row, mode: settings.mode,
         inputText: question, outputText: aiResult.text,
-        skipReason: `stale_${freshDelivery.reason || 'superseded'}`,
         provider: aiResult.provider, model: aiResult.model,
         kbArticleIds: kbIds, confidence: strategy.confidence,
-        metadata: { ...baseRuntimeMeta(), ...freshnessMeta(freshDelivery), locale, language: languageMeta },
+        metadata: { ...baseRuntimeMeta(), ...freshnessMeta(freshDelivery), ...outcome.metadata, locale, language: languageMeta },
       });
-      return {
-        ran: false, action: 'skipped',
-        reason: `stale_${freshDelivery.reason || 'superseded'}`,
-        runId: staleRunId || undefined,
-      };
+      return { ...outcome.result, runId: staleRunId || undefined };
     }
     // The run row is created in a provisional `failed` state with zero credits.
     // It is promoted to `replied` (and billed) ONLY after the visitor-facing

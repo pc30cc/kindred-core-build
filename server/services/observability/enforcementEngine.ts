@@ -15,6 +15,8 @@
  *   • Honors per-rule cooldown_seconds and a max_concurrent platform cap.
  *   • Idempotent: never starts a duplicate action while another from the
  *     same rule is already active.
+ *   • Honors an admin's override: an action they ended is not started again
+ *     for the breach or the alerts that were there when they did.
  *   • Fail-open: never throws.
  */
 
@@ -154,7 +156,9 @@ export async function runEnforcementCycle(
         }
 
         ruleById.set(rule.id, rule);
+        const overridden = await loadOverrides(config, rule);
         for (const at of rule.actions_json || []) {
+          if ((overridden.get(at) ?? 0) >= matched.began_at) continue;
           candidates.push({
             rule_id: rule.id,
             rule_slug: rule.slug,
@@ -267,10 +271,27 @@ interface RuleMatch {
   trigger_payload: Record<string, unknown>;
 }
 
+/** When an admin last ended each action of the rule (ms), by action type. */
+async function loadOverrides(config: ServerConfig, rule: EnforcementRule): Promise<Map<string, number>> {
+  const { data, error } = await getServiceClient(config)
+    .from('auto_action_events')
+    .select('action_type, ended_at')
+    .eq('trigger_rule_slug', rule.slug)
+    .eq('state', 'overridden')
+    .order('ended_at', { ascending: false })
+    .limit(50);
+  if (error) throw new Error(error.message);
+  const latest = new Map<string, number>();
+  for (const row of (data || []) as { action_type: string; ended_at: string }[]) {
+    if (!latest.has(row.action_type)) latest.set(row.action_type, Date.parse(row.ended_at));
+  }
+  return latest;
+}
+
 async function evaluateRule(
   config: ServerConfig,
   rule: EnforcementRule,
-): Promise<RuleMatch | null> {
+): Promise<(RuleMatch & { began_at: number }) | null> {
   const sb = getServiceClient(config);
 
   if (rule.trigger_type === 'slo_breach') {
@@ -279,7 +300,7 @@ async function evaluateRule(
     if (!sloSlug) return null;
     const { data } = await sb
       .from('slo_breach_events')
-      .select('id, slo_slug, scope_type, scope_key, consecutive_breaches')
+      .select('id, slo_slug, scope_type, scope_key, consecutive_breaches, first_breach_at')
       .eq('slo_slug', sloSlug)
       .eq('state', 'open')
       .gte('consecutive_breaches', minBreaches)
@@ -295,6 +316,7 @@ async function evaluateRule(
         breach_event_id: data.id,
         consecutive_breaches: data.consecutive_breaches,
       },
+      began_at: Date.parse(data.first_breach_at),
     };
   }
 
@@ -312,16 +334,20 @@ async function evaluateRule(
     const minCritical = Math.max(1, Number(rule.condition_json?.min_critical_in_window || 5));
     const windowSec = Math.max(60, Number(rule.condition_json?.window_seconds || 600));
     const since = new Date(Date.now() - windowSec * 1000).toISOString();
-    const { count } = await sb
+    const { data: newest, count } = await sb
       .from('alert_events')
-      .select('id', { count: 'exact', head: true })
+      .select('fired_at', { count: 'exact' })
       .gte('fired_at', since)
-      .eq('severity', 'critical');
-    if ((count || 0) < minCritical) return null;
+      .eq('severity', 'critical')
+      .order('fired_at', { ascending: false })
+      .limit(minCritical);
+    const oldestNeeded = (newest || [])[minCritical - 1];
+    if (!oldestNeeded) return null;
     return {
       scope_type: 'platform',
       scope_key: 'platform',
       trigger_payload: { critical_count: count, window_seconds: windowSec },
+      began_at: Date.parse(oldestNeeded.fired_at),
     };
   }
 

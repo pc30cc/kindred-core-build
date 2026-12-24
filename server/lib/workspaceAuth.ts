@@ -19,6 +19,7 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { isGlobalAdmin } from '../middleware/adminBypass.js';
 import { keepFailureTexts } from '../middleware/failureAnswers.js';
+import { watchAdminRequest } from '../services/adminTrail.js';
 import * as sessions from '../services/auth/sessions.js';
 import { verifyOriginForMutation, validateSessionToken } from '../services/auth/sessions.js';
 import { rememberRequestSession } from '../services/auth/requestSession.js';
@@ -285,7 +286,10 @@ export async function authorizeWorkspaceAccessFor(
   return seatLocked ? { userId, isAdmin: false, role, seatLocked: true } : { userId, isAdmin: false, role };
 }
 
-/** Platform super-admin gate (`has_role(uid,'admin')`). */
+/**
+ * Platform super-admin gate (`has_role(uid,'admin')`). A writing request that
+ * then succeeds leaves a row in the change trail (services/adminTrail.ts).
+ */
 export async function requirePlatformAdmin(req: AuthRequest, res: AuthResponse): Promise<string | null> {
   const userId = await requireUser(req, res);
   if (!userId) return null;
@@ -294,6 +298,7 @@ export async function requirePlatformAdmin(req: AuthRequest, res: AuthResponse):
     return null;
   }
   keepFailureTexts(req);
+  watchAdminRequest(req, res, userId);
   return userId;
 }
 

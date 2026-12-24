@@ -42,7 +42,7 @@ vi.mock('../../../server/supabase.js', () => ({
         },
         then: (ok: (r: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(ok),
       };
-      for (const m of ['select', 'eq', 'is', 'in', 'order', 'limit', 'update', 'neq', 'not']) q[m] = () => q;
+      for (const m of ['select', 'eq', 'is', 'in', 'order', 'limit', 'update', 'upsert', 'neq', 'not']) q[m] = () => q;
       return q;
     },
   }),
@@ -86,10 +86,11 @@ describe('what a Super Admin did to an account', () => {
     ['blocked', () => as('post', '/block-user', { userId: USER, blocked: true }), {}],
     ['unblocked', () => as('post', '/block-user', { userId: USER, blocked: false }), {}],
     ['password_set', () => as('post', '/change-password', { userId: USER, newPassword: PASSWORD }), {}],
+    ['email_verified', () => as('post', `/users/${USER}/email-verification`, { verified: true }), {}],
     ['email_changed', () => profile({ email: 'other@example.com' }), { old_value: { email: 'p•••@example.com' }, new_value: { email: 'o•••@example.com' } }],
   ])('%s: one row, who and whom, and no secret', async (action, run, change) => {
     expect((await run()).status).toBe(200);
-    expect(state.audit).toEqual([{ workspace_id: null, user_id: ADMIN, action: `admin.user.${action}`, entity_type: 'user', entity_id: USER, ...change }]);
+    expect(state.audit).toEqual([{ workspace_id: null, user_id: ADMIN, action: `admin.user.${action}`, entity_type: 'user', entity_id: USER, ip_address: expect.any(String), ...change }]);
     expect(JSON.stringify(state.audit)).not.toMatch(/a-new-password-1|the-hash|one-time-token|person@|other@/);
   });
 

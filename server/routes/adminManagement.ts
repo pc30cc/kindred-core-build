@@ -24,7 +24,7 @@ import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { isAiRoutingProtectedKey } from '../../shared/ai/modelRouting.js';
-import { insertAuditLogRows, recordAdminChange } from '../services/auditLog.js';
+import { insertAuditLogRows, markChangeRecorded, recordAdminChange, recordAudit } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
@@ -164,8 +164,17 @@ adminManagementRouter.get('/users/:userId/roles', async (req, res) => {
 
 const roleSchema = z.object({ role: z.enum(['admin', 'moderator', 'user']) });
 
+/** A platform role given or taken, for the change trail: who, whom, which. */
+const recordRole = (req: Request, actorId: string, action: 'granted' | 'revoked', userId: string, role: string) =>
+  recordAudit(serverConfigOf(req), getServiceClient(serverConfigOf(req)), {
+    workspace_id: null, user_id: actorId, action: `admin.user_role.${action}`, entity_type: 'user', entity_id: userId,
+    old_value: action === 'revoked' ? { role } : null, new_value: action === 'granted' ? { role } : null,
+    ip_address: req.ip?.slice(0, 64) || null,
+  });
+
 adminManagementRouter.post('/users/:userId/roles', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   const parsed = roleSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const config = serverConfigOf(req);
@@ -175,6 +184,7 @@ adminManagementRouter.post('/users/:userId/roles', async (req, res) => {
     .upsert({ user_id: req.params.userId, role: parsed.data.role }, { onConflict: 'user_id,role' });
   if (error) return res.status(500).json({ error: error.message });
   invalidateGlobalAdminCache(req.params.userId);
+  await recordRole(req, actorId, 'granted', req.params.userId, parsed.data.role);
   return res.json({ success: true });
 });
 
@@ -196,6 +206,7 @@ adminManagementRouter.delete('/users/:userId/roles/:role', async (req, res) => {
     const code = String(data?.error ?? 'role_not_removed');
     return res.status(code === 'forbidden' ? 403 : 409).json({ error: code, code });
   }
+  await recordRole(req, actorId, 'revoked', req.params.userId, req.params.role);
   // Their open connections were joined with this role's rights.
   void disconnectMember(config, req.params.userId);
   return res.json({ success: true });
@@ -246,6 +257,8 @@ adminManagementRouter.delete('/users/:userId', async (req, res) => {
       entity_id: userId,
       new_value: { job_id: data.job?.id },
     });
+  } else {
+    markChangeRecorded(); // when the job under way was asked for
   }
 
   return res.status(202).json({ started: data.started, job: data.job });
@@ -440,6 +453,8 @@ adminManagementRouter.delete('/workspaces/:workspaceId', async (req, res) => {
       entity_id: workspaceId,
       new_value: { job_id: data.job?.id, slug: data.job?.workspace_slug, name: data.job?.workspace_name },
     });
+  } else {
+    markChangeRecorded(); // when the job under way was asked for
   }
 
   return res.status(202).json({ started: data.started, job: data.job });
@@ -1035,6 +1050,14 @@ adminManagementRouter.put('/platform-settings', async (req, res) => {
     before: signupPlan(existing),
     after: signupPlan(savedSettings),
   });
+  await recordAdminChange(serverConfigOf(req), sb, {
+    actorId,
+    ip: req.ip,
+    action: 'admin.platform_settings.updated',
+    entityType: 'platform_settings',
+    before: { ...(existing as object | null), ...signupPlan(null) },
+    after: { ...(savedSettings as object | null), ...signupPlan(null) },
+  });
   return res.json({ success: true, settings: savedSettings });
 });
 
@@ -1094,12 +1117,13 @@ adminManagementRouter.get('/platform-branding-localized', async (req, res) => {
 });
 
 adminManagementRouter.put('/platform-domains', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   const parsed = platformDomainsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
-  const { data: existing } = await sb.from('platform_domains').select('id').limit(1).maybeSingle();
+  const { data: existing } = await sb.from('platform_domains').select('*').limit(1).maybeSingle();
   const { data, error } = existing
     ? await sb
         .from('platform_domains')
@@ -1110,6 +1134,9 @@ adminManagementRouter.put('/platform-domains', async (req, res) => {
     : await sb.from('platform_domains').insert(payload).select().maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
   invalidatePlatformHosts();
+  await recordAdminChange(serverConfigOf(req), sb, {
+    actorId, ip: req.ip, action: 'admin.platform_domains.updated', entityType: 'platform_domains', before: existing, after: data,
+  });
   return res.json({ domains: data });
 });
 
@@ -1292,7 +1319,8 @@ adminManagementRouter.put('/panel-theme', async (req, res) => {
 const featureFlagUpdateSchema = z.object({ enabled: z.boolean() });
 
 adminManagementRouter.patch('/feature-flags/:id', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   const parsed = featureFlagUpdateSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
@@ -1305,6 +1333,11 @@ adminManagementRouter.patch('/feature-flags/:id', async (req, res) => {
     .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
   if (!data) return res.status(404).json({ error: 'Flag not found' });
+  const flag = data as { id: string; key: string; enabled: boolean };
+  await recordAdminChange(serverConfigOf(req), sb, {
+    actorId, ip: req.ip, action: 'admin.feature_flag.updated', entityType: 'feature_flag', entityId: flag.id,
+    before: null, after: { enabled: flag.enabled }, about: { key: flag.key },
+  });
   return res.json({ flag: data });
 });
 
@@ -1559,7 +1592,8 @@ adminManagementRouter.put('/runtime-config/:key', async (req, res) => {
     .eq('key', req.params.key)
     .maybeSingle();
   if (readError) return res.status(500).json({ error: readError.message });
-  const value = keepStoredRuntimeSecrets((stored as { value?: unknown } | null)?.value ?? null, body.value);
+  const storedValue = (stored as { value?: unknown } | null)?.value ?? null;
+  const value = keepStoredRuntimeSecrets(storedValue, body.value);
   const { error } = await sb
     .from('app_runtime_config')
     .upsert(
@@ -1567,6 +1601,10 @@ adminManagementRouter.put('/runtime-config/:key', async (req, res) => {
       { onConflict: 'key' },
     );
   if (error) return res.status(500).json({ error: error.message });
+  await recordAdminChange(config, sb, {
+    actorId, ip: req.ip, action: 'admin.runtime_config.updated', entityType: 'app_runtime_config',
+    before: storedValue, after: value, about: { key: req.params.key },
+  });
   if (WIDGET_INPUT_RUNTIME_KEYS.has(req.params.key)) publishCacheInvalidation(['all']);
   return res.json({ success: true });
 });

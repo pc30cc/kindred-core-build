@@ -93,7 +93,7 @@ function errorMessage(err: unknown, fallback: string): string {
  */
 async function auditOnUser(
   req: Request,
-  action: 'login_as' | 'blocked' | 'unblocked' | 'password_set' | 'email_changed',
+  action: 'login_as' | 'blocked' | 'unblocked' | 'password_set' | 'email_changed' | 'email_verified' | 'email_unverified',
   userId: string,
   change: { old_value?: Record<string, unknown>; new_value?: Record<string, unknown> } = {},
 ): Promise<void> {
@@ -104,6 +104,7 @@ async function auditOnUser(
     action: `admin.user.${action}`,
     entity_type: 'user',
     entity_id: userId,
+    ip_address: req.ip?.slice(0, 64) || null,
     ...change,
   });
 }
@@ -617,6 +618,7 @@ adminRouter.post('/users/:userId/email-verification', async (req, res) => {
       { onConflict: 'user_id' },
     );
     if (error) return res.status(400).json({ error: error.message });
+    await auditOnUser(req, verified ? 'email_verified' : 'email_unverified', userId);
 
     res.json({ success: true, verified });
   } catch (err: unknown) {

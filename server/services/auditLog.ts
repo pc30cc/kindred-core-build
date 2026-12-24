@@ -2,7 +2,9 @@
  * COMPLIANCE — the single choke point for `audit_logs` writes from
  * TypeScript.
  *
- * Twelve producers append here: conversation/audit pairs, commerce, privacy,
+ * What a platform admin changes always leaves a row (services/adminTrail.ts);
+ * the producers here write a fuller one of their own, which then stands for
+ * the request: conversation/audit pairs, commerce, privacy,
  * phone verification, the admin call-recording legal-hold surfaces, what a
  * Super Admin does to an account (deletion, block, password, address, "Login
  * as user"), the widget debug-mode toggle, the Map & Geo admin surface,
@@ -18,12 +20,35 @@
  * no-op, so callers that inspect `error` never surface a spurious failure to
  * a user for a row the operator asked not to keep.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import type { ServerConfig } from '../config.js';
 import type { ServiceClient } from '../supabase.js';
 import { isPlainObject, isSecretField, redactRuntimeConfigValue } from '../lib/secretRedaction.js';
 
 export type AuditLogRow = Record<string, unknown>;
+
+/** The request under way, and whether a row about it was written. */
+const inProgress = new AsyncLocalStorage<{ recorded: boolean }>();
+
+const OWN_ROW = Symbol('changeInProgress');
+
+/** Runs the rest of a request, so that its own row is told from none. Mounted once, in server/index.ts, before the routes. */
+export function withChangeInProgress(req: object, next: () => void): void {
+  const own = { recorded: false };
+  (req as { [OWN_ROW]?: { recorded: boolean } })[OWN_ROW] = own;
+  inProgress.run(own, next);
+}
+
+export function changeInProgress(req: object): { recorded: boolean } | undefined {
+  return (req as { [OWN_ROW]?: { recorded: boolean } })[OWN_ROW];
+}
+
+/** The request's own row is written: by insertAuditLogRows, or by a database function whose caller says so here. */
+export function markChangeRecorded(): void {
+  const own = inProgress.getStore();
+  if (own) own.recorded = true;
+}
 
 /**
  * Mirrors PostgREST's own `{ error }` result so call sites keep whatever
@@ -37,6 +62,7 @@ export async function insertAuditLogRows(
 ): Promise<{ error: { message: string } | null }> {
   if (config.complianceAuditLoggingEnabled === false) return { error: null };
   const { error } = await sb.from('audit_logs').insert(rows);
+  if (!error) markChangeRecorded();
   return { error: error ? { message: error.message } : null };
 }
 

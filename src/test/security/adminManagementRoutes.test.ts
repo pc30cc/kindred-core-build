@@ -21,6 +21,10 @@ interface ThenableResult<T> {
   then: (resolve: (v: { data: T; error: { message: string } | null }) => void) => void;
 }
 interface UpdateBuilder extends ThenableResult<null> {
+  is: (col: string, val: unknown) => UpdateBuilder;
+  select: (cols?: string) => UpdateBuilder;
+  maybeSingle: () => Promise<{ data: Row | null; error: null }>;
+  single: () => Promise<{ data: Row | null; error: null }>;
   eq: (col: string, val: unknown) => UpdateBuilder;
 }
 interface InsertBuilder extends ThenableResult<Row> {
@@ -61,14 +65,14 @@ vi.mock('../../../server/supabase.js', () => ({
         limit() { return builder; },
         maybeSingle: async () => {
           const matched = rows.filter((r) => filters.every((f) => f(r)));
-          return { data: matched[0] ?? null, error: null };
+          return { data: matched[0] ? { ...matched[0] } : null, error: null };
         },
         single: async () => {
           const matched = rows.filter((r) => filters.every((f) => f(r)));
           return { data: matched[0] ?? null, error: matched.length ? null : { message: 'no rows' } };
         },
         upsert(row) {
-          const idx = rows.findIndex((r) => r.user_id === row.user_id && r.role === row.role);
+          const idx = rows.findIndex((r) => r.user_id === row.user_id && r.role === row.role && r.key === row.key);
           if (idx >= 0) Object.assign(rows[idx], row);
           else rows.push({ id: crypto.randomUUID(), ...row });
           return Promise.resolve({ error: null });
@@ -101,6 +105,14 @@ vi.mock('../../../server/supabase.js', () => ({
               for (const r of matched) Object.assign(r, patch);
               resolve({ data: null, error: null });
             },
+            is(col, val) { return updateBuilder.eq(col, val); },
+            select: () => updateBuilder,
+            maybeSingle: async () => {
+              const matched = rows.filter((r) => scoped.every((f) => f(r)));
+              for (const r of matched) Object.assign(r, patch);
+              return { data: matched[0] ? { ...matched[0] } : null, error: null };
+            },
+            single: () => updateBuilder.maybeSingle(),
           };
           return updateBuilder;
         },
@@ -501,6 +513,34 @@ describe('workspace deletion — async, storage-aware enqueue', () => {
       workspace_id: null, user_id: ADMIN_USER, action: 'admin.workspace.deletion_requested', entity_type: 'workspace', entity_id: WS_A,
       new_value: { job_id: db.workspace_deletion_jobs[0].id, slug: 'acme', name: 'Acme' },
     });
+  });
+
+  it('roles, platform settings, addresses, flags and provider settings leave a row with what changed, never a key', async () => {
+    db.audit_logs = [];
+    db.platform_settings = [{ id: 'p1', signup_enabled: true, signup_default_plan_mode: 'free' }];
+    db.platform_domains = [{ id: 'd1', app_base_url: 'https://old.test' }];
+    db.feature_flags = [{ id: 'f1', key: 'widget', enabled: true, workspace_id: null }];
+    db.app_runtime_config = [{ key: 'default_cdn_provider', value: { provider_name: 'bunny', config: { api_key: 'the-old-key' } } }];
+    const at = (path: string) => `/api/admin/management${path}`;
+    expect((await call('POST', at(`/users/${ORDINARY_USER}/roles`), 'admin-token', { role: 'moderator' })).status).toBe(200);
+    expect((await call('DELETE', at(`/users/${ORDINARY_USER}/roles/moderator`), 'admin-token')).status).toBe(200);
+    expect((await call('PUT', at('/platform-settings'), 'admin-token', { signup_enabled: false })).status).toBe(200);
+    expect((await call('PUT', at('/platform-domains'), 'admin-token', { app_base_url: 'https://new.test' })).status).toBe(200);
+    expect((await call('PATCH', at('/feature-flags/f1'), 'admin-token', { enabled: false })).status).toBe(200);
+    expect((await call('PUT', at('/runtime-config/default_cdn_provider'), 'admin-token', {
+      value: { provider_name: 'cloudflare', config: { api_key: 'the-new-key' } },
+    })).status).toBe(200);
+
+    expect(db.audit_logs).toMatchObject([
+      { action: 'admin.user_role.granted', entity_id: ORDINARY_USER, new_value: { role: 'moderator' } },
+      { action: 'admin.user_role.revoked', entity_id: ORDINARY_USER, old_value: { role: 'moderator' } },
+      { action: 'admin.platform_settings.updated', old_value: { signup_enabled: true }, new_value: { signup_enabled: false } },
+      { action: 'admin.platform_domains.updated', old_value: { app_base_url: 'https://old.test' }, new_value: { app_base_url: 'https://new.test' } },
+      { action: 'admin.feature_flag.updated', new_value: { key: 'widget', enabled: false } },
+      { action: 'admin.runtime_config.updated', new_value: { key: 'default_cdn_provider', provider_name: 'cloudflare', config: { api_key: 'changed' } } },
+    ]);
+    for (const row of db.audit_logs) expect(row.user_id).toBe(ADMIN_USER);
+    expect(JSON.stringify(db.audit_logs)).not.toMatch(/the-(old|new)-key/);
   });
 
   it('a non-admin cannot trigger workspace deletion', async () => {

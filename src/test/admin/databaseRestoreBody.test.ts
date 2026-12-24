@@ -42,6 +42,7 @@ vi.mock('../../../server/services/auth/sessions.js', async (importOriginal) => (
 
 const { jsonBodyGate } = await import('../../../server/middleware/bodyGate.js');
 const { bytesOutsideJsonStrings, jsonBodyParser, JSON_STRUCTURE_LIMIT } = await import('../../../server/middleware/bodyParsers.js');
+const { withChangeInProgress } = await import('../../../server/services/auditLog.js');
 const { adminRouter } = await import('../../../server/routes/admin.js');
 
 const app = express();
@@ -50,6 +51,7 @@ app.use((req, _res, next) => {
   next();
 });
 app.use(cookieParser(), jsonBodyGate(), jsonBodyParser());
+app.use((req, _res, next) => withChangeInProgress(req, next));
 app.use('/api/admin', adminRouter);
 const server = http.createServer(app).listen(0);
 afterAll(() => { server.close(); });

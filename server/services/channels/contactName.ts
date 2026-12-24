@@ -60,7 +60,9 @@ export async function applyLookedUpName(
       .eq('workspace_id', input.workspaceId)
       .maybeSingle();
     const contact = data as { name: string | null; metadata: Metadata } | null;
-    if (error || !contact || !isBareChannelName(contact.name, contact.metadata?.channel_user_id)) return;
+    const channelUserId = contact?.metadata?.channel_user_id;
+    // Without the number the contact was made anonymous meanwhile.
+    if (error || !contact || !channelUserId || !isBareChannelName(contact.name, channelUserId)) return;
 
     const username = text(input.username).replace(/^@+/, '');
     const name = (text(input.name) || (username && `@${username}`)).slice(0, 120);

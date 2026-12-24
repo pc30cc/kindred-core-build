@@ -95,6 +95,7 @@ suite('what the routes answer to a request they cannot carry out', () => {
     app.use('/api/visitor-intel', (await import('../../../server/routes/visitors.js')).visitorsAdminRouter);
     app.use('/api/workspace-departments', (await import('../../../server/routes/workspaceDepartments.js')).workspaceDepartmentsRouter);
     app.use('/api/workspaces', (await import('../../../server/routes/workspaceSmartRules.js')).workspaceSmartRulesRouter);
+    app.use('/api/workspaces', (await import('../../../server/routes/workspaces.js')).workspacesRouter);
     // As in server/index.ts: what a handler rejects with.
     app.use(((_err, _req, res, _next) => { res.status(500).json({ error: 'Internal server error' }); }) as express.ErrorRequestHandler);
     for (const id of [owner, superAdmin]) {
@@ -528,5 +529,23 @@ suite('what the routes answer to a request they cannot carry out', () => {
       expectAnswer(await send('post', url, { workspace_id: ws, ...body }), 400, 'invalid_body');
     }
     expectAnswer(await send('post', url, { workspace_id: ws, lookback_days: 7, limit: 100, force: false }), 200);
+  });
+
+  it('a workspace without a branding row reads the defaults, and its first save writes the row', async () => {
+    const url = `/api/workspaces/${ws}/branding`;
+    const row = () => q(`SELECT workspace_id, support_email, primary_color FROM public.workspace_branding WHERE workspace_id = $1`, [ws]);
+    await q(`DELETE FROM public.workspace_branding WHERE workspace_id = $1`, [ws]);
+    const read = await send('get', url);
+    expectAnswer(read, 200);
+    expect(read.body.branding).toMatchObject({ workspace_id: ws, primary_color: '#3B82F6', logo_url: null, contact_info: {} });
+    expect(await row()).toEqual([]);
+    // The row is the route's workspace, whatever the body names.
+    const saved = await send('patch', url, { support_email: 'help@example.com', workspace_id: unknown });
+    expectAnswer(saved, 200);
+    expect(await row()).toEqual([{ workspace_id: ws, support_email: 'help@example.com', primary_color: '#3B82F6' }]);
+    // The defaults read before are the new row's own.
+    expect(saved.body.branding).toMatchObject({ ...read.body.branding, support_email: 'help@example.com' });
+    expectAnswer(await send('patch', url, { primary_color: '#112233' }), 200);
+    expect(await row()).toEqual([{ workspace_id: ws, support_email: 'help@example.com', primary_color: '#112233' }]);
   });
 });

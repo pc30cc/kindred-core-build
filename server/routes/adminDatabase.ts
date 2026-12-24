@@ -19,6 +19,7 @@ import { LARGE_JSON_BODY_LIMIT } from '../middleware/bodyParsers.js';
 import { getServiceClient } from '../supabase.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
+import { recordAudit } from '../services/auditLog.js';
 import {
   describeTargetError,
   fetchSchemaStatements,
@@ -66,6 +67,27 @@ function serverConfigOf(req: Request): ServerConfig {
 const scopeSchema = z.object({
   scope: z.enum(['data', 'full']).default('data'),
 });
+
+/**
+ * One row for a purge or a restore: who, when, what, and how many rows of
+ * which table. Both empty the change trail itself, so it is written once they
+ * are done, as the first row of what comes after.
+ */
+async function recordMaintenance(
+  req: Request, sb: SupabaseClient, actorId: string,
+  action: string, about: Record<string, unknown>, rowsByTable: Record<string, number>,
+): Promise<void> {
+  await recordAudit(serverConfigOf(req), sb, {
+    workspace_id: null,
+    user_id: actorId,
+    action,
+    entity_type: 'database',
+    entity_id: null,
+    old_value: null,
+    new_value: { ...about, rows: Object.values(rowsByTable).reduce((n, x) => n + Number(x), 0), rows_by_table: rowsByTable },
+    ip_address: req.ip?.slice(0, 64) || null,
+  });
+}
 
 // ─── Backup (streamed table-by-table as downloadable JSON) ───────────────
 // A single admin_export_database() call serialises the whole database in one
@@ -214,12 +236,16 @@ adminDatabaseRouter.post('/restore', async (req, res) => {
   });
   if (error) return res.status(500).json({ error: error.message });
   // Rows the file holds twice, and rows whose parent it does not hold (331).
-  const { schema = null, skipped = {}, adjusted = {} } = (data ?? {}) as {
-    schema?: unknown; skipped?: Record<string, number>; adjusted?: Record<string, number>;
+  const { schema = null, restored = {}, skipped = {}, adjusted = {} } = (data ?? {}) as {
+    schema?: unknown; restored?: Record<string, number>; skipped?: Record<string, number>; adjusted?: Record<string, number>;
   };
   if (Object.keys({ ...skipped, ...adjusted }).length > 0) {
     console.warn('[admin-database] restore: rows not loaded as they were:', JSON.stringify({ skipped, adjusted }));
   }
+  await recordMaintenance(req, sb, actorId, 'admin.database.restored', {
+    backup_taken_at: typeof payload.exported_at === 'string' ? payload.exported_at.slice(0, 40) : null,
+    with_structure: hasStructure && !schemaKept,
+  }, restored);
   res.json({ ok: true, result: data, schema, schemaKept });
 });
 
@@ -240,6 +266,8 @@ adminDatabaseRouter.post('/purge', async (req, res) => {
     _scope: parsed.data.scope,
   });
   if (error) return res.status(500).json({ error: error.message });
+  await recordMaintenance(req, sb, actorId, 'admin.database.purged', { scope: parsed.data.scope },
+    (data as { rows_deleted?: Record<string, number> } | null)?.rows_deleted ?? {});
   res.json({ ok: true, result: data });
 });
 

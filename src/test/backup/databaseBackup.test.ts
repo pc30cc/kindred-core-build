@@ -135,6 +135,12 @@ vi.mock('../../../server/services/storage/index.js', () => ({
     objects.set(req.fileKey, Buffer.from(req.data));
     return { success: true, fileKey: req.fileKey };
   },
+  // A backup is never sent twice: the mirrors are marked as behind.
+  uploadPlatformFile: async (_config: unknown, _c: unknown, req: { fileKey: string; data: Buffer; mirror?: string }) => {
+    expect(req.mirror).toBe('mark');
+    objects.set(req.fileKey, Buffer.from(req.data));
+    return { success: true, fileKey: req.fileKey };
+  },
   downloadWithConfig: async (_c: unknown, key: string) =>
     objects.has(key) ? { success: true, data: objects.get(key) } : { success: false, error: 'not found' },
   deleteWithConfig: async (_c: unknown, key: string) => ({ success: objects.delete(key) }),

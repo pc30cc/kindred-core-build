@@ -31,6 +31,8 @@ import {
 } from '@/lib/api';
 import { ConfirmRemoveDialog } from './ConfirmRemoveDialog';
 import { SettingsUnread } from './SettingsUnread';
+import { refusalText } from '@/lib/refusedFields';
+import { readableError } from '@/lib/errorText';
 
 const VERIFY_TEMPLATE_PATTERN = /^[A-Za-z0-9]{1,64}$/;
 
@@ -85,10 +87,13 @@ const RUNTIME_VENDORS: readonly RuntimeVendor[] = ['kavenegar', 'smsir', 'telnyx
  * Telnyx (Telnyx Verify) in the International edition. Should an edition have
  * none, the panel says plainly that SMS is not available.
  */
-export function AdminSmsProviderPanel() {
+export function AdminSmsProviderPanel({ onChanged }: {
+  /** A save or a removal was stored: the overview that names who serves reads again. */
+  onChanged?: () => void;
+} = {}) {
   const { allowsProvider } = useEdition();
   const { t } = useTranslation();
-  if (RUNTIME_VENDORS.some((v) => allowsProvider(v))) return <AdminSmsProviderCard />;
+  if (RUNTIME_VENDORS.some((v) => allowsProvider(v))) return <AdminSmsProviderCard onChanged={onChanged} />;
   return (
     <Card data-sms-unavailable>
       <CardHeader>
@@ -104,7 +109,7 @@ export function AdminSmsProviderPanel() {
   );
 }
 
-export function AdminSmsProviderCard() {
+export function AdminSmsProviderCard({ onChanged }: { onChanged?: () => void } = {}) {
   const { toast } = useToast();
   const { t, locale } = useTranslation();
   const { edition, allowsProvider } = useEdition();
@@ -190,8 +195,8 @@ export function AdminSmsProviderCard() {
     } else if (vendor === 'kavenegar') {
       if (!VERIFY_TEMPLATE_PATTERN.test(verifyTemplate)) {
         toast({
-          title: 'Invalid verification template',
-          description: 'Letters and digits only — no spaces or underscores.',
+          title: t('adminProviders.smsErrors.templateInvalid'),
+          description: t('adminProviders.smsErrors.templateInvalidHint'),
           variant: 'destructive',
         });
         return;
@@ -199,24 +204,24 @@ export function AdminSmsProviderCard() {
     } else {
       if (!LINE_NUMBER_PATTERN.test(lineNumber.trim())) {
         toast({
-          title: 'Invalid line number',
-          description: 'The SMS.ir line number must contain digits only.',
+          title: t('adminProviders.smsErrors.lineInvalid'),
+          description: t('adminProviders.smsErrors.lineInvalidHint'),
           variant: 'destructive',
         });
         return;
       }
       if (!/^[0-9]{1,15}$/.test(verifyTemplateId.trim()) || Number(verifyTemplateId.trim()) <= 0) {
         toast({
-          title: 'Invalid template ID',
-          description: 'The SMS.ir verification template ID must be a positive number.',
+          title: t('adminProviders.smsErrors.templateIdInvalid'),
+          description: t('adminProviders.smsErrors.templateIdInvalidHint'),
           variant: 'destructive',
         });
         return;
       }
       if (!PARAMETER_NAME_PATTERN.test(normalizeParameterName(verifyParameterName))) {
         toast({
-          title: 'Invalid parameter name',
-          description: 'Letters, digits and underscores only. Paste the template placeholder with or without its # delimiters — #code# and code both work.',
+          title: t('adminProviders.smsErrors.parameterInvalid'),
+          description: t('adminProviders.smsErrors.parameterInvalidHint'),
           variant: 'destructive',
         });
         return;
@@ -224,11 +229,11 @@ export function AdminSmsProviderCard() {
     }
     if (!keyKept && !apiKey.trim()) {
       toast({
-        title: 'API key required',
+        title: t('adminProviders.smsErrors.keyRequired'),
         description:
           info?.hasApiKey && info.providerName !== vendor
-            ? 'Switching vendors requires a new API key.'
-            : 'An API key must be provided the first time this provider is saved.',
+            ? t('adminProviders.smsErrors.keyRequiredSwitch')
+            : t('adminProviders.smsErrors.keyRequiredFirst'),
         variant: 'destructive',
       });
       return;
@@ -264,13 +269,15 @@ export function AdminSmsProviderCard() {
             },
       );
       setInfo(next);
+      // The providers' overview says who serves: it reads again.
+      onChanged?.();
       setApiKey('');
       setDialogOpen(false);
       toast({ title: 'SMS provider saved' });
     } catch (err) {
       toast({
-        title: 'Could not save SMS provider',
-        description: err instanceof Error ? err.message : 'Unknown error',
+        title: t('adminProviders.smsErrors.saveFailed'),
+        description: refusalText(err, t, t('adminProviders.smsErrors.refused')),
         variant: 'destructive',
       });
     } finally {
@@ -287,7 +294,7 @@ export function AdminSmsProviderCard() {
       setTestResult({
         success: false,
         provider: info?.providerName ?? 'unknown',
-        error: err instanceof Error ? err.message : 'Connection test failed',
+        error: refusalText(err, t, t('adminProviders.smsErrors.testFailed')),
       });
     } finally {
       setTesting(false);
@@ -298,12 +305,13 @@ export function AdminSmsProviderCard() {
     setRemoving(true);
     try {
       setInfo(await adminDeleteSmsProvider());
+      onChanged?.();
       setTestResult(null);
       toast({ title: 'SMS provider removed' });
     } catch (err) {
       toast({
-        title: 'Could not remove SMS provider',
-        description: err instanceof Error ? err.message : 'Unknown error',
+        title: t('adminProviders.smsErrors.removeFailed'),
+        description: refusalText(err, t, t('settings.errors.generic')),
         variant: 'destructive',
       });
     } finally {
@@ -453,7 +461,7 @@ export function AdminSmsProviderCard() {
                   </div>
                 ) : (
                   <span className="flex items-center gap-1">
-                    <XCircle className="h-3 w-3" /> {testResult.error ?? 'Connection failed'}
+                    <XCircle className="h-3 w-3" /> {testResult.error ? readableError(testResult.error, t('adminProviders.smsErrors.testFailed')) : t('adminProviders.smsErrors.testFailed')}
                   </span>
                 )}
               </div>

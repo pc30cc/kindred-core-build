@@ -193,6 +193,13 @@ suite('291 — the content of every sent email template (real PostgreSQL)', () =
     }
   });
 
+  it('each row can be saved as it is: it has what its mail is useless without, and names nothing unknown', async () => {
+    const { templateVariableProblems } = await import('../../../server/services/email/templateCatalog.js');
+    for (const r of await rows('slug = ANY($1)', [SLUGS])) {
+      expect(templateVariableProblems(r.slug, r), `${r.edition}/${r.slug}/${r.locale}`).toEqual([]);
+    }
+  });
+
   it('the Persian rows are written in Persian letters, with the half-space where it belongs', async () => {
     for (const r of await rows(`slug = ANY($1) AND locale = 'fa'`, [SLUGS])) {
       const all = `${r.subject}\n${r.html_body}\n${r.text_body ?? ''}`;

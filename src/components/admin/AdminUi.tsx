@@ -331,7 +331,7 @@ export function AdminPanel({
   /** Content runs edge to edge (a table, a list). */
   flush?: boolean;
   className?: string;
-  children: ReactNode;
+  children?: ReactNode;
   testId?: string;
 }) {
   return (

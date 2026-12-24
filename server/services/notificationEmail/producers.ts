@@ -29,6 +29,7 @@ import { blockedAccounts } from '../auth/blockedAccounts.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
 import { ANON_CONTACT_NAME } from '../widget/anonymousContact.js';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject.js';
+import { readAllPages } from '../privacy/pagedRead.js';
 
 function sb(config: ServerConfig) {
   return getServiceClient(config);
@@ -986,6 +987,22 @@ export async function fanOutAnnouncements(
     if (budget <= 0) break;
   }
   return out;
+}
+
+/**
+ * How many operators an announcement sent now is for, by the same rule as
+ * its fan-out: each person once, not one suspended everywhere, and not one
+ * who turned announcements off. Null when that cannot be read.
+ */
+export async function countAnnouncementRecipients(config: ServerConfig): Promise<number | null> {
+  const members = await readAllPages<{ user_id: string }>((from, to) => sb(config)
+    .from('workspace_members').select('user_id').is('suspended_at', null).order('id', { ascending: true }).range(from, to));
+  const optedOut = await readAllPages<{ user_id: string }>((from, to) => sb(config)
+    .from('user_email_notification_prefs').select('user_id').eq('product_updates', false).order('user_id', { ascending: true }).range(from, to));
+  if (members.error || optedOut.error) return null;
+  const people = new Set(members.data.map((row) => String(row.user_id)));
+  for (const row of optedOut.data) people.delete(String(row.user_id));
+  return people.size;
 }
 
 async function cancelAnnouncement(config: ServerConfig, id: string): Promise<void> {

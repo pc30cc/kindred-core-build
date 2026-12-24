@@ -29,6 +29,7 @@ import {
 } from '@/lib/admin-enforcement-api';
 import { AlertTriangle, GitMerge, History, ListChecks, Play, Power, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { refusalText } from '@/lib/refusedFields';
 
 function fmtTime(iso: string, locale: string): string {
   return new Date(iso).toLocaleString(locale);
@@ -80,7 +81,9 @@ export default function EnforcementPanel() {
     onError: (e: Error) =>
       toast({
         title: t('admin.observability.enforcement.updateFailed' as TranslationKey),
-        description: e.message,
+        description: refusalText(e, t, t('settings.errors.generic'), {
+          max_concurrent: t('admin.observability.enforcement.safety.maxConcurrent' as TranslationKey),
+        }),
         variant: 'destructive',
       }),
   });
@@ -94,7 +97,11 @@ export default function EnforcementPanel() {
     onError: (e: Error) =>
       toast({
         title: t('admin.observability.enforcement.ruleUpdateFailed' as TranslationKey),
-        description: e.message,
+        description: refusalText(e, t, t('settings.errors.generic'), {
+          cooldown_seconds: t('admin.observability.enforcement.rules.cooldown' as TranslationKey),
+          ttl_seconds: t('admin.observability.enforcement.rules.ttl' as TranslationKey),
+          priority: t('admin.observability.enforcement.rules.priority' as TranslationKey),
+        }),
         variant: 'destructive',
       }),
   });
@@ -188,9 +195,11 @@ export default function EnforcementPanel() {
                   defaultValue={flags.max_concurrent}
                   className="mt-2"
                   onBlur={(e) => {
-                    const v = parseInt(e.target.value, 10);
+                    const field = e.currentTarget;
+                    const v = parseInt(field.value, 10);
                     if (Number.isFinite(v) && v !== flags.max_concurrent) {
-                      flagsMut.mutate({ max_concurrent: v });
+                      // What was not saved does not stay in the field.
+                      flagsMut.mutate({ max_concurrent: v }, { onError: () => { field.value = String(flags.max_concurrent); } });
                     }
                   }}
                 />
@@ -340,9 +349,10 @@ export default function EnforcementPanel() {
                         max={86_400}
                         defaultValue={r.cooldown_seconds}
                         onBlur={(e) => {
-                          const v = parseInt(e.target.value, 10);
+                          const field = e.currentTarget;
+                          const v = parseInt(field.value, 10);
                           if (Number.isFinite(v) && v !== r.cooldown_seconds) {
-                            ruleMut.mutate({ id: r.id, patch: { cooldown_seconds: v } });
+                            ruleMut.mutate({ id: r.id, patch: { cooldown_seconds: v } }, { onError: () => { field.value = String(r.cooldown_seconds); } });
                           }
                         }}
                       />
@@ -357,9 +367,10 @@ export default function EnforcementPanel() {
                         max={86_400}
                         defaultValue={r.ttl_seconds}
                         onBlur={(e) => {
-                          const v = parseInt(e.target.value, 10);
+                          const field = e.currentTarget;
+                          const v = parseInt(field.value, 10);
                           if (Number.isFinite(v) && v !== r.ttl_seconds) {
-                            ruleMut.mutate({ id: r.id, patch: { ttl_seconds: v } });
+                            ruleMut.mutate({ id: r.id, patch: { ttl_seconds: v } }, { onError: () => { field.value = String(r.ttl_seconds); } });
                           }
                         }}
                       />
@@ -374,9 +385,10 @@ export default function EnforcementPanel() {
                         max={1000}
                         defaultValue={r.priority}
                         onBlur={(e) => {
-                          const v = parseInt(e.target.value, 10);
+                          const field = e.currentTarget;
+                          const v = parseInt(field.value, 10);
                           if (Number.isFinite(v) && v !== r.priority) {
-                            ruleMut.mutate({ id: r.id, patch: { priority: v } });
+                            ruleMut.mutate({ id: r.id, patch: { priority: v } }, { onError: () => { field.value = String(r.priority); } });
                           }
                         }}
                       />

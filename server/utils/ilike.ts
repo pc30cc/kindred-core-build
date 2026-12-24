@@ -5,5 +5,10 @@
  * "any one character".
  */
 export function ilikeExact(value: string): string {
-  return value.replace(/[\\%_]/g, (c) => `\\${c}`).replace(/\*/g, '_');
+  return likeLiteral(value).replace(/\*/g, '_');
+}
+
+/** Typed text inside a LIKE pattern: `\`, `%` and `_` stand for themselves. */
+export function likeLiteral(value: string): string {
+  return value.replace(/[\\%_]/g, (c) => `\\${c}`);
 }

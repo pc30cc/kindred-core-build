@@ -30,6 +30,7 @@ import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
 import { realtimeAdminApi, type RealtimeAdminConfig } from '@/lib/realtime-admin-api';
 import { RealtimeTopologyTab } from './RealtimeTopologyTab';
+import { refusalText } from '@/lib/refusedFields';
 
 const SECRET_PLACEHOLDER = '••••••••';
 
@@ -252,7 +253,18 @@ function RealtimeConfigDialog({
       onOpenChange(false);
     },
     onError: (err: Error) => {
-      toast({ title: 'Save failed', description: err.message, variant: 'destructive' });
+      toast({
+        title: 'Save failed',
+        description: refusalText(err, t, t('settings.errors.generic'), {
+          ws_url: 'Public WebSocket URL',
+          api_url: 'Server-to-Server API URL',
+          connect_timeout_ms: 'Connect TO (ms)',
+          subscribe_timeout_ms: 'Subscribe TO (ms)',
+          token_ttl_seconds: 'Token TTL (s)',
+          load_balancer_ws_url: t('admin.realtimeTopology.lbUrl'),
+        }),
+        variant: 'destructive',
+      });
     },
   });
 

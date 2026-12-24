@@ -62,6 +62,21 @@ describe('alert rules', () => {
   });
 });
 
+describe('a refused value', () => {
+  it('is said by the field\'s name, and the field shows the saved one again', async () => {
+    answers['PATCH /api/admin/alerts/rules/r1'] = { status: 400, body: { error: 'Invalid input', fields: [{ field: 'window_seconds', code: 'too_small', limit: 60 }] } };
+    show(<AlertsPanel />);
+    const span = await screen.findByDisplayValue('300') as HTMLInputElement;
+    fireEvent.change(span, { target: { value: '5' } });
+    fireEvent.blur(span);
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: words.alerts.updateFailed,
+      description: `${words.alerts.windowSeconds}: The smallest value accepted is 60.`,
+    })));
+    expect(span.value).toBe('300');
+  });
+});
+
 describe('the alert webhook', () => {
   const saveButton = () => screen.getByRole('button', { name: words.alerts.saveWebhook });
   const switchOf = () => screen.getAllByRole('switch').at(-1)!;

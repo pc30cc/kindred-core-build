@@ -106,7 +106,7 @@ export const realtimeAdminApi = {
     if (!res.ok) {
       // A refused topology names what is wrong with it: say so, not only "refused".
       const reasons = Array.isArray(json.preflight?.errors) ? json.preflight.errors.join('; ') : '';
-      throw new Error([json.error || `Save failed: ${res.status}`, reasons].filter(Boolean).join(': '));
+      throw Object.assign(new Error([json.error || `Save failed: ${res.status}`, reasons].filter(Boolean).join(': ')), { status: res.status, body: json });
     }
     return json.config as RealtimeAdminConfig;
   },
@@ -161,7 +161,10 @@ export const realtimeAdminApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(node),
     });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Add node failed');
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(body.error || 'Add node failed'), { status: res.status, body });
+    }
   },
 
   async updateNode(id: string, patch: Partial<CentrifugoNodeRecord>): Promise<void> {
@@ -171,7 +174,10 @@ export const realtimeAdminApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Update node failed');
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(body.error || 'Update node failed'), { status: res.status, body });
+    }
   },
 
   async removeNode(id: string): Promise<void> {

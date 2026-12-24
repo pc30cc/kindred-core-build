@@ -33,6 +33,7 @@ import {
   type CentrifugoNodeRow,
 } from '@/lib/realtime-admin-api';
 import { ConfirmRemoveDialog } from './ConfirmRemoveDialog';
+import { refusalText } from '@/lib/refusedFields';
 
 const MODES: CentrifugoDeploymentMode[] = ['single_memory', 'app_routed_redis', 'load_balanced_redis'];
 
@@ -80,7 +81,12 @@ export function RealtimeTopologyTab({
       if (successMsg) toast({ title: successMsg });
       reload();
     } catch (err) {
-      toast({ title: t('admin.realtimeTopology.actionFailed'), description: (err as Error).message, variant: 'destructive' });
+      toast({ title: t('admin.realtimeTopology.actionFailed'), description: refusalText(err, t, t('settings.errors.generic'), {
+        name: t('admin.realtimeTopology.nodeName'),
+        weight: t('admin.realtimeTopology.weight'),
+        ws_url: 'WebSocket URL',
+        api_url: 'API URL',
+      }), variant: 'destructive' });
     } finally {
       setBusy(null);
     }

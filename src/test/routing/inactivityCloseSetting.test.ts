@@ -136,6 +136,15 @@ describe('PATCH /api/widget-settings/platform/config: the switch and the default
     expect(platform()).toMatchObject({ inactivity_close_enabled: false, inactivity_close_default_hours: 6 });
   });
 
+  it('the widget addresses are https ones; one stored before stays until it is edited', async () => {
+    platform().widget_api_base_url = 'old value';
+    const no = await patchPlatform({ widget_loader_base_url: 'javascript:x', widget_api_base_url: 'old value' });
+    expect(no).toMatchObject({ status: 400, body: { fields: [{ field: 'widget_loader_base_url', code: 'https_address' }] } });
+    expect(platform().widget_loader_base_url).toBeUndefined();
+    const yes = await patchPlatform({ widget_loader_base_url: 'https://cdn.example.com', widget_api_base_url: 'old value' });
+    expect(yes.status).toBe(200);
+  });
+
   it('before migration 284: 409 inactivity_close_migration_required, the other settings still saved alone', async () => {
     state.db.missingColumns = { widget_platform_settings: ['inactivity_close_enabled', 'inactivity_close_default_hours'] };
     expect(await patchPlatform({ inactivity_close_enabled: true })).toMatchObject({ status: 409, body: { error: 'inactivity_close_migration_required' } });

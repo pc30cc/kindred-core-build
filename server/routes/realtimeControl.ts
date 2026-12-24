@@ -30,6 +30,7 @@ import { runFailoverTickOnce } from '../services/realtime/failoverTicker.js';
 import { recordRealtimeProviderAudit } from '../services/realtime/providerAudit.js';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { errorMessage } from '../lib/errorMessage.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const realtimeControlRouter = Router();
 
@@ -143,7 +144,7 @@ realtimeControlRouter.put('/', async (req, res) => {
     if (!parsed.success) {
       return res
         .status(400)
-        .json({ error: 'Invalid payload', details: parsed.error.flatten() });
+        .json({ error: 'Invalid payload', details: parsed.error.flatten(), fields: refusedFieldsOf(parsed.error) });
     }
     const prev = await readControlPlane(config);
     const merged: RealtimeControlPlaneConfig = { ...prev, ...parsed.data } as RealtimeControlPlaneConfig;

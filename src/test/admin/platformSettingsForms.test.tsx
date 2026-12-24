@@ -53,6 +53,8 @@ vi.mock('@/lib/platformPublicConfig', async (orig) => ({
   ...(await orig<typeof import('@/lib/platformPublicConfig')>()),
   usePlatformPublicConfig: () => ({ data: { region: { region_mode: 'iran' }, brand_assets: null } }),
 }));
+const verification = vi.hoisted(() => ({ data: undefined as { readiness: { pepperConfigured: boolean } } | undefined }));
+vi.mock('@/hooks/useVerificationAdmin', () => ({ useVerificationOverview: () => verification }));
 vi.mock('@/hooks/use-toast', () => ({ toast: () => undefined }));
 vi.mock('@/i18n', () => ({
   useI18n: () => ({ locale: 'en', dir: 'ltr', t: (key: string) => key, setLocale: () => undefined }),
@@ -70,7 +72,7 @@ vi.mock('@/components/ui/select', () => ({
   SelectTrigger: () => null,
   SelectValue: () => null,
   SelectContent: ({ children }: { children: ReactNode }) => <>{children}</>,
-  SelectItem: ({ value, children }: { value: string; children: ReactNode }) => <option value={value}>{children}</option>,
+  SelectItem: ({ value, disabled, children }: { value: string; disabled?: boolean; children: ReactNode }) => <option value={value} disabled={disabled}>{children}</option>,
 }));
 
 const AdminBrandingPage = (await import('@/pages/admin/BrandingPage')).default;
@@ -183,6 +185,17 @@ describe('saving one of several', () => {
     fireEvent.click(saves()[0]);
     await waitFor(() => expect(srv.puts.at(-1)).toEqual({ signup_enabled: false }));
   });
+});
+
+describe('the sign-up code', () => {
+  const GENERAL = 'admin.brandingPage.settings.general';
+  it.each([[undefined, false], [{ readiness: { pepperConfigured: true } }, false], [{ readiness: { pepperConfigured: false } }, true]])(
+    'is offered unless the server cannot make one (%j)', async (data, off) => {
+      verification.data = data;
+      show(<CoreSettingsPage />);
+      expect((await screen.findByText<HTMLOptionElement>(`${GENERAL}.signupMethodOtp`, { selector: 'option' })).disabled).toBe(off);
+      expect(screen.queryByText(`${GENERAL}.signupMethodOtpUnavailable`) !== null).toBe(off);
+    });
 });
 
 describe('a change made while a save runs', () => {

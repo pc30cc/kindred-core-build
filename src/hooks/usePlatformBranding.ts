@@ -173,7 +173,6 @@ export interface PlatformDomains {
   // same URL keep looking legitimate.
   public_base_url: string | null;
   help_center_base_url: string | null;
-  email_base_url: string | null;
   created_at: string | null;
   updated_at: string | null;
 }

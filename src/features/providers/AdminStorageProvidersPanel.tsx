@@ -38,6 +38,7 @@ import {
   type AdminStoragePoolDto, type AdminStorageProviderDto, type AdminStorageSyncReport,
 } from '@/lib/storage-providers-api';
 import { getSchemaForEdition, type ProviderVendor } from './schemas';
+import { vendorInLanguage } from './schemaWords';
 import { useEdition } from '@/hooks/useEdition';
 import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
@@ -153,13 +154,13 @@ function SyncProgressView({ run }: { run: SyncRun }) {
 }
 
 export function AdminStorageProvidersPanel() {
-  const { t, dir } = useI18n();
+  const { t, dir, locale } = useI18n();
   const rtl = dir === 'rtl';
   const qc = useQueryClient();
   // The International edition lists no Iranian storage vendor (schemas.ts).
   const { edition } = useEdition();
   const schema = getSchemaForEdition('storage', edition);
-  const vendors = useMemo(() => schema?.vendors ?? [], [schema]);
+  const vendors = useMemo(() => (schema?.vendors ?? []).map((v) => vendorInLanguage(v, locale)), [schema, locale]);
 
   const [selected, setSelected] = useState<string>((vendors.find((v) => !v.comingSoon) ?? vendors[0])?.name ?? '');
   const [busy, setBusy] = useState<string | null>(null);
@@ -233,7 +234,16 @@ export function AdminStorageProvidersPanel() {
         description: t('adminProviders.storage.promotedDesc', { vendor: vars.name }),
       });
     },
-    onError,
+    onError: (err: Error) => {
+      // Something reached the primary alone since the page read the pool: show
+      // the mirror as it is, and say what promoting it now would leave behind.
+      if (err instanceof StorageProviderApiError && err.reason === 'not_synchronized') {
+        qc.invalidateQueries({ queryKey: POOL_KEY });
+        setForcePromoteOpen(true);
+        return;
+      }
+      onError(err);
+    },
   });
 
   const remove = useMutation({

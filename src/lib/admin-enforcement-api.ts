@@ -114,7 +114,7 @@ async function send<T>(path: string, method: string, body?: any): Promise<T> {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(typeof data.error === 'string' ? data.error : `Request failed: ${res.status}`);
+    throw Object.assign(new Error(typeof data.error === 'string' ? data.error : `Request failed: ${res.status}`), { status: res.status, body: data });
   }
   return res.json();
 }

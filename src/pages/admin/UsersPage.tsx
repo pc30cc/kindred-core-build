@@ -63,6 +63,7 @@ import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { copyText } from '@/lib/clipboard';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isolateLtr } from '@/lib/bidi';
 import UserBillingAccountsCard from '@/components/admin/UserBillingAccountsCard';
 import {
   assignExpiresAt, assignExpiryPrefill, assignmentQuestion, paidPeriodWarnings, planName, runningPeriod, runningPeriodText, type ExpiryPrefill,
@@ -79,8 +80,20 @@ import {
   MessageSquare, Trash2, Pencil, X, ChevronRight, ChevronLeft, MoreHorizontal,
   ShieldCheck, UserX, ImageOff, Fingerprint, Plus, SearchX, AlertTriangle, ArrowUpDown, PhoneOff,
 } from 'lucide-react';
+import { refusedFieldsText } from '@/lib/refusedFields';
 
 type AppRole = 'admin' | 'moderator' | 'user';
+
+/** What is never done to one's own account, or to the last platform admin, in words. */
+const ACCOUNT_REFUSALS: Record<string, TranslationKey> = {
+  cannot_block_self: 'admin.users.cannotBlockSelf',
+  cannot_delete_self: 'admin.users.cannotDeleteSelf',
+  cannot_remove_own_admin: 'admin.users.cannotRemoveOwnAdmin',
+  last_platform_admin: 'admin.users.lastPlatformAdmin',
+};
+function accountRefusal(err: { code?: unknown; body?: { code?: unknown } } | null): TranslationKey | undefined {
+  return ACCOUNT_REFUSALS[String(err?.code ?? err?.body?.code)];
+}
 type BadgeVariant = 'secondary' | 'destructive' | 'outline';
 interface LoginAttempt {
   id: string;
@@ -619,7 +632,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       toast.success(result.blocked ? t('admin.users.userBlocked') : t('admin.users.userUnblocked'));
       refetchStatus();
     } catch (err) {
-      toast.error(err.message || t('admin.users.blockFailed'));
+      const refusal = accountRefusal(err);
+      toast.error(refusal ? t(refusal) : err.message || t('admin.users.blockFailed'));
     } finally {
       setBlockLoading(false);
     }
@@ -687,7 +701,12 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       toast.error(
         err.code === 'email_in_use' ? t('admin.users.emailInUse')
           : err.code === 'invalid_email' ? t('auth.emailInvalid')
-            : settingsErrorMessage(err, t),
+            : refusedFieldsText(err, t, {
+              full_name: t('admin.users.fullNameLabel'),
+              company_name: t('admin.users.company'),
+              website_domain: t('admin.users.website'),
+              preferred_locale: t('admin.users.preferredLocale'),
+            }) ?? settingsErrorMessage(err, t),
       );
     } finally {
       setEditLoading(false);
@@ -721,7 +740,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         setDeleteDialog(false);
       }
     } catch (err) {
-      toast.error(err.message || t('admin.users.deleteUserFailed'));
+      const refusal = accountRefusal(err);
+      toast.error(refusal ? t(refusal) : err.message || t('admin.users.deleteUserFailed'));
     } finally {
       setDeleteLoading(false);
     }
@@ -748,7 +768,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       await removeRole.mutateAsync({ userId, role: role as AppRole });
       toast.success(t('admin.users.roleRemoved'));
     } catch (err) {
-      toast.error(err.message || t('admin.users.blockFailed'));
+      const refusal = accountRefusal(err);
+      toast.error(refusal ? t(refusal) : err.message || t('admin.users.blockFailed'));
     }
   };
 
@@ -857,7 +878,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
                 {p.created_at && (
                   <span className="inline-flex items-center gap-1.5" title={format(new Date(p.created_at), 'yyyy-MM-dd HH:mm')}>
                     <Calendar className="h-3.5 w-3.5" />
-                    {t('admin.users.joinedOn', { date: format(new Date(p.created_at), 'yyyy-MM-dd') })}
+                    {t('admin.users.joinedOn', { date: isolateLtr(format(new Date(p.created_at), 'yyyy-MM-dd')) })}
                   </span>
                 )}
                 {authStatus && (
@@ -1263,8 +1284,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
             {canSwitchLanguage && (
             <div className="space-y-1.5 sm:col-span-2">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.preferredLocale')}</label>
-              <Select value={editForm.preferred_locale || allowedLocales[0] || 'en'} onValueChange={v => setEditForm(f => ({ ...f, preferred_locale: v }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+              <Select value={editForm.preferred_locale} onValueChange={v => setEditForm(f => ({ ...f, preferred_locale: v }))}>
+                <SelectTrigger aria-label={t('admin.users.preferredLocale')}><SelectValue placeholder={t('admin.users.localeNotSet')} /></SelectTrigger>
                 <SelectContent>
                   {allowedLocales.map((loc) => (
                     <SelectItem key={loc} value={loc}>{localeName(loc)}</SelectItem>

@@ -414,6 +414,19 @@ export function isReplicaSynchronized(pool: StoragePool, name: string): boolean 
   return true;
 }
 
+/**
+ * Whether a file this vendor does not get would make a statement about it
+ * wrong: it is proven, or a walk that could prove it is under way (and no gap
+ * is on record since that walk began).
+ */
+export function readinessAtStake(pool: StoragePool, name: string): boolean {
+  const entry = pool.providers[name];
+  if (!entry) return false;
+  if (entry.syncedAt) return true;
+  const walk = entry.sync;
+  return !!walk && !walk.done && !(entry.dirtyAt && entry.dirtyAt >= walk.startedAt);
+}
+
 /** Invalidate a vendor's promotion readiness — its credentials or its source primary changed. */
 export function clearSyncReadiness(entry: StoragePoolEntry): void {
   entry.syncedAt = null;

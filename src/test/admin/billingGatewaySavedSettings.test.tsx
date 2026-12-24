@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
@@ -56,7 +57,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const open = (vendor: string) => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <I18nProvider initialLocale="en" initialTranslations={en}>
-      <AdminProviderWorkspace type="billing" initialVendor={vendor} />
+      <MemoryRouter><AdminProviderWorkspace type="billing" initialVendor={vendor} /></MemoryRouter>
     </I18nProvider>
   </QueryClientProvider>,
 );
@@ -67,7 +68,7 @@ describe('a billing gateway opens on its own saved settings', () => {
     expect(await screen.findByDisplayValue('live_x')).toBeTruthy();
     expect(screen.getByDisplayValue('pro_live')).toBeTruthy();
     expect(screen.getAllByText(en.adminProviders.form.savedSecret)).toHaveLength(2);
-    fireEvent.click(screen.getByRole('button', { name: en.adminProviders.panel.saveActivate }));
+    fireEvent.click(screen.getByRole('button', { name: en.adminProviders.panel.saveChanges }));
     await waitFor(() => expect(puts.length).toBe(2));
     expect(puts[0].url).toContain('/api/admin/billing/providers/paddle');
     expect(puts[0].body.config).toMatchObject({ client_token: 'live_x', card_auto_renew: 'true', product_id: 'pro_live' });
@@ -80,7 +81,7 @@ describe('a billing gateway opens on its own saved settings', () => {
     failReads = failing;
     open('paddle');
     expect(await screen.findByText(en.adminProviders.panel.settingsLoadFailed)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: en.adminProviders.panel.saveActivate })).toBeNull();
+    expect(screen.queryByRole('button', { name: en.adminProviders.panel.saveChanges })).toBeNull();
     failReads = false;
     fireEvent.click(screen.getByRole('button', { name: en.adminProviders.panel.retry }));
     expect(await screen.findByDisplayValue('live_x')).toBeTruthy();

@@ -202,6 +202,8 @@ export function normalizeBaseUrl(input: string | null | undefined): string | nul
 
   try {
     const url = new URL(input.trim());
+    // A stored value that is no web address counts as none.
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
     return `${url.protocol}//${url.host}${url.pathname}`.replace(/\/$/, '');
   } catch {
     return null;

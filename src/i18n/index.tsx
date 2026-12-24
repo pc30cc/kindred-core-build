@@ -226,7 +226,14 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
   const brandVersion = useBrandVersion();
 
   const t = useCallback((key: TranslationKey, params?: Record<string, string | number>): string => {
-    let value = getNestedValue(translations as unknown as Record<string, unknown>, key);
+    let value: string = key;
+    // One of something has its own words where the language gives it some (`<key>_one`).
+    if (params && Number(params.count) === 1) {
+      const one = `${key}_one`;
+      const own = getNestedValue(translations as unknown as Record<string, unknown>, one);
+      if (own !== one) value = own;
+    }
+    if (value === key) value = getNestedValue(translations as unknown as Record<string, unknown>, key);
     if (value === key) {
       value = getNestedValue(fallbackTranslations as unknown as Record<string, unknown>, key);
     }

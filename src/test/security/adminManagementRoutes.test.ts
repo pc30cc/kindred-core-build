@@ -16,11 +16,17 @@ import crypto from 'node:crypto';
 
 type Row = Record<string, unknown>;
 const db: Record<string, Row[]> = {};
+/** The search text the list and count functions were asked with. */
+const listed: unknown[] = [];
 
 interface ThenableResult<T> {
   then: (resolve: (v: { data: T; error: { message: string } | null }) => void) => void;
 }
 interface UpdateBuilder extends ThenableResult<null> {
+  is: (col: string, val: unknown) => UpdateBuilder;
+  select: (cols?: string) => UpdateBuilder;
+  maybeSingle: () => Promise<{ data: Row | null; error: null }>;
+  single: () => Promise<{ data: Row | null; error: null }>;
   eq: (col: string, val: unknown) => UpdateBuilder;
 }
 interface InsertBuilder extends ThenableResult<Row> {
@@ -61,14 +67,14 @@ vi.mock('../../../server/supabase.js', () => ({
         limit() { return builder; },
         maybeSingle: async () => {
           const matched = rows.filter((r) => filters.every((f) => f(r)));
-          return { data: matched[0] ?? null, error: null };
+          return { data: matched[0] ? { ...matched[0] } : null, error: null };
         },
         single: async () => {
           const matched = rows.filter((r) => filters.every((f) => f(r)));
           return { data: matched[0] ?? null, error: matched.length ? null : { message: 'no rows' } };
         },
         upsert(row) {
-          const idx = rows.findIndex((r) => r.user_id === row.user_id && r.role === row.role);
+          const idx = rows.findIndex((r) => r.user_id === row.user_id && r.role === row.role && r.key === row.key);
           if (idx >= 0) Object.assign(rows[idx], row);
           else rows.push({ id: crypto.randomUUID(), ...row });
           return Promise.resolve({ error: null });
@@ -101,6 +107,14 @@ vi.mock('../../../server/supabase.js', () => ({
               for (const r of matched) Object.assign(r, patch);
               resolve({ data: null, error: null });
             },
+            is(col, val) { return updateBuilder.eq(col, val); },
+            select: () => updateBuilder,
+            maybeSingle: async () => {
+              const matched = rows.filter((r) => scoped.every((f) => f(r)));
+              for (const r of matched) Object.assign(r, patch);
+              return { data: matched[0] ? { ...matched[0] } : null, error: null };
+            },
+            single: () => updateBuilder.maybeSingle(),
           };
           return updateBuilder;
         },
@@ -137,6 +151,12 @@ vi.mock('../../../server/supabase.js', () => ({
         (db.user_roles ||= []).push({ id: crypto.randomUUID(), user_id: args._user_id, role: 'admin' });
         return { data: true, error: null };
       }
+      if (name === 'admin_revoke_role') {
+        // 443b, whose own rules are proven on PostgreSQL (platformAdminStays443b.pg.test.ts).
+        if (args._role === 'admin' && args._user_id === args._actor_user_id) return { data: { ok: false, error: 'cannot_remove_own_admin' }, error: null };
+        db.user_roles = (db.user_roles || []).filter((r) => r.user_id !== args._user_id || r.role !== args._role);
+        return { data: { ok: true, removed: true }, error: null };
+      }
       if (name === 'admin_change_user_email') {
         // The same address changes nothing and revokes no session (migration 035).
         return { data: [{ changed: args._new_email !== 'x@example.com' }], error: null };
@@ -146,8 +166,10 @@ vi.mock('../../../server/supabase.js', () => ({
         // actor id, not something client-controlled or absent.
         const isAdmin = (db.user_roles || []).some((r) => r.user_id === args._actor_user_id && r.role === 'admin');
         if (!isAdmin) return { data: null, error: { message: 'Not authorized' } };
+        listed.push(args._search);
         return { data: [], error: null };
       }
+      if (name === 'admin_count_profiles' || name === 'admin_count_workspaces') { listed.push(args._search); return { data: 0, error: null }; }
       if (name === 'admin_delete_workspace') {
         const isAdmin = (db.user_roles || []).some((r) => r.user_id === args._actor_user_id && r.role === 'admin');
         if (!isAdmin) return { data: null, error: { message: 'Not authorized' } };
@@ -393,6 +415,14 @@ describe('platform admin management routes — authorization', () => {
     expect((db.user_roles || []).some((r) => r.user_id === ORDINARY_USER)).toBe(false);
   });
 
+  it('what is typed in a search stands for itself, wildcards included', async () => {
+    listed.length = 0;
+    for (const path of ['users', 'users/count', 'workspaces', 'workspaces/count']) {
+      expect((await call('GET', `/api/admin/management/${path}?search=${encodeURIComponent('50%_a\\b')}`, 'admin-token')).status, path).toBe(200);
+    }
+    expect(listed).toEqual(Array(4).fill('50\\%\\_a\\\\b'));
+  });
+
   it('a real platform admin can list users and workspaces', async () => {
     const users = await call('GET', '/api/admin/management/users', 'admin-token');
     expect(users.status).toBe(200);
@@ -411,6 +441,12 @@ describe('platform admin management routes — authorization', () => {
     expect((db.user_roles || []).some((r) => r.user_id === ORDINARY_USER && r.role === 'moderator')).toBe(false);
     // What they joined with that role ends with it.
     expect(disconnected).toEqual([ORDINARY_USER]);
+  });
+
+  it('nobody takes their own admin role: refused with its code, and the role stays', async () => {
+    const res = await call('DELETE', `/api/admin/management/users/${ADMIN_USER}/roles/admin`, 'admin-token');
+    expect([res.status, res.json]).toEqual([409, { error: 'cannot_remove_own_admin', code: 'cannot_remove_own_admin' }]);
+    expect((db.user_roles || []).some((r) => r.user_id === ADMIN_USER && r.role === 'admin')).toBe(true);
   });
 
   it('an address the admin changes ends the open connections with the sessions; the same address does not', async () => {
@@ -491,6 +527,37 @@ describe('workspace deletion — async, storage-aware enqueue', () => {
     });
   });
 
+  it('roles, platform settings, addresses, flags and provider settings leave a row with what changed, never a key', async () => {
+    db.audit_logs = [];
+    db.platform_settings = [{ id: 'p1', signup_enabled: true, signup_default_plan_mode: 'free' }];
+    db.platform_domains = [{ id: 'd1', app_base_url: 'https://old.test' }];
+    db.feature_flags = [{ id: 'f1', key: 'widget', enabled: true, workspace_id: null }];
+    db.app_runtime_config = [{ key: 'default_cdn_provider', value: { provider_name: 'bunny', config: { api_key: 'the-old-key' } } }];
+    const at = (path: string) => `/api/admin/management${path}`;
+    expect((await call('POST', at(`/users/${ORDINARY_USER}/roles`), 'admin-token', { role: 'moderator' })).status).toBe(200);
+    expect((await call('DELETE', at(`/users/${ORDINARY_USER}/roles/moderator`), 'admin-token')).status).toBe(200);
+    expect((await call('PUT', at('/platform-settings'), 'admin-token', { signup_enabled: false })).status).toBe(200);
+    expect((await call('PUT', at('/platform-domains'), 'admin-token', { app_base_url: 'javascript:alert(1)' })).status).toBe(400);
+    const word = await call('PUT', at('/platform-branding'), 'admin-token', { primary_color: 'blueish' });
+    expect([word.status, (word.json as { fields: unknown }).fields]).toEqual([400, [{ field: 'primary_color', code: 'color' }]]);
+    expect((await call('PUT', at('/platform-domains'), 'admin-token', { app_base_url: 'https://new.test' })).status).toBe(200);
+    expect((await call('PATCH', at('/feature-flags/f1'), 'admin-token', { enabled: false })).status).toBe(200);
+    expect((await call('PUT', at('/runtime-config/default_cdn_provider'), 'admin-token', {
+      value: { provider_name: 'cloudflare', config: { api_key: 'the-new-key' } },
+    })).status).toBe(200);
+
+    expect(db.audit_logs).toMatchObject([
+      { action: 'admin.user_role.granted', entity_id: ORDINARY_USER, new_value: { role: 'moderator' } },
+      { action: 'admin.user_role.revoked', entity_id: ORDINARY_USER, old_value: { role: 'moderator' } },
+      { action: 'admin.platform_settings.updated', old_value: { signup_enabled: true }, new_value: { signup_enabled: false } },
+      { action: 'admin.platform_domains.updated', old_value: { app_base_url: 'https://old.test' }, new_value: { app_base_url: 'https://new.test' } },
+      { action: 'admin.feature_flag.updated', new_value: { key: 'widget', enabled: false } },
+      { action: 'admin.runtime_config.updated', new_value: { key: 'default_cdn_provider', provider_name: 'cloudflare', config: { api_key: 'changed' } } },
+    ]);
+    for (const row of db.audit_logs) expect(row.user_id).toBe(ADMIN_USER);
+    expect(JSON.stringify(db.audit_logs)).not.toMatch(/the-(old|new)-key/);
+  });
+
   it('a non-admin cannot trigger workspace deletion', async () => {
     const res = await call('DELETE', `/api/admin/management/workspaces/${WS_A}`, 'ordinary-token');
 
@@ -513,5 +580,32 @@ describe('workspace deletion — async, storage-aware enqueue', () => {
 
     expect(res.status).toBe(200);
     expect(res.json.job).toBeNull();
+  });
+});
+
+describe('what serves each provider type', () => {
+  it('answers the saved vendor of every type by name only, SMS and the AI chain included', async () => {
+    db.user_roles = [{ user_id: ADMIN_USER, role: 'admin' }];
+    db.app_runtime_config = [
+      { key: 'default_storage_provider', value: { provider_name: 'bunny_storage', config: { api_key: 'the-key' } } },
+      { key: 'default_ai_provider', value: { provider_name: 'openai', config: {} } },
+      { key: 'ai_model_routing', value: { chain: [{ provider: 'anthropic', model: 'm' }, { provider: 'openai', model: 'n' }] } },
+      { key: 'default_captcha_provider', value: { provider_name: 'turnstile' } },
+    ];
+    db.platform_sms_provider_config = [{ singleton: true, provider_name: 'telnyx', is_active: true, config: { apiKey: 'sms-key' }, updated_at: null }];
+    const res = await call('GET', '/api/admin/management/provider-states', 'admin-token');
+    expect(res.status).toBe(200);
+    expect(res.json).toEqual({ saved: { storage: 'bunny_storage', ai: 'anthropic', sms: 'telnyx' } });
+    expect((await call('GET', '/api/admin/management/provider-states', 'ordinary-token')).status).toBe(403);
+  });
+});
+
+describe('the platform flags', () => {
+  it('are the ones the code reads; the other rows stay in the table and are not offered', async () => {
+    db.user_roles = [{ user_id: ADMIN_USER, role: 'admin' }];
+    db.feature_flags = ['widget', 'onboarding_guide', 'visitor_tracking'].map((key) => ({ id: key, key, enabled: true, workspace_id: null }));
+    const res = await call('GET', '/api/admin/management/feature-flags', 'admin-token');
+    expect((res.json.flags as Row[]).map((f) => f.key)).toEqual(['onboarding_guide']);
+    expect(db.feature_flags).toHaveLength(3);
   });
 });

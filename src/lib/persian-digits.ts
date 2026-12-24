@@ -6,7 +6,7 @@
  * transliterate rendered text nodes in place and keep them in sync with a
  * MutationObserver. Input values, code blocks and anything explicitly opted
  * out with `data-latin-digits` are left untouched, and so is what people copy
- * out of a text: e-mail and web addresses, IPs and ids.
+ * out of a text: e-mail and web addresses, IPs, ids and names such as a model's.
  */
 
 const FA_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
@@ -15,23 +15,27 @@ const ASCII_DIGIT_RE = /[0-9]/g;
  * What keeps its Latin digits inside a text, because people copy it. In order:
  *   - a bidi-isolated run (FSI…PDI): a foreign-direction literal, such as a
  *     visitor code, an IP or a city name,
- *   - a web address, an e-mail address, a uuid, a prefixed id (`ws_f8ff74d4`),
- *   - a run with colons or dots, when isAddress() says it is an address.
+ *   - an address with its scheme, an e-mail address, a uuid,
+ *   - a run with colons or dots, when isAddress() says it is an address,
+ *   - and, in what is left, a word that has a Latin letter with its digits
+ *     (isName): an id, a model, a version, an algorithm.
  */
 const LITERAL_RE = new RegExp(`(${[
   '\\u2068[^\\u2069]*\\u2069',
-  'https?://\\S+',
+  '\\b[a-z][a-z\\d]{0,14}://\\S+',
   '[\\w.%+-]{1,64}@[\\w-]+(?:\\.[\\w-]+)+',
   '[\\da-f]{8}(?:-[\\da-f]{4}){3}-[\\da-f]{12}',
-  '\\b[a-z][a-z\\d]{0,19}_[\\w-]+',
 ].join('|')})|${[
   '[\\da-f]{0,4}(?::[\\da-f]{0,4}){2,7}',
   '[a-z\\d][a-z\\d-]{0,62}(?:\\.[a-z\\d][a-z\\d-]{0,62})+(?:[:/?#]\\S*)?',
 ].join('|')}`, 'gi');
-/** No literal is without one of these: most texts need no closer look. */
-const MAYBE_LITERAL_RE = /[@:._\-\u2068]/;
+/** No literal is without one of these: a plain number needs no closer look. */
+const MAYBE_LITERAL_RE = /[a-z@:._\-\u2068]/i;
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}(?![\w.-])/;
 const HOST_RE = /^[^:/?#]*[a-z][^:/?#]*\.(?:[a-z]{2,}|xn--[a-z\d-]+)(?:[:/?#]|$)/i;
+const WORD_RE = /\w+(?:[-.:]\w+)*/g;
+/** A number with its unit (3.5GB, 12ms, 7d, 1.2M, 2h30m, 12:30PM, 3D) is a number. */
+const MEASURE_RE = /^(?:(?:\d+[dhms])+|\d[\d.:-]*(?:[kmgt]i?b|[kmg]bps|[bdhkmpswxy]|ms|sec|min|mo|hr|px|rem|em|k?hz|fps|am|pm|st|nd|rd|th))$/i;
 
 /** An IP or a site's address, and not a time (12:30:45), a version (1.9.2) or a number (12.5). */
 function isAddress(run: string): boolean {
@@ -39,7 +43,11 @@ function isAddress(run: string): boolean {
   return IPV4_RE.test(run) || HOST_RE.test(run);
 }
 
+/** A name with digits in it: gpt-6-luna, AES-256-GCM, S3, ws_f8ff74d4, v1.9.2. */
+const isName = (word: string) => /[a-z]/i.test(word) && !MEASURE_RE.test(word);
+
 const digitsOf = (text: string) => text.replace(ASCII_DIGIT_RE, (d) => FA_DIGITS[Number(d)]);
+const wordsOf = (text: string) => text.replace(WORD_RE, (word) => (isName(word) ? word : digitsOf(word)));
 
 export function toPersianDigits(value: string): string {
   if (!MAYBE_LITERAL_RE.test(value)) return digitsOf(value);
@@ -48,11 +56,11 @@ export function toPersianDigits(value: string): string {
   LITERAL_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = LITERAL_RE.exec(value))) {
-    out += digitsOf(value.slice(last, m.index));
-    out += m[1] || isAddress(m[0]) ? m[0] : digitsOf(m[0]);
+    if (!m[1] && !isAddress(m[0])) continue;
+    out += wordsOf(value.slice(last, m.index)) + m[0];
     last = m.index + m[0].length;
   }
-  return out + digitsOf(value.slice(last));
+  return out + wordsOf(value.slice(last));
 }
 
 /** Persian (۰–۹) and Arabic-Indic (٠–٩) digits as Latin ones; everything else as it is. */

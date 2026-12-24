@@ -38,6 +38,22 @@ describe('a map tile address', () => {
     expect(geo.patches).toHaveLength(2);
   });
 
+  it('names the field it refuses, and why', async () => {
+    const no = await save('not a url');
+    expect(no.status).toBe(400);
+    expect(no.body.fields).toEqual([{ field: 'tiles.url_template', code: 'tile_address' }]);
+    const zooms = await request(app).put('/map/settings').send({ tiles: { min_zoom: 15, max_zoom: 3 } });
+    expect(zooms.body.fields).toEqual([{ field: 'tiles.min_zoom', code: 'zoom_order' }]);
+    const height = await request(app).put('/map/settings').send({ display: { height_px: 5 } });
+    expect(height.body.fields).toEqual([{ field: 'display.height_px', code: 'too_small', limit: 240 }]);
+    expect(geo.patches).toHaveLength(0);
+  });
+
+  it('stored before the rule stays while something else is saved', async () => {
+    geo.url = 'not a url';
+    expect((await request(app).put('/map/settings').send({ tiles: { url_template: 'not a url', attribution: 'x' } })).status).toBe(200);
+  });
+
   it('that cannot be drawn reads as not configured', async () => {
     geo.url = 'https://t.example/{z}/{x}/{y}.png?k={apikey}';
     expect(await resolveMapTilesConfig({} as never, null)).toMatchObject({ enabled: false, tile_url: null, fallback_no_map: true });

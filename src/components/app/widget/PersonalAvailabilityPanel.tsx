@@ -19,7 +19,7 @@
 
 import { useTranslation, useI18n } from '@/i18n';
 import { useQuery } from '@tanstack/react-query';
-import { isCompleteDay, useAvailabilityDraft } from '@/hooks/useAvailabilityDraft';
+import { dayProblem, useAvailabilityDraft } from '@/hooks/useAvailabilityDraft';
 import {
   fetchAvailability,
   type AvailabilityDay,
@@ -38,6 +38,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { intervalsProblem } from './businessHoursProblems';
 import {
   CheckCircle2,
   Loader2,
@@ -234,12 +235,11 @@ export function PersonalAvailabilityPanel() {
   const rtl = dir === 'rtl';
   const num = (n: number) => new Intl.NumberFormat(locale).format(n);
 
-  const queryKey = ['availability', locale];
   const { data, isError, refetch } = useQuery({
-    queryKey,
+    queryKey: ['availability', locale],
     queryFn: () => fetchAvailability(locale),
   });
-  const { prefs, setSetting, setDay, saving, failed } = useAvailabilityDraft(data?.prefs, queryKey);
+  const { prefs, setSetting, setDay, saving, failed } = useAvailabilityDraft(data?.prefs, locale);
 
   if (!prefs) {
     if (isError) {
@@ -262,7 +262,7 @@ export function PersonalAvailabilityPanel() {
   const updateDay = (day: DayKey, patch: Partial<AvailabilityDay>, delay?: number) =>
     setDay(day, { ...prefs.weekly_schedule[day], ...patch }, delay);
 
-  const saveState = saving ? 'saving' : failed || !DAY_KEYS.every((d) => isCompleteDay(prefs.weekly_schedule[d])) ? 'error' : 'saved';
+  const saveState = saving ? 'saving' : failed || DAY_KEYS.some((d) => dayProblem(prefs.weekly_schedule[d])) ? 'error' : 'saved';
 
   const status = data?.status;
   const scheduleLocked = prefs.force_offline;
@@ -402,9 +402,13 @@ export function PersonalAvailabilityPanel() {
               label={(t(`availabilityPage.dayShort.${day}` as Parameters<typeof t>[0])) || DAY_LABELS_DEFAULT[day]}
               active={!!prefs.weekly_schedule[day]?.enabled}
               disabled={scheduleLocked}
-              onToggle={() =>
-                updateDay(day, { enabled: !prefs.weekly_schedule[day]?.enabled })
-              }
+              onToggle={() => {
+                const cfg = prefs.weekly_schedule[day];
+                // Turned off, a day keeps no half-typed time: its hours cannot be edited then.
+                updateDay(day, cfg?.enabled
+                  ? { enabled: false, intervals: cfg.intervals.filter((it) => intervalsProblem([it]) !== 'invalidTime') }
+                  : { enabled: true });
+              }}
             />
           ))}
         </div>
@@ -449,6 +453,7 @@ export function PersonalAvailabilityPanel() {
             const cfg = prefs.weekly_schedule[day];
             const active = !!cfg?.enabled;
             const dayLocked = intervalsLocked || !active;
+            const problem = dayProblem(cfg);
             return (
               <div
                 key={day}
@@ -508,10 +513,10 @@ export function PersonalAvailabilityPanel() {
                         }}
                       />
                     ))}
-                    {!isCompleteDay(cfg) && (
-                      <p className="text-xs text-destructive" role="alert">{t('widgetPage.availability.invalidTime')}</p>
-                    )}
                   </div>
+                )}
+                {problem && (
+                  <p className="mt-2 text-xs text-destructive" role="alert">{t(`widgetPage.availability.${problem}`)}</p>
                 )}
               </div>
             );

@@ -6,22 +6,31 @@
  * carries everything waiting, so no older answer replaces a newer edit and
  * two changes of the week never cross on the server. A refused save puts
  * back what the server holds, unless a newer edit replaced it, and reads
- * "Not saved" until a save goes through. A day with an incomplete time stays
- * an edit and is not sent. Leaving the page sends what still waits.
+ * "Not saved" until a save goes through. A day whose hours cannot be saved
+ * (dayProblem) stays an edit and is not sent. Leaving the page sends what
+ * still waits.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/hooks/use-toast';
+import { intervalsProblem } from '@/components/app/widget/businessHoursProblems';
 import { updateAvailability, type AvailabilityDay, type AvailabilityPrefs, type DayKey } from '@/lib/availability-api';
 
 type Setting = Exclude<keyof AvailabilityPrefs, 'weekly_schedule'>;
 type EditKey = Setting | `day:${DayKey}`;
 type Edits = Partial<Record<EditKey, unknown>>;
 
-const TIME = /^([01]?\d|2[0-3]):[0-5]\d$/;
-/** A day the server accepts: every interval has both its times. */
-export const isCompleteDay = (day: AvailabilityDay | undefined) => (day?.intervals ?? []).every((it) => TIME.test(it.from) && TIME.test(it.to));
+/**
+ * Why a day's hours cannot be saved, or null: a time that is missing, or, on
+ * a day that is on, an interval that does not end after it starts (it would
+ * never match; on a day that is off it applies to nothing).
+ */
+export function dayProblem(day: AvailabilityDay | undefined) {
+  const problems = (day?.intervals ?? []).map((it) => intervalsProblem([it]));
+  if (problems.includes('invalidTime')) return 'invalidTime';
+  return day?.enabled && problems.includes('endAfterStart') ? 'endAfterStart' : null;
+}
 
 /** The edits as a PATCH body: only the settings and days that changed. */
 function patchOf(edits: Edits): Partial<AvailabilityPrefs> {
@@ -35,7 +44,7 @@ function patchOf(edits: Edits): Partial<AvailabilityPrefs> {
   return patch as Partial<AvailabilityPrefs>;
 }
 
-export function useAvailabilityDraft(saved: AvailabilityPrefs | undefined, queryKey: readonly unknown[]) {
+export function useAvailabilityDraft(saved: AvailabilityPrefs | undefined, locale: string) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [edits, setEdits] = useState<Edits>({});
@@ -44,8 +53,8 @@ export function useAvailabilityDraft(saved: AvailabilityPrefs | undefined, query
   const waiting = useRef<Edits>({});
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlight = useRef(0);
-  const latest = useRef({ t, qc, queryKey });
-  latest.current = { t, qc, queryKey };
+  const latest = useRef({ t, qc, locale });
+  latest.current = { t, qc, locale };
 
   const send = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
@@ -53,11 +62,12 @@ export function useAvailabilityDraft(saved: AvailabilityPrefs | undefined, query
     const sent = waiting.current;
     if (Object.keys(sent).length) {
       waiting.current = {};
+      const key = ['availability', latest.current.locale];
       inFlight.current += 1;
       let ok = true;
       try {
-        const answer = await updateAvailability(patchOf(sent));
-        const { qc: client, queryKey: key } = latest.current;
+        const answer = await updateAvailability(patchOf(sent), latest.current.locale);
+        const { qc: client } = latest.current;
         // A read that began before this save would bring the old value back.
         await client.cancelQueries({ queryKey: key });
         client.setQueryData(key, answer);
@@ -65,15 +75,15 @@ export function useAvailabilityDraft(saved: AvailabilityPrefs | undefined, query
         void client.invalidateQueries({ queryKey: ['team-presence'] });
       } catch {
         ok = false;
-        const { t: tr, qc: client, queryKey: key } = latest.current;
+        const { t: tr, qc: client } = latest.current;
         void client.invalidateQueries({ queryKey: key });
         toast({ title: tr('availabilityPage.saveError'), description: tr('widgetPage.save.errorGeneric'), variant: 'destructive' });
       }
       inFlight.current -= 1;
       setFailed(!ok);
       setEdits((prev) => Object.fromEntries(
-        Object.entries(prev).filter(([key, value]) => {
-          const k = key as EditKey;
+        Object.entries(prev).filter(([name, value]) => {
+          const k = name as EditKey;
           return !(k in sent) || k in waiting.current || value !== sent[k];
         }),
       ) as Edits);
@@ -87,7 +97,7 @@ export function useAvailabilityDraft(saved: AvailabilityPrefs | undefined, query
 
   const edit = useCallback((key: EditKey, value: unknown, delay: number) => {
     setEdits((prev) => ({ ...prev, [key]: value }));
-    if (key.startsWith('day:') && !isCompleteDay(value as AvailabilityDay)) delete waiting.current[key];
+    if (key.startsWith('day:') && dayProblem(value as AvailabilityDay)) delete waiting.current[key];
     else waiting.current = { ...waiting.current, [key]: value };
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;

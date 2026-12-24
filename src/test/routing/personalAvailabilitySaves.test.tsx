@@ -5,7 +5,8 @@
  *   - an edit made while a save travels is kept, and goes out after it;
  *   - a refused save puts the stored value back and reads "Not saved" until
  *     a save goes through;
- *   - a day with an incomplete time is not sent, and says so;
+ *   - a day with an incomplete time, or hours that end before they start,
+ *     is not sent, and says so;
  *   - what waits is sent when the page is left;
  *   - a first read that fails is said, with a way to try again.
  */
@@ -153,6 +154,30 @@ describe('a day with an incomplete time', () => {
     await waitFor(() => expect(offline().getAttribute('aria-checked')).toBe('true'));
     expect(shown()).toEqual(['', '18:00']);
   });
+
+  it('turned off, it drops the half-typed time and is saved', async () => {
+    mount();
+    await ready();
+    type(0, '');
+    fireEvent.click(screen.getByRole('button', { name: 'Mon' }));
+    await waitFor(() => expect(header()).toBe(en.account.autoSaved));
+    expect(server.patches).toEqual([{ weekly_schedule: { mon: { enabled: false, intervals: [] } } }]);
+  });
+});
+
+it('hours that end before they start wait on the page, with the reason, until fixed', async () => {
+  mount();
+  await ready();
+  type(1, '02:00');
+  expect(screen.getByRole('alert').textContent).toBe(en.widgetPage.availability.endAfterStart);
+  fireEvent.click(screen.getByRole('button', { name: 'Fri' }));
+  await sent(1);
+  expect(Object.keys(server.patches[0].weekly_schedule!)).toEqual(['fri']);
+  expect(shown()).toEqual(['09:00', '02:00']);
+  type(1, '20:00');
+  await sent(2);
+  await waitFor(() => expect(header()).toBe(en.account.autoSaved));
+  expect(monday(server.prefs)).toEqual([{ from: '09:00', to: '20:00' }]);
 });
 
 it('what waits is sent when the page is left', async () => {

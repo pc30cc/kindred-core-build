@@ -17,6 +17,7 @@
 import { Router } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
@@ -87,11 +88,11 @@ const settingsSchema = z.object({
   build_number: z.coerce.number().int().min(1).max(2_000_000_000).optional(),
   minimum_os_version: z.string().trim().max(10).regex(/^\d+(\.\d+)?$/).optional(),
   device_family: z.enum(['iphone', 'universal']).optional(),
-  orientations: z.array(z.enum(['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right'])).max(4).optional(),
+  orientations: boundedArray(z.enum(['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']), 4).optional(),
   requires_full_screen: z.boolean().optional(),
   supports_dark_mode: z.boolean().optional(),
   url_scheme: z.string().trim().max(60).regex(/^[a-z][a-z0-9+.-]*$/i).nullable().optional(),
-  associated_domains: z.array(z.string().trim().max(255)).max(20).optional(),
+  associated_domains: boundedArray(z.string().trim().max(255), 20).optional(),
   build_configuration: z.string().trim().max(40).optional(),
   automatic_signing: z.boolean().optional(),
   provisioning_profile: z.string().trim().max(200).nullable().optional(),
@@ -121,7 +122,7 @@ const settingsSchema = z.object({
   att_enabled: z.boolean().optional(),
   collects_data: z.boolean().optional(),
   uses_idfa: z.boolean().optional(),
-  third_party_sdks: z.array(z.string().trim().max(120)).max(50).optional(),
+  third_party_sdks: boundedArray(z.string().trim().max(120), 50).optional(),
   privacy_manifest: z.record(z.unknown()).optional(),
   data_collection: z.record(z.unknown()).optional(),
 

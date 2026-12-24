@@ -53,6 +53,8 @@ export interface DateRangeParams {
 export interface BrandRadarLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: {
     brand_radar_max_topics: number;
     brand_radar_max_competitors: number;

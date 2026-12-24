@@ -26,6 +26,22 @@ capability_registry[key].defaultValue (default)   ← lowest / fail-safe
 The `-1` sentinel means **unlimited** at any layer; consumers (notably
 `requireLimit`) skip usage comparison when the resolved limit is `-1`.
 
+Services that enforce their own limits (SEO, analytics, Brand Radar, AI data
+sources, the AI Knowledge Builder) read them through `registryLimits`
+(`server/services/billing/servicePlanLimits.ts`): an unlimited limit is served
+as the most the platform does (`UNLIMITED_IS`), a number the service compares
+with and stores, and its key is listed in the answer's `unlimited`, which the
+panel writes as "Unlimited" (`src/lib/planLimitLabel.ts`). `0` stays "not on
+this plan". A new limit of such a service gets its entry in `UNLIMITED_IS`.
+
+One limit is never unlimited: the monthly AI credit
+(`included_ai_allowance_irr`, the plan's `ai_allowance`). It is an amount of
+money, so `-1` is refused (400) in a plan and in an override.
+
+An install with `SELF_HOST_BILLING_MODE=unlimited` has every capability on and
+every limit unlimited; every reader in `server/middleware/featureGating.ts`
+follows it by default.
+
 Boolean entitlements (`feature` / `module` / `channel`) are unchanged
 by this phase. Modules and channels continue to use their own override
 tables; this document is scoped to numeric limits.
@@ -72,7 +88,7 @@ Validation guardrails:
 * `limitKey` must exist in the registry with `type === 'limit'`.
 * Capabilities flagged `workspaceOverridable: false` are rejected (e.g.
   `max_workspaces`).
-* `limitValue` must be an integer, `-1` or `>= 0`.
+* `limitValue` must be an integer, `-1` or `>= 0` (the monthly AI credit: `>= 0`).
 
 Frontend client wrappers live in `src/lib/entitlements-api.ts` as
 `setWorkspaceLimitOverride` / `deleteWorkspaceLimitOverride`. The

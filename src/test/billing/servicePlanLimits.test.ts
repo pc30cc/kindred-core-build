@@ -32,6 +32,7 @@ vi.mock('../../../server/middleware/featureGating.js', () => ({
 }));
 
 const { getCapability } = await import('../../../server/services/billing/capabilityRegistry.js');
+const { UNLIMITED_IS } = await import('../../../server/services/billing/servicePlanLimits.js');
 const { resolveEffectiveEntitlements } = await import('../../../server/services/billing/effectiveEntitlements.js');
 const seo = await import('../../../server/services/seo/limits.js');
 const backlinks = await import('../../../server/services/seo/backlinksLimits.js');
@@ -64,7 +65,7 @@ const SERVICES: Array<{
   name: string;
   file: string;
   keys: readonly string[];
-  resolve: () => Promise<{ limits: object; planSlug: string | null }>;
+  resolve: () => Promise<{ limits: object; unlimited: string[]; planSlug: string | null }>;
 }> = [
   { name: 'seo crawl', file: 'server/services/seo/limits.ts', keys: seo.SEO_CRAWL_PLAN_KEYS, resolve: () => seo.resolveSeoLimits(CONFIG, 'ws') },
   { name: 'seo backlinks', file: 'server/services/seo/backlinksLimits.ts', keys: backlinks.SEO_BACKLINKS_PLAN_KEYS, resolve: () => backlinks.resolveBacklinksLimits(CONFIG, 'ws') },
@@ -141,11 +142,56 @@ describe.each(SERVICES)('$name limits', (service) => {
     expect(pick(out.limits)).toEqual(effective(planInfo));
   });
 
+  it('serves -1 as the most the platform does, and says which limits are unlimited', async () => {
+    planInfo = info('pro', Object.fromEntries(service.keys.map((k) => [k, -1])));
+    const out = await service.resolve();
+    expect([...out.unlimited].sort()).toEqual([...service.keys].sort());
+    for (const key of service.keys) {
+      const value = (out.limits as Record<string, number>)[key];
+      if (key.endsWith('_frequency_hours') && key !== 'seo_rank_tracking_check_frequency_hours') {
+        expect(value, key).toBeLessThanOrEqual(0); // no wait
+      } else {
+        expect(value, key).toBe(UNLIMITED_IS[key]);
+        expect(value, key).toBeGreaterThan(0);
+        expect(value, key).toBeLessThanOrEqual(2_147_483_647);
+      }
+    }
+    // 0 is still "not on this plan".
+    planInfo = info('pro', Object.fromEntries(service.keys.map((k) => [k, 0])));
+    const off = await service.resolve();
+    expect(off.unlimited).toEqual([]);
+    expect((off.limits as Record<string, number>)[service.keys[0]]).toBe(0);
+  });
+
   it('falls back to the registry defaults as the Free plan when the plan cannot be read', async () => {
     planInfo = new Error('free_plan_not_found');
     const out = await service.resolve();
     expect(out.planSlug).toBe('free');
     expect(pick(out.limits)).toEqual(Object.fromEntries(service.keys.map((k) => [k, getCapability(k)!.defaultValue])));
+  });
+});
+
+describe('unlimited in the AI data sources, the knowledge builder and rank tracking', () => {
+  it('data sources', async () => {
+    planInfo = info('pro', Object.fromEntries(aiAgent.AI_AGENT_DATA_PLAN_KEYS.map((k) => [k, -1])));
+    const out = await aiAgent.resolveAiAgentDataLimits(CONFIG, 'ws');
+    expect(out.unlimited.sort()).toEqual(Object.keys(out.limits).sort());
+    expect(Object.values(out.limits).every((v) => v > 0)).toBe(true);
+  });
+
+  it('knowledge builder, its older keys included', async () => {
+    planInfo = info('pro', { ai_kb_max_pages: -1, ai_kb_max_depth: -1, ai_kb_jobs_per_month: -1, ai_kb_max_articles: -1 });
+    const { limits, unlimited } = await aiKb.resolveAiKbLimits(CONFIG, 'ws');
+    expect(unlimited).toEqual(['maxPages', 'maxDepth', 'jobsPerMonth']);
+    expect(limits).toMatchObject({ maxPages: UNLIMITED_IS.ai_kb_max_pages, maxDepth: UNLIMITED_IS.ai_kb_max_depth, maxArticles: UNLIMITED_IS.ai_kb_max_articles });
+    expect(5 < limits.jobsPerMonth).toBe(true);
+  });
+
+  it('a keyword is re-checked daily at most, whether the interval is -1 or 0', async () => {
+    for (const hours of [-1, 0]) {
+      planInfo = info('pro', { seo_rank_tracking_check_frequency_hours: hours });
+      expect((await rank.resolveRankTrackingLimits(CONFIG, 'ws')).limits.seo_rank_tracking_check_frequency_hours).toBe(24);
+    }
   });
 });
 

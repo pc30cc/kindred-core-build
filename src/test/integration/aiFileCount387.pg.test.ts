@@ -18,7 +18,11 @@ const suite = DSN ? describe : describe.skip;
 const plan = vi.hoisted(() => ({ files: 3 }));
 vi.mock('../../../server/services/ai-agent/limits.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/ai-agent/limits.js')>()),
-  resolveAiAgentDataLimits: async () => ({ limits: { ai_kb_file_count: plan.files, ai_kb_file_size_mb: 5 } }),
+  // As the resolver answers: an unlimited count is the most there is, and named.
+  resolveAiAgentDataLimits: async () => ({
+    limits: { ai_kb_file_count: plan.files === -1 ? 2_147_483_647 : plan.files, ai_kb_file_size_mb: 5 },
+    unlimited: plan.files === -1 ? ['ai_kb_file_count'] : [],
+  }),
 }));
 vi.mock('../../../server/services/storage/index.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/storage/index.js')>()),

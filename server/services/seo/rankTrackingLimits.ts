@@ -18,7 +18,7 @@
 import type { ServerConfig } from '../../config.js';
 import { checkModuleAccess } from '../../middleware/featureGating.js';
 import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
-import { readServicePlanInfo, registryLimits, servicePlanIdentity } from '../billing/servicePlanLimits.js';
+import { readServicePlanInfo, registryLimits, servicePlanIdentity, UNLIMITED_IS } from '../billing/servicePlanLimits.js';
 import { getServiceClient } from '../../supabase.js';
 
 export interface SeoRankTrackingLimits {
@@ -34,13 +34,17 @@ export const SEO_RANK_TRACKING_PLAN_KEYS = [
 
 export interface ResolvedSeoRankTrackingLimits {
   limits: SeoRankTrackingLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveRankTrackingLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedSeoRankTrackingLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, SEO_RANK_TRACKING_PLAN_KEYS) };
+  const { limits, unlimited } = registryLimits(info, SEO_RANK_TRACKING_PLAN_KEYS);
+  // An interval, not a wait: 0 is as often as the platform re-checks, like -1.
+  limits.seo_rank_tracking_check_frequency_hours ||= UNLIMITED_IS.seo_rank_tracking_check_frequency_hours;
+  return { ...servicePlanIdentity(info), limits, unlimited };
 }
 
 export type RankTrackingRefusal = 'module_not_available' | 'max_keywords_reached';

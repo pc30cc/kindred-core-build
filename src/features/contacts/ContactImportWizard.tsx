@@ -14,6 +14,7 @@ import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { contactSaveError, parseCSV, CONTACT_FIELDS } from './utils';
 import { useBulkCreateContacts } from '@/hooks/useContacts';
+import { refusedContactField, type ContactRowField } from '../../../shared/contactRow';
 
 interface Props {
   open: boolean;
@@ -33,6 +34,13 @@ const STEPS: Array<{ key: Step; label: TranslationKey }> = [
 type TextField = 'name' | 'email' | 'phone' | 'notes';
 type ImportedContact = Partial<Record<TextField, string>> & { tags?: string[]; metadata: Record<string, string> };
 
+/** The word of the column a refused row is told about. */
+const FIELD_LABELS: Record<ContactRowField, TranslationKey> = {
+  name: 'contacts.colName', email: 'contacts.email', phone: 'contacts.phone', tags: 'contacts.tags', notes: 'contacts.notes',
+};
+/** Rows a list of the preview shows. */
+const SHOWN_ROWS = 50;
+
 export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) {
   const { t, dir } = useTranslation();
   const [step, setStep] = useState<Step>('upload');
@@ -41,7 +49,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
   const [rows, setRows] = useState<string[][]>([]);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<{ inserted: number; duplicates: number; skipped: number } | null>(null);
+  const [result, setResult] = useState<{ inserted: number; duplicates: number; skipped: number; refused: number; failed: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bulkCreate = useBulkCreateContacts(workspaceId);
 
@@ -90,6 +98,8 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
 
   const buildContacts = () => {
     const contacts: ImportedContact[] = [];
+    // Rows the server would refuse: left out and named, the rest goes in.
+    const refused: Array<{ row: ImportedContact; field: ContactRowField }> = [];
     let skipped = 0;
     rows.forEach((row) => {
       const c: ImportedContact = { metadata: {} };
@@ -109,18 +119,23 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
         skipped++;
         return;
       }
-      contacts.push(c);
+      const field = refusedContactField(c);
+      if (field) refused.push({ row: c, field });
+      else contacts.push(c);
     });
-    return { contacts, skipped };
+    return { contacts, refused, skipped };
   };
 
   const handleImport = async () => {
     setImporting(true);
     try {
-      const { contacts, skipped } = buildContacts();
+      const { contacts, refused, skipped } = buildContacts();
       const res = await bulkCreate.mutateAsync(contacts);
-      setResult({ inserted: res.inserted, duplicates: res.duplicates, skipped });
+      setResult({ inserted: res.inserted, duplicates: res.duplicates, skipped, refused: refused.length, failed: res.failed });
       setStep('done');
+      if (res.failed > 0) {
+        toast({ title: t('contacts.importWizard.partial', { count: res.failed }), description: contactSaveError(res.error, t), variant: 'destructive' });
+      }
     } catch (e) {
       toast({ title: t('contacts.importFailed'), description: contactSaveError(e, t), variant: 'destructive' });
     } finally {
@@ -231,8 +246,34 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
                 {previewBuild.skipped > 0 && (
                   <span className="font-semibold text-warning">{t('contacts.importWizard.skipped', { count: previewBuild.skipped })}</span>
                 )}
+                {previewBuild.refused.length > 0 && (
+                  <span className="font-semibold text-destructive">{t('contacts.importWizard.refused', { count: previewBuild.refused.length })}</span>
+                )}
               </div>
             </div>
+            {previewBuild.refused.length > 0 && (
+              <div className="rounded-md border border-destructive/30 bg-destructive/5 p-2.5 text-xs">
+                <p className="flex items-start gap-1.5 text-foreground">
+                  <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-destructive" />
+                  {t('contacts.importWizard.refusedHint')}
+                </p>
+                <ul className="mt-1.5 max-h-28 overflow-y-auto space-y-1">
+                  {previewBuild.refused.slice(0, SHOWN_ROWS).map(({ row, field }, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="truncate text-muted-foreground" dir="auto">
+                        {[row.name, row.email, row.phone].filter(Boolean).join(' · ')}
+                      </span>
+                      <span className="shrink-0 ms-auto font-medium text-destructive">{t('contacts.importWizard.refusedField', { field: t(FIELD_LABELS[field]) })}</span>
+                    </li>
+                  ))}
+                </ul>
+                {previewBuild.refused.length > SHOWN_ROWS && (
+                  <p className="mt-1.5 text-center text-muted-foreground">
+                    {t('contacts.importWizard.moreRows', { count: previewBuild.refused.length - SHOWN_ROWS })}
+                  </p>
+                )}
+              </div>
+            )}
             <ScrollArea className="max-h-[300px] border border-border rounded-md">
               <table className="w-full text-xs">
                 <thead className="bg-secondary/50 sticky top-0">
@@ -244,7 +285,7 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
                   </tr>
                 </thead>
                 <tbody>
-                  {previewBuild.contacts.slice(0, 50).map((c, i) => (
+                  {previewBuild.contacts.slice(0, SHOWN_ROWS).map((c, i) => (
                     <tr key={i} className="border-t border-border">
                       <td className="p-2">{c.name || '—'}</td>
                       <td className="p-2 text-muted-foreground" data-latin-digits="">{c.email || '—'}</td>
@@ -254,9 +295,9 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
                   ))}
                 </tbody>
               </table>
-              {previewBuild.contacts.length > 50 && (
+              {previewBuild.contacts.length > SHOWN_ROWS && (
                 <p className="p-2 text-xs text-center text-muted-foreground">
-                  {t('contacts.importWizard.moreRows', { count: previewBuild.contacts.length - 50 })}
+                  {t('contacts.importWizard.moreRows', { count: previewBuild.contacts.length - SHOWN_ROWS })}
                 </p>
               )}
             </ScrollArea>
@@ -280,6 +321,16 @@ export function ContactImportWizard({ open, onOpenChange, workspaceId }: Props) 
             {result.skipped > 0 && (
               <p className="text-sm text-muted-foreground mt-1">
                 {t('contacts.importDoneBlank', { count: String(result.skipped) })}
+              </p>
+            )}
+            {result.refused > 0 && (
+              <p className="text-sm text-muted-foreground mt-1">
+                {t('contacts.importWizard.doneRefused', { count: result.refused })}
+              </p>
+            )}
+            {result.failed > 0 && (
+              <p className="text-sm font-medium text-destructive mt-1">
+                {t('contacts.importWizard.partial', { count: result.failed })}
               </p>
             )}
           </div>

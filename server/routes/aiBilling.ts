@@ -13,6 +13,7 @@
 
 import { Router } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { readRows, readRowsByKey, keyPage } from '../lib/pagedRows.js';
@@ -359,16 +360,16 @@ const rateCardSchema = z.object({
   modelKey: z.string().min(1).max(160),
   currency: z.string().min(3).max(8).default('USD'),
   notes: z.string().max(500).optional(),
-  components: z
-    .array(
-      z.object({
-        component_type: z.string().min(1).max(60),
-        unit: z.string().min(1).max(20).default('TOKEN'),
-        unit_amount: z.union([z.string(), z.number()]),
-        per_units: z.union([z.string(), z.number()]).default(1_000_000),
-      }),
-    )
-    .min(1),
+  components: boundedArray(
+    z.object({
+      component_type: z.string().min(1).max(60),
+      unit: z.string().min(1).max(20).default('TOKEN'),
+      unit_amount: z.union([z.string(), z.number()]),
+      per_units: z.union([z.string(), z.number()]).default(1_000_000),
+    }),
+    100,
+    1,
+  ),
 });
 
 aiBillingRouter.post('/admin/pricing/rate-cards', async (req, res) => {

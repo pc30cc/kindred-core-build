@@ -39,6 +39,7 @@ import {
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { toast } from '@/lib/toast';
+import { limitReached } from '../../../../shared/planLimits';
 import {
   useWebAnalyticsOverview, useWebAnalyticsLiveVisitors, useWebAnalyticsTrafficSources, useWebAnalyticsGeography,
   useWebAnalyticsBrowsersSystems, useWebAnalyticsPages, useWebAnalyticsClonedPages,
@@ -862,7 +863,7 @@ function FunnelsView({ workspaceId, range }: { workspaceId: string; range: { sta
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold">{t('seo.nav.item.funnels')}</h3>
-        <CreateFunnelDialog workspaceId={workspaceId} disabled={funnels.length >= maxFunnels} />
+        <CreateFunnelDialog workspaceId={workspaceId} disabled={limitReached(funnels.length, maxFunnels)} />
       </div>
 
       {funnels.length === 0 ? (

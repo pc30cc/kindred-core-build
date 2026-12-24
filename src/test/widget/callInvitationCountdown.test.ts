@@ -32,6 +32,7 @@ beforeEach(() => {
 afterEach(() => {
   window.dispatchEvent(new Event('pagehide'));
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -66,4 +67,39 @@ it('a device whose clock runs ahead shows the time really left', async () => {
   expect(h.q('[data-ci-card="inv-1"] .ci-meta')!.textContent).toContain('۱ دقیقه و');
   await vi.advanceTimersByTimeAsync(2000);
   expect(h.q('[data-ci-card="inv-1"] .ci-meta')!.textContent).toContain('۱ دقیقه و');
+});
+
+it('on polling, a row the server still calls pending does not bring a run-out invitation back', async () => {
+  let row = invite(20_000);
+  let tones = 0;
+  const param = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+  const node = () => ({ type: '', frequency: param, gain: param, connect: (to: unknown) => to, disconnect() {}, start() { tones += 1; }, stop() {} });
+  vi.stubGlobal('AudioContext', class { state = 'running'; currentTime = 0; destination = {}; resume() { return Promise.resolve(); } createOscillator = node; createGain = node; });
+  const h = boot({
+    chat: 'real', hint: { tab: 'chat', conversationId: 'c1' }, conversations: [{ id: 'c1' }],
+    api: (url) => {
+      if (url.includes('/api/realtime/connect')) return { body: { vendor: 'polling_builtin' } };
+      if (url.includes('/api/widget/history')) return { body: { messages: [row] } };
+      if (url.includes('/api/widget/poll')) return { body: { conversation_id: 'c1', status: 'open', messages: [row] } };
+      return undefined;
+    },
+  });
+  for (const type of ['pointerdown', 'click', 'keydown']) window.dispatchEvent(new Event(type));
+  await vi.advanceTimersByTimeAsync(5_000);
+  const card = () => h.q('[data-ci-card="inv-1"]')!;
+  expect(card().classList.contains('ci-status-pending')).toBe(true);
+  await vi.advanceTimersByTimeAsync(17_000);
+  expect(tones).toBeGreaterThan(0);
+  tones = 0;
+  // Every quarter of a second over several polls: never open again.
+  for (let i = 0; i < 48; i++) {
+    expect(card().classList.contains('ci-status-expired')).toBe(true);
+    await vi.advanceTimersByTimeAsync(250);
+  }
+  expect(h.fetches.filter((url) => url.includes('/api/widget/poll')).length).toBeGreaterThan(3);
+  expect(tones).toBe(0);
+  // Invited again with more time, it is open again.
+  row = invite(120_000);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(card().classList.contains('ci-status-pending')).toBe(true);
 });

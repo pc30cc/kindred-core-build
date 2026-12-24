@@ -9527,6 +9527,8 @@ const en = {
     },
     menu: {
       overview: 'Overview',
+      platformOffTitle: 'The AI assistant is turned off',
+      platformOffMessage: 'It is turned off for now. Your settings are kept and work again once it is back on.',
       overviewDesc: 'Status and testing',
       behavior: 'Personality & behavior',
       behaviorDesc: 'Turning on, name, tone and answer rules',

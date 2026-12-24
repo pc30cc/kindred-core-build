@@ -9508,6 +9508,8 @@ const fa: TranslationKeys = {
     },
     menu: {
       overview: 'نمای کلی',
+      platformOffTitle: 'دستیار هوش مصنوعی خاموش است',
+      platformOffMessage: 'فعلاً خاموش است. تنظیمات شما سر جایش می‌ماند و با روشن شدن دوباره کار می‌کند.',
       overviewDesc: 'وضعیت و آزمایش',
       behavior: 'شخصیت و رفتار',
       behaviorDesc: 'روشن‌کردن، نام، لحن و قوانین پاسخ‌گویی',

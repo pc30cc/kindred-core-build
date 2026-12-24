@@ -9510,6 +9510,8 @@ const tr: TranslationKeys = {
     },
     menu: {
       overview: 'Genel bakış',
+      platformOffTitle: 'Yapay zekâ asistanı kapalı',
+      platformOffMessage: 'Şimdilik kapalı. Ayarlarınız korunur ve yeniden açıldığında çalışmaya devam eder.',
       overviewDesc: 'Durum ve test',
       behavior: 'Kişilik ve davranış',
       behaviorDesc: 'Açma, ad, üslup ve yanıt kuralları',

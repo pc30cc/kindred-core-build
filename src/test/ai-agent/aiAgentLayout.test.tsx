@@ -246,8 +246,21 @@ describe('AiAgentLayout', () => {
     expect(screen.getByTestId('inbox')).toBeTruthy();
   });
 
-  it('still sends the member to the inbox when the platform switch is off', () => {
+  it("shows the Super Admin's message in place of the page while the platform switch is off", () => {
     state.caps.ai_agent_enabled = false;
+    state.caps.disabled_message = 'Back on Saturday.';
+    renderAt('/shop/ai-agent/overview');
+    expect(screen.getByTestId('ai-platform-off')).toHaveTextContent('Back on Saturday.');
+    expect(screen.queryByTestId('page')).toBeNull();
+    expect(sectionIds()).toEqual([]);
+    cleanup();
+    state.caps.disabled_message = null;
+    renderAt('/shop/ai-agent/overview');
+    expect(screen.getByTestId('ai-platform-off')).toHaveTextContent('It is turned off for now.');
+  });
+
+  it('sends the member to the inbox when the AI is on but hidden from customers', () => {
+    state.caps.customer_ai_agent_visible = false;
     renderAt('/shop/ai-agent/overview');
     expect(screen.getByTestId('inbox')).toBeTruthy();
   });

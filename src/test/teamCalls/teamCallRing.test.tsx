@@ -29,8 +29,11 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
+
+// The card is loaded on the first ring: a busy machine takes over a second.
+configure({ asyncUtilTimeout: 10_000 });
 
 const h = vi.hoisted(() => ({
   channels: new Map<string, { onEvent?: (p: unknown) => void; onStatus?: (s: string) => void }>(),

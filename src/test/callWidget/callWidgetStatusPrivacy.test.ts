@@ -5,7 +5,7 @@
  * to notice a transfer) but carries an opaque reference per call and
  * operator, a domain-separated HMAC, instead of the operator's user id; the
  * provider's room is not sent. The answer also says the server's own time,
- * against which the widget measures `started_at` (callWidgetMedia.test.ts).
+ * against which the widget measures `connected_at` (callWidgetMedia.test.ts).
  */
 import { afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
 import crypto from 'node:crypto';
@@ -31,7 +31,7 @@ const { signWidgetSession } = await import('../../../server/services/callCenter/
 const server = startTestServer('/api/call-widget', callWidgetRouter, CONFIG, { origin: ORIGIN });
 afterAll(() => { server.close(); });
 
-type Status = { call: Record<string, unknown>; operator_name: string | null; position: number | null; server_time: string };
+type Status = { call: Record<string, unknown>; operator_name: string | null; position: number | null; eta_seconds: number | null; server_time: string };
 
 function status(callId: string) {
   const token = signWidgetSession(CONFIG as never, { workspace_id: WS, public_key: 'cck_x', call_id: callId, origin: ORIGIN });
@@ -120,5 +120,49 @@ describe('call status: the server\'s time', () => {
     const at = Date.parse((await status(CALL_A)).body.server_time);
     expect(at).toBeGreaterThanOrEqual(before);
     expect(at).toBeLessThanOrEqual(Date.now());
+  });
+});
+
+describe('call status: when the visitor was in the call', () => {
+  it('comes with the call, null until they are', async () => {
+    db.call_sessions[0].connected_at = null;
+    expect((await status(CALL_A)).body.call.connected_at).toBeNull();
+    db.call_sessions[0].connected_at = '2026-10-19T06:00:07Z';
+    expect((await status(CALL_A)).body.call.connected_at).toBe('2026-10-19T06:00:07Z');
+  });
+});
+
+describe('call status: the place in the line', () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  const entry = (id: string, call: string, at: string, more: Record<string, unknown> = {}) => ({
+    id, call_session_id: call, workspace_id: WS, entry_source: 'call_widget', state: 'queued', accepted_at: null, priority: 0,
+    channel: 'audio', created_at: `2026-10-19T06:00:0${at}Z`, ...more,
+  });
+
+  it('is counted in the workspace\'s live entries, read once', async () => {
+    db.call_sessions[0].state = 'pending';
+    db.call_queue_entries = [
+      entry('q0', 'x0', '0', { workspace_id: OTHER }),
+      entry('q1', 'x1', '1', { state: 'cancelled' }),
+      entry('q2', 'x2', '2'),
+      entry('q3', 'x3', '3'),
+      entry('q4', CALL_A, '4', { state: 'offered' }),
+      entry('q5', 'x5', '5'),
+    ];
+    const from = vi.spyOn(fakeClient, 'from');
+    try {
+      const { body } = await status(CALL_A);
+      expect([body.position, body.eta_seconds]).toEqual([3, 135]);
+      expect(from.mock.calls.filter(([table]) => table === 'call_queue_entries')).toHaveLength(1);
+    } finally {
+      from.mockRestore();
+    }
+  });
+
+  it('is none once the entry has left the line', async () => {
+    db.call_sessions[0].state = 'pending';
+    db.call_queue_entries = [entry('q2', 'x2', '2'), entry('q3', CALL_A, '3', { state: 'expired' })];
+    const { body } = await status(CALL_A);
+    expect([body.position, body.eta_seconds]).toEqual([null, null]);
   });
 });

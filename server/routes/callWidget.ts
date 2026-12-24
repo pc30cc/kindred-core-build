@@ -1623,7 +1623,7 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
   // What the visitor's widget reads, and nothing more: not the provider nor
   // its room (the join token names them, to this visitor only).
   const { data: call } = await sb.from('call_sessions')
-    .select('id,state,ended_at,end_reason,call_type,recording_enabled,recording_state,assigned_agent_id,started_at,duration_seconds')
+    .select('id,state,ended_at,end_reason,call_type,recording_enabled,recording_state,assigned_agent_id,started_at,connected_at,duration_seconds')
     .eq('id', req.params.id).maybeSingle();
   if (!call) return res.status(404).json({ error: 'not_found' });
   // The operator's own name, or null: never their e-mail or any part of it
@@ -1646,26 +1646,26 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
   let eta_seconds: number | null = null;
   const callState = String(call.state || '');
   if (call && !['cancelled', 'ended', 'missed', 'failed', 'active', 'ringing', 'connecting'].includes(callState)) {
-    const { data: entry } = await sb.from('call_queue_entries')
-      .select('id,created_at,workspace_id,channel,priority,state')
-      .eq('call_session_id', req.params.id).maybeSingle();
-    if (entry && ['queued', 'offered'].includes(String(entry.state || ''))) {
-      const { data: activeRows } = await sb.from('call_queue_entries')
-        .select('id,created_at,priority')
-        .eq('workspace_id', entry.workspace_id)
-        .eq('entry_source', 'call_widget')
-        .in('state', ['queued', 'offered'])
-        .is('accepted_at', null)
-        .order('priority', { ascending: false })
-        .order('created_at', { ascending: true })
-        .limit(500);
-      const idx = (activeRows || []).findIndex((row) => row.id === entry.id);
-      position = idx >= 0 ? idx + 1 : null;
+    // The line and the visitor's own place in it are one read of the
+    // workspace's live entries (idx_call_queue_ws_entrysource_state): a
+    // waiting page asks every 2 seconds, and call_session_id has no index.
+    const { data: line } = await sb.from('call_queue_entries')
+      .select('id,call_session_id,created_at,priority')
+      .eq('workspace_id', session.workspace_id)
+      .eq('entry_source', 'call_widget')
+      .in('state', ['queued', 'offered'])
+      .is('accepted_at', null)
+      .order('priority', { ascending: false })
+      .order('created_at', { ascending: true })
+      .limit(500);
+    const idx = (line || []).findIndex((row) => row.call_session_id === req.params.id);
+    if (idx >= 0) {
+      position = idx + 1;
       try {
         const platform = await getPlatformCallCenterSettings(config);
         const perPos = Math.max(5, platform.queue_eta_seconds_per_position || 45);
-        eta_seconds = position ? Math.max(0, (position - 1)) * perPos + perPos : null;
-      } catch { eta_seconds = position ? (position - 1) * 45 + 30 : null; }
+        eta_seconds = position * perPos;
+      } catch { eta_seconds = (position - 1) * 45 + 30; }
     }
   }
   // The operator's user id never reaches the visitor: `assigned_agent_id`
@@ -1682,12 +1682,14 @@ callWidgetRouter.get('/calls/:id/status', async (req, res) => {
       recording_state: call.recording_state,
       assigned_agent_id: agentId ? operatorReference(config, String(call.id), agentId) : null,
       started_at: call.started_at,
+      // When the visitor was in the call: its length counts from here.
+      connected_at: call.connected_at,
       duration_seconds: call.duration_seconds,
     },
     position,
     eta_seconds,
     operator_name,
-    // What `started_at` is measured against: the visitor's device may show another time.
+    // What these times are measured against: the visitor's device may show another time.
     server_time: new Date().toISOString(),
   });
 });

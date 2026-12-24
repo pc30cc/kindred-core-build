@@ -189,6 +189,13 @@ export const OPERATOR_ID_METADATA_KEYS: readonly string[] = [
 ];
 
 /**
+ * The model that wrote an AI reply. New AI messages are stored without them
+ * (responder.ts; services/ai/modelNames.ts); older rows carry both, and the
+ * visitor is told neither.
+ */
+const AI_MODEL_METADATA_KEYS: readonly string[] = ['provider', 'model'];
+
+/**
  * Metadata keys that hold the NAME the visitor's sentence shows (a join's
  * `agent_name`, a transfer's `to_name`, a call invitation's
  * `operator_name`). A value that is an English stand-in ('a colleague',
@@ -205,14 +212,16 @@ function notAVisitorName(key: string, value: unknown): boolean {
 
 /**
  * A message's metadata as the visitor gets it: without
- * OPERATOR_ID_METADATA_KEYS, and without a name key that holds no name
- * (above). The same object when nothing goes (so such a row answers exactly
- * as it always did), else a shallow copy, keys in their order.
+ * OPERATOR_ID_METADATA_KEYS and AI_MODEL_METADATA_KEYS, and without a name
+ * key that holds no name (above). The same object when nothing goes (so such a
+ * row answers exactly as it always did), else a shallow copy, keys in their
+ * order.
  */
 export function visitorMessageMetadata<T>(metadata: T): T {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return metadata;
   const meta = metadata as Record<string, unknown>;
-  const drop = (key: string) => OPERATOR_ID_METADATA_KEYS.includes(key) || notAVisitorName(key, meta[key]);
+  const drop = (key: string) => OPERATOR_ID_METADATA_KEYS.includes(key) || AI_MODEL_METADATA_KEYS.includes(key)
+    || notAVisitorName(key, meta[key]);
   if (!Object.keys(meta).some(drop)) return metadata;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(meta)) {

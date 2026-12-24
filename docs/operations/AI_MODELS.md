@@ -583,7 +583,8 @@ code (`ai_call_failed`, in the test tools `llm_call_failed`,
 `retrieval_failed` or `errored`), because a provider's sentence quotes its
 model. One rule, `server/services/ai/modelNames.ts`; a new answer that carries
 either goes through it. The Super Admin always sees both, and the stored rows
-keep them.
+keep them. An AI message in a conversation carries neither (its row reaches the
+visitor's browser and the inbox): its `run_id` names the run that does.
 
 ### Settings → Providers
 

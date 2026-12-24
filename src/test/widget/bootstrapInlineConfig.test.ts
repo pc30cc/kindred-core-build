@@ -247,6 +247,31 @@ describe('unchanged answers', () => {
     expect(boot.body).toEqual({ disabled: true, error: 'Workspace not found', protocol: 3 });
   });
 
+  it('a workspace that does not exist: the asking page reads the 404, on both paths, and gets nothing with it', async () => {
+    await scenario({ edition: 'iran', ai: true, smart: true });
+    for (const path of ['/api/widget/boot', '/api/widget/bootstrap']) {
+      for (const id of ['99999999-9999-4999-8999-999999999999', 'not-a-uuid']) {
+        const boot = await bootstrapTextPlain({ workspace_id: id, include_config: true }, 'https://any-site.example', path);
+        expect(boot.status).toBe(404);
+        expect(boot.body).toEqual({ disabled: true, error: 'Workspace not found', protocol: 3 });
+        expect(boot.headers['access-control-allow-origin']).toBe('https://any-site.example');
+        expect(boot.headers['set-cookie']).toBeUndefined();
+      }
+    }
+    // Only this answer of these two paths: the settings of the same id stay closed.
+    const config = await request(app).get('/api/widget/config?workspace_id=99999999-9999-4999-8999-999999999999')
+      .set('Host', 'api.test').set('Origin', 'https://any-site.example');
+    expect(config.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('a workspace that could not be read is not a missing one: 503, never "disabled"', async () => {
+    await scenario({ edition: 'iran', ai: true, smart: true });
+    holder.db = createFakeDb(widgetScenarioTables({ edition: 'iran', ai: true, smart: true }), { rpc: allowAllRpc, failingTables: new Set(['workspaces']) });
+    const boot = await bootstrapTextPlain({ workspace_id: WS, include_config: true });
+    expect(boot.status).toBe(503);
+    expect(boot.body).toEqual({ error: 'Bootstrap failed', protocol: 3 });
+  });
+
   it('an origin outside the allow-list: 403 ORIGIN_DENIED, no credential, no CORS grant', async () => {
     await scenario({ edition: 'iran', ai: true, smart: true });
     const boot = await bootstrapTextPlain({ workspace_id: WS, include_config: true }, 'https://evil.example');

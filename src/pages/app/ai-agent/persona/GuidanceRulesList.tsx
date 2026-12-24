@@ -89,7 +89,7 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
   const [loading, setLoading] = useState(false);
   /** The last read failed: whether there are rules is not known. */
   const [loadFailed, setLoadFailed] = useState(false);
-  const [seeding, setSeeding] = useState(false);
+  const { busy: seeding, run: runSeed } = useOneAtATime();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<GuidanceRule | null>(null);
 
@@ -130,7 +130,6 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
   }
 
   async function seedDefaults() {
-    setSeeding(true);
     try {
       for (const ex of DEFAULT_EXAMPLES) {
         await aiAgentApi.createGuidance({
@@ -148,7 +147,6 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
       // Also after a failure: the rules added before it are there now, and must
       // not be offered (and added) again.
       await refresh();
-      setSeeding(false);
     }
   }
 
@@ -194,7 +192,7 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-2 pt-1">
-            <Button variant="outline" size={embedded ? 'sm' : 'default'} onClick={seedDefaults} disabled={seeding}>
+            <Button variant="outline" size={embedded ? 'sm' : 'default'} onClick={() => runSeed(seedDefaults)} disabled={seeding}>
               {seeding && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}
               {t('aiAgent.guidance.addDefaults')}
             </Button>

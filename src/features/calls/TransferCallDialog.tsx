@@ -27,6 +27,7 @@ import {
 } from '@/hooks/useCallCenter';
 import { useAuth } from '@/features/auth/AuthContext';
 import type { CallCenterAgentPresence, CallCenterPresenceStatus } from '@/lib/call-center-api';
+import { agentLabel } from '@/features/calls/handOver';
 import { TONE_DOT, type Tone } from '@/features/calls/callCenterUi';
 
 /** Presence → the module's shared status vocabulary. */
@@ -36,10 +37,6 @@ const PRESENCE_TONE: Record<CallCenterPresenceStatus | string, Tone> = {
   away: 'warning',
   offline: 'neutral',
 };
-
-function agentLabel(p: CallCenterAgentPresence): string {
-  return p.full_name?.trim() || p.email?.trim() || p.user_id.slice(0, 8);
-}
 
 export function TransferCallDialog({
   workspaceId,

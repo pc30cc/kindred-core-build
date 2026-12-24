@@ -265,6 +265,9 @@ arriving at the same moment spread out instead of all landing on one person.
   colleague it names, whatever their scope and quiet hours
   (`server/services/noteMentions.ts`: a member's full name, or `@` and the
   first name).
+  The web panel (its chime, and a browser banner in the background) is as
+  silent as the phones for spam and while the AI answers a chat nobody holds,
+  and rings once when the AI hands it over and routing gave it to nobody new.
 - Every assignment and unassignment is a timeline event with its method
   (`auto`, `round_robin`, `last_agent`, `owner_fallback`, `timeout_reassign`,
   `take_over`, `first_reply`, `manual`, `manual_claim`, and the release

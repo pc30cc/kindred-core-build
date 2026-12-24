@@ -25,7 +25,7 @@ vi.mock('@/providers', async () => {
 import { AdminProviderWorkspace } from '@/features/providers/AdminProviderWorkspace';
 
 let stored: Record<string, { config: Record<string, unknown>; secretKeysSet: string[] }>;
-let failReads: boolean;
+let failReads: boolean | string;
 let puts: { url: string; body: { config?: Record<string, unknown> } }[];
 
 beforeEach(() => {
@@ -47,7 +47,7 @@ beforeEach(() => {
     }
     if (url.includes('/runtime-config/')) return answer(200, { value: { provider_name: 'paddle_sandbox' }, secretKeysSet: [] });
     const name = decodeURIComponent(url.split('/providers/')[1] ?? '');
-    if (failReads) return answer(503, { error: 'unavailable' });
+    if (failReads === true || failReads === name) return answer(503, { error: 'unavailable' });
     return answer(200, { provider_name: name, ...stored[name] });
   }));
 });
@@ -73,8 +73,11 @@ describe('a billing gateway opens on its own saved settings', () => {
     expect(puts[0].body.config).toMatchObject({ client_token: 'live_x', card_auto_renew: 'true', product_id: 'pro_live' });
   });
 
-  it('offers no form while the settings could not be read, and reads them again on request', async () => {
-    failReads = true;
+  it.each([
+    ['all but its settings', 'paddle'],
+    ['no gateway', true],
+  ])('offers no form while %s could be read, and reads again on request', async (_what, failing) => {
+    failReads = failing;
     open('paddle');
     expect(await screen.findByText(en.adminProviders.panel.settingsLoadFailed)).toBeTruthy();
     expect(screen.queryByRole('button', { name: en.adminProviders.panel.saveActivate })).toBeNull();

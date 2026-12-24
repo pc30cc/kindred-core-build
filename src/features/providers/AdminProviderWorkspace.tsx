@@ -42,6 +42,7 @@ import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderHealthBadge, ProviderHealthDot } from './ProviderHealthBadge';
 import { ProviderIcon } from './ProviderIcon';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
+import { SettingsUnread } from './SettingsUnread';
 
 type Section = 'overview' | 'vendors' | 'runtime';
 type HealthMap = Record<string, { health: ProviderHealth; checkedAt: number }>;
@@ -192,7 +193,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
   const activeName = summary[type]?.active ?? null;
   const effectiveName = summary[type]?.effective ?? null;
 
-  const { data: globalConfig, isLoading: configLoading } = useQuery({
+  const { data: globalConfig, isError: configFailed, isFetching: configFetching, refetch: readConfigAgain } = useQuery({
     queryKey: ['global-provider', type],
     queryFn: () => getGlobalDefaultProvider(type),
   });
@@ -341,6 +342,23 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
 
   if (!schema) return null;
 
+  const readAgain = () => {
+    void readConfigAgain();
+    if (gateway.isError) void gateway.refetch();
+  };
+
+  // Nothing below is true before the saved settings were read (null: none).
+  if (globalConfig === undefined) {
+    return (
+      <Card className="border-border/60">
+        <CardContent className="p-4 space-y-4">
+          <ProviderPanelHeader type={type} />
+          <SettingsUnread failed={configFailed} retrying={configFetching} onRetry={readAgain} />
+        </CardContent>
+      </Card>
+    );
+  }
+
   const openVendor = (name: string) => {
     setSelectedVendor(name);
     setSection('vendors');
@@ -389,11 +407,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
               icon={ShieldCheck}
               tone={configuredVendor ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}
               label={t('adminProviders.panel.globalDefault')}
-              value={
-                configLoading
-                  ? '…'
-                  : configuredVendorSchema?.label ?? configuredVendor ?? t('adminProviders.panel.usingFallback')
-              }
+              value={configuredVendorSchema?.label ?? configuredVendor ?? t('adminProviders.panel.usingFallback')}
             />
             <StatCell
               icon={Server}
@@ -676,22 +690,7 @@ export function AdminProviderWorkspace({ type, extra, initialVendor }: Props) {
                         </p>
                       </div>
                     ) : isBilling && !gateway.data ? (
-                      gateway.isError ? (
-                        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-                          <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
-                          <p className="text-xs text-muted-foreground flex-1 min-w-[12rem]">
-                            {t('adminProviders.panel.settingsLoadFailed')}
-                          </p>
-                          <Button variant="outline" size="sm" onClick={() => gateway.refetch()} disabled={gateway.isFetching}>
-                            <RefreshCw className={cn('h-3.5 w-3.5 me-1.5', gateway.isFetching && 'animate-spin')} />
-                            {t('adminProviders.panel.retry')}
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="flex justify-center py-8" role="status" aria-busy="true">
-                          <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />
-                        </div>
-                      )
+                      <SettingsUnread failed={gateway.isError} retrying={gateway.isFetching} onRetry={() => void gateway.refetch()} />
                     ) : (
                       <ProviderConfigForm
                         key={`${type}:${activeVendorSchema.name}:${configuredVendor ?? ''}`}

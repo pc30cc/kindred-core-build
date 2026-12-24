@@ -8,22 +8,12 @@
  *
  * Same self-hosted redemption path as the standalone page — Express only.
  */
-import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@/i18n';
-import { useAuth } from '@/features/auth/AuthContext';
+import { useEmailOtp } from '@/features/auth/useEmailOtp';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ShieldCheck, Loader2, RefreshCw } from 'lucide-react';
-import { toast } from '@/lib/toast';
-import { startEmailOtp, resendEmailOtp, verifyEmailOtp, EmailOtpError, type EmailOtpChallenge } from '@/lib/emailOtp';
-
-const DEFAULT_CODE_LENGTH = 6;
-
-function secondsUntil(iso: string | undefined): number {
-  if (!iso) return 0;
-  return Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 1000));
-}
 
 interface Props {
   open: boolean;
@@ -31,87 +21,13 @@ interface Props {
 }
 
 export function EmailOtpDialog({ open, onOpenChange }: Props) {
-  const { t, locale, dir } = useTranslation();
-  const { user } = useAuth();
+  const { t, dir } = useTranslation();
 
-  const [challenge, setChallenge] = useState<EmailOtpChallenge | null>(null);
-  const codeLength = challenge?.codeLength ?? DEFAULT_CODE_LENGTH;
-  const [code, setCode] = useState('');
-  const [starting, setStarting] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [cooldown, setCooldown] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const requestIdRef = useRef<string>(crypto.randomUUID());
-  const requestedRef = useRef(false);
-
-  const describeError = (codeStr: string) => {
-    switch (codeStr) {
-      case 'otp_unavailable':
-        return t('auth.otpUnavailable' as any);
-      case 'too_many_requests':
-        return t('auth.otpTooManyRequests' as any);
-      case 'expired':
-      case 'not_found':
-        return t('auth.otpExpired' as any);
-      default:
-        return t('auth.otpInvalidCode' as any);
-    }
-  };
-
-  const issue = async (isResend: boolean) => {
-    try {
-      const next = isResend && challenge
-        ? await resendEmailOtp(challenge.handle, locale)
-        : await startEmailOtp(locale);
-      if ((next as any).alreadyVerified) {
-        toast.success(t('auth.emailAlreadyVerified' as any));
-        window.location.reload();
-        return;
-      }
-      setChallenge(next);
-      setCooldown(secondsUntil(next.resendAvailableAt));
-      setError(null);
-      if (isResend) toast.success(t('auth.otpResent' as any));
-    } catch (err) {
-      const codeStr = err instanceof EmailOtpError ? err.code : 'unknown';
-      setError(describeError(codeStr));
-    }
-  };
-
-  // Request a fresh code the first time the dialog is opened.
-  useEffect(() => {
-    if (!open || requestedRef.current) return;
-    requestedRef.current = true;
-    setStarting(true);
-    void issue(false).finally(() => setStarting(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const id = setInterval(() => setCooldown((s) => Math.max(0, s - 1)), 1000);
-    return () => clearInterval(id);
-  }, [cooldown]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!challenge || code.length !== codeLength || submitting) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await verifyEmailOtp(challenge.handle, code, requestIdRef.current);
-      toast.success(t('auth.otpVerified' as any));
-      // Reload so the session's verified flag is re-resolved server-side.
-      window.location.reload();
-    } catch (err) {
-      requestIdRef.current = crypto.randomUUID();
-      const codeStr = err instanceof EmailOtpError ? err.code : 'unknown';
-      setError(describeError(codeStr));
-      setCode('');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const otp = useEmailOtp({
+    active: open,
+    // A reload, so the session's verified flag is re-resolved server-side.
+    onVerified: () => { window.location.reload(); },
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -120,40 +36,40 @@ export function EmailOtpDialog({ open, onOpenChange }: Props) {
           <div className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10">
             <ShieldCheck className="h-7 w-7 text-primary" />
           </div>
-          <DialogTitle>{t('auth.otpTitle' as any)}</DialogTitle>
+          <DialogTitle>{t('auth.otpTitle')}</DialogTitle>
           <DialogDescription>
-            {t('auth.otpDesc' as any)}
-            {user?.email ? (
+            {t('auth.otpDesc')}
+            {otp.email ? (
               <span className="mt-1 block select-all font-medium text-foreground" dir="ltr">
-                {user.email}
+                {otp.email}
               </span>
             ) : null}
           </DialogDescription>
         </DialogHeader>
 
-        {starting ? (
+        {otp.starting ? (
           <div className="flex justify-center py-6">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={otp.submit} className="space-y-4">
             <Input
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, codeLength))}
+              value={otp.code}
+              onChange={(e) => otp.setCode(e.target.value)}
               inputMode="numeric"
               autoComplete="one-time-code"
               autoFocus
               dir="ltr"
-              placeholder={'-'.repeat(codeLength)}
+              placeholder={'-'.repeat(otp.codeLength)}
               className="h-14 text-center text-2xl font-bold tracking-[0.5em]"
             />
-            {error && <p className="text-sm text-destructive">{error}</p>}
+            {otp.error && <p className="text-sm text-destructive" role="alert">{otp.error}</p>}
             <Button
               type="submit"
               className="h-11 w-full text-base font-semibold"
-              disabled={submitting || code.length !== codeLength || !challenge}
+              disabled={!otp.canSubmit}
             >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : t('auth.otpVerifyButton' as any)}
+              {otp.submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : t('auth.otpVerifyButton')}
             </Button>
           </form>
         )}
@@ -163,13 +79,13 @@ export function EmailOtpDialog({ open, onOpenChange }: Props) {
             variant="outline"
             size="sm"
             className="gap-1.5"
-            disabled={cooldown > 0 || starting}
-            onClick={() => void issue(true)}
+            disabled={otp.cooldown > 0 || otp.starting}
+            onClick={otp.resend}
           >
             <RefreshCw className="h-4 w-4" />
-            {cooldown > 0
-              ? t('auth.otpResendIn' as any).replace('{seconds}', String(cooldown))
-              : t('auth.otpResend' as any)}
+            {otp.cooldown > 0
+              ? t('auth.otpResendIn').replace('{seconds}', String(otp.cooldown))
+              : t('auth.otpResend')}
           </Button>
         </div>
       </DialogContent>

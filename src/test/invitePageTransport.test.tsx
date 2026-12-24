@@ -19,7 +19,8 @@ const CODE = '123456';
 
 let book: RequestIdBook;
 
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+const navigate = vi.fn();
+vi.mock('react-router-dom', () => ({ useNavigate: () => navigate }));
 // Resolve through the real English catalogue rather than echoing key paths.
 // The page was localized after this file was written, so `t: (k) => k` left
 // the buttons labelled "invite.sendCode" and the queries below — which look
@@ -53,6 +54,8 @@ vi.mock('@/features/invitations/requestIds', async (orig) => {
 });
 
 import InvitePage from '../pages/auth/InvitePage';
+import { toast } from '@/lib/toast';
+import en from '@/i18n/locales/en';
 
 const PREVIEW_OK = {
   preview: { workspace_name: 'Acme', role: 'agent', masked_email: 'a***@x.io', account_exists: false, requires_otp: true },
@@ -129,8 +132,80 @@ describe('InvitePage transport recovery and request-id hygiene', () => {
     }
   });
 
+  it('takes the code as a Persian keyboard types it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(PREVIEW_OK)));
+    render(<InvitePage />);
+    const input = await screen.findByLabelText(/code/i) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '۱۲۳۴۵۶' } });
+    expect(input.value).toBe('123456');
+  });
+
   it('keeps nothing in browser storage', () => {
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it('goes on to the sign-in page from a reloaded invitation, whose token is spent', async () => {
+    navigate.mockClear();
+    window.history.replaceState(null, '', '/invite');
+    const fetchMock = vi.fn(async () => jsonResponse({ ...PREVIEW_OK, preview: { ...PREVIEW_OK.preview, account_exists: true } }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<InvitePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /go to login/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/auth/login?invited=1'));
+    expect(fetchMock).toHaveBeenCalledTimes(1); // the preview, from the context cookie
+  });
+
+  it.each([
+    ['a lost connection', () => { throw new TypeError('Failed to fetch'); }],
+    ['a server error', () => jsonResponse({}, 502)],
+    ['too many requests', () => ({ ok: false, status: 429, json: async () => { throw new SyntaxError('text'); } })],
+  ])('says nothing about the invitation after %s, and tries again with the token it still holds', async (_name, fail) => {
+    const tokens: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: { body: string }) => {
+      tokens.push(JSON.parse(init.body).token);
+      return tokens.length === 1 ? fail() : jsonResponse(PREVIEW_OK);
+    }));
+    render(<InvitePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /try again/i }));
+    await screen.findByRole('button', { name: /send code/i });
+    expect(tokens).toEqual([TOKEN, TOKEN]);
+  });
+
+  it('keeps the token when "Go to login" is refused for too many requests', async () => {
+    navigate.mockClear();
+    let logins = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (!url.endsWith('/login-context')) return jsonResponse({ ...PREVIEW_OK, preview: { ...PREVIEW_OK.preview, account_exists: true } });
+      logins += 1;
+      return logins === 1 ? jsonResponse({}, 429) : jsonResponse({ loginPath: '/auth/login?invited=1' });
+    }));
+    render(<InvitePage />);
+    fireEvent.click(await screen.findByRole('button', { name: /go to login/i }));
+    await waitFor(() => expect(logins).toBe(1));
+    fireEvent.click(await screen.findByRole('button', { name: /go to login/i }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/auth/login?invited=1'));
+  });
+
+  it('does not call a code wrong while its first check still runs (pressed twice)', async () => {
+    let checks = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (!url.endsWith('/otp/verify')) return jsonResponse(PREVIEW_OK);
+      checks += 1;
+      return checks === 1 ? jsonResponse({ error: 'IDEMPOTENCY_IN_PROGRESS' }, 409) : jsonResponse({ error: 'OTP_INVALID' }, 400);
+    }));
+    render(<InvitePage />);
+    fireEvent.change(await screen.findByLabelText(/code/i), { target: { value: CODE } });
+    fireEvent.click(screen.getByRole('button', { name: /verify/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(en.invite.networkError));
+    fireEvent.click(screen.getByRole('button', { name: /verify/i }));
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith(en.invite.otpInvalid));
+  });
+
+  it('says a dead invitation is dead', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ error: 'INVITATION_NOT_FOUND' }, 404)));
+    render(<InvitePage />);
+    await screen.findByText('Invalid Invitation');
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });

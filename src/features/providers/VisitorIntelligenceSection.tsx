@@ -18,6 +18,7 @@ import { MapPin, Map as MapIcon, ShieldCheck, Cloud, Server, Power, AlertTriangl
 import { getGlobalDefaultProvider } from '@/providers';
 import { useI18n } from '@/i18n';
 import { getVendorSchema } from './schemas';
+import { SettingsUnread } from './SettingsUnread';
 
 type Deployment = 'selfhosted' | 'external' | 'builtin' | 'disabled' | 'unknown';
 
@@ -136,10 +137,14 @@ function ComboCard({
 
 export function VisitorIntelligenceSection() {
   const { t } = useI18n();
-  const { data: geoCfg } = useQuery({
+  const { data: geoCfg, isError, isFetching, refetch } = useQuery({
     queryKey: ['global-provider', 'geo_enrichment'],
     queryFn: () => getGlobalDefaultProvider('geo_enrichment'),
   });
+  if (geoCfg === undefined) {
+    return <SettingsUnread failed={isError} retrying={isFetching} onRetry={() => void refetch()} />;
+  }
+
   // Geo: when nothing is set, system uses centroid fallback automatically.
   const geoVendorName = geoCfg?.provider_name ?? 'centroid';
   const geoSchema = getVendorSchema('geo_enrichment', geoVendorName);

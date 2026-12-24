@@ -127,6 +127,8 @@ function transportStatus() {
     // The service-account address confirms WHICH credential is loaded without
     // revealing anything usable: the private key stays in the environment.
     clientEmailMasked: creds?.clientEmail ? maskEmail(creds.clientEmail) : null,
+    // Alerts to iPhones go straight to Apple. `configured` above is Firebase.
+    apns: { configured: isApnsConfigured() },
     // Calls ride a second, independent transport. A green FCM status says
     // nothing about whether a phone will ring, so the two are reported apart.
     voip: {
@@ -327,7 +329,9 @@ adminNotificationsRouter.post('/log/purge', purgeLimiter, async (req, res) => {
       old_value: null,
       new_value: { older_than_days: days, removed },
     }).then(() => {}, () => {});
-    return res.json({ success: true, removed, days, stats: await dispatchLogStats(config, days) });
+    // The rows are gone: counts that cannot be read do not make the cleanup a failure.
+    const stats = await dispatchLogStats(config, days).catch(() => null);
+    return res.json({ success: true, removed, days, stats });
   } catch (err) {
     if (respondEditionUnavailable(res, err)) return;
     return res.status(500).json({ error: (err as Error).message });

@@ -22,6 +22,7 @@ import {
   type AdminRankTrackingProviderInfo, type AdminRankTrackingTestResult,
 } from '@/lib/api';
 import { ConfirmRemoveDialog } from './ConfirmRemoveDialog';
+import { SettingsUnread } from './SettingsUnread';
 
 export function AdminRankTrackingProviderCard() {
   const { toast } = useToast();
@@ -136,14 +137,16 @@ export function AdminRankTrackingProviderCard() {
             <LineChart className="h-4 w-4 text-primary" />
             {t('adminPages.plugins.seo.rank.title')}
           </CardTitle>
-          <div className="flex items-center gap-1.5">
-            <Badge variant={info?.configured ? 'default' : 'outline'} className="text-[10px]">
-              {info?.configured ? t('adminPages.plugins.seo.configured') : t('adminPages.plugins.seo.notConfigured')}
-            </Badge>
-            <Badge variant={info?.enabled ? 'default' : 'secondary'} className="text-[10px]">
-              {info?.enabled ? t('adminPages.plugins.seo.enabled') : t('adminPages.plugins.seo.disabled')}
-            </Badge>
-          </div>
+          {info && (
+            <div className="flex items-center gap-1.5">
+              <Badge variant={info.configured ? 'default' : 'outline'} className="text-[10px]">
+                {info.configured ? t('adminPages.plugins.seo.configured') : t('adminPages.plugins.seo.notConfigured')}
+              </Badge>
+              <Badge variant={info.enabled ? 'default' : 'secondary'} className="text-[10px]">
+                {info.enabled ? t('adminPages.plugins.seo.enabled') : t('adminPages.plugins.seo.disabled')}
+              </Badge>
+            </div>
+          )}
         </div>
       </CardHeader>
 
@@ -152,6 +155,8 @@ export function AdminRankTrackingProviderCard() {
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('adminPages.plugins.seo.loading')}
           </div>
+        ) : !info ? (
+          <SettingsUnread failed onRetry={() => void load()} />
         ) : (
           <>
             <div className="space-y-1.5 text-xs">

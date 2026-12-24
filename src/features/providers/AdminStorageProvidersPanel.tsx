@@ -41,6 +41,7 @@ import { getSchemaForEdition, type ProviderVendor } from './schemas';
 import { useEdition } from '@/hooks/useEdition';
 import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
+import { SettingsUnread } from './SettingsUnread';
 
 const POOL_KEY = ['admin-storage-pool'];
 
@@ -169,7 +170,7 @@ export function AdminStorageProvidersPanel() {
   const [forceRemoveOpen, setForceRemoveOpen] = useState(false);
   const [removeBlockedReason, setRemoveBlockedReason] = useState<string | null>(null);
 
-  const { data: pool, isLoading, isError, isFetching, refetch } = useQuery({ queryKey: POOL_KEY, queryFn: adminGetStoragePool });
+  const { data: pool, isError, isFetching, refetch } = useQuery({ queryKey: POOL_KEY, queryFn: adminGetStoragePool });
 
   // Land on whatever actually serves traffic, not on the catalogue's first row.
   // Once: a later pool (a switch flipped on this page, a refetch) must not move
@@ -410,6 +411,7 @@ export function AdminStorageProvidersPanel() {
   }, [t]);
 
   if (!schema) return null;
+  if (!pool) return <SettingsUnread failed={isError} retrying={isFetching} onRetry={() => void refetch()} />;
 
   return (
     <div className="space-y-4">
@@ -444,7 +446,7 @@ export function AdminStorageProvidersPanel() {
                 </span>
               </div>
               <p className="mt-1 text-sm font-medium text-foreground truncate">
-                {isLoading ? '…' : (primaryVendor?.label ?? pool?.primary ?? t('adminProviders.storage.noPrimary'))}
+                {primaryVendor?.label ?? pool?.primary ?? t('adminProviders.storage.noPrimary')}
               </p>
               <p className="mt-0.5 text-[11px] text-muted-foreground leading-relaxed">
                 {primaryEntry
@@ -706,26 +708,7 @@ export function AdminStorageProvidersPanel() {
                   <p className="text-[11px] text-muted-foreground leading-relaxed">{blockedReason}</p>
                 )}
 
-                {!pool ? (
-                  // Without the pool nobody knows what is stored: a blank form
-                  // saved now would clear settings it never showed.
-                  isError ? (
-                    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
-                      <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
-                      <p className="text-xs text-muted-foreground flex-1 min-w-[12rem]">
-                        {t('adminProviders.panel.settingsLoadFailed')}
-                      </p>
-                      <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-                        <RefreshCw className={cn('h-3.5 w-3.5 me-1.5', isFetching && 'animate-spin')} />
-                        {t('adminProviders.panel.retry')}
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="flex justify-center py-8" role="status" aria-busy="true">
-                      <RefreshCw className="h-4 w-4 animate-spin text-muted-foreground" />
-                    </div>
-                  )
-                ) : vendorSchema.comingSoon ? (
+                {vendorSchema.comingSoon ? (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
                     <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
                     <p className="text-xs text-muted-foreground leading-relaxed">

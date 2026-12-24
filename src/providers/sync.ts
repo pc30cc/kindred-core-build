@@ -61,7 +61,13 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((body as { error?: string }).error || `Request failed: ${res.status}`);
+  if (!res.ok) {
+    // With its status, so a query stops at a final answer (lib/queryRetry.ts).
+    throw Object.assign(
+      new Error((body as { error?: string }).error || `Request failed: ${res.status}`),
+      { status: res.status },
+    );
+  }
   return body as T;
 }
 
@@ -195,41 +201,43 @@ export async function getBillingGatewayConfig(
 }
 
 /**
- * Get the current global default for a provider type.
+ * Get the current global default for a provider type; null when none is set.
+ * A failed read throws: it is not "nothing is configured".
  */
 export async function getGlobalDefaultProvider(
   type: ProviderTypeKey
 ): Promise<{ provider_name: string; config: Record<string, unknown>; secretKeysSet: string[] } | null> {
   const key = `default_${type}_provider`;
-  try {
-    const { value, secretKeysSet } = await apiFetch<{ value: unknown; secretKeysSet?: string[] }>(
-      `/api/admin/management/runtime-config/${key}`,
-    );
-    const pointer = value as { provider_name: string; config?: Record<string, unknown> } | null;
-    if (!pointer?.provider_name) return null;
-    // The server names each credential it left out by its path in the
-    // value; the form's fields are the ones under `config`.
-    const savedSecrets = (secretKeysSet ?? [])
-      .filter((path) => path.startsWith('config.') && !path.slice(7).includes('.'))
-      .map((path) => path.slice(7));
+  const { value, secretKeysSet } = await apiFetch<{ value: unknown; secretKeysSet?: string[] }>(
+    `/api/admin/management/runtime-config/${key}`,
+  );
+  const pointer = value as { provider_name: string; config?: Record<string, unknown> } | null;
+  if (!pointer?.provider_name) return null;
+  // The server names each credential it left out by its path in the
+  // value; the form's fields are the ones under `config`.
+  const savedSecrets = (secretKeysSet ?? [])
+    .filter((path) => path.startsWith('config.') && !path.slice(7).includes('.'))
+    .map((path) => path.slice(7));
 
-    // Billing's runtime-config value is name-only (see setGlobalDefaultProvider);
-    // its credentials live in the canonical billing_provider_credentials store.
-    if (type === 'billing') {
-      try {
-        // Like every other provider screen, the gateway's credentials stay on
-        // the server: they are named in secretKeysSet (top-level fields of the
-        // config), shown as saved, and a save that leaves one blank keeps it.
-        const { config, secretKeysSet: gatewaySecrets } = await getBillingGatewayConfig(pointer.provider_name);
-        return { provider_name: pointer.provider_name, config, secretKeysSet: gatewaySecrets };
-      } catch {
+  // Billing's runtime-config value is name-only (see setGlobalDefaultProvider);
+  // its credentials live in the canonical billing_provider_credentials store.
+  if (type === 'billing') {
+    try {
+      // Like every other provider screen, the gateway's credentials stay on
+      // the server: they are named in secretKeysSet (top-level fields of the
+      // config), shown as saved, and a save that leaves one blank keeps it.
+      const { config, secretKeysSet: gatewaySecrets } = await getBillingGatewayConfig(pointer.provider_name);
+      return { provider_name: pointer.provider_name, config, secretKeysSet: gatewaySecrets };
+    } catch (err) {
+      // A default left over from the other edition: its settings are not shown
+      // here, and another gateway can still be chosen.
+      if (err instanceof Error && err.message === 'PROVIDER_NOT_AVAILABLE_IN_EDITION') {
         return { provider_name: pointer.provider_name, config: {}, secretKeysSet: [] };
       }
+      throw err;
     }
-    return { provider_name: pointer.provider_name, config: pointer.config ?? {}, secretKeysSet: savedSecrets };
-  } catch {
-    return null;
   }
+  return { provider_name: pointer.provider_name, config: pointer.config ?? {}, secretKeysSet: savedSecrets };
 }
 
 /**

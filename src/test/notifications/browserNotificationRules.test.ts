@@ -11,11 +11,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import {
-  assigneeFromCache,
+  concernsOperator,
+  holderFromCache,
   isWithinQuietHours,
   passesScope,
   previewText,
-  resolveAssignee,
+  resolveHolder,
 } from '../../features/notifications/operatorBrowserNotification';
 
 const at = (hh: number, mm = 0) => new Date(2026, 8, 21, hh, mm, 0);
@@ -94,6 +95,19 @@ describe('scope', () => {
   });
 });
 
+describe('whose conversation it is to answer', () => {
+  it('nobody\'s of the team while it is spam, or the AI answers and nobody holds it', () => {
+    expect(concernsOperator('all', { assigned_to: null, is_spam: true }, 'me')).toBe(false);
+    expect(concernsOperator('all', { assigned_to: null, ai_state: 'ai_managed' }, 'me', true)).toBe(false);
+  });
+
+  it('the operator\'s who holds it, whatever the AI does, and the team\'s once the AI let go', () => {
+    expect(concernsOperator('all', { assigned_to: 'me', ai_state: 'ai_managed' }, 'me')).toBe(true);
+    expect(concernsOperator('all', { assigned_to: null, ai_state: 'needs_human' }, 'me')).toBe(true);
+    expect(concernsOperator('all', undefined, 'me')).toBe(true);
+  });
+});
+
 describe('the assignee, off the Inbox page', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -104,8 +118,8 @@ describe('the assignee, off the Inbox page', () => {
     ));
     vi.stubGlobal('fetch', fetchMock);
     const qc = new QueryClient();
-    expect(await resolveAssignee(qc, 'ws-1', 'c-9')).toBe('colleague');
-    expect(await resolveAssignee(qc, 'ws-1', 'c-9')).toBe('colleague');
+    expect(await resolveHolder(qc, 'ws-1', 'c-9')).toMatchObject({ assigned_to: 'colleague' });
+    expect(await resolveHolder(qc, 'ws-1', 'c-9')).toMatchObject({ assigned_to: 'colleague' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(String(fetchMock.mock.calls[0][0])).toContain('/api/conversations/c-9?workspace_id=ws-1');
   });
@@ -115,14 +129,14 @@ describe('the assignee, off the Inbox page', () => {
     vi.stubGlobal('fetch', fetchMock);
     const qc = new QueryClient();
     qc.setQueryData(['conversations', 'ws-1', 'main'], [{ id: 'c-1', assigned_to: null }]);
-    expect(await resolveAssignee(qc, 'ws-1', 'c-1')).toBeNull();
+    expect(await resolveHolder(qc, 'ws-1', 'c-1')).toMatchObject({ assigned_to: null });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('says it does not know when the server cannot tell', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })));
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    expect(await resolveAssignee(qc, 'ws-1', 'c-2')).toBeUndefined();
+    expect(await resolveHolder(qc, 'ws-1', 'c-2')).toBeUndefined();
   });
 });
 
@@ -130,7 +144,7 @@ describe('the assignee, from what the list already has', () => {
   it('finds a conversation in a plain array cache', () => {
     const qc = new QueryClient();
     qc.setQueryData(['conversations', 'ws-1', 'open'], [{ id: 'c-1', assigned_to: 'me' }]);
-    expect(assigneeFromCache(qc, 'ws-1', 'c-1')).toBe('me');
+    expect(holderFromCache(qc, 'ws-1', 'c-1')?.assigned_to).toBe('me');
   });
 
   it('and in a paged one', () => {
@@ -138,18 +152,25 @@ describe('the assignee, from what the list already has', () => {
     qc.setQueryData(['conversations', 'ws-1'], {
       pages: [{ conversations: [{ id: 'c-2', assigned_to: null }] }],
     });
-    expect(assigneeFromCache(qc, 'ws-1', 'c-2')).toBeNull();
+    expect(holderFromCache(qc, 'ws-1', 'c-2')?.assigned_to).toBeNull();
   });
 
   it('says it does not know rather than guessing', () => {
     const qc = new QueryClient();
-    expect(assigneeFromCache(qc, 'ws-1', 'c-3')).toBeUndefined();
+    expect(holderFromCache(qc, 'ws-1', 'c-3')).toBeUndefined();
+  });
+
+  it('does not trust a list that was marked stale', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(['conversations', 'ws-1', 'main'], [{ id: 'c-5', assigned_to: null }]);
+    void qc.invalidateQueries({ queryKey: ['conversations', 'ws-1'], refetchType: 'none' });
+    expect(holderFromCache(qc, 'ws-1', 'c-5')).toBeUndefined();
   });
 
   it('never reads another workspace\'s cache', () => {
     const qc = new QueryClient();
     qc.setQueryData(['conversations', 'ws-2'], [{ id: 'c-4', assigned_to: 'me' }]);
-    expect(assigneeFromCache(qc, 'ws-1', 'c-4')).toBeUndefined();
+    expect(holderFromCache(qc, 'ws-1', 'c-4')).toBeUndefined();
   });
 });
 

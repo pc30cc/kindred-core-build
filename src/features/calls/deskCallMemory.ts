@@ -36,3 +36,49 @@ export function deskCallMedia(callId: string): DeskCallMedia {
 export function keepDeskCallMedia(callId: string, media: DeskCallMedia): void {
   write(tab, MEDIA_KEY, { callId, ...media });
 }
+
+// ── The call this browser is in ─────────────────────────────────────────────
+
+/** Written when a call is opened here and taken away when it is over: what is left after a reload is the call to offer. */
+export interface LeftDeskCall { workspaceId: string; slug: string; callId: string }
+
+const CALL_KEY = 'desk-call-open';
+
+export function leftDeskCall(): LeftDeskCall | null {
+  const kept = read(browser, CALL_KEY);
+  const text = (v: unknown): v is string => typeof v === 'string' && v !== '';
+  return kept && text(kept.workspaceId) && text(kept.slug) && text(kept.callId)
+    ? { workspaceId: kept.workspaceId, slug: kept.slug, callId: kept.callId }
+    : null;
+}
+export function keepLeftDeskCall({ workspaceId, slug, callId }: LeftDeskCall): void {
+  write(browser, CALL_KEY, { workspaceId, slug, callId });
+}
+/** Only this call's: another one may be on in another tab. */
+export function forgetLeftDeskCall(callId: string): void {
+  if (leftDeskCall()?.callId === callId) write(browser, CALL_KEY, null);
+}
+/** Another tab opened a call, or is done with one. */
+export function onLeftDeskCall(changed: () => void): () => void {
+  const listen = (e: StorageEvent) => { if (e.key === CALL_KEY || e.key === null) changed(); };
+  window.addEventListener('storage', listen);
+  return () => window.removeEventListener('storage', listen);
+}
+
+const lockOf = (callId: string) => `desk-call:${callId}`;
+
+/** This tab has the call open, until the returned function runs or the tab is gone. */
+export function holdDeskCall(callId: string): () => void {
+  const stop = new AbortController();
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  void navigator.locks?.request(lockOf(callId), { signal: stop.signal }, () => held).catch(() => { /* given up while it waited */ });
+  return () => { stop.abort(); release(); };
+}
+/** Whether a tab of this browser has the call open; false where the browser cannot tell. */
+export async function deskCallIsHeld(callId: string): Promise<boolean> {
+  try {
+    const { held } = await navigator.locks.query();
+    return !!held?.some((lock) => lock.name === lockOf(callId));
+  } catch { return false; }
+}

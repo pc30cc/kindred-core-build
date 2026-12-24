@@ -3960,6 +3960,16 @@ const tr: TranslationKeys = {
       viewAll: 'Çağrı kaydında aç',
       noDuration: 'süre yok',
     },
+    callErrors: {
+      operator_permission_required: 'Rolünüz çağrı yanıtlayamaz. Çalışma alanı sahibine veya bir yöneticiye danışın.',
+      forbidden: 'Buna erişiminiz yok.',
+      call_already_accepted: 'Bu çağrıyı bir çalışma arkadaşınız yanıtladı.',
+      call_assigned_to_another_operator: 'Bu çağrı bir çalışma arkadaşınıza ait.',
+      call_not_yours: 'Bu çağrı şu anda bir çalışma arkadaşınızda.',
+      call_not_active: 'Bu çağrı sona erdi.',
+      not_found: 'Bu çağrı bulunamadı.',
+      generic: 'İşlem tamamlanamadı. Birazdan yeniden deneyin.',
+    },
     desk: {
       answer: 'Yanıtla',
       decline: 'Reddet',

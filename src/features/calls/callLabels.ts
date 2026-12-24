@@ -98,6 +98,15 @@ export function recordingErrorMessage(t: TFn, error: unknown): string {
   return t('callCenter.rec.errors.generic');
 }
 
+/**
+ * Why answering, declining or ending a call was refused, or a change of the
+ * operator's own availability: a sentence, never the server's code.
+ */
+export function callActionErrorMessage(t: TFn, error: unknown): string {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return lookup(t, 'callCenter.callErrors', typeof code === 'string' ? code : null) ?? t('callCenter.callErrors.generic');
+}
+
 /** Media-console error codes → operator-readable sentence. */
 export function consoleErrorMessage(t: TFn, code: string | null | undefined): string {
   if (!code) return t('callCenter.console.error.unknown');

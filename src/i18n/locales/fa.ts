@@ -3956,6 +3956,16 @@ const fa: TranslationKeys = {
       viewAll: 'مشاهده در گزارش تماس‌ها',
       noDuration: 'بدون مدت',
     },
+    callErrors: {
+      operator_permission_required: 'نقش شما اجازهٔ پاسخ به تماس‌ها را ندارد. از مالک یا مدیر فضای کاری بخواهید.',
+      forbidden: 'به این بخش دسترسی ندارید.',
+      call_already_accepted: 'یکی از همکاران به این تماس پاسخ داده است.',
+      call_assigned_to_another_operator: 'این تماس مربوط به یکی از همکاران است.',
+      call_not_yours: 'این تماس اکنون در دست یکی از همکاران است.',
+      call_not_active: 'این تماس تمام شده است.',
+      not_found: 'این تماس پیدا نشد.',
+      generic: 'انجام نشد. کمی بعد دوباره امتحان کنید.',
+    },
     desk: {
       answer: 'پاسخ',
       decline: 'رد تماس',

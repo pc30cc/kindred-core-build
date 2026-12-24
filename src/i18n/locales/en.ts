@@ -3973,6 +3973,16 @@ const en = {
       viewAll: 'Open in call log',
       noDuration: 'no duration',
     },
+    callErrors: {
+      operator_permission_required: 'Your role cannot answer calls. Ask the workspace owner or an admin.',
+      forbidden: 'You do not have access to this.',
+      call_already_accepted: 'A colleague has answered this call.',
+      call_assigned_to_another_operator: 'This call belongs to a colleague.',
+      call_not_yours: 'A colleague has this call now.',
+      call_not_active: 'This call is over.',
+      not_found: 'This call was not found.',
+      generic: 'It did not go through. Try again in a moment.',
+    },
     desk: {
       answer: 'Answer',
       decline: 'Decline',

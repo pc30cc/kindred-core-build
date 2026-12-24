@@ -6,8 +6,8 @@
  * reply is written, three things can invalidate it:
  *
  *   1. the visitor WROTE again (burst / topic switch); a file without a word
- *      asks nothing the AI could answer, so it never cancels the answer to
- *      the question before it
+ *      or a tap on the channel's menu asks nothing the AI could answer, so it
+ *      never cancels the answer to the question before it
  *   2. a human operator publicly replied, took the conversation over or was
  *      given it
  *   3. the conversation left AI management (handoff executed). With the
@@ -31,7 +31,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readConversationHold, type HoldSwitches } from './conversationHold.js';
-import { isHumanOperatorMessage } from './messageAuthor.js';
+import { isHumanOperatorMessage, isMenuTap } from './messageAuthor.js';
 
 export type FreshnessCheckpoint = 'pre_generation' | 'post_generation' | 'pre_delivery';
 
@@ -141,7 +141,7 @@ export async function checkGenerationFreshness(
       const st = String(m.sender_type || '').toLowerCase();
       if (VISITOR_SENDER_TYPES.includes(st)) {
         latestVisitor = m.id;
-        if (String(m.body || '').trim()) superseded = superseded || m.id;
+        if (String(m.body || '').trim() && !isMenuTap(m)) superseded = superseded || m.id;
         continue;
       }
       if (isHumanOperatorMessage(m)) humanReply = true;

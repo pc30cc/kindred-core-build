@@ -65,8 +65,9 @@ export type { MaybeRunInput, MaybeRunResult } from './engine/types.js';
  */
 const inFlightByConversation = new Map<string, Promise<unknown>>();
 
-/** A file sent without a word asks nothing, so it never stands in for the question before it. */
-const asksSomething = (input: MaybeRunInput): boolean => !!input.visitorMessageId && !!(input.question || '').trim();
+const hasWords = (input: MaybeRunInput): boolean => !!input.visitorMessageId && !!(input.question || '').trim();
+/** A file sent without a word, or a tap on the bot's menu, asks nothing, so it never stands in for the question before it. */
+const asksSomething = (input: MaybeRunInput): boolean => hasWords(input) && !input.menuTap;
 
 export async function maybeRunAiAssistantAfterVisitorMessage(
   config: ServerConfig,
@@ -104,10 +105,11 @@ async function runGuarded(
     // three short messages; answering the first fragment reads as a bot.
     // An operator-forced turn is not a burst fragment: the operator already
     // decided this is the moment to answer, so no debounce is applied.
-    if (input.conversationId && asksSomething(input) && !input.operatorReplyNow) {
+    if (input.conversationId && hasWords(input) && !input.operatorReplyNow) {
       const burst = await coalesceVisitorBurst({
         conversationId: input.conversationId,
         visitorMessageId: input.visitorMessageId!,
+        standsIn: asksSomething(input),
       });
       if (!burst.proceed) {
         return { ran: false, action: 'skipped', reason: 'superseded_by_newer_message' };

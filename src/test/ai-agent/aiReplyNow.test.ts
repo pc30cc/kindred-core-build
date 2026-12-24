@@ -166,6 +166,15 @@ describe('A — AI Reply Now runs the real pipeline on the latest visitor messag
     expect(engineCalls[0].question).not.toContain('Refund window');
   });
 
+  it('a tap on a channel\'s menu is not what the visitor asked last; alone, it is all there is to answer', async () => {
+    const tap = { id: 'tap-1', conversation_id: CONV, sender_type: 'contact', body: '/faq', created_at: '2026-01-01T10:03:00.000Z', metadata: { channel_menu_command: 'faq', channel_menu_event: 'true' } };
+    messages.push(tap);
+    const { replyNowWithGuidance } = await rn();
+    expect(await replyNowWithGuidance(config, { workspaceId: WS, conversationId: CONV, operatorId: OPERATOR })).toMatchObject({ ok: true, visitorMessageId: NEW_MSG });
+    messages = [tap];
+    expect(await replyNowWithGuidance(config, { workspaceId: WS, conversationId: CONV, operatorId: OPERATOR })).toMatchObject({ ok: true, visitorMessageId: 'tap-1' });
+  });
+
   it('persists guidance BEFORE the engine runs', async () => {
     const { replyNowWithGuidance } = await rn();
     await replyNowWithGuidance(config, {

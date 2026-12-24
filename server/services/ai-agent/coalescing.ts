@@ -71,13 +71,16 @@ export interface CoalesceResult {
 export async function coalesceVisitorBurst(args: {
   conversationId: string;
   visitorMessageId: string;
+  /** False: this one yields to a newer message, but the one before it does not yield to this one. */
+  standsIn?: boolean;
   debounceMs?: number;
   /** Injectable for tests. */
   sleep?: (ms: number) => Promise<void>;
 }): Promise<CoalesceResult> {
   const { conversationId, visitorMessageId } = args;
   const debounceMs = args.debounceMs ?? resolveDebounceMs();
-  noteVisitorMessage(conversationId, visitorMessageId);
+  if (args.standsIn !== false) noteVisitorMessage(conversationId, visitorMessageId);
+  const newest = latestKnownVisitorMessage(conversationId);
   if (debounceMs <= 0) {
     return { proceed: true, waitedMs: 0, supersededByMessageId: null };
   }
@@ -88,7 +91,7 @@ export async function coalesceVisitorBurst(args: {
   const waitedMs = Date.now() - started;
 
   const latest = latestKnownVisitorMessage(conversationId);
-  if (latest && latest !== visitorMessageId) {
+  if (latest && latest !== newest) {
     if (stoodDownByConversation.size > MAX_TRACKED) stoodDownByConversation.clear();
     stoodDownByConversation.set(conversationId, [...stoodDownMessages(conversationId).slice(-19), visitorMessageId]);
     return { proceed: false, waitedMs, supersededByMessageId: latest };

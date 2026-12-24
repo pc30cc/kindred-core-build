@@ -12,6 +12,12 @@ export interface MaybeRunInput {
   visitorMessageId: string;
   question: string;
   locale?: string;
+  /**
+   * The visitor tapped the bot's /start and `question` is the greeting line
+   * that stands for it: they asked nothing, so the question before it keeps
+   * its own turn.
+   */
+  menuTap?: boolean;
   /** E2C — sanitized visitor page context from the widget. */
   pageContext?: {
     currentPageUrl?: string | null;

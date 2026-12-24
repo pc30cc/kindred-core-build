@@ -1,7 +1,7 @@
 /**
  * AI Agent — who wrote a message.
  *
- * Two pure predicates over a conversation_messages row, in a module of their
+ * Pure predicates over a conversation_messages row, in a module of their
  * own so that the state writers (handoffState.ts) and the one rule about who
  * holds a chat (conversationHold.ts) can both read them.
  */
@@ -43,6 +43,14 @@ export function isHumanOperatorMessage(message: {
   // (The widget visitor flow sets sender_type='contact' which is excluded.)
   if (message.sender_id) return true;
   return false;
+}
+
+/**
+ * A tap on a channel bot's menu (channels/inboundProcessing.ts): the visitor's
+ * row, but a button's label or a slash command, not something they asked.
+ */
+export function isMenuTap(message: { metadata?: Record<string, unknown> | null }): boolean {
+  return String(message.metadata?.channel_menu_event) === 'true';
 }
 
 /** Same predicate but for AI-authored messages. */

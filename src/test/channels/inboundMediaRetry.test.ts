@@ -55,6 +55,11 @@ vi.mock('../../../worker/channels/botApi.js', () => ({
 const operations = await import('../../../server/services/channels/operations.js');
 const { storePluginSecret, TELEGRAM_BOT_TOKEN_KEY } = await import('../../../server/services/plugins/secrets.js');
 const { internalChannelsRouter } = await import('../../../server/routes/internalChannels.js');
+const realtime = vi.hoisted(() => ({ events: [] as any[] }));
+vi.mock('../../../server/services/realtime/publish.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  publishOperatorEvent: async (_config: unknown, event: unknown) => { realtime.events.push(event); },
+}));
 const { __channelsWorkerTesting } = await import('../../../worker/channels/index.js');
 
 const MESSAGE_ID = '1b4e28ba-2d11-4ab3-9c5e-0f6a1e2b3c4d';
@@ -204,6 +209,23 @@ describe('fetching a customer\'s files', () => {
     for (let round = 0; round < job().max_attempts; round += 1) await attempt();
     expect(job().status).toBe('failed');
     expect(media.recorded).toEqual([[stored('a')]]);
+  });
+
+  it('says which file did not come and why, and tells the open panels once it is on the message', async () => {
+    db.messages.push({
+      id: MESSAGE_ID, conversation_id: 'c-1',
+      metadata: { attachments: [{ fileId: 'a', kind: 'document', status: 'pending', fileName: 'film.mp4', mimeType: 'video/mp4' }] },
+    });
+    realtime.events = [];
+    provider.failures.a = [new TelegramApiError('Telegram file exceeds allowed size', 413, null, null, false)];
+    await request('a');
+    await attempt();
+    expect(db.messages[0].metadata.attachments).toEqual([
+      expect.objectContaining({ fileId: 'a', status: 'failed', fileName: 'film.mp4', mimeType: 'video/mp4', error: 'file_too_large', limitMb: 25 }),
+    ]);
+    expect(realtime.events).toEqual([expect.objectContaining({
+      kind: 'conversation_updated', reason: 'channel_files_settled', conversation_id: 'c-1', workspace_id: WORKSPACE_ID, message_id: MESSAGE_ID,
+    })]);
   });
 
   it('gives up at once on a file that cannot be had', async () => {

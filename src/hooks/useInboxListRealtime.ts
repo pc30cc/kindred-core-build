@@ -29,6 +29,7 @@ import { invalidateThrottled } from '@/realtime/invalidationThrottle';
 import { isFirstSighting, refreshConversations } from '@/hooks/inboxListCache';
 import { dropInboxUnread } from '@/hooks/useConversations';
 import { laterReadMarker } from '@/lib/inboxSeen';
+import { CHANNEL_FILES_SETTLED } from '../../shared/channels/missingFile';
 
 interface ConversationCacheRow {
   id: string;
@@ -281,10 +282,18 @@ export function useInboxListRealtime(workspaceId: string | undefined, viewerId?:
         // (needs_reply) that the client cannot recompute from the patch
         // payload, so the list must be re-fetched rather than patched.
         // Rare (a permanent delivery failure), so not throttled.
-        if ((payload as { reason?: string }).reason === 'outbound_delivery_failed') {
+        const reason = (payload as { reason?: string }).reason;
+        if (reason === 'outbound_delivery_failed') {
           refreshConversations(qc, workspaceId, [payload.conversation_id]);
           invalidateThrottled(qc, ['inbox-counts', workspaceId]);
           invalidateThrottled(qc, ['inbox-unread', workspaceId]);
+          return;
+        }
+
+        // A message's files came, or did not: its row is the server's to
+        // word, and no count moves.
+        if (reason === CHANNEL_FILES_SETTLED) {
+          refreshConversations(qc, workspaceId, [payload.conversation_id]);
           return;
         }
 

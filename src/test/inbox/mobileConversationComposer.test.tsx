@@ -4,7 +4,8 @@
  * visitor is named, and files, voice notes and emoji are offered only once it
  * is known that the operator answers there, not the AI. A reply that is not
  * sent is back in its own conversation with its file, and says so. A
- * conversation deleted meanwhile is left for the list.
+ * conversation deleted meanwhile is left for the list. A reply the channel did
+ * not take, and a customer's file that did not come, say so in the thread.
  *
  * @vitest-environment jsdom
  */
@@ -17,6 +18,7 @@ type Send = { conversation_id: string; body: string; attachment_id: string | nul
 const net = vi.hoisted(() => ({
   conversation: null as Record<string, unknown> | null,
   deleted: false,
+  messages: [] as Array<Record<string, unknown>>,
   sends: [] as Array<{ args: unknown; ok: () => void; fail: (code: string) => void }>,
 }));
 const toastSpy = vi.hoisted(() => vi.fn());
@@ -68,7 +70,7 @@ vi.mock('@/hooks/useVisitorNetwork', async (orig) => ({
 }));
 vi.mock('@/hooks/useConversations', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  useConversationMessages: () => ({ data: [], isLoading: false }),
+  useConversationMessages: () => ({ data: net.messages, isLoading: false }),
   useMarkConversationSeen: () => ({ mutate: () => undefined }),
 }));
 
@@ -101,6 +103,7 @@ const sent = (n: number) => net.sends[n].args as Send;
 beforeEach(() => {
   net.conversation = conversation(null);
   net.deleted = false;
+  net.messages = [];
   net.sends.length = 0;
   toastSpy.mockReset();
   clearComposerDrafts();
@@ -198,5 +201,17 @@ describe('a conversation deleted meanwhile', () => {
     await act(async () => { net.sends[1].fail('Conversation not found in workspace'); });
     expect(await screen.findByText('the list')).toBeTruthy();
     expect(toastSpy).toHaveBeenCalled();
+  });
+});
+
+describe('what did not go through', () => {
+  it('is told under the reply, and in place of the file', async () => {
+    net.messages = [
+      { id: 'm1', sender_type: 'contact', body: '', created_at: '2026-10-25T09:00:00Z', missing_files: [{ name: 'report.docx', kind: 'file', reason: 'size', limit_mb: 25 }] },
+      { id: 'm2', sender_type: 'agent', body: 'Hi', created_at: '2026-10-25T09:01:00Z', metadata: { channel_delivery: 'failed', channel_delivery_error: 'telegram_403' } },
+    ];
+    open();
+    expect((await screen.findByText('report.docx')).closest('[data-inbox="missing-file"]')!.getAttribute('data-reason')).toBe('size');
+    expect(document.querySelector('[data-inbox="not-delivered"]')!.textContent?.trim()).toBe('inbox.notDelivered.blocked');
   });
 });

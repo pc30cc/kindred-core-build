@@ -16,6 +16,16 @@ import {
 
 const LOCALES = { fa, en, tr } as unknown as Record<'fa' | 'en' | 'tr', { inbox: Record<string, string> }>;
 
+/** A key's value, in a locale file that may hold it one level down. */
+const valueOf = (locale: 'fa' | 'en' | 'tr', key: string): unknown => {
+  const inbox = LOCALES[locale].inbox as Record<string, unknown>;
+  const name = key.replace(/^inbox\./, '');
+  return inbox[name] ?? name.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], inbox);
+};
+/** What the sentence for a file that did not come reads (`card` is the panel's own). */
+const MISSING_FILE_KEYS = Object.keys((en.inbox as unknown as { missingFile: Record<string, string> }).missingFile)
+  .filter((key) => key !== 'card').map((key) => `inbox.missingFile.${key}`);
+
 /** Every `inbox.*` key the localizer's sentences read (not the attachment previews). */
 function keysTheLocalizerReads(): string[] {
   const src = readFileSync('shared/systemMessageText.ts', 'utf8');
@@ -27,13 +37,13 @@ describe('the server copy of the operator strings', () => {
   it('equals the dashboard locale value, key for key, in fa, en and tr', () => {
     for (const locale of ['fa', 'en', 'tr'] as const) {
       for (const [key, value] of Object.entries(OPERATOR_SYSTEM_STRINGS[locale])) {
-        expect(value, `${locale} ${key}`).toBe(LOCALES[locale].inbox[key.replace(/^inbox\./, '')]);
+        expect(value, `${locale} ${key}`).toBe(valueOf(locale, key));
       }
     }
   });
 
-  it('holds every key the shared localizer reads, and only those', () => {
-    const read = keysTheLocalizerReads().sort();
+  it('holds every key the shared localizers read, and only those', () => {
+    const read = [...keysTheLocalizerReads(), ...MISSING_FILE_KEYS].sort();
     expect(read.length).toBeGreaterThan(20);
     for (const locale of ['fa', 'en', 'tr'] as const) {
       expect(Object.keys(OPERATOR_SYSTEM_STRINGS[locale]).sort(), locale).toEqual(read);

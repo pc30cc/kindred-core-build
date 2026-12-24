@@ -2,6 +2,8 @@ import { useCallback, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { keepPreviousForSame } from '@/lib/keepPreviousForSame';
 import type { Conversation, ConversationMessage } from '@/types/models';
+import type { MissingFile } from '../../shared/channels/missingFile';
+import type { DeliveryFailureReason } from '../../shared/channels/deliveryFailure';
 import { conversationsApi, newClientMessageId, type InboxUnread } from '@/lib/conversations-api';
 import { dedupeById } from '@/realtime/dedupe';
 import { THREAD_PAGE_SIZE, mergeNewestPage, mergeOlderPage, type ThreadCursor } from '@/lib/threadPages';
@@ -69,7 +71,15 @@ export type InboxListRow = Conversation & {
   /** The plan's data_retention_days, on a locked row. */
   retention_days?: number | null;
   last_visitor_message?: { body: string; created_at: string; seen_at: string | null } | null;
-  last_message?: { body: string; created_at: string; sender_type: string } | null;
+  last_message?: {
+    body: string;
+    created_at: string;
+    sender_type: string;
+    /** The customer's files that did not come: the row says so when the message is nothing else. */
+    missing_files?: MissingFile[] | null;
+    /** Why this reply did not reach the customer. */
+    delivery_failure?: DeliveryFailureReason | null;
+  } | null;
   unread_count?: number;
   visitor_os?: string | null;
   visitor_device?: string | null;
@@ -351,6 +361,8 @@ export type ConversationMessageWithAttachment = ConversationMessage & {
   seen_at?: string | null;
   attachment?: MessageAttachment | null;
   attachments?: MessageAttachment[] | null;
+  /** The customer's files that did not come (never among `attachments`). */
+  missing_files?: MissingFile[] | null;
   sender_name?: string | null;
   sender_avatar?: string | null;
   /** Present only when the message has reactions. */

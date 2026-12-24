@@ -8,7 +8,9 @@
  *     claim, of the same process too, neither ends the job nor writes results;
  *   · an attempt that failed and will be made again is shown as waiting, not
  *     as failed: a page stops following a run that failed. An attempt whose
- *     row could not be read is one of them.
+ *     row could not be read is one of them;
+ *   · a job whose workers died on every attempt ends its run too: an open run
+ *     takes one of the workspace's places.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeFakeSupabase, type FakeTables } from '../seo/testUtils/fakeSupabase.js';
@@ -48,6 +50,7 @@ vi.mock('../../../worker/seo-explorer/processKeywordScan.js', async (orig) => ({
 vi.mock('../../../worker/seo-explorer/processCompetitorScan.js', async (orig) => ({ ...(await orig<object>()), processExplorerCompetitorScan: vendorRun }));
 
 const { tick } = await import('../../../worker/seo-crawler/index.js');
+const { requestCrawlCancel } = await import('../../../server/services/seo/crawlService.js');
 const config = {} as Parameters<typeof tick>[0];
 
 const KINDS: [jobType: string, table: string][] = [
@@ -187,5 +190,54 @@ describe('an attempt that failed', () => {
     await tick(config);
     await tick(config);
     expect(row).toMatchObject({ status: 'completed', error_message: null, error_category: null });
+  });
+});
+
+describe('a job whose workers died on every attempt', () => {
+  /** The last worker is gone: its attempt is counted, its lease ran out. */
+  const abandoned = (job: Record<string, unknown>) => Object.assign(job, {
+    status: 'processing', attempts: 2, locked_by: 'a worker that is gone', lock_expires_at: new Date(Date.now() - 1000).toISOString(),
+  });
+
+  it.each(KINDS)('%s: ends its run as failed', async (jobType, table) => {
+    const { job, row } = await queued(jobType, table);
+    abandoned(job);
+    Object.assign(row, { status: 'running', progress_stage: 'crawling' });
+    await fakeSb.from('seo_performance_results').insert({ audit_id: row.id, url: 'https://example.com/', status: 'pending' });
+    const other = { ...row, id: 'another-run', job_id: 'another-job' };
+    tables[table].push(other);
+
+    expect(await tick(config)).toBe(false);
+    expect(job).toMatchObject({ status: 'failed', attempts: 2, error_message: 'max_attempts_exceeded' });
+    expect(row).toMatchObject({ status: 'failed', error_category: 'internal_error' });
+    expect(row.finished_at).not.toBeNull();
+    expect(other.status).toBe('running');
+    expect(tables.seo_performance_results[0].status).toBe(jobType === 'seo_performance_audit' ? 'unavailable' : 'pending');
+  });
+
+  it('is not given up when its worker came back in the meantime', async () => {
+    const { job, row } = await queued('seo_crawl', 'seo_crawls');
+    abandoned(job);
+    row.status = 'running';
+    // The lease is renewed between the queue's read of the job and its write.
+    const from = fakeSb.from;
+    let reads = 0;
+    fakeSb.from = ((name: string) => {
+      if (name === 'background_jobs' && reads++ === 1) job.lock_expires_at = new Date(Date.now() + LEASE_MS).toISOString();
+      return from(name);
+    }) as typeof fakeSb.from;
+    await tick(config);
+    expect([job.status, row.status]).toEqual(['processing', 'running']);
+  });
+
+  it('Cancel closes a crawl left open beside a job that has ended', async () => {
+    for (const status of ['failed', 'completed', 'cancelled']) {
+      Object.assign(tables, { background_jobs: [], seo_crawls: [] });
+      const { job, row } = await queued('seo_crawl', 'seo_crawls');
+      job.status = status;
+      row.status = 'running';
+      expect(await requestCrawlCancel(config, 'ws', row.id)).toEqual({ ok: true });
+      expect(row.status).toBe('cancelled');
+    }
   });
 });

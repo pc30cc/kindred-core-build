@@ -28,7 +28,7 @@
   "entry_orders": "Read customers' own orders",
   "help_orders": "Only for the signed-in customer who asks, only their orders in this store, and only while they are still signed in.",
   "entry_reviews": "Read approved reviews",
-  "help_reviews": "Only reviews you have approved; never names or e-mails of reviewers.",
+  "help_reviews": "Only reviews you have approved, with the name shown on them; never the reviewer's e-mail or account.",
   "entry_customer_scope": "Customer accounts",
   "text_scope_installation": "Any customer account of this OpenCart installation (OpenCart default)",
   "text_scope_registration": "Only accounts registered in the connected store",

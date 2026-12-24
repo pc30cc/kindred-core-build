@@ -308,7 +308,7 @@ struct ConversationMenu: View {
                 }
             } label: { Label(s["changePriority"], systemImage: "flag") }
             Menu {
-                let active = members.filter { $0.suspendedAt == nil }
+                let active = members.filter { $0.takesConversations(me: app.user?.id) }
                 if active.isEmpty { Text(s["noResults"]) }
                 ForEach(active) { m in
                     Toggle(m.displayName, isOn: Binding(get: { m.userId == c.assignedTo }, set: { _ in chat.transfer(to: m.userId) }))

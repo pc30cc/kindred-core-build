@@ -63,8 +63,8 @@ const db: {
 } = { widget_settings: {}, contacts: [], runtimeConfig: new Map(), updates: [] };
 
 /** Objects the storage primitives were asked to write / delete. */
-const storage: { uploaded: string[]; deleted: string[]; failNext: boolean } = {
-  uploaded: [], deleted: [], failNext: false,
+const storage: { uploaded: string[]; types: string[]; deleted: string[]; failNext: boolean } = {
+  uploaded: [], types: [], deleted: [], failNext: false,
 };
 
 function seedProvider(primary: 'local' | 's3') {
@@ -89,6 +89,7 @@ function reset() {
   db.runtimeConfig.clear();
   db.updates = [];
   storage.uploaded = [];
+  storage.types = [];
   storage.deleted = [];
   storage.failNext = false;
   seedProvider('local');
@@ -168,9 +169,10 @@ vi.mock('../../../server/services/storage/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../server/services/storage/index.js')>();
   return {
     ...actual,
-    uploadForOwner: async (_c: unknown, req: { fileKey: string }) => {
+    uploadForOwner: async (_c: unknown, req: { fileKey: string; contentType: string }) => {
       if (storage.failNext) return { success: false, error: 'provider_down' };
       storage.uploaded.push(req.fileKey);
+      storage.types.push(req.contentType);
       return { success: true, fileKey: req.fileKey, url: `${LOCAL_PUBLIC}/${req.fileKey}` };
     },
     deleteForOwner: async (_c: unknown, _o: unknown, key: string) => {
@@ -407,6 +409,34 @@ describe('widget launcher image is key-only', () => {
 
     expect(storage.uploaded).toEqual([]);
     expect(db.widget_settings.fab_image_storage_key).toBeNull();
+  });
+
+  it('refuses bytes that are no image it can serve, without touching storage', async () => {
+    for (const bytes of [Buffer.from('<!doctype html><title>x</title>'), Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), Buffer.from('GIF89a......')]) {
+      const res = await call('POST', `/api/widget-settings/${WS}/fab-image`, {
+        contentType: 'image/png', data: bytes.toString('base64'), fileName: 'launcher.png',
+      });
+      expect(res.status, bytes.toString()).toBe(415);
+    }
+    expect(storage.uploaded).toEqual([]);
+    expect(db.widget_settings.fab_image_storage_key).toBeNull();
+  });
+
+  it('stores an image under the type of its bytes, whatever type was sent', async () => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString('base64');
+    const res = await call('POST', `/api/widget-settings/${WS}/fab-image`, { contentType: 'image/png', data: jpeg, fileName: 'logo.png' });
+    expect(res.status).toBe(200);
+    expect(db.widget_settings.fab_image_storage_key).toMatch(/-launcher\.jpg$/);
+    expect(storage.types).toEqual(['image/jpeg']);
+  });
+
+  it('names the object after the image type, never after the file sent', async () => {
+    for (const fileName of ['page.html', 'photo', 'عکس.png', 'a.jpeg.svg']) {
+      const res = await call('POST', `/api/widget-settings/${WS}/fab-image`, { contentType: 'image/png', data: PNG, fileName });
+      expect(res.status, fileName).toBe(200);
+      expect(db.widget_settings.fab_image_storage_key, fileName)
+        .toMatch(new RegExp(`^workspace/${WS}/widget/launcher/[0-9a-f-]{36}-launcher\\.png$`));
+    }
   });
 
   it('writes no key when the upload itself failed', async () => {

@@ -248,6 +248,8 @@ function WidgetPageContent() {
     fab_shape: { capability: 'widget_launcher_icon', reset: 'circle' },
     placeholder_text: { capability: 'widget_composer_placeholder', reset: null },
     widget_template_id: { capability: 'widget_appearance', reset: null },
+    position: { capability: 'widget_appearance', reset: 'bottom-right' },
+    brand_name: { capability: 'widget_appearance', reset: null },
   };
 
   /**
@@ -307,9 +309,10 @@ function WidgetPageContent() {
         // Logo is no longer a widget-level URL field: fall back to the logo the
         // workspace owner uploaded in Settings → General.
         logo_url: live?.logo_url || branding?.logo_url || null,
-        // The colour /config sends: the widget's own, else the workspace
-        // branding's, else none (the brand's: shared/widgetColor.ts).
-        primary_color: widgetOwnColor(live?.primary_color) ?? widgetOwnColor(branding?.primary_color),
+        // The colour /config sends: the widget's own (with the plan's
+        // widget_appearance), else the workspace branding's, else none (the
+        // brand's: shared/widgetColor.ts).
+        primary_color: (appearanceAllowed ? widgetOwnColor(live?.primary_color) : null) ?? widgetOwnColor(branding?.primary_color),
         locale: effectiveLocale,
         widget_language: effectiveLocale,
       };
@@ -446,8 +449,13 @@ function WidgetPageContent() {
     [urls, workspace?.id, platformWidget?.embed_header_comment, platformWidget?.embed_footer_comment],
   );
 
-  const handleCopy = (variant: 'window' | 'script') => {
-    navigator.clipboard.writeText(variant === 'window' ? windowEmbedCode : scriptTagEmbedCode);
+  const handleCopy = async (variant: 'window' | 'script') => {
+    try {
+      await navigator.clipboard.writeText(variant === 'window' ? windowEmbedCode : scriptTagEmbedCode);
+    } catch {
+      toast({ title: t('common.copyFailed'), variant: 'destructive' });
+      return;
+    }
     setCopiedVariant(variant);
     toast({ title: t('common.copied') });
     setTimeout(() => setCopiedVariant(null), 2000);

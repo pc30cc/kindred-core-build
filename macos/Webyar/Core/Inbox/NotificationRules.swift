@@ -79,6 +79,38 @@ struct TeamNotificationRules {
     private static func stamp(_ c: Colleague) -> Date { c.lastMessage?.createdAt ?? .distantPast }
 }
 
+/// Which calls in the call center's waiting line ring, and when the line is asked for: a call that
+/// joined since the last look rings, what was already waiting at the first look is only learnt.
+struct CallLineRules {
+    /// How long the line is left alone after the server refused it (403, 404). It is asked for again
+    /// after that: a suspension or a paused seat ends, a plan is renewed, a deploy finishes.
+    static let refusalPause: TimeInterval = 60
+
+    private var known = Set<String>()
+    private var primed = false
+    private var pausedUntil = Date.distantPast
+
+    var isFirstLook: Bool { !primed }
+
+    func mayAsk(now: Date = Date()) -> Bool { now >= pausedUntil }
+
+    mutating func refused(now: Date = Date()) { pausedUntil = now.addingTimeInterval(Self.refusalPause) }
+
+    /// The desk is off: whatever is waiting when it comes back is learnt, not rung.
+    mutating func reset() {
+        known = []
+        primed = false
+    }
+
+    /// The calls to ring for, from the line as it is now.
+    mutating func fresh(_ callIds: [String]) -> [String] {
+        let fresh = primed ? callIds.filter { !known.contains($0) } : []
+        known = Set(callIds)
+        primed = true
+        return fresh
+    }
+}
+
 /// A system notice rebuilt in the operator's language from its metadata, since
 /// the stored body is an English sentence frozen when it was written.
 enum SystemText {
@@ -119,7 +151,7 @@ enum SystemText {
         case "support_rating":
             // Without a whole score from 1 to 5 there is nothing to say; the stored body is better.
             guard let score = meta["score"]?.int, (1...5).contains(score) else { return nil }
-            let rated = s.get("sysSupportRating", "score", String(score))
+            let rated = s.get("sysSupportRating", "score", score)
             let comment = str("comment")
             return comment.isEmpty ? rated : s.get("sysSupportRatingComment", ["rating": rated, "comment": comment])
         case "call_invitation":

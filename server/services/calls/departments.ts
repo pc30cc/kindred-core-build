@@ -12,6 +12,10 @@
  *
  * All resolvers are cached per workspace for 30s. Cache is invalidated
  * by mutation paths (admin endpoints) — not by this module.
+ *
+ * A read that failed is never cached: until the next one succeeds the last
+ * answer stands, however old, so a short database fault does not empty a
+ * department or the team. With no earlier answer it reads as none.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -52,8 +56,8 @@ interface MemberRow {
   receives_chats: boolean;
 }
 
-function fresh<T>(e: CacheEntry<T> | undefined): e is CacheEntry<T> {
-  return !!e && Date.now() - e.ts < CACHE_TTL_MS;
+function fresh(e: CacheEntry<unknown>): boolean {
+  return Date.now() - e.ts < CACHE_TTL_MS;
 }
 
 /** Drop all cached lookups for a workspace. Call from mutation routes. */
@@ -75,10 +79,10 @@ export async function resolveDepartments(
   workspaceId: string,
 ): Promise<DepartmentRow[]> {
   const hit = deptCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
 
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('workspace_departments')
     .select('id, workspace_id, name, enabled, chat_enabled, audio_enabled, video_enabled, sort_order')
     .eq('workspace_id', workspaceId)
@@ -86,6 +90,7 @@ export async function resolveDepartments(
     .order('sort_order', { ascending: true })
     .order('name', { ascending: true });
 
+  if (error) return hit?.value ?? [];
   const value = (data ?? []) as DepartmentRow[];
   deptCache.set(workspaceId, { value, ts: Date.now() });
   return value;
@@ -97,14 +102,15 @@ export async function resolveDepartmentMembers(
   departmentId: string,
 ): Promise<string[]> {
   const hit = memberCache.get(departmentId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
 
   const sb = getServiceClient(config);
-  const { data } = await sb
+  const { data, error } = await sb
     .from('workspace_department_members')
     .select('user_id')
     .eq('department_id', departmentId);
 
+  if (error) return hit?.value ?? [];
   const value = (data ?? []).map((r: { user_id: string | null }) => r.user_id as string).filter(Boolean);
   memberCache.set(departmentId, { value, ts: Date.now() });
   return value;
@@ -117,8 +123,13 @@ export async function resolveDepartmentMembers(
  * pool share this one read).
  */
 async function resolveMemberRows(config: ServerConfig, workspaceId: string): Promise<MemberRow[]> {
+  return (await readMemberRows(config, workspaceId)).rows;
+}
+
+/** The rows, and whether they are current: `read` is false when the read failed. */
+async function readMemberRows(config: ServerConfig, workspaceId: string): Promise<{ rows: MemberRow[]; read: boolean }> {
   const hit = memberRowsCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return { rows: hit.value, read: true };
   // Before migration 278 there is no receives_chats: everyone receives
   // (calls never needed it), rather than a pool read as empty.
   const sb = getServiceClient(config);
@@ -128,6 +139,7 @@ async function resolveMemberRows(config: ServerConfig, workspaceId: string): Pro
     'user_id, suspended_at, role',
     ['receives_chats'],
   );
+  if (error) return { rows: hit?.value ?? [], read: false };
   const value = ((data ?? []) as Array<{
     user_id?: string | null;
     suspended_at?: string | null;
@@ -141,9 +153,8 @@ async function resolveMemberRows(config: ServerConfig, workspaceId: string): Pro
       role: r.role ?? null,
       receives_chats: r.receives_chats !== false,
     }));
-  // An unreadable list is not cached: the next lookup reads it again.
-  if (!error) memberRowsCache.set(workspaceId, { value, ts: Date.now() });
-  return value;
+  memberRowsCache.set(workspaceId, { value, ts: Date.now() });
+  return { rows: value, read: true };
 }
 
 /**
@@ -155,18 +166,19 @@ export async function resolveGeneralPool(
   workspaceId: string,
 ): Promise<string[]> {
   const hit = generalCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
+  if (hit && fresh(hit)) return hit.value;
 
   const sb = getServiceClient(config);
-  const [members, { data: assignments }] = await Promise.all([
-    resolveMemberRows(config, workspaceId),
+  const [members, { data: assignments, error }] = await Promise.all([
+    readMemberRows(config, workspaceId),
     sb.from('workspace_department_members').select('user_id').eq('workspace_id', workspaceId),
   ]);
+  if ((error || !members.read) && hit) return hit.value;
 
   const inDept = new Set((assignments ?? []).map((r: { user_id: string | null }) => r.user_id as string));
-  const value = members.map((m) => m.user_id).filter((id) => id && !inDept.has(id));
+  const value = members.rows.map((m) => m.user_id).filter((id) => id && !inDept.has(id));
 
-  generalCache.set(workspaceId, { value, ts: Date.now() });
+  if (!error && members.read) generalCache.set(workspaceId, { value, ts: Date.now() });
   return value;
 }
 
@@ -315,18 +327,25 @@ export async function loadFallbackPolicy(
   workspaceId: string,
 ): Promise<FallbackPolicy> {
   const hit = fallbackCache.get(workspaceId);
-  if (fresh(hit)) return hit.value;
-  const sb = getServiceClient(config);
-  const { data } = await sb
+  if (hit && fresh(hit)) return hit.value;
+  const stored = await readFallbackPolicy(config, workspaceId);
+  if (stored.error) return hit?.value ?? DEFAULT_FALLBACK_POLICY;
+  fallbackCache.set(workspaceId, { value: stored.value, ts: Date.now() });
+  return stored.value;
+}
+
+async function readFallbackPolicy(
+  config: ServerConfig,
+  workspaceId: string,
+): Promise<{ value: FallbackPolicy; error: { message: string } | null }> {
+  const { data, error } = await getServiceClient(config)
     .from('workspace_provider_settings')
     .select('config')
     .eq('workspace_id', workspaceId)
     .eq('provider_type', 'department_routing')
     .maybeSingle();
   const cfg = (data?.config as Partial<FallbackPolicy>) || {};
-  const value: FallbackPolicy = { ...DEFAULT_FALLBACK_POLICY, ...cfg };
-  fallbackCache.set(workspaceId, { value, ts: Date.now() });
-  return value;
+  return { value: { ...DEFAULT_FALLBACK_POLICY, ...cfg }, error };
 }
 
 export async function saveFallbackPolicy(
@@ -335,8 +354,10 @@ export async function saveFallbackPolicy(
   patch: Partial<FallbackPolicy>,
 ): Promise<FallbackPolicy> {
   const sb = getServiceClient(config);
-  const current = await loadFallbackPolicy(config, workspaceId);
-  const merged: FallbackPolicy = { ...current, ...patch };
+  // The stored policy itself: a patch laid over a guess would write the guess.
+  const current = await readFallbackPolicy(config, workspaceId);
+  if (current.error) throw new Error(current.error.message);
+  const merged: FallbackPolicy = { ...current.value, ...patch };
   const { error } = await sb
     .from('workspace_provider_settings')
     .upsert(

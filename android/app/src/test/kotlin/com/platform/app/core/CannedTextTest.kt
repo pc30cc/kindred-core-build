@@ -8,10 +8,11 @@ import org.junit.Test
  * The placeholder rule, which is a cross-surface contract rather than a
  * detail.
  *
- * The web, iOS and this app all have to fill the same six names the same way
- * and, above all, LEAVE THE REST ALONE. A greeting that silently becomes
- * "Hello ," has lost the operator's chance to notice; one that still reads
- * "Hello {{contact.name}}" cannot be sent by accident without being seen.
+ * The web, iOS and this app all have to fill the same six names the same way:
+ * a value, else the default, else the placeholder is left out with its space.
+ * An unknown name is left alone and never sent. The cases are the web's own
+ * (`src/test/inbox/cannedResponsesFill.test.tsx`); iOS's `CannedTextTests`
+ * has them too.
  */
 class CannedTextTest {
 
@@ -32,23 +33,61 @@ class CannedTextTest {
         assertEquals("operator@example.org", CannedText.interpolate("{{agent.email}}", full))
     }
 
-    @Test fun `a name with no value keeps its braces`() {
-        val anonymous = CannedText.Context(workspaceName = "Sample Workspace")
-        assertEquals(
-            "سلام {{contact.name}} عزیز، به Sample Workspace خوش آمدید.",
-            CannedText.interpolate(
-                "سلام {{contact.name}} عزیز، به {{workspace.name}} خوش آمدید.",
-                anonymous,
-            ),
-        )
+    private val anonymous = CannedText.Context(
+        workspaceName = "Acme", agentName = "Sara Karimi", agentEmail = "sara@acme.test",
+    )
+
+    @Test fun `a name with no value is left out with its space`() {
+        mapOf(
+            "Hi {{contact.name}}, thanks for writing!" to "Hi, thanks for writing!",
+            "سلام {{contact.name}}، ممنون که پیام دادید!" to "سلام، ممنون که پیام دادید!",
+            "Hello {{contact.name}}!" to "Hello!",
+            "Dear {{ contact.name }} team" to "Dear team",
+            "{{contact.name}} welcome to {{workspace.name}}" to "welcome to Acme",
+            "Thanks,\n{{contact.name}} \nAcme" to "Thanks,\n\nAcme",
+            "Bye {{contact.name}}{{contact.email}}" to "Bye",
+        ).forEach { (body, expected) -> assertEquals(expected, CannedText.interpolate(body, anonymous)) }
     }
 
     @Test fun `a blank value counts as no value`() {
-        // Not the same as absent, and it must behave the same way: a contact
-        // row with an empty string in it is common, and "Hello ," is the exact
-        // outcome this rule exists to prevent.
         val blank = CannedText.Context(contactName = "   ")
-        assertEquals("Hello {{contact.name}}", CannedText.interpolate("Hello {{contact.name}}", blank))
+        assertEquals("Hello, thanks", CannedText.interpolate("Hello {{contact.name}}, thanks", blank))
+        assertEquals("Hi there", CannedText.interpolate("""Hi {{contact.name|default:"there"}}""", blank))
+    }
+
+    @Test fun `the word an older anonymous contact was called is no name`() {
+        val unnamed = CannedText.Context(contactName = "Visitor ")
+        assertEquals("Hi, thanks", CannedText.interpolate("Hi {{contact.name}}, thanks", unnamed))
+        assertEquals("Hi there", CannedText.interpolate("""Hi {{contact.name|default:"there"}}""", unnamed))
+    }
+
+    @Test fun `a name with no value takes its default, in either quote style`() {
+        mapOf(
+            """Hi {{contact.name|default:"there"}}, thanks!""" to "Hi there, thanks!",
+            "سلام {{ contact.name | default: 'دوست عزیز' }}، خوش آمدید" to "سلام دوست عزیز، خوش آمدید",
+            """Hi {{contact.name|fallback:"friend"}}""" to "Hi friend",
+            """Hi {{contact.name|default:" "}}!""" to "Hi!",
+        ).forEach { (body, expected) -> assertEquals(expected, CannedText.interpolate(body, anonymous)) }
+    }
+
+    @Test fun `a value wins over the default`() {
+        val known = anonymous.copy(contactName = "Ali", contactEmail = "ali@x.test")
+        assertEquals(
+            "Hi Ali, ali@x.test",
+            CannedText.interpolate("""Hi {{contact.name|default:"there"}}, {{contact.email}}""", known),
+        )
+    }
+
+    @Test fun `a typo stays as written and is reported before sending`() {
+        val typo = CannedText.interpolate("Hi {{contact.nmae}}, thanks", anonymous)
+        assertEquals("Hi {{contact.nmae}}, thanks", typo)
+        assertEquals(
+            listOf("{{contact.nmae}}", "{{ Agent.x }}"),
+            CannedText.unresolved("$typo {{contact.nmae}} {{ Agent.x }}"),
+        )
+        assertEquals(emptyList<String>(), CannedText.unresolved("Hi, thanks"))
+        // Braces of another kind (a template the operator talks about) are not ours.
+        assertEquals(emptyList<String>(), CannedText.unresolved("Use {{order.id}} in your theme"))
     }
 
     @Test fun `an unknown name is left exactly as written`() {
@@ -59,16 +98,16 @@ class CannedTextTest {
         assertEquals("Sample Workspace", CannedText.interpolate("{{  workspace.name  }}", full))
     }
 
-    @Test fun `a name that is not dotted lower-case is not a placeholder`() {
-        // The pattern is deliberately narrow. Anything else in braces is text
-        // somebody wrote, and rewriting it would be the app editing a reply.
-        assertEquals("{{Contact.Name}}", CannedText.interpolate("{{Contact.Name}}", full))
+    @Test fun `a name is read in any case, and one that is not dotted is not a placeholder`() {
+        assertEquals("مریم حسینی", CannedText.interpolate("{{Contact.Name}}", full))
+        // Anything else in braces is text somebody wrote, and rewriting it
+        // would be the app editing a reply.
         assertEquals("{{name}}", CannedText.interpolate("{{name}}", full))
     }
 
     @Test fun `several placeholders in one body all resolve independently`() {
         assertEquals(
-            "Sara — Sample Workspace — {{contact.name}}",
+            "Sara — Sample Workspace —",
             CannedText.interpolate(
                 "{{agent.first_name}} — {{workspace.name}} — {{contact.name}}",
                 CannedText.Context(agentName = "Sara Karimi", workspaceName = "Sample Workspace"),

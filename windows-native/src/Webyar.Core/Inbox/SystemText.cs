@@ -47,7 +47,7 @@ public static class SystemText
                 // Without a whole score from 1 to 5 there is nothing to say; the stored body is better.
                 if (!meta.TryGetProperty("score", out var sc) || sc.ValueKind != JsonValueKind.Number
                     || !sc.TryGetInt32(out var score) || score < 1 || score > 5) return null;
-                var rated = s.Get("sysSupportRating", "score", score.ToString(CultureInfo.InvariantCulture));
+                var rated = s.Get("sysSupportRating", "score", score);
                 var comment = Str(meta, "comment");
                 return comment.Length > 0
                     ? s.Get("sysSupportRatingComment", new Dictionary<string, object> { ["rating"] = rated, ["comment"] = comment })

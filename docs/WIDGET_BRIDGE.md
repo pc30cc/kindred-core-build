@@ -225,6 +225,9 @@ live third-party site was messaged by the automated tests.
 - Client-generated UUIDs make API retries idempotent. A different body cannot
   reuse the same UUID. Workers lease contacts and fence all writes/dispatches
   against connection generation, owner and lease expiry.
+- A database restart or a lost connection does not end the worker: it asks
+  again every second for up to two minutes, and a visit under way goes on while
+  its lease holds. A database gone for longer ends the worker, which restarts.
 - The queue is `queued → preparing → dispatching → sent`. Failure before
   dispatch is `failed`; a crash or unconfirmed result after dispatch is
   `uncertain`, with **no automatic retry**. Exactly-once delivery to arbitrary
@@ -612,3 +615,33 @@ connection is tried first, and a host that does not connect within 10 s goes
 through the relay from then on (until the worker restarts). Settings,
 security and the relay itself: `deploy/bridge-iran-relay/README.md`. RESPOK's
 worker (43) has no Iran route.
+
+## What goes first, stops and reviews (2026-12-23)
+
+- The worker's order: a reply check, then what a person did in the panel (a
+  message written in the inbox, a site added by hand), then the next campaign
+  site. A campaign without waits always has a site due, so before this a
+  written message waited until the campaign ended. A site whose visit failed
+  keeps its written message and is tried again, but behind the campaign for ten
+  minutes, so a dead site never takes every other visit; writing another message
+  to it is a new try at once.
+- Stopping or redeploying the worker (SIGTERM) in the middle of a visit is not
+  the site's fault: a message that was not being sent yet goes back to the
+  queue and the next worker sends it; one already being sent is `uncertain`, as
+  ever. After a crash the next visit does the same, for messages written in the
+  inbox too. A visit that took the browser down with it still fails its site.
+- A reply check is done when a visit read the replies or the site failed. One
+  asked for while the worker is already on the site, or whose visit was cut
+  short (a stop, the Mac gone, a settings change), stays asked for and gets the
+  next visit. A site that was turned off is not shown as being checked.
+- A reply check that fails does not cost the site its place in a campaign: its
+  message fails only in its own turn, or when the site was turned off
+  (unsupported widget, missing details), since then it has none.
+- Failed sites in a row (5, or 25 in an automatic campaign) are counted from
+  the last time a person continued the campaign (`widget_bridge_batches.brake_from`):
+  the reviewed failures are not counted again, so only a new run pauses it.
+
+Rollout: apply the `brake_from` block of `deploy/widget-bridge/schema.sql` to the
+bridge database before the merge (the backend's "continue" and live view read
+it; a running worker of before does not mind it), then deploy workers 42 and 43
+by hand.

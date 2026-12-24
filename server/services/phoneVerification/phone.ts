@@ -28,6 +28,19 @@ export function isSupportedCountry(value: unknown): value is SupportedCountry {
   return typeof value === 'string' && (SUPPORTED_COUNTRIES as readonly string[]).includes(value);
 }
 
+/**
+ * The country of an E.164 number, by its calling code; null for one outside
+ * the table. The database keeps the same rule beside a stored number
+ * (`phone_country_code`, migration 317b, with ANY_E164_COUNTRY for null).
+ */
+export function countryOfE164(e164: string | null | undefined): SupportedCountry | null {
+  if (!e164) return null;
+  const known = [...SUPPORTED_COUNTRIES]
+    .sort((a, b) => COUNTRY_TABLE[b].dial.length - COUNTRY_TABLE[a].dial.length)
+    .find((c) => e164.startsWith(`+${COUNTRY_TABLE[c].dial}`));
+  return known ?? null;
+}
+
 const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 
@@ -101,10 +114,7 @@ export function normalizeInternationalPhone(input: unknown): InternationalNormal
   let raw = toAsciiDigits(input).trim().replace(/[\s\-().]/g, '');
   if (raw.startsWith('00')) raw = `+${raw.slice(2)}`;
   if (!/^\+[1-9]\d{6,14}$/.test(raw)) return { ok: false, reason: 'phone_invalid' };
-  const digits = raw.slice(1);
-  const known = [...SUPPORTED_COUNTRIES]
-    .sort((a, b) => COUNTRY_TABLE[b].dial.length - COUNTRY_TABLE[a].dial.length)
-    .find((c) => digits.startsWith(COUNTRY_TABLE[c].dial));
+  const known = countryOfE164(raw);
   if (known) return normalizePhoneToE164(raw, known);
   return { ok: true, e164: raw, country: ANY_E164_COUNTRY };
 }

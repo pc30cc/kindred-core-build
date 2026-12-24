@@ -3,6 +3,8 @@ package com.platform.app.feature.settings
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -76,6 +78,8 @@ class NotificationsScreenTest {
         language: Language = Language.EN,
         permission: SystemNotificationPermission? = null,
         state: NotificationsState = NotificationsState(prefs = prefs, loading = false),
+        teamChat: Boolean = true,
+        emailInbox: Boolean = true,
     ) = compose.setContent {
         NotificationsScreen(
             language = language,
@@ -83,6 +87,8 @@ class NotificationsScreenTest {
             systemPermission = permission,
             onSet = { _, field -> lastUpdate = field },
             onRetry = {},
+            teamChat = teamChat,
+            emailInbox = emailInbox,
         )
     }
 
@@ -107,6 +113,49 @@ class NotificationsScreenTest {
         // …and its own keys are all there.
         compose.onNodeWithText(Str.pushWhenOnline(Language.EN)).assertIsDisplayed()
         compose.onNodeWithText(Str.pushSound(Language.EN)).assertIsDisplayed()
+    }
+
+    // MARK: - The kinds of event beyond a customer's message
+
+    private val withEvents = deployed.copy(pushTeamChat = true, pushAssignments = true, pushEmail = false)
+
+    @Test
+    fun `each kind of event has its own switch, as the server holds it`() {
+        show(withEvents)
+
+        compose.onNodeWithText(Str.pushEventsTitle(Language.EN)).assertIsDisplayed()
+        compose.onNodeWithTag(A11y.NOTIFICATIONS_TEAM_CHAT).assertIsOn()
+        compose.onNodeWithTag(A11y.NOTIFICATIONS_ASSIGNMENTS).assertIsOn()
+        compose.onNodeWithTag(A11y.NOTIFICATIONS_EMAIL).assertIsOff()
+    }
+
+    @Test
+    fun `an event switch sends its own field and nothing else`() {
+        show(withEvents)
+
+        compose.onNodeWithTag(A11y.NOTIFICATIONS_TEAM_CHAT).performClick()
+        assertEquals(NotificationPrefsUpdate(pushTeamChat = false), lastUpdate)
+        compose.onNodeWithTag(A11y.NOTIFICATIONS_ASSIGNMENTS).performClick()
+        assertEquals(NotificationPrefsUpdate(pushAssignments = false), lastUpdate)
+        compose.onNodeWithTag(A11y.NOTIFICATIONS_EMAIL).performClick()
+        assertEquals(NotificationPrefsUpdate(pushEmail = true), lastUpdate)
+    }
+
+    /** No team chat in the plan, or no shared inbox for this operator: nothing to silence. */
+    @Test
+    fun `a kind that cannot happen here has no switch`() {
+        show(withEvents, teamChat = false, emailInbox = false)
+
+        compose.onNodeWithTag(A11y.NOTIFICATIONS_TEAM_CHAT).assertDoesNotExist()
+        compose.onNodeWithTag(A11y.NOTIFICATIONS_EMAIL).assertDoesNotExist()
+        compose.onNodeWithTag(A11y.NOTIFICATIONS_ASSIGNMENTS).assertIsDisplayed()
+    }
+
+    @Test
+    fun `a server without the event switches draws no group for them`() {
+        show(deployed)
+
+        compose.onNodeWithText(Str.pushEventsTitle(Language.EN)).assertDoesNotExist()
     }
 
     // MARK: - The master switch
@@ -207,6 +256,20 @@ class NotificationsScreenTest {
 
         compose.onNodeWithText(Str.pushOpenSettings(Language.EN)).assertIsDisplayed()
         compose.onNodeWithText(Str.pushTurnOn(Language.EN)).assertDoesNotExist()
+    }
+
+    /** The iPhone's own line is about the iPhone; this phone has a sentence of its own. */
+    @Test
+    fun `the banner's words never name another system`() {
+        show(
+            deployed,
+            permission = SystemNotificationPermission(
+                granted = false, canAsk = true, onAsk = {}, onOpenSettings = {},
+            ),
+        )
+
+        compose.onNodeWithText("Turn notifications on to be told about new messages.").assertIsDisplayed()
+        compose.onNodeWithText("iOS", substring = true).assertDoesNotExist()
     }
 
     @Test

@@ -5,7 +5,7 @@ import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useAuth } from '@/features/auth/AuthContext';
-import { useKBArticles, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
+import { useKBArticle, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
 import { kbArticleSlug, kbSlugHasName } from '../../../../shared/kbArticleSlug';
 import { Button } from '@/components/ui/button';
@@ -81,13 +81,12 @@ export default function ArticleEditorPage() {
   const activeLocales = allowedLocales.length ? allowedLocales : ['en', 'fa', 'tr'];
   const LOCALE_LABELS: Record<string, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
 
-  const { data: articles, isLoading: articlesLoading } = useKBArticles(workspace?.id);
+  const { data: existing, isLoading: articleLoading } = useKBArticle(workspace?.id, id);
   const { user } = useAuth();
   const { data: members } = useWorkspaceMembers(workspace?.id);
   const createArticle = useCreateKBArticle(workspace?.id);
   const updateArticle = useUpdateKBArticle(workspace?.id);
 
-  const existing = useMemo(() => articles?.find((a) => a.id === id), [articles, id]);
   // Simple billing phase 4: an article over the plan's limit is read-only
   // (the server refuses the PATCH with 403 kb_article_locked).
   const locked = !isNew && isKBArticleLocked(existing);
@@ -196,14 +195,14 @@ export default function ArticleEditorPage() {
     }
   };
 
-  if (!isNew && articlesLoading) {
+  if (!isNew && articleLoading) {
     return (
       <div className="flex h-64 items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
     );
   }
-  if (!isNew && !articlesLoading && !existing) {
+  if (!isNew && !articleLoading && !existing) {
     return (
       <div className="py-16 text-center" dir={dir}>
         <p className="text-sm text-muted-foreground mb-4">{t('knowledgeBase.editor.notFound')}</p>

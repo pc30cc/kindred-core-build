@@ -19,6 +19,10 @@ struct ApiError: Error, Sendable, CustomStringConvertible {
     var body: String?
     var underlying: String?
 
+    /// The AI does not hold this conversation any more (handed over, taken over, assigned or closed):
+    /// nothing was sent to the visitor.
+    var isNotAiManaged: Bool { status == 409 && serverMessage == "not_ai_managed" }
+
     var description: String {
         "ApiError(\(failure), status: \(status.map(String.init) ?? "-"), \(serverMessage ?? underlying ?? ""))"
     }

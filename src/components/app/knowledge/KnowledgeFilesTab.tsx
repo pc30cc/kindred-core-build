@@ -9,6 +9,7 @@ import { toast } from '@/hooks/use-toast';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { lastSyncFailure } from '@/pages/app/ai-agent/syncErrorText';
 import { FileText, Loader2, RefreshCw, Pause, Play, Trash2, Upload, AlertTriangle, Eye, ScrollText, Search } from 'lucide-react';
 
 const ACCEPT = '.txt,.md,.markdown,.csv,.pdf,text/plain,text/markdown,text/csv,application/pdf';
@@ -64,6 +65,11 @@ export default function KnowledgeFilesTab() {
 
   function errorLabel(code?: string): string {
     return code ? tr(`error.${code}`, tr('error.default', 'Unknown error')) : tr('error.default', 'Unknown error');
+  }
+
+  /** What the reader of a file noted about it, in words. */
+  function warningsText(codes: string[]): string {
+    return codes.map((code) => tr(`warning.${code}`, code)).join(' ');
   }
 
   /** `quiet`: a look in the background, which leaves the list up and says nothing when it fails. */
@@ -288,6 +294,8 @@ export default function KnowledgeFilesTab() {
             const m = (s.metadata || {}) as any;
             const statusVariant: any = s.status === 'active' ? 'default' : s.status === 'failed' ? 'destructive' : 'secondary';
             const jobStatus = m.job_status as string | undefined;
+            const pending = jobStatus === 'queued' || jobStatus === 'running';
+            const failure = pending ? null : lastSyncFailure(t, { status: s.status, last_error: s.last_error || m.parse_error });
             return (
               <Card key={s.id}>
                 <CardContent className="p-4 flex items-center gap-3">
@@ -307,13 +315,13 @@ export default function KnowledgeFilesTab() {
                       {fmtBytes(m.size_bytes)} · {tr('chunks', '{{count}} chunks', { count: String((s as any).chunks_created ?? 0) })} · {tr('embedded', '{{count}} embedded', { count: String((s as any).embedded_chunks ?? 0) })}
                       {s.last_synced_at ? ` · ${tr('indexedAt', 'indexed {{date}}', { date: new Date(s.last_synced_at).toLocaleString() })}` : ''}
                     </p>
-                    {(s.last_error || m.parse_error) && (
+                    {failure && (
                       <p className="text-[11px] text-destructive mt-1 flex items-center gap-1">
-                        <AlertTriangle className="h-3 w-3" /> {errorLabel(s.last_error || m.parse_error)}
+                        <AlertTriangle className="h-3 w-3" /> {failure}
                       </p>
                     )}
                     {Array.isArray(m.warnings) && m.warnings.length > 0 && (
-                      <p className="text-[11px] text-amber-600 mt-1">⚠ {m.warnings.join(', ')}</p>
+                      <p className="text-[11px] text-amber-600 mt-1">⚠ {warningsText(m.warnings)}</p>
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -356,7 +364,7 @@ export default function KnowledgeFilesTab() {
                 <p className="text-xs text-destructive">⚠ {errorLabel(previewData.last_error)}</p>
               )}
               {previewData.warnings.length > 0 && (
-                <p className="text-xs text-amber-600">⚠ {previewData.warnings.join(', ')}</p>
+                <p className="text-xs text-amber-600">⚠ {warningsText(previewData.warnings)}</p>
               )}
               {previewData.text_preview ? (
                 <pre className="text-xs bg-muted p-3 rounded max-h-[50vh] overflow-auto whitespace-pre-wrap">

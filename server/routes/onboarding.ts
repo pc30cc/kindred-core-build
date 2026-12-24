@@ -88,14 +88,14 @@ function schemaMissing(error: unknown): boolean {
  * another person, a platform admin. A cookie left over from a lapsed
  * impersonation (the admin signed in as themselves since) is not one. Read
  * only when the cookie is there; a lookup that fails (a read error
- * included: both lookups are asked to throw then) counts as one (nothing
+ * included: both lookups throw then) counts as one (nothing
  * saved, no run by itself).
  */
 export async function isImpersonated(req: Request, config: ServerConfig, userId: string): Promise<boolean> {
   const raw = (req as Request & { cookies?: Record<string, unknown> }).cookies?.[IMPERSONATOR_COOKIE_NAME];
   if (typeof raw !== 'string' || raw.length === 0) return false;
   try {
-    const parked = await validateSessionToken(config, raw, { throwOnReadError: true });
+    const parked = await validateSessionToken(config, raw);
     if (!parked || parked.userId === userId) return false;
     return await isGlobalAdminOrThrow(config, parked.userId);
   } catch {

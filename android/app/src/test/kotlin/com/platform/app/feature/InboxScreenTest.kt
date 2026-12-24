@@ -7,12 +7,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.platform.app.core.net.SampleApi
 import com.platform.app.core.model.InboxFilter
+import com.platform.app.core.model.MessagePreview
 import com.platform.app.feature.inbox.InboxScreen
 import com.platform.app.feature.inbox.InboxState
 import com.platform.app.feature.inbox.preview
 import com.platform.app.i18n.Language
+import com.platform.app.i18n.Str
 import com.platform.app.ui.A11y
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -74,6 +77,45 @@ class InboxScreenTest {
         assertEquals("\u2068علی رضایی\u2069 sent a photo", photo.preview(Language.EN))
         assertTrue(photo.preview(Language.FA).contains("تصویر"))
         assertTrue(photo.preview(Language.TR).contains("fotoğraf"))
+    }
+
+    /** As the web panel's list: "you" is the reader alone, and everyone else is named. */
+    @Test
+    fun `a file is said to be yours only when you sent it`() = runTest {
+        val sample = SampleApi().conversations("ws-1", InboxFilter.RESOLVED).first { it.id == "c-5" }
+        fun line(message: String) = sample.copy(
+            lastMessage = Json.decodeFromString(MessagePreview.serializer(), message),
+        ).preview(Language.EN, myId = "u-1")
+
+        val sara = """"sender_type":"agent","sender_id":"u-2","attachment_kind":"image""""
+        assertEquals(
+            "You sent a photo",
+            line("""{"body":"","sender_type":"agent","sender_id":"u-1","sender_name":"Me","attachment_kind":"image"}"""),
+        )
+        assertEquals("\u2068Sara\u2069 sent a photo", line("""{"body":"","sender_name":"Sara",$sara}"""))
+        assertEquals("\u2068Colleague\u2069 sent a photo", line("""{"body":"","sender_name":null,$sara}"""))
+        assertEquals(
+            "\u2068AI\u2069 sent a file",
+            line("""{"body":"","sender_type":"ai","sender_id":null,"attachment_kind":"file"}"""),
+        )
+        // Words sent with a file are what the line says.
+        assertEquals("the invoice", line("""{"body":"the invoice","sender_name":"Sara",$sara}"""))
+        // The visitor's own name, which the message does not carry.
+        assertEquals(
+            "\u2068علی رضایی\u2069 sent a voice message",
+            line("""{"body":"","sender_type":"contact","sender_id":null,"sender_name":null,"attachment_kind":"audio"}"""),
+        )
+    }
+
+    /** The row says it with the operator it was handed. */
+    @Test
+    fun `the row knows who is signed in`() = runTest {
+        val sample = SampleApi().conversations("ws-1", InboxFilter.RESOLVED).first { it.id == "c-5" }
+        val mine = sample.copy(
+            lastMessage = MessagePreview(senderType = "agent", senderId = "u-1", attachmentKind = "image"),
+        )
+        compose.setContent { InboxScreen(InboxState.Loaded(listOf(mine)), Language.EN, {}, myId = "u-1") }
+        compose.onNodeWithText(Str.previewYouSentImage(Language.EN)).assertIsDisplayed()
     }
 
     @Test

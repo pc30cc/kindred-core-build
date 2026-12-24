@@ -163,6 +163,36 @@ describe('evaluate.ts — full orchestration hardening', () => {
     expect(executeAICompletion).not.toHaveBeenCalled();
   });
 
+  describe('a nudge the visitor dismissed earlier in the session', () => {
+    const DISMISSED = {
+      id: 'n-1', topic: 'shoe-size-help', status: 'dismissed', page_path: '/features',
+      created_at: new Date(Date.now() - 600_000).toISOString(), shown_at: new Date(Date.now() - 600_000).toISOString(),
+    };
+    const evaluate = async (policy: Partial<typeof BASE_POLICY>, row = DISMISSED) => {
+      const { evaluateAiProactiveNudge } = await wireHappyPath({ freqResult: { data: [row], error: null }, policy });
+      const result = await evaluateAiProactiveNudge({} as never, {
+        workspaceId: 'ws-1', trustedSessionKey: 'trusted-abc', visitorId: null, sessionId: 'client-1',
+        locale: 'en', device: 'desktop', ctx: baseCtx() as never, journey: baseJourney() as never,
+      });
+      const { executeAICompletion } = await import('../../../server/services/ai/index.js');
+      return { decision: result.decision, asked: vi.mocked(executeAICompletion).mock.calls.length };
+    };
+
+    it('ends the nudges while the setting is on, without asking the model', async () => {
+      expect(await evaluate({ stopAfterDismiss: true })).toEqual({ decision: 'suppress', asked: 0 });
+    });
+
+    it('does not while it is off, except on the page it was dismissed on', async () => {
+      expect(await evaluate({ stopAfterDismiss: false })).toEqual({ decision: 'show', asked: 1 });
+      vi.clearAllMocks();
+      expect(await evaluate({ stopAfterDismiss: false }, { ...DISMISSED, page_path: '/checkout/cart' })).toEqual({ decision: 'suppress', asked: 0 });
+    });
+
+    it('a nudge that was only shown ends nothing', async () => {
+      expect(await evaluate({ stopAfterDismiss: true }, { ...DISMISSED, status: 'shown' })).toEqual({ decision: 'show', asked: 1 });
+    });
+  });
+
   it('generates a nudge with status "generated" and NO shown event at generation time (lifecycle fix)', async () => {
     const { evaluateAiProactiveNudge } = await wireHappyPath();
     const { getServiceClient } = await import('../../../server/supabase.js');

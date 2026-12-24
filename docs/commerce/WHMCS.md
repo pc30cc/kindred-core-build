@@ -291,7 +291,7 @@ cached.
 | evidence to the model | ≤ 6000 bytes |
 | Web Yar → one install | 60-request burst, 1/s sustained; 4 concurrent |
 | Web Yar → one identity | 12-request burst, 1 per 5 s sustained; 2 concurrent |
-| circuit breaker | opens after 3 failures for 30 s, then one probe |
+| circuit breaker | opens after 3 failures in a row for 30 s, then one probe: any answer of the addon (a refusal too) closes it, an outage or an unreadable page (a proxy's error page) waits another 30 s |
 | addon rate gate (APCu, when present) | 240/min per installation, 30/min per grant |
 | request freshness / replay | ±300 s clock skew; nonces kept 600 s |
 | "Check connection" | 6/min per workspace + connection + IP, coalesced, 10 s UI cooldown |
@@ -499,12 +499,16 @@ separate people.
 
 **Which contact.** A WHMCS login proves the user id, so a returning customer is
 found by it (`contacts.metadata.whmcs_installation_id` / `whmcs_user_id`, index
-of migration 313), on any device. The address in the profile is what the user
-typed in WHMCS, which lets them sign in without confirming it:
+of migration 313), on any device. When none carries it, a browser this user
+signed in on before keeps its contact, and on another one the user's earlier
+links (`commerce_customer_links.external_user_id`) lead to the contact of one of
+those visitors. The address in the profile is what the user typed in WHMCS,
+which lets them sign in without confirming it:
 
 - with `email_verified` (WHMCS says it is confirmed; addon 1.2.4+) the address
-  is proven: if another contact owns it, this visitor's sessions and
-  conversations (and no one else's) are attached to that contact; a contact
+  is proven: if another contact owns it (compared as the database's unique index
+  compares it: any case, spaces around it ignored; migration 321), this visitor's
+  sessions and conversations (and no one else's) are attached to that contact; a contact
   that only claimed the address gives it up, and one that belongs to another
   WHMCS user keeps it (the address is then only noted, as below);
 - without it (an unconfirmed address, and every addon before 1.2.4) the address

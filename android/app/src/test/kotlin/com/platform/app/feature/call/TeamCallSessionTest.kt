@@ -584,6 +584,48 @@ class TeamCallSessionTest {
         assertEquals(listOf(CALL), api.cancelled)
     }
 
+    /**
+     * The phone's clock is set by hand, minutes off the server's: the ring
+     * still lasts as long as it does on any other phone, both ways.
+     */
+    @Test
+    fun `a phone whose clock is wrong rings as long as any other`() = runTest(dispatcher) {
+        for (skew in listOf(90L, 3_600L, -3_600L)) {
+            now = START.plusSeconds(skew)
+            val placed = TeamApi(created = serverCall(TeamCallState.RINGING))
+            val outgoing = session(placed)
+            outgoing.placing()
+            val incoming = session(TeamApi(created = serverCall(TeamCallState.RINGING, role = TeamCallRole.CALLEE)))
+            incoming.ringing()
+            runCurrent()
+
+            now = START.plusSeconds(skew + 59)
+            poll()
+            assertEquals(TeamCallPhase.Ringing, outgoing.phase.value)
+            assertEquals(TeamCallPhase.Ringing, incoming.phase.value)
+            assertTrue(placed.cancelled.isEmpty())
+
+            now = START.plusSeconds(skew + 61)
+            poll()
+            assertEquals(TeamCallEnd.NO_ANSWER, ended(outgoing))
+            assertEquals(TeamCallEnd.MISSED, ended(incoming))
+        }
+    }
+
+    /** A sign-out waits for this, a call still being placed included. */
+    @Test
+    fun `ending for a sign-out returns once the server has been told`() = runTest(dispatcher) {
+        val api = TeamApi(created = serverCall(TeamCallState.RINGING), createMillis = 1_000)
+        val call = session(api)
+        call.placing()
+        runCurrent()
+
+        call.endAndTellServer()
+
+        assertEquals(listOf(CALL), api.cancelled)
+        assertEquals(TeamCallEnd.HUNG_UP, ended(call))
+    }
+
     @Test
     fun `a late answer saying ringing never takes an answered call back`() = runTest(dispatcher) {
         val api = TeamApi(created = serverCall(TeamCallState.RINGING))

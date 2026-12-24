@@ -23,6 +23,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import type { ServerConfig } from '../../../server/config';
+import { PUSH_EVENT_TYPES as OFFERED_EVENT_TYPES } from '@/hooks/useAdminNotifications';
 
 type Row = Record<string, unknown>;
 type Edition = 'iran' | 'international';
@@ -123,6 +124,7 @@ const macos = await import('../../../server/services/desktopApp/macosSettings.js
 const campaigns = await import('../../../server/services/desktopApp/campaigns.js');
 const mobile = await import('../../../server/services/mobileApp/settings.js');
 const push = await import('../../../server/services/push/platformSettings.js');
+const { PUSH_EVENT_TYPES } = await import('../../../server/services/push/recipients.js');
 const retention = await import('../../../server/services/push/logRetention.js');
 const { NATIVE_APP_BRANDS } = await import('../../../shared/nativeAppBrands.js');
 
@@ -422,6 +424,18 @@ describe('mobile app settings', () => {
     expect(rowOf('mobile_app_settings', 'iran')?.checklist).toBeUndefined();
   });
 
+  it('a refused save names every field it refused, and writes nothing', async () => {
+    state.tables.mobile_app_settings = [webyarRow()];
+    const res = await request(app()).put('/api/admin/mobile-app/settings')
+      .send({ ads_max_per_day: 30, ios_app_support_url: 't.me/x', app_name: 'Webyar' });
+    expect(res.status).toBe(400);
+    // The page shows `error`: the eleven tabs save as one, so it has to say which field.
+    expect(res.body.error).toContain('ads_max_per_day: ');
+    expect(res.body.error).toContain('ios_app_support_url: https, mailto: or tel: required');
+    expect(res.body.issues.map((i: { path: string }) => i.path)).toEqual(['ads_max_per_day', 'ios_app_support_url']);
+    expect(writes()).toEqual([]);
+  });
+
   it('the Iranian edition is exactly as before', async () => {
     const res = await request(app()).get('/api/admin/mobile-app/settings');
     expect(res.body.settings).toEqual({ ...mobile.MOBILE_APP_DEFAULTS, android_version_name: '1.4.0', android_version_code: 14 });
@@ -466,6 +480,31 @@ describe('push policy (Super Admin → Notifications)', () => {
     expect(put.status).toBe(200);
     expect(rowOf('push_platform_settings', 'international')).toMatchObject({ edition: 'international', dispatch_log_retention_days: 7 });
     expect(rowOf('push_platform_settings', 'iran')).toEqual(iranBefore);
+  });
+
+  it.each(['iran', 'international'] as const)('%s: what the page was given can be saved back whole, the shipped categories included', async (edition) => {
+    state.edition = edition;
+    state.tables.push_platform_settings = [];
+    const { updated_at: _at, ...given } = (await request(app()).get('/api/admin/notifications/settings')).body.settings;
+    expect(given.categories).toEqual(push.DEFAULT_CATEGORIES);
+    const put = await request(app()).put('/api/admin/notifications/settings').send({ ...given, push_enabled: false });
+    expect(put.body).toMatchObject({ success: true, settings: { ...given, push_enabled: false } });
+    expect(put.status).toBe(200);
+    // …and once more from the row it made.
+    const { updated_at: _again, ...stored } = (await request(app()).get('/api/admin/notifications/settings')).body.settings;
+    expect((await request(app()).put('/api/admin/notifications/settings').send(stored)).status).toBe(200);
+  });
+
+  it('a category takes every event the page offers and every one the server sends, and no other', async () => {
+    const category = (eventTypes: string[]) => ({ categories: [{ id: 'WEBYAR_ALL', eventTypes, actions: [] }] });
+    const save = (eventTypes: string[]) => request(app()).put('/api/admin/notifications/settings').send(category(eventTypes));
+    expect(PUSH_EVENT_TYPES).toEqual(expect.arrayContaining(OFFERED_EVENT_TYPES));
+    for (const events of [OFFERED_EVENT_TYPES, [...PUSH_EVENT_TYPES]]) {
+      const put = await save(events);
+      expect(put.status).toBe(200);
+      expect(put.body.settings.categories[0].eventTypes).toEqual(events);
+    }
+    expect((await save(['new_message', 'no_such_event'])).status).toBe(400);
   });
 
   it('dispatch uses the running edition’s policy, across a switch', async () => {

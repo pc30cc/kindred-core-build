@@ -1,0 +1,177 @@
+// @vitest-environment node
+/**
+ * Whom a call-centre call goes to, on a real database built by the whole
+ * chain, through the postgres-only data layer: the workspace's round robin
+ * remembers its last pick, an unanswered pick becomes everyone's after the
+ * offer time, and a call in progress handed over is in the line of whoever
+ * it went to until they answer or the call ends. The rules themselves are
+ * src/test/calls/callCenterRouting.test.ts; this is that PostgreSQL agrees.
+ *
+ * Driven by TEST_DATABASE_URL; skipped without it.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
+import { startTestServer, type TestServer } from '../callWidget/callWidgetHttp';
+
+const DSN = process.env.TEST_DATABASE_URL;
+const suite = DSN ? describe : describe.skip;
+
+type Row = Record<string, unknown>;
+type Ring = { agentId: string | null; exceptUserId?: string | null };
+
+const fake = vi.hoisted(() => ({ rings: [] as Array<{ agentId: string | null; exceptUserId?: string | null }> }));
+
+vi.mock('../../../server/services/push/callRing.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/push/callRing.js')>()),
+  ringOperators: async (_config: unknown, input: Ring) => { fake.rings.push({ agentId: input.agentId, exceptUserId: input.exceptUserId }); },
+  cancelRing: async () => {},
+}));
+vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueueEvent: async () => {}, publishCallEvent: async () => {} }));
+vi.mock('../../../server/services/calls/providerResolver.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/calls/providerResolver.js')>()),
+  resolveCallProvider: () => ({ id: 'livekit', closeRoom: async () => {} }),
+}));
+vi.mock('../../../server/lib/workspaceAuth.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/lib/workspaceAuth.js')>()),
+  authorizeWorkspaceAccess: async (req: { authUser?: { id: string } }) => ({ userId: req.authUser?.id, isAdmin: false, role: 'member' }),
+}));
+
+suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
+  let chain: FullChainDatabase;
+  let config: never;
+  let routing: typeof import('../../../server/services/callCenter/routing.js');
+  let router: typeof import('../../../server/routes/callCenter.js')['callCenterRouter'];
+  const servers = new Map<string, TestServer>();
+  const as = (user: string) => {
+    if (!servers.has(user)) servers.set(user, startTestServer('/api/call-center', router, config, { authUserId: user }));
+    return servers.get(user)!;
+  };
+  const q = async (sql: string, params: unknown[] = []): Promise<Row[]> => (await chain.db.query(sql, params)).rows as Row[];
+  const one = async (sql: string, params: unknown[] = []): Promise<Row> => (await q(sql, params))[0];
+
+  const ws = randomUUID();
+  const owner = randomUUID();
+  // Sorted, as the rotation goes.
+  const [ann, bob, can] = [randomUUID(), randomUUID(), randomUUID()].sort();
+
+  const callRow = (id: string) => one(`SELECT state, assigned_agent_id FROM public.call_sessions WHERE id = $1`, [id]);
+  const entryOf = (id: string) => one(
+    `SELECT state, assigned_agent_id, offered_to_user_id, accepted_at, metadata, ended_reason FROM public.call_queue_entries WHERE call_session_id = $1`, [id]);
+
+  /** A widget call waiting in the line, routed as `calls/request` does (its visitor session is the call's own id). */
+  async function routedCall(): Promise<string> {
+    const id = String((await one(
+      `INSERT INTO public.call_sessions (workspace_id, provider, call_type, context_type, state, entry_source, initiated_by_type)
+       VALUES ($1, 'livekit', 'audio', 'internal', 'pending', 'call_widget', 'visitor') RETURNING id`, [ws])).id);
+    await q(
+      `INSERT INTO public.call_queue_entries (workspace_id, channel, state, call_session_id, entry_source, visitor_session_id, expires_at)
+       VALUES ($1, 'audio', 'queued', $2, 'call_widget', $3, now() + interval '15 minutes')`, [ws, id, id]);
+    await routing.routeIncomingCall(config, { workspaceId: ws, callSessionId: id });
+    return id;
+  }
+  /** The call as [user]'s accept leaves it. */
+  async function answered(id: string, user: string) {
+    await q(`UPDATE public.call_sessions SET state = 'active', assigned_agent_id = $2, connected_at = now() - interval '1 minute' WHERE id = $1`, [id, user]);
+    await q(`UPDATE public.call_queue_entries SET state = 'accepted', assigned_agent_id = $2, offered_to_user_id = $2, accepted_at = now() - interval '1 minute' WHERE call_session_id = $1`, [id, user]);
+  }
+  async function desk(user: string) {
+    const { status, body } = await as(user).get<{ queue: Row[]; handed_over: Row[] }>(`/api/call-center/queue?workspaceId=${ws}`);
+    expect(status).toBe(200);
+    return { queue: body.queue.map((r) => r.call_session_id), handed: body.handed_over.map((r) => r.call_session_id) };
+  }
+
+  beforeAll(async () => {
+    chain = await createFullChainDatabase(DSN!, `cc_routing_${Date.now()}`);
+    for (const [id, name] of [[owner, 'Owner'], [ann, 'Ann'], [bob, 'Bob'], [can, 'Can']]) {
+      await q(`INSERT INTO public.profiles (id, email, full_name) VALUES ($1, $2, $3)`, [id, `p-${id.slice(0, 8)}@test.local`, name]);
+    }
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Acme', $2, $3)`, [ws, `ws-${ws.slice(0, 8)}`, owner]);
+    await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role)
+             VALUES ($1, $2, 'owner'), ($1, $3, 'agent'), ($1, $4, 'agent'), ($1, $5, 'agent') ON CONFLICT DO NOTHING`, [ws, owner, ann, bob, can]);
+    await q(`INSERT INTO public.call_center_settings (workspace_id, enabled, public_key, routing_mode)
+             VALUES ($1, true, $2, 'round_robin')
+             ON CONFLICT (workspace_id) DO UPDATE SET routing_mode = 'round_robin'`, [ws, `cck_${ws.slice(0, 8)}`]);
+    for (const user of [ann, bob, can]) {
+      await q(`INSERT INTO public.call_center_agent_presence (workspace_id, user_id, status) VALUES ($1, $2, 'available')`, [ws, user]);
+    }
+    Object.assign(process.env, {
+      DATABASE_URL: chain.url,
+      PLATFORM_SIGNING_SECRET: 'signing-secret-for-this-test-only-0123456789',
+      SUPABASE_URL: 'https://legacy-project.supabase.co',
+      SUPABASE_ANON_KEY: 'legacy-anon-key-value',
+      SUPABASE_SERVICE_ROLE_KEY: 'legacy-service-role-key-value-at-least-32',
+      CORS_ORIGINS: 'http://127.0.0.1',
+    });
+    delete process.env.DATABASE_MODE;
+    config = (await import('../../../server/config.js')).loadConfig() as never;
+    routing = await import('../../../server/services/callCenter/routing.js');
+    router = (await import('../../../server/routes/callCenter.js')).callCenterRouter;
+  }, 600_000);
+
+  afterAll(async () => {
+    for (const s of servers.values()) s.close();
+    const { closeDataLayer } = await import('../../../server/db/index.js');
+    await closeDataLayer().catch(() => undefined);
+    await chain?.drop();
+  });
+
+  beforeEach(async () => {
+    await q(`DELETE FROM public.call_queue_entries WHERE workspace_id = $1`, [ws]);
+    await q(`DELETE FROM public.call_sessions WHERE workspace_id = $1`, [ws]);
+    fake.rings.length = 0;
+  });
+
+  it('round robin without a department takes turns', async () => {
+    const picks = [];
+    for (let i = 0; i < 4; i++) picks.push((await callRow(await routedCall())).assigned_agent_id);
+    expect(picks).toEqual([ann, bob, can, ann]);
+  });
+
+  it('an unanswered pick is everyone\'s after the offer time, once', async () => {
+    const id = await routedCall();
+    expect(await routing.passOnUnansweredPicks(config)).toBe(0);
+    await q(`UPDATE public.call_queue_entries SET last_routing_at = now() - interval '26 seconds' WHERE call_session_id = $1`, [id]);
+    expect(await routing.passOnUnansweredPicks(config)).toBe(1);
+    expect(await routing.passOnUnansweredPicks(config)).toBe(0);
+    expect(await callRow(id)).toMatchObject({ state: 'pending', assigned_agent_id: null });
+    expect(await entryOf(id)).toMatchObject({ state: 'queued', assigned_agent_id: null, metadata: { round_robin_pick: ann } });
+    expect(fake.rings).toEqual([{ agentId: ann, exceptUserId: undefined }, { agentId: null, exceptUserId: ann }]);
+    // The rotation goes on after the pick, whoever answers this one.
+    expect((await callRow(await routedCall())).assigned_agent_id).toBe(bob);
+  });
+
+  it('a call in progress handed over: on the colleague\'s desk only, untouched by the ticker, gone when the call ends', async () => {
+    const id = await routedCall();
+    await answered(id, ann);
+    const r = await as(ann).post<Row>(`/api/call-center/calls/${id}/transfer?workspaceId=${ws}`, { to_agent_id: bob });
+    expect(r.status).toBe(200);
+    expect(await entryOf(id)).toMatchObject({ state: 'offered', assigned_agent_id: bob, offered_to_user_id: bob });
+    expect((await entryOf(id)).accepted_at).not.toBeNull();
+    expect(await desk(bob)).toEqual({ queue: [], handed: [id] });
+    for (const other of [ann, can]) expect(await desk(other)).toEqual({ queue: [], handed: [] });
+
+    const { reapStaleOffers, expireStaleEntries } = await import('../../../server/services/calls/queue.js');
+    await q(`UPDATE public.call_queue_entries SET last_routing_at = now() - interval '5 minutes' WHERE call_session_id = $1`, [id]);
+    expect(await routing.passOnUnansweredPicks(config)).toBe(0);
+    expect(await reapStaleOffers(config)).toEqual({ requeued: 0, missed: 0 });
+    expect(await expireStaleEntries(config)).toBe(0);
+
+    const { endCallSession } = await import('../../../server/services/calls/endSession.js');
+    expect((await endCallSession(config, { callId: id, reason: 'visitor_ended', endedBy: 'visitor' })).ok).toBe(true);
+    expect(await entryOf(id)).toMatchObject({ state: 'cancelled', ended_reason: 'call_ended' });
+    expect(await desk(bob)).toEqual({ queue: [], handed: [] });
+  });
+
+  it('a visitor who is in the line again for a newer call: the hand-over stands, and that call keeps its place', async () => {
+    const id = await routedCall();
+    await answered(id, ann);
+    const newer = await routedCall();
+    await q(`UPDATE public.call_queue_entries SET visitor_session_id = $2 WHERE call_session_id = $1`, [newer, id]);
+    const r = await as(ann).post<Row>(`/api/call-center/calls/${id}/transfer?workspaceId=${ws}`, { to_agent_id: bob });
+    expect(r.status).toBe(200);
+    expect(await callRow(id)).toMatchObject({ state: 'active', assigned_agent_id: bob });
+    expect(await entryOf(id)).toMatchObject({ state: 'accepted', assigned_agent_id: bob });
+    expect(await entryOf(newer)).toMatchObject({ state: 'queued' });
+  });
+});

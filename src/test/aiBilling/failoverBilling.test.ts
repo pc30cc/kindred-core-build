@@ -11,7 +11,8 @@
  *    "never more than the chosen model" cap any more;
  *  - ENFORCED tops the reservation up before a pricier attempt and refuses
  *    (ai_allowance_exhausted) when it cannot be funded;
- *  - the reservation is sized from the first PRICED model of the route.
+ *  - the reservation is sized from the first PRICED model of the route;
+ *  - a sell policy that halts starts only work that is funded in full.
  *
  * The real SQL semantics are pinned by src/test/integration/aiBillingFinancial.pg.test.ts.
  */
@@ -23,6 +24,7 @@ const rpcCalls: Array<{ fn: string; args: any }> = [];
 const updates: Array<{ table: string; patch: any; id: any }> = [];
 let reservationAmount = '0';
 let reservationState = 'ACTIVE';
+let overagePolicy = 'CAP_AND_ABSORB';
 let usageEvents: Array<{ provider_cost_usd: string; internal_cost_irr: string }> = [];
 
 const fakeSb = {
@@ -33,7 +35,7 @@ const fakeSb = {
       usageEvents.push({ provider_cost_usd: args.p_payload.provider_cost_usd, internal_cost_irr: args.p_payload.internal_cost_irr });
       return { data: 'INSERTED', error: null };
     }
-    if (fn === 'ai_begin_run') return { data: [{ id: 'run-1', status: 'RUNNING', sell_multiplier: '4', billing_fx_rate: '1000000', overage_policy: 'CAP_AND_ABSORB' }], error: null };
+    if (fn === 'ai_begin_run') return { data: [{ id: 'run-1', status: 'RUNNING', sell_multiplier: '4', billing_fx_rate: '1000000', overage_policy: overagePolicy }], error: null };
     return { data: null, error: null };
   },
   from: (table: string) => {
@@ -49,6 +51,7 @@ const fakeSb = {
         if (table === 'ai_usage_events') return Promise.resolve({ data: usageEvents, error: null });
         return b;
       },
+      neq: () => b,
       maybeSingle: async () =>
         table === 'workspace_ai_reservations'
           ? { data: { amount: reservationAmount, state: reservationState }, error: null }
@@ -132,6 +135,7 @@ beforeEach(() => {
   usageEvents = [];
   reservationAmount = '0';
   reservationState = 'ACTIVE';
+  overagePolicy = 'CAP_AND_ABSORB';
   mode = 'ENFORCED';
   ledger.topup.mockClear();
   ledger.settle.mockClear();
@@ -223,7 +227,7 @@ describe('ENFORCED budget before a pricier attempt', () => {
     ).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
   });
 
-  it('never tops up a reservation that is no longer ACTIVE (a resumed, settled run)', async () => {
+  it('never tops up a reservation that is no longer ACTIVE (closed during the run)', async () => {
     for (const state of ['SETTLED', 'RELEASED', 'EXPIRED']) {
       reservationState = state;
       reservationAmount = '0';
@@ -248,6 +252,30 @@ describe('ENFORCED budget before a pricier attempt', () => {
   it('ENFORCED: an unpriced model is not routable', async () => {
     expect(await rc.isModelPricedForRun({} as any, ctx(), 'openai', 'nope')).toBe(false);
     expect(await rc.isModelPricedForRun({} as any, ctx(), 'openai', 'cheap')).toBe(true);
+  });
+});
+
+describe('a reservation the balance covers in part', () => {
+  const begin = () => rc.beginAiRun({} as any, {
+    workspaceId: 'ws-1', operationKey: 'op-1', payload: { x: 1 }, entryPoint: 'agent_turn',
+    estimate: { promptChars: 4000, maxTokens: 600, provider: 'openai', model: 'cheap' },
+  });
+  /** What the balance grants of the amount asked for. */
+  const grant = (share: number) => ledger.reserve.mockImplementationOnce((async (_c: any, args: any) => (
+    { reservation_id: 'res-1', reserved: Number(args.amount) * share })) as any);
+
+  it('starts under CAP_AND_ABSORB: the platform takes the rest', async () => {
+    grant(0.5);
+    expect(await begin()).toMatchObject({ runId: 'run-1', reservationId: 'res-1' });
+  });
+
+  it('does not start under HALT_BILLABLE_EXECUTION, and its run is closed', async () => {
+    overagePolicy = 'HALT_BILLABLE_EXECUTION';
+    grant(0.5);
+    await expect(begin()).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
+    expect(updates.find((u) => u.table === 'ai_runs')?.patch).toMatchObject({ status: 'FAILED', unresolved_reason: 'ai_allowance_exhausted' });
+    grant(1);
+    expect(await begin()).toMatchObject({ runId: 'run-1', overagePolicy: 'HALT_BILLABLE_EXECUTION' });
   });
 });
 

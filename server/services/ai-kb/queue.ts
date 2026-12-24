@@ -14,7 +14,11 @@ import type { AiKbJobRow, AiKbJobStatus } from './types.js';
 export const AI_KB_ACTIVE_STATUSES: AiKbJobStatus[] = ['running', 'crawling', 'extracting', 'generating'];
 
 export interface JobQueueProvider {
-  /** Atomically claim the next queued job for this worker, or null if none. */
+  /**
+   * Atomically claim the next queued job for this worker, or null if none.
+   * A workspace's scans run one after the other: two side by side would each
+   * write, and charge, the same pages, before either's drafts are there to see.
+   */
   claimNext(workerId: string): Promise<AiKbJobRow | null>;
 
   /** Update mutable job fields (status/progress/counters/etc). */
@@ -51,10 +55,16 @@ export class DbJobQueueProvider implements JobQueueProvider {
   constructor(private sb: SupabaseClient) {}
 
   async claimNext(workerId: string): Promise<AiKbJobRow | null> {
-    const { data: candidate } = await this.sb
+    const { data: active, error: activeError } = await this.sb
       .from('ai_kb_jobs')
-      .select('id')
-      .eq('status', 'queued')
+      .select('workspace_id')
+      .in('status', AI_KB_ACTIVE_STATUSES);
+    if (activeError) return null;
+    const scanning = [...new Set(((active as Array<{ workspace_id: string }> | null) || []).map((j) => j.workspace_id))];
+
+    let queued = this.sb.from('ai_kb_jobs').select('id').eq('status', 'queued');
+    if (scanning.length > 0) queued = queued.not('workspace_id', 'in', `(${scanning.join(',')})`);
+    const { data: candidate } = await queued
       .order('created_at', { ascending: true })
       .limit(1)
       .maybeSingle();

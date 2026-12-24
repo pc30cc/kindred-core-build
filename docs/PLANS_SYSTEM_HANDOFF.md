@@ -834,24 +834,24 @@ Architectural guardrails enforced by the UI:
 - Backend:
   - `POST /api/call-center/calls/:id/recordings/archive` — body
     `{ workspaceId, recording_ids: string[] }`. Hard caps: 25 ids per
-    request and 500 MB total payload. Builds a STORE-only ZIP in
-    memory (no DEFLATE — recordings are already compressed media) and
-    sends a single `application/zip; attachment` response with
+    request and 500 MB total payload. Streams an uncompressed ZIP
+    (recordings are already compressed media), a piece at a time, as
+    a single `application/zip; attachment` response with
     `X-Archive-Included` / `X-Archive-Excluded` headers.
   - Partial-failure model: cross-workspace, cross-call, missing
     storage, download failures, and per-request size-cap overruns are
     omitted from the ZIP and recorded in an inline `manifest.txt`.
     The endpoint only returns `404 no_recordings_available` when zero
     recordings could be safely packaged.
-  - Helper: `server/services/calls/zipStore.ts` — minimal STORE-only
+  - Helpers: `server/services/calls/recordingArchive.ts` (both archive
+    routes) and `server/services/calls/zipStore.ts` — minimal streaming
     ZIP writer (no third-party dependency).
 - Frontend: "Download ZIP" button in the call detail sheet's
   Recordings panel, alongside the existing "Download selected" button.
   Uses the same selection state; existing per-row and bulk-download
   flows are untouched.
 - Still deferred: bulk retention edits / bulk legacy adoption / bulk
-  delete, cross-call / cross-workspace archive export, streaming/
-  chunked archive responses (current path is bounded in-memory),
+  delete, cross-call / cross-workspace archive export,
   waveform/timeline UI, annotations, comments.
 
 ## Recording Timeline / Waveform UX
@@ -861,15 +861,15 @@ click-to-seek bar, hover-time preview, ±10s skip, and time readout. It
 wraps (does not replace) the existing native media element and does NOT
 decode audio. Retention, legal-hold, download, and storage semantics are
 unchanged. Real decoded waveforms, annotations, bulk retention/delete,
-cross-workspace export, chunked ZIP, and legacy storage_provider
-backfill remain deferred.
+cross-workspace export and legacy storage_provider backfill remain
+deferred.
 
 ## Workspace-scoped multi-call archive export
 Adds one narrow sibling route alongside the existing single-call
 archive: `POST /api/call-center/workspaces/recordings/archive`. Body
 is `{ workspaceId, items: [{ call_id, recording_id }] }`. Reuses the
-same `requireCallOperator` gate, the same `downloadFile` storage
-abstraction, the same `buildStoreZip` helper, and the same 25-item /
+same `requireCallOperator` gate, the same storage service, the same
+streaming archive code, and the same 25-item /
 500 MB caps. Each `(call_id, recording_id)` pair is re-validated
 server-side against `call_sessions.workspace_id` and
 `call_session_id`; cross-workspace / cross-call items are silently

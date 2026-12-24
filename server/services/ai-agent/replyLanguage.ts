@@ -24,6 +24,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import type { ReplyLanguage } from './settings.js';
+import { decideResponseLanguage } from './language.js';
 
 /** 'fa-IR' → 'fa'; '' for nothing. */
 export function baseLocale(v: unknown): string {
@@ -99,4 +100,37 @@ export async function workspaceDefaultReplyLocale(
   const mode = resolveReplyLanguage(settings);
   if (mode !== 'workspace_default') return null;
   return pinnedReplyLocale(mode, await loadWorkspaceDefaultLocale(config, workspaceId), allowList);
+}
+
+/**
+ * The language a visitor is answered in, for the same paths outside the
+ * engine, by the engine's own rule (decideResponseLanguage): what the visitor
+ * writes in, else the widget's language, else the workspace's.
+ *
+ * `visitorTexts` are the visitor's messages, oldest first. The last one
+ * decides; when it alone does not say it in a language the workspace answers
+ * in (a greeting two languages share), all of them together do. `sure` is
+ * false when the language is a fallback.
+ */
+export async function visitorReplyLocale(
+  config: ServerConfig,
+  workspaceId: string,
+  visitorTexts: readonly string[],
+  allowList: readonly string[],
+): Promise<{ locale: string; sure: boolean }> {
+  const texts = visitorTexts.filter((text) => text.trim());
+  const allowedLocales = [...allowList];
+  const decide = (visitorText: string, ws: { widget_locale?: string | null; default_locale?: string | null } = {}) => (
+    decideResponseLanguage({ visitorText, widgetLocale: ws.widget_locale, workspaceLocale: ws.default_locale, allowedLocales }));
+  for (const text of [texts[texts.length - 1] || '', texts.join('\n')]) {
+    const decision = decide(text);
+    if (decision.source === 'visitor_detected') return { locale: decision.responseLanguage, sure: true };
+  }
+  if (allowList.length === 1) return { locale: allowList[0], sure: false };
+  const { data } = await getServiceClient(config)
+    .from('workspaces')
+    .select('widget_locale, default_locale')
+    .eq('id', workspaceId)
+    .maybeSingle();
+  return { locale: decide('', data || {}).responseLanguage, sure: false };
 }

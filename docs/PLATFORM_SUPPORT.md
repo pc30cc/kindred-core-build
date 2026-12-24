@@ -81,9 +81,11 @@ own inbox, with the tools it already has.
     they wrote from, and the workspace they wrote from.
   - Each workspace they belong to, owned ones first (at most 10; the total is
     given): their role, the plan with its state and renewal or trial end,
-    operators, contacts, and this month's conversations, visitors, messages,
-    AI credits and storage, each against the plan's limit where it sets one
-    (`-1` is unlimited).
+    operators, contacts, and this month's conversations, visitors, messages
+    and storage, each against the plan's limit where it sets one (`-1` is
+    unlimited), and the plan's monthly AI credit (`ai_monthly_credit_irr`, in
+    Rial: Toman on screen in WebYar, IRR in RESPOK; no line on a card from
+    before it).
   - The stored body is the same in plain English, for a client that does not
     know the kind. A thread from the operator APIs keeps it (the macOS and
     Electron apps print it under the card's title); a list preview and the
@@ -91,7 +93,16 @@ own inbox, with the tools it already has.
     operator's language.
 - **The operator is the conversation's contact** in the support workspace:
   - Their name, email and photo come from their profile and follow it.
-  - An existing contact with the same email is adopted rather than duplicated.
+  - A contact the team already keeps under the same email (in capitals or
+    not) is adopted rather than duplicated, unless somebody else holds it: a
+    website visitor (`metadata.visitor_id`), another channel's user or another
+    operator. An address a visitor only typed in the widget
+    (`metadata.unverified_email`) goes to the operator's contact; any other
+    stays on the contact that has it, and the operator's is kept without one
+    (the requester card always shows it).
+  - The website widget never reads or writes a support conversation, whoever
+    its contact is: it serves its own channel only (`isWidgetConversation`,
+    migration `334_widget_contact_match_own_channel`).
   - `contacts.metadata` records `platform_user_id`, `platform_workspace_id`,
     `platform_workspace_name` and `client_platform`.
   - The inbox labels these conversations **"Site user · ‹app›"** — fa
@@ -187,7 +198,8 @@ type Attachment = {
   knows it. The inbox shows its name next to the contact.
 - `clientMessageId` makes a retry safe: `[A-Za-z0-9_-]{8,64}`, minted once per
   message. The same id returns the same item, and — for the message that
-  starts a conversation — the same conversation.
+  starts a conversation — the same conversation. Also when the first request
+  is still running: its file is kept once, and the team is told once.
 - `data` is the file's bytes in base64. At most 2 MB once decoded.
 
 **Errors** are `{ error: code }`:

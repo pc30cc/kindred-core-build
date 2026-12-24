@@ -18,17 +18,32 @@ data class WorkspaceMember(
     @SerialName("suspended_at") @Serializable(InstantSerializer::class) val suspendedAt: Instant? = null,
     val profile: MemberProfile? = null,
     @SerialName("department_names") val departmentNames: List<String>? = null,
+    /** The plan has paused this seat. */
+    @SerialName("seat_locked") val seatLocked: Boolean? = null,
 ) {
     /**
-     * A suspended member can still be looked at but must never be handed a
-     * conversation — the server rejects it, and offering it would be a lie.
+     * A suspended member, or one whose seat the plan paused, can still be
+     * looked at but must never be handed a conversation — the server rejects
+     * it, and offering it would be a lie.
      */
-    val canReceiveWork: Boolean get() = suspendedAt == null
+    val canReceiveWork: Boolean get() = suspendedAt == null && seatLocked != true
+
+    /**
+     * Whether chats are this member's work at all: the owner and the team,
+     * never staff — or the signed-in operator, who may take a chat in any
+     * role with an Inbox (`checkAssignmentTarget` on the server).
+     */
+    fun answersChats(me: String?): Boolean = userId == me || role == null || role in CHAT_ROLES
 
     val displayName: String
         get() = profile?.fullName?.takeIf { it.isNotEmpty() }
             ?: profile?.email?.takeIf { it.isNotEmpty() }
             ?: userId.take(8)
+
+    private companion object {
+        /** `ROUTABLE_CHAT_ROLES` in shared/chatRoles.ts. */
+        val CHAT_ROLES = setOf("owner", "agent", "team_lead", "support_agent", "sales_agent")
+    }
 }
 
 @Serializable

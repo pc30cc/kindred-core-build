@@ -20,7 +20,7 @@ import type { ServerConfig } from '../../config.js';
 import type { Edition } from '../../../shared/edition.js';
 import { pointsAtWebyar } from '../../../shared/nativeAppBrands.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
-import { editionSettingsRow } from '../editionSettings.js';
+import { EDITION_SETTINGS_RETRY_MS, editionSettingsRow } from '../editionSettings.js';
 
 export type PushScope = 'all' | 'assigned' | 'mentions' | 'none';
 export type InterruptionLevel = 'passive' | 'active' | 'time-sensitive' | 'critical';
@@ -339,15 +339,20 @@ export async function loadPushPlatformSettings(
 
   // While the edition cannot be told, neither can its row: the defaults.
   let value = pushPlatformDefaults(edition);
+  let ts = now;
   if (edition) {
     try {
       const { data, error } = await editionSettingsRow(config, 'push_platform_settings', edition);
-      if (!error && data) value = normalizePushSettings(data as Record<string, unknown>, edition);
+      if (error) throw new Error(error.message);
+      if (data) value = normalizePushSettings(data as Record<string, unknown>, edition);
     } catch {
-      // Push policy must never take the dispatch path down.
+      // Push policy must never take the dispatch path down: the row last read
+      // stays in force (the defaults while none was) and is read again soon.
+      if (cache && cache.edition === edition) value = cache.value;
+      ts = now - CACHE_TTL_MS + EDITION_SETTINGS_RETRY_MS;
     }
   }
-  cache = { edition, value, ts: now };
+  cache = { edition, value, ts };
   return value;
 }
 

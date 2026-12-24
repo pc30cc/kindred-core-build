@@ -154,6 +154,8 @@ export interface LedgerRow {
   buyer: Record<string, unknown> | null;
   seller: Record<string, unknown> | null;
   description: Record<string, unknown>;
+  /** Who acted: read by the Super Admin only (toWorkspaceLedger). */
+  actor_id?: string | null;
   created_at: string;
   /** The plan a plan, renewal or upgrade row paid for (history only). */
   plan_name?: string | null;
@@ -233,9 +235,11 @@ function toPayment(row: Record<string, unknown>): AccountPaymentRow {
   };
 }
 
+/** A ledger row without its idempotency key, which nobody is sent. */
 function toLedger(row: Record<string, unknown>): LedgerRow {
+  const { idempotency_key: _key, ...rest } = row;
   return {
-    ...(row as unknown as LedgerRow),
+    ...(rest as unknown as LedgerRow),
     amount_minor: num(row.amount_minor),
     balance_after: num(row.balance_after),
     net_minor: row.net_minor === null || row.net_minor === undefined ? null : num(row.net_minor),
@@ -243,6 +247,18 @@ function toLedger(row: Record<string, unknown>): LedgerRow {
     tax_percent: row.tax_percent === null || row.tax_percent === undefined ? null : num(row.tax_percent),
     description: asRecord(row.description),
   };
+}
+
+/**
+ * The row as the workspace reads it: without who acted, and without what a
+ * Super Admin wrote with a manual credit or debit (reason, category), which
+ * the form promises to other admins only.
+ */
+function toWorkspaceLedger(row: LedgerRow): LedgerRow {
+  const { actor_id: _actor, ...rest } = row;
+  if (row.kind === 'admin_credit' || row.kind === 'admin_debit') return { ...rest, description: {} };
+  const { approved_by: _approver, ...description } = row.description;
+  return { ...rest, description };
 }
 
 function dbError(e: { message?: string } | null | undefined, fallback: string): never {
@@ -406,7 +422,8 @@ export async function getAccountView(config: ServerConfig, workspaceId: string):
   };
 }
 
-export async function listLedger(
+/** The account's history with who acted and what they wrote: for the Super Admin only. */
+export async function listFullLedger(
   config: ServerConfig,
   workspaceId: string,
   page: { page: number; pageSize: number },
@@ -449,8 +466,24 @@ export async function listLedger(
   };
 }
 
-/** One ledger row of this workspace that carries a receipt, or null. */
+/** The account's history as the workspace reads it (toWorkspaceLedger). */
+export async function listLedger(
+  config: ServerConfig,
+  workspaceId: string,
+  page: { page: number; pageSize: number },
+): Promise<{ items: LedgerRow[]; total: number; page: number; pageSize: number }> {
+  const result = await listFullLedger(config, workspaceId, page);
+  return { ...result, items: result.items.map(toWorkspaceLedger) };
+}
+
+/** One ledger row of this workspace that carries a receipt, as the workspace reads it, or null. */
 export async function getReceipt(config: ServerConfig, workspaceId: string, ledgerId: string): Promise<LedgerRow | null> {
+  const row = await getFullReceipt(config, workspaceId, ledgerId);
+  return row ? toWorkspaceLedger(row) : null;
+}
+
+/** The same row with who acted: for the Super Admin only. */
+export async function getFullReceipt(config: ServerConfig, workspaceId: string, ledgerId: string): Promise<LedgerRow | null> {
   const { data, error } = await getServiceClient(config)
     .from('billing_account_ledger')
     .select('*')
@@ -910,7 +943,12 @@ export async function handleAccountPaymentWebhook(
     }
     if (!refundId || amount === null || !Number.isFinite(amount) || amount <= 0) return 'ignored';
     const { data, error } = await getServiceClient(config).rpc(call.name, call.args);
-    if (error) throw new Error(error.message || 'refund failed');
+    if (error) {
+      if (error.message?.includes('billing_refund_unsettled_payment')) {
+        console.warn(`[billing-account] refund ${refundId} payment=${payment.id} provider=${payment.provider}: the payment is ${payment.status}, not settled; not acknowledged, so the gateway sends it again`);
+      }
+      throw new Error(error.message || 'refund failed');
+    }
     const res = asRecord(data);
     // A running total already covered (an earlier total, or this one again): nothing taken.
     if (res.ignored === true) return 'ignored';
@@ -1050,21 +1088,32 @@ async function afterCardRefund(config: ServerConfig, payment: AccountPaymentRow,
   }
 }
 
-/** The account payment a provider transaction settled (refunds name the transaction, not our id). */
+/**
+ * The account payment a provider transaction is about (refunds name the
+ * transaction, not our id). `provider_payment_id` is written when a payment
+ * is confirmed. A Paddle payment's stored reference is the transaction itself,
+ * so one that is not confirmed yet is found by it: its refund is then refused
+ * (billing_refund_unsettled_payment) and delivered again, never taken for
+ * another installation's.
+ */
 export async function findAccountPaymentByProviderPayment(
   config: ServerConfig,
   providerName: string,
   providerPaymentId: string,
 ): Promise<AccountPaymentRow | null> {
   if (!providerPaymentId) return null;
-  const { data, error } = await getServiceClient(config)
-    .from('billing_account_payments')
-    .select('*')
-    .eq('provider', providerName)
-    .eq('provider_payment_id', providerPaymentId)
-    .maybeSingle();
-  if (error) dbError(error, 'payment read failed');
-  return data ? toPayment(data as Record<string, unknown>) : null;
+  const columns = CARD_EVENT_PROVIDERS.has(providerName) ? ['provider_payment_id', 'provider_ref'] : ['provider_payment_id'];
+  for (const column of columns) {
+    const { data, error } = await getServiceClient(config)
+      .from('billing_account_payments')
+      .select('*')
+      .eq('provider', providerName)
+      .eq(column, providerPaymentId)
+      .maybeSingle();
+    if (error) dbError(error, 'payment read failed');
+    if (data) return toPayment(data as Record<string, unknown>);
+  }
+  return null;
 }
 
 /** A payment the customer opened a checkout for (as opposed to a charge on a saved card). */

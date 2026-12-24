@@ -146,6 +146,33 @@ final class ListsAndCoordinatorTests: XCTestCase {
         XCTAssertEqual(again?.messages.map(\.id), ["a"])
     }
 
+    func testAWorkspaceTheOperatorLeftTakesItsSavedCopyOffThePhone() async throws {
+        let sync = coordinator()
+        sync.sessionChanged(userID: "alice", workspaceID: "left")
+        let open = sync.store(for: "left")
+        await open?.saveThread("c1", .replace([msg("a", at: 1)]), cursor: nil, fullAt: nil)
+        sync.sessionChanged(userID: "alice", workspaceID: "kept")
+        await sync.store(for: "kept")?.saveThread("c2", .replace([msg("b", at: 1, conversation: "c2")]), cursor: nil, fullAt: nil)
+        // One of an earlier launch, never opened in this one.
+        let earlier = LocalStore(scope: .init(userID: "alice", workspaceID: "earlier"), root: root)
+        await earlier.saveThread("c3", .replace([msg("c", at: 1, conversation: "c3")]), cursor: nil, fullAt: nil)
+        await earlier.close()
+
+        // Never the workspace on screen, whatever the list said.
+        await sync.forgetWorkspaces(["left", "earlier", "kept"], userID: "alice")
+        for gone in ["left", "earlier"] {
+            let file = LocalStore.file(for: .init(userID: "alice", workspaceID: gone), root: root)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), gone)
+        }
+        let kept = await sync.store(for: "kept")?.thread("c2")
+        XCTAssertEqual(kept?.messages.map(\.id), ["b"])
+
+        // A screen still open on it writes nothing back.
+        await open?.saveThread("c1", .replace([msg("a", at: 1)]), cursor: nil, fullAt: nil)
+        let file = LocalStore.file(for: .init(userID: "alice", workspaceID: "left"), root: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     // 18. Foreground reconciliation / 19. background transition
 
     func testComingBackToTheForegroundAsksForACatchUpAndBackgroundStopsEverything() async {
@@ -244,6 +271,27 @@ final class ListsAndCoordinatorTests: XCTestCase {
         var iterator = stream.makeAsyncIterator()
         let event = await iterator.next()
         XCTAssertEqual(event, .reconcile)
+    }
+
+    /// A workspace visited earlier still has its store open: it is emptied,
+    /// and what it saves afterwards is there at the next launch.
+    func testClearingTheCacheEmptiesAWorkspaceVisitedEarlierAndKeepsItWorking() async throws {
+        let sync = coordinator()
+        sync.sessionChanged(userID: "u1", workspaceID: "w1")
+        await sync.store(for: "w1")?.saveThread("c1", .replace([msg("a", at: 1)]), cursor: nil, fullAt: nil)
+        sync.sessionChanged(userID: "u1", workspaceID: "w2")
+        await sync.store(for: "w2")?.saveThread("c2", .replace([msg("b", at: 1)]), cursor: nil, fullAt: nil)
+        await sync.clearCache()
+
+        sync.sessionChanged(userID: "u1", workspaceID: "w1")
+        let cleared = await sync.store(for: "w1")?.thread("c1")
+        XCTAssertNil(cleared)
+        await sync.store(for: "w1")?.saveThread("c1", .replace([msg("c", at: 2)]), cursor: nil, fullAt: nil)
+
+        let next = coordinator()
+        next.sessionChanged(userID: "u1", workspaceID: "w1")
+        let saved = await next.store(for: "w1")?.thread("c1")
+        XCTAssertEqual(saved?.messages.map(\.id), ["c"])
     }
 
     func testListenersAreForgottenWhenTheyStopListening() async {

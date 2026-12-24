@@ -581,6 +581,9 @@ aiKbRouter.post('/generated/:id/reject', async (req: Request, res: Response) => 
  * de-duplication and the back-link atomically, keyed on
  * (generated_id, workspace_id) so a cross-workspace write is impossible.
  *
+ * A draft that already has an article never writes over it (migration 379):
+ * the text is the team's from then on, and only the article's status changes.
+ *
  * HTML normalization stays in the application layer and is passed in.
  */
 interface ApplyGeneratedResult {
@@ -773,6 +776,25 @@ aiKbRouter.post('/jobs/:jobId/publish-all', async (req: Request, res: Response) 
     return res.status(503).json({ error: 'ai_kb_status_unavailable' });
   }
 
+  // What the team archived stays archived: a draft whose article is archived
+  // is left out of the bulk publish.
+  const draftRows = rowsAs<GeneratedDraftRow>(drafts);
+  const linkedIds = draftRows.map((g) => g.kb_article_id).filter((id): id is string => !!id);
+  const archivedIds = new Set<string>();
+  if (linkedIds.length) {
+    const { data: archived, error: archivedError } = await sb
+      .from('knowledge_base_articles')
+      .select('id')
+      .eq('workspace_id', job.workspace_id)
+      .eq('status', 'archived')
+      .in('id', linkedIds);
+    if (archivedError) {
+      console.error('[ai-kb] publish-all article lookup failed', JSON.stringify({ code: archivedError.code }));
+      return res.status(503).json({ error: 'ai_kb_status_unavailable' });
+    }
+    for (const a of rowsAs<{ id: string }>(archived)) archivedIds.add(a.id);
+  }
+
   // Plan cap is evaluated ONCE for the batch and then decremented locally,
   // so a bulk publish can never push the workspace past `max_kb_articles`.
   const quota = await resolveKbArticleQuota(config, job.workspace_id);
@@ -790,7 +812,8 @@ aiKbRouter.post('/jobs/:jobId/publish-all', async (req: Request, res: Response) 
   // Linked drafts of articles the plan has locked are skipped, not failed
   // anonymously (simple billing phase 4).
   const kbLock = await resolveKbLock(config, job.workspace_id);
-  for (const gen of rowsAs<GeneratedDraftRow>(drafts)) {
+  for (const gen of draftRows) {
+    if (gen.kb_article_id && archivedIds.has(gen.kb_article_id)) continue;
     const consumesCapacity = !gen.kb_article_id;
     if (consumesCapacity && remaining <= 0) {
       failed.push({ generated_id: gen.id, error: 'limit_reached' });
@@ -1001,7 +1024,7 @@ aiKbRouter.get('/worker/diagnostics', async (req: Request, res: Response) => {
 });
 
 // ──────────────────────────────────────────────────────────────
-//  POST /api/ai-kb/jobs/test — admin-only dry-run job
+//  POST /api/ai-kb/jobs/test — dry-run job, platform admins only
 //  Creates a tiny queued job (maxPages=1, maxArticles configurable)
 //  to verify the worker claim & crawl path without burning credits.
 // ──────────────────────────────────────────────────────────────
@@ -1021,20 +1044,9 @@ aiKbRouter.post('/jobs/test', async (req: Request, res: Response) => {
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
 
-  // Require workspace owner/admin role for this admin-only debug path.
-  const sb = getServiceClient(config);
-  if (!auth.isAdmin) {
-    const { data: roleRow } = await sb
-      .from('workspace_members')
-      .select('role')
-      .eq('workspace_id', workspaceId)
-      .eq('user_id', auth.userId)
-      .maybeSingle();
-    const role = (roleRow as { role?: string | null } | null)?.role;
-    if (role !== 'owner' && role !== 'admin') {
-      return res.status(403).json({ error: 'admin_required' });
-    }
-  }
+  // Platform admins only: a test job skips the plan's monthly cap and shares
+  // the worker's queue with every customer's scans.
+  if (!auth.isAdmin) return res.status(403).json({ error: 'admin_required' });
 
   if (!(await gateAiKb(res, config, workspaceId, auth, {
     permissions: ['can_manage_knowledge_base'],
@@ -1074,6 +1086,7 @@ aiKbRouter.post('/jobs/test', async (req: Request, res: Response) => {
     },
   };
 
+  const sb = getServiceClient(config);
   const { data: job, error } = await sb
     .from('ai_kb_jobs')
     .insert({

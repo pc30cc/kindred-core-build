@@ -7,6 +7,7 @@
  */
 
 import type { AiRunContext } from '../../ai-billing/runContext.js';
+import { cutText } from '../../../../shared/cutText.js';
 
 export interface EmbedOptions {
   /** Soft hint for the caller; providers may ignore. */
@@ -38,5 +39,5 @@ export const EMBED_BATCH_SIZE = 32;
 export function clipForEmbedding(text: string, max = EMBED_MAX_CHARS): string {
   const t = (text || '').trim();
   if (t.length <= max) return t;
-  return t.slice(0, max);
+  return cutText(t, max);
 }

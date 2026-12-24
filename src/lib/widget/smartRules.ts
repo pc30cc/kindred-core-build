@@ -4,6 +4,7 @@
  * schemas are reused by the server before a rule can be published.
  */
 import { z } from 'zod';
+import { removeElements, stripAngles } from '../../../shared/markupScan.js';
 import {
   SMART_ENGINE_SCHEMA_VERSION,
   isSafeSmartUrl,
@@ -270,11 +271,11 @@ export function createEmptySmartRule(locale: string, timezone: string | null): S
   };
 }
 
-/** Strip every risky construct out of operator-authored message text. */
+const RISKY_ELEMENTS = ['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta'];
+
+/** Strip every risky construct out of operator-authored message text, as the server does (services/widget/smartEngagement.ts). */
 export function sanitizeSmartText(input: string): string {
-  return String(input || '')
-    .replace(/<\s*(script|style|iframe|object|embed|link|meta)[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
-    .replace(/<[^>]*>/g, '')
+  return stripAngles(removeElements(String(input || ''), RISKY_ELEMENTS, '', { spaced: true }), '')
     .replace(/\son[a-z]+\s*=/gi, ' ')
     .replace(/javascript:/gi, '')
     .replace(/\u0000/g, '')

@@ -48,6 +48,20 @@ export function useKBArticles(workspaceId: string | undefined, locale?: string, 
   });
 }
 
+/**
+ * One article, read on its own for the editor. It is not kept once the editor
+ * closes: the form is filled from the first answer, so that must be the
+ * article as it is saved now, not a copy from an earlier visit.
+ */
+export function useKBArticle(workspaceId: string | undefined, id: string | undefined) {
+  return useQuery<KnowledgeBaseListArticle>({
+    queryKey: ['kb-articles', workspaceId, 'article', id],
+    queryFn: () => knowledgeBaseApi.getArticle(workspaceId!, id!),
+    enabled: !!workspaceId && !!id,
+    gcTime: 0,
+  });
+}
+
 /** Texts of a locked article, from the `kb.locked.*` keys (fa/en/tr). */
 const KB_LOCKED_TEXT_KEYS = {
   badge: 'kb.locked.badge',

@@ -116,6 +116,13 @@ object StrEmail {
         Language.TR -> "E-posta açılıyor…"
     }
 
+    /** The page of a mail that could not be drawn. */
+    fun pageFailed(l: Language): String = when (l) {
+        Language.EN -> "This email could not be shown"
+        Language.FA -> "این ایمیل نمایش داده نشد"
+        Language.TR -> "Bu e-posta gösterilemedi"
+    }
+
     /** While a file of a mail downloads to be opened. */
     fun downloadingFile(l: Language): String = when (l) {
         Language.EN -> "Downloading the file…"

@@ -14,7 +14,10 @@ Everything the Windows app does, section for section:
   conversation list with the visitor's OS, flag, city and unread count, and
   the thread with attachments, voice notes, saved replies (`/`), emoji,
   drag and drop / paste to attach, AI take-over and "say now", status,
-  priority, transfer, tags and internal notes in the details inspector.
+  priority, transfer, tags and internal notes in the details inspector. Only for
+  the roles that answer chats (`WorkspacePlan.inboxRoles`, held to
+  `shared/chatRoles.ts`): other staff open on Colleagues, Contacts,
+  Visitors or the call center.
 - **Calls** — voice and video with the visitor over LiveKit, from a
   conversation or from the call center, in their own window.
 - **Call center** — the waiting line, the log, the numbers and your
@@ -22,7 +25,7 @@ Everything the Windows app does, section for section:
 - **Visitors** — who is on the site right now, on a MapKit map, with their
   pages; start a chat with one click.
 - **Contacts** and **Colleagues** (operator-to-operator messages).
-- **Email** — the workspace mailbox the web console connects (Gmail), for
+- **Email** — the workspace mailbox the web console connects (Gmail or Yahoo), for
   owners and admins when the plan has it: All / Unread / Starred, search,
   older mail page by page; the thread as one page with earlier messages
   folded, HTML mail shown as sent (scripts off, links open in the browser,
@@ -117,6 +120,32 @@ one-line commands from `<folder>/command.txt` (`route contacts`, `open c-1`,
 `xcodebuild test` runs the Windows app's Core tests, ported with the same
 expected values.
 
+### Versions
+
+A release takes only the versions this repository names, so two builds of one
+commit use the same packages, and a new version of one is a change
+somebody made:
+
+- **LiveKit and Sparkle**: `exactVersion` in `project.yml`, and `Package.resolved`
+  beside it with the exact commit of each package (theirs too). XcodeGen copies
+  that file into the project it writes, and the release builds stop when a
+  package would resolve to anything else. To move to a newer version, change
+  `exactVersion`, then:
+
+  ```bash
+  xcodegen
+  xcodebuild -resolvePackageDependencies -project Webyar.xcodeproj -scheme Webyar
+  cp Webyar.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved .
+  ```
+
+  For Sparkle also change `SPARKLE_VERSION` and `SPARKLE_SHA256` in
+  `.github/workflows/macos.yml` (the `checksum` in that version's
+  `Package.swift`).
+- **XcodeGen in CI**: `XCODEGEN_VERSION` and `XCODEGEN_SHA256` in the workflow.
+- **dmgbuild**: `scripts/dmg/requirements.txt`, with the hash of each package.
+
+`src/test/ci/macReleaseWorkflow.test.ts` keeps them in step.
+
 ## Updates
 
 Installed apps update through Sparkle from their brand's public feed: WebYar's
@@ -141,9 +170,10 @@ first-parent line (one more with every merge). The Windows apps of the same
 commit get the same version, and a change to either desktop app releases all
 four apps. It needs `SPARKLE_PRIVATE_KEY`, plus
 `MAC_RELEASES_TOKEN` (WebYar) and `RESPOK_RELEASES_TOKEN` (RESPOK); without
-them the apps are built but not published, and the run says so. With the
-Developer ID secrets it signs and notarizes; without them it signs ad hoc, as
-`release-local.sh` does.
+them the apps are built but not published, and the run says so. Those three are
+read in a job of their own (`Publish`), which only signs and pushes what the
+build job made. With the Developer ID secrets it signs and notarizes; without
+them it signs ad hoc, as `release-local.sh` does.
 
 Two other ways to publish, both through `scripts/publish-feed.sh`:
 
@@ -159,6 +189,6 @@ Two other ways to publish, both through `scripts/publish-feed.sh`:
   the secrets listed at its top, including that same private key as
   `SPARKLE_PRIVATE_KEY`. (There is no tag flow: a hand-picked version could
   sort below the automatic ones or carry a lower build number.) After adding a
-  missing secret, use `publish_now`, or re-run only the brand's own job: the
-  number comes from the commit, so the brand that already published would
-  try to publish the same version again and fail.
+  missing secret, use `publish_now`, or re-run only the brand's own `Publish`
+  job: the number comes from the commit, so the brand that already published
+  would try to publish the same version again and fail.

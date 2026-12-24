@@ -40,7 +40,11 @@ together with the code.
   `team_call_place()` (migration 293), under a lock per member, so two calls
   placed at the same moment that share a member never both ring.
 - Every phone of the callee rings. The first to answer wins; the others stop
-  (`answered_elsewhere`). The caller's own other phones are not rung.
+  (`answered_elsewhere`). The caller's own other phones are not rung. A callee
+  who turned on "Pause all notifications" on the phone has no phone rung (the
+  screen says that nothing is sent to it): the call is placed all the same,
+  their open web panel rings, and with none open the caller stays on
+  "Calling…".
 - Either side hangs up → `ended` for both. A participant whose app dies is
   ended by the LiveKit webhook when it leaves the room, or by the ticker's
   room check when that webhook is lost.
@@ -148,7 +152,7 @@ won, so it never ends a call its other phone answered.
 |---|---|---|
 | iOS | VoIP push (PushKit), `apns-push-type voip`, topic `<APNS_BUNDLE_ID>.voip`, priority 10, expiry 45 s, to every enabled `mobile_push_devices` row of the callee with a `voip_token`: `{"kind":"team_call","event":"incoming","call_id","workspace_id","workspace_name","channel","caller_name","caller_avatar_url","caller_user_id","expires_at"}`; `expires_at` is Unix seconds as a JSON number (the app also reads a numeric or ISO string), `workspace_name` and `caller_avatar_url` may be null | **Never a VoIP push** (each one must become a CallKit call). The ringing app polls `GET /api/team-calls/:id` every 2 s and listens on its user channel; it ends the CallKit call on any state but `ringing`, or at `expires_at`. |
 | Android | data-only FCM, priority HIGH, ttl 45 s, collapse key = call id: `{type:"team_call_incoming", callId, workspaceId, workspaceName, channel, callerName, callerAvatarUrl, callerUserId, expiresAt}`; `expiresAt` is Unix seconds as a string; `workspaceName` and `callerAvatarUrl` are left out when there is none (FCM data values are strings) | `{type:"team_call_cancel", callId, reason}` with reason `answered_elsewhere | declined | cancelled | missed | ended`, only to the Android devices that were rung (`rung_android_device_ids`), never to the one that answered. |
-| Both apps in the foreground | realtime `{type:"event", payload:{kind:"team_call", workspace_id, call_id, state, outcome, rang_at}}` on `ws:<workspace>:user:<uid>` for the caller and the callee, on every change, and once more when `rang_at` is first stamped (the state still `ringing`); `rang_at` is null until then | |
+| Both apps in the foreground | realtime `{type:"event", payload:{kind:"team_call", workspace_id, call_id, state, outcome, rang_at}}` on `ws:<workspace>:user:<uid>` for the caller and the callee, on every change, and once more when `rang_at` is first stamped (the state still `ringing`); `rang_at` is null until then. Any member's app joins this channel, a role without an Inbox included: a 403 on the inbox channel costs only that channel, and it is asked for again no sooner than 5 minutes later | |
 | Missed | alert push `team_call_missed` to the callee (data `{type:"team_call_missed", workspaceId, peerId, callId, channel}`, localized "Missed voice call" / "Missed video call" with the caller's name), opening the thread | |
 
 ### "Calling…" and "Ringing…" (owner, 2026-11-04)
@@ -251,8 +255,10 @@ uncounted time.
   scene; the VoIP token is uploaded with the device (`voip_token`), without
   needing notification permission; released on sign-out.
 - Every VoIP push is reported to CallKit synchronously, before the
-  completion handler returns. One that is not a valid, unexpired colleague
-  ring for the signed-in user is reported and ended at once.
+  completion handler returns. One that is not a valid colleague ring for the
+  signed-in user is reported and ended at once. A ring lasts 45 s from its
+  arrival by the phone's own clock, never by comparing `expires_at` with it;
+  the server, read at once and every 2 s, ends it sooner.
 - `CallManager` (one, app-wide) owns the CXProvider (video, one call, generic
   handle = call id, recents off, the brand mark as icon), the CXCallController
   for outgoing calls, the polling and the LiveKit room; the call screen is
@@ -307,7 +313,8 @@ uncounted time.
   the brand's deep tone, the caller's photo blurred), never the app behind.
 - Minimise: the chevron shrinks the call's window to a draggable floating view
   (`TeamCallBubble`) so the rest of the app works; a tap, PiP's return or the
-  app's return from the background opens the call full again.
+  app's return from the background opens the call full again. A video call
+  keeps the phone from locking in both forms (`TeamCallLayer`).
 - Picture-in-picture on a video call (colleague or visitor): the remote video
   in iOS's video-call PiP (`CallPictureInPicture`, LiveKit's `VideoView` in
   sample-buffer mode), started automatically when the app goes to the
@@ -328,6 +335,12 @@ uncounted time.
   without one).
 - Answer → `POST accept` → `POST token` → LiveKit. Decline → `POST decline`
   from the notification, without opening the app.
+- Signing out with a call on (reachable once it is minimised) ends it with the
+  server told first, within 5 s, a call still being placed included
+  (`ActiveCalls.endAll`); visitor and call-centre calls too.
+- A ring the server says nothing about is given up one ring (45 s) and 15 s
+  after it started on this phone, by the phone's own clock, never by comparing
+  `expires_at` with it.
 - Outgoing from the thread's top bar (phone and video), with a ringback tone
   until the answer (`feature/call/Ringback.kt`). It plays on the
   loudspeaker (the media stream, so a headset carries it) while the phone is

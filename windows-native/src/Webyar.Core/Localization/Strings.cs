@@ -134,7 +134,8 @@ public sealed partial class Strings
             if (Parse(code) is { } language) table[language] = dict;
         }
         // A brand other than WebYar lays its own wording over every line that names
-        // the product (strings.<brand>.json, embedded only in that brand's build).
+        // the product or a channel the brand does not offer (strings.<brand>.json,
+        // embedded only in that brand's build).
         using var brand = typeof(Strings).Assembly.GetManifestResourceStream("Webyar.Core.strings.brand.json");
         if (brand is not null)
         {

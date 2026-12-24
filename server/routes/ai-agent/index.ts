@@ -25,7 +25,7 @@ import {
   normalizeAiAgentGuardPath,
   resolveAiAgentRequestWorkspace,
 } from '../../services/ai-agent/platformGuards.js';
-import { resolveCurrentUserId } from './shared.js';
+import { resolveCurrentUserId, sendUnresolvedUser } from './shared.js';
 import { platformRouter } from './platform.js';
 import { assistantRouter } from './assistant.js';
 import { activityRouter } from './activity.js';
@@ -71,8 +71,8 @@ aiAgentRouter.use(async (req: Request, res: Response, next) => {
   const guardPath = normalizeAiAgentGuardPath(req.path);
   if (!ADVANCED_PATH_PATTERNS.some((rx) => rx.test(guardPath))) return next();
   const config = (req as Request & { serverConfig?: ServerConfig }).serverConfig as ServerConfig;
-  const { userId } = await resolveCurrentUserId(req, config);
-  if (!userId) return res.status(401).json({ error: 'unauthenticated' });
+  const { userId, reason } = await resolveCurrentUserId(req, config);
+  if (!userId) return sendUnresolvedUser(res, reason);
   // The Super Admin (and the non-production override) pass everything here,
   // whatever workspace the request names, as before.
   if (await canAccessAiAgentPlatformPagesServer(config, userId)) return next();

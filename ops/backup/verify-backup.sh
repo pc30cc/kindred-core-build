@@ -11,6 +11,7 @@ cd "$(dirname "$0")"
 require WALG_S3_PREFIX
 STATUS=verified
 NOTES=""
+UNREACHABLE=false
 
 log "verifying newest base backup"
 if wal-g backup-list --detail --json > "$BACKUP_TMP/walg-list.json" 2>"$BACKUP_TMP/walg-list.err"; then
@@ -34,6 +35,7 @@ PY
     fi
   fi
 else
+  UNREACHABLE=true
   STATUS=failed; NOTES="backup destination unreachable: $(tail -c 200 "$BACKUP_TMP/walg-list.err")"
 fi
 
@@ -41,7 +43,7 @@ report "$(cat <<JSON
 {"backup_id":"${LATEST:-unknown}","kind":"base","status":"$( [ "$STATUS" = verified ] && echo succeeded || echo failed )",
  "finished_at":"$(now_iso)","destination":"${WALG_S3_PREFIX}/basebackups_005","encrypted":true,
  "verification_status":"$( [ "$STATUS" = verified ] && echo verified || echo failed )",
- "verified_at":"$(now_iso)"$( [ -n "$NOTES" ] && echo ",\"error\":$(json_escape "$NOTES")" )}
+ "verified_at":"$(now_iso)","metadata":{"repository_unreachable":$UNREACHABLE}$( [ -n "$NOTES" ] && echo ",\"error\":$(json_escape "$NOTES")" )}
 JSON
 )"
 

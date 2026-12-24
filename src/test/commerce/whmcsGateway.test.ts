@@ -10,10 +10,11 @@
  *   cost rules  — identical concurrent reads coalesce, per-turn budget,
  *                 circuit breaker, bounded retry, health written on change.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { createFakeDb, type FakeDb } from './support/fakeSupabase';
 import { createFakeWhmcs, BASE, ORIGIN, type FakeWhmcs } from './support/fakeWhmcs';
 import type { CommerceConnectionRow } from '../../../server/services/commerce/gateway.js';
+import { CommerceError } from '../../../shared/commerce/types.js';
 
 const SECRET = 'whmcs-secret-gateway-tests';
 const INSTALL = '9418e6df-2080-466c-a7e5-66eb563830a8';
@@ -254,6 +255,86 @@ describe('circuit breaker and health writes', () => {
     whmcs.calls.length = 0;
     await expect(gateway.whmcsRead(turn(), servicesList(alice, true))).rejects.toMatchObject({ code: 'commerce_live_unavailable' });
     expect(whmcs.calls).toEqual([]);
+  });
+
+  describe('the probe after an outage always settles the breaker', () => {
+    const START = Date.parse('2026-12-01T10:00:00Z');
+    let clock: ReturnType<typeof vi.spyOn>;
+    /** What WHMCS answers from now on, in place of the simulator. */
+    let answer: (() => Promise<never>) | null = null;
+    let sent = 0;
+    const at = (seconds: number) => clock.mockReturnValue(START + seconds * 1000);
+    const read = (req = servicesList(alice, true)) => gateway.whmcsRead(gateway.createWhmcsTurnContext(CONFIG, WS, connection(), {
+      connectorFactory: (t) => new WhmcsConnector(t, async (r) => { sent += 1; return answer ? answer() : whmcs.requester(r); }),
+    }), req);
+
+    beforeEach(async () => {
+      clock = vi.spyOn(Date, 'now');
+      at(0);
+      answer = null;
+      whmcs.mode = 'down';
+      for (let i = 0; i < 3; i++) await expect(read()).rejects.toMatchObject({ code: 'commerce_live_unavailable' });
+      whmcs.mode = 'ok';
+      sent = 0;
+    });
+    afterEach(() => { clock.mockRestore(); });
+
+    it('an unreadable answer opens it again, for one more wait only', async () => {
+      // A proxy's HTML page while WHMCS is still coming back (httpClient.ts).
+      answer = async () => { throw new CommerceError('commerce_invalid_response', 'unexpected content-type: text/html'); };
+      at(31);
+      await expect(read()).rejects.toMatchObject({ code: 'commerce_invalid_response' });
+      answer = null;
+      sent = 0;
+      at(45);
+      await expect(read()).rejects.toMatchObject({ code: 'commerce_live_unavailable' });
+      expect(sent).toBe(0);
+      at(62);
+      await expect(read()).resolves.toMatchObject({ source: 'live' });
+    });
+
+    it('a refusal by the addon is an answer: WHMCS is back', async () => {
+      whmcs.disabledSections.add('services');
+      at(31);
+      await expect(read()).rejects.toMatchObject({ code: 'commerce_permission_denied' });
+      // Another section is answered at once.
+      await expect(read({ op: 'catalog.browse', params: { limit: 10 }, permission: 'catalog', normalize: (d: unknown) => normalize.normalizeCatalog(d, scope) } as never)).resolves.toMatchObject({ source: 'live' });
+    });
+
+    it('a call our own limits stop is no probe: the next one goes out', async () => {
+      at(31);
+      await read();
+      // Two of Alice's calls hang (her cap), then an outage opens the breaker.
+      const hanging: Array<(err: Error) => void> = [];
+      answer = () => new Promise<never>((_, reject) => { hanging.push(reject); });
+      const pending = [9, 8].map((limit) => read({ ...servicesList(alice, true), params: { limit } }).catch(() => undefined));
+      await vi.waitFor(() => expect(hanging).toHaveLength(2));
+      answer = null;
+      whmcs.mode = 'down';
+      for (let i = 0; i < 3; i++) await expect(read(servicesList(bob, true))).rejects.toMatchObject({ code: 'commerce_live_unavailable' });
+      whmcs.mode = 'ok';
+
+      at(62);
+      await expect(read()).rejects.toMatchObject({ code: 'rate_limited' });
+      await expect(read(servicesList(bob, true))).resolves.toMatchObject({ source: 'live' });
+
+      for (const reject of hanging) reject(new CommerceError('commerce_invalid_response', 'cut'));
+      await Promise.all(pending);
+    });
+
+    it('a failed probe waits again, and a good one closes it', async () => {
+      whmcs.mode = 'down';
+      at(31);
+      await expect(read()).rejects.toMatchObject({ code: 'commerce_live_unavailable' });
+      whmcs.mode = 'ok';
+      at(40);
+      sent = 0;
+      await expect(read()).rejects.toMatchObject({ code: 'commerce_live_unavailable' });
+      expect(sent).toBe(0);
+      at(62);
+      await expect(read()).resolves.toMatchObject({ source: 'live' });
+      await expect(read()).resolves.toMatchObject({ source: 'live' });
+    });
   });
 
   it('only a refused signature marks the connection as an authentication error', async () => {

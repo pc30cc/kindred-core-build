@@ -281,15 +281,15 @@ suite('what the routes answer to a request they cannot carry out', () => {
         .toEqual({ enabled: true, mode: 'active', include_paths: ['/pricing'], max_per_session: 4, cooldown_seconds: 90, g: 500 });
     });
 
-    it('a number past what a workspace may set is the nearest it may', async () => {
-      const res = await send('patch', url, { max_per_session: 15, cooldown_seconds: 90_000 });
-      expectAnswer(res, 200);
-      expect(res.body.settings).toMatchObject({ max_per_session: 10, cooldown_seconds: 3600 });
+    it.each([
+      [{ max_per_session: 15 }, 'invalid_max_per_session'], [{ max_per_session: 'two' }, 'invalid_max_per_session'],
+      [{ cooldown_seconds: 90_000 }, 'invalid_cooldown_seconds'], [{ cooldown_seconds: null }, 'invalid_cooldown_seconds'],
+    ])('%j is a 400 that names the number', async (body, error) => {
+      expectAnswer(await send('patch', url, body), 400, error);
     });
 
     it.each([
-      [{ enabled: 'yes' }], [{ enabled: null }], [{ mode: 'loud' }], [{ include_paths: '/pricing' }],
-      [{ max_per_session: 'two' }], [{ cooldown_seconds: null }], [{ guidance: 5 }],
+      [{ enabled: 'yes' }], [{ enabled: null }], [{ mode: 'loud' }], [{ include_paths: '/pricing' }], [{ guidance: 5 }],
     ])('%j is a 400', async (body) => {
       expectAnswer(await send('patch', url, body), 400, 'invalid_body');
     });

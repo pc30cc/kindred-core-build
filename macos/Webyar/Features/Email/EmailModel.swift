@@ -22,6 +22,55 @@ enum ReplyMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// The addresses of the reply box, as typed.
+struct ReplyAddresses: Equatable {
+    var to = "", cc = "", bcc = ""
+}
+
+/// What is in the reply box under a thread.
+struct ReplyDraft {
+    var mode: ReplyMode = .reply
+    var text = ""
+    var attachments: [OutgoingAttachment] = []
+    var addresses = ReplyAddresses()
+
+    /// Nothing written and nothing attached: the addresses alone follow the thread.
+    var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty }
+
+    func isSameMail(as other: ReplyDraft) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines) == other.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            && attachments.map(\.id) == other.attachments.map(\.id)
+    }
+}
+
+/// Half-written replies, each kept for its own thread while another one is open.
+struct ReplyDrafts {
+    private var byThread: [String: ReplyDraft] = [:]
+
+    mutating func keep(_ draft: ReplyDraft, for thread: String) {
+        byThread[thread] = draft.isEmpty ? nil : draft
+    }
+
+    mutating func take(_ thread: String) -> ReplyDraft? { byThread.removeValue(forKey: thread) }
+
+    /// It went after its thread was left: let go of, unless it was changed since.
+    mutating func sent(_ draft: ReplyDraft, in thread: String) {
+        if byThread[thread]?.isSameMail(as: draft) == true { byThread[thread] = nil }
+    }
+
+    /// It failed after its thread was left: there again, unless something newer already is.
+    mutating func failed(_ draft: ReplyDraft, in thread: String) {
+        if byThread[thread] == nil { keep(draft, for: thread) }
+    }
+
+    /// A file finished uploading (or failed) after its thread was left.
+    mutating func update(_ item: OutgoingAttachment) {
+        for (thread, draft) in byThread {
+            if let i = draft.attachments.firstIndex(where: { $0.id == item.id }) { byThread[thread]?.attachments[i] = item }
+        }
+    }
+}
+
 /// The workspace mailbox (the web console's email inbox, and the Windows
 /// app's EmailPage): folders, search and pages of threads on the left; the
 /// open thread with reply, reply all and forward on the right; a window to
@@ -54,18 +103,26 @@ final class EmailModel {
 
     // The open thread
     private(set) var selectedId: String?
-    /// Replies that failed after their thread was left, by thread.
-    @ObservationIgnored private var unsentReplies: [String: String] = [:]
+    @ObservationIgnored private var replyDrafts = ReplyDrafts()
     private(set) var detail: EmailThreadDetail?
     private(set) var detailLoading = false
     private(set) var detailError: String?
+    @ObservationIgnored private var openings = 0
 
     // The reply box under the open thread
-    var replyMode: ReplyMode = .reply
+    var replyMode: ReplyMode = .reply {
+        didSet { if replyMode != oldValue { fillAddresses() } }
+    }
+    var replyAddresses = ReplyAddresses()
+    /// The addresses came back with a half-written reply: opening its thread leaves them as they were.
+    @ObservationIgnored private var addressesKept = false
     var replyText = ""
     var replyAttachments: [OutgoingAttachment] = []
     private(set) var sending = false
     var notice: (severity: Banner.Severity, message: String)?
+    /// What each mail goes out under until it is known to have gone. A day: one that failed waits in its
+    /// box until the operator comes back to it.
+    @ObservationIgnored private var sendIds = SendIds(keep: 86_400)
 
     // A new email
     var composing = false
@@ -128,8 +185,14 @@ final class EmailModel {
 
     private func checkConnection() async {
         guard let ws = app.workspace else { return }
-        connection = await app.api.mailboxConnection(workspaceId: ws.id)
+        let fresh = await app.api.mailboxConnection(workspaceId: ws.id)
         connectionChecked = true
+        // A check that failed leaves what was known.
+        guard let fresh else { return }
+        // Filled in before the mailbox's own address was known, and not edited since: filled in again without it.
+        let untouched = detail != nil && replyAddresses == threadAddresses
+        connection = fresh
+        if untouched { fillAddresses() }
     }
 
     private func load() async throws {
@@ -145,6 +208,8 @@ final class EmailModel {
             // (to the end or not) the deeper cursor stands, or a poll would send the list back to page two.
             if !merged.keptOlder { nextBefore = page.nextBefore }
             error = nil
+            // The mailbox answers, so one is connected: its address is asked for again if it is not known yet.
+            if connectionChecked, connection?.connected != true { Task { await checkConnection() } }
         } catch let e as ApiError where e.failure != .unauthorized {
             // 409: no mailbox connected — shown as its own empty state, not an error.
             if e.status == 409 {
@@ -196,38 +261,54 @@ final class EmailModel {
 
     var unreadCount: Int { threads.filter(\.unread).count }
 
-    var notConnected: Bool { connectionChecked && connection?.connected != true && threads.isEmpty && appliedSearch.isEmpty }
+    /// Only when the server said so; a check that failed says nothing about the mailbox.
+    var notConnected: Bool { connection?.connected == false && threads.isEmpty && appliedSearch.isEmpty }
 
     // MARK: Reading
 
     func select(_ id: String?) {
         guard let id, id != selectedId else { return }
+        keepReply()
         selectedId = id
         detail = nil
         detailError = nil
-        // A reply that failed after the operator had moved on comes back in its own thread.
-        replyText = unsentReplies.removeValue(forKey: id) ?? ""
-        replyAttachments = []
-        replyMode = .reply
+        // Half-written, or failed after the operator had moved on: a reply comes back in its own thread.
+        let kept = replyDrafts.take(id)
+        let draft = kept ?? ReplyDraft()
+        replyText = draft.text
+        replyAttachments = draft.attachments
+        replyMode = draft.mode
+        replyAddresses = draft.addresses
+        addressesKept = kept != nil
         notice = nil
         Task { await openThread(id, markRead: true) }
     }
 
+    /// The open thread is being left: what is in its reply box waits for it.
+    private func keepReply() {
+        guard let id = selectedId else { return }
+        replyDrafts.keep(ReplyDraft(mode: replyMode, text: replyText, attachments: replyAttachments, addresses: replyAddresses), for: id)
+    }
+
     private func openThread(_ id: String, markRead: Bool) async {
         guard let ws = app.workspace else { return }
+        // Only the latest read counts: the thread may have been left and opened again before this one answers.
+        openings += 1
+        let opening = openings
         detailLoading = true
-        defer { if selectedId == id { detailLoading = false } }
+        defer { if opening == openings { detailLoading = false } }
         do {
             let d = try await app.api.emailThread(workspaceId: ws.id, threadId: id)
-            guard selectedId == id else { return }
+            guard selectedId == id, opening == openings else { return }
             detail = d
+            if addressesKept { addressesKept = false } else { fillAddresses() }
             if markRead, threads.first(where: { $0.id == id })?.unread == true {
                 try? await app.api.setEmailRead(workspaceId: ws.id, threadId: id, isRead: true)
                 patch(id) { $0.isRead = true }
             }
         } catch {
             Log.error("email thread", error)
-            if selectedId == id { detailError = ErrorText.of(error, app.strings) }
+            if selectedId == id, opening == openings { detailError = ErrorText.of(error, app.strings) }
         }
     }
 
@@ -261,6 +342,7 @@ final class EmailModel {
         patch(id) { $0.isRead = isRead }
         if !isRead && selectedId == id {
             // As on Windows: marking the open thread unread closes it.
+            keepReply()
             selectedId = nil
             detail = nil
         }
@@ -303,6 +385,17 @@ final class EmailModel {
         }
     }
 
+    private var threadAddresses: ReplyAddresses {
+        let r = replyRecipients(replyMode)
+        return ReplyAddresses(to: r.to.map(\.email).joined(separator: ", "), cc: r.cc.map(\.email).joined(separator: ", "))
+    }
+
+    /// The addresses follow the mode, as every mail app does.
+    private func fillAddresses() {
+        replyAddresses = threadAddresses
+        addressesKept = false
+    }
+
     func subject(for mode: ReplyMode) -> String {
         let base = (detail?.thread?.subject ?? selected?.subject ?? "").trimmingCharacters(in: .whitespaces)
         let prefix = mode == .forward ? "Fwd:" : "Re:"
@@ -326,6 +419,19 @@ final class EmailModel {
         return lines.joined(separator: "\n")
     }
 
+    /// The same mail tried again keeps its id, whichever box it was written in.
+    private func send(workspaceId: String, threadId: String?, to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress],
+                      subject: String, body: String, attachments: [StagedEmailAttachment]) async throws {
+        let people = [to, cc, bcc].map { $0.map(\.email) }
+        // A staged file's key may be the file itself, so only its hash is held.
+        var mail = [workspaceId, threadId ?? "", subject, body]
+        mail += people.map { $0.joined(separator: ",") }
+        mail += attachments.map { "\($0.filename) \($0.storageKey.hashValue)" }
+        try await app.api.sendEmail(workspaceId: workspaceId, threadId: threadId, to: people[0], cc: people[1], bcc: people[2],
+                                    subject: subject, body: body, attachments: attachments, clientRequestId: sendIds.id(for: mail))
+        sendIds.sent(mail)
+    }
+
     func sendReply(to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress]) {
         guard let ws = app.workspace, let threadId = detail?.thread?.id ?? selectedId else { return }
         let s = app.strings
@@ -333,21 +439,23 @@ final class EmailModel {
         let mode = replyMode
         guard !text.isEmpty, !to.isEmpty, !sending, replyAttachments.allSatisfy({ $0.staged != nil }) else { return }
         sending = true
+        let draft = ReplyDraft(mode: mode, text: replyText, attachments: replyAttachments, addresses: replyAddresses)
         let body = mode == .forward ? text + forwardedText() : text
         let staged = replyAttachments.compactMap(\.staged)
         Task {
             defer { sending = false }
             do {
                 // A forward starts a new conversation with its new recipient.
-                try await app.api.sendEmail(workspaceId: ws.id, threadId: mode == .forward ? nil : threadId,
-                                            to: to.map(\.email), cc: cc.map(\.email), bcc: bcc.map(\.email),
-                                            subject: subject(for: mode), body: body, attachments: staged)
+                try await send(workspaceId: ws.id, threadId: mode == .forward ? nil : threadId, to: to, cc: cc, bcc: bcc,
+                               subject: subject(for: mode), body: body, attachments: staged)
                 // Only the thread it was written in: another one may be open, with its own draft, by now.
                 if selectedId == threadId {
                     replyText = ""
                     replyAttachments = []
                     notice = (.success, s["emailSent"])
                     await openThread(threadId, markRead: false)
+                } else {
+                    replyDrafts.sent(draft, in: threadId)
                 }
                 poller?.kick()
             } catch {
@@ -355,9 +463,9 @@ final class EmailModel {
                 if selectedId == threadId {
                     notice = (.error, "\(s["emailSendFailed"]) — \(ErrorText.of(error, s))")
                 } else {
-                    // Written elsewhere: say so where the operator is, and give the text back in its own thread.
+                    // Written elsewhere: say so where the operator is, and give it back in its own thread.
                     notice = (.error, "\(s["emailSendFailed"]) — \(ErrorText.of(error, s))")
-                    unsentReplies[threadId] = text
+                    replyDrafts.failed(draft, in: threadId)
                 }
             }
         }
@@ -367,8 +475,7 @@ final class EmailModel {
     func sendNew(to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress], subject: String, body: String, attachments: [StagedEmailAttachment]) async -> String? {
         guard let ws = app.workspace else { return app.strings["offlineBody"] }
         do {
-            try await app.api.sendEmail(workspaceId: ws.id, threadId: nil, to: to.map(\.email), cc: cc.map(\.email), bcc: bcc.map(\.email),
-                                        subject: subject, body: body, attachments: attachments)
+            try await send(workspaceId: ws.id, threadId: nil, to: to, cc: cc, bcc: bcc, subject: subject, body: body, attachments: attachments)
             poller?.kick()
             return nil
         } catch {
@@ -380,18 +487,19 @@ final class EmailModel {
     // MARK: Attachments
 
     /// Reads and stages a file; the list shows it at once and marks it when it is ready (or failed).
-    func stage(_ url: URL, into list: @escaping (OutgoingAttachment?, UUID?) -> Void) {
+    /// One that cannot go never reaches the list: `refused` says why, in the box it was meant for.
+    func stage(_ url: URL, refused: (String) -> Void, into list: @escaping (OutgoingAttachment?, UUID?) -> Void) {
         guard let ws = app.workspace else { return }
         let accessing = url.startAccessingSecurityScopedResource()
         // The size from the file system, so an oversized file is refused without reading it.
         guard let fileSize = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
             if accessing { url.stopAccessingSecurityScopedResource() }
-            notice = (.error, app.strings["attachmentFailed"])
+            refused(app.strings["attachmentFailed"])
             return
         }
         guard Int64(fileSize) <= Self.maxAttachment else {
             if accessing { url.stopAccessingSecurityScopedResource() }
-            notice = (.error, app.strings["fileTooLarge"])
+            refused(app.strings["fileTooLarge"])
             return
         }
         let name = url.lastPathComponent
@@ -417,13 +525,26 @@ final class EmailModel {
     }
 
     func stageReply(_ url: URL) {
-        stage(url) { [weak self] item, replacing in
+        stage(url, refused: { notice = (.error, $0) }) { [weak self] item, replacing in
             guard let self, let item else { return }
             if let replacing, let i = self.replyAttachments.firstIndex(where: { $0.id == replacing }) {
                 self.replyAttachments[i] = item
             } else if replacing == nil {
                 self.replyAttachments.append(item)
             }
+            // Its thread may have been left while it was uploading.
+            if replacing != nil { self.replyDrafts.update(item) }
+        }
+    }
+
+    /// A picture the open message draws in place; nil when it is not one or could not be fetched.
+    func inlinePicture(_ a: EmailAttachmentView) async -> (type: String, data: Data)? {
+        guard let type = EmailHTML.pictureType(a) else { return nil }
+        do {
+            return (type, try await app.api.emailAttachmentData(a))
+        } catch {
+            Log.error("email inline picture", error)
+            return nil
         }
     }
 

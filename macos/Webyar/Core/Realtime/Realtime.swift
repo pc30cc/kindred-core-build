@@ -126,13 +126,25 @@ enum CentrifugoProtocol {
     }
 }
 
+/// The WebSocket under the connection, as much of it as is used here: tests stand in for it.
+protocol RealtimeSocket: AnyObject {
+    func resume()
+    func send(_ message: URLSessionWebSocketTask.Message) async throws
+    func receive() async throws -> URLSessionWebSocketTask.Message
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?)
+}
+
+extension URLSessionWebSocketTask: RealtimeSocket {}
+
 /// Listens on `ws:<workspace>:inbox`, the channel the web console uses: every
 /// message and operator event in the workspace arrives there. While it is
 /// connected the app's pollers relax to a slow safety net. When the server
 /// runs without realtime this simply never connects and the pollers carry on.
 ///
 /// It also joins `ws:<workspace>:operators` (what makes this operator
-/// "connected" for teammates) and, on request, `ws:<workspace>:visitors`.
+/// "connected" for teammates), this operator's own channel for team chat and, on
+/// request, `ws:<workspace>:visitors`. A member whose role has no Inbox gets those
+/// without the inbox channel: `isConnected` then stays false.
 @MainActor
 final class InboxRealtime {
     private static let backoff: [Double] = [1, 2, 4, 8, 15, 30]
@@ -148,10 +160,18 @@ final class InboxRealtime {
     private let allowed: () -> Bool
     private var seen = Set<String>()
     private var loop: Task<Void, Never>?
-    private var socket: URLSessionWebSocketTask?
+    private let openSocket: (URL) -> RealtimeSocket
+    private var socket: RealtimeSocket?
+    /// The inbox channel is joined, or was refused: the visitors channel can be joined too.
+    private var joinsVisitors = false
+    /// The refresh timer closed the socket to renew the tokens; any other close is a failure.
+    private var refreshing = false
+    /// The inbox channel was refused (403, a role without an Inbox): not asked for again before then.
+    private var inboxRefusedUntil = Date.distantPast
     private var nextCommand = 10
     private var visitorsCommand: Int?
 
+    /// The inbox channel is joined.
     private(set) var isConnected = false
 
     var onEvent: ((InboxEvent) -> Void)?
@@ -168,13 +188,15 @@ final class InboxRealtime {
 
     /// Set when the visitors page wants the visitors channel; joined on every (re)connect.
     var wantsVisitors = false {
-        didSet { if wantsVisitors && !oldValue && isConnected { Task { await subscribeVisitors() } } }
+        didSet { if wantsVisitors && !oldValue && joinsVisitors { Task { await subscribeVisitors() } } }
     }
 
-    init(api: WebyarAPI, workspaceId: String, allowed: @escaping () -> Bool) {
+    init(api: WebyarAPI, workspaceId: String, allowed: @escaping () -> Bool,
+         openSocket: @escaping (URL) -> RealtimeSocket = { URLSession.shared.webSocketTask(with: $0) }) {
         self.api = api
         self.workspaceId = workspaceId
         self.allowed = allowed
+        self.openSocket = openSocket
     }
 
     func start() {
@@ -197,7 +219,10 @@ final class InboxRealtime {
     }
 
     private func setConnected(_ value: Bool) {
-        if !value { setTeamChannel(false) }
+        if !value {
+            joinsVisitors = false
+            setTeamChannel(false)
+        }
         guard isConnected != value else { return }
         isConnected = value
         onConnectionChanged?(value)
@@ -233,16 +258,31 @@ final class InboxRealtime {
 
     private struct Outcome { var subscribed: Bool; var refresh: Bool; var retry: TimeInterval? }
 
+    /// The inbox list's channel, or nil for a member whose role has no Inbox.
+    private func inboxChannel() async throws -> RealtimeSubscribe? {
+        guard Date() >= inboxRefusedUntil else { return nil }
+        do {
+            return try await api.realtimeInboxSubscribe(workspaceId: workspaceId)
+        } catch let e as ApiError where e.status == 403 {
+            Log.write("[realtime] no inbox channel for this member")
+            inboxRefusedUntil = Date().addingTimeInterval(Self.policyRetry)
+            return nil
+        }
+    }
+
     private func connectOnce(intent: String) async throws -> Outcome {
         guard allowed() else { return Outcome(subscribed: false, refresh: false, retry: Self.policyRetry) }
         let conn = try await api.realtimeConnect(workspaceId: workspaceId, intent: intent)
         guard conn.vendor == "centrifugo", let wsUrl = conn.wsUrl, let token = conn.token, let url = URL(string: wsUrl) else {
             return Outcome(subscribed: false, refresh: false, retry: Self.policyRetry)
         }
-        let sub = try await api.realtimeInboxSubscribe(workspaceId: workspaceId)
-        guard sub.vendor == "centrifugo", let channel = sub.channel, let subToken = sub.token else {
+        let inbox = try await inboxChannel()
+        if let inbox, inbox.vendor != "centrifugo" || inbox.channel == nil || inbox.token == nil {
             return Outcome(subscribed: false, refresh: false, retry: Self.policyRetry)
         }
+        // A token that could not be asked for (the network, a server error), as against one refused.
+        var missed = false
+        func failed(_ error: Error) -> Bool { ![403, 404].contains(error.apiError?.status) }
         // Joining the operators channel is what makes this operator "connected"
         // for teammates, as in the web console. Optional: the inbox works without it.
         var presence: RealtimeSubscribe?
@@ -251,6 +291,7 @@ final class InboxRealtime {
             if p.vendor == "centrifugo", p.channel != nil, p.token != nil { presence = p }
         } catch {
             Log.write("[realtime] presence token: \(error)")
+            missed = failed(error)
         }
 
         // This operator's own channel, for team chat. A server that predates it answers 404: polling covers.
@@ -260,14 +301,19 @@ final class InboxRealtime {
             if t.vendor == "centrifugo", t.channel != nil, t.token != nil { team = t }
         } catch {
             Log.write("[realtime] team token: \(error)")
+            missed = missed || failed(error)
+        }
+        // No channel at all: nothing to hold a socket open for. Asked again soon only if a token was missed.
+        guard inbox != nil || presence != nil || team != nil else {
+            return Outcome(subscribed: false, refresh: false, retry: missed ? nil : Self.policyRetry)
         }
 
-        var expiresAt = min(conn.expiresAt ?? .max, sub.expiresAt ?? .max)
+        var expiresAt = min(conn.expiresAt ?? .max, inbox?.expiresAt ?? .max)
         if let pe = presence?.expiresAt { expiresAt = min(expiresAt, pe) }
         if let te = team?.expiresAt { expiresAt = min(expiresAt, te) }
         let refreshAt: Date? = expiresAt == .max ? nil : Date(timeIntervalSince1970: Double(expiresAt) / 1000).addingTimeInterval(-Self.refreshLead)
 
-        let task = URLSession.shared.webSocketTask(with: url)
+        let task = openSocket(url)
         socket = task
         task.resume()
         defer { task.cancel(with: .normalClosure, reason: nil) }
@@ -275,15 +321,18 @@ final class InboxRealtime {
 
         var subscribed = false
         // Renew the tokens shortly before they expire.
+        refreshing = false
         let refreshTimer: Task<Void, Never>? = refreshAt.map { at in
-            Task { [weak task] in
+            Task { [weak self, weak task] in
                 // A fresh token already "due" by this Mac's clock means the clock is off, not the token:
                 // renew on the shortest lifetime the platform allows rather than reconnect every 10 s.
                 let left = at.timeIntervalSinceNow
                 let wait = left > 10 ? left : Self.skewedClockRefresh
                 guard wait < 86_400 else { return }
                 try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                if !Task.isCancelled { task?.cancel(with: .goingAway, reason: nil) }
+                guard !Task.isCancelled else { return }
+                self?.refreshing = true
+                task?.cancel(with: .goingAway, reason: nil)
             }
         }
         defer { refreshTimer?.cancel() }
@@ -293,7 +342,7 @@ final class InboxRealtime {
             do {
                 message = try await task.receive()
             } catch {
-                if let refreshTimer, refreshAt.map({ $0.timeIntervalSinceNow <= 1 }) == true, !refreshTimer.isCancelled {
+                if refreshing {
                     Log.write("[realtime] refreshing tokens")
                     return Outcome(subscribed: subscribed, refresh: true, retry: 0)
                 }
@@ -314,11 +363,13 @@ final class InboxRealtime {
                     Log.write("[realtime] presence error \(error)")
                 case .reply(3, nil):
                     Log.write("[realtime] joined \(presence?.channel ?? "")")
+                    subscribed = true
                     onPresenceJoined?()
                 case .reply(4, let error?):
                     Log.write("[realtime] team channel error \(error)")
                 case .reply(4, nil):
                     Log.write("[realtime] joined team channel")
+                    subscribed = true
                     setTeamChannel(true)
                 case .reply(let id, let error?) where id == visitorsCommand:
                     Log.write("[realtime] visitors error \(error)")
@@ -328,18 +379,16 @@ final class InboxRealtime {
                     Log.write("[realtime] error \(error)")
                     return Outcome(subscribed: subscribed, refresh: false, retry: nil)
                 case .reply(1, nil):
-                    try await task.send(.string(CentrifugoProtocol.subscribe(id: 2, channel: channel, token: subToken)))
+                    if let channel = inbox?.channel, let token = inbox?.token {
+                        try await task.send(.string(CentrifugoProtocol.subscribe(id: 2, channel: channel, token: token)))
+                    } else {
+                        try await joinOthers(task, presence: presence, team: team)
+                    }
                 case .reply(2, nil):
                     subscribed = true
                     setConnected(true)
-                    Log.write("[realtime] subscribed \(channel)")
-                    if let pc = presence?.channel, let pt = presence?.token {
-                        try await task.send(.string(CentrifugoProtocol.subscribe(id: 3, channel: pc, token: pt)))
-                    }
-                    if let tc = team?.channel, let tt = team?.token {
-                        try await task.send(.string(CentrifugoProtocol.subscribe(id: 4, channel: tc, token: tt)))
-                    }
-                    if wantsVisitors { await subscribeVisitors() }
+                    Log.write("[realtime] subscribed \(inbox?.channel ?? "")")
+                    try await joinOthers(task, presence: presence, team: team)
                 case .disconnect:
                     Log.write("[realtime] server disconnect")
                     return Outcome(subscribed: subscribed, refresh: false, retry: nil)
@@ -368,8 +417,20 @@ final class InboxRealtime {
         throw CancellationError()
     }
 
+    /// The channels beside the inbox's, each joined when its token was granted.
+    private func joinOthers(_ task: RealtimeSocket, presence: RealtimeSubscribe?, team: RealtimeSubscribe?) async throws {
+        if let channel = presence?.channel, let token = presence?.token {
+            try await task.send(.string(CentrifugoProtocol.subscribe(id: 3, channel: channel, token: token)))
+        }
+        if let channel = team?.channel, let token = team?.token {
+            try await task.send(.string(CentrifugoProtocol.subscribe(id: 4, channel: channel, token: token)))
+        }
+        joinsVisitors = true
+        if wantsVisitors { await subscribeVisitors() }
+    }
+
     private func subscribeVisitors() async {
-        guard let task = socket, isConnected else { return }
+        guard let task = socket, joinsVisitors else { return }
         do {
             let sub = try await api.realtimeVisitorsSubscribe(workspaceId: workspaceId)
             guard sub.vendor == "centrifugo", let ch = sub.channel, let token = sub.token else { return }

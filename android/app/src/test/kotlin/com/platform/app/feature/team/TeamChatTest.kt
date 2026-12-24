@@ -29,7 +29,15 @@ import org.robolectric.annotation.Config
 import com.platform.app.core.model.ColleaguesResponse
 import com.platform.app.core.model.TeamMessage
 import com.platform.app.core.model.TeamThreadResponse
+import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.ServerApi
+import com.platform.app.core.sync.UnsentStore
+import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import org.junit.Assert.assertFalse
 import com.platform.app.core.sync.TeamSignal
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -76,6 +84,24 @@ class TeamChatTest {
         // The colleague with no name at all, findable only by address.
         colleagues.setQuery("NEWCOMER@")
         assertEquals(listOf("u-9"), ids(colleagues.state.value))
+    }
+
+    /** As for the contacts: a team never read is not an empty team. */
+    @Test
+    fun `a search or a badge over a team never read leaves the failure alone`() = runTest(dispatcher) {
+        val real = SampleApi()
+        val colleagues = ColleaguesViewModel(
+            object : ServerApi by real {
+                override suspend fun colleagues(workspaceId: String): ColleaguesResponse = throw ApiError.Transport()
+            },
+        ) { Language.FA }
+        colleagues.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertTrue(colleagues.state.value is ColleaguesState.Failed)
+
+        colleagues.setQuery("")
+        colleagues.markRead("u-2")
+        assertTrue(colleagues.state.value is ColleaguesState.Failed)
     }
 
     /**
@@ -184,6 +210,142 @@ class TeamChatTest {
         assertTrue(team.state.value is TeamThreadState.Loaded)
     }
 
+    // MARK: - Sends that outlive the thread, and those that fail
+
+    /** The sample server, slow to take anything, and refusing it when told. */
+    private class SlowApi(private val real: SampleApi = SampleApi()) : ServerApi by real {
+        var failing = false
+        val uploads = mutableListOf<String>()
+        val sent = mutableListOf<String>()
+        var readMarks = 0
+
+        override suspend fun uploadAttachment(
+            conversationId: String?,
+            workspaceId: String,
+            fileName: String,
+            mimeType: String,
+            bytes: ByteArray,
+        ): String {
+            uploads += fileName
+            delay(200)
+            if (failing) throw ApiError.Transport()
+            return "att-$fileName"
+        }
+
+        override suspend fun sendTeamMessage(workspaceId: String, recipientId: String, body: String, attachmentId: String?) {
+            delay(200)
+            if (failing) throw ApiError.Transport()
+            sent += attachmentId ?: body
+        }
+
+        override suspend fun markTeamThreadRead(workspaceId: String, peerId: String) {
+            readMarks++
+        }
+    }
+
+    private val outlive = CoroutineScope(SupervisorJob() + dispatcher)
+    private val unsent = UnsentStore()
+
+    /** An open thread, with the store that clears it as leaving the screen does. */
+    private fun visit(api: ServerApi): Pair<TeamThreadViewModel, ViewModelStore> {
+        val team = TeamThreadViewModel(api, outlive, unsent) { Language.FA }
+        val owner = ViewModelStore().apply { put("thread", team) }
+        team.open("ws-1", "u-2")
+        dispatcher.scheduler.advanceUntilIdle()
+        return team to owner
+    }
+
+    private fun settle() = dispatcher.scheduler.advanceUntilIdle()
+
+    @Test
+    fun `a file and a text on their way arrive although the thread was left`() = runTest(dispatcher) {
+        val api = SlowApi()
+        val (team, owner) = visit(api)
+        val marks = api.readMarks
+        team.setDraft("سلام")
+        team.send()
+        // Picked before the text has gone: it waits its turn, it is not dropped.
+        team.sendAttachment(ByteArray(4), "a.pdf", "application/pdf")
+        testScheduler.advanceTimeBy(50)
+        owner.clear()
+        settle()
+
+        assertEquals(listOf("سلام", "att-a.pdf"), api.sent)
+        assertEquals("nobody is looking: nothing more is marked read", marks, api.readMarks)
+    }
+
+    @Test
+    fun `what failed after the thread was left is offered at its next opening`() = runTest(dispatcher) {
+        val api = SlowApi()
+        val (team, owner) = visit(api)
+        api.failing = true
+        team.setDraft("سلام")
+        team.send()
+        team.sendAttachment(ByteArray(4), "a.pdf", "application/pdf")
+        testScheduler.advanceTimeBy(50)
+        owner.clear()
+        settle()
+
+        val (again, _) = visit(api)
+        assertEquals("سلام", again.draft.value)
+        assertTrue(again.sendFailed.value)
+        assertEquals("a.pdf", again.unsentFile.value?.fileName)
+
+        // Another colleague's thread has nothing waiting.
+        val other = TeamThreadViewModel(api, outlive, unsent) { Language.FA }
+        other.open("ws-1", "u-3")
+        settle()
+        assertEquals("", other.draft.value)
+        assertEquals(null, other.unsentFile.value)
+
+        api.failing = false
+        again.retryFile()
+        settle()
+        assertEquals(listOf("att-a.pdf"), api.sent)
+        assertEquals(null, again.unsentFile.value)
+    }
+
+    @Test
+    fun `a file that failed is kept, and goes with Retry or away with Delete`() = runTest(dispatcher) {
+        val api = SlowApi().apply { failing = true }
+        val (team, _) = visit(api)
+        team.sendAttachment(ByteArray(4), "voice-note.m4a", "audio/mp4")
+        settle()
+        assertEquals("voice-note.m4a", team.unsentFile.value?.fileName)
+        assertFalse(team.sending.value)
+
+        team.retryFile()
+        team.retryFile()
+        testScheduler.runCurrent()
+        assertEquals("on its way, not waiting", null, team.unsentFile.value)
+        settle()
+        assertEquals("two taps, one more try", 2, api.uploads.size)
+        assertEquals("voice-note.m4a", team.unsentFile.value?.fileName)
+
+        team.discardFile()
+        settle()
+        assertEquals(null, team.unsentFile.value)
+        assertEquals(emptyList<String>(), api.sent)
+    }
+
+    /** A send still waiting when the session ends is nobody's to make, or to keep. */
+    @Test
+    fun `a sign-out takes what was waiting with it`() = runTest(dispatcher) {
+        val api = SlowApi()
+        val (team, _) = visit(api)
+        team.setDraft("سلام")
+        team.send()
+        team.sendAttachment(ByteArray(4), "a.pdf", "application/pdf")
+        testScheduler.advanceTimeBy(50)
+        api.failing = true
+        unsent.clear()
+        settle()
+
+        assertEquals(emptyList<String>(), api.uploads)
+        assertEquals(emptyList<String>(), api.sent)
+        assertTrue(unsent.files.value.isEmpty() && unsent.texts.value.isEmpty())
+    }
+
     // MARK: - Realtime
 
     /** The sample server, counting what it is asked — and with a message on its way when told. */
@@ -269,6 +431,73 @@ class TeamChatTest {
         assertEquals("کجایی؟", (team.state.value as TeamThreadState.Loaded).messages.last().body)
         assertTrue("what the notification announced was left unread", api.readMarks > marksBefore)
         again.cancel()
+    }
+
+    /**
+     * A poll asked for before a send, and answered after the send's own read:
+     * what it holds is older, and the message just sent stays on screen.
+     */
+    @Test
+    fun `an older read answered last does not take back the message just sent`() = runTest(dispatcher) {
+        val real = SampleApi()
+        var held: CompletableDeferred<Unit>? = null
+        val team = TeamThreadViewModel(
+            object : ServerApi by real {
+                override suspend fun teamThread(workspaceId: String, peerId: String): TeamThreadResponse {
+                    val then = real.teamThread(workspaceId, peerId)
+                    held?.also { held = null }?.await()
+                    return then
+                }
+            },
+        ) { Language.FA }
+        fun bodies() = (team.state.value as TeamThreadState.Loaded).messages.map { it.body }
+        team.open("ws-1", "u-2")
+        testScheduler.advanceUntilIdle()
+
+        // Back on screen: that is a read at once.
+        backgroundScope.launch { team.pollWhileVisible() }.also { testScheduler.runCurrent() }.cancel()
+        val slow = CompletableDeferred<Unit>()
+        held = slow
+        val poll = backgroundScope.launch { team.pollWhileVisible() }
+        testScheduler.runCurrent()
+        team.setDraft("رسید")
+        team.send()
+        testScheduler.advanceTimeBy(1_000)
+        assertEquals("رسید", bodies().last())
+
+        slow.complete(Unit)
+        testScheduler.runCurrent()
+        assertEquals("رسید", bodies().last())
+        poll.cancel()
+    }
+
+    /** Retry over a failure, while a poll asked for before it is still on its way and brings the thread. */
+    @Test
+    fun `a read that fails leaves the thread another read has brought`() = runTest(dispatcher) {
+        val real = SampleApi()
+        val answers = ArrayDeque(List(4) { CompletableDeferred<Boolean>() })
+        val waiting = answers.toList()
+        val team = TeamThreadViewModel(
+            object : ServerApi by real {
+                override suspend fun teamThread(workspaceId: String, peerId: String): TeamThreadResponse =
+                    if (answers.removeFirst().await()) real.teamThread(workspaceId, peerId) else throw ApiError.Transport()
+            },
+        ) { Language.FA }
+        team.open("ws-1", "u-2")
+        waiting[0].complete(false)
+        testScheduler.runCurrent()
+        assertTrue(team.state.value is TeamThreadState.Failed)
+
+        val poll = backgroundScope.launch { team.pollWhileVisible() }
+        testScheduler.advanceTimeBy(10_001)
+        team.retry()
+        testScheduler.runCurrent()
+        waiting[1].complete(true)
+        testScheduler.runCurrent()
+        waiting[2].complete(false)
+        testScheduler.runCurrent()
+        assertTrue(team.state.value is TeamThreadState.Loaded)
+        poll.cancel()
     }
 
     @Test

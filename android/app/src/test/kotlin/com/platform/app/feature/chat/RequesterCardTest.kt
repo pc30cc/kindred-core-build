@@ -1,5 +1,6 @@
 package com.platform.app.feature.chat
 
+import com.platform.app.i18n.Language
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import org.junit.Assert.assertEquals
@@ -7,6 +8,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.time.Instant
 
 /**
@@ -14,6 +18,8 @@ import java.time.Instant
  * team's inbox: read from the notice's metadata exactly as the server writes
  * it (server/services/platformSupport/requester.ts).
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class RequesterCardTest {
 
     private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
@@ -44,7 +50,7 @@ class RequesterCardTest {
                 "conversations": { "used": 42, "limit": 1000 },
                 "visitors": { "used": 900, "limit": -1 },
                 "messages": 310,
-                "ai_credits": { "used": 0, "limit": null },
+                "ai_monthly_credit_irr": 3000000,
                 "call_minutes": 0,
                 "storage_bytes": 1536,
                 "storage_limit_mb": 1024,
@@ -78,8 +84,7 @@ class RequesterCardTest {
         assertEquals(RequesterCard.Metered(2, 3), shop.operators)
         assertEquals(RequesterCard.Metered(42, 1000), shop.conversations)
         assertEquals(RequesterCard.Metered(900, -1), shop.visitors)
-        // A limit the plan does not set is no limit to show.
-        assertEquals(RequesterCard.Metered(0, null), shop.aiCredits)
+        assertEquals(3_000_000L, shop.aiMonthlyCreditIrr)
         assertEquals(1536L, shop.storageBytes)
         // The limit in MB; storage_limit_gb is only for builds before this one.
         assertEquals(1024L, shop.storageLimitMb)
@@ -87,7 +92,30 @@ class RequesterCardTest {
         val other = card.workspaces[1]
         assertFalse(other.hasPlan)
         assertEquals("agent", other.role)
+        // A limit the plan does not set is no limit to show.
         assertEquals(RequesterCard.Metered(0, null), other.operators)
+        // A card from before the credit has no line for it, rather than a zero.
+        assertNull(other.aiMonthlyCreditIrr)
+    }
+
+    /** Both amounts in the reader's words, each kept whole in a row laid out left to right. */
+    @Test
+    fun `storage names its unit in the reader's language on both sides`() {
+        fun text(limitMb: Long?, language: Language): String {
+            val limit = limitMb?.let { ""","storage_limit_mb":$it""" }.orEmpty()
+            val card = RequesterCard.parse(
+                json(
+                    """{"kind":"platform_support_requester","workspaces":[{"id":"ws-1","name":"Shop",
+                       "usage":{"storage_bytes":${12L * 1024 * 1024}$limit}}]}""",
+                ),
+            )!!
+            return storageText(card.workspaces.single(), language)
+        }
+
+        assertEquals("\u2068۱۲ مگابایت\u2069 / \u2068۵۰۰ مگابایت\u2069", text(500, Language.FA))
+        assertEquals("\u206812 MB\u2069 / \u2068500 MB\u2069", text(500, Language.EN))
+        assertEquals("\u2068۱۲ مگابایت\u2069 / ∞", text(-1, Language.FA))
+        assertEquals("\u2068۱۲ مگابایت\u2069", text(null, Language.FA))
     }
 
     @Test

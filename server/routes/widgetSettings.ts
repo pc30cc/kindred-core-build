@@ -29,6 +29,7 @@ import {
 import { resolveAvailability } from '../services/widget/availability.js';
 import { listCustomerAvailableOperators, loadWorkspaceAvailabilityPrefs } from '../services/widget/customerAvailability.js';
 import { DAY_KEYS, MAX_INTERVALS_PER_DAY, isValidTimeZone, parseHHMM } from '../../shared/callbackSlots.js';
+import { validateAvatarBytes } from '../services/ai-agent/customerSafe.js';
 import { uploadForOwner, deleteForOwner } from '../services/storage/index.js';
 import { widgetAssetKey } from '../services/storage/keys.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
@@ -461,8 +462,18 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
   // on a widget behaviour the workspace plan does not grant, or exceed the
   // embed-domain cap.
   const entitlements = await resolveWidgetEntitlements(config, workspaceId);
-  const guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements);
+  const sb = getServiceClient(config);
+  // Only a list above the cap is compared with the stored one (it may shrink).
+  let storedDomains: unknown = null;
+  if (entitlements.maxDomains >= 0 && (parsed.data.allowed_domains?.length ?? 0) > entitlements.maxDomains) {
+    const stored = await sb.from('widget_settings').select('allowed_domains').eq('workspace_id', workspaceId).maybeSingle();
+    if (stored.error) return res.status(500).json({ error: stored.error.message });
+    storedDomains = stored.data?.allowed_domains;
+  }
+  const guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements, storedDomains);
   if (!guard.ok) {
+    // A plan that could not be read refuses nothing for good: try again.
+    if (entitlements.degraded) return res.status(503).json({ error: 'entitlements_unavailable' });
     return res.status(403).json({
       error: 'plan_upgrade_required',
       denied: guard.denied,
@@ -506,7 +517,6 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
     patch.widget_template_options = options.value;
   }
 
-  const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('widget_settings')
     .update({ ...patch, updated_at: new Date().toISOString() })
@@ -555,6 +565,7 @@ const fabImageSchema = z.object({
   contentType: z.string().max(80),
   /** base64 — the same transport the account-avatar and branding uploads use. */
   data: z.string().min(1),
+  /** Sent by the panel; the stored object is named by its own type. */
   fileName: z.string().max(160).optional(),
 }).strict();
 
@@ -579,8 +590,9 @@ widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
     return res.status(403).json({ error: 'plan_upgrade_required', denied: ['widget_launcher_icon'] });
   }
 
-  const ext = FAB_IMAGE_MIMES[parsed.data.contentType.toLowerCase()];
-  if (!ext) return res.status(415).json({ error: 'unsupported_image_type' });
+  if (!FAB_IMAGE_MIMES[parsed.data.contentType.toLowerCase()]) {
+    return res.status(415).json({ error: 'unsupported_image_type' });
+  }
 
   let buffer: Buffer;
   try {
@@ -590,6 +602,13 @@ widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
   }
   if (buffer.length === 0) return res.status(400).json({ error: 'empty_file' });
   if (buffer.length > FAB_IMAGE_MAX_BYTES) return res.status(413).json({ error: 'file_too_large' });
+  // The bytes decide the type (a JPEG saved as .png is still a JPEG): the
+  // type and the name sent with them go no further than this line.
+  const image = Object.entries(FAB_IMAGE_MIMES).find(([mime, ext]) => validateAvatarBytes({
+    filename: `launcher.${ext}`, declaredMime: mime, buf: buffer, maxBytes: FAB_IMAGE_MAX_BYTES,
+  }).ok);
+  if (!image) return res.status(415).json({ error: 'unsupported_image_type' });
+  const [contentType, ext] = image;
   // The image counts toward storage_mb: over the plan's limit no new file is
   // stored (simple billing phase 4; only while billing locks are on).
   if (!(await storageUploadAllowed(config, workspaceId, res))) return;
@@ -610,14 +629,14 @@ widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
   const fileKey = widgetAssetKey({
     workspaceId,
     category: 'launcher',
-    fileName: parsed.data.fileName || `launcher.${ext}`,
+    fileName: `launcher.${ext}`,
   });
 
   const uploaded = await uploadForOwner(config, {
     owner: { kind: 'workspace', workspaceId },
     fileKey,
     data: buffer,
-    contentType: parsed.data.contentType,
+    contentType,
   });
   if (!uploaded.success) {
     return res.status(502).json({ error: 'upload_failed', details: uploaded.error });

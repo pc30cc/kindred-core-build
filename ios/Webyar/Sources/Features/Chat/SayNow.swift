@@ -28,9 +28,17 @@ final class SayNowModel {
     private(set) var isSending = false
     /// The last outcome worth putting in front of the operator.
     var notice: String?
+    /// The server answered that the AI does not hold this conversation any
+    /// more (handed to the team, taken over, closed): the screen reads it
+    /// again, and the composer becomes the ordinary one with the text kept.
+    @ObservationIgnored var onNotManaged: (@MainActor () async -> Void)?
 
     private let conversationID: String
     private let api: any WebyarAPI
+    /// The dictation the server has not confirmed, and the id it went out
+    /// with. The same words in the same voice again reuse the id: the first
+    /// request may have been delivered with only its answer lost.
+    @ObservationIgnored private var unconfirmed: (body: String, voice: SayNowVoice, clientMessageID: String)?
 
     init(conversationID: String, api: any WebyarAPI = Backend.current) {
         self.conversationID = conversationID
@@ -45,10 +53,23 @@ final class SayNowModel {
         guard !text.isEmpty, !isSending else { return false }
         isSending = true
         defer { isSending = false }
+        var dictation = (body: text, voice: voice, clientMessageID: UUID().uuidString)
+        if let unconfirmed, unconfirmed.body == dictation.body, unconfirmed.voice == dictation.voice {
+            dictation.clientMessageID = unconfirmed.clientMessageID
+        }
+        unconfirmed = dictation
         do {
-            try await api.aiSayNow(conversationID: conversationID, body: text, voice: voice)
+            try await api.aiSayNow(
+                conversationID: conversationID, body: dictation.body, voice: dictation.voice,
+                clientMessageID: dictation.clientMessageID
+            )
+            unconfirmed = nil
             notice = Str.sayNowSent(language)
             return true
+        } catch APIError.server(status: 409, message: _) {
+            await onNotManaged?()
+            notice = Str.sayNowNotManaged(language)
+            return false
         } catch {
             notice = Str.sayNowFailed(language)
             return false

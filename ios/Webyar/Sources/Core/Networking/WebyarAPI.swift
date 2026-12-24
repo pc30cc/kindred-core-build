@@ -64,8 +64,9 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     /// Moves a conversation to the Spam box, with its contact's other
     /// conversations, or takes this one back out.
     func setSpam(_ spam: Bool, conversationID: String, workspaceID: String) async throws
-    /// The operator's words, in the AI's writing, to the visitor, now.
-    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice) async throws
+    /// The operator's words, in the AI's writing, to the visitor, now. The
+    /// same `clientMessageID` again is the same dictation, never a second one.
+    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice, clientMessageID: String) async throws
     func claim(conversationID: String, workspaceID: String) async throws
     func inboxCounts(workspaceID: String, scope: String) async throws -> InboxCounts
     // Email Inbox — a real mailbox, on its own `/api/email-inbox` surface:
@@ -75,7 +76,8 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     // Colleagues — operator-to-operator messages.
     func colleagues(workspaceID: String) async throws -> ColleaguesResponse
     func teamThread(workspaceID: String, peerID: String) async throws -> TeamThreadResponse
-    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, attachmentID: String?) async throws
+    /// `clientMessageID` names the message: sent again under it, it is still one.
+    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, clientMessageID: String, attachmentID: String?) async throws
     func markTeamThreadRead(workspaceID: String, peerID: String) async throws
     // Saved replies, shared across the workspace.
     func cannedResponses(workspaceID: String, locale: String, query: String) async throws -> [CannedResponse]
@@ -106,7 +108,9 @@ protocol WebyarAPI: SupportAPI, EmailAPI {
     func addNote(conversationID: String, workspaceID: String, body: String) async throws
     func deleteNote(conversationID: String, workspaceID: String, noteID: String) async throws
     func inviteToCall(conversationID: String, workspaceID: String, channel: CallChannel) async throws -> CallInvitation
-    func cancelInvitation(id: String) async throws
+    /// Answers with the invitation as it really is: `joined` when the visitor
+    /// accepted before the cancel landed.
+    func cancelInvitation(id: String) async throws -> CallInvitation
     func invitation(id: String) async throws -> CallInvitation
     func callToken(callSessionID: String, displayName: String?) async throws -> CallToken
     func hangUp(callSessionID: String) async throws

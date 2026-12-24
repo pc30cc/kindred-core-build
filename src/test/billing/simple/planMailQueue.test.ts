@@ -4,7 +4,8 @@
  * per event (its dedupe key names it), and billing_change_scheduled, marked
  * before its mail so two requests cannot both send it, gives the mark back
  * when the mail neither went nor was queued: it used to stay marked, so the
- * same change chosen again never mailed.
+ * same change chosen again never mailed. The upgrade mail's amount is all the
+ * upgrade took: with a prepaid next period, what that period costs more too.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,6 +14,8 @@ const WS = '11111111-1111-4111-8111-111111111111';
 const h = vi.hoisted(() => ({
   rpcs: [] as Array<{ name: string; args: Record<string, unknown> }>,
   mails: [] as Array<{ slug: string; options: Record<string, unknown> }>,
+  /** What each mail's template is filled with, amounts and dates as they came. */
+  data: [] as Array<Record<string, unknown>>,
   result: { sent: false, queued: true } as { sent: boolean; queued?: boolean; error?: string },
 }));
 
@@ -39,8 +42,9 @@ vi.mock('../../../../server/services/billing/account/index.js', async (importOri
 vi.mock('../../../../server/services/billing/account/notify.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../server/services/billing/account/notify.js')>()),
   planNamesFor: async () => new Map(),
-  sendBillingEmail: async (_c: unknown, _ws: string, slug: string, _build: unknown, options: Record<string, unknown> = {}) => {
+  sendBillingEmail: async (_c: unknown, _ws: string, slug: string, build: (ctx: unknown) => Record<string, unknown>, options: Record<string, unknown> = {}) => {
     h.mails.push({ slug, options });
+    h.data.push(build({ locale: 'en', date: (v: unknown) => v, money: (minor: number, currency: string) => `${minor} ${currency}` }));
     return h.result;
   },
 }));
@@ -55,6 +59,7 @@ const SCHEDULED = {
 beforeEach(() => {
   h.rpcs.length = 0;
   h.mails.length = 0;
+  h.data.length = 0;
   h.result = { sent: false, queued: true };
 });
 
@@ -67,6 +72,20 @@ describe('plan mails', () => {
     expect(h.mails).toEqual([
       { slug: 'billing_renewed', options: { queue: true, dedupeKey: `billing_renewed:${WS}:ledger-9` } },
       { slug: 'billing_renewed', options: { queue: true, dedupeKey: undefined } },
+    ]);
+  });
+
+  it('an upgrade is mailed with all it took: its cost, and what a prepaid next period costs more', async () => {
+    const upgraded = { action: 'upgraded', plan_id: 'plan-b', previous_plan_id: 'plan-a', period_end: '2026-12-01T00:00:00Z', amount_minor: 7000 };
+    await afterPlanChange(CONFIG, WS, { ...upgraded, reprice_minor: 6000, balance_minor: 11_200 });
+    // Nothing prepaid, or a next period that now costs less (that returns to the balance).
+    await afterPlanChange(CONFIG, WS, { ...upgraded, reprice_minor: null, balance_minor: 17_200 });
+    await afterPlanChange(CONFIG, WS, { ...upgraded, reprice_minor: -500, balance_minor: 17_700 });
+    expect(h.mails.map((m) => m.slug)).toEqual(['billing_plan_activated', 'billing_plan_activated', 'billing_plan_activated']);
+    expect(h.data.map((d) => [d.amount, d.balance])).toEqual([
+      ['13000 USD', '11200 USD'],
+      ['7000 USD', '17200 USD'],
+      ['7000 USD', '17700 USD'],
     ]);
   });
 

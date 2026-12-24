@@ -73,13 +73,26 @@ function qs(params: Record<string, string | undefined>): string {
   return s ? `?${s}` : '';
 }
 
+/** `locked` (billing phase 4): over the plan's max_kb_articles, read-only. */
+type ListedArticle = KnowledgeBaseArticleWithCategory & { locked?: boolean };
+
 export const knowledgeBaseApi = {
-  /** `locked` (billing phase 4): over the plan's max_kb_articles, read-only. */
+  /** Every article, read page by page: the dashboard searches and counts them all. */
   async listArticles(workspaceId: string, locale?: string, status?: string) {
-    const { articles } = await request<{ articles: Array<KnowledgeBaseArticleWithCategory & { locked?: boolean }> }>(
-      `/articles${qs({ workspaceId, locale, status })}`,
-    );
-    return articles;
+    const all = new Map<string, ListedArticle>();
+    for (let offset = 0; ; ) {
+      const page = await request<{ articles: ListedArticle[]; has_more?: boolean }>(
+        `/articles${qs({ workspaceId, locale, status, offset: offset ? String(offset) : undefined })}`,
+      );
+      // An article saved between two pages can come twice: its first place is the newer one.
+      for (const a of page.articles) if (!all.has(a.id)) all.set(a.id, a);
+      if (!page.has_more || !page.articles.length) return [...all.values()];
+      offset += page.articles.length;
+    }
+  },
+  async getArticle(workspaceId: string, id: string) {
+    const { article } = await request<{ article: ListedArticle }>(`/articles/${id}${qs({ workspaceId })}`);
+    return article;
   },
   async createArticle(workspaceId: string, article: Partial<KnowledgeBaseArticleInput>) {
     const { article: created } = await request<{ article: KnowledgeBaseArticle }>('/articles', {

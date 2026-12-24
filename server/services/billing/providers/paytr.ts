@@ -1,6 +1,6 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import { minorToMajorString, requireSupportedCurrency } from './minorAmount.js';
-import { isSettingOn, missingSettings, providerFetch, settingText } from './providerHttp.js';
+import { isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import crypto from 'crypto';
 
 // Local, PayTR-specific parsers for the get-token response only.
@@ -153,7 +153,7 @@ export const paytrProvider: BillingProviderHandler = {
       method: 'POST',
       body: params,
     });
-    const data = await res.json();
+    const data = await readProviderJson('PayTR', res, 'create token');
     const record = readPayTrRecord(data);
     if (readPayTrCreateStatus(record) !== 'success') {
       throw new Error(readPayTrCreateError(record) || 'PayTR token failed');
@@ -219,7 +219,7 @@ export const paytrProvider: BillingProviderHandler = {
         testMode: true,
       });
       const res = await providerFetch('PayTR', 'https://www.paytr.com/odeme/api/get-token', { method: 'POST', body: params });
-      const record = readPayTrRecord(await res.json());
+      const record = readPayTrRecord(await readProviderJson('PayTR', res, 'test connection'));
       if (readPayTrCreateStatus(record) === 'success' && readPayTrCreateToken(record)) return { success: true, latencyMs: Date.now() - start };
       return { success: false, latencyMs: Date.now() - start, error: `PayTR: ${readPayTrCreateError(record) || 'token refused'}` };
     } catch (e: unknown) {

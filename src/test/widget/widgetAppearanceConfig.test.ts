@@ -12,13 +12,17 @@
  *     (shared/widgetColor.ts), so a stored seed or a value that is no colour
  *     never reaches the widget as one;
  *   - the launcher image is served only while the plan includes the launcher
- *     style (widget_launcher_icon), like the icon.
+ *     style (widget_launcher_icon), like the icon;
+ *   - without widget_appearance visitors get what a workspace that chose
+ *     nothing has: the brand's colour, bottom right, the workspace's name and
+ *     the language of their browser; a plan that could not be read changes
+ *     nothing they see.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Request } from 'express';
 import { createFakeDb, allowAllRpc, widgetScenarioTables, WS, type FakeDb } from './widgetConfigFakeDb';
 
-const holder = vi.hoisted(() => ({ db: null as unknown as FakeDb, deny: new Set<string>() }));
+const holder = vi.hoisted(() => ({ db: null as unknown as FakeDb, deny: new Set<string>(), planDown: false }));
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
     from: (t: string) => holder.db.client.from(t),
@@ -32,8 +36,9 @@ const snapshotMod = await import('../../../server/services/widget/configSnapshot
 const req = { query: {}, headers: {}, protocol: 'https', get: () => 'api.test', socket: { remoteAddress: '127.0.0.1' } } as unknown as Request;
 type Row = Record<string, unknown>;
 
-/** Entitlements: everything, but the features named in `holder.deny`. */
+/** Entitlements: everything, but the features named in `holder.deny`; no answer while `holder.planDown`. */
 function rpc(fn: string, args: Record<string, unknown> | undefined) {
+  if (fn === 'check_workspace_entitlement' && holder.planDown) return { data: null, error: { message: 'rpc down' } };
   if (fn === 'check_workspace_entitlement' && holder.deny.has(String(args?._feature || ''))) {
     return { data: { allowed: false, plan: 'free' }, error: null };
   }
@@ -55,7 +60,7 @@ async function body(edition: 'iran' | 'international', widget: Row, extra: { bra
   return out.body as Row & { fab: Row };
 }
 
-beforeEach(() => { holder.deny = new Set(); });
+beforeEach(() => { holder.deny = new Set(); holder.planDown = false; });
 
 describe('the welcome visitors read', () => {
   it('the workspace\'s own text, in any language', async () => {
@@ -103,5 +108,37 @@ describe('the launcher image follows the launcher style\'s capability', () => {
     const denied = await body('iran', {});
     expect(denied.fab.imageUrl ?? null).toBeNull();
     expect(denied.fab.icon).toBe('chat');
+  });
+});
+
+describe('a plan without widget_appearance', () => {
+  const own = { primary_color: '#0EA5E9', position: 'bottom-left', brand_name: 'My shop', widget_language: 'fa', locale: 'en' };
+
+  it('the stored look is worn with it, the platform defaults without it', async () => {
+    const allowed = await body('international', own);
+    expect(allowed).toMatchObject({
+      primaryColor: '#0EA5E9', position: 'bottom-left', brandName: 'My shop', workspaceName: 'My shop', widgetLanguage: 'fa', locale: 'fa',
+    });
+
+    holder.deny = new Set(['widget_appearance']);
+    const denied = await body('international', own, { branding: { primary_color: null } });
+    const unset = await body('international', { primary_color: null, position: 'bottom-right', brand_name: null, widget_language: 'auto', locale: 'en' }, { branding: { primary_color: null } });
+    for (const key of ['primaryColor', 'position', 'brandName', 'workspaceName', 'widgetLanguage', 'locale']) {
+      expect(denied[key], key).toEqual(unset[key]);
+    }
+    expect(denied).toMatchObject({ primaryColor: '#3B82F6', position: 'bottom-right', widgetLanguage: 'auto', locale: 'en' });
+  });
+
+  it('a plan that could not be read leaves the stored look on', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const welcome = 'Welcome to my shop';
+    const allowed = await body('international', { ...own, welcome_message: welcome });
+    holder.planDown = true;
+    const unread = await body('international', { ...own, welcome_message: welcome });
+    for (const key of ['primaryColor', 'position', 'brandName', 'widgetLanguage', 'locale', 'welcomeMessage', 'fab']) {
+      expect(unread[key], key).toEqual(allowed[key]);
+    }
+    expect(unread).toMatchObject({ primaryColor: '#0EA5E9', position: 'bottom-left', welcomeMessage: welcome });
+    err.mockRestore();
   });
 });

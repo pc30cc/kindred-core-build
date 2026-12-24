@@ -140,6 +140,11 @@ final class CallCenterModel {
         let active: String? = CallCoordinator.shared.activeCallId
         if let last = lastActiveCallId, active != last { deskCallEnded(last) }
         lastActiveCallId = active
+        // Handed to a colleague: theirs from now on. The detail is read again for who has it.
+        if let on = onCallId, CallCoordinator.shared.handedOn(deskCallId: on) != nil {
+            onCallId = nil
+            detailPoller?.kick()
+        }
     }
 
     // MARK: The waiting line
@@ -364,21 +369,35 @@ final class CallCenterModel {
         guard let call, let ws = app.workspace else { return }
         previousLoading = true
         defer { if selectedId == call.id { previousLoading = false } }
-        do {
-            if recent.isEmpty { recent = try await app.api.callHistory(workspaceId: ws.id, limit: 100) }
-            guard selectedId == call.id else { return }
-            let earlier = recent.filter { c in
-                guard c.id != call.id else { return false }
-                if let v = call.visitorSessionId, c.visitorSessionId == v { return true }
-                if let e = call.visitorEmail, !e.isEmpty, let ce = c.visitorEmail, ce.caseInsensitiveCompare(e) == .orderedSame { return true }
-                if let p = call.visitorPhone, !p.isEmpty, c.visitorPhone == p { return true }
-                return false
+        // Read again for every call picked: the visitor may have called since the last read. The open
+        // call log is already kept fresh, and is on screen, so it is used as it is.
+        var log = recent
+        var fresh = showHistory && !recent.isEmpty
+        if !fresh {
+            do {
+                log = try await app.api.callHistory(workspaceId: ws.id, limit: 100)
+                fresh = true
+                if !showHistory { recent = log }
+            } catch {
+                Log.error("previous calls", error)
             }
-            previous = Array(earlier.prefix(8))
-        } catch {
-            Log.error("previous calls", error)
-            if selectedId == call.id { previous = [] }
         }
+        guard selectedId == call.id else { return }
+        let earlier = Self.earlierCalls(than: call, in: log)
+        // An older copy can still show calls, but never says that this is the first one.
+        previous = earlier.isEmpty && !fresh ? nil : earlier
+    }
+
+    /// Up to eight calls in the log from the visitor who made this one.
+    static func earlierCalls(than call: CallSession, in log: [CallSession]) -> [CallSession] {
+        let earlier = log.filter { c in
+            guard c.id != call.id else { return false }
+            if let v = call.visitorSessionId, c.visitorSessionId == v { return true }
+            if let e = call.visitorEmail, !e.isEmpty, let ce = c.visitorEmail, ce.caseInsensitiveCompare(e) == .orderedSame { return true }
+            if let p = call.visitorPhone, !p.isEmpty, c.visitorPhone == p { return true }
+            return false
+        }
+        return Array(earlier.prefix(8))
     }
 
     // MARK: What the detail shows
@@ -418,8 +437,11 @@ final class CallCenterModel {
         return max(0, now.timeIntervalSince(item.since(now)))
     }
 
+    /// Whether the call picked is this operator's to end. One they handed on is not: the call's own
+    /// panel offers to leave it.
     func isOnCall(_ c: CallSession) -> Bool {
-        onCallId == c.id || (c.state == "active" && c.assignedAgentId != nil && c.assignedAgentId == app.user?.id)
+        guard CallCoordinator.shared.handedOn(deskCallId: c.id) == nil else { return false }
+        return onCallId == c.id || (c.state == "active" && c.assignedAgentId != nil && c.assignedAgentId == app.user?.id)
     }
 
     /// A queue entry without its session, as a bare session.
@@ -483,6 +505,11 @@ final class CallCenterModel {
 
     func end() async {
         guard let id = selectedId, let ws = app.workspace else { return }
+        // Handed on a moment ago: leaving is all there is to do, ending it would end it for the colleague.
+        if let live = CallCoordinator.shared.handedOn(deskCallId: id) {
+            live.leave()
+            return
+        }
         let s = app.strings
         ending = true
         defer { ending = false }

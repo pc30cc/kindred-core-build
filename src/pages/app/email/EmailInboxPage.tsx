@@ -38,6 +38,8 @@ import {
 import { useAuth } from '@/features/auth/AuthContext';
 import { emailCacheScope, clearWorkspaceEmailCache } from '@/lib/emailCache';
 import { API_BASE } from '@/lib/apiBase';
+import { htmlToPlainText } from '@/lib/emailText';
+import { parseAddress, replyRecipients } from '@/lib/emailReply';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   completeMailOAuth,
@@ -49,18 +51,6 @@ import {
   type EmailThreadSummary,
   type EmailMailbox,
 } from '@/lib/emailInbox-api';
-
-// Stored addresses can be a raw header value ("Facebook <x@facebookmail.com>",
-// quoted names included), so split out a display name before rendering.
-function parseAddress(raw: string): { name: string; email: string } {
-  const value = (raw || '').trim();
-  const match = value.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
-  if (match) {
-    const email = match[2].trim();
-    return { name: match[1].trim() || email.split('@')[0], email };
-  }
-  return { name: value.split('@')[0] || value, email: value };
-}
 
 function initialsOf(raw: string): string {
   const { name } = parseAddress(raw);
@@ -181,7 +171,8 @@ function ThreadListItem({
       </Avatar>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-baseline gap-2">
-          <span dir="auto" className={cn('min-w-0 flex-1 truncate text-sm', unread ? 'font-semibold text-foreground' : 'text-foreground/85')}>
+          {/* The other side's own name or address, as written: no Persian digits. */}
+          <span dir="auto" data-latin-digits="" className={cn('min-w-0 flex-1 truncate text-sm', unread ? 'font-semibold text-foreground' : 'text-foreground/85')}>
             {sender.name}
           </span>
           {thread.isStarred && <Star className="h-3.5 w-3.5 shrink-0 self-center fill-amber-400 text-amber-400" />}
@@ -372,19 +363,19 @@ function ReplyComposer({
     return () => cancelAnimationFrame(frame);
   }, [isArt, open]);
 
-  const plainText = useMemo(() => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), [html]);
+  const plainText = useMemo(() => htmlToPlainText(html), [html]);
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files || !files.length) return;
+  const handleFiles = async (files: File[]) => {
+    if (!files.length) return;
     // A live (Gmail) inbox stores nothing: files stay in the browser and go
     // out with the reply itself.
     if (live) {
-      setAttachments((prev) => [...prev, ...Array.from(files).map((file) => ({ filename: file.name, file }))]);
+      setAttachments((prev) => [...prev, ...files.map((file) => ({ filename: file.name, file }))]);
       return;
     }
     setUploading(true);
     try {
-      const staged = await Promise.all(Array.from(files).map((f) => uploadEmailAttachment(workspaceId, f, mailbox)));
+      const staged = await Promise.all(files.map((f) => uploadEmailAttachment(workspaceId, f, mailbox)));
       setAttachments((prev) => [...prev, ...staged.map((a) => ({ filename: a.filename, staged: a }))]);
     } catch {
       toast({ title: t('emailInbox.attachmentUploadFailed'), variant: 'destructive' });
@@ -424,8 +415,8 @@ function ReplyComposer({
       setOpen(false);
       requestIdRef.current = crypto.randomUUID();
       toast({ title: t('emailInbox.sent') });
-    } catch {
-      toast({ title: t('emailInbox.sendFailed'), variant: 'destructive' });
+    } catch (err) {
+      toast({ title: t('emailInbox.sendFailed'), description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
     } finally {
       setSending(false);
     }
@@ -453,7 +444,7 @@ function ReplyComposer({
   return (
     <div ref={composerRef} data-email="composer" className="rounded-lg border border-border bg-card">
       <div data-email="composer-to" className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
-        {t('emailInbox.replyingTo')} {defaultTo.join(', ')}
+        {t('emailInbox.replyingTo')} <span data-latin-digits="">{defaultTo.join(', ')}</span>
         {isArt && (
           <button
             type="button"
@@ -481,7 +472,19 @@ function ReplyComposer({
         </div>
       )}
       <div data-email="composer-actions" className="flex items-center justify-between border-t border-border px-3 py-2">
-        <input ref={fileInputRef} type="file" multiple hidden onChange={(e) => handleFiles(e.target.files)} />
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            // Copied first: emptying the input empties its list too. Left
+            // full, picking the same file again would change nothing.
+            const files = Array.from(e.target.files ?? []);
+            e.target.value = '';
+            void handleFiles(files);
+          }}
+        />
         <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
           {uploading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
           {t('emailInbox.attach')}
@@ -650,12 +653,12 @@ function LatestMessageHeader({ message }: { message: EmailMessageView }) {
       </Avatar>
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-baseline gap-2">
-          <span dir="auto" className="truncate text-sm font-semibold text-foreground">{from.name}</span>
-          <span dir="ltr" className="hidden truncate text-xs text-muted-foreground sm:inline">&lt;{from.email}&gt;</span>
+          <span dir="auto" data-latin-digits="" className="truncate text-sm font-semibold text-foreground">{from.name}</span>
+          <span dir="ltr" className="hidden truncate text-xs text-muted-foreground sm:inline" data-latin-digits="">&lt;{from.email}&gt;</span>
           <DeliveryStatusBadge message={message} />
           <span className="ms-auto shrink-0 text-xs text-muted-foreground">{fullDate(message.sentAt, locale)}</span>
         </div>
-        <div dir="auto" className="mt-0.5 truncate text-xs text-muted-foreground">
+        <div dir="auto" data-latin-digits="" className="mt-0.5 truncate text-xs text-muted-foreground">
           {t('emailInbox.to')}: {formatAddresses(message.toAddresses)}
           {message.ccAddresses.length > 0 && ` · Cc: ${formatAddresses(message.ccAddresses)}`}
         </div>
@@ -803,11 +806,13 @@ function ThreadReader({ messages }: { messages: EmailMessageView[] }) {
 // ─── Thread view ────────────────────────────────────────────────────────
 
 function ThreadView({
-  workspaceId, scope, mailbox, threadId, row,
+  workspaceId, scope, mailbox, account, threadId, row,
 }: {
   workspaceId: string;
   scope: string | null;
   mailbox: EmailMailbox;
+  /** The connected mailbox's own address. */
+  account: string;
   threadId: string;
   row: { isRead: boolean; isStarred: boolean; version: string | null } | null;
 }) {
@@ -815,7 +820,7 @@ function ThreadView({
   const isArt = isArtFamilyTheme(usePanelTheme().theme);
   const navigate = useNavigate();
   const wsPath = useWorkspacePath();
-  const { data, isLoading } = useEmailThread(workspaceId, scope, threadId, row, mailbox);
+  const { data, isLoading, error, refetch } = useEmailThread(workspaceId, scope, threadId, row, mailbox);
   const setRead = useSetEmailThreadRead(workspaceId, scope, mailbox);
   const setStarred = useSetEmailThreadStarred(workspaceId, scope, mailbox);
 
@@ -825,6 +830,21 @@ function ThreadView({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, data?.thread?.isRead]);
+
+  if (error && !data) {
+    const gone = error instanceof EmailInboxApiError && error.status === 404;
+    return (
+      <div data-email="reader" role="alert" className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground">
+        <AlertCircle className="h-5 w-5 text-destructive" />
+        {t(gone ? 'emailInbox.threadNotFound' : 'emailInbox.threadLoadFailed')}
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {!gone && <Button variant="outline" size="sm" onClick={() => void refetch()}>{t('emailInbox.retry')}</Button>}
+          {/* On a phone the reader stands in the list's place. */}
+          <Button variant="ghost" size="sm" onClick={() => navigate(wsPath('/email'))}>{t('artInbox.backToEmails')}</Button>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoading || !data) {
     return (
@@ -839,8 +859,7 @@ function ThreadView({
   }
 
   const { thread, messages } = data;
-  const lastInbound = [...messages].reverse().find((m) => m.direction === 'inbound');
-  const replyTo = lastInbound ? [parseAddress(lastInbound.fromAddress).email] : (thread.participants[0] ? [parseAddress(thread.participants[0].email).email] : []);
+  const replyTo = replyRecipients(messages, thread.participants, account);
 
   return (
     <div data-email="reader" className="flex min-w-0 flex-1 flex-col">
@@ -896,11 +915,11 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
     if (open) requestIdRef.current = crypto.randomUUID();
   }, [open]);
 
-  const plainText = useMemo(() => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), [html]);
+  const plainText = useMemo(() => htmlToPlainText(html), [html]);
   const toList = useMemo(() => to.split(',').map((s) => s.trim()).filter(Boolean), [to]);
 
   const handleSend = async () => {
-    if (!toList.length || !subject.trim() || !plainText || sendEmailMutation.isPending) return;
+    if (!toList.length || !plainText || sendEmailMutation.isPending) return;
     try {
       await sendEmailMutation.mutateAsync({
         clientRequestId: requestIdRef.current,
@@ -913,8 +932,8 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
       setTo(''); setSubject(''); setHtml('');
       onOpenChange(false);
       toast({ title: t('emailInbox.sent') });
-    } catch {
-      toast({ title: t('emailInbox.sendFailed'), variant: 'destructive' });
+    } catch (err) {
+      toast({ title: t('emailInbox.sendFailed'), description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
     }
   };
 
@@ -932,7 +951,7 @@ function ComposeDialog({ workspaceId, scope, mailbox, open, onOpenChange }: { wo
         <DialogFooter>
           <Button
             onClick={handleSend}
-            disabled={!toList.length || !subject.trim() || !plainText || sendEmailMutation.isPending}
+            disabled={!toList.length || !plainText || sendEmailMutation.isPending}
             className="gap-1.5"
           >
             {sendEmailMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
@@ -1017,8 +1036,10 @@ export default function EmailInboxPage() {
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams, t]);
 
-  const { data: gmailConnectionData, isLoading: gmailConnectionLoading, isSuccess: gmailConnectionKnown } = useGmailConnection(workspaceId);
-  const { data: yahooConnectionData, isLoading: yahooConnectionLoading, isSuccess: yahooConnectionKnown } = useYahooConnection(workspaceId);
+  const gmailConnection = useGmailConnection(workspaceId);
+  const yahooConnection = useYahooConnection(workspaceId);
+  const { data: gmailConnectionData, isLoading: gmailConnectionLoading, isSuccess: gmailConnectionKnown } = gmailConnection;
+  const { data: yahooConnectionData, isLoading: yahooConnectionLoading, isSuccess: yahooConnectionKnown } = yahooConnection;
 
   // A workspace may have Gmail and Yahoo Mail both connected (the apps can
   // connect either). The page shows one at a time, Gmail first, and names it
@@ -1062,6 +1083,19 @@ export default function EmailInboxPage() {
     return <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
 
+  // Asked and not answered: whether a mailbox is connected is not known, so
+  // connecting one is not offered.
+  const unanswered = [gmailConnection, yahooConnection].filter((q) => q.isError && !q.data);
+  if (!mailbox && unanswered.length > 0) {
+    return (
+      <div data-email="connection-failed" role="alert" className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground">
+        <AlertCircle className="h-5 w-5 text-destructive" />
+        {t('emailInbox.loadFailed')}
+        <Button variant="outline" size="sm" onClick={() => unanswered.forEach((q) => void q.refetch())}>{t('emailInbox.retry')}</Button>
+      </div>
+    );
+  }
+
   if (!mailbox || !connectedAccount) {
     return <ConnectEmailCard workspaceId={workspaceId} />;
   }
@@ -1091,7 +1125,7 @@ export default function EmailInboxPage() {
             ))}
           </select>
         ) : (
-          <span className="text-sm font-medium text-foreground">{connectedAccount}</span>
+          <span className="text-sm font-medium text-foreground" data-latin-digits="">{connectedAccount}</span>
         )}
         <Button size="sm" className="ms-auto gap-1.5" onClick={() => setComposeOpen(true)}>
           <Send className="h-3.5 w-3.5" />
@@ -1113,6 +1147,7 @@ export default function EmailInboxPage() {
             workspaceId={workspaceId}
             scope={scope}
             mailbox={mailbox}
+            account={connectedAccount}
             threadId={threadId}
             row={openRowView}
           />

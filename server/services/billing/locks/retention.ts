@@ -3,13 +3,16 @@
 // step (docs/billing/SIMPLE_BILLING.md: "Locked data is deleted after the
 // plan's retention days, after notices 30 and 7 days before"; design §8).
 //
-// Per workspace (at most RETENTION_WORKSPACES_PER_TICK an hour: those with
-// an open episode first, then the next active workspaces, each in rotation):
+// Per workspace (at most RETENTION_WORKSPACES_PER_TICK an hour: up to three
+// quarters of them with an open clock first, then the next active
+// workspaces, each in rotation):
 //
 //   1. a locked agent's open chats go back to the queue (locks/release.ts);
-//   2. billing_lock_clock_observe: the deletion clock (265). An episode opens
-//      when a kind is first seen locked and is removed once nothing is (an
-//      upgrade, deletions, an override); chats run in monthly batches;
+//   2. billing_lock_clock_observe: the deletion clock (265, 381). An episode
+//      opens when a kind is first seen locked and is removed once nothing is
+//      (deletions, an override); it runs on one plan, so a change of plan
+//      starts it again. Chats run in monthly batches, the first one no sooner
+//      than L days after they were first seen locked;
 //   3. with the plan's locked_data_retention_days (L; none by default), the
 //      30-day notice from 30 days before the deadline, then the 7-day notice
 //      from 7 days before the deadline the 30-day notice set. Each is claimed
@@ -177,9 +180,10 @@ export async function observeLockClock(sb: Client, workspaceId: string): Promise
     .filter((c): c is LockClock => c !== null && !c.deleted_at);
 }
 
-// Two rotations, kept in memory: over the workspaces with an open episode
+// Two rotations, kept in memory: over the workspaces with an open clock
 // (they need their notices and deletions) and over every active workspace
-// (to see new locks). The process holding the ticker lease walks on from
+// (to see new locks). A quarter of each run is the second one's, however
+// many clocks are open. The process holding the ticker lease walks on from
 // where it stopped, so no workspace waits behind the first ones in id
 // order; a restart starts over.
 const cursors: { clock: string | null; active: string | null } = { clock: null, active: null };
@@ -217,7 +221,7 @@ async function rotate(which: keyof typeof cursors, read: PageReader, limit: numb
   return out;
 }
 
-/** Workspaces with an open episode. */
+/** Workspaces with an open clock. */
 const clockPages = (sb: Client, limit: number): PageReader => async (after) => {
   const rows = Math.max(limit * 4, 100);
   let query = sb.from('billing_lock_clocks').select('workspace_id').is('deleted_at', null)
@@ -394,7 +398,7 @@ const isStorageKey = (key: string | null | undefined): key is string =>
 const FILE_CONCURRENCY = 8;
 
 /** `fn` over `items`, at most FILE_CONCURRENCY at a time; a throw counts as a failure. */
-async function eachLimited<T>(items: T[], fn: (item: T) => Promise<{ success: boolean }>): Promise<Array<{ success: boolean }>> {
+export async function eachLimited<T>(items: T[], fn: (item: T) => Promise<{ success: boolean }>): Promise<Array<{ success: boolean }>> {
   const out: Array<{ success: boolean }> = new Array(items.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(FILE_CONCURRENCY, items.length) }, async () => {
@@ -410,9 +414,9 @@ async function eachLimited<T>(items: T[], fn: (item: T) => Promise<{ success: bo
 const READ_PAGE = 1000;
 
 /** The storage objects of chats, every page of them (a chat can hold many). */
-async function chatAttachmentPaths(sb: Client, workspaceId: string, ids: string[]): Promise<Map<string, string[]>> {
+export async function chatAttachmentPaths(sb: Client, workspaceId: string, ids: string[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
-  for (let from = 0; ; from += READ_PAGE) {
+  for (let from = 0; ;) {
     const { data, error } = await sb
       .from('conversation_attachments')
       .select('id, conversation_id, storage_path')
@@ -428,7 +432,9 @@ async function chatAttachmentPaths(sb: Client, workspaceId: string, ids: string[
       list.push(a.storage_path);
       out.set(a.conversation_id, list);
     }
-    if (rows.length < READ_PAGE) break;
+    // A read may return fewer rows than asked for (a lower DATABASE_MAX_ROWS).
+    if (!rows.length) break;
+    from += rows.length;
   }
   return out;
 }
@@ -560,7 +566,8 @@ export async function runLockRetention(
   };
   const sb = getServiceClient(config);
   const enabled = config.selfHostBillingUnlimited !== true && (await readLocksEnabled(config));
-  const onTheClock = await rotate('clock', clockPages(sb, limit), limit, new Set());
+  const clockShare = enabled ? limit - Math.floor(limit / 4) : limit;
+  const onTheClock = await rotate('clock', clockPages(sb, limit), clockShare, new Set());
 
   if (!enabled) {
     // Nothing is locked: observing removes the episodes left open.

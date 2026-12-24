@@ -83,7 +83,7 @@ const MIN_RETRY_BUDGET_MS = 1_500;
  * is asked — at most once per UPDATE_NUDGE_INTERVAL_MS — to update itself.
  * Kept equal to core/Protocol.php CONNECTOR_VERSION by a test.
  */
-export const OPENCART_LATEST_CONNECTOR_VERSION = '1.1.3';
+export const OPENCART_LATEST_CONNECTOR_VERSION = '1.1.4';
 export const UPDATE_NUDGE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 /** Downloading and swapping a ~100 KB package takes a store a few seconds. */
 const UPDATE_DEADLINE_MS = 45_000;
@@ -309,7 +309,7 @@ export class OpenCartConnector implements DirectCommerceConnector {
         ...(stockText ? { text: stockText } : {}),
       },
       rating: typeof p.rating === 'number' ? p.rating : null,
-      reviewCount: Number.isFinite(Number(p.review_count)) ? Number(p.review_count) : 0,
+      reviewCount: typeof p.review_count === 'number' ? p.review_count : null,
       hasOptions: p.has_options === true,
     };
   }

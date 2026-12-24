@@ -7,7 +7,7 @@
  * nor that private job data is never requested for a blocked workspace.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // The dashboard's language and the visitors' languages
 // (usePlatformRegion().allowedLocales), which differ on WebYar since the
@@ -189,6 +189,72 @@ describe('AiKbBuilderTab — access states', () => {
     // Canonical Help Center link comes from the authoritative public_path.
     const link = await screen.findByRole('link', { name: /Open in Help Center/i });
     expect(link.getAttribute('href')).toContain('/help/en/pricing-2');
+  });
+});
+
+describe('AiKbBuilderTab — drafts and the articles made of them', () => {
+  const at = new Date().toISOString();
+  function draft(id: string, status: string, articleStatus: string | null) {
+    return {
+      id, job_id: 'job-1', title: `Draft ${id}`, slug: id, excerpt: null, locale: 'en',
+      status, kb_article_id: articleStatus ? `a-${id}` : null, suggested_category: null, confidence: null,
+      created_at: at, updated_at: at, kb_article_slug: null, kb_article_locale: 'en',
+      kb_article_status: articleStatus, public_path: articleStatus === 'published' ? `/help/en/a/${id}` : null,
+    };
+  }
+  async function show(generated: ReturnType<typeof draft>[], over: { job?: object; pages?: object[] } = {}) {
+    getSource.mockResolvedValue(makeSource());
+    const job = {
+      id: 'job-1', status: 'completed', progress: 100, created_at: at, processed_pages: 2, total_pages: 2,
+      generated_articles: generated.length, failed_pages: 0, error_code: null, ...over.job,
+    };
+    listJobs.mockResolvedValue({ jobs: [job] });
+    getJob.mockResolvedValue({ job, pages: over.pages ?? [], events: [], generated });
+    render(<AiKbBuilderTab />);
+    await waitFor(() => expect(getJob).toHaveBeenCalled());
+    await screen.findByText(/Latest job/);
+  }
+  const card = async (id: string) => (await screen.findByText(`Draft ${id}`)).closest('.card-elevated') as HTMLElement;
+
+  it('an article published in the editor reads published, and "Publish all" has nothing left to do', async () => {
+    await show([draft('one', 'accepted', 'published')]);
+    const c = await card('one');
+    expect(c.textContent).toMatch(/Published in Help Center/);
+    expect(c.textContent).toMatch(/Open in Help Center/);
+    expect(c.textContent).not.toMatch(/not in widget/);
+    expect(screen.queryByRole('button', { name: /Publish all to widget/i })).toBeNull();
+  });
+
+  it('one taken back in the editor, or archived there, reads so and still opens', async () => {
+    await show([draft('back', 'published', 'draft'), draft('old', 'accepted', 'archived')]);
+    expect((await card('back')).textContent).toMatch(/Saved as KB draft · not in widget.*View and publish/);
+    expect((await card('old')).textContent).toMatch(/Archived · not in widget.*View and publish/);
+    // The server publishes neither of them in bulk.
+    expect(screen.queryByRole('button', { name: /Publish all to widget/i })).toBeNull();
+  });
+
+  it('drafts not published yet can be published together', async () => {
+    await show([draft('new', 'pending', null), draft('edited', 'accepted', 'draft')]);
+    expect((await card('new')).textContent).toMatch(/Generated only · not in widget/);
+    expect(screen.getByRole('button', { name: /Publish all to widget/i })).toBeTruthy();
+  });
+
+  it('while a scan runs another one cannot be started; once it ended it can', async () => {
+    await show([], { job: { status: 'generating' } });
+    expect((screen.getByRole('button', { name: /Start AI scan/i }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    await show([], { job: { status: 'partial' } });
+    expect((screen.getByRole('button', { name: /Start AI scan/i }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a scan that found only pages drafted before says so', async () => {
+    await show([], {
+      job: { generated_articles: 0 },
+      pages: [{ id: 'p1', status: 'skipped' }, { id: 'p2', status: 'skipped' }],
+    });
+    expect(await screen.findByText(/Pages drafted before: 2/)).toBeTruthy();
+    expect(screen.getByText(/nothing new was written and nothing was charged/)).toBeTruthy();
+    expect(screen.queryByText(/No articles were generated/)).toBeNull();
   });
 });
 

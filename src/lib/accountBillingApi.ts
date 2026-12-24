@@ -105,6 +105,7 @@ export interface CardView {
 export interface AccountView {
   edition: Edition;
   currency: string;
+  /** 0, as the billing profile is empty, for a member who cannot manage billing. */
   balance_minor: number;
   auto_renew: boolean;
   billing_profile: BillingProfile;

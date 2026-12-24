@@ -61,6 +61,7 @@ function fakeSb(): any {
           orderCol = col; orderAsc = opts?.ascending !== false; return chain;
         },
         limit() { return chain; },
+        update() { return chain; },
         insert(row: any) {
           const created = { id: `cb-${state.inserted.length + 1}`, created_at: new Date().toISOString(), ...row };
           state.inserted.push(created);
@@ -106,6 +107,21 @@ describe('Test H — callbacks carry the canonical visitor session', () => {
     });
     expect(row.visitor_session_id).toBe('sess-a');
     expect(state.inserted[0].visitor_session_id).toBe('sess-a');
+  });
+
+  it('a member reads the callback without the stored hash of its address', async () => {
+    const { listCallbacks, updateCallbackStatus } = await import('../../../server/services/calls/callbacks.js');
+    state.callbacks = [{
+      id: 'cb-1', workspace_id: WS_A, status: 'requested',
+      metadata: { name: 'Sara', ip_hash: 'aaaa1111bbbb2222' },
+    }];
+    const [row] = await listCallbacks(cfg, WS_A, 'requested');
+    expect(row.metadata).toEqual({ name: 'Sara' });
+    const updated = await updateCallbackStatus(cfg, WS_A, 'cb-1', 'completed', 'u1');
+    expect(updated?.metadata).toEqual({ name: 'Sara' });
+    // The call center's own list goes through the same function.
+    const src = readFileSync(path.resolve(process.cwd(), 'server/routes/callCenter.ts'), 'utf8');
+    expect(src).toContain('res.json({ callbacks: (data || []).map(callbackForPanel) })');
   });
 
   it('the widget route resolves a real session row, not the widget cookie id', () => {

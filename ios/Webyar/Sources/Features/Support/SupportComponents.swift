@@ -475,7 +475,8 @@ struct SupportRatingCard: View {
                             .fill(Theme.Palette.background)
                     )
                     .onChange(of: comment) { _, value in
-                        if value.count > SupportLimits.maxComment { comment = String(value.prefix(SupportLimits.maxComment)) }
+                        let fitting = SupportLimits.fittingComment(value)
+                        if fitting != value { comment = fitting }
                     }
                     .accessibilityIdentifier(A11y.supportRatingComment(conversation.id))
                 PrimaryButton(title: SupportStr.rateSubmit(language), isLoading: isBusy, isEnabled: score > 0) {

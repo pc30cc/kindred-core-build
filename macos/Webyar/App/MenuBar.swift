@@ -28,7 +28,7 @@ struct MenuBarContent: View {
         }
         Button(s["trayOpen"]) { show() }
         Divider()
-        Text(s.get("menuUnread", "count", app.unread))
+        if app.plan.canUseInbox { Text(s.get("menuUnread", "count", app.unread)) }
         if app.plan.callCenter {
             Button(s.get("menuWaitingCalls", "count", app.callQueue?.queue.count ?? 0)) {
                 show()

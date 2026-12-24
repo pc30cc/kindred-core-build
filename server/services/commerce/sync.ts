@@ -14,10 +14,20 @@ import { getProviderDescriptor } from './connectors/registry.js';
 import { takeBackDeletedProducts, upsertProductInIndex } from './productIndex.js';
 import { commerceHttpRequest } from './httpClient.js';
 import { buildSignedHeaders } from './signing.js';
+import { wooStoreBase } from './storeAddress.js';
 import { dialectForProtocol } from './pluginDialect.js';
-import { catalogExportPaths } from './catalogPaths.js';
+import { catalogExportPaths, PAGE_SIZE, SMALL_PAGE_SIZE } from './catalogPaths.js';
 
 const MAX_PAGES_PER_RUN = 20; // bounds one worker tick to <= 1000 products
+/** A run hands the worker back after this long, between two pages: a slow store takes a turn, not the queue. */
+const MAX_RUN_MS = 120_000;
+/**
+ * The most a store may bring: one walk reads this many pages, and a
+ * connection keeps this many products (200,000). A store decides for itself
+ * how many pages follow, so the end of a walk cannot be left to it alone.
+ */
+const MAX_CATALOG_PAGES = 4_000;
+const MAX_CATALOG_PRODUCTS = MAX_CATALOG_PAGES * PAGE_SIZE;
 const MAX_ATTEMPTS = 5;
 const RETRY_BASE_DELAY_MS = 30_000;
 const RETRY_MAX_DELAY_MS = 15 * 60_000;
@@ -71,6 +81,11 @@ export async function claimNextSyncJob(config: ServerConfig, workerId: string): 
   return (row as SyncJobRow | null) ?? null;
 }
 
+interface CatalogPage {
+  products: unknown[];
+  hasMore: boolean;
+}
+
 async function fetchProductPage(
   config: ServerConfig,
   connectionId: string,
@@ -80,25 +95,80 @@ async function fetchProductPage(
   page: number,
   modifiedAfter: string | null,
   protocolVersion: string | null = null,
-): Promise<{ products: unknown[]; hasMore: boolean }> {
+  perPage: number = PAGE_SIZE,
+): Promise<CatalogPage> {
   // The plugin dialect the store speaks (pluginDialect.ts): REST namespace and header names.
   const dialect = dialectForProtocol(protocolVersion);
-  const { signedPath, requestPath } = catalogExportPaths(page, modifiedAfter, dialect);
+  const { signedPath, requestPath } = catalogExportPaths(page, modifiedAfter, dialect, perPage);
   const headers = buildSignedHeaders(secret, installationId, 'GET', signedPath, '', dialect);
-  const res = await commerceHttpRequest({ url: `${origin}${requestPath}`, method: 'GET', headers, retryable: true });
-  if (res.status >= 400) throw new CommerceError('commerce_live_unavailable', `catalog export failed: ${res.status}`);
+  const res = await commerceHttpRequest({ url: `${origin}${requestPath}`, method: 'GET', headers, retryable: true, bulk: true });
+  if (res.status >= 400) {
+    throw Object.assign(new CommerceError('commerce_live_unavailable', `catalog export failed: ${res.status}`), { status: res.status });
+  }
   const body = (res.json && typeof res.json === 'object' ? res.json : {}) as { products?: unknown; has_more?: unknown };
   // Every plugin build sends the list, empty or not. Anything else is not the
   // plugin's answer, and reading it as "no products" would end a full walk
   // there and sweep whatever it had not met.
   if (!Array.isArray(body.products)) throw new CommerceError('commerce_invalid_response', 'catalog export without a product list');
-  return { products: body.products, hasMore: body.has_more === true };
+  return { products: body.products.slice(0, perPage), hasMore: body.has_more === true };
 }
 
 /**
- * Runs up to MAX_PAGES_PER_RUN pages of one sync job, persists the cursor
- * after every page (resumable — a crash mid-run loses at most one page of
- * work), and marks the job succeeded once the store reports no more pages.
+ * The store answered, but not with this page: too big for one answer, too
+ * slow to build, or an error half way through (a PHP limit, a proxy's own
+ * page). A store that is away, or says it is (503), is not this.
+ */
+function isPageTooHeavy(err: unknown): boolean {
+  if (!(err instanceof CommerceError)) return false;
+  if (err.code === 'commerce_timeout' || err.code === 'commerce_invalid_response') return true;
+  const status = (err as CommerceError & { status?: number }).status ?? 0;
+  return status >= 500 && status !== 503;
+}
+
+/**
+ * Reads the walk's pages of PAGE_SIZE through `fetchPart`. A page the store
+ * cannot deliver in one answer is read as the smaller pages it is made of, and
+ * so are the ones after it in this run. The caller's page number keeps meaning
+ * PAGE_SIZE products either way, so a stored cursor stays valid.
+ */
+function catalogPageReader(fetchPart: (page: number, perPage: number) => Promise<CatalogPage>): (page: number) => Promise<CatalogPage> {
+  const parts = PAGE_SIZE / SMALL_PAGE_SIZE;
+  let small = false;
+  return async (page) => {
+    if (!small) {
+      try {
+        return await fetchPart(page, PAGE_SIZE);
+      } catch (err) {
+        if (!isPageTooHeavy(err)) throw err;
+        small = true;
+      }
+    }
+    const whole: CatalogPage = { products: [], hasMore: true };
+    for (let part = (page - 1) * parts + 1; whole.hasMore && part <= page * parts; part += 1) {
+      const answer = await fetchPart(part, SMALL_PAGE_SIZE);
+      whole.products.push(...answer.products);
+      whole.hasMore = answer.hasMore;
+    }
+    return whole;
+  };
+}
+
+/**
+ * The database refused what a product says (a value its column cannot hold:
+ * SQLSTATE class 22, a missing or disallowed one: 23502, 23514). The next
+ * attempt would bring the same product and the same answer, and the products
+ * after it would never be read. Any other failure is the database's own.
+ */
+function isRefusedProduct(err: unknown): boolean {
+  const code = String((err as { code?: unknown } | null)?.code ?? '');
+  return /^22[0-9A-Z]{3}$/.test(code) || code === '23502' || code === '23514';
+}
+
+/**
+ * Runs up to MAX_PAGES_PER_RUN pages of one sync job, for about MAX_RUN_MS
+ * at most, persists the cursor after every page (resumable — a crash mid-run
+ * loses at most one page of work), and marks the job succeeded once the store
+ * reports no more pages.
  * Version-aware upserts mean a page landing after a newer live event is a
  * safe no-op, not a regression.
  */
@@ -169,7 +239,7 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   const sb = getServiceClient(config);
   const { data: connection, error: connError } = await sb
     .from('commerce_connections')
-    .select('id, workspace_id, installation_id, approved_origin, revoked_at, provider_type, protocol_version')
+    .select('id, workspace_id, installation_id, approved_origin, store_id, revoked_at, provider_type, protocol_version')
     .eq('id', job.connection_id)
     .maybeSingle();
   if (connError) throw new Error(connError.message);
@@ -187,6 +257,15 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   const secret = await readInstallationSecret(config, connection.installation_id);
   if (!secret) {
     await failJob(config, job, 'commerce_not_connected', true);
+    return;
+  }
+
+  const { count: keptProducts } = await sb
+    .from('commerce_products')
+    .select('id', { count: 'exact', head: true })
+    .eq('connection_id', job.connection_id);
+  if ((keptProducts ?? 0) > MAX_CATALOG_PRODUCTS) {
+    await failJob(config, job, 'catalog_too_large', true);
     return;
   }
 
@@ -254,7 +333,9 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
   const modifiedAfter = isIncrementalJob ? storedWatermark : null;
   let page = 1;
   if (storedPage > 1) {
-    if (!isIncrementalJob) page = storedWatermark === null ? storedPage : 1;
+    // A walk that ended at MAX_CATALOG_PAGES starts over when somebody asks for
+    // a sync (the shop may have been tidied since), never on its own.
+    if (!isIncrementalJob) page = storedWatermark === null && storedPage <= MAX_CATALOG_PAGES ? storedPage : 1;
     else page = storedWatermark === null || storedWalkStart ? storedPage : 1;
   }
 
@@ -293,31 +374,44 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
 
   let pagesThisRun = 0;
   let hasMore = true;
+  const runStartedAt = performance.now();
+  const readPage = catalogPageReader((n, perPage) => fetchProductPage(
+    config, job.connection_id, connection.installation_id, wooStoreBase(connection.approved_origin, connection.store_id), secret, n, modifiedAfter,
+    (connection as { protocol_version?: string | null }).protocol_version ?? null, perPage,
+  ));
 
   try {
-    while (hasMore && pagesThisRun < MAX_PAGES_PER_RUN) {
+    while (hasMore && page <= MAX_CATALOG_PAGES && pagesThisRun < MAX_PAGES_PER_RUN && performance.now() - runStartedAt < MAX_RUN_MS) {
       if (lease.lost) {
         console.warn('[commerce.sync] lease lost, run stopped', { jobId: job.id, page });
         return;
       }
       const pageRequestedAt = new Date().toISOString();
-      const { products, hasMore: more } = await fetchProductPage(
-        config, job.connection_id, connection.installation_id, connection.approved_origin, secret, page, modifiedAfter,
-        (connection as { protocol_version?: string | null }).protocol_version ?? null,
-      );
+      const { products, hasMore: more } = await readPage(page);
+      // An export never says this (the pages are counted from the products), and
+      // following it would ask for one empty page after another without end.
+      if (more && !products.length) {
+        throw new CommerceError('commerce_invalid_response', `catalog export: page ${page} is empty but promises more`);
+      }
 
       const listed = products.map(normalizeWooCommerceProduct).filter((product) => product !== null);
+      // The store has them, whatever the index makes of them below.
       const seen = listed.map((product) => product.externalId);
       // The store lists them, so a deletion recorded before this page was
       // asked for no longer stands. (A database without the sweep records none.)
       if (sweepSupported) await takeBackDeletedProducts(config, job.connection_id, seen, pageRequestedAt);
       for (const product of listed) {
-        await upsertProductInIndex(config, connection.workspace_id, job.connection_id, product);
+        try {
+          await upsertProductInIndex(config, connection.workspace_id, job.connection_id, product);
+        } catch (err) {
+          if (!isRefusedProduct(err)) throw err;
+          console.warn('[commerce.sync] product passed over', { connectionId: job.connection_id, externalId: product.externalId, reason: (err as Error).message });
+        }
       }
 
       // Stamp the page in one statement. This cannot be folded into the
-      // upsert: commerce_upsert_product skips a row whose version has not
-      // moved, and an unchanged product is still very much present. A page
+      // upsert: commerce_upsert_product leaves a row that has not changed
+      // alone, and an unchanged product is still very much present. A page
       // whose stamp failed is read again (failJob retries the run): going on
       // would leave its products looking absent to the sweep.
       if (sweepEpoch && seen.length) {
@@ -344,10 +438,17 @@ async function runLeasedSyncJob(config: ServerConfig, job: SyncJobRow, lease: Sy
       pagesThisRun += 1;
     }
 
+    if (hasMore && page > MAX_CATALOG_PAGES) {
+      // Told here, not at the next claim, which would start the walk over.
+      console.warn('[commerce.sync] catalogue larger than a walk may be, stopped', { jobId: job.id, connectionId: job.connection_id });
+      await failJob(config, job, 'catalog_too_large', true);
+      return;
+    }
+
     if (hasMore) {
       // Bounded run limit reached but more pages remain — re-queue rather
       // than blocking this worker tick indefinitely. A run that used its
-      // whole page budget made progress, so it is not a failed attempt: every
+      // whole budget made progress, so it is not a failed attempt: every
       // claim counts one, and without the reset a catalogue of more than
       // MAX_ATTEMPTS runs dead-lettered on its first transient error.
       await updateOwnJob(config, job, { status: 'queued', attempts: 0 });

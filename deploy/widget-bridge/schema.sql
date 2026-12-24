@@ -257,3 +257,10 @@ CREATE TABLE IF NOT EXISTS widget_bridge_routes (
 ALTER TABLE widget_bridge_routes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON widget_bridge_routes FROM PUBLIC;
 COMMIT;
+
+-- Failures in a row are counted from the last review (2026-12-23): continuing
+-- a paused campaign stores the position everything before was reviewed up to,
+-- so the next failed site alone does not pause it again.
+BEGIN;
+ALTER TABLE widget_bridge_batches ADD COLUMN IF NOT EXISTS brake_from integer NOT NULL DEFAULT 0;
+COMMIT;

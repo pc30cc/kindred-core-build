@@ -12,7 +12,10 @@
  *   - it is a widget conversation the visitor wrote in: a channel's customer
  *     gets the reply in the channel, and "your message" needs a message;
  *   - a person's reply (never the AI's) is newer than anything the visitor
- *     read (widget_conversation_reads) or wrote;
+ *     read (widget_conversation_reads) or wrote, and has itself waited the
+ *     five minutes: in a chat that goes on, the look noted for an earlier
+ *     reply, seen since, may come seconds after a new one, which is then
+ *     looked at when its own five minutes are over;
  *   - the visitor was not already mailed since they were last there; after a
  *     day a new reply may tell them again. A run of replies is one mail;
  *   - the contact has a real address, which has not pressed "stop" for this
@@ -176,14 +179,14 @@ function isMissing(error: { code?: unknown } | null | undefined): boolean {
  */
 export async function noteReplyForVisitor(
   config: ServerConfig,
-  input: { workspaceId: string; conversationId: string; channel?: string | null },
+  input: { workspaceId: string; conversationId: string; channel?: string | null; delaySeconds?: number },
 ): Promise<void> {
   if (!isWidgetConversation({ channel: input.channel ?? null })) return;
   try {
     const { error } = await getServiceClient(config).rpc('visitor_reply_notice_schedule', {
       p_workspace_id: input.workspaceId,
       p_conversation_id: input.conversationId,
-      p_delay_seconds: REPLY_NOTICE_DELAY_SECONDS,
+      p_delay_seconds: input.delaySeconds ?? REPLY_NOTICE_DELAY_SECONDS,
     });
     if (error && !isMissing(error)) console.warn('[visitor-reply-email] reply not noted:', error.message);
   } catch (err) {
@@ -194,7 +197,7 @@ export async function noteReplyForVisitor(
 // ─── Five minutes later ───────────────────────────────────────────────────
 
 export type ReplyNoticeOutcome =
-  | 'queued' | 'off' | 'not_widget' | 'no_visitor_message' | 'seen' | 'already_told'
+  | 'queued' | 'off' | 'not_widget' | 'no_visitor_message' | 'seen' | 'too_soon' | 'already_told'
   | 'no_email' | 'opted_out' | 'no_site' | 'no_way_out' | 'capped' | 'not_queued';
 
 const timeOf = (value: unknown): number => {
@@ -276,8 +279,8 @@ function replyRequest(input: {
 
 interface NoticeRow { conversation_id: string; workspace_id: string; last_sent_at: unknown }
 
-/** Is there a person's reply the visitor has not seen, and may they be told? */
-async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Promise<{ id: string } | ReplyNoticeOutcome> {
+/** Is there a person's reply the visitor has not seen for five minutes, and may they be told? */
+async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Promise<{ id: string; waitMs: number } | ReplyNoticeOutcome> {
   const messages = (senderType: string, limit: number) => sb
     .from('conversation_messages')
     .select('id, created_at, metadata')
@@ -294,12 +297,14 @@ async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Prom
   const visitorMessage = rowsOf<{ created_at: unknown }>(wrote)[0];
   if (!visitorMessage) return 'no_visitor_message';
   const lastThere = Math.max(timeOf(visitorMessage.created_at), timeOf(rowsOf<{ last_read_at: unknown }>(read)[0]?.last_read_at));
-  const reply = rowsOf<{ id: string; created_at: unknown; metadata: unknown }>(replied)
-    .find((m) => isVisitorVisibleMessageMeta(m.metadata));
-  if (!reply || timeOf(reply.created_at) <= lastThere) return 'seen';
+  // Newest first.
+  const unseen = rowsOf<{ id: string; created_at: unknown; metadata: unknown }>(replied)
+    .filter((m) => isVisitorVisibleMessageMeta(m.metadata) && timeOf(m.created_at) > lastThere);
+  if (!unseen.length) return 'seen';
   const told = timeOf(row.last_sent_at);
   if (told > lastThere && now - told < REPLY_NOTICE_REPEAT_MS) return 'already_told';
-  return { id: reply.id };
+  const waited = now - timeOf(unseen[unseen.length - 1].created_at);
+  return { id: unseen[0].id, waitMs: Math.max(0, REPLY_NOTICE_DELAY_SECONDS * 1000 - waited) };
 }
 
 /** One conversation whose five minutes are over. Throws only for a failed read. */
@@ -317,6 +322,10 @@ async function processNotice(config: ServerConfig, row: NoticeRow, now: number):
 
   const unseen = await unseenReply(sb, row, now);
   if (typeof unseen === 'string') return unseen;
+  if (unseen.waitMs > 0) {
+    await noteReplyForVisitor(config, { workspaceId, conversationId, delaySeconds: Math.ceil(unseen.waitMs / 1000) });
+    return 'too_soon';
+  }
 
   const contact = conv.contact_id
     ? rowsOf<{ email: string | null }>(await sb.from('contacts').select('email').eq('workspace_id', workspaceId).eq('id', conv.contact_id).limit(1))[0]

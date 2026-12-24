@@ -103,6 +103,8 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
   };
   /** The five minutes are over. */
   const later = () => q(`UPDATE public.visitor_reply_notices SET due_at = now() - interval '1 second' WHERE due_at IS NOT NULL`);
+  /** One pass, five minutes from now. */
+  const passLater = () => svc.runVisitorReplyEmailOnce(config, Date.now() + (svc.REPLY_NOTICE_DELAY_SECONDS + 1) * 1000);
   /** A reply written in the database and due, then one pass. */
   const passFor = async (cid: string, ago = '6 minutes', sender = 'agent', meta: Row = {}, w = ws) => {
     await message(cid, sender, ago, meta);
@@ -187,7 +189,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({});
 
     await later();
-    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ queued: 1 });
+    expect(await passLater()).toEqual({ queued: 1 });
     const [mail] = mails();
     expect(mail).toMatchObject({
       to: 'Ali@Mail.io', templateSlug: 'visitor_reply_notice', locale: 'fa', category: 'notification',
@@ -201,7 +203,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     expect(await passFor(cid, '0 seconds')).toEqual({ already_told: 1 });
     await q(`UPDATE public.visitor_reply_notices SET last_sent_at = now() - interval '25 hours'`);
     await q(`UPDATE public.conversation_messages SET created_at = now() - interval '2 days' WHERE conversation_id = $1 AND sender_type = 'contact'`, [cid]);
-    expect(await passFor(cid, '0 seconds')).toEqual({ queued: 1 });
+    expect(await passFor(cid, '6 minutes')).toEqual({ queued: 1 });
   });
 
   it('a visitor who read the reply, or wrote after it, is not mailed', async () => {
@@ -215,6 +217,24 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     const before = await visitorChat();
     await q(`INSERT INTO public.widget_conversation_reads (workspace_id, conversation_id, visitor_id, last_read_at) VALUES ($1, $2, 'v', now() - interval '10 minutes')`, [ws, before]);
     expect(await passFor(before)).toEqual({ queued: 1 });
+  });
+
+  it('a new reply in a chat that goes on waits its own five minutes', async () => {
+    const cid = await visitorChat();
+    // Answered, read and written in again; then the next reply, ten seconds
+    // before the look the first one noted.
+    await message(cid, 'agent', '5 minutes');
+    await q(`INSERT INTO public.widget_conversation_reads (workspace_id, conversation_id, visitor_id, last_read_at) VALUES ($1, $2, 'v', now() - interval '3 minutes')`, [ws, cid]);
+    await message(cid, 'contact', '2 minutes');
+    expect(await passFor(cid, '10 seconds')).toEqual({ too_soon: 1 });
+    expect(mails()).toEqual([]);
+    const wait = new Date((await noticeOf(cid)).due_at as string).getTime() - Date.now();
+    expect(wait).toBeGreaterThan(280_000);
+    expect(wait).toBeLessThanOrEqual(291_000);
+    // Read in between: nobody is mailed. Not read: they are.
+    await later();
+    expect(await passLater()).toEqual({ queued: 1 });
+    expect(mails()).toHaveLength(1);
   });
 
   it('nor for the AI, an internal row, a chat the visitor never wrote in, no real address, or another channel', async () => {

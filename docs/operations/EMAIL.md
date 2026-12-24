@@ -441,7 +441,9 @@ mails the visitor only when:
 - the workspace's switch is on (Widget → Behavior,
   `widget_settings.visitor_reply_email`; on by default, on every plan);
 - the visitor wrote in that conversation, and a person's reply (never the
-  AI's) is newer than all they read or wrote in it;
+  AI's) is newer than all they read or wrote in it and has waited five
+  minutes itself (a look noted for an earlier reply, seen since, is put off
+  until then);
 - they were not mailed about it since they were last there, unless a day has
   passed: a run of replies is one mail;
 - the contact has an address (not a reserved one such as `example.com`) that

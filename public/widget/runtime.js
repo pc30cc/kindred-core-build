@@ -2852,7 +2852,7 @@
       loadConversationHistory: loadConversationHistory,
       // The visitor does not wait for the live connection ("Try again" on a
       // waiting message): polling takes over now, not after CONNECT_WAIT_MS.
-      pollNow: function () {
+      retryNow: function () {
         if (rtDriver && rtFallback && browserOnline && fallbackPolicy === 'lenient' && fsm && !fsm.isSendable() && !fsm.isOffline()) rtFallback('visitor_retry');
       },
 
@@ -5686,7 +5686,7 @@
         // soon as polling is up, whatever it failed for before; the visitor's
         // own retry starts its count over.
         updateMessageByLocalId(localId, { failReason: 'offline', failText: t('msgFailOffline'), autoTries: 0 }, onChange);
-        if (transport.pollNow) transport.pollNow();
+        if (transport.retryNow) transport.retryNow();
         return;
       }
       clearAutoResend(localId);

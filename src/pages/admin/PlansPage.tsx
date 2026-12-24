@@ -177,7 +177,6 @@ function statusLabel(t: (key: TranslationKey) => string, status: string | null |
   return label && label !== key ? label : status;
 }
 
-
 /** A capability's name and description in the admin's language (src/lib/capability-i18n.ts). */
 const capName = (cap: CapabilityDefinition, locale: string) => capabilityLabel(cap.key, locale, cap.label);
 const capText = (cap: CapabilityDefinition, locale: string) => capabilityDescription(cap.key, locale, cap.description);

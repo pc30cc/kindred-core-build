@@ -590,7 +590,7 @@ describe('imported directory lists', () => {
       ('webyar','goftino','Goftino','b-shop.ir','https://b-shop.ir/','{Goftino,Raychat}'),
       ('webyar','goftino','Goftino','goftino.com','https://goftino.com/','{Goftino}'),
       ('webyar','raychat','Raychat','b-shop.ir','https://b-shop.ir/','{Goftino,Raychat}'),
-      ('webyar','gapify','Gapify','c-shop.ir','https://c-shop.ir/','{Gapify}'),
+      ('webyar','tidio','Tidio','c-shop.ir','https://c-shop.ir/','{Tidio}'),
       ('respok','goftino','Goftino','other.com','https://other.com/','{Goftino}')`);
   }
   it('refuses a URL that is not the domain’s own HTTPS root', async () => {
@@ -603,8 +603,8 @@ describe('imported directory lists', () => {
     const lists = (await request(app).get(api('/directory')).expect(200)).body.lists;
     expect(lists).toEqual([
       { key: 'goftino', label: 'Goftino', total: 3, messaged: 0, failed: 0, provider: 'goftino', body: null },
-      { key: 'gapify', label: 'Gapify', total: 1, messaged: 0, failed: 0, provider: null, body: null },
       { key: 'raychat', label: 'Raychat', total: 1, messaged: 0, failed: 0, provider: 'raychat', body: null },
+      { key: 'tidio', label: 'Tidio', total: 1, messaged: 0, failed: 0, provider: null, body: null },
     ]);
     await request(app).post(api('/batches')).send({ clientBatchId: randomUUID(), body: 'سلام', urls: ['https://b-shop.ir/'], provider: 'goftino' }).expect(202);
     const after = (await request(app).get(api('/directory')).expect(200)).body.lists;
@@ -627,7 +627,7 @@ describe('imported directory lists', () => {
     const draft = (await request(app).get(api('/directory/goftino/next?limit=5')).expect(200)).body.draft;
     expect(draft).toEqual({ urls: ['https://a-shop.ir/', 'https://b-shop.ir/'], provider: 'goftino' });
     expect((await db.query('SELECT * FROM widget_bridge_messages')).rows).toHaveLength(0);
-    await request(app).get(api('/directory/gapify/next?limit=5')).expect(409);
+    await request(app).get(api('/directory/tidio/next?limit=5')).expect(409);
     await request(app).get(api('/directory/goftino/next?limit=501')).expect(400);
   });
   it('sends a whole list in one automatic campaign and keeps failed sites in their own list to send again', async () => {
@@ -636,7 +636,7 @@ describe('imported directory lists', () => {
     const send = (mode: string, clientBatchId = randomUUID()) => request(app).post(api('/directory/goftino/send')).send({ mode, clientBatchId });
     expect((await send('new').expect(409)).body.error).toBe('directory_message_required');
     await request(app).put(api('/directory/goftino/message')).send({ body: 'سلام از وب‌یار' }).expect(200);
-    await request(app).post(api('/directory/gapify/send')).send({ mode: 'new', clientBatchId: randomUUID() }).expect(409);
+    await request(app).post(api('/directory/tidio/send')).send({ mode: 'new', clientBatchId: randomUUID() }).expect(409);
     expect((await send('failed').expect(409)).body.error).toBe('directory_nothing_to_send');
     await send('all').expect(400);
     const id = randomUUID();

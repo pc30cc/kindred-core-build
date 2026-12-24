@@ -1,7 +1,8 @@
 import type { TranslationKey } from '@/i18n';
 import type { BridgeAllowedProvider } from '../../../shared/widgetBridge';
 
-const NAMES: Partial<Record<BridgeAllowedProvider, string>> = { crisp: 'Crisp', raychat: 'Raychat', goftino: 'Goftino' };
+const NAMES: Partial<Record<BridgeAllowedProvider, string>> = { crisp: 'Crisp', raychat: 'Raychat', goftino: 'Goftino',
+  gapify: 'Gapify', chatwoot: 'Chatwoot', muchat: 'Muchat', 'tawk-to': 'Tawk.to', smartsupp: 'Smartsupp' };
 
 /**
  * A provider's label: third-party widgets by name; this platform's own widget

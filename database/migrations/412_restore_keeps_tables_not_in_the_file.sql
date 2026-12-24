@@ -126,6 +126,13 @@ begin
   select coalesce(array_agg(n.name order by n.name), '{}') into _by_row
     from named n where n.oid in (select oid from by_row);
 
+  -- Nothing is written to a replaced table until the restore is done, whichever
+  -- way it is emptied.
+  select string_agg(format('public.%I', e), ', ') into _cols from unnest(_emptied) e;
+  if _cols is not null then
+    execute format('lock table %s in access exclusive mode', _cols);
+  end if;
+
   if 'billing_account_cards' = any (_emptied) then
     select jsonb_agg(to_jsonb(c)) into _cards
       from public.billing_account_cards c

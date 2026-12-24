@@ -541,6 +541,24 @@ suite('331, 331b, 412 — Super Admin → Database (the whole chain, the real ro
                              WHERE tgname IN ('trg_billing_account_payments_archive', 'trg_billing_account_ledger_archive')`)).rows).toEqual([{ e: 'O' }]);
   }, 240_000);
 
+  it('nothing else writes to a replaced table until the restore is done, one a kept table refers to included', async () => {
+    const db = chain.db;
+    const file = await backup();
+    delete file.tables.workspace_ai_model_choice;
+    await db.query('BEGIN');
+    try {
+      await db.query(`SELECT public.admin_restore_database($1, $2)`, [admin, JSON.stringify(file)]);
+      const { rows } = await db.query<{ t: string }>(
+        `SELECT relation::regclass::text AS t FROM pg_locks
+          WHERE pid = pg_backend_pid() AND locktype = 'relation' AND mode = 'AccessExclusiveLock'`);
+      const locked = rows.map((r) => r.t);
+      expect(locked).toEqual(expect.arrayContaining(['workspaces', 'contacts']));
+      expect(locked).not.toContain('workspace_ai_model_choice');
+    } finally {
+      await db.query('ROLLBACK');
+    }
+  }, 120_000);
+
   it('money a file from before it does not hold stays, and is archived with a workspace that goes', async () => {
     const db = chain.db;
     const file = await backup();

@@ -33,6 +33,7 @@ import { entitlementsForEdition, isChannelAllowedInEdition, isCurrencyAllowedInE
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
 import { adminAssignmentEnd } from '../../shared/planAssignment.js';
 import { readForRecord, recordAdminChange } from '../services/auditLog.js';
+import { readRows } from '../lib/pagedRows.js';
 import { AI_CREDIT_LIMIT_KEY, AI_CREDIT_NOT_UNLIMITED, FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
 import { publicConversationBasis } from '../services/ai/conversationPricing.js';
 import { PLAN_COLUMNS_305, PRICING_GROUPS, pricingGroupOf } from '../../shared/pricingGroup.js';
@@ -943,14 +944,18 @@ plansRouter.post('/admin/revoke', async (req, res) => {
 plansRouter.get('/admin/subscriptions', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { data, error } = await supabase
+  // Every one: the assign form on Super Admin → Plans reads from this list
+  // whether a plan runs that it would replace.
+  const { data, error } = await readRows((from, to) => supabase
     .from('workspace_subscriptions')
     .select('*')
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .order('id')
+    .range(from, to));
   if (error) return res.status(500).json({ error: 'Request failed' });
 
   type SubscriptionListRow = { plan_id?: string | null } & Record<string, unknown>;
-  const rows = (data || []) as SubscriptionListRow[];
+  const rows = data as SubscriptionListRow[];
   const planIds = [...new Set(rows.map((sub) => sub.plan_id).filter((id): id is string => !!id))];
   const { data: plans, error: plansError } = planIds.length
     ? await supabase.from('billing_plans').select('id, name, slug').in('id', planIds)

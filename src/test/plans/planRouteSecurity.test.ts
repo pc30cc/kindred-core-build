@@ -10,6 +10,7 @@ vi.mock('@supabase/supabase-js', () => ({
         select: () => b,
         eq: () => b,
         order: () => b,
+        range: async () => ({ data: [], error: null }),
         limit: async () => ({ data: [], error: null }),
         maybeSingle: async () => ({ data: null, error: null }),
         then: undefined,

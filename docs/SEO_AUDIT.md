@@ -334,6 +334,12 @@ server/index.ts (Backend API process)
   in `seo_rank_check_times`, so a keyword (or its website) removed and added
   again waits for the rest of the hour by hand and for the rest of the plan's
   interval on the schedule.
+- **Another keyword in the place of one waits for its turn.** Within the plan's
+  interval the schedule asks for no more keywords of a website than the plan
+  tracks (`seo_rank_tracking_max_keywords`, desktop and mobile counted apart),
+  so a keyword that takes the place of one already checked has its first check
+  when the interval of the oldest check ends, or at once by hand. A keyword
+  that stays on the list is not counted again: it keeps its own interval.
 - **Only what the plan in force covers is checked.** Before each vendor call
   the workspace's `seo` and `seo_rank_tracking` modules and its
   `seo_rank_tracking_max_keywords` are read: without them nothing is asked,

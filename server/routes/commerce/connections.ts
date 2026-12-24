@@ -13,7 +13,6 @@ import { authorizeWorkspaceAccess } from '../../lib/workspaceAuth.js';
 import { checkModuleAccess } from '../../middleware/featureGating.js';
 import {
   disconnectConnection,
-  rotateConnectionCredential,
   updateConnectionPermissions,
 } from '../../services/commerce/lifecycle.js';
 import { runCapabilityHandshake } from '../../services/commerce/pairing.js';
@@ -156,19 +155,16 @@ commerceConnectionsRouter.post('/:workspaceId/commerce/connections/:connectionId
   }
 });
 
+/**
+ * A connection's key is made while the store pairs and lives on both sides;
+ * nothing delivers another one to a paired store. A new key therefore means
+ * disconnecting the store and pairing it again, and this route, which older
+ * open panels still offer, changes nothing and says so.
+ */
 commerceConnectionsRouter.post('/:workspaceId/commerce/connections/:connectionId/rotate', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
-  try {
-    // The new secret is not returned here — rotation happens plugin-side
-    // through a fresh pairing-style credential push, this endpoint only
-    // invalidates the old one. (Full re-pairing UX is documented as a
-    // known limitation — see the engineering report.)
-    await rotateConnectionCredential(serverConfigOf(req), req.params.workspaceId, req.params.connectionId, auth.userId);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(400).json({ error: 'rotate_failed' });
-  }
+  res.status(409).json({ error: 'repair_required' });
 });
 
 /** Manual "check connection" for a direct (never-polled) store: once a minute, across replicas. */

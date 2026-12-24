@@ -12561,7 +12561,6 @@ const en = {
       actions: {
         test: 'Test connection',
         sync: 'Sync now',
-        rotate: 'Rotate credentials',
         disconnect: 'Disconnect',
         disconnectConfirm: 'Disconnect this store from {{brandPlugin}}?',
       },

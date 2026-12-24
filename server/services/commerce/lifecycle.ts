@@ -1,21 +1,16 @@
 /**
- * Connection lifecycle: disconnect, revoke, rotate. See
+ * Connection lifecycle: disconnect and revoke. See
  * docs/commerce/SECURITY.md and spec §54 (disconnect semantics) — revoking
  * an installation immediately loses Commerce Gateway access; historical
  * conversations/audit data are never deleted.
  */
-import { randomBytes } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { setInstallationStatus } from '../plugins/state.js';
-import { revokeInstallationSecrets, rotateInstallationSecret } from './credentials.js';
+import { revokeInstallationSecrets } from './credentials.js';
 import { writeCommerceAudit } from './audit.js';
 import { getConnectionForWorkspace } from './gateway.js';
 import { publishCacheInvalidation } from '../../lib/cacheBus.js';
-
-function base64url(input: Buffer): string {
-  return input.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
 
 export async function disconnectConnection(
   config: ServerConfig,
@@ -58,32 +53,6 @@ export async function disconnectConnection(
     entityType: 'commerce_connection',
     entityId: connectionId,
   });
-}
-
-export async function rotateConnectionCredential(
-  config: ServerConfig,
-  workspaceId: string,
-  connectionId: string,
-  userId: string,
-): Promise<{ installationSecret: string }> {
-  const connection = await getConnectionForWorkspace(config, workspaceId, connectionId);
-  if (!connection) throw new Error('connection not found');
-
-  const newSecret = base64url(randomBytes(32));
-  await rotateInstallationSecret(config, connection.installation_id, newSecret);
-
-  const sb = getServiceClient(config);
-  await sb.from('commerce_connections').update({ rotated_at: new Date().toISOString() }).eq('id', connectionId);
-
-  await writeCommerceAudit(config, {
-    workspaceId,
-    userId,
-    action: 'commerce.connection.credential_rotated',
-    entityType: 'commerce_connection',
-    entityId: connectionId,
-  });
-
-  return { installationSecret: newSecret };
 }
 
 export async function updateConnectionPermissions(

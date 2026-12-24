@@ -12540,7 +12540,6 @@ const fa: TranslationKeys = {
       actions: {
         test: 'تست اتصال',
         sync: 'همگام‌سازی اکنون',
-        rotate: 'چرخش کلید امنیتی',
         disconnect: 'قطع اتصال',
         disconnectConfirm: 'اتصال این فروشگاه به {{brand}} قطع شود؟',
       },

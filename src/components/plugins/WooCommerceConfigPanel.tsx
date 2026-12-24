@@ -273,9 +273,6 @@ export function WooCommerceConfigPanel({ workspaceId }: { workspaceId: string })
         <Button variant="outline" disabled={!!busyAction} onClick={() => runAction(t('plugins.woocommerce.actions.sync'), 'sync')}>
           {t('plugins.woocommerce.actions.sync')}
         </Button>
-        <Button variant="outline" disabled={!!busyAction} onClick={() => runAction(t('plugins.woocommerce.actions.rotate'), 'rotate')}>
-          {t('plugins.woocommerce.actions.rotate')}
-        </Button>
         <Button
           variant="destructive"
           disabled={!!busyAction}

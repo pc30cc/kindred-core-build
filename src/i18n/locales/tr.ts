@@ -12542,7 +12542,6 @@ const tr: TranslationKeys = {
       actions: {
         test: 'Bağlantıyı test et',
         sync: 'Şimdi eşitle',
-        rotate: 'Kimlik bilgilerini yenile',
         disconnect: 'Bağlantıyı kes',
         disconnectConfirm: 'Bu mağazanın {{brandPlugin}} bağlantısı kesilsin mi?',
       },

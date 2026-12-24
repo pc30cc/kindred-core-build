@@ -29,7 +29,6 @@ const edition = { current: 'iran' as 'iran' | 'international' };
 vi.mock('../../../server/services/platformRegion.js', () => ({ getPlatformEditionOrNull: async () => edition.current }));
 vi.mock('../../../server/services/commerce/lifecycle.js', () => ({
   disconnectConnection: async () => {},
-  rotateConnectionCredential: async () => {},
   updateConnectionPermissions: async (_c: unknown, _ws: string, _id: string, _u: string, patch: Record<string, boolean>) => { permissionUpdates.push(patch); },
 }));
 vi.mock('../../../server/services/commerce/sync.js', () => ({
@@ -103,6 +102,15 @@ describe('POST …/test (Check connection)', () => {
     expect(statuses.slice(0, 6)).toEqual([200, 200, 200, 200, 200, 200]);
     expect(statuses.slice(6)).toEqual([429, 429]);
     expect(handshakes).toHaveLength(6);
+  });
+});
+
+describe('a new key means pairing again', () => {
+  it('the route says so and leaves the store as it is', async () => {
+    const res = await request(app()).post(`/api/workspaces/${WS}/commerce/connections/woo-a/rotate`);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'repair_required' });
+    expect(db.ops).toEqual([]);
   });
 });
 

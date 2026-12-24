@@ -40,7 +40,6 @@ vi.mock('../../../server/services/commerce/credentials.js', () => ({
   storeInstallationSecret: async () => {},
   readInstallationSecret: async () => null,
   revokeInstallationSecrets: async () => { ended.push('secrets'); },
-  rotateInstallationSecret: async () => 'x',
 }));
 vi.mock('../../../server/services/commerce/audit.js', () => ({ writeCommerceAudit: async () => { ended.push('audit'); } }));
 

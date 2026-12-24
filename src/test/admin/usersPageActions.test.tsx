@@ -1,0 +1,180 @@
+/**
+ * Super Admin → Users:
+ *   - the row's keyboard shortcut is the row's own: Enter on its copy button
+ *     copies;
+ *   - saving a user writes the phone only when the admin changed it from what
+ *     the form opened with, and the field waits for the number to be read;
+ *   - a deletion that ends after the admin left the page leaves them where
+ *     they are;
+ *   - the plan card: a plan that could not be read is no "no subscription",
+ *     and a paid period shows its start.
+ */
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { I18nProvider } from '@/i18n';
+import en from '@/i18n/locales/en';
+import { publicSubscription } from '../../../server/services/billing/effectiveEntitlements';
+
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() }));
+const waiting = vi.hoisted(() => ({ finish: (_: unknown) => {} }));
+vi.mock('@/lib/toast', () => ({ toast }));
+vi.mock('@/components/admin/UserBillingAccountsCard', () => ({ default: () => null }));
+vi.mock('@/features/phone-verification/AdminPhoneVerificationCard', () => ({ AdminPhoneVerificationCard: () => null }));
+vi.mock('@/lib/adminUserDeletion', () => ({
+  adminGetUserDeletionStatus: vi.fn(),
+  waitForUserDeletion: () => new Promise((r) => { waiting.finish = r; }),
+}));
+
+import AdminUsersPage from '@/pages/admin/UsersPage';
+
+const ID = '11111111-1111-4111-8111-111111111111';
+const WS = '22222222-2222-4222-8222-222222222222';
+const u = en.admin.users;
+const PROFILE = { id: ID, email: 'user@test.local', full_name: 'Some User', company_name: null, website_domain: null, preferred_locale: 'en', created_at: '2026-01-01T00:00:00Z' };
+
+let calls: string[] = [];
+let phone: Promise<unknown>;
+let plan: () => Response;
+const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'Content-Type': 'application/json' } });
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+});
+beforeEach(() => {
+  calls = [];
+  phone = Promise.resolve({ phone: '+905551112233', country: 'TR', verified: true });
+  plan = () => json({ plan: null, subscription: null });
+  for (const f of Object.values(toast)) f.mockReset();
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    const path = String(url).replace(/^.*?\/api\//, '/').replace(/\?.*$/, '');
+    // The sign-in state is read with a POST.
+    if (path === '/admin/user-status') return json({});
+    if (method !== 'GET') { calls.push(`${method} ${path}`); return json({ success: true }); }
+    if (path === '/admin/management/users/count') return json({ count: 1 });
+    if (path === '/admin/management/users') return json({ profiles: [PROFILE], users: [PROFILE] });
+    if (path === `/admin/management/users/${ID}`) return json({ profile: PROFILE, workspaces: [{ id: WS, name: 'Acme', slug: 'acme', role: 'owner' }], roles: [] });
+    if (path.endsWith('/phone-verification')) return json(await phone);
+    if (path.endsWith('/roles')) return json({ roles: [] });
+    if (path === `/plans/workspace/${WS}`) return plan();
+    if (path.startsWith('/plans/admin')) return json({ plans: [] });
+    return json({});
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
+let go: (to: string) => void;
+function Where() {
+  go = useNavigate();
+  const { pathname, search } = useLocation();
+  return <output data-testid="where">{pathname + search}</output>;
+}
+function open(path: string) {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <I18nProvider initialLocale="en" initialTranslations={en}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/admin/users" element={<AdminUsersPage />} />
+            <Route path="*" element={<p>elsewhere</p>} />
+          </Routes>
+          <Where />
+        </MemoryRouter>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+const where = () => screen.getByTestId('where').textContent;
+
+it('Enter on the copy button is the button\'s, Enter on the row opens the user', async () => {
+  open('/admin/users');
+  const copy = await screen.findByRole('button', { name: u.copy });
+  // Not prevented: the browser goes on to click the button.
+  expect(fireEvent.keyDown(copy, { key: 'Enter' })).toBe(true);
+  expect(where()).toBe('/admin/users');
+  fireEvent.keyDown(copy.closest('tr')!, { key: 'Enter' });
+  await waitFor(() => expect(where()).toBe(`/admin/users?user=${ID}`));
+});
+
+describe('the phone in the edit form', () => {
+  const phoneField = (dialog: HTMLElement) =>
+    within(dialog).getByText(u.phoneNumber).parentElement!.querySelector('input')!;
+  const edit = async () => {
+    fireEvent.click((await screen.findAllByRole('button', { name: u.editUser }))[0]);
+    return screen.findByRole('dialog');
+  };
+
+  it('opened before the number was read: not editable until it is, and saving leaves it alone', async () => {
+    let answer = (_: unknown) => {};
+    phone = new Promise((r) => { answer = r; });
+    open(`/admin/users?user=${ID}`);
+    const dialog = await edit();
+    expect(phoneField(dialog)).toBeDisabled();
+    await act(async () => { answer({ phone: '+905551112233', country: 'TR', verified: true }); });
+    await waitFor(() => expect(phoneField(dialog)).toBeEnabled());
+    expect(phoneField(dialog).value).toBe('+905551112233');
+    fireEvent.click(within(dialog).getByRole('button', { name: u.saveChanges }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.userUpdated));
+    expect(calls).toEqual([`PATCH /admin/users/${ID}/profile`]);
+  });
+
+  it('cleared by the admin: removed', async () => {
+    open(`/admin/users?user=${ID}`);
+    await screen.findAllByText(PROFILE.full_name);
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    const dialog = await edit();
+    expect(phoneField(dialog).value).toBe('+905551112233');
+    fireEvent.change(phoneField(dialog), { target: { value: '' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: u.saveChanges }));
+    await waitFor(() => expect(calls).toEqual([`PATCH /admin/users/${ID}/profile`, `DELETE /admin/users/${ID}/phone`]));
+  });
+});
+
+it('a deletion that ends after the admin left does not take them back', async () => {
+  open(`/admin/users?user=${ID}`);
+  fireEvent.keyDown(await screen.findByRole('button', { name: u.moreActions }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: u.deleteUser }));
+  const dialog = await screen.findByRole('alertdialog');
+  fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: PROFILE.email } });
+  fireEvent.click(within(dialog).getByRole('button', { name: u.deleteUser }));
+  await waitFor(() => expect(calls).toHaveLength(1));
+  act(() => go('/admin/other'));
+  await screen.findByText('elsewhere');
+  await act(async () => { waiting.finish({ state: 'deleted' }); });
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith(u.deleteUserSuccess));
+  expect(where()).toBe('/admin/other');
+});
+
+describe('the plan card', () => {
+  const openPlans = async () => {
+    open(`/admin/users?user=${ID}`);
+    fireEvent.mouseDown(await screen.findByRole('tab', { name: new RegExp(u.tabWorkspaces) }));
+    return screen.findByRole('button', { name: u.changePlan });
+  };
+
+  it('a plan that could not be read: says so, offers a retry, no plan change', async () => {
+    plan = () => json({ error: 'plan_status_unavailable' }, 503);
+    const change = await openPlans();
+    expect(await screen.findByText(u.planLoadFailed)).toBeInTheDocument();
+    expect(screen.queryByText(u.noActiveSub)).toBeNull();
+    expect(change).toBeDisabled();
+    plan = () => json({ plan: { id: 'p', name: 'Startup', slug: 'startup' }, subscription: { status: 'active', plan_id: 'p' } });
+    fireEvent.click(screen.getByRole('button', { name: en.common.retry }));
+    expect(await screen.findByText('Startup')).toBeInTheDocument();
+    expect(change).toBeEnabled();
+  });
+
+  it('a paid period shows its start, also after a trial', async () => {
+    const row = {
+      status: 'active', plan_id: 'p', trial_end: '2026-05-01T00:00:00Z',
+      current_period_start: '2026-06-01T12:00:00Z', current_period_end: '2027-06-01T12:00:00Z',
+    };
+    plan = () => json({ plan: { id: 'p', name: 'Startup', slug: 'startup' }, subscription: publicSubscription(row) });
+    await openPlans();
+    const label = await screen.findByText(u.periodStart);
+    expect(label.parentElement!.textContent).toContain('2026-06-01');
+    expect(screen.queryByText(u.trialEnd)).toBeNull();
+  });
+});

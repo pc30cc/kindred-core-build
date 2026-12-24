@@ -217,24 +217,19 @@ describe('CentrifugoClientProvider — reconnect signaling contract', () => {
     expect(fullReconnectNegotiations()).toHaveLength(0);
   });
 
-  it('asks for a new channel token after the server closed it for a change of rights, and keeps the old one otherwise', async () => {
+  it('comes back with new connection and channel tokens after the server closed it for a change of rights', async () => {
     const { socket } = await connectAndOpen();
     const channelTokens = () => fetchCalls.filter((c) => c.url.includes('/operator-inbox-subscribe')).length;
-    const comeBack = async () => {
-      await vi.advanceTimersByTimeAsync(2_000);
-      await flushMicrotasks(6);
-      const next = MockSocket.instances[MockSocket.instances.length - 1];
-      next.triggerOpen();
-      await flushMicrotasks(12);
-      expect(next.sent.some((f) => f.subscribe)).toBe(true);
-      return next;
-    };
     const before = channelTokens();
-    socket.triggerUnexpectedClose();
-    const second = await comeBack();
-    expect(channelTokens()).toBe(before);
-    second.triggerUnexpectedClose(4100);
-    await comeBack();
+    // The code server/services/realtime/memberConnections.ts closes with.
+    socket.triggerUnexpectedClose(4100);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await flushMicrotasks(6);
+    expect(fullReconnectNegotiations()).toHaveLength(1);
+    const next = MockSocket.instances[MockSocket.instances.length - 1];
+    next.triggerOpen();
+    await flushMicrotasks(12);
+    expect(next.sent.some((f) => f.subscribe)).toBe(true);
     expect(channelTokens()).toBe(before + 1);
   });
 
@@ -301,12 +296,10 @@ describe('CentrifugoClientProvider — reconnect signaling contract', () => {
   });
 
   it('the lightweight reconnect-signal path is unreachable — every genuine reconnect re-negotiates', async () => {
-    // Pinned deliberately. `sendReconnectSignal` and its endpoint still exist,
-    // and the branch that calls them is now dead: it needs
-    // `!mustRefreshDueToFailure`, which only holds on a self-inflicted refresh
-    // rotation, and that same condition skips the call. If someone revives the
-    // token-reuse path this fails, and the multi-node reason it was dropped is
-    // one line up rather than lost in history.
+    // Pinned deliberately. The endpoint still exists for older panels; this
+    // client never calls it. If someone revives the token-reuse path this
+    // fails, and the multi-node reason it was dropped is in renegotiate()
+    // rather than lost in history.
     const { socket } = await connectAndOpen();
     socket.triggerUnexpectedClose();
     await vi.advanceTimersByTimeAsync(2_000);

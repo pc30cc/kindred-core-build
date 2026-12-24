@@ -1,13 +1,12 @@
 /**
- * Polling adapter — the stand-in while this tab has no live transport: the
- * platform is on polling (its setting, a lock, a failover), realtime is
- * switched off, or nothing answered when the tab asked.
+ * Polling adapter — graceful no-op transport.
  *
- * It satisfies the `ClientRealtimeProvider` contract and delivers no pushes.
- * It says so with its status (`open`, reason `POLLING_REASON`), and the Inbox
- * reads again on a timer then (pollFallback.ts). Once the server hands out a
- * live transport again, its subscriptions move to that one (`liveAgain`): a
- * tab opened meanwhile must not stay without live messages until a reload.
+ * When realtime is disabled, the negotiation endpoint is unreachable, or
+ * the chosen primary transport fails to connect, the resolver returns
+ * this adapter. It satisfies the `ClientRealtimeProvider` contract with
+ * no-op subscriptions. Queries with their own refetch interval go on as
+ * before; the Inbox's lists and its open thread have none and are read again
+ * on a timer while no push channel is open (../keepSubscribed.ts).
  */
 
 import type {
@@ -16,38 +15,17 @@ import type {
   RealtimeSubscription,
 } from '../types';
 
-/** The reason an `open` carries when no pushes come with it. */
-export const POLLING_REASON = 'polling_fallback';
-
-/** Keeps `move` until the workspace's transport is live again; answers how to forget it. */
-export type LiveAgain = (move: (provider: ClientRealtimeProvider) => void) => () => void;
-
 export class PollingClientProvider implements ClientRealtimeProvider {
   readonly vendor = 'polling' as const;
 
-  constructor(private readonly liveAgain?: LiveAgain) {}
+  constructor(readonly unsettled?: ClientRealtimeProvider['unsettled']) {}
 
-  async subscribe(channel: string, handlers: RealtimeHandlers): Promise<RealtimeSubscription> {
-    handlers.onStatus?.('open', { reason: POLLING_REASON });
-    let ended = false;
-    let moved = false;
-    let live: RealtimeSubscription | null = null;
-    const forget = this.liveAgain?.((provider) => {
-      if (ended || moved) return;
-      moved = true;
-      // As after any lost connection: what was missed is read again on `open`.
-      handlers.onStatus?.('closed', { reason: 'transport_changed' });
-      void provider.subscribe(channel, handlers)
-        .then((sub) => { if (ended) sub.unsubscribe(); else live = sub; })
-        .catch(() => handlers.onStatus?.('error', { reason: 'transport_changed' }));
-    });
+  async subscribe(_channel: string, handlers: RealtimeHandlers): Promise<RealtimeSubscription> {
+    // Surface an advisory "open" status so UI can render a polling badge if it wants.
+    handlers.onStatus?.('open', { reason: 'polling_fallback' });
     return {
       unsubscribe: () => {
-        if (ended) return;
-        ended = true;
-        forget?.();
-        if (moved) live?.unsubscribe();
-        else handlers.onStatus?.('closed', { reason: POLLING_REASON });
+        handlers.onStatus?.('closed', { reason: 'polling_fallback' });
       },
     };
   }

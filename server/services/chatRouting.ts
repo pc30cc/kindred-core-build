@@ -639,7 +639,7 @@ export function handoffPushStamp(metadata: Record<string, unknown>): string | nu
 /**
  * The AI let go of this conversation and routing gave it to nobody new — it
  * stays with whoever already held it, or waits in the queue — so the phones
- * hear it from here (a conversation routing DID give to someone is
+ * and the web panels hear it from here (a conversation routing DID give to someone is
  * `notifyAssignment`).
  */
 function notifyHandoffOnce(
@@ -653,6 +653,15 @@ function notifyHandoffOnce(
     workspaceId: args.workspaceId,
     conversationId: args.conversationId,
     handoffAt: stamp,
+  });
+  // And the web panel (features/notifications/operatorHandoffAlert.ts). Only
+  // now: before routing ran, the hand-over may still become an assignment.
+  void publishOperatorEvent(config, {
+    kind: 'conversation_updated',
+    conversation_id: args.conversationId,
+    workspace_id: args.workspaceId,
+    actor_id: null,
+    reason: 'handoff_waiting',
   });
   // Remembered on the conversation, so the next visitor message's routing
   // run skips straight past this.

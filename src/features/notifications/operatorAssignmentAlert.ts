@@ -20,7 +20,7 @@ import { useEffect, useRef } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { NotificationPrefs } from '@/lib/notifications-api';
-import { assigneeQueryKey, isWithinQuietHours, notificationIcon } from './operatorBrowserNotification';
+import { holderQueryKey, isBeingWatched, isWithinQuietHours, notificationIcon, type ConversationHolder } from './operatorBrowserNotification';
 import { chimeAllowedByPrefs, playOperatorChime } from './operatorMessageSound';
 
 export interface ConversationEventDetail {
@@ -30,6 +30,7 @@ export interface ConversationEventDetail {
     conversation_id?: string;
     workspace_id?: string;
     actor_id?: string | null;
+    reason?: string | null;
     changes?: { assigned_to?: { from?: string | null; to?: string | null } | null } | null;
   } | null;
 }
@@ -66,24 +67,23 @@ export function assignmentAlertAllowed(prefs: NotificationPrefs | null | undefin
   return !isWithinQuietHours(prefs, now);
 }
 
-/** Keeps the one-conversation assignee cache (resolveAssignee) in step with realtime. */
-export function rememberAssignee(qc: QueryClient, detail: ConversationEventDetail | null | undefined): void {
+/** Events that leave who has a conversation (a person, the AI, the spam box) as it was. */
+const SAME_HOLDER_KINDS: ReadonlySet<string> = new Set(['conversation_seen', 'visitor_read']);
+
+/** Keeps the one-conversation cache (resolveHolder) in step with realtime. */
+export function rememberHolder(qc: QueryClient, detail: ConversationEventDetail | null | undefined): void {
   const workspaceId = detail?.workspaceId ?? detail?.payload?.workspace_id;
   const conversationId = detail?.payload?.conversation_id;
   if (!workspaceId || !conversationId) return;
-  const key = assigneeQueryKey(workspaceId, String(conversationId));
+  if (SAME_HOLDER_KINDS.has(String(detail?.payload?.kind))) return;
+  const key = holderQueryKey(workspaceId, String(conversationId));
   const to = assigneeChange(detail);
-  if (to !== undefined) {
-    qc.setQueryData(key, to);
-  } else if (detail?.payload?.changes && 'assigned_to' in detail.payload.changes) {
-    // "assigned_to changed" without the new value: read it again next time.
+  if (to) {
+    qc.setQueryData<ConversationHolder>(key, (known) => ({ ...known, assigned_to: to }));
+  } else {
+    // Back in the queue, or with the AI, or spam: read again next time.
     qc.removeQueries({ queryKey: key, exact: true });
   }
-}
-
-function isBeingWatched(): boolean {
-  if (typeof document === 'undefined') return false;
-  return document.visibilityState === 'visible' && document.hasFocus();
 }
 
 export function useOperatorAssignmentAlerts(options: {
@@ -105,7 +105,7 @@ export function useOperatorAssignmentAlerts(options: {
       const { workspaceId, viewerId, title, body, openLabel, onOpenConversation } = latest.current;
       if (!detail || !workspaceId) return;
       if (detail.workspaceId && detail.workspaceId !== workspaceId) return;
-      rememberAssignee(qc, detail);
+      rememberHolder(qc, detail);
 
       const conversationId = assignmentForViewer(detail, viewerId);
       if (!conversationId) return;

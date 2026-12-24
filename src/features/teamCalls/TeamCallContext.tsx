@@ -49,9 +49,8 @@ import {
   type ReactNode,
 } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
-import { resolveClientRealtimeProvider } from '@/realtime';
+import { keepSubscribed } from '@/realtime/keepSubscribed';
 import { usePlanAccess } from '@/hooks/useEntitlements';
-import type { RealtimeSubscription } from '@/realtime';
 import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
 import {
@@ -390,71 +389,12 @@ export function TeamCallProvider({
   // ─── The listener: the member's own channel, on the shared connection ───
   useEffect(() => {
     if (!workspaceId || !userId || !listen) return;
-    let disposed = false;
-    let sub: RealtimeSubscription | null = null;
-    let joining = false;
-    let attempt = 0;
-    let retry: ReturnType<typeof setTimeout> | null = null;
     const channel = `ws:${workspaceId}:user:${userId}`;
-
-    const scheduleRetry = () => {
-      if (disposed || retry) return;
-      const delay = Math.min(30_000, 2_000 * 2 ** Math.min(attempt, 4));
-      attempt += 1;
-      retry = setTimeout(() => { retry = null; void join(); }, delay);
-    };
-    const join = async () => {
-      if (disposed || sub || joining) return;
-      joining = true;
-      try {
-        const provider = await resolveClientRealtimeProvider(workspaceId);
-        if (disposed) return;
-        // Polling / disabled: nothing to listen to; a call this member places
-        // is still followed by its own reads. Asked again (this tab's own
-        // memo, no request): the transport may be live again by then.
-        if (provider.vendor === 'polling' || provider.vendor === 'disabled') { scheduleRetry(); return; }
-        // A subscribe that fails on its way (no token yet, the socket not
-        // open) still answers with a handle, after it said so: that handle
-        // never hears a ring and, once kept, nothing joins again (join()
-        // sees a handle). It is dropped and the join tried again instead.
-        let answered = false;
-        let failedOnTheWay = false;
-        const s = await provider.subscribe(channel, {
-          onEvent: (payload) => onEventRef.current(payload as unknown as TeamCallEvent),
-          onStatus: (status) => {
-            if (disposed) return;
-            if (status === 'open') { attempt = 0; failedOnTheWay = false; return; }
-            if (status === 'error' || status === 'closed') {
-              if (!answered) { failedOnTheWay = true; return; }
-              // As the presence channel does: drop the handle and join again.
-              const old = sub;
-              sub = null;
-              try { old?.unsubscribe(); } catch { /* ignore */ }
-              scheduleRetry();
-            }
-          },
-        });
-        answered = true;
-        if (disposed) { s.unsubscribe(); return; }
-        if (failedOnTheWay) {
-          try { s.unsubscribe(); } catch { /* ignore */ }
-          scheduleRetry();
-          return;
-        }
-        sub = s;
-      } catch {
-        scheduleRetry();
-      } finally {
-        joining = false;
-      }
-    };
-    void join();
-    return () => {
-      disposed = true;
-      if (retry) clearTimeout(retry);
-      try { sub?.unsubscribe(); } catch { /* ignore */ }
-      sub = null;
-    };
+    // Polling / disabled: nothing to listen to; a call this member places is
+    // still followed by its own reads.
+    return keepSubscribed(workspaceId, channel, {
+      onEvent: (payload) => onEventRef.current(payload as unknown as TeamCallEvent),
+    }, { vendors: ['centrifugo', 'supabase'] });
   }, [workspaceId, userId, listen]);
 
   // ─── Reads while a call rings or is on ───

@@ -20,16 +20,22 @@ export default function ReceiptPage() {
   const { workspace } = useActiveWorkspace();
   const { t, locale, dir } = useTranslation();
   const [receipt, setReceipt] = useState<LedgerEntry | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ status?: number } | null>(null);
 
   useEffect(() => {
     if (!workspace?.id || !ledgerId) return;
+    let current = true;
+    setReceipt(null);
+    setFailure(null);
     accountBillingApi
       .receipt(workspace.id, ledgerId)
-      .then((r) => setReceipt(r.receipt))
-      .catch((e: { status?: number }) =>
-        setError(e?.status === 404 ? t('billing.account.receipt.notFound') : accountErrorText(e, t)));
-  }, [workspace?.id, ledgerId, t]);
+      .then((r) => { if (current) setReceipt(r.receipt); })
+      .catch((e: { status?: number }) => { if (current) setFailure(e ?? {}); });
+    return () => { current = false; };
+  }, [workspace?.id, ledgerId]);
+  // Put into words here, not where it is read: the texts change while the
+  // page loads (the language, the platform's name), and the answer does not.
+  const error = failure && (failure.status === 404 ? t('billing.account.receipt.notFound') : accountErrorText(failure, t));
 
   const Back = dir === 'rtl' ? ArrowRight : ArrowLeft;
   const back = (

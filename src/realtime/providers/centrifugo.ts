@@ -11,6 +11,21 @@
  * Per-workspace singleton: one WebSocket multiplexes all channel
  * subscriptions in the same browser tab. This avoids opening N sockets
  * when the operator navigates between conversations.
+ *
+ * The rules of its life, all kept below:
+ *   • One connect at a time (`connecting`), one current socket (`conn.ws`);
+ *     whatever another socket still says is ignored.
+ *   • A new socket joins every wanted channel with a NEW channel token. A
+ *     token is used once, right after it was minted, so a channel never
+ *     expires before the next planned rotation and always follows the
+ *     person's rights of the moment.
+ *   • The server taking a channel away (`unsubscribe` push) or the connection
+ *     (`disconnect` push, close) means: get new tokens and join again.
+ *   • A channel that could not be joined is tried again with backoff while the
+ *     socket lives; its subscribers hear 'open' only once it is really held.
+ *   • A 403 is final: that channel is not asked for again on this socket, and
+ *     a refused connection ends. Subscribers hear 'error' with the reason
+ *     'refused' and do not retry either.
  */
 
 import { fetchPlatformPublicConfig } from '@/lib/platformPublicConfig';
@@ -36,8 +51,18 @@ const API_BASE = (RESOLVED_API_BASE as string | undefined) || '';
  */
 const TOKEN_REFRESH_LEAD_MS = 120_000;
 
+/** The soonest a refresh runs: a failed one is tried again this much later. */
+const TOKEN_REFRESH_RETRY_MS = 30_000;
+
 /** Backoff schedule (ms) for socket reconnect attempts. Capped at 30s. */
 const RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+
+/** Backoff schedule (ms) for one channel that could not be joined on a healthy socket. */
+const CHANNEL_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000];
+
+/** A connection, and a channel, held this long starts its backoff over when it is lost. */
+const CONNECTION_STEADY_MS = 10_000;
+const CHANNEL_STEADY_MS = 60_000;
 
 /**
  * Phase 2 — runtime hardening knobs read once per tab from the public
@@ -131,21 +156,11 @@ function jitter(baseMs: number, jitterPct: number): number {
 }
 
 /**
- * Returns true if `id` was already seen on `channel` within the dedupe
- * window — caller should drop the frame. Otherwise records the id and
- * returns false. Bounded ring per channel.
+ * Returns true if `id` was already seen on the channel whose ring this is
+ * within the dedupe window — caller should drop the frame. Otherwise records
+ * the id and returns false. Bounded ring per channel.
  */
-function rememberAndCheckSeen(
-  conn: SharedConnection,
-  channel: string,
-  id: string,
-  window: number,
-): boolean {
-  let ring = conn.seenByChannel.get(channel);
-  if (!ring) {
-    ring = new Map();
-    conn.seenByChannel.set(channel, ring);
-  }
+function rememberAndCheckSeen(ring: Map<string, true>, id: string, window: number): boolean {
   if (ring.has(id)) return true;
   ring.set(id, true);
   // Evict oldest entries beyond the window.
@@ -167,131 +182,64 @@ interface SubscribeResponse {
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 /**
- * Fetch a fresh connection negotiation. Callers pass the real lifecycle
- * stage explicitly — 'refresh' for scheduleTokenRefresh's proactive
- * re-negotiation on a still-healthy socket, 'reconnect' for
- * scheduleReconnect's re-negotiation after the socket actually closed.
- * Independent of the provider's cached negotiation so a long-lived tab
- * never gets stuck on a stale token.
+ * What a token route answered. `refused` (403, or 404 for a conversation that
+ * is not there) is the server's decision about this person's rights today:
+ * final, never asked again in a loop. Everything else that is not an answer
+ * (network, 5xx, 429, a 401 while the session changes) is worth another try.
  */
-async function negotiateConnect(
+type Answer<T> = { kind: 'ok'; body: T } | { kind: 'refused' } | { kind: 'failed' };
+
+async function postRealtime<T>(route: string, body: Record<string, string>): Promise<Answer<T>> {
+  try {
+    const res = await fetch(`${API_BASE}${route}`, {
+      credentials: 'include',
+      method: 'POST',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    if (res.status === 403 || (res.status === 404 && 'conversation_id' in body)) return { kind: 'refused' };
+    if (!res.ok) return { kind: 'failed' };
+    return { kind: 'ok', body: (await res.json()) as T };
+  } catch {
+    return { kind: 'failed' };
+  }
+}
+
+/**
+ * Fetch a fresh connection negotiation. Callers pass the real lifecycle
+ * stage explicitly — 'refresh' for the proactive re-negotiation on a
+ * still-healthy socket, 'reconnect' after an established socket closed,
+ * 'initial' while no CONNECT was ever acknowledged. Independent of the
+ * provider's cached negotiation so a long-lived tab never gets stuck on a
+ * stale token.
+ */
+function negotiateConnect(
   workspaceId: string,
   intent: 'initial' | 'refresh' | 'reconnect',
-): Promise<RealtimeNegotiation | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/realtime/operator-connect`, {
-      credentials: 'include',
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ workspace_id: workspaceId, intent }),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as RealtimeNegotiation;
-  } catch {
-    return null;
-  }
+): Promise<Answer<RealtimeNegotiation>> {
+  return postRealtime('/api/realtime/operator-connect', { workspace_id: workspaceId, intent });
 }
 
 /**
- * Lightweight reconnect telemetry — the "genuine first reconnect with a
- * still-valid token" case. Reports the reconnect to the server WITHOUT
- * negotiating (and thus minting) a new Centrifugo token, since the
- * existing token is about to be reused directly by openSocket(). Fire-
- * and-forget: a failure here must never block or delay the actual
- * reconnect attempt.
+ * A fresh subscription token for one channel. The member's own channel
+ * (`ws:<wsId>:user:<userId>`: colleague calls, team chat) is minted for the
+ * session's user only, so the user id in its name is never sent: asking for
+ * another member's channel answers with this member's, which is not the
+ * channel asked for and is never subscribed (attemptJoin).
  */
-function sendReconnectSignal(workspaceId: string): void {
-  fetch(`${API_BASE}/api/realtime/operator-reconnect-signal`, {
-    credentials: 'include',
-    method: 'POST',
-    headers: JSON_HEADERS,
-    body: JSON.stringify({ workspace_id: workspaceId }),
-  }).catch(() => {
-    /* best-effort telemetry only */
-  });
-}
-
-async function operatorSubscribe(
-  workspaceId: string,
-  conversationId: string,
-): Promise<SubscribeResponse | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/realtime/operator-subscribe`, {
-      credentials: 'include',
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ workspace_id: workspaceId, conversation_id: conversationId }),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as SubscribeResponse;
-  } catch {
-    return null;
-  }
-}
-
-async function operatorInboxSubscribe(workspaceId: string): Promise<SubscribeResponse | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/realtime/operator-inbox-subscribe`, {
-      credentials: 'include',
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ workspace_id: workspaceId }),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as SubscribeResponse;
-  } catch {
-    return null;
-  }
-}
-
-async function operatorVisitorsSubscribe(workspaceId: string): Promise<SubscribeResponse | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/realtime/operator-visitors-subscribe`, {
-      credentials: 'include',
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ workspace_id: workspaceId }),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as SubscribeResponse;
-  } catch {
-    return null;
-  }
-}
-
-async function operatorPresenceSubscribe(workspaceId: string): Promise<SubscribeResponse | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/realtime/operator-presence-subscribe`, {
-      credentials: 'include',
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ workspace_id: workspaceId }),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as SubscribeResponse;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The member's own channel `ws:<wsId>:user:<userId>` (colleague calls,
- * team chat). The server mints its token for the session's user only, so
- * the user id in the name is never sent: asking for another member's
- * channel gets this member's, under a name the client never subscribes.
- */
-async function operatorUserSubscribe(workspaceId: string): Promise<SubscribeResponse | null> {
-  try {
-    const res = await fetch(`${API_BASE}/api/realtime/operator-user-subscribe`, {
-      credentials: 'include',
-      method: 'POST',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ workspace_id: workspaceId }),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as SubscribeResponse;
-  } catch {
-    return null;
+function requestChannelToken(parsed: ParsedChannel): Promise<Answer<SubscribeResponse>> {
+  const workspace = { workspace_id: parsed.workspaceId };
+  switch (parsed.kind) {
+    case 'conversation':
+      return postRealtime('/api/realtime/operator-subscribe', { ...workspace, conversation_id: parsed.conversationId });
+    case 'inbox':
+      return postRealtime('/api/realtime/operator-inbox-subscribe', workspace);
+    case 'operators':
+      return postRealtime('/api/realtime/operator-presence-subscribe', workspace);
+    case 'user':
+      return postRealtime('/api/realtime/operator-user-subscribe', workspace);
+    default:
+      return postRealtime('/api/realtime/operator-visitors-subscribe', workspace);
   }
 }
 
@@ -333,6 +281,8 @@ interface CentrifugoFrame {
   push?: {
     channel?: string;
     pub?: { data?: { type?: string; payload?: Record<string, unknown> } };
+    /** The server took this one channel away; the socket stays open. */
+    unsubscribe?: { code?: number; reason?: string };
     disconnect?: { code?: number; reason?: string };
   };
   [key: string]: unknown;
@@ -341,55 +291,82 @@ interface CentrifugoFrame {
 /** What a caught error may carry (Centrifugo errors add `code`, sockets `reason`). */
 type ErrorLike = { message?: string; reason?: string; code?: number | string } | null | undefined;
 
-/** Per-tab connection cache keyed by ws_url so we share one socket. */
+/** One wanted channel: who listens to it and where it stands. */
+interface ChannelEntry {
+  channel: string;
+  parsed: ParsedChannel;
+  handlers: Set<RealtimeHandlers>;
+  /**
+   * The socket generation on which the server acknowledged this channel
+   * (0: not held). A new socket bumps `generation`, so a value from an older
+   * socket simply stops matching. This is what stops the same channel being
+   * subscribed twice on one socket (Centrifugo answers 105).
+   */
+  subscribedGen: number;
+  /** When it was last acknowledged, and until when its token holds it. */
+  joinedAt: number;
+  expiresAt: number;
+  /** The join in flight: a second caller waits on it instead of sending its own frame. */
+  joining: Promise<void> | null;
+  attempt: number;
+  retryTimer: ReturnType<typeof setTimeout> | null;
+  /**
+   * Phase 2 — message dedupe ring. Bounded by messageDedupeWindow from
+   * platform settings. Plain Map (insertion order) lets us evict the oldest
+   * in O(1) without a separate LRU lib. Released with the entry.
+   */
+  seen: Map<string, true>;
+}
+
+/** The tab's one connection of a workspace. */
 interface SharedConnection {
-  ws: WebSocket;
+  /** The current socket. Null between two of them. */
+  ws: WebSocket | null;
+  /** True from the CONNECT ack of `ws` until it is dropped. */
+  connected: boolean;
+  /**
+   * A connect is under way (negotiation, socket, CONNECT). Set before the
+   * first await and cleared at its end, so nothing arms a second one.
+   */
+  connecting: boolean;
+  /** Settles once the first connect ended, either way. Never rejects. */
   ready: Promise<void>;
+  /** Told when `ws` is dropped: ends the wait for its CONNECT. */
+  onDropped: (() => void) | null;
   nextId: number;
   pending: Record<number, (reply: CentrifugoFrame) => void>;
-  subs: Map<string, Set<RealtimeHandlers>>; // channel → handlers
-  /** Per-channel sub token cache so we can re-subscribe after reconnect. */
-  subTokens: Map<string, { channel: string; token: string; expiresAt: number; refresh: () => Promise<SubscribeResponse | null> }>;
-  closed: boolean;
+  channels: Map<string, ChannelEntry>;
   /** Workspace this connection belongs to (for token refresh). */
   workspaceId: string;
   /** Currently negotiated connection token + expiry (ms epoch). */
   token: string;
   tokenExpiresAt: number;
   wsUrl: string;
-  /** Reconnect bookkeeping. */
+  /** Reconnect bookkeeping. `connectedAt`: when `ws` was acknowledged. */
+  connectedAt: number;
   reconnectAttempt: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   refreshTimer: ReturnType<typeof setTimeout> | null;
-  /** Set true when caller asked to permanently tear down. */
+  /** Set true when the last subscriber left, or the server refused the connection. */
   disposed: boolean;
   /**
    * Monotonic generation counter — incremented every time a NEW socket is
-   * opened. Async tasks (notably `resubscribeAll`) capture the generation
-   * they started with and bail out the moment they detect the live
-   * generation has moved on. This prevents stale resubscribe loops from
-   * spamming `socket_closed` warnings against a connection that has
-   * already been replaced.
+   * opened. Async tasks (notably a channel's join) capture the generation
+   * they started with and start over the moment they detect the live
+   * generation has moved on.
    */
   generation: number;
   /**
-   * Phase 2 — per-channel message dedupe ring. Bounded by
-   * messageDedupeWindow from platform settings. Plain Map (insertion
-   * order) lets us evict the oldest in O(1) without a separate LRU lib.
+   * Set right before refreshConnection() intentionally drops the socket to
+   * rotate onto a freshly-negotiated token. The connect that follows must NOT
+   * negotiate again nor report a real reconnect (nothing was unexpectedly
+   * lost) — consumed (read once, reset to false) by scheduleReconnect's very
+   * next timer callback.
    */
-  seenByChannel: Map<string, Map<string, true>>;
-  /**
-   * Set right before scheduleTokenRefresh() intentionally closes the
-   * socket to rotate onto a freshly-refreshed token. The resulting
-   * onclose → scheduleReconnect() must NOT report this as a real
-   * reconnect (nothing was unexpectedly lost) — consumed (read once,
-   * reset to false) by scheduleReconnect's very next timer callback.
-   */
-  expectingCloseForRefresh: boolean;
+  rotating: boolean;
   /**
    * True once this shared connection has completed at least one successful
-   * Centrifugo CONNECT handshake (sendOnConn(conn, 'connect', ...)
-   * resolving in openSocket's onOpen). This is the ONLY source of truth for
+   * Centrifugo CONNECT handshake. This is the ONLY source of truth for
    * "did a connection ever exist" — token presence, a live WebSocket,
    * onopen firing, or reconnectAttempt are NOT proof, since all of those
    * can happen while the very first CONNECT is still pending or gets
@@ -397,45 +374,37 @@ interface SharedConnection {
    * initial-connection recovery and must emit zero reconnect telemetry.
    */
   everConnected: boolean;
-  /**
-   * Channel → the socket generation on which the server has acknowledged
-   * a `subscribe` for it. A new socket bumps `generation`, so entries from
-   * an older socket simply stop matching — no clearing needed. This is
-   * what stops the same channel being subscribed twice on one socket: the
-   * first connect's resubscribeAll picks up the placeholder that
-   * subscribe() registered before the socket was open, and subscribe()
-   * then must not send its own frame too (Centrifugo answers 105).
-   */
-  subscribedGen: Map<string, number>;
-  /**
-   * Channel → the subscribe() round-trip in flight for it. A second
-   * subscribe() for the same channel (a React effect firing twice, two
-   * hooks on the inbox) waits on this instead of sending a second frame.
-   */
-  inflight: Map<string, Promise<void>>;
 }
 
+/** Keyed by workspace: a new assignment of the socket URL never opens a second one beside the first. */
 const sharedConns = new Map<string, SharedConnection>();
 
-/** Record that the server holds `channel` on the connection's current socket. */
-function markSubscribed(conn: SharedConnection, channel: string): void {
-  conn.subscribedGen.set(channel, conn.generation);
+type Status = Parameters<NonNullable<RealtimeHandlers['onStatus']>>[0];
+
+function tell(entry: ChannelEntry, status: Status, reason?: string): void {
+  // A copy: a subscriber may leave while it is being told.
+  for (const h of [...entry.handlers]) h.onStatus?.(status, reason ? { reason } : undefined);
 }
 
-/** True when `channel` is already subscribed on the live socket. */
-function isSubscribedNow(conn: SharedConnection, channel: string): boolean {
-  return conn.subscribedGen.get(channel) === conn.generation
-    && !conn.closed && !!conn.ws && conn.ws.readyState === 1;
+function tellAll(conn: SharedConnection, status: Status, reason?: string): void {
+  for (const entry of [...conn.channels.values()]) tell(entry, status, reason);
+}
+
+/** True when `entry` is already subscribed on the live socket. */
+function isJoined(conn: SharedConnection, entry: ChannelEntry): boolean {
+  return conn.connected && entry.subscribedGen === conn.generation;
 }
 
 function buildConnection(workspaceId: string, negotiation: RealtimeNegotiation): SharedConnection {
   const conn: SharedConnection = {
-    ws: null as unknown as WebSocket, // assigned by openSocket()
+    ws: null,
+    connected: false,
+    connecting: false,
+    ready: Promise.resolve(),
+    onDropped: null,
     nextId: 1,
     pending: {},
-    subs: new Map(),
-    subTokens: new Map(),
-    closed: false,
+    channels: new Map(),
     workspaceId,
     token: negotiation.token!,
     // Server emits `expires_at` already in epoch milliseconds
@@ -446,76 +415,141 @@ function buildConnection(workspaceId: string, negotiation: RealtimeNegotiation):
     // a steady-state 2s connect/refresh storm against /api/realtime/operator-connect.
     tokenExpiresAt: negotiation.expires_at || Date.now() + 9 * 60_000,
     wsUrl: negotiation.ws_url!,
+    connectedAt: 0,
     reconnectAttempt: 0,
     reconnectTimer: null,
     refreshTimer: null,
     disposed: false,
-    ready: Promise.resolve(),
     generation: 0,
-    seenByChannel: new Map(),
-    subscribedGen: new Map(),
-    inflight: new Map(),
-    expectingCloseForRefresh: false,
+    rotating: false,
     everConnected: false,
   };
   // Phase 2 — kick off the hardening-settings prefetch (non-blocking).
   // First connection on this tab will use defaults; subsequent reconnects
   // pick up the platform-configured values.
-  loadHardening();
-  conn.ready = openSocket(conn);
+  void loadHardening();
+  // The provider has just negotiated this token and address.
+  conn.ready = connect(conn, false);
   return conn;
 }
 
+/** End the connection for good: nobody listens any more, or it was refused. */
+function disposeConnection(conn: SharedConnection): void {
+  conn.disposed = true;
+  if (sharedConns.get(conn.workspaceId) === conn) sharedConns.delete(conn.workspaceId);
+  if (conn.reconnectTimer) { clearTimeout(conn.reconnectTimer); conn.reconnectTimer = null; }
+  for (const entry of conn.channels.values()) {
+    if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
+  }
+  if (conn.ws) dropSocket(conn, conn.ws);
+}
+
 /**
- * Open (or re-open) the underlying WebSocket and perform the Centrifugo
- * `connect` handshake. On success: clears reconnect counters, resubscribes
- * to every channel that was active before the disconnect, and schedules a
- * proactive token refresh.
+ * One connect, from the negotiation (when asked for) to the channels: opens
+ * the socket, performs the Centrifugo `connect` handshake and joins every
+ * wanted channel. Never rejects: whatever ends it early arms the next try.
  */
+async function connect(conn: SharedConnection, negotiate: boolean): Promise<void> {
+  conn.connecting = true;
+  try {
+    if (!negotiate || await renegotiate(conn)) {
+      if (!conn.disposed) await openSocket(conn);
+    }
+  } finally {
+    conn.connecting = false;
+  }
+  if (!conn.connected) {
+    scheduleReconnect(conn);
+    return;
+  }
+  await resubscribeAll(conn);
+}
+
+/**
+ * Fresh connection token and address. Multi-node topology: after any
+ * transport FAILURE the client must ask the backend for a FRESH assignment
+ * instead of retrying the same endpoint — that is how a drained or lost
+ * Centrifugo node hands its clients over without a forced disconnect. In
+ * single-node mode this simply returns the same ws_url.
+ */
+async function renegotiate(conn: SharedConnection): Promise<boolean> {
+  // The memoized resolver must not hand the lost connection's token to a
+  // later connection either. (Imported here: the resolver imports this file.)
+  void import('../resolveClientRealtimeProvider')
+    .then(({ invalidateClientRealtimeCache }) => invalidateClientRealtimeCache(conn.workspaceId))
+    .catch(() => { /* noop */ });
+  // Until a CONNECT was acknowledged there is nothing to "reconnect" to:
+  // every retry before that is initial-connection recovery, never counted as
+  // a reconnect (see `everConnected`).
+  const fresh = await negotiateConnect(conn.workspaceId, conn.everConnected ? 'reconnect' : 'initial');
+  if (conn.disposed) return false;
+  if (fresh.kind === 'refused') {
+    refuseConnection(conn);
+    return false;
+  }
+  if (!applyNegotiation(conn, fresh)) {
+    rtWarn('centrifugo', 'token negotiation failed; will retry', { everConnected: conn.everConnected });
+    return false;
+  }
+  return true;
+}
+
+function applyNegotiation(conn: SharedConnection, fresh: Answer<RealtimeNegotiation>): boolean {
+  if (fresh.kind !== 'ok' || !fresh.body?.token) return false;
+  conn.token = fresh.body.token;
+  // expires_at is already epoch ms from the server — do not scale.
+  conn.tokenExpiresAt = fresh.body.expires_at || Date.now() + 9 * 60_000;
+  if (fresh.body.ws_url) conn.wsUrl = fresh.body.ws_url;
+  return true;
+}
+
+/** The server no longer lets this person connect: said once, not asked again. */
+function refuseConnection(conn: SharedConnection): void {
+  rtWarn('centrifugo', 'connection refused by the server');
+  const entries = [...conn.channels.values()];
+  disposeConnection(conn);
+  for (const entry of entries) tell(entry, 'error', 'refused');
+}
+
+/** Open a socket and wait for its CONNECT. Leaves `conn.connected` set, or the socket dropped. */
 function openSocket(conn: SharedConnection): Promise<void> {
-  conn.closed = false;
-  // Bump the connection generation. Any in-flight async task bound to the
-  // PREVIOUS generation (e.g. a resubscribeAll loop that started against
-  // the old socket and was still running when onclose fired) will compare
-  // its captured generation against this new value and bail out instead
-  // of spamming `socket_closed` errors against the dead socket.
-  conn.generation += 1;
-  conn.ws = new WebSocket(conn.wsUrl);
-  attachSocketHandlers(conn);
-  return new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const onOpen = async () => {
+  return new Promise<void>((resolve) => {
+    // Any in-flight async task bound to the PREVIOUS generation will compare
+    // its captured generation against this new value and start over.
+    conn.generation += 1;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(conn.wsUrl);
+    } catch (err) {
+      rtWarn('centrifugo', 'socket could not be created', { error: String((err as ErrorLike)?.message || err) });
+      resolve();
+      return;
+    }
+    conn.ws = ws;
+    conn.onDropped = resolve;
+    attachSocketHandlers(conn, ws);
+    ws.addEventListener('open', async () => {
+      if (conn.ws !== ws) return;
       try {
         await sendOnConn(conn, 'connect', { token: conn.token, name: 'inbox' });
-        // Authoritative proof a connection now exists — see the field doc
-        // on SharedConnection.everConnected. Set unconditionally on every
-        // successful CONNECT ack, not just the first, so it stays true.
-        conn.everConnected = true;
-        conn.reconnectAttempt = 0;
-        scheduleTokenRefresh(conn);
-        // Re-subscribe to every channel that survived the disconnect.
-        await resubscribeAll(conn);
-        // Notify any waiting handlers that we're back online.
-        conn.subs.forEach((set) => set.forEach((h) => h.onStatus?.('open')));
-        if (!settled) { settled = true; resolve(); }
       } catch (err) {
-        // Surface the real Centrifugo error message so scheduleReconnect
-        // can detect token-related failures and force a re-negotiation.
-        const e = err as ErrorLike | string;
-        const msg = (typeof e === 'object' ? e?.message || e?.reason : undefined) || (typeof e === 'string' ? e : 'connect_failed');
-        if (!settled) { settled = true; reject(new Error(msg)); }
+        // Refused, or no answer: a socket without a CONNECT is of no use, and
+        // left open the server would end it later, over its replacement.
+        rtWarn('centrifugo', 'connect failed', { error: String((err as ErrorLike)?.message || err) });
+        dropSocket(conn, ws);
+        return;
       }
-    };
-    const onErr = () => {
-      if (!settled) { settled = true; reject(new Error('ws_error')); }
-    };
-    conn.ws.addEventListener('open', onOpen, { once: true });
-    conn.ws.addEventListener('error', onErr, { once: true });
+      if (conn.ws !== ws) return;
+      conn.connected = true;
+      conn.everConnected = true;
+      conn.connectedAt = Date.now();
+      scheduleTokenRefresh(conn);
+      resolve();
+    }, { once: true });
   });
 }
 
-function attachSocketHandlers(conn: SharedConnection): void {
-  const ws = conn.ws;
+function attachSocketHandlers(conn: SharedConnection, ws: WebSocket): void {
   // A network that went away closes no socket. The connect reply says how
   // often the server pings: nothing at all for that long and 10 seconds more
   // is a dead socket, whose end is handled now, whenever the browser closes it.
@@ -524,14 +558,13 @@ function attachSocketHandlers(conn: SharedConnection): void {
   const heardFromServer = () => {
     if (silentTimer) clearTimeout(silentTimer);
     silentTimer = pingEveryMs ? setTimeout(() => {
+      if (conn.ws !== ws) return;
       rtWarn('centrifugo', 'no ping from the server');
-      ws.onmessage = null;
-      ws.onclose = null;
-      try { ws.close(); } catch { /* noop */ }
-      onClosed();
+      dropSocket(conn, ws);
     }, pingEveryMs + 10_000) : null;
   };
   ws.onmessage = (ev) => {
+    if (conn.ws !== ws) return;
     heardFromServer();
     const lines = String(ev.data || '').split('\n');
     for (const line of lines) {
@@ -561,434 +594,285 @@ function attachSocketHandlers(conn: SharedConnection): void {
         cb(frame);
         continue;
       }
-      if (frame.push?.pub?.data && frame.push.channel) {
-        const channel = frame.push.channel as string;
-        const data = frame.push.pub.data;
-        const handlersSet = conn.subs.get(channel);
-        if (!handlersSet) continue;
-        if (data?.type === 'message' && data.payload) {
-          const payload = data.payload as unknown as NormalizedMessagePayload;
-          // Phase 2 — message dedupe. Centrifugo can replay a recent push
-          // on resubscribe; drop duplicates by payload.id before fan-out.
-          const { messageDedupeEnabled, messageDedupeWindow } = getHardeningSync();
-          const payloadId = (payload as { id?: unknown } | null)?.id;
-          if (messageDedupeEnabled && payloadId) {
-            if (rememberAndCheckSeen(conn, channel, String(payloadId), messageDedupeWindow)) {
-              continue;
-            }
-          }
-          handlersSet.forEach((h) => h.onMessage?.(payload));
-        } else if (data?.type === 'typing') {
-          handlersSet.forEach((h) => h.onTyping?.(data.payload || {}));
-        } else if (data?.type === 'seen') {
-          handlersSet.forEach((h) => h.onSeen?.(data.payload || {}));
-        } else if (data?.type === 'event' && data.payload) {
-          // Phase 5 — operator-only event envelope.
-          handlersSet.forEach((h) => h.onEvent?.(data.payload as unknown as OperatorEventPayload));
-        }
-        // Unknown envelope types are silently dropped (forward-safe).
+      if (frame.push?.channel) {
+        const entry = conn.channels.get(frame.push.channel);
+        if (!entry) continue;
+        if (frame.push.pub?.data) deliver(entry, frame.push.pub.data);
+        // The channel's token ran out, or the server took the channel away:
+        // the socket stays open and says nothing more about it.
+        else if (frame.push.unsubscribe) channelLost(conn, entry, frame.push.unsubscribe);
       }
-      // Centrifugo server may push a disconnect frame (e.g. on token expiry).
-      // Treat it as a soft signal to refresh the token and reconnect.
+      // Centrifugo server may push a disconnect frame before it closes the
+      // socket. The connect that follows negotiates afresh in every case.
       if (frame.push?.disconnect) {
         rtWarn('centrifugo', 'server disconnect push', {
           code: frame.push.disconnect.code,
           reason: frame.push.disconnect.reason,
         });
-        // Force a fresh negotiation on the next open.
-        conn.tokenExpiresAt = 0;
       }
     }
   };
-  const onClosed = (ev?: CloseEvent) => {
+  ws.onclose = (ev?: CloseEvent) => {
     if (silentTimer) { clearTimeout(silentTimer); silentTimer = null; }
-    conn.closed = true;
-    if (conn.refreshTimer) { clearTimeout(conn.refreshTimer); conn.refreshTimer = null; }
-    // Reject any in-flight commands so callers don't hang forever.
-    const pendingIds = Object.keys(conn.pending);
-    for (const idStr of pendingIds) {
-      const id = Number(idStr);
-      try { conn.pending[id]({ error: { message: 'socket_closed' } }); } catch { /* noop */ }
-      delete conn.pending[id];
-    }
-    // 4000-4499: the server closed it because this person's rights changed
-    // (server/services/realtime/memberConnections.ts). The kept channel tokens
-    // were given by the old rights: every channel asks for a new one.
-    if (ev && ev.code >= 4000 && ev.code < 4500) {
-      conn.subTokens.forEach((entry) => { entry.token = ''; entry.expiresAt = 0; });
-    }
+    if (conn.ws !== ws) return;
     rtDebug('centrifugo', 'socket closed', { code: ev?.code, reason: ev?.reason });
-    conn.subs.forEach((set) => set.forEach((h) => h.onStatus?.('closed')));
-    if (!conn.disposed) scheduleReconnect(conn);
+    dropSocket(conn, ws);
   };
-  ws.onclose = onClosed;
   ws.onerror = () => {
+    if (conn.ws !== ws) return;
     rtWarn('centrifugo', 'socket error');
-    conn.subs.forEach((set) => set.forEach((h) => h.onStatus?.('error')));
+    tellAll(conn, 'error');
     // onclose will follow → reconnect logic runs there.
   };
 }
 
-function scheduleReconnect(conn: SharedConnection): void {
-  if (conn.disposed) return;
-  if (conn.reconnectTimer) return;
-  // If no subscribers remain, there's nothing to reconnect for.
-  if (conn.subs.size === 0) return;
-  const baseDelay = RECONNECT_DELAYS_MS[Math.min(conn.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)];
-  // Phase 6C — multiply base delay by the effective policy multiplier
-  // BEFORE jitter, then cap at 60s (2x the existing 30s cap) so a
-  // misconfigured multiplier can never produce minute-scale stalls.
-  const multiplier = getReconnectBackoffMultiplier();
-  const scaled = Math.min(60_000, baseDelay * multiplier);
-  // Phase 2 — apply ±jitterPct% randomness so a region-wide outage doesn't
-  // produce N tabs reconnecting at the identical millisecond.
-  const { reconnectJitterPct } = getHardeningSync();
-  const delay = jitter(scaled, reconnectJitterPct);
-  conn.reconnectAttempt += 1;
-  rtDebug('centrifugo', 'scheduling reconnect', {
-    attempt: conn.reconnectAttempt,
-    baseDelayMs: baseDelay,
-    multiplier,
-    scaledMs: scaled,
-    delayMs: delay,
-    jitterPct: reconnectJitterPct,
-  });
-  conn.subs.forEach((set) => set.forEach((h) => h.onStatus?.('connecting')));
-  conn.reconnectTimer = setTimeout(async () => {
-    conn.reconnectTimer = null;
-    if (conn.disposed) return;
-    // Decide whether we MUST re-negotiate before opening a new socket.
-    // We don't trust the local `tokenExpiresAt` alone — server clock skew
-    // or a previous server-side rejection of our token can leave us with
-    // a "locally fresh" but server-rejected token, which would loop
-    // forever. Force a re-negotiation when:
-    //   1) the token is at/near expiry by our clock, OR
-    //   2) we've already failed to (re)open the socket at least once —
-    //      the previous failure was almost certainly a token issue at the
-    //      server, even if we think the token is still valid.
-    const localExpired = Date.now() >= conn.tokenExpiresAt - TOKEN_REFRESH_LEAD_MS;
-    // Consume the self-inflicted-close flag exactly once, before anything
-    // below reads it — it must never leak into a later, genuine close.
-    const wasIntentionalRefreshRotation = conn.expectingCloseForRefresh;
-    conn.expectingCloseForRefresh = false;
-    // Multi-node topology: after any transport FAILURE the client must ask
-    // the backend for a FRESH assignment instead of retrying the same
-    // endpoint — that is how a drained or lost Centrifugo node hands its
-    // clients over without a forced disconnect. In single-node mode this
-    // simply returns the same ws_url, so the behaviour is unchanged there.
-    //
-    // A rotation we caused ourselves is not a failure. scheduleTokenRefresh
-    // has just negotiated a fresh token and ws_url and closed the socket on
-    // purpose to pick them up; nothing was lost and no node drained. Without
-    // the second clause that rotation re-negotiates a second time and tags
-    // itself intent:'reconnect', which inflates the reconnect metric with
-    // events the client manufactured — the exact mislabeling the intent
-    // field exists to prevent.
-    const mustRefreshDueToFailure = conn.reconnectAttempt >= 1 && !wasIntentionalRefreshRotation;
-
-    if (!conn.everConnected) {
-      // No successful CONNECT ack has EVER landed on this shared
-      // connection — there is nothing to "reconnect" to yet. Every retry
-      // here is initial-connection recovery: zero reconnect telemetry, and
-      // any required re-negotiation uses 'initial' intent, never
-      // 'reconnect'. WebSocket onopen / a live socket / token presence /
-      // reconnectAttempt are NOT proof a connection previously existed —
-      // only conn.everConnected (set from a successful CONNECT ack) is.
-      if (localExpired || mustRefreshDueToFailure) {
-        try {
-          const { invalidateClientRealtimeCache } = await import('../resolveClientRealtimeProvider');
-          invalidateClientRealtimeCache(conn.workspaceId);
-        } catch { /* noop */ }
-        const fresh = await negotiateConnect(conn.workspaceId, 'initial');
-        if (fresh?.token && fresh.ws_url) {
-          conn.token = fresh.token;
-          conn.tokenExpiresAt = fresh.expires_at || Date.now() + 9 * 60_000;
-          conn.wsUrl = fresh.ws_url;
-          rtDebug('centrifugo', 'initial connection recovery: fresh token negotiated', {
-            expiresInMs: conn.tokenExpiresAt - Date.now(),
-          });
-        } else {
-          rtWarn('centrifugo', 'initial token negotiation failed; will retry');
-          scheduleReconnect(conn);
-          return;
-        }
-      }
-      // No reconnect signal, no intent:'reconnect' — this is still initial
-      // recovery even if the token happened to still look locally valid.
-      try {
-        await openSocket(conn);
-      } catch (err) {
-        const msg = String((err as ErrorLike)?.message || err || '');
-        rtWarn('centrifugo', 'initial connection recovery open failed', { error: msg });
-        if (/token|expired|unauthorized|401/i.test(msg)) {
-          conn.tokenExpiresAt = 0;
-        }
-        // Loop will continue via onclose → scheduleReconnect.
-      }
-      return;
-    }
-
-    // conn.everConnected === true: a previously established connection was
-    // genuinely lost — real reconnect accounting applies from here on.
-    if (localExpired || mustRefreshDueToFailure) {
-      // Bust the per-workspace negotiation cache so we don't get a stale
-      // token handed back from a memoized resolver.
-      try {
-        const { invalidateClientRealtimeCache } = await import('../resolveClientRealtimeProvider');
-        invalidateClientRealtimeCache(conn.workspaceId);
-      } catch { /* noop */ }
-      const fresh = await negotiateConnect(conn.workspaceId, 'reconnect');
-      if (fresh?.token && fresh.ws_url) {
-        conn.token = fresh.token;
-        // expires_at is already epoch ms from the server — do not scale.
-        conn.tokenExpiresAt = fresh.expires_at || Date.now() + 9 * 60_000;
-        conn.wsUrl = fresh.ws_url;
-        rtDebug('centrifugo', 'reconnect: fresh token negotiated', {
-          expiresInMs: conn.tokenExpiresAt - Date.now(),
-          reason: localExpired ? 'local_expired' : 'prior_failure',
-        });
-      } else {
-        rtWarn('centrifugo', 'token refresh failed; will retry');
-        scheduleReconnect(conn);
-        return;
-      }
-    } else if (!wasIntentionalRefreshRotation) {
-      // Genuine first reconnect with a still-valid token: the socket was
-      // unexpectedly lost (network blip, server restart, tab wake) and
-      // we're about to reuse the existing token rather than re-negotiate.
-      // Report it via the lightweight signal so it isn't silently
-      // undercounted — but don't force a token mint just for telemetry.
-      sendReconnectSignal(conn.workspaceId);
-    }
-    // else: this close was self-inflicted by scheduleTokenRefresh's
-    // proactive rotation — nothing was lost, so no reconnect is reported.
-    try {
-      await openSocket(conn);
-    } catch (err) {
-      const msg = String((err as ErrorLike)?.message || err || '');
-      rtWarn('centrifugo', 'reconnect open failed', { error: msg });
-      // If the failure looks like a token problem, mark the local expiry
-      // as past so the NEXT scheduleReconnect cycle definitely re-negotiates.
-      if (/token|expired|unauthorized|401/i.test(msg)) {
-        conn.tokenExpiresAt = 0;
-      }
-      // Loop will continue via onclose → scheduleReconnect.
-    }
-  }, delay);
-}
-
-function scheduleTokenRefresh(conn: SharedConnection): void {
-  if (conn.refreshTimer) { clearTimeout(conn.refreshTimer); conn.refreshTimer = null; }
-  const msUntil = conn.tokenExpiresAt - Date.now() - TOKEN_REFRESH_LEAD_MS;
-  if (msUntil <= 0) return; // No useful expiry — let server pushes drive reconnect.
-  conn.refreshTimer = setTimeout(async () => {
-    conn.refreshTimer = null;
-    if (conn.disposed || conn.closed) return;
-    const fresh = await negotiateConnect(conn.workspaceId, 'refresh');
-    if (!fresh?.token) {
-      rtWarn('centrifugo', 'proactive token refresh failed');
-      // Re-arm so we try again before the existing token actually expires.
-      conn.refreshTimer = setTimeout(() => scheduleTokenRefresh(conn), 30_000);
-      return;
-    }
-    conn.token = fresh.token;
-    // expires_at is already epoch ms from the server — do not scale.
-    conn.tokenExpiresAt = fresh.expires_at || Date.now() + 9 * 60_000;
-    if (fresh.ws_url) conn.wsUrl = fresh.ws_url;
-    // Centrifugo v5 supports in-place connection token refresh via the
-    // `refresh` command — but our backend re-issues full negotiations and
-    // the server-side TTL is generous. Simpler & safer: just rotate the
-    // socket. The reconnect path resubscribes everything atomically.
-    rtDebug('centrifugo', 'rotating socket for token refresh');
-    // Mark this close as self-inflicted so the onclose → scheduleReconnect
-    // path it triggers doesn't report a real reconnect — the token is
-    // already fresh and nothing was unexpectedly lost.
-    conn.expectingCloseForRefresh = true;
-    try { conn.ws.close(); } catch { /* noop */ }
-    // onclose → scheduleReconnect picks up with the fresh token.
-  }, msUntil);
+/** Fan one publication out to the channel's subscribers. */
+function deliver(entry: ChannelEntry, data: { type?: string; payload?: Record<string, unknown> }): void {
+  const handlers = [...entry.handlers];
+  if (data?.type === 'message' && data.payload) {
+    const payload = data.payload as unknown as NormalizedMessagePayload;
+    // Phase 2 — message dedupe. Centrifugo can replay a recent push
+    // on resubscribe; drop duplicates by payload.id before fan-out.
+    const { messageDedupeEnabled, messageDedupeWindow } = getHardeningSync();
+    const payloadId = (payload as { id?: unknown } | null)?.id;
+    if (messageDedupeEnabled && payloadId
+      && rememberAndCheckSeen(entry.seen, String(payloadId), messageDedupeWindow)) return;
+    handlers.forEach((h) => h.onMessage?.(payload));
+  } else if (data?.type === 'typing') {
+    handlers.forEach((h) => h.onTyping?.(data.payload || {}));
+  } else if (data?.type === 'seen') {
+    handlers.forEach((h) => h.onSeen?.(data.payload || {}));
+  } else if (data?.type === 'event' && data.payload) {
+    // Phase 5 — operator-only event envelope.
+    handlers.forEach((h) => h.onEvent?.(data.payload as unknown as OperatorEventPayload));
+  }
+  // Unknown envelope types are silently dropped (forward-safe).
 }
 
 /**
- * Re-issue subscribe commands for every cached subscription. Called on
- * (re)connect. Refreshes per-channel sub tokens if they're expired.
- *
- * Token-expiry handling: if Centrifugo rejects a subscribe with a token-
- * related error (code 109, or any message matching token / expired /
- * unauthorized), we cannot trust the cached subscription token even if
- * our local clock says it's still valid — the server may have rotated
- * keys, the operator's session may have rolled, or the previous refresh
- * call returned a stale cached value. In that case we forcibly invalidate
- * the entry (`expiresAt = 0`), call `entry.refresh()` once to obtain a
- * brand-new token, and retry the subscribe exactly once. If the retry
- * still fails we surface the error and stop — the outer reconnect loop
- * will take over rather than spinning a tight per-channel loop with a
- * dead token.
+ * The end of the current socket, whoever noticed it: its close, its silence, a
+ * CONNECT that failed, a rotation, the last subscriber leaving. Nothing it
+ * says afterwards counts.
  */
+function dropSocket(conn: SharedConnection, ws: WebSocket): void {
+  if (conn.ws !== ws) return;
+  ws.onmessage = null;
+  ws.onclose = null;
+  ws.onerror = null;
+  // Lost right after it connected, again and again: not in a tight loop.
+  if (conn.connected && Date.now() - conn.connectedAt >= CONNECTION_STEADY_MS) conn.reconnectAttempt = 0;
+  conn.ws = null;
+  conn.connected = false;
+  if (conn.refreshTimer) { clearTimeout(conn.refreshTimer); conn.refreshTimer = null; }
+  try { ws.close(); } catch { /* noop */ }
+  // Reject any in-flight commands so callers don't hang forever.
+  const pending = Object.values(conn.pending);
+  conn.pending = {};
+  for (const cb of pending) {
+    try { cb({ error: { message: 'socket_closed' } }); } catch { /* noop */ }
+  }
+  const dropped = conn.onDropped;
+  conn.onDropped = null;
+  dropped?.();
+  if (conn.disposed) return;
+  tellAll(conn, 'closed');
+  scheduleReconnect(conn);
+}
+
+function scheduleReconnect(conn: SharedConnection): void {
+  // While a connect is under way its own end arms the next try; a second one
+  // would open a second socket beside the first.
+  if (conn.disposed || conn.reconnectTimer || conn.connecting || conn.connected) return;
+  // If no subscribers remain, there's nothing to reconnect for.
+  if (conn.channels.size === 0) return;
+  const baseDelay = RECONNECT_DELAYS_MS[Math.min(conn.reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)];
+  const delay = backoff(baseDelay);
+  conn.reconnectAttempt += 1;
+  rtDebug('centrifugo', 'scheduling reconnect', { attempt: conn.reconnectAttempt, baseDelayMs: baseDelay, delayMs: delay });
+  tellAll(conn, 'connecting');
+  conn.reconnectTimer = setTimeout(() => {
+    conn.reconnectTimer = null;
+    if (conn.disposed) return;
+    // A rotation we caused ourselves is not a failure: refreshConnection has
+    // just negotiated a fresh token and ws_url and dropped the socket on
+    // purpose to pick them up; nothing was lost and no node drained. A second
+    // negotiation here would tag itself intent:'reconnect' and inflate the
+    // reconnect metric with events the client manufactured. In every other
+    // case we don't trust the token we hold: the server may have rejected it,
+    // or ended the connection because this person's rights changed.
+    const rotation = conn.rotating && Date.now() < conn.tokenExpiresAt - TOKEN_REFRESH_LEAD_MS;
+    conn.rotating = false;
+    void connect(conn, !rotation);
+  }, delay);
+}
+
+/**
+ * Phase 6C — multiply the base delay by the effective policy multiplier
+ * BEFORE jitter, then cap at 60s so a misconfigured multiplier can never
+ * produce minute-scale stalls. Phase 2 — ±jitterPct% randomness so a
+ * region-wide outage doesn't produce N tabs reconnecting at the identical
+ * millisecond.
+ */
+function backoff(baseDelay: number): number {
+  const scaled = Math.min(60_000, baseDelay * getReconnectBackoffMultiplier());
+  return jitter(scaled, getHardeningSync().reconnectJitterPct);
+}
+
+/**
+ * Plan the rotation: ahead of the first token to run out, the connection's or
+ * a channel's. When that moment has passed already (a refresh that failed, a
+ * token that was nearly spent on arrival) it runs a little later.
+ */
+function scheduleTokenRefresh(conn: SharedConnection): void {
+  if (conn.refreshTimer) { clearTimeout(conn.refreshTimer); conn.refreshTimer = null; }
+  if (!conn.connected) return;
+  let expiresAt = conn.tokenExpiresAt;
+  for (const entry of conn.channels.values()) {
+    if (isJoined(conn, entry)) expiresAt = Math.min(expiresAt, entry.expiresAt);
+  }
+  const msUntil = expiresAt - Date.now() - TOKEN_REFRESH_LEAD_MS;
+  conn.refreshTimer = setTimeout(() => {
+    conn.refreshTimer = null;
+    void refreshConnection(conn);
+  }, Math.max(msUntil, TOKEN_REFRESH_RETRY_MS));
+}
+
+async function refreshConnection(conn: SharedConnection): Promise<void> {
+  const ws = conn.ws;
+  if (!ws || !conn.connected) return;
+  const fresh = await negotiateConnect(conn.workspaceId, 'refresh');
+  // The socket ended meanwhile: its reconnect negotiates for itself.
+  if (conn.ws !== ws) return;
+  if (fresh.kind === 'refused') {
+    refuseConnection(conn);
+    return;
+  }
+  if (!applyNegotiation(conn, fresh)) {
+    rtWarn('centrifugo', 'proactive token refresh failed; will retry');
+    scheduleTokenRefresh(conn);
+    return;
+  }
+  // Centrifugo v5 supports in-place connection token refresh via the
+  // `refresh` command — but our backend re-issues full negotiations and
+  // the server-side TTL is generous. Simpler & safer: just rotate the
+  // socket. The reconnect path rejoins everything with fresh channel tokens.
+  rtDebug('centrifugo', 'rotating socket for token refresh');
+  conn.rotating = true;
+  dropSocket(conn, ws);
+}
+
+/** Join every wanted channel on the socket that has just connected. */
 async function resubscribeAll(conn: SharedConnection): Promise<void> {
-  // Capture the generation we started with. If the socket dies and is
-  // replaced mid-loop, every subsequent iteration becomes a no-op and we
-  // exit quickly. The NEW socket's openSocket will run resubscribeAll
-  // again from scratch — that path is the single source of truth for
-  // recovery on a fresh connection.
-  const startGeneration = conn.generation;
-  const isStale = (): boolean => {
-    if (conn.disposed) return true;
-    if (conn.generation !== startGeneration) return true;
-    if (conn.closed) return true;
-    if (!conn.ws || conn.ws.readyState !== 1) return true;
-    return false;
-  };
+  await Promise.all([...conn.channels.values()].map((entry) => joinChannel(conn, entry)));
+}
 
-  const channels = Array.from(conn.subTokens.keys());
-  for (const channel of channels) {
-    // Hard guard before each network round-trip: if the socket died or
-    // got replaced, abandon the loop instead of marching through every
-    // remaining channel and emitting `socket_closed` per channel.
-    if (isStale()) {
-      rtDebug('centrifugo', 'resubscribe loop aborted — connection stale', {
-        startGeneration,
-        currentGeneration: conn.generation,
-        disposed: conn.disposed,
-        closed: conn.closed,
-        readyState: conn.ws?.readyState,
-        remaining: channels.length - channels.indexOf(channel),
-      });
-      return;
-    }
-    const entry = conn.subTokens.get(channel);
-    if (!entry) continue;
-    // A subscribe() that raced this pass may already hold the channel on
-    // this very socket; a second frame would only earn a 105.
-    if (conn.subscribedGen.get(channel) === startGeneration) continue;
-    let token = entry.token;
-    if (!token || Date.now() >= entry.expiresAt - 30_000) {
-      const fresh = await entry.refresh();
-      if (isStale()) {
-        rtDebug('centrifugo', 'resubscribe loop aborted post-refresh — connection stale', {
-          channel,
-        });
+/** Join `entry` on the live socket, unless it is held already. Never rejects. */
+function joinChannel(conn: SharedConnection, entry: ChannelEntry): Promise<void> {
+  if (entry.joining) return entry.joining;
+  if (!conn.connected || isJoined(conn, entry)) return Promise.resolve();
+  if (entry.retryTimer) { clearTimeout(entry.retryTimer); entry.retryTimer = null; }
+  entry.joining = attemptJoin(conn, entry);
+  return entry.joining;
+}
+
+async function attemptJoin(conn: SharedConnection, entry: ChannelEntry): Promise<void> {
+  try {
+    let tokenRefused = false;
+    // Starts over when the socket was replaced on the way, so the channel is
+    // joined on the one that lives; a socket that is down ends it, and its
+    // successor's connect joins the channel.
+    while (conn.connected && conn.channels.get(entry.channel) === entry) {
+      const generation = conn.generation;
+      const onThisSocket = () => conn.connected && conn.generation === generation;
+
+      const answer = await requestChannelToken(entry.parsed);
+      if (!onThisSocket()) continue;
+      if (conn.channels.get(entry.channel) !== entry) return;
+      const sub = answer.kind === 'ok' ? answer.body : null;
+      if (answer.kind === 'refused' || (sub?.token && sub.channel !== entry.channel)) {
+        rtWarn('centrifugo', 'channel refused', { channel: entry.channel });
+        tell(entry, 'error', 'refused');
         return;
       }
-      if (!fresh?.token || !fresh.channel) {
-        rtWarn('centrifugo', 'sub token refresh failed', { channel });
-        continue;
-      }
-      token = fresh.token;
-      entry.token = fresh.token;
-      // Server emits epoch ms — do not scale (see buildConnection note).
-      entry.expiresAt = fresh.expires_at || Date.now() + 9 * 60_000;
-    }
-    // Checked again after the token refresh above: subscribe() may have
-    // subscribed the channel while that request was out.
-    if (conn.subscribedGen.get(channel) === startGeneration) continue;
-    try {
-      await sendOnConn(conn, 'subscribe', { channel, token });
-      markSubscribed(conn, channel);
-    } catch (err) {
-      const e = err as ErrorLike;
-      const code = Number(e?.code) || 0;
-      const msg = String(e?.message || '');
-      // socket_closed / socket_not_open here means the underlying socket
-      // died DURING the resubscribe pass. Don't log per-channel — bail
-      // out of the loop. The reconnect path (onclose → scheduleReconnect)
-      // already owns recovery and will run resubscribeAll again on the
-      // next successful open.
-      if (/socket_closed|socket_not_open/i.test(msg)) {
-        rtDebug('centrifugo', 'resubscribe loop aborted — socket died mid-pass', {
-          channel,
-          message: msg,
-        });
+      if (!sub?.token || sub.vendor !== 'centrifugo') {
+        retryChannel(conn, entry, 'subscribe_token_unavailable');
         return;
       }
-      // Already-subscribed is BENIGN. Centrifugo emits this when the same
-      // channel is in our local subTokens map AND the server still has the
-      // subscription from a previous open that didn't reach onclose on our
-      // side. Treat it as success and move on — do NOT fail the channel,
-      // do NOT close the socket, do NOT mark inbox as error.
-      const isAlreadySubscribed =
-        code === 105 || /already\s*subscribed/i.test(msg);
-      if (isAlreadySubscribed) {
-        markSubscribed(conn, channel);
-        rtDebug('centrifugo', 're-subscribe: already subscribed (idempotent)', { channel });
-        continue;
-      }
-      const isTokenError =
-        code === 109 || /token|expired|unauthorized|401/i.test(msg);
-
-      if (!isTokenError) {
-        rtWarn('centrifugo', 're-subscribe failed', { channel, error: msg, code });
-        continue;
-      }
-
-      // Token-expired path: invalidate the cached entry hard, refresh
-      // once, retry the subscribe exactly once. This breaks the tight
-      // loop where the cached (but server-rejected) token kept being
-      // re-sent on every reconnect cycle.
-      rtDebug('centrifugo', 're-subscribe token expired; forcing refresh', {
-        channel,
-        code,
-        message: msg,
-      });
-      entry.expiresAt = 0;
-      entry.token = '';
-
-      const retryFresh = await entry.refresh();
-      if (isStale()) {
-        rtDebug('centrifugo', 'resubscribe loop aborted before token-retry — connection stale', {
-          channel,
-        });
-        return;
-      }
-      if (!retryFresh?.token || !retryFresh.channel) {
-        rtWarn('centrifugo', 'sub token forced refresh failed', { channel });
-        continue;
-      }
-      entry.token = retryFresh.token;
-      // Server emits epoch ms — do not scale.
-      entry.expiresAt = retryFresh.expires_at || Date.now() + 9 * 60_000;
 
       try {
-        await sendOnConn(conn, 'subscribe', { channel, token: retryFresh.token });
-        markSubscribed(conn, channel);
-        rtDebug('centrifugo', 're-subscribe succeeded after token refresh', { channel });
-      } catch (retryErr) {
-        const re = retryErr as ErrorLike;
-        const reMsgEarly = String(re?.message || '');
-        if (/socket_closed|socket_not_open/i.test(reMsgEarly)) {
-          rtDebug('centrifugo', 'resubscribe retry aborted — socket died', {
-            channel,
-            message: reMsgEarly,
-          });
+        await sendOnConn(conn, 'subscribe', { channel: entry.channel, token: sub.token });
+      } catch (err) {
+        if (!onThisSocket()) continue;
+        const code = Number((err as ErrorLike)?.code) || 0;
+        const msg = String((err as ErrorLike)?.message || err);
+        // Already-subscribed is BENIGN: the server holds the channel for us.
+        if (code !== 105 && !/already\s*subscribed/i.test(msg)) {
+          // A token the server does not take gets one immediate replacement.
+          if (!tokenRefused && (code === 109 || /token|expired|unauthorized|401/i.test(msg))) {
+            tokenRefused = true;
+            continue;
+          }
+          retryChannel(conn, entry, msg);
           return;
         }
-        // Same idempotency rule on retry — server may have accepted the
-        // first subscribe between the rejection and our retry.
-        const reCode = Number(re?.code) || 0;
-        const reMsg = String(re?.message || '');
-        if (reCode === 105 || /already\s*subscribed/i.test(reMsg)) {
-          markSubscribed(conn, channel);
-          rtDebug('centrifugo', 're-subscribe retry: already subscribed (idempotent)', { channel });
-          continue;
-        }
-        rtWarn('centrifugo', 're-subscribe failed after forced refresh', {
-          channel,
-          error: re?.message,
-          code: re?.code,
-        });
-        // Surface to the outer reconnect path: clear the entry so the
-        // next openSocket cycle re-negotiates from scratch instead of
-        // hammering with the same dead state.
-        entry.expiresAt = 0;
-        entry.token = '';
       }
+      if (!onThisSocket()) continue;
+      if (conn.channels.get(entry.channel) !== entry) {
+        // Everyone left while the subscribe was out. Whoever came back since
+        // has a join of their own, which keeps the channel.
+        if (!conn.channels.has(entry.channel)) leaveChannel(conn, entry.channel);
+        return;
+      }
+      entry.subscribedGen = generation;
+      entry.joinedAt = Date.now();
+      // Server emits epoch ms — do not scale (see buildConnection note).
+      entry.expiresAt = sub.expires_at || Date.now() + 9 * 60_000;
+      scheduleTokenRefresh(conn);
+      tell(entry, 'open');
+      return;
     }
+  } finally {
+    entry.joining = null;
   }
+}
+
+/** The channel is not held while the socket is healthy: join it again after a while. */
+function retryChannel(conn: SharedConnection, entry: ChannelEntry, reason: string): void {
+  const base = CHANNEL_RETRY_DELAYS_MS[Math.min(entry.attempt, CHANNEL_RETRY_DELAYS_MS.length - 1)];
+  entry.attempt += 1;
+  rtWarn('centrifugo', 'channel not joined; will retry', { channel: entry.channel, error: reason, attempt: entry.attempt });
+  if (entry.retryTimer) clearTimeout(entry.retryTimer);
+  entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = null;
+    void joinChannel(conn, entry);
+  }, backoff(base));
+  tell(entry, 'error', reason);
+}
+
+/** The server took a held channel away: get a new token and join it again. */
+function channelLost(conn: SharedConnection, entry: ChannelEntry, push: { code?: number; reason?: string }): void {
+  if (!isJoined(conn, entry)) return;
+  rtDebug('centrifugo', 'channel taken away by the server', { channel: entry.channel, code: push.code, reason: push.reason });
+  entry.subscribedGen = 0;
+  if (Date.now() - entry.joinedAt < CHANNEL_STEADY_MS) {
+    // Lost right after it was joined: not in a tight loop.
+    retryChannel(conn, entry, 'unsubscribed');
+    return;
+  }
+  entry.attempt = 0;
+  tell(entry, 'closed', 'unsubscribed');
+  void joinChannel(conn, entry);
+}
+
+/** Best-effort unsubscribe; the socket may already be closed. */
+function leaveChannel(conn: SharedConnection, channel: string): void {
+  if (conn.connected) sendOnConn(conn, 'unsubscribe', { channel }).catch(() => {});
 }
 
 function sendOnConn(conn: SharedConnection, key: string, body: Record<string, unknown>): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    if (conn.closed || conn.ws.readyState !== 1) return reject(new Error('socket_not_open'));
+    const ws = conn.ws;
+    if (!ws || ws.readyState !== 1) return reject(new Error('socket_not_open'));
     // Phase 2 — hard cap on in-flight pending callbacks. Prevents the
     // pending map from growing unboundedly during a long-running server
     // hang where replies never arrive. Drop the oldest entry (it would
@@ -1020,7 +904,7 @@ function sendOnConn(conn: SharedConnection, key: string, body: Record<string, un
       else resolve(reply?.[key] ?? {});
     };
     try {
-      conn.ws.send(JSON.stringify(frame));
+      ws.send(JSON.stringify(frame));
     } catch (err) {
       clearTimeout(timeout);
       delete conn.pending[id];
@@ -1040,314 +924,66 @@ export class CentrifugoClientProvider implements ClientRealtimeProvider {
     this.negotiation = negotiation;
   }
 
+  /**
+   * Listen to a channel for as long as the handle is kept: the connection
+   * joins it now, or as soon as it can, and again after every loss. Resolves
+   * once the first try ended; only an unknown channel name throws.
+   */
   async subscribe(channel: string, handlers: RealtimeHandlers): Promise<RealtimeSubscription> {
     const parsed = parseChannel(channel);
     if (!parsed) throw new Error(`invalid_channel:${channel}`);
 
-    const wsUrl = this.negotiation.ws_url!;
-    let conn = sharedConns.get(wsUrl);
-    if (!conn || conn.disposed) {
+    let conn = sharedConns.get(parsed.workspaceId);
+    if (!conn) {
       conn = buildConnection(parsed.workspaceId, this.negotiation);
-      sharedConns.set(wsUrl, conn);
+      sharedConns.set(parsed.workspaceId, conn);
+    }
+    const live = conn;
+
+    // Registered BEFORE anything is awaited: a connect that lands meanwhile
+    // joins the channel, and a sibling leaving cannot end the connection.
+    let entry = live.channels.get(channel);
+    if (!entry) {
+      entry = {
+        channel,
+        parsed,
+        handlers: new Set(),
+        subscribedGen: 0,
+        joinedAt: 0,
+        expiresAt: 0,
+        joining: null,
+        attempt: 0,
+        retryTimer: null,
+        seen: new Map(),
+      };
+      live.channels.set(channel, entry);
+    }
+    const mine = entry;
+    // Its own object: the same handlers may be subscribed twice for a moment.
+    const slot: RealtimeHandlers = { ...handlers };
+    mine.handlers.add(slot);
+
+    slot.onStatus?.('connecting');
+    if (isJoined(live, mine)) {
+      // A hook re-mount, or a second hook on the channel: no second frame.
+      slot.onStatus?.('open');
     } else {
-      // The cached `conn.ready` Promise is set ONCE in buildConnection() and is
-      // NEVER re-assigned by scheduleReconnect → openSocket(conn). If the very
-      // first openSocket attempt rejected (e.g. transient `ws_error` during a
-      // network blip), every subsequent subscribe() call would `await` that
-      // already-rejected Promise and surface `ws_error` forever, even after
-      // the auto-reconnect loop has successfully re-opened the socket.
-      //
-      // Detect this case and refresh `conn.ready` to a Promise tied to the
-      // CURRENT socket state:
-      //   • socket already open → resolve immediately
-      //   • socket closed/never opened → reuse the in-flight reconnect by
-      //     awaiting the next 'open' status push (or trigger one)
-      if (conn.ws && conn.ws.readyState === 1) {
-        conn.ready = Promise.resolve();
-      } else if (conn.closed || !conn.ws || conn.ws.readyState === 3) {
-        // Either the initial open failed or the socket closed. Force a fresh
-        // open cycle and bind `conn.ready` to it so this and future
-        // subscribers don't keep awaiting a stale rejected Promise.
-        conn.ready = new Promise<void>((resolve, reject) => {
-          let settled = false;
-          const onResolved = () => { if (!settled) { settled = true; resolve(); } };
-          const onRejected = (e: unknown) => { if (!settled) { settled = true; reject(e); } };
-          // Kick the reconnect loop immediately (it self-debounces via
-          // reconnectTimer) and resolve once any subscriber sees 'open'.
-          // We piggy-back on the existing handler fan-out by injecting a
-          // synthetic listener registered against a sentinel channel slot.
-          const sentinel: Set<RealtimeHandlers> = new Set();
-          const handler: RealtimeHandlers = {
-            onStatus: (s) => {
-              if (s === 'open') {
-                conn!.subs.get('__ready_sentinel')?.delete(handler);
-                if (conn!.subs.get('__ready_sentinel')?.size === 0) {
-                  conn!.subs.delete('__ready_sentinel');
-                }
-                onResolved();
-              } else if (s === 'error' || s === 'closed') {
-                // Don't reject — the reconnect loop will keep trying. The
-                // outer caller's own onStatus will surface progress.
-              }
-            },
-          };
-          if (!conn!.subs.has('__ready_sentinel')) conn!.subs.set('__ready_sentinel', sentinel);
-          conn!.subs.get('__ready_sentinel')!.add(handler);
-          // Safety timeout so we never hang a subscribe() promise indefinitely.
-          setTimeout(() => { onRejected(new Error('ws_open_timeout')); }, 15_000);
-          scheduleReconnect(conn!);
-        });
-      }
-      // readyState === 0 (CONNECTING) → leave existing conn.ready alone; it's
-      // either the original Promise still pending its first 'open' event, or
-      // a recovery Promise from this same branch on a prior call.
+      // The first connect joins what was registered before it landed; after
+      // that each new channel is joined here, or by the next connect.
+      if (live.everConnected) await joinChannel(live, mine);
+      else await live.ready;
     }
 
-    // Build a refresh closure so the reconnect loop can re-issue subscribe
-    // tokens transparently after socket rotation / token expiry.
-    const refresh = (): Promise<SubscribeResponse | null> => {
-      if (parsed.kind === 'conversation') return operatorSubscribe(parsed.workspaceId, parsed.conversationId);
-      if (parsed.kind === 'inbox') return operatorInboxSubscribe(parsed.workspaceId);
-      if (parsed.kind === 'operators') return operatorPresenceSubscribe(parsed.workspaceId);
-      if (parsed.kind === 'user') return operatorUserSubscribe(parsed.workspaceId);
-      return operatorVisitorsSubscribe(parsed.workspaceId);
+    return {
+      unsubscribe: () => {
+        if (!mine.handlers.delete(slot) || mine.handlers.size > 0) return;
+        if (live.channels.get(channel) !== mine) return;
+        live.channels.delete(channel);
+        if (mine.retryTimer) { clearTimeout(mine.retryTimer); mine.retryTimer = null; }
+        if (isJoined(live, mine)) leaveChannel(live, channel);
+        // If no channels remain, close the shared socket to free resources.
+        if (live.channels.size === 0) disposeConnection(live);
+      },
     };
-
-    // Compute the channel name up front. `refresh()` will return the same
-    // channel string the server validates against, but we need a stable key
-    // for the subs map BEFORE the network round-trip so resubscribeAll can
-    // pick it up if the socket closes mid-flight.
-    const expectedChannel =
-      parsed.kind === 'conversation'
-        ? `ws:${parsed.workspaceId}:conv:${parsed.conversationId}`
-        : parsed.kind === 'inbox'
-          ? `ws:${parsed.workspaceId}:inbox`
-          : parsed.kind === 'operators'
-            ? `ws:${parsed.workspaceId}:operators`
-            : parsed.kind === 'user'
-              ? `ws:${parsed.workspaceId}:user:${parsed.userId}`
-              : `ws:${parsed.workspaceId}:visitors`;
-
-    handlers.onStatus?.('connecting');
-
-    // ── Idempotency guard: if we already have a live subscription token
-    //    for this channel from a prior subscribe() call (e.g. React hook
-    //    re-mount, duplicate effect), DO NOT re-send the Centrifugo
-    //    `subscribe` frame — the server would reject it with
-    //    "already subscribed" and our error handler used to close the
-    //    socket, taking down every other channel with it.
-    //
-    //    We still register the new handler so it receives push events,
-    //    and we surface 'open' immediately if the socket is already up.
-    const existingTokens = conn.subTokens.get(expectedChannel);
-    const alreadySubscribed = !!(existingTokens && existingTokens.token);
-    if (alreadySubscribed) {
-      if (!conn.subs.has(expectedChannel)) conn.subs.set(expectedChannel, new Set());
-      conn.subs.get(expectedChannel)!.add(handlers);
-      if (conn.ws && conn.ws.readyState === 1) {
-        handlers.onStatus?.('open');
-      } else {
-        // Socket is reconnecting — resubscribeAll will surface 'open' once it lands.
-        handlers.onStatus?.('connecting');
-      }
-      rtDebug('centrifugo', 'subscribe: reusing existing channel subscription', { channel: expectedChannel });
-      return buildUnsubscribe(conn, expectedChannel, handlers, this.negotiation.ws_url!);
-    }
-
-    // Same channel, first subscribe() still on its way (placeholder entry,
-    // no token yet): join it instead of sending a second frame.
-    const pending = conn.inflight.get(expectedChannel);
-    if (pending) {
-      if (!conn.subs.has(expectedChannel)) conn.subs.set(expectedChannel, new Set());
-      conn.subs.get(expectedChannel)!.add(handlers);
-      await pending.catch(() => {});
-      handlers.onStatus?.(isSubscribedNow(conn, expectedChannel) ? 'open' : 'connecting');
-      rtDebug('centrifugo', 'subscribe: joined in-flight channel subscription', { channel: expectedChannel });
-      return buildUnsubscribe(conn, expectedChannel, handlers, this.negotiation.ws_url!);
-    }
-
-    let settleInflight: () => void = () => {};
-    conn.inflight.set(expectedChannel, new Promise<void>((resolve) => { settleInflight = resolve; }));
-    const liveConn: SharedConnection = conn;
-    const subscribeFresh = async (): Promise<RealtimeSubscription> => {
-      const conn = liveConn;
-
-      // Register the handler + a placeholder sub-token entry IMMEDIATELY.
-      // This guarantees that if the socket dies before we finish subscribing,
-      // the reconnect loop's `resubscribeAll` will refresh + re-issue this
-      // subscription on its own. No more "stuck on error after token expiry".
-      if (!conn.subs.has(expectedChannel)) conn.subs.set(expectedChannel, new Set());
-      conn.subs.get(expectedChannel)!.add(handlers);
-      if (!conn.subTokens.has(expectedChannel)) {
-        conn.subTokens.set(expectedChannel, {
-          channel: expectedChannel,
-          token: '',
-          expiresAt: 0,
-          refresh,
-        });
-      }
-
-      // Wait for the socket. If the initial open fails, the auto-reconnect
-      // loop is already armed (via onclose → scheduleReconnect) and will
-      // pick up our pre-registered subscription on next success.
-      try {
-        await conn.ready;
-      } catch (err: unknown) {
-        handlers.onStatus?.('error', { reason: String((err as ErrorLike)?.message || err) });
-        // Force a reconnect cycle so we don't sit indefinitely on a dead
-        // negotiation. scheduleReconnect re-negotiates the token if needed.
-        conn.tokenExpiresAt = 0;
-        scheduleReconnect(conn);
-        return buildUnsubscribe(conn, expectedChannel, handlers, this.negotiation.ws_url!);
-      }
-
-      // On the first connect, openSocket's resubscribeAll has already
-      // subscribed our placeholder by the time conn.ready resolves. Sending
-      // our own frame as well was the duplicate Centrifugo answered with 105.
-      if (isSubscribedNow(conn, expectedChannel)) {
-        rtDebug('centrifugo', 'subscribe: already subscribed by the connect pass', { channel: expectedChannel });
-        handlers.onStatus?.('open');
-        return buildUnsubscribe(conn, expectedChannel, handlers, this.negotiation.ws_url!);
-      }
-
-      // Fresh subscribe path. If it fails (e.g. server-side token expiry,
-      // transient 401 from operator-subscribe) we keep the pre-registered
-      // entry so the reconnect / refresh loop handles it. We never throw.
-      try {
-        const sub = await refresh();
-        if (sub && sub.vendor === 'centrifugo' && sub.channel && sub.token) {
-          // Defer-on-not-ready: if the socket isn't open at this exact
-          // moment (race between conn.ready resolving and a fresh onclose),
-          // do NOT throw. Cache the token; resubscribeAll will pick it up
-          // on the next successful open.
-          if (conn.closed || !conn.ws || conn.ws.readyState !== 1) {
-            conn.subTokens.set(sub.channel, {
-              channel: sub.channel,
-              token: sub.token,
-              // Server emits epoch ms — do not scale.
-              expiresAt: sub.expires_at || Date.now() + 9 * 60_000,
-              refresh,
-            });
-            rtDebug('centrifugo', 'subscribe deferred — socket not ready', { channel: sub.channel });
-            handlers.onStatus?.('connecting');
-            return buildUnsubscribe(conn, sub.channel, handlers, this.negotiation.ws_url!);
-          }
-          try {
-            // A reconnect may have subscribed the channel while the token
-            // request was out; only send when this socket doesn't hold it.
-            if (!isSubscribedNow(conn, sub.channel)) {
-              await sendOnConn(conn, 'subscribe', { channel: sub.channel, token: sub.token });
-            }
-            markSubscribed(conn, sub.channel);
-          } catch (subErr: unknown) {
-            // Already-subscribed is benign (race with another caller / a
-            // resubscribeAll that just ran). Treat as success.
-            const subCode = Number((subErr as ErrorLike)?.code) || 0;
-            const subMsg = String((subErr as ErrorLike)?.message || '');
-            if (subCode !== 105 && !/already\s*subscribed/i.test(subMsg)) {
-              throw subErr;
-            }
-            markSubscribed(conn, sub.channel);
-            rtDebug('centrifugo', 'subscribe: server says already subscribed (idempotent)', { channel: sub.channel });
-          }
-          conn.subTokens.set(sub.channel, {
-            channel: sub.channel,
-            token: sub.token,
-            // Server emits epoch ms — do not scale.
-            expiresAt: sub.expires_at || Date.now() + 9 * 60_000,
-            refresh,
-          });
-          // If the server returned a different channel string than we
-          // pre-registered, migrate the handlers across.
-          if (sub.channel !== expectedChannel) {
-            const existing = conn.subs.get(expectedChannel);
-            if (existing) {
-              const dest = conn.subs.get(sub.channel) || new Set();
-              existing.forEach((h) => dest.add(h));
-              conn.subs.set(sub.channel, dest);
-              conn.subs.delete(expectedChannel);
-              conn.subTokens.delete(expectedChannel);
-              conn.subscribedGen.delete(expectedChannel);
-            }
-          }
-          handlers.onStatus?.('open');
-          return buildUnsubscribe(conn, sub.channel, handlers, this.negotiation.ws_url!);
-        }
-        // Token negotiation failed — keep the placeholder, surface degraded
-        // status, and let resubscribeAll retry on the next reconnect cycle.
-        rtWarn('centrifugo', 'subscribe deferred — no token yet', { channel: expectedChannel });
-        handlers.onStatus?.('error', { reason: 'subscribe_token_unavailable' });
-      } catch (err: unknown) {
-        const errMsg = String((err as ErrorLike)?.message || err);
-        // socket_not_open is a transient race during reconnect — do NOT
-        // surface as a hard error or kill the socket. The reconnect loop
-        // owns recovery; resubscribeAll will retry our pre-registered entry.
-        if (/socket_not_open/i.test(errMsg)) {
-          rtDebug('centrifugo', 'subscribe deferred — socket_not_open (will retry on reconnect)', {
-            channel: expectedChannel,
-          });
-          handlers.onStatus?.('connecting');
-          return buildUnsubscribe(conn, expectedChannel, handlers, this.negotiation.ws_url!);
-        }
-        rtWarn('centrifugo', 'subscribe failed — will retry on reconnect', {
-          channel: expectedChannel,
-          error: errMsg,
-        });
-        handlers.onStatus?.('error', { reason: errMsg });
-        // Drop the socket so the reconnect loop runs through fresh negotiation.
-        conn.tokenExpiresAt = 0;
-        try { conn.ws.close(); } catch { /* noop */ }
-      }
-
-      return buildUnsubscribe(conn, expectedChannel, handlers, this.negotiation.ws_url!);
-    };
-
-    try {
-      return await subscribeFresh();
-    } finally {
-      conn.inflight.delete(expectedChannel);
-      settleInflight();
-    }
   }
 }
-
-/** Shared unsubscribe builder so all early-return paths use the same logic. */
-function buildUnsubscribe(
-  conn: SharedConnection,
-  channelKey: string,
-  handlers: RealtimeHandlers,
-  wsUrlForCleanup: string,
-): RealtimeSubscription {
-  return {
-    unsubscribe: () => {
-      const set = conn.subs.get(channelKey);
-      if (set) {
-        set.delete(handlers);
-        if (set.size === 0) {
-          conn.subs.delete(channelKey);
-          conn.subTokens.delete(channelKey);
-          conn.subscribedGen.delete(channelKey);
-          // Phase 2 — release per-channel dedupe ring on unsubscribe.
-          conn.seenByChannel.delete(channelKey);
-          // Best-effort unsubscribe; ignore errors (socket may already be closed).
-          if (conn.ws && conn.ws.readyState === 1) {
-            sendOnConn(conn, 'unsubscribe', { channel: channelKey }).catch(() => {});
-          }
-        }
-      }
-      // If no channels remain, close the shared socket to free resources.
-      if (conn.subs.size === 0 && !conn.disposed) {
-        conn.disposed = true;
-        if (conn.reconnectTimer) { clearTimeout(conn.reconnectTimer); conn.reconnectTimer = null; }
-        if (conn.refreshTimer) { clearTimeout(conn.refreshTimer); conn.refreshTimer = null; }
-        try {
-          conn.ws?.close();
-        } catch {
-          /* noop */
-        }
-        sharedConns.delete(wsUrlForCleanup);
-      }
-    },
-  };
-}
-

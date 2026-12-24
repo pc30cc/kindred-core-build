@@ -542,6 +542,7 @@ export interface BillingPlanRow {
 export interface WorkspaceSubscriptionRow extends SubscriptionPlanState {
   workspace_id?: string;
   billing_interval?: string | null;
+  current_period_start?: string | null;
   past_due_since?: string | null;
   grace_period_ends_at?: string | null;
 }

@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
   planUnreadable: false,
   aiTurns: new Set<string>(),
   handoffs: [] as Array<Record<string, unknown>>,
+  published: [] as Array<Record<string, unknown>>,
   /** chat_route_claim answers with an error (a timeout, a blip). */
   claimFails: false,
   platformAllowed: true,
@@ -67,7 +68,7 @@ vi.mock('../../../server/services/billing/locks/state.js', async (orig) => ({
   resolveLockState: async () => ({ enabled: false, kb: null, contact: null, member: null, conversation: null }),
 }));
 vi.mock('../../../server/services/realtime/publish.js', () => ({
-  publishOperatorEvent: async () => {},
+  publishOperatorEvent: async (_c: unknown, e: Record<string, unknown>) => { state.published.push(e); },
   publishConversationEvent: async () => {},
   buildMessageEnvelope: (m: unknown) => m,
 }));
@@ -121,6 +122,7 @@ beforeEach(() => {
   state.planUnreadable = false;
   state.handoffs = [];
   state.aiTurns.clear();
+  state.published = [];
   state.claimFails = false;
   state.platformAllowed = true;
   state.teamOffline = false;
@@ -228,6 +230,7 @@ describe('R-01 a conversation no AI will answer is routed at the visitor\'s mess
     expect((await file(waiting))?.outcome).toBe('no_eligible_agent');
     await file(waiting);
     expect(state.handoffs.filter((h) => h.conversationId === waiting.id)).toHaveLength(1);
+    expect(state.published.filter((e) => e.reason === 'handoff_waiting').map((e) => e.conversation_id)).toEqual([waiting.id]);
     // The question before it is being answered: the file is the AI's.
     state.presence.set(ALI, here());
     state.aiTurns.add('c-busy');
@@ -556,12 +559,15 @@ describe('what a routing run leaves behind', () => {
     expect((await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: waiting.id as string, platformAiOff: true }))?.outcome)
       .toBe('no_eligible_agent');
     expect(state.handoffs).toEqual([]);
+    expect(state.published.filter((e) => e.reason === 'handoff_waiting')).toEqual([]);
     // A thread the AI held but will not answer: the team's now, told once.
     state.db.tables.ai_agent_settings = [{ workspace_id: WS, enabled: true, mode: 'suggest_only' }];
     const held = conversation({ ai_state: 'ai_managed' });
     await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: held.id as string });
     await routing.routeHumanBoundConversation(config, { workspaceId: WS, conversationId: held.id as string });
     expect(state.handoffs).toEqual([expect.objectContaining({ conversationId: held.id, handoffAt: (held.metadata as Row).ai_handoff_at })]);
+    // The web panels hear it with the phones.
+    expect(state.published.filter((e) => e.reason === 'handoff_waiting')).toEqual([expect.objectContaining({ conversation_id: held.id })]);
   });
 
   it('the ticker retrying a waiting chat with the same answer writes nothing (its updated_at stays)', async () => {

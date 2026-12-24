@@ -14,9 +14,7 @@
  */
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { resolveClientRealtimeProvider } from '@/realtime';
-import type { RealtimeSubscription } from '@/realtime/types';
-import { rtWarn } from '@/realtime/debug';
+import { keepSubscribed } from '@/realtime/keepSubscribed';
 import { invalidateThrottled } from '@/realtime/invalidationThrottle';
 
 /**
@@ -40,36 +38,18 @@ export function useGeoEnrichmentRealtime(workspaceId: string | undefined) {
 
   useEffect(() => {
     if (!workspaceId) return;
-    let cancelled = false;
-    let sub: RealtimeSubscription | null = null;
-
-    (async () => {
-      try {
-        const provider = await resolveClientRealtimeProvider(workspaceId);
-        if (cancelled) return;
-        const subscription = await provider.subscribe(`ws:${workspaceId}:visitors`, {
-          onEvent: (raw) => {
-            const payload = raw as GeoVisitorEvent | null;
-            if (!payload || payload.kind !== 'visitor.upsert') return;
-            if (payload.workspace_id && payload.workspace_id !== workspaceId) return;
-            if (!payload.patch?.geo_enriched) return;
-            invalidateThrottled(qc, ['visitor-network', workspaceId], PROFILE_REFRESH_WINDOW_MS);
-            invalidateThrottled(qc, ['visitor-network', 'batch', workspaceId], PROFILE_REFRESH_WINDOW_MS);
-            // Inbox embeds the batched profiles inside its conversations
-            // query, so that cache has to be refreshed too.
-            invalidateThrottled(qc, ['conversations', workspaceId], CONVERSATIONS_REFRESH_WINDOW_MS);
-          },
-        });
-        if (cancelled) { subscription.unsubscribe(); return; }
-        sub = subscription;
-      } catch (err) {
-        rtWarn('geo', 'subscribe failed, polling continues', { error: (err as Error | undefined)?.message });
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      if (sub) { try { sub.unsubscribe(); } catch { /* noop */ } sub = null; }
-    };
+    return keepSubscribed(workspaceId, `ws:${workspaceId}:visitors`, {
+      onEvent: (raw) => {
+        const payload = raw as GeoVisitorEvent | null;
+        if (!payload || payload.kind !== 'visitor.upsert') return;
+        if (payload.workspace_id && payload.workspace_id !== workspaceId) return;
+        if (!payload.patch?.geo_enriched) return;
+        invalidateThrottled(qc, ['visitor-network', workspaceId], PROFILE_REFRESH_WINDOW_MS);
+        invalidateThrottled(qc, ['visitor-network', 'batch', workspaceId], PROFILE_REFRESH_WINDOW_MS);
+        // Inbox embeds the batched profiles inside its conversations
+        // query, so that cache has to be refreshed too.
+        invalidateThrottled(qc, ['conversations', workspaceId], CONVERSATIONS_REFRESH_WINDOW_MS);
+      },
+    });
   }, [workspaceId, qc]);
 }

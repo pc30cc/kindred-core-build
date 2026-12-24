@@ -1005,7 +1005,7 @@ workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl,
     _token_hash: invitationHash,
     _purpose: 'manual_handoff',
   });
-  if (probeError || !probe) return res.status(404).json(PUBLIC_ERROR);
+  if (probeError || !probe) return publicReadFailure(res, probeError);
 
   const invitationId = String(field(probe, 'invitation_id'));
   // Deterministic OTP identity + code (v5.1 B.5): the code is NEVER stored and
@@ -1036,7 +1036,7 @@ workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl,
     // Uniform response: never reveal invitation/account existence.
     if (mapped.code === 'OTP_RATE_LIMITED') return res.status(429).json({ error: 'OTP_RATE_LIMITED' });
     if (mapped.code === 'IDEMPOTENCY_KEY_REUSED') return res.status(409).json({ error: 'IDEMPOTENCY_KEY_REUSED' });
-    return res.status(404).json(PUBLIC_ERROR);
+    return publicReadFailure(res, outcome.error);
   }
 
   // Delivery is owned by the durable outbox worker; the OTP row and its job
@@ -1058,7 +1058,7 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
     _token_hash: invitationHash,
     _purpose: 'manual_handoff',
   });
-  if (probeError || !probe) return res.status(404).json(PUBLIC_ERROR);
+  if (probeError || !probe) return publicReadFailure(res, probeError);
 
   // Deterministic proof: a retry re-issues the identical HttpOnly cookie
   // instead of minting a second proof row. The raw proof is never stored.
@@ -1119,7 +1119,7 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
     if (mapped.code === 'OTP_INVALID') return res.status(400).json({ error: 'OTP_INVALID' });
     if (mapped.code === 'OTP_RATE_LIMITED') return res.status(429).json({ error: 'OTP_RATE_LIMITED' });
     if (mapped.code === 'IDEMPOTENCY_KEY_REUSED') return res.status(409).json({ error: 'IDEMPOTENCY_KEY_REUSED' });
-    return res.status(404).json(PUBLIC_ERROR);
+    return publicReadFailure(res, outcome.error);
   }
 
   // The proof travels ONLY in an HttpOnly cookie — never in JSON or a URL.

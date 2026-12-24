@@ -117,10 +117,10 @@ export function keepSubscribed(
       mineNow.sub = sub;
       if (lostOnTheWay) { release(); joinLater(); }
     } catch (err) {
+      try { before?.sub?.unsubscribe(); } catch { /* noop */ }
       if (!live()) return;
       rtWarn('subscription', 'subscribe failed; will retry', { channel, error: (err as Error | undefined)?.message });
       release();
-      try { before?.sub?.unsubscribe(); } catch { /* noop */ }
       report('error', { reason: 'subscribe_failed' });
       joinLater();
     }

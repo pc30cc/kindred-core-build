@@ -95,6 +95,7 @@ describe('when the stored realtime settings cannot be read', () => {
     db.failReads = true;
     expect((await call(realtimeRouter, 'get', '/admin/config')).status).toBe(503);
     expect((await call(realtimeControlRouter, 'get', '/')).status).toBe(503);
+    expect((await call(realtimeControlRouter, 'get', '/effective')).status).toBe(503);
   });
 
   it('the connect path still gets its defaults', async () => {

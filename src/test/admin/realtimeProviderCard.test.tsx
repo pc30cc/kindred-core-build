@@ -115,6 +115,11 @@ describe('the Realtime card', () => {
     fireEvent.click(await screen.findByText('Test'));
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: p.testFailed, description: 'Internal error' })));
 
+    // An answer that names no status is no result either.
+    answers['POST /api/realtime/admin/test'] = { status: 200, body: {} };
+    fireEvent.click(await screen.findByText('Test'));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: p.testFailed, description: 'Test failed: 200' })));
+
     answers['POST /api/realtime/admin/test'] = { status: 503, body: { status: 'down', message: 'no answer' } };
     fireEvent.click(await screen.findByText('Test'));
     expect(await screen.findByText('no answer')).toBeTruthy();
@@ -180,6 +185,26 @@ describe('the control plane', () => {
     expect(await screen.findByRole('button', { name: words.noChanges })).toBeDisabled();
   });
 
+  it('an edit changed back while its save is under way is still an edit', async () => {
+    answers['GET /api/realtime/admin/control'] = bundle();
+    answers['GET /api/realtime/admin/control/audit'] = { body: { entries: [] } };
+    show(<RealtimeControlPanel />);
+    const enable = await screen.findByLabelText(words.degradation.enable);
+    fireEvent.click(enable);
+    let finish: (body: unknown) => void = () => {};
+    answers['PUT /api/realtime/admin/control'] = { body: new Promise((resolve) => { finish = resolve; }) };
+    fireEvent.click(screen.getByRole('button', { name: words.saveChanges }));
+    await waitFor(() => expect(sent('PUT')).toHaveLength(1));
+    fireEvent.click(enable);
+
+    const saved = { realtime_degraded_mode_enabled: true };
+    answers['GET /api/realtime/admin/control'] = bundle(saved);
+    await act(async () => { finish({ ok: true, settings: { ...settings, ...saved } }); });
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: words.saved })));
+    expect(enable).not.toBeChecked();
+    expect(screen.getByRole('button', { name: words.saveChanges })).toBeEnabled();
+  });
+
   it('says that the settings, and the change log, could not be loaded', async () => {
     show(<RealtimeControlPanel />);
     expect(await screen.findByText(words.loadFailed)).toBeTruthy();
@@ -201,5 +226,12 @@ describe('the control plane', () => {
     show(<EffectivePolicyPanel />);
     expect(await screen.findByText('epoch-7')).toBeTruthy();
     expect(screen.getByText('polling_builtin')).toBeTruthy();
+    expect(screen.queryByText(words.loadFailed)).toBeNull();
+
+    // A refresh that failed: the last values stay, and are not passed off as current.
+    answers['GET /api/realtime/admin/control/effective'] = { status: 503, body: {} };
+    await act(async () => { await qc.refetchQueries({ queryKey: ['admin-realtime-effective-policy'] }); });
+    expect(await screen.findByText(words.loadFailed)).toBeTruthy();
+    expect(screen.getByText('epoch-7')).toBeTruthy();
   });
 });

@@ -116,8 +116,9 @@ export const realtimeAdminApi = {
       method: 'POST',
     });
     const json = await res.json().catch(() => ({}));
-    // A failed probe answers with its status; anything else is not a result.
-    if (!res.ok && !json.status) throw new Error(json.error || `Test failed: ${res.status}`);
+    // A probe that ran answers with its status, a failed one too; anything
+    // else is not a result.
+    if (!json.status) throw new Error(json.error || `Test failed: ${res.status}`);
     return json;
   },
 

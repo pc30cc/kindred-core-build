@@ -138,10 +138,9 @@ export default function RealtimeControlPanel() {
     baseline.current = settings;
     setDraft((d) => {
       if (!d || !before) return settings;
-      // What was just saved takes the value the server stored for it.
-      const edited = Object.entries(changedSettings(d, before))
-        .filter(([k, v]) => !(k in sent) || !same(v, sent[k as keyof RealtimeControlSettings]));
-      return { ...settings, ...Object.fromEntries(edited) };
+      // What was just saved takes the value the server stored for it, unless
+      // it was changed again while the save was under way.
+      return { ...settings, ...changedSettings(d, { ...before, ...sent }) };
     });
   };
 

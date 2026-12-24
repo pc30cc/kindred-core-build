@@ -111,15 +111,23 @@ realtimeControlRouter.get('/', async (req, res) => {
 /**
  * GET /api/realtime/admin/control/effective
  * The realtime policy every connect answers with right now. It is the
- * platform's, not a workspace's, so it needs no workspace. The permissive
- * fallback of a failed read is not reported as the live policy.
+ * platform's, not a workspace's, so it needs no workspace. The settings are
+ * read first: a connect goes on with the defaults when they cannot be read,
+ * but this screen must say so instead of showing those as the live policy.
  */
 realtimeControlRouter.get('/effective', async (req, res) => {
-  const policy = await resolveEffectivePolicy(serverConfigOf(req));
-  if (policy.policy_version === SAFE_DEFAULT_POLICY_VERSION) {
-    return res.status(503).json({ error: 'The realtime policy could not be read. Try again.' });
+  try {
+    const config = serverConfigOf(req);
+    await readControlPlane(config);
+    const policy = await resolveEffectivePolicy(config);
+    if (policy.policy_version === SAFE_DEFAULT_POLICY_VERSION) {
+      return res.status(503).json({ error: 'The realtime policy could not be read. Try again.' });
+    }
+    res.json({ policy });
+  } catch (err) {
+    console.error('[realtime/admin/control/effective GET]', err);
+    res.status(settingsErrorStatus(err, 500)).json({ error: errorMessage(err) || 'Internal error' });
   }
-  res.json({ policy });
 });
 
 /**

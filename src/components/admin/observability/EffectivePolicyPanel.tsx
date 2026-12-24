@@ -21,7 +21,7 @@ function bool(v: boolean, on = 'on', off = 'off') {
 
 export default function EffectivePolicyPanel() {
   const { t } = useTranslation();
-  const { data: policy, isLoading } = useQuery({
+  const { data: policy, isLoading, isError } = useQuery({
     queryKey: ['admin-realtime-effective-policy'],
     queryFn: () => realtimeControlApi.effective(),
     refetchInterval: 15_000,
@@ -37,11 +37,12 @@ export default function EffectivePolicyPanel() {
         </Badge>
       ) : undefined}
     >
-      {!policy ? (
-        isLoading
-          ? <p className="text-sm text-muted-foreground">{t('admin.common.loading' as TranslationKey)}</p>
-          : <p role="alert" className="text-sm text-destructive">{t('admin.observability.realtimeControl.loadFailed' as TranslationKey)}</p>
-      ) : (
+      {isLoading && <p className="text-sm text-muted-foreground">{t('admin.common.loading' as TranslationKey)}</p>}
+      {/* Also over the last values read: they are not known to be current any more. */}
+      {isError && (
+        <p role="alert" className="mb-3 text-sm text-destructive">{t('admin.observability.realtimeControl.loadFailed' as TranslationKey)}</p>
+      )}
+      {policy && (
       <div className="space-y-4">
         <dl className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
           <div className="min-w-0 rounded-lg border bg-muted/30 px-3 py-2">

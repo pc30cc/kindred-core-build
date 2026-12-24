@@ -139,6 +139,8 @@ import { startGmailWatchRenewalTicker } from './services/channels/gmail/watchRen
 import { startAbandonedOperationsTicker } from './services/channels/operationFailure.js';
 import { startNotificationEmailTicker } from './services/notificationEmail/ticker.js';
 import { startChatRoutingTicker } from './services/chatRoutingTicker.js';
+import { startVisitorReplyEmailTicker } from './services/visitorReplyEmail.js';
+import { visitorEmailUnsubscribeRouter } from './routes/visitorEmailUnsubscribe.js';
 import { startConversationIdleCloseTicker } from './services/conversationIdleCloseTicker.js';
 import { startAiHealthPersistence } from './services/ai/healthPersistence.js';
 import { flushPendingHealthWrites } from './services/ai/catalog.js';
@@ -527,6 +529,8 @@ app.use('/api/widget/commerce/identity', widgetCorsMiddleware(), commerceIdentit
 // The notification emails' unsubscribe link: public, the signed link is the
 // credential, so it is mounted ahead of the signed-in router below.
 app.use('/api/notifications/email/unsubscribe', notificationEmailUnsubscribeRouter);
+// The visitors' reply emails' one, the same way.
+app.use('/api/visitor-email/unsubscribe', visitorEmailUnsubscribeRouter);
 // Self-service notification preferences
 app.use('/api/notifications/email', notificationEmailRouter);
 app.use('/api/notifications', notificationsRouter);
@@ -1042,6 +1046,11 @@ const httpServer = app.listen(config.port, () => {
   // while the Super Admin's switch is off, a no-op before migration 284; the
   // widget only before 286). See server/services/conversationIdleCloseTicker.ts.
   startConversationIdleCloseTicker(config);
+
+  // The visitor who left before the team answered is mailed that there is a
+  // reply, five minutes after it, unless they saw it (every 30 s; a no-op
+  // before migration 310). See server/services/visitorReplyEmail.ts.
+  startVisitorReplyEmailTicker(config);
 
   // AI models (migration 307; docs/operations/AI_MODELS.md): the failover
   // loop's health marks are written to ai_model_health and fanned out on the

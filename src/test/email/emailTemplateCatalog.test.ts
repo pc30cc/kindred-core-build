@@ -468,8 +468,10 @@ describe('the email template catalog', () => {
   it('gives a notification its unsubscribe line\'s type, and service mail none', () => {
     for (const entry of SENT) {
       const notice = entry.slug.startsWith('operator_') || entry.slug.startsWith('offline_');
+      // A visitor's notice has its own way out (visitorReplyEmail.ts), not an operator's switch.
+      const visitor = entry.slug === 'visitor_reply_notice';
       expect(entry.footer !== null, entry.slug).toBe(notice);
-      expect(entry.kind, entry.slug).toBe(entry.slug === 'operator_product_update' ? 'marketing' : notice ? 'notification' : 'transactional');
+      expect(entry.kind, entry.slug).toBe(entry.slug === 'operator_product_update' ? 'marketing' : notice || visitor ? 'notification' : 'transactional');
     }
   });
 

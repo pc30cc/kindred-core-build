@@ -257,3 +257,12 @@ CREATE TABLE IF NOT EXISTS widget_bridge_routes (
 ALTER TABLE widget_bridge_routes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON widget_bridge_routes FROM PUBLIC;
 COMMIT;
+
+-- Gapify, Chatwoot, Muchat, Tawk.to and Smartsupp (2026-12-24, sending only).
+BEGIN;
+ALTER TABLE widget_bridge_messages DROP CONSTRAINT IF EXISTS widget_bridge_messages_required_provider_check;
+ALTER TABLE widget_bridge_messages ADD CONSTRAINT widget_bridge_messages_required_provider_check
+  CHECK (required_provider IN ('webyar','crisp','raychat','goftino','gapify','chatwoot','muchat','tawk-to','smartsupp','custom'));
+ALTER TABLE widget_bridge_settings ALTER COLUMN allowed_providers
+  SET DEFAULT '["webyar","crisp","raychat","goftino","gapify","chatwoot","muchat","tawk-to","smartsupp","custom"]';
+COMMIT;

@@ -16761,6 +16761,7 @@ export type Database = {
           support_mode: string | null
           theme: string | null
           updated_at: string | null
+          visitor_reply_email: boolean
           visitor_tracking_enabled: boolean | null
           voice_notes_enabled: boolean
           welcome_message: string | null
@@ -16823,6 +16824,7 @@ export type Database = {
           support_mode?: string | null
           theme?: string | null
           updated_at?: string | null
+          visitor_reply_email?: boolean
           visitor_tracking_enabled?: boolean | null
           voice_notes_enabled?: boolean
           welcome_message?: string | null
@@ -16885,6 +16887,7 @@ export type Database = {
           support_mode?: string | null
           theme?: string | null
           updated_at?: string | null
+          visitor_reply_email?: boolean
           visitor_tracking_enabled?: boolean | null
           voice_notes_enabled?: boolean
           welcome_message?: string | null

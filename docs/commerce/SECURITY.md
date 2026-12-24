@@ -61,6 +61,17 @@ code is spent), and another workspace's unproven claim is revoked with its
 secret, so a shop's real owner always gets through. The released plugins see
 no change.
 
+The proof is of one pairing: the exchange clears `last_success_at`, so a store
+paired again is proven again by the handshake that follows, and an answer in
+no protocol of ours proves nothing. An installation is of one store: when the
+workspace pairs another one, the former store's installation is deleted at the
+exchange with its connection, product index, sync position and jobs, recorded
+deletions and signed-in customers (foreign keys), and the new store gets an
+installation of its own. So nothing of one shop is read as the other's, whose
+product and customer numbers start at 1 as well: a contact names its customer
+by installation id and number (`whmcs_installation_id`, `whmcs_user_id`).
+The record of the assistant's calls stays.
+
 **Rate limits on the store-signed routes** (`/api/commerce/events`,
 `/api/commerce/connection/*`): by client address before the signature is
 checked (600 and 60 a minute), by installation only after it checks out (120
@@ -234,6 +245,16 @@ reader's SQL is scoped to that account. Chat text (names, emails, ids) is
 never accepted as proof. The login proves the WHMCS user id; the profile's
 address selects an existing contact only when WHMCS says the user has confirmed
 it (`email_verified`). See [WHMCS.md](WHMCS.md) §3–§5.
+
+### Another account in the same browser
+
+When a different customer signs in, the widget starts as a new visitor, so one
+person's conversation is not shown to the next. WHMCS and OpenCart name the
+customer to the page by an opaque hash (`data-commerce-subject`). A WooCommerce
+page names the customer only inside the signed assertion: the widget reads the
+id there to notice the change (for every released build of the plugin) and
+never as proof. A guest who signs in, and the same customer returning, keep the
+conversation.
 
 ## Guest order verification
 

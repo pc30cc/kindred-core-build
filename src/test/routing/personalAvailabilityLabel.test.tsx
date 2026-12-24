@@ -6,6 +6,7 @@
  * whatever the schedule says — not "Set me available when using the app".
  * The banner shows the server's status (the widget's own resolver, tested in
  * routingPanelServer.test.ts) and says when chats are given automatically.
+ * The time zone field shows the operator's zone, listed or not.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -128,6 +129,14 @@ describe('PersonalAvailabilityPanel — R-07', () => {
     await mount();
     await screen.findByText('Show me as available to visitors');
     expect(document.querySelector('[data-availability-manual-away]')).toBeNull();
+  });
+
+  it.each(['UTC', 'Asia/Baku'])('the time zone saved is the one shown: %s', async (timezone) => {
+    prefs = { ...prefs, timezone };
+    await mount();
+    await screen.findByText('Show me as available to visitors');
+    const field = screen.getAllByRole('combobox').map((el) => el.textContent || '');
+    expect(field.join('')).toContain(timezone === 'UTC' ? 'Coordinated Universal Time' : 'Azerbaijan');
   });
 
   it('in Persian', async () => {

@@ -122,6 +122,17 @@ suite('call-centre routing on PostgreSQL', { timeout: 60_000 }, () => {
     fake.rings.length = 0;
   });
 
+  it('the overview counts how today\'s calls were served', async () => {
+    const call = (state: string, seconds: number | null, connected = seconds !== null) => q(
+      `INSERT INTO public.call_sessions (workspace_id, provider, call_type, context_type, state, entry_source, initiated_by_type, connected_at, duration_seconds)
+       VALUES ($1, 'livekit', 'audio', 'internal', $2, 'call_widget', 'visitor', CASE WHEN $4 THEN now() END, $3)`, [ws, state, seconds, connected]);
+    await call('ended', 200); await call('ended', 280); await call('active', null, true);
+    await call('missed', null); await call('ended', 0, false); await call('pending', null);
+    const { status, body } = await as(ann).get<Row>(`/api/call-center/overview?workspaceId=${ws}`);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ today_calls: 6, answered_today: 3, answer_rate: 60, avg_handle_seconds: 240 });
+  });
+
   it('round robin without a department takes turns', async () => {
     const picks = [];
     for (let i = 0; i < 4; i++) picks.push((await callRow(await routedCall())).assigned_agent_id);

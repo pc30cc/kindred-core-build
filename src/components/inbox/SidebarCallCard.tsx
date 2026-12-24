@@ -79,7 +79,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
   const wsPath = useWorkspacePath();
 
   const {
-    surface, creating, loading, live, preview,
+    surface, waitingForVisitor, creating, loading, live, preview,
     floatingMode, setFloatingMode, registerDock,
     latestForConversation, sendInvite, cancelInvite, hangup, closeTerminal, refreshLatest, lastEnded,
   } = useOperatorCall();
@@ -244,7 +244,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName, onAc
   const accentRing = isVideo ? 'ring-violet-500/30' : 'ring-warning/30';
 
   const surfaceTitle =
-    surface.phase === 'waiting'
+    surface.phase === 'waiting' || waitingForVisitor
       ? (isVideo
           ? (t('inbox.callSurface.waitingVideoTitle') || 'Waiting for visitor — video')
           : (t('inbox.callSurface.waitingAudioTitle') || 'Waiting for visitor — audio'))

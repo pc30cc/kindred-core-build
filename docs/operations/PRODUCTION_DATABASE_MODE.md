@@ -145,7 +145,8 @@ deploy only when triggered in Coolify.
 
 Not switched: the older second backend, **Coolify app 10**, keeps using Supabase
 REST (PostgREST) with `SUPABASE_URL` / service-role key. Keep the hosted
-project's REST, Auth and Storage services running for it.
+project's REST, Auth and Storage services running for it. (Since the move of
+2026-10-07 app 10 is stopped and nothing calls them: `docs/DATABASE.md` §7.)
 
 ## The connection
 

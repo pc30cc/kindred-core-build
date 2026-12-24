@@ -51,6 +51,7 @@ import { adminWidgetCatalogRouter } from './adminWidgetCatalog.js';
 import { adminAiModelsRouter } from './adminAiModels.js';
 import { normalizePhoneToE164 } from '../services/phoneVerification/phone.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
+import { ilikeExact } from '../utils/ilike.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, InvalidPasswordError } from '../services/auth/password.js';
@@ -631,7 +632,7 @@ adminRouter.get('/users/:userId/messages', async (req, res) => {
       ? sb
           .from('email_logs')
           .select('id, template_slug, recipient_email, subject, status, provider_name, error_message, metadata, created_at, sent_at')
-          .ilike('recipient_email', email)
+          .ilike('recipient_email', ilikeExact(email))
           .order('created_at', { ascending: false })
           .limit(limit)
       : null;

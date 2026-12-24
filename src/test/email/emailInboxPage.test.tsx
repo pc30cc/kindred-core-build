@@ -1,7 +1,8 @@
 /**
  * The Email inbox page: a mail shows its own pictures in their places, read
  * from our attachment route only; a new mail names the address it cannot be
- * sent to; what is written goes in its own direction; and a mailbox that did
+ * sent to; what is written goes in its own direction; a mail that did not go
+ * out says why in the panel's language; and a mailbox that did
  * not connect says what to do.
  *
  * @vitest-environment jsdom
@@ -14,6 +15,9 @@ import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
 import { readRecipients } from '@/lib/emailReply';
+import { mailFailureReason } from '../../../shared/channels/mailFailure';
+import { GMAIL_ERROR_MESSAGES } from '../../../server/services/channels/gmail/types';
+import { YAHOO_ERROR_MESSAGES } from '../../../server/services/channels/yahoo/types';
 import type { EmailAttachmentView, EmailMessageView } from '@/lib/emailInbox-api';
 
 const state = vi.hoisted(() => ({
@@ -45,11 +49,14 @@ vi.mock('@/hooks/useEmailInbox', () => ({
   useGmailConnection: () => ({ data: { connection: { connected: !state.yahoo, emailAddress: 'team@shop.example' } }, isLoading: false }),
   useYahooConnection: () => ({ data: { connection: { connected: state.yahoo, emailAddress: 'team@shop.example' } }, isLoading: false }),
   useStartGmailOAuth: () => ({ mutate: vi.fn(), isPending: false }),
+  useStartYahooOAuth: () => ({ mutate: vi.fn(), isPending: false }),
+  useForgetOnRevoked: () => () => {},
   useEmailMailboxSync: () => {},
   threadBodyVersion: () => '1',
 }));
 
 const { default: EmailInboxPage } = await import('@/pages/app/email/EmailInboxPage');
+const { clearComposerDrafts } = await import('@/lib/composerDrafts');
 
 const PATH = '/api/email-inbox/ws-1/attachments';
 const picture = (id: string, over: Partial<EmailAttachmentView> = {}): EmailAttachmentView => ({
@@ -88,6 +95,8 @@ const sources = () => Array.from(frame().querySelectorAll('img')).map((i) => i.g
 let asked: string[];
 
 beforeEach(() => {
+  // The list and the mail side by side.
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.startsWith('(min-width'), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
   state.send.mockClear();
   state.toast.mockClear();
   state.yahoo = false;
@@ -97,7 +106,7 @@ beforeEach(() => {
     return { ok: !String(url).includes('gone'), blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }) };
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); clearComposerDrafts(); vi.unstubAllGlobals(); });
 
 describe('the pictures inside a mail', () => {
   it('stand in their places, in the open message and the earlier ones', async () => {
@@ -123,6 +132,14 @@ describe('the pictures inside a mail', () => {
     expect(sources()).toEqual(['https://shop.example/a.png', 'cid:none@mail', 'cid:page@mail', 'cid:far@mail', 'cid:gone@mail', 'data:image/png;base64,AQID']);
     expect(asked.map((u) => new URL(u, 'http://x').pathname)).toEqual([`${PATH}/gone/file`, `${PATH}/ok/file`]);
     expect(frame().querySelector('script, [onclick]')).toBeNull();
+  });
+
+  it('come in a new frame: one that loads a second document would take a Back of its own', async () => {
+    open('/email/t1', [mail({ htmlBody: '<img src="cid:logo@mail">', attachments: [picture('logo')] })]);
+    const first = document.querySelector('iframe')!;
+    await waitFor(() => expect(sources()).toEqual(['data:image/png;base64,AQID']));
+    expect(first.isConnected).toBe(false);
+    expect(document.querySelectorAll('iframe')).toHaveLength(1);
   });
 
   it('and the files under it are asked for in the open mailbox', async () => {
@@ -177,6 +194,43 @@ describe('whom a new mail goes to', () => {
     fireEvent(field, paste);
     expect(paste.defaultPrevented).toBe(true);
     expect(field.value).toBe('a@x.com, b@y.com');
+  });
+});
+
+describe('a mail that did not go out', () => {
+  const failed = (deliveryError: string | null) => mail({ direction: 'outbound', deliveryStatus: 'failed', deliveryError });
+  const box = () => frame().querySelector('.err')?.textContent;
+
+  it.each([
+    ['Yahoo Mail returned an SMTP error while sending', 'refused'],
+    ['send_outcome_unknown: an earlier attempt handed this mail to the provider', 'unknown'],
+    ['Some words of the vendor', 'other'],
+    [null, 'other'],
+  ] as const)('says what to do in the panel\'s language, never the stored text (%s)', (stored, reason) => {
+    state.yahoo = true;
+    open('/email/t1', [failed(stored)], 'fa');
+    const words = fa.emailInbox.notSent[reason].replace('{{provider}}', 'Yahoo Mail');
+    expect(box()).toBe(words);
+    expect(document.querySelector('[data-email="message-header"] [title]')).toHaveAttribute('title', words);
+    if (stored) expect(document.documentElement.outerHTML).not.toContain(stored);
+  });
+
+  it('in Gmail too, and nothing at a mail that went', () => {
+    open('/email/t1', [failed('Access to this Gmail account was revoked — please reconnect')]);
+    expect(box()).toBe(en.emailInbox.notSent.disconnected);
+    cleanup();
+    open('/email/t1', [mail({ direction: 'outbound' })]);
+    expect(box()).toBeUndefined();
+  });
+
+  it('every fixed sentence the server stores for a send has its own words', () => {
+    const kinds = (messages: Record<string, string>, codes: string[]) => codes.map((c) => mailFailureReason(messages[c]));
+    expect(kinds(YAHOO_ERROR_MESSAGES, ['yahoo_token_revoked', 'yahoo_auth_failed', 'yahoo_not_connected', 'yahoo_timeout', 'yahoo_network_error', 'yahoo_smtp_error']))
+      .toEqual(['disconnected', 'disconnected', 'disconnected', 'unanswered', 'unanswered', 'refused']);
+    expect(kinds(GMAIL_ERROR_MESSAGES, ['gmail_token_revoked', 'gmail_auth_failed', 'gmail_not_connected', 'gmail_insufficient_scope', 'gmail_timeout', 'gmail_network_error', 'gmail_rate_limited']))
+      .toEqual(['disconnected', 'disconnected', 'disconnected', 'disconnected', 'unanswered', 'unanswered', 'unanswered']);
+    expect(['integration disconnected', 'integration not found', 'credential missing', 'attachment_unreadable: a.pdf (HTTP 404)'].map(mailFailureReason))
+      .toEqual(['disconnected', 'disconnected', 'disconnected', 'file']);
   });
 });
 

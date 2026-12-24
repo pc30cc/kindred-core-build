@@ -42,7 +42,7 @@ import {
   loadProviderSecrets,
   providerAiConfig,
   providerUsable,
-  readLegacyDefaultProvider,
+  readLegacyRow,
   type ProviderSecretRow,
 } from './providerStore.js';
 import {
@@ -781,7 +781,9 @@ async function routingProblems(config: ServerConfig, value: { chain: RouteRef[];
   return null;
 }
 
-export type LegacyMirror = 'updated' | 'unchanged' | 'no_legacy_row' | 'no_legacy_provider_in_chain';
+export type LegacyMirror = 'updated' | 'unchanged' | 'no_legacy_row' | 'no_legacy_provider_in_chain' | 'failed';
+
+const MIRROR_ATTEMPTS = 3;
 
 /**
  * Owner decision 7 (2026-12-16): the workers that build AI calls without
@@ -793,26 +795,38 @@ export type LegacyMirror = 'updated' | 'unchanged' | 'no_legacy_row' | 'no_legac
  * model as the rest. Only `model` is written; the provider and its
  * plaintext key are left as they are (no new plaintext key is ever written),
  * and the row's shape (nested or flat) is kept.
+ *
+ * The write replaces only the row it was made from (compare-and-set on
+ * updated_at): one changed meanwhile is read again, and an unread one is
+ * never written. The routing is saved by then, so a failure is reported
+ * ('failed'), not thrown.
  */
 async function mirrorLegacyHead(config: ServerConfig, chain: RouteRef[]): Promise<{ mirror: LegacyMirror; model?: string; previousModel?: string | null }> {
-  const legacy = await readLegacyDefaultProvider(config);
-  if (!legacy) return { mirror: 'no_legacy_row' };
-  const target = chain.find((r) => r.provider === legacy.provider);
-  if (!target) return { mirror: 'no_legacy_provider_in_chain' };
-  if (legacy.model === target.model) return { mirror: 'unchanged', model: target.model, previousModel: legacy.model };
-  const sb = getServiceClient(config);
-  const { data } = await sb.from('app_runtime_config').select('value').eq('key', 'default_ai_provider').maybeSingle();
-  const raw = asObject((data as { value?: unknown } | null)?.value);
-  const value = legacy.nested
-    ? { ...raw, config: { ...asObject(raw.config), model: target.model } }
-    : { ...raw, model: target.model };
-  const { error } = await sb.from('app_runtime_config')
-    .upsert({ key: 'default_ai_provider', value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
-  if (error) {
-    console.warn('[ai] routing saved, but the legacy default model was not mirrored:', error.message);
-    return { mirror: 'unchanged', model: legacy.model ?? undefined, previousModel: legacy.model };
+  let previousModel: string | null | undefined;
+  try {
+    for (let attempt = 0; attempt < MIRROR_ATTEMPTS; attempt += 1) {
+      const row = await readLegacyRow(config);
+      if (!row) return { mirror: 'no_legacy_row' };
+      const { legacy, raw, updatedAt } = row;
+      previousModel = legacy.model;
+      const target = chain.find((r) => r.provider === legacy.provider);
+      if (!target) return { mirror: 'no_legacy_provider_in_chain' };
+      if (legacy.model === target.model) return { mirror: 'unchanged', model: target.model, previousModel };
+      const value = legacy.nested
+        ? { ...raw, config: { ...asObject(raw.config), model: target.model } }
+        : { ...raw, model: target.model };
+      const update = getServiceClient(config).from('app_runtime_config')
+        .update({ value, updated_at: new Date().toISOString() })
+        .eq('key', 'default_ai_provider');
+      const { data, error } = await (updatedAt === null ? update.is('updated_at', null) : update.eq('updated_at', updatedAt)).select('key');
+      if (error) throw new Error(error.message);
+      if (Array.isArray(data) && data.length > 0) return { mirror: 'updated', model: target.model, previousModel };
+    }
+    throw new Error('the row kept changing');
+  } catch (err) {
+    console.warn('[ai] routing saved, but the legacy default model was not mirrored:', err instanceof Error ? err.message : err);
+    return { mirror: 'failed', model: previousModel ?? undefined, previousModel };
   }
-  return { mirror: 'updated', model: target.model, previousModel: legacy.model };
 }
 
 /**

@@ -413,7 +413,8 @@ whenever the head is on that provider) becomes its `model`. Only `model` is
 written: the provider, the plaintext key and the row's shape stay as they
 are, and no new plaintext key is ever written. The save's answer and audit
 row say what happened (`updated`, `unchanged`, `no_legacy_row`,
-`no_legacy_provider_in_chain`). The KB worker passes the master key into its
+`no_legacy_provider_in_chain`, `failed`: the routing is saved, the row is as
+it was; save again). The KB worker passes the master key into its
 hand-built config, and the AI-calling workers (`intelligence`,
 `regression-runner`) listen on the cache bus (one connection each), so a
 change reaches them at once.

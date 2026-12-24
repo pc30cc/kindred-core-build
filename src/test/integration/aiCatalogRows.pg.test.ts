@@ -5,11 +5,14 @@
  *
  *   · a catalog longer than one read of the data layer (1000 rows) is read
  *     whole: the models of the last providers route, and a provider with more
- *     models than that syncs again and again.
+ *     models than that syncs again and again;
+ *   · saving the routing moves only the model of the legacy default provider's
+ *     row, and only of the row it has read.
  *
  * Driven by TEST_DATABASE_URL; skipped without it.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../../server/config';
 import { createFullChainDatabase, type FullChainDatabase } from './fullChainDatabase';
 
@@ -23,10 +26,14 @@ suite('the AI catalog on a real database (the whole chain)', () => {
   let chain: FullChainDatabase;
   let config: ServerConfig;
   let catalog: typeof import('../../../server/services/ai/catalog.js');
+  let store: typeof import('../../../server/services/ai/providerStore.js');
   const q = async (sql: string, params: unknown[] = []): Promise<Row[]> => (await chain.db.query(sql, params)).rows as Row[];
+  const actor = { userId: randomUUID() };
+  const legacyRow = async () => (await q(`SELECT value FROM public.app_runtime_config WHERE key = 'default_ai_provider'`))[0]?.value;
 
   beforeAll(async () => {
     chain = await createFullChainDatabase(DSN!, `ai_catalog_rows_${Date.now()}`);
+    await q(`INSERT INTO public.profiles (id, email, full_name) VALUES ($1, 'admin@test.local', 'Admin')`, [actor.userId]);
     Object.assign(process.env, {
       DATABASE_URL: chain.url,
       PLATFORM_SIGNING_SECRET: 'signing-secret-for-this-test-only-0123456789',
@@ -39,6 +46,7 @@ suite('the AI catalog on a real database (the whole chain)', () => {
     delete process.env.DATABASE_MODE;
     config = (await import('../../../server/config.js')).loadConfig();
     catalog = await import('../../../server/services/ai/catalog.js');
+    store = await import('../../../server/services/ai/providerStore.js');
   }, 600_000);
 
   afterAll(async () => {
@@ -60,5 +68,61 @@ suite('the AI catalog on a real database (the whole chain)', () => {
     expect(await catalog.recordSyncedModels(config, 'openrouter', [...list, { id: 'vendor/new' }], now)).toEqual({ added: 1, seen: MANY });
     expect(await q(`SELECT count(*)::int AS n FROM public.ai_models WHERE provider = 'openrouter' AND provider_seen_at = $1`, [now]))
       .toEqual([{ n: MANY + 1 }]);
+  });
+
+  describe('the legacy default provider\'s row', () => {
+    const LEGACY = { provider_name: 'openai', config: { api_key: 'sk-plain', model: 'old-model', temperature: '0.3' } };
+    const save = () => catalog.saveRouting(config, { chain: [{ provider: 'openai', model: 'gpt-6-luna' }] }, actor);
+
+    beforeAll(async () => {
+      await q(`INSERT INTO public.ai_exchange_rates (from_currency, to_currency, rate) VALUES ('USD', 'IRR', 1000000)`);
+      await q(`INSERT INTO public.ai_sell_policies (scope, multiplier) VALUES ('GLOBAL', 4)`);
+      expect(await store.saveProvider(config, 'openai', { apiKey: 'sk-test-1234567890', enabled: true }, actor)).toMatchObject({ ok: true });
+      expect(await catalog.publishModelPrice(config, 'openai', 'gpt-6-luna', { input: '0.10', output: '0.50' }, actor)).toMatchObject({ ok: true });
+      expect(await catalog.saveModel(config, 'openai', 'gpt-6-luna', { selectable: true }, actor)).toMatchObject({ ok: true });
+    });
+
+    it('takes the chain\'s model and keeps the rest', async () => {
+      await q(`INSERT INTO public.app_runtime_config (key, value) VALUES ('default_ai_provider', $1)
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [LEGACY]);
+      expect(await save()).toMatchObject({ ok: true, legacyMirror: 'updated' });
+      expect(await legacyRow()).toEqual({ ...LEGACY, config: { ...LEGACY.config, model: 'gpt-6-luna' } });
+      expect(await save()).toMatchObject({ ok: true, legacyMirror: 'unchanged' });
+    });
+
+    it('keeps what was written to it between the read and the write', async () => {
+      await q(`UPDATE public.app_runtime_config SET value = $1, updated_at = now() WHERE key = 'default_ai_provider'`, [LEGACY]);
+      const other = { provider_name: 'openai', config: { api_key: 'sk-rotated', model: 'old-model' } };
+      const supabase = (await import('../../../server/supabase.js')).getServiceClient(config);
+      const from = supabase.from.bind(supabase);
+      // The row changes after its last read, just before the first write to it.
+      let raced = false;
+      const spy = vi.spyOn(supabase, 'from').mockImplementation(((table: string) => {
+        const b = from(table);
+        if (table !== 'app_runtime_config') return b;
+        for (const verb of ['update', 'upsert'] as const) {
+          const real = b[verb].bind(b) as (...a: unknown[]) => PromiseLike<unknown> & Record<string, unknown>;
+          (b as unknown as Row)[verb] = (payload: Row, ...rest: unknown[]) => {
+            const built = real(payload, ...rest);
+            const isLegacy = payload.key === 'default_ai_provider' || payload.key === undefined;
+            if (raced || !isLegacy) return built;
+            raced = true;
+            const then = built.then.bind(built);
+            built.then = ((ok: never, bad: never) => q(
+              `UPDATE public.app_runtime_config SET value = $1, updated_at = now() WHERE key = 'default_ai_provider'`, [other],
+            ).then(() => then(ok, bad))) as never;
+            return built;
+          };
+        }
+        return b;
+      }) as never);
+      try {
+        expect(await save()).toMatchObject({ ok: true, legacyMirror: 'updated' });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(raced).toBe(true);
+      expect(await legacyRow()).toEqual({ ...other, config: { ...other.config, model: 'gpt-6-luna' } });
+    });
   });
 });

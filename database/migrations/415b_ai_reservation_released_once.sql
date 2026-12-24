@@ -3,7 +3,7 @@
 --
 -- APPLIED BY HAND on WebYar's database (host.respok.app), per CLAUDE.md
 -- "Migrations": a dry run inside BEGIN … ROLLBACK first. RESPOK's migrator
--- applies it on push. It writes no data: it only replaces two functions, and a
+-- applies it on push. It writes no data: it only replaces three functions, and a
 -- second run replaces them with themselves. The code running before it calls
 -- the same functions with the same arguments and reads the same answers.
 --
@@ -17,6 +17,10 @@
 --     reservation to expire. What was left in it gets the EXPIRATION entry (and
 --     its allocation) ai_expire_lots() writes for the same thing, so the ledger
 --     of a workspace adds up to its balance.
+--   · ai_expire_lots() (073) takes a workspace's wallet before its lots, as
+--     every other command does. It locked the lots first, so an expiry and a
+--     settlement of one workspace could each wait for the other, and PostgreSQL
+--     ended one of them.
 --
 -- The rest is 073's text, verbatim: signatures, answers, SECURITY DEFINER, SET
 -- search_path and EXECUTE (service_role only). A hold that was counted short
@@ -204,7 +208,51 @@ BEGIN
 END;
 $function$;
 
+CREATE OR REPLACE FUNCTION public.ai_expire_lots()
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE w record; lot record; v_free numeric; n integer := 0; v_entry uuid;
+BEGIN
+  FOR w IN
+    SELECT DISTINCT workspace_id FROM public.workspace_ai_balance_lots
+     WHERE state IN ('ACTIVE','EXPIRING') AND expires_at IS NOT NULL AND expires_at <= now()
+       AND remaining_amount > 0
+     ORDER BY workspace_id
+  LOOP
+    PERFORM public.ai_wallet_lock(w.workspace_id);
+    FOR lot IN
+      SELECT * FROM public.workspace_ai_balance_lots
+       WHERE workspace_id = w.workspace_id
+         AND state IN ('ACTIVE','EXPIRING') AND expires_at IS NOT NULL AND expires_at <= now()
+         AND remaining_amount > 0
+       FOR UPDATE
+    LOOP
+      v_free := lot.remaining_amount - lot.reserved_amount;
+      IF v_free > 0 THEN
+        INSERT INTO public.workspace_ai_ledger(workspace_id, entry_type, amount, billing_cycle_id, reason)
+        VALUES (lot.workspace_id, 'EXPIRATION', -v_free, lot.billing_cycle_id, 'lot_expired') RETURNING id INTO v_entry;
+        INSERT INTO public.workspace_ai_ledger_allocations(ledger_entry_id, lot_id, amount)
+        VALUES (v_entry, lot.id, v_free);
+      END IF;
+      UPDATE public.workspace_ai_balance_lots
+         SET remaining_amount = lot.reserved_amount,
+             state = CASE WHEN lot.reserved_amount > 0 THEN 'EXPIRING' ELSE 'EXPIRED' END,
+             updated_at = now()
+       WHERE id = lot.id;
+      n := n + 1;
+    END LOOP;
+    PERFORM public.ai_wallet_project(w.workspace_id);
+  END LOOP;
+  RETURN n;
+END;
+$function$;
+
 REVOKE ALL ON FUNCTION public.ai_release_reservation(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ai_release_reservation(uuid) TO service_role;
 REVOKE ALL ON FUNCTION public.ai_settle_run(uuid, text, numeric, numeric, numeric, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.ai_settle_run(uuid, text, numeric, numeric, numeric, text) TO service_role;
+REVOKE ALL ON FUNCTION public.ai_expire_lots() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ai_expire_lots() TO service_role;

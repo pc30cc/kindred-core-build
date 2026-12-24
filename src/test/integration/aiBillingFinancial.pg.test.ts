@@ -12,7 +12,8 @@
  *   - concurrent reservations never over-reserve a lot
  *   - top-up, insufficient balance, no negative balance
  *   - a settlement or a release gives back its own reservation only, and the
- *     ledger adds up to the balance, credit that expired under a hold included
+ *     ledger adds up to the balance, credit that expired under a hold included;
+ *     an expiry waits for the settlement of its workspace
  *   - multi-lot ordering, expiration, refund routing and REFUND_COMPENSATION
  *   - duplicate commands/grants are idempotent; a manual credit is a positive
  *     amount or an error, and the audit log tells what the ledger holds
@@ -456,6 +457,33 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
           WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1`, [ws]);
       expect(last).toEqual({ entry_type: 'EXPIRATION', amount: -(500 - (used ?? 0)), billing_cycle_id: '2026-01', reason: 'lot_expired' });
     }
+  });
+
+  it('credit that expires during a settlement of its workspace waits for it', async () => {
+    const ws = wsId();
+    await q(`SELECT public.ai_grant_allowance($1,$2,$3,$4,$5,$6)`,
+      [ws, 1000, '2026-01', 'plan', new Date(Date.now() + 3600_000), `grant:${ws}`]);
+    const a = await reserveRun(ws, 'a', 400);
+    await q(`UPDATE public.workspace_ai_balance_lots SET expires_at = now() - interval '1 minute' WHERE workspace_id=$1`, [ws]);
+
+    const { Client } = await import('pg');
+    const other = new Client({ connectionString: DSN });
+    await other.connect();
+    try {
+      const { pid } = (await other.query(`SELECT pg_backend_pid() AS pid`)).rows[0];
+      await q('BEGIN');
+      await q(`SELECT public.ai_wallet_lock($1)`, [ws]); // what a settlement takes first
+      const expiry = other.query(`SELECT public.ai_expire_lots()`).catch((err: Error) => err);
+      await vi.waitFor(async () => expect(await q(`SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted`, [pid])).not.toEqual([]));
+      expect(await settle(a.id, 300)).toMatchObject({ charged: 300, absorbed: 0 });
+      await q('COMMIT');
+      expect(await expiry).not.toBeInstanceOf(Error);
+    } finally {
+      await q('ROLLBACK');
+      await other.end();
+    }
+    expect(await lotOf(ws)).toMatchObject({ remaining: 0, reserved: 0, held: 0, state: 'EXPIRED', ledger: 0, allocated: 0 });
+    expect(num((await one(`SELECT available_amount FROM public.workspace_ai_wallets WHERE workspace_id = $1`, [ws])).available_amount)).toBe(0);
   });
 
   // ── Refunds & expiration ────────────────────────────────────────────────

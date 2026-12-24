@@ -25,6 +25,7 @@ import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/hooks/use-toast';
+import { weekOrder } from '@/lib/weekOrder';
 import type { BusinessHoursConfig } from '@/types/models';
 import { DAY_KEYS as SUNDAY_FIRST, dateKey, isValidTimeZone, partsInTz } from '../../../../shared/callbackSlots';
 import { intervalsProblem, isOverrideDate, overrideProblem } from './businessHoursProblems';
@@ -33,10 +34,10 @@ type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 type Interval = { from: string; to: string };
 type Override = NonNullable<BusinessHoursConfig['overrides']>[number];
 
-/** The week from Monday (the chat, as always) or from Saturday (the Iranian week). */
-const WEEKS: Record<'mon' | 'sat', readonly DayKey[]> = {
-  mon: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
-  sat: ['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'],
+/** The working week, the days the copy button fills: Monday to Friday, or Saturday to Wednesday (Iran). */
+const WORK_WEEKS: Record<'mon' | 'sat', readonly DayKey[]> = {
+  mon: ['mon', 'tue', 'wed', 'thu', 'fri'],
+  sat: ['sat', 'sun', 'mon', 'tue', 'wed'],
 };
 
 // Common IANA timezones — extend later if needed.
@@ -92,8 +93,8 @@ export interface WeeklyHoursEditorProps {
   onChange: (next: BusinessHoursConfig) => void;
   /** Every control off (the chat while its hours are off, the call center while slots are off). */
   disabled?: boolean;
-  /** The first day of the week the days are listed from. */
-  firstDay?: 'mon' | 'sat';
+  /** The first day of the working week the copy button fills; the days are listed in the language's order. */
+  workWeekFrom?: 'mon' | 'sat';
   /**
    * Caps for hours that must pass a strict shape (the call center's callback
    * hours: 6 intervals a day, 60 overrides, 120-character labels); the chat
@@ -102,12 +103,11 @@ export interface WeeklyHoursEditorProps {
   limits?: { intervalsPerDay?: number; overrides?: number; labelLength?: number };
 }
 
-export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay = 'mon', limits }: WeeklyHoursEditorProps) {
+export function WeeklyHoursEditor({ hours, onChange, disabled = false, workWeekFrom = 'mon', limits }: WeeklyHoursEditorProps) {
   const { t, locale } = useTranslation();
-  const days = WEEKS[firstDay];
+  const days = weekOrder(locale);
   // The copy button fills the rest of the working week from its first day.
-  const copyFrom = days[0];
-  const copyTo = days.slice(1, 5);
+  const [copyFrom, ...copyTo] = WORK_WEEKS[workWeekFrom];
   const zones = TIMEZONES.includes(hours.timezone) || !hours.timezone ? TIMEZONES : [...TIMEZONES, hours.timezone];
 
   const setDayIntervals = (day: DayKey, list: Interval[]) =>
@@ -124,7 +124,7 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
     const weekly = { ...hours.weekly };
     for (const day of copyTo) weekly[day] = [...src];
     onChange({ ...hours, weekly });
-    toast({ title: t(firstDay === 'sat' ? 'widgetPage.availability.copiedSatWed' : 'widgetPage.availability.copied') });
+    toast({ title: t(workWeekFrom === 'sat' ? 'widgetPage.availability.copiedSatWed' : 'widgetPage.availability.copied') });
   };
 
   const addOverride = () => {
@@ -194,7 +194,7 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
             disabled={disabled}
             className="h-7 text-xs"
           >
-            <Copy className="h-3 w-3 me-1" /> {t(firstDay === 'sat' ? 'widgetPage.availability.copySatWed' : 'widgetPage.availability.copyMonFri')}
+            <Copy className="h-3 w-3 me-1" /> {t(workWeekFrom === 'sat' ? 'widgetPage.availability.copySatWed' : 'widgetPage.availability.copyMonFri')}
           </Button>
         </div>
 

@@ -1074,8 +1074,7 @@
 
 /* The rounded corners clip a header band drawn edge to edge (only where the
    panel does not scroll itself). */
-:root[data-panel-family="art"] :where([data-slot="sheet-content"]:not([class*="overflow-"])).bg-background,
-:root[data-panel-family="art"] :where([data-slot="dialog-content"]:not([class*="overflow-"])).p-0 {
+:root[data-panel-family="art"] :where([data-slot="sheet-content"]:not([class*="overflow-"])).bg-background {
   overflow: hidden;
 }
 

@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingRetentionPanel';
 import { useTranslation } from '@/i18n';
 import { Link } from 'react-router-dom';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 function DiagRow({ label, value, mono, ok }: { label: string; value: string; mono?: boolean; ok?: boolean }) {
   return (
@@ -159,6 +160,8 @@ export default function AdminCallCenterPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.settings]);
 
+  useUnsavedChanges(!!jsonError || Object.keys(unsaved(draft, base.current)).length > 0);
+
   function updateMessage(key: string, value: string) {
     const next = { ...messages, [key]: value };
     setMessages(next);
@@ -176,6 +179,8 @@ export default function AdminCallCenterPage() {
       const changes = unsaved(draft, base.current);
       if (Object.keys(changes).length) await update.mutateAsync(changes);
       base.current = { ...base.current, ...changes };
+      // Drawn again, so the page knows that nothing waits any more.
+      setDraft((d) => ({ ...d }));
       toast({ title: t('callCenter.adminPage.toasts.saved'), description: t('callCenter.adminPage.toasts.cacheInvalidated') + '.' });
     } catch (err) {
       const e = err as Error;

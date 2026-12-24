@@ -44,6 +44,7 @@ import { MacosMaintenanceTab } from '@/components/admin/macos/MacosMaintenanceTa
 import { macosProblems, maintenanceShowing, type MacosTab } from '@/components/admin/macos/macosModel';
 import { DesktopCampaignsTab } from '@/components/admin/desktop/DesktopCampaignsTab';
 import { DesktopLiveTab } from '@/components/admin/desktop/DesktopLiveTab';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const TABS: ReadonlyArray<{ value: MacosTab; icon: typeof Download }> = [
   { value: 'overview', icon: LayoutDashboard },
@@ -64,6 +65,7 @@ export default function MacosAppPage() {
 
   // `updated_at` is owned by the database.
   const { draft, set, changes, dirty, adoptSaved, discard } = useSettingsDraft<MacosAppSettings>(data?.settings, ['updated_at']);
+  useUnsavedChanges(dirty);
 
   const problems = useMemo(() => (draft ? macosProblems(draft) : []), [draft]);
   const tabsWithProblems = useMemo(() => new Set(problems.map((p) => p.tab)), [problems]);

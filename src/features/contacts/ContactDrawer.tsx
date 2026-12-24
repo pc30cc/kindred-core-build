@@ -123,7 +123,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
       toast({ title: t('contacts.toastDeleted') });
       onOpenChange(false);
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 

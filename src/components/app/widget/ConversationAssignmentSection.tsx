@@ -32,6 +32,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { useChatRoutingPolicy } from '@/hooks/useChatRouting';
 import {
   CHAT_CAPACITY_MAX,
@@ -108,7 +109,7 @@ function useAssignmentDraft(
       clear();
       toast({
         title: t('widgetPage.behavior.assignment.saveFailed'),
-        description: err instanceof Error ? err.message : undefined,
+        description: settingsErrorMessage(err, t),
         variant: 'destructive',
       });
     }

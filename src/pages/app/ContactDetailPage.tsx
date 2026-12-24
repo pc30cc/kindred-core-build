@@ -161,7 +161,7 @@ export default function ContactDetailPage() {
       toast({ title: t('contacts.toastDeleted') });
       navigate(`/${wsSlug}/contacts`);
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 
@@ -217,7 +217,7 @@ export default function ContactDetailPage() {
                       toast({ title: t('contacts.toastDeleted') });
                       navigate(`/${wsSlug}/contacts`);
                     } catch (e) {
-                      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+                      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
                     }
                   }}
                   className="bg-destructive text-destructive-foreground hover:bg-destructive/90"

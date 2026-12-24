@@ -35,6 +35,7 @@ import { formatCount, formatCustomer, formatUsd } from './format';
 import { Latin, TLatin } from './shared';
 import { ProfileCard } from './ProfileCard';
 import { customerAmount, errorText, moveItem, refKey, routableModels, useRefreshOverview } from './logic';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const NONE = '__none__';
 
@@ -146,6 +147,7 @@ export function RoutingTab({ overview }: { overview: AiModelsOverview }) {
   const dirty = JSON.stringify({ chain, embedding, failover }) !== JSON.stringify({
     chain: stored?.chain ?? [], embedding: stored?.embedding ?? null, failover: stored?.failover ?? DEFAULT_FAILOVER,
   });
+  useUnsavedChanges(dirty);
   // Only a provider whose text-embedding-3-small has a price can be the
   // embedding provider (no price, no route); the saved one stays listed.
   const embeddingProviders = overview.providers.filter((p) => p.embeddings && p.usable

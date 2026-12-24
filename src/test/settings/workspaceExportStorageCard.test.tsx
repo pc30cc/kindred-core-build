@@ -92,11 +92,36 @@ describe('the workspace\'s own export storage', () => {
     expect(screen.getAllByPlaceholderText(SAVED)).toHaveLength(2);
 
     fireEvent.change(select, { target: { value: 'minio' } });
+    for (const field of ['bucket', 'access_key_id', 'secret_access_key', 'endpoint']) {
+      fireEvent.change(document.getElementById(`privacy-storage-${field}`)!, { target: { value: 'x' } });
+    }
     fireEvent.click(saveButton()!);
     await waitFor(() => expect(puts).toHaveLength(1));
     await waitFor(() => expect(saveButton()!.hasAttribute('disabled')).toBe(false));
     fireEvent.change(await picker(), { target: { value: 's3' } });
     expect(screen.queryAllByPlaceholderText(SAVED)).toHaveLength(0);
+  });
+
+  it('names the empty fields its provider needs and saves nothing', async () => {
+    mount('b');
+    await picker();
+    const told = () => [...document.querySelectorAll('p[role=alert]')].map((e) => e.textContent);
+    expect(told()).toEqual([]);
+    fireEvent.click(saveButton()!);
+    const w = en.settings.providersPage.storage;
+    expect(told()).toEqual(
+      [w.bucket, w.accessKey, w.secretKey].map((field) => w.fieldRequired.replace('{{field}}', field)),
+    );
+    expect(document.activeElement?.id).toBe('privacy-storage-bucket');
+    expect(puts).toEqual([]);
+  });
+
+  it('one stored half-filled reads as not complete', async () => {
+    stored.b = { ...s3, config: {}, secretSet: { access_key_id: true }, missing: ['bucket', 'secret_access_key'] };
+    mount('b');
+    await picker();
+    const w = en.settings.providersPage.storage;
+    expect(screen.getByRole('status').textContent).toBe(w.notComplete + w.notCompleteHint.replace('{{fields}}', `${w.bucket}, ${w.secretKey}`));
   });
 
   it('a storage that could not be loaded is no empty form, and is asked for again', async () => {

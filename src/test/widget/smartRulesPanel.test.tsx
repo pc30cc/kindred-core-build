@@ -50,6 +50,23 @@ beforeAll(() => {
 beforeEach(() => h.toast.mockClear());
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it('the days are listed from Monday, and stored by their number (0 = Sunday)', () => {
+  let current = ready();
+  function Editor() {
+    const [value, setValue] = useState(current);
+    current = value;
+    return <SmartRuleEditor value={value} locales={['en']} localeLabels={LOCALES} onChange={setValue} onCancel={() => {}} onSave={() => {}} />;
+  }
+  render(<Editor />);
+  fireEvent.click(screen.getAllByRole('button', { name: /^4/ })[0]);
+  const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const days = screen.getAllByRole('button').filter((b) => names.includes(b.textContent || ''));
+  expect(days.map((b) => b.textContent)).toEqual(names);
+  fireEvent.click(days[0]);
+  fireEvent.click(days[6]);
+  expect(current.schedule_config.weekdays).toEqual([1, 0]);
+});
+
 describe('the languages of a message', () => {
   let current: SmartRuleDraft;
   function Editor({ initial }: { initial: SmartRuleDraft }) {

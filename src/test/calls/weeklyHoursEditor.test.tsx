@@ -14,6 +14,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
+import fa from '@/i18n/locales/fa';
+import tr from '@/i18n/locales/tr';
 import type { BusinessHoursConfig } from '@/types/models';
 import { WeeklyHoursEditor } from '@/components/app/widget/WeeklyHoursEditor';
 import { hoursProblem, intervalsProblem } from '@/components/app/widget/businessHoursProblems';
@@ -37,10 +39,10 @@ const HOURS: BusinessHoursConfig = {
   overrides: [],
 };
 
-function mount(props: Partial<Parameters<typeof WeeklyHoursEditor>[0]> = {}) {
+function mount(props: Partial<Parameters<typeof WeeklyHoursEditor>[0]> = {}, locale: 'en' | 'fa' | 'tr' = 'en') {
   const onChange = vi.fn();
   const view = render(
-    <I18nProvider initialLocale="en" initialTranslations={en}>
+    <I18nProvider initialLocale={locale} initialTranslations={{ en, fa, tr }[locale]}>
       <WeeklyHoursEditor hours={HOURS} onChange={onChange} {...props} />
     </I18nProvider>,
   );
@@ -51,12 +53,15 @@ const dayOrder = (container: HTMLElement) =>
   [...container.querySelectorAll('[data-hours-day]')].map((el) => el.getAttribute('data-hours-day'));
 
 describe('WeeklyHoursEditor', () => {
-  it('Monday first by default; Saturday first when asked', () => {
-    const a = mount();
-    expect(dayOrder(a.view.container)).toEqual(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
-    cleanup();
-    const b = mount({ firstDay: 'sat' });
-    expect(dayOrder(b.view.container)).toEqual(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri']);
+  it('Saturday first in Persian, Monday first in the others, whichever the working week', () => {
+    const monday = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+    const saturday = ['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'];
+    for (const workWeekFrom of ['mon', 'sat'] as const) {
+      for (const [locale, days] of [['en', monday], ['tr', monday], ['fa', saturday]] as const) {
+        expect(dayOrder(mount({ workWeekFrom }, locale).view.container), `${locale}, ${workWeekFrom}`).toEqual(days);
+        cleanup();
+      }
+    }
   });
 
   it('a zone outside the short list is shown and offered', async () => {

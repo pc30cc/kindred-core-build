@@ -32,6 +32,7 @@ import { DesktopUpdatesTab } from '@/components/admin/desktop/DesktopUpdatesTab'
 import { DesktopBehaviourTab } from '@/components/admin/desktop/DesktopBehaviourTab';
 import { DesktopCampaignsTab } from '@/components/admin/desktop/DesktopCampaignsTab';
 import { DesktopLiveTab } from '@/components/admin/desktop/DesktopLiveTab';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const TABS = [
   { value: 'updates', icon: Download },
@@ -49,6 +50,7 @@ export default function DesktopAppPage() {
 
   // `updated_at` is owned by the database.
   const { draft, set, changes, dirty, adoptSaved, discard } = useSettingsDraft<DesktopAppSettings>(data?.settings, ['updated_at']);
+  useUnsavedChanges(dirty);
 
   const onSave = async () => {
     if (!draft) return;

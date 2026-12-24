@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { User, Mail, Phone, ShieldCheck, Lock, Info, Clock, Sparkles, UserCheck, EyeOff, FileLock2 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { WidgetLoadFailed } from './WidgetLoadFailed';
 import { defaultPrechatRow, effectivePrechat, privacyPolicyUrl, PRIVACY_NOTICE_MAX, PRIVACY_URL_MAX } from '../../../../shared/prechatPolicy';
 
@@ -47,7 +48,7 @@ export function PrechatSection({ workspaceId }: Props) {
   const update = (patch: Partial<WidgetPrechatSettings>) => {
     updateMut.mutate(patch, {
       onSuccess: () => toast({ title: t('widgetPage.prechat.saved'), description: t('widgetPage.prechat.savedDescription') }),
-      onError: (e: Error) => toast({ title: t('common.error'), description: e.message, variant: 'destructive' }),
+      onError: (e: Error) => toast({ title: t('common.error'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
     });
   };
 

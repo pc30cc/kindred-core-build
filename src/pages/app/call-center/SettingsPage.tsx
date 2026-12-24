@@ -80,6 +80,7 @@ import { listDepartments } from '@/lib/workspace-departments-api';
 import { CALLBACK_TEXT_KEYS, WIDGET_TEXT_GROUPS, WIDGET_TEXT_KEYS, WIDGET_TEXT_MAX } from '@/lib/callWidgetTexts';
 import { useTranslation } from '@/i18n';
 import { SkeletonForm, SkeletonCard, Skeleton } from '@/components/common/Skeletons';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /**
  * One settings group.
@@ -213,6 +214,7 @@ export default function CallCenterSettingsPage() {
     ];
     return keys.some((k) => !sameValue(s[k], original[k]));
   }, [s, original]);
+  useUnsavedChanges(dirty);
 
   // Who is available now (the Availability tab): the widget is offline while nobody is.
   const { data: presenceData } = useCallCenterAgentPresence(workspace?.id);
@@ -884,7 +886,7 @@ function PreCallFormBuilder({
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {(['text', 'email', 'tel', 'textarea', 'select', 'checkbox'] as const).map((type) => (
-                    <SelectItem key={type} value={type}>{type}</SelectItem>
+                    <SelectItem key={type} value={type}>{t(`callCenter.settingsPage.fieldTypes.${type}`)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -1148,7 +1150,7 @@ function CallbackHoursSection({ s, setS, loaded, edition }: {
                 hours={hours}
                 onChange={(next) => setS({ ...s, business_hours: storedHours(next) })}
                 disabled={!slotsOn}
-                firstDay={edition === 'international' ? 'mon' : 'sat'}
+                workWeekFrom={edition === 'international' ? 'mon' : 'sat'}
                 limits={CALLBACK_HOURS_LIMITS}
               />
             )}

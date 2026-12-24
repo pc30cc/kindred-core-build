@@ -14,6 +14,7 @@ import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { readableError } from '@/lib/errorText';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 export default function OperatorAssistPage() {
   const { workspace } = useActiveWorkspace();
@@ -37,6 +38,9 @@ export default function OperatorAssistPage() {
     setEnabled(s.allow_suggestions_after_takeover !== false);
     setShowSources(!!s.show_sources_to_operator);
   }, [data]);
+  const stored = data?.settings;
+  useUnsavedChanges(!!stored
+    && (enabled !== (stored.allow_suggestions_after_takeover !== false) || showSources !== !!stored.show_sources_to_operator));
 
   const analytics = useQuery({
     queryKey: ['assist-analytics', wsId],

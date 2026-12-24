@@ -497,14 +497,18 @@ describe('workspace provider settings — manage:true (owner/admin only)', () =>
 });
 
 describe('workspace privacy-export storage override — manage:true', () => {
+  // What an S3 storage needs beside its bucket; the look-alikes need an address too.
+  const KEYS = { access_key_id: 'AKIA-DUMMY', secret_access_key: 'dummy-secret' };
+  const AT = { ...KEYS, endpoint: 'https://93.184.216.34' };
+
   it('owner can set and read the storage override; a previous override is deactivated, not left dangling active', async () => {
     const first = await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', {
-      provider_name: 's3', config: { bucket: 'one' },
+      provider_name: 's3', config: { ...KEYS, bucket: 'one' },
     });
     expect(first.status).toBe(200);
 
     const second = await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', {
-      provider_name: 'minio', config: { bucket: 'two' },
+      provider_name: 'minio', config: { ...AT, bucket: 'two' },
     });
     expect(second.status).toBe(200);
 
@@ -521,29 +525,29 @@ describe('workspace privacy-export storage override — manage:true', () => {
   const active = () => (db.provider_configs ?? []).filter((r) => r.workspace_id === WS_A && r.is_active);
 
   it('the same storage is saved again, and an earlier one is taken up again', async () => {
-    expect((await save('s3', { bucket: 'one' })).status).toBe(200);
-    expect((await save('s3', { bucket: 'two' })).status).toBe(200);
+    expect((await save('s3', { ...KEYS, bucket: 'one' })).status).toBe(200);
+    expect((await save('s3', { ...KEYS, bucket: 'two' })).status).toBe(200);
     expect(active().map((r) => (r.config as Row).bucket)).toEqual(['two']);
 
-    expect((await save('minio', { bucket: 'three' })).status).toBe(200);
-    expect((await save('s3', { bucket: 'four' })).status).toBe(200);
+    expect((await save('minio', { ...AT, bucket: 'three' })).status).toBe(200);
+    expect((await save('s3', { ...KEYS, bucket: 'four' })).status).toBe(200);
     expect(active().map((r) => [r.provider_name, (r.config as Row).bucket])).toEqual([['s3', 'four']]);
   });
 
   it('a save that fails leaves the storage in use as it was, never the platform\'s', async () => {
-    await save('s3', { bucket: 'one' });
+    await save('s3', { ...KEYS, bucket: 'one' });
     refused.add('provider_configs.upsert');
-    expect((await save('minio', { bucket: 'two' })).status).toBe(500);
-    expect((await save('s3', { bucket: 'two' })).status).toBe(500);
+    expect((await save('minio', { ...AT, bucket: 'two' })).status).toBe(500);
+    expect((await save('s3', { ...KEYS, bucket: 'two' })).status).toBe(500);
     expect(active().map((r) => (r.config as Row).bucket)).toEqual(['one']);
   });
 
   it('a former storage that could not be turned off is told as a failure', async () => {
-    await save('s3', { bucket: 'one' });
+    await save('s3', { ...KEYS, bucket: 'one' });
     refused.add('provider_configs.update');
-    expect((await save('minio', { bucket: 'two' })).status).toBe(500);
+    expect((await save('minio', { ...AT, bucket: 'two' })).status).toBe(500);
     refused.clear();
-    expect((await save('minio', { bucket: 'two' })).status).toBe(200);
+    expect((await save('minio', { ...AT, bucket: 'two' })).status).toBe(200);
     expect(active().map((r) => r.provider_name)).toEqual(['minio']);
   });
 
@@ -554,7 +558,7 @@ describe('workspace privacy-export storage override — manage:true', () => {
       expect(JSON.stringify(json)).not.toContain('AKIA-DUMMY');
       expect(JSON.stringify(json)).not.toContain('dummy-secret');
       expect(json.storage).toMatchObject({
-        provider_name: 's3', config: { bucket: 'one' }, secretSet: { access_key_id: true, secret_access_key: true },
+        provider_name: 's3', config: { bucket: 'one' }, missing: [], secretSet: { access_key_id: true, secret_access_key: true },
       });
     }
     // An alias an older row may carry, and Bunny's own key.
@@ -573,11 +577,12 @@ describe('workspace privacy-export storage override — manage:true', () => {
     await save('s3', { bucket: 'two', secret_access_key: 'dummy-secret-2' });
     expect((active()[0].config as Row).secret_access_key).toBe('dummy-secret-2');
 
-    await save('minio', { bucket: 'three', endpoint: 'https://93.184.216.34' });
-    expect(active()[0].config).toEqual({ bucket: 'three', endpoint: 'https://93.184.216.34' });
+    const minio = { bucket: 'three', endpoint: 'https://93.184.216.34', access_key_id: 'm', secret_access_key: 'dummy-m' };
+    await save('minio', minio);
+    expect(active()[0].config).toEqual(minio);
     // The form was told of no saved key when the provider changed.
-    await save('s3', { bucket: 'four' });
-    expect(active()[0].config).toEqual({ bucket: 'four' });
+    expect((await save('s3', { bucket: 'four' })).json).toMatchObject({ missing: ['access_key_id', 'secret_access_key'] });
+    expect(active()[0].config).toEqual(minio);
   });
 
   it('a plain member cannot set the storage override', async () => {
@@ -622,17 +627,36 @@ describe('workspace privacy-export storage override — manage:true', () => {
 
   it('accepts a public https endpoint', async () => {
     const res = await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', {
-      provider_name: 'minio', config: { endpoint: 'https://93.184.216.34', bucket: 'exports' },
+      provider_name: 'minio', config: { ...AT, bucket: 'exports' },
     });
     expect(res.status).toBe(200);
   });
 
   it('owner can clear the override', async () => {
-    await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', { provider_name: 's3', config: {} });
+    await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', { provider_name: 's3', config: { ...KEYS, bucket: 'one' } });
     const del = await call('DELETE', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token');
     expect(del.status).toBe(200);
     const get = await call('GET', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token');
     expect(get.json.storage).toBeNull();
+  });
+
+  it('a storage without what its provider needs is not put in use, and one stored so says what it lacks', async () => {
+    await save('s3', { ...KEYS, bucket: 'one' });
+    for (const [provider, config, missing] of [
+      ['s3', { bucket: '' }, ['bucket']],
+      ['minio', { bucket: 'b' }, ['access_key_id', 'secret_access_key', 'endpoint']],
+      ['bunny_storage', {}, ['storage_zone', 'api_key']],
+    ] as Array<[string, Row, string[]]>) {
+      const res = await save(provider, config);
+      expect([res.status, res.json]).toEqual([400, { error: 'incomplete_storage_config', missing }]);
+    }
+    expect(active().map((r) => [r.provider_name, (r.config as Row).bucket])).toEqual([['s3', 'one']]);
+    expect(((await call('GET', PATH, 'owner-a-token')).json.storage as Row).missing).toEqual([]);
+
+    db.provider_configs = [
+      { id: 'old', workspace_id: WS_A, provider_type: 'privacy_export_storage', provider_name: 's3', is_active: true, config: {} },
+    ];
+    expect(((await call('GET', PATH, 'owner-a-token')).json.storage as Row).missing).toEqual(['bucket', 'access_key_id', 'secret_access_key']);
   });
 });
 

@@ -28,6 +28,7 @@ import { useUiPreferences } from '@/features/ui-preferences/UiPreferencesContext
 import { UI_ACCENT_SWATCH, UI_FONT_SIZE_PX, type UiChroma, type UiFontSize, type UiPreferences, type UiSkin } from '@/lib/ui-preferences';
 import { updateAccount } from '@/lib/account-api';
 import { toast } from '@/hooks/use-toast';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { usePanelTheme } from '@/themes/usePanelTheme';
 
 const LOCALE_FLAGS: Record<Locale, string> = {
@@ -96,7 +97,7 @@ export default function InterfacePage() {
     } catch (err) {
       toast({
         title: t('account.saveError'),
-        description: err instanceof Error ? err.message : '',
+        description: settingsErrorMessage(err, t),
         variant: 'destructive',
       });
     } finally {
@@ -131,12 +132,12 @@ export default function InterfacePage() {
           ) : (
             <span
               data-autosave
-              className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-full transition-opacity ${
-                savedAt ? 'opacity-100' : 'opacity-70'
-              } text-emerald-600 bg-emerald-500/10`}
+              className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-full transition-colors ${
+                savedAt ? 'text-emerald-600 bg-emerald-500/10' : 'text-muted-foreground bg-muted/50'
+              }`}
             >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {t('interface.autoSaved')}
+              {savedAt && <CheckCircle2 className="h-3.5 w-3.5" />}
+              {savedAt ? t('interface.autoSaved') : t('account.savesItself')}
             </span>
           )}
         </div>

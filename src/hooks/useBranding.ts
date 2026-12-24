@@ -43,7 +43,7 @@ export function useUpdateBranding() {
         body: JSON.stringify(updates),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || `Update failed: ${res.status}`);
+      if (!res.ok) throw Object.assign(new Error(json.error || `Update failed: ${res.status}`), { status: res.status, details: json.details });
       return json.branding as WorkspaceBranding | null;
     },
     onSuccess: (branding, { workspaceId }) => {

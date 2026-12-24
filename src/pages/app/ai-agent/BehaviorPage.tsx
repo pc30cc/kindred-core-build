@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useAiAgentDiagnostics, useAiAgentSettings, useUpdateAiAgentSettings } from '@/hooks/useAiAgent';
 import { useAiCreditUsedUp } from '@/hooks/useWorkspaceAlerts';
@@ -21,6 +21,7 @@ import { AdvancedSettings } from './persona/AdvancedSettings';
 import { ModelChoiceSection } from './persona/ModelChoiceSection';
 import { PersonaPreview } from './persona/PersonaPreview';
 import { SaveBar } from './persona/SaveBar';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /** Visitor languages when the platform's are not known yet (as the old settings page did). */
 const FALLBACK_LOCALES = ['fa', 'en', 'tr'];
@@ -77,16 +78,8 @@ function PersonaEditor({
   const blocked = Object.keys(form.errors).length > 0;
   const busy = saving || removing || update.isPending;
 
-  // Leaving the page (reload, closing the tab) with unsaved edits asks first.
-  useEffect(() => {
-    if (!form.dirty) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [form.dirty]);
+  // Leaving the page (the menu, Back, a reload, closing the tab) with unsaved edits asks first.
+  useUnsavedChanges(form.dirty);
 
   const onSave = async () => {
     if (!form.dirty || blocked || busy) return;

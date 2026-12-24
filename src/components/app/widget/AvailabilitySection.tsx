@@ -203,7 +203,7 @@ export function AvailabilitySection({
   // International: Monday to Friday, the admin's zone), as the call center's
   // callback hours start from.
   const startHours = useMemo(() => defaultCallbackHours(edition, browserTimeZone()), [edition]);
-  const firstDay = edition === 'international' ? 'mon' : 'sat';
+  const workWeekFrom = edition === 'international' ? 'mon' : 'sat';
   const now = useWidgetAvailabilityNow(workspaceId, locale);
   // The platform's active region/language mode decides which languages are
   // editable here — a single-language platform (e.g. Persian-only) must not
@@ -379,7 +379,7 @@ export function AvailabilitySection({
             hours={hours}
             onChange={(next) => updateHours(next)}
             disabled={!hours.enabled}
-            firstDay={firstDay}
+            workWeekFrom={workWeekFrom}
             limits={CHAT_HOURS_LIMITS}
           />
 

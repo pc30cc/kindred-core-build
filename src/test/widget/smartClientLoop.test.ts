@@ -14,6 +14,7 @@
  *   - a card in the open panel holds the others back while the panel is open,
  *     a message the panel refused does not;
  *   - a tablet is a tablet, whatever its browser calls itself;
+ *   - "once a day" is the visitor's own day, as the week is;
  *   - an event outlives the page it happened on: a rule's button may open
  *     the next one;
  *   - a browser that keeps nothing of the site's still runs the messages.
@@ -50,6 +51,8 @@ afterEach(() => { while (doms.length) doms.pop()!.window.close(); });
 
 interface Visit {
   rules?: Dict[]; ai?: boolean; answer?: () => Promise<unknown>; url?: string;
+  /** When the page opened (UTC ms), if not now. */
+  at?: number;
   /** Before the engine starts: the browser this page runs in. */
   browser?: (win: Window & typeof globalThis) => void;
   /** The runtime is there when the engine starts, and reports this. */
@@ -70,7 +73,7 @@ function visit(opts: Visit = {}) {
   win.setInterval = (fn: () => void, ms: number) => { timers.set(++seq, { at: now + ms, every: ms, fn }); return seq; };
   win.clearTimeout = win.clearInterval = (id: number) => { timers.delete(id); };
   const PageDate = win.Date as DateConstructor;
-  const opened = Date.now();
+  const opened = opts.at ?? Date.now();
   win.Date = class extends PageDate {
     constructor(...at: [] | [string]) { super(at.length ? at[0] : opened + now); }
     static now() { return opened + now; }
@@ -141,6 +144,8 @@ function visit(opts: Visit = {}) {
   win.__gs_smart_start(host, { smart: { rules: opts.rules || [], aiProactive: { enabled: !!opts.ai, mode: 'active' } } });
   return {
     advance, flush, posts,
+    /** The computer sleeps: time passes, no timer runs meanwhile. */
+    asleep(ms: number) { now += ms; for (const t of timers.values()) t.at += ms; },
     evaluations: () => posts.filter((p) => /nudge\/evaluate$/.test(p.url)),
     shownEvents: () => posts.filter((p) => p.body.event_type === 'shown'),
     bubbles: () => Array.from(shell.querySelectorAll('.smart-nudge:not(.leaving)')) as HTMLElement[],
@@ -279,6 +284,34 @@ describe('a new page is a new address', () => {
     page.history('replaceState', address);
     page.popstate();
     expect(page.session().pages).toBe(2);
+  });
+});
+
+describe('a message shown once a day', () => {
+  const daily = rule('launcher_nudge', { frequency_config: { mode: 'max_per_day', count: 1 } });
+  /** A computer whose clock is on Tehran's time, 3 h 30 min ahead of UTC. */
+  const inTehran: Visit['browser'] = (win) => {
+    const local = (d: Date) => new Date(d.getTime() + 210 * 60_000);
+    const proto = win.Date.prototype;
+    proto.getFullYear = function () { return local(this).getUTCFullYear(); };
+    proto.getMonth = function () { return local(this).getUTCMonth(); };
+    proto.getDate = function () { return local(this).getUTCDate(); };
+  };
+
+  it('the day is the visitor\'s own: it ends at their midnight, not at UTC\'s', async () => {
+    // 02:00 in Tehran on 3 June, 22:30 UTC on the 2nd.
+    const page = visit({ rules: [daily], at: Date.UTC(2026, 5, 2, 22, 30), browser: inTehran });
+    expect(page.shownEvents()).toHaveLength(1);
+    await page.advance(31_000); // it closes on its own
+    // 04:00, the same day there and the next one in UTC.
+    page.asleep(2 * 3_600_000);
+    page.history('pushState', '/shoes/red');
+    await page.advance(2_000);
+    expect(page.shownEvents()).toHaveLength(1);
+    // Past their midnight it is due again.
+    page.asleep(20 * 3_600_000);
+    await page.advance(2_000);
+    expect(page.shownEvents()).toHaveLength(2);
   });
 });
 

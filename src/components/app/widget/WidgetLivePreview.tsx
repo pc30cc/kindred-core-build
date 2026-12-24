@@ -906,6 +906,16 @@ export function WidgetLivePreview({
     }
     if (feat('visitorName')) GS_PREVIEW.homeVm.visitorName = '';
 
+    // The accent as Core puts it on the shell: readable, with its ink
+    // (runtime.js Util.readableAccent, the runtime's own function).
+    var shell = document.querySelector('.shell');
+    var accent = window.__gs_runtime && window.__gs_runtime.readableAccent
+      ? window.__gs_runtime.readableAccent(shell.style.getPropertyValue('--gs-primary') || getComputedStyle(shell).getPropertyValue('--gs-primary')) : null;
+    if (accent) {
+      shell.style.setProperty('--gs-primary-aa', accent.bg);
+      shell.style.setProperty('--gs-on-primary', accent.ink);
+    }
+
     var panel = document.querySelector('.panel');
     panel.innerHTML = R.shellHtml(GS_PREVIEW.shellVm);
     // The view the panel shows, as Core marks it (a template may style by it).

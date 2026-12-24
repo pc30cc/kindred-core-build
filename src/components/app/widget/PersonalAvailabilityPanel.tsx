@@ -4,6 +4,7 @@
  * Architecture
  *   - GET /api/availability  → { prefs, status }
  *   - PATCH /api/availability → autosaves on every toggle/edit
+ *     (useAvailabilityDraft: in order, put back when refused)
  *   - The server computes `status` (online/offline + reason) with the
  *     resolver the widget and chat routing read, so the "You are currently
  *     seen as: …" banner says what visitors see.
@@ -16,15 +17,12 @@
  *   - Tokens only — no hardcoded colors.
  */
 
-import { useEffect, useMemo, useState } from 'react';
 import { useTranslation, useI18n } from '@/i18n';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { dayProblem, useAvailabilityDraft } from '@/hooks/useAvailabilityDraft';
 import {
   fetchAvailability,
-  updateAvailability,
   type AvailabilityDay,
-  type AvailabilityPrefs,
-  type AvailabilityResponse,
   type DayKey,
   type AvailabilityInterval,
 } from '@/lib/availability-api';
@@ -39,7 +37,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { intervalsProblem } from './businessHoursProblems';
 import {
@@ -108,21 +105,6 @@ function formatTzOffset(tz: string): string {
   } catch {
     return 'UTC';
   }
-}
-
-/** Why the hours of a day that is on cannot be saved, or null (a day that is off applies to nothing). */
-function dayProblem(day: AvailabilityDay | undefined) {
-  return day?.enabled ? intervalsProblem(day.intervals) : null;
-}
-
-/** The saved availability, keeping the hours on this page that cannot be saved yet. */
-function withUnsavedHours(saved: AvailabilityPrefs, shown: AvailabilityPrefs | null): AvailabilityPrefs {
-  const weekly = { ...saved.weekly_schedule };
-  for (const day of DAY_KEYS) {
-    const draft = shown?.weekly_schedule[day];
-    if (draft && dayProblem(draft)) weekly[day] = draft;
-  }
-  return { ...saved, weekly_schedule: weekly };
 }
 
 interface DayChipProps {
@@ -251,86 +233,25 @@ export function PersonalAvailabilityPanel() {
   const { t } = useTranslation();
   const { locale, dir } = useI18n();
   const rtl = dir === 'rtl';
-  const qc = useQueryClient();
   const num = (n: number) => new Intl.NumberFormat(locale).format(n);
 
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: ['availability', locale],
     queryFn: () => fetchAvailability(locale),
   });
+  const { prefs, setSetting, setDay, saving, failed } = useAvailabilityDraft(data?.prefs, locale);
 
-  const [prefs, setPrefs] = useState<AvailabilityPrefs | null>(null);
-  useEffect(() => {
-    const saved = data?.prefs;
-    if (saved) setPrefs((shown) => withUnsavedHours(saved, shown));
-  }, [data?.prefs]);
-
-  const [savingKey, setSavingKey] = useState<string | null>(null);
-
-  const mutation = useMutation({
-    mutationFn: (updates: Partial<AvailabilityPrefs>) => updateAvailability(updates, locale),
-    onSuccess: (resp: AvailabilityResponse) => {
-      qc.setQueryData(['availability', locale], resp);
-      setPrefs((shown) => withUnsavedHours(resp.prefs, shown));
-      setSavingKey(null);
-      // Invalidate workspace-wide team presence so the dot in Team
-      // page / inbox flips immediately for the rest of the team too.
-      qc.invalidateQueries({ queryKey: ['team-presence'] });
-    },
-    onError: (err: Error) => {
-      setSavingKey(null);
-      toast({
-        title: t('availabilityPage.saveError'),
-        description: err.message,
-        variant: 'destructive',
-      });
-    },
-  });
-
-  const update = (
-    key: keyof AvailabilityPrefs,
-    value: AvailabilityPrefs[keyof AvailabilityPrefs],
-  ) => {
-    if (!prefs) return;
-    setPrefs({ ...prefs, [key]: value } as AvailabilityPrefs);
-    setSavingKey(String(key));
-    mutation.mutate({ [key]: value } as Partial<AvailabilityPrefs>);
-  };
-
-  const updateDay = (day: DayKey, patch: Partial<AvailabilityPrefs['weekly_schedule'][DayKey]>) => {
-    if (!prefs) return;
-    const next = {
-      ...prefs.weekly_schedule,
-      [day]: { ...prefs.weekly_schedule[day], ...patch },
-    };
-    setPrefs({ ...prefs, weekly_schedule: next });
-    // Hours that end before they start stay on the screen, with the reason
-    // under the day, until they are fixed: the server refuses them.
-    if (dayProblem(next[day])) return;
-    setSavingKey(`day:${day}`);
-    mutation.mutate({ weekly_schedule: { [day]: next[day] } } as Partial<AvailabilityPrefs>);
-  };
-
-  const hasUnsavedHours = !!prefs && DAY_KEYS.some((day) => dayProblem(prefs.weekly_schedule[day]));
-  const headerStatus = useMemo(() => {
-    if (mutation.isPending || savingKey) {
+  if (!prefs) {
+    if (isError) {
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          {t('account.saving')}
-        </span>
+        <Card className="flex flex-col items-center gap-3 border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive" role="alert">
+          {t('availabilityPage.loadError')}
+          <Button type="button" variant="outline" size="sm" className="text-foreground" onClick={() => void refetch()}>
+            {t('widgetPage.loadFailed.retry')}
+          </Button>
+        </Card>
       );
     }
-    if (hasUnsavedHours) return null;
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">
-        <CheckCircle2 className="h-3 w-3" />
-        {t('account.autoSaved')}
-      </span>
-    );
-  }, [mutation.isPending, savingKey, hasUnsavedHours, t]);
-
-  if (isLoading || !prefs) {
     return (
       <div className="flex min-h-[400px] items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -338,17 +259,17 @@ export function PersonalAvailabilityPanel() {
     );
   }
 
-  if (isError) {
-    return (
-      <Card className="border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
-        {(error as Error)?.message || (t('availabilityPage.loadError'))}
-      </Card>
-    );
-  }
+  const updateDay = (day: DayKey, patch: Partial<AvailabilityDay>, delay?: number) =>
+    setDay(day, { ...prefs.weekly_schedule[day], ...patch }, delay);
+
+  const saveState = saving ? 'saving' : failed || DAY_KEYS.some((d) => dayProblem(prefs.weekly_schedule[d])) ? 'error' : 'saved';
 
   const status = data?.status;
   const scheduleLocked = prefs.force_offline;
   const intervalsLocked = scheduleLocked || !prefs.schedule_enabled;
+  // The operator's own zone may be none of the list's: the saved one (the
+  // server starts from the browser's) and this browser's are offered too.
+  const zones = [...new Set([...TIMEZONES, prefs.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone])].filter(Boolean);
 
   return (
     <div className="space-y-5" dir={dir}>
@@ -362,7 +283,20 @@ export function PersonalAvailabilityPanel() {
             {t('availabilityPage.subtitle')}
           </p>
         </div>
-        {headerStatus}
+        <span
+          role="status"
+          data-save-status={saveState}
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium',
+            saveState === 'saving' && 'border-border bg-muted/40 text-muted-foreground',
+            saveState === 'error' && 'border-destructive/30 bg-destructive/10 text-destructive',
+            saveState === 'saved' && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+          )}
+        >
+          {saveState === 'saving' && (<><Loader2 className="h-3 w-3 animate-spin" />{t('account.saving')}</>)}
+          {saveState === 'error' && (<><AlertCircle className="h-3 w-3" />{t('widgetPage.save.failed')}</>)}
+          {saveState === 'saved' && (<><CheckCircle2 className="h-3 w-3" />{t('account.autoSaved')}</>)}
+        </span>
       </div>
 
       {/* Live status banner */}
@@ -432,7 +366,7 @@ export function PersonalAvailabilityPanel() {
             label={t('availabilityPage.forceOffline')}
             description={t('availabilityPage.forceOfflineDesc')}
             checked={prefs.force_offline}
-            onChange={(v) => update('force_offline', v)}
+            onChange={(v) => setSetting('force_offline', v)}
           />
           {/* available_when_using_app: off = invisible (customerAvailability.ts),
               whatever the schedule; the label says that. */}
@@ -441,14 +375,14 @@ export function PersonalAvailabilityPanel() {
             description={t('availabilityPage.availableWhenUsingAppDesc')}
             checked={prefs.available_when_using_app}
             disabled={prefs.force_offline}
-            onChange={(v) => update('available_when_using_app', v)}
+            onChange={(v) => setSetting('available_when_using_app', v)}
           />
           <ToggleRow
             label={t('availabilityPage.scheduleEnabled')}
             description={t('availabilityPage.scheduleEnabledDesc')}
             checked={prefs.schedule_enabled}
             disabled={prefs.force_offline}
-            onChange={(v) => update('schedule_enabled', v)}
+            onChange={(v) => setSetting('schedule_enabled', v)}
           />
         </div>
       </Card>
@@ -468,9 +402,13 @@ export function PersonalAvailabilityPanel() {
               label={(t(`availabilityPage.dayShort.${day}` as Parameters<typeof t>[0])) || DAY_LABELS_DEFAULT[day]}
               active={!!prefs.weekly_schedule[day]?.enabled}
               disabled={scheduleLocked}
-              onToggle={() =>
-                updateDay(day, { enabled: !prefs.weekly_schedule[day]?.enabled })
-              }
+              onToggle={() => {
+                const cfg = prefs.weekly_schedule[day];
+                // Turned off, a day keeps no half-typed time: its hours cannot be edited then.
+                updateDay(day, cfg?.enabled
+                  ? { enabled: false, intervals: cfg.intervals.filter((it) => intervalsProblem([it]) !== 'invalidTime') }
+                  : { enabled: true });
+              }}
             />
           ))}
         </div>
@@ -487,13 +425,13 @@ export function PersonalAvailabilityPanel() {
           <Select
             value={prefs.timezone}
             disabled={scheduleLocked}
-            onValueChange={(v) => update('timezone', v)}
+            onValueChange={(v) => setSetting('timezone', v)}
           >
             <SelectTrigger>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {(TIMEZONES.includes(prefs.timezone) ? TIMEZONES : [prefs.timezone, ...TIMEZONES]).map((tz) => (
+              {zones.map((tz) => (
                 <SelectItem key={tz} value={tz}>
                   {tzLabel(tz, locale)} <span dir="ltr">({formatTzOffset(tz)})</span>
                 </SelectItem>
@@ -565,7 +503,8 @@ export function PersonalAvailabilityPanel() {
                         onChange={(next) => {
                           const list = cfg.intervals.slice();
                           list[idx] = next;
-                          updateDay(day, { intervals: list });
+                          // A time is typed in parts: saved once it settles.
+                          updateDay(day, { intervals: list }, 500);
                         }}
                         onRemove={() => {
                           const list = cfg.intervals.slice();

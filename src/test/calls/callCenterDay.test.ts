@@ -1,7 +1,8 @@
 /**
  * The call center's "today" (GET /api/call-center/overview: today's calls,
  * missed today) is the workspace's day: from midnight in its own time zone
- * (its call hours', else the edition's), not from midnight UTC.
+ * (its call hours', else the edition's), not from midnight UTC. The answer
+ * rate and the handle time are of the same day's calls.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, fakeClient } from '../callWidget/fakeDb';
@@ -95,5 +96,30 @@ describe('the overview\'s "today"', () => {
     expect(await overview()).toEqual([4, 2]);
     db.call_center_settings[0].business_hours = { timezone: 'Mars/Olympus', weekly: {} };
     expect(await overview()).toEqual([4, 2]);
+  });
+
+  it('the answer rate and the handle time are of today\'s calls, as they ended', async () => {
+    const today = '2026-12-22T20:50:00Z';
+    const ended = (duration_seconds: number, created_at = today) => ({ ...call('ended', created_at), connected_at: created_at, duration_seconds });
+    db.call_sessions = [
+      ended(200), ended(280),
+      { ...call('active', today), connected_at: today, duration_seconds: null },
+      call('missed', today),
+      // Ended by the operator before the visitor was in it.
+      { ...call('ended', today), connected_at: null, duration_seconds: 0 },
+      // Nobody knows yet how these go.
+      { ...call('pending', today), connected_at: null },
+      { ...call('active', today), connected_at: null },
+      // Yesterday's.
+      ended(9_000, '2026-12-22T10:00:00Z'), call('missed', '2026-12-22T19:00:00Z'),
+    ];
+    const r = await server.get(`/api/call-center/overview?workspaceId=${WS}`);
+    expect(r.body).toMatchObject({ today_calls: 7, answered_today: 3, answer_rate: 60, avg_handle_seconds: 240 });
+  });
+
+  it('no call has ended or been answered yet: no rate, rather than a made-up one', async () => {
+    db.call_sessions = [{ ...call('pending', '2026-12-22T20:50:00Z'), connected_at: null }];
+    const r = await server.get(`/api/call-center/overview?workspaceId=${WS}`);
+    expect(r.body).toMatchObject({ today_calls: 1, answered_today: 0, answer_rate: null, avg_handle_seconds: null });
   });
 });

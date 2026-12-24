@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { hash as argon2Hash } from '@node-rs/argon2';
 import {
   hashPassword,
   verifyPassword,
@@ -78,6 +79,38 @@ describe('password.ts — first-party Argon2id password hashing', () => {
       hashPassword('correct horse battery staple'),
     ]);
     expect(a).not.toBe(b);
+  });
+
+  // The same keystrokes open the account wherever the password was set.
+  const PERSIAN = 'رمز۱۲۳۴۵۶';
+  const rawHash = (stored: string) => argon2Hash(stored, { ...CURRENT_PARAMS });
+
+  it.each([PERSIAN, 'Şifre2026!', 'Pass۱۲۳۴', 'nağme£123'])('a password set on a Persian or Turkish keyboard verifies with the same keystrokes: %s', async (typed) => {
+    const hash = await hashPassword(typed);
+    await expect(verifyPassword(hash, typed)).resolves.toBe(true);
+    await expect(verifyPassword(hash, `${typed}x`)).resolves.toBe(false);
+  });
+
+  it('Persian keys are stored as the Latin keys they sit on; a character without one is kept', async () => {
+    await expect(verifyPassword(await hashPassword(PERSIAN), 'vlc123456')).resolves.toBe(true);
+    await expect(verifyPassword(await hashPassword('Şifre2026!'), 'ifre2026!')).resolves.toBe(false);
+  });
+
+  it.each([
+    // Invitation, profile and the apps: as typed.
+    ['Şifre2026!', 'Şifre2026!'],
+    [PERSIAN, PERSIAN],
+    ['رمز\u200C۱۲۳۴۵۶', PERSIAN],
+    // The web's sign-up and reset: Latin keys, the rest left out.
+    ['Şifre2026!', 'ifre2026!'],
+    ['Pass\u066C123!', 'Pass123!'],
+    [PERSIAN, 'vlc123456'],
+  ])('a password stored before that rule still verifies: %s, stored as %s', async (typed, stored) => {
+    await expect(verifyPassword(await rawHash(stored), typed)).resolves.toBe(true);
+  });
+
+  it('the length counts for what is stored, not for the invisible marks around it', async () => {
+    await expect(hashPassword('\u200Fabc\u200E\u200C\u200B12\u200F')).rejects.toBeInstanceOf(InvalidPasswordError);
   });
 });
 

@@ -270,6 +270,29 @@ describe('PUT /api/plans/admin/:planId', () => {
   });
 });
 
+describe('the monthly AI credit is an amount, never unlimited (-1)', () => {
+  const KEY = 'included_ai_allowance_irr';
+
+  it('a plan that names it only as a limit is refused with a negative one; other limits keep -1', async () => {
+    const bad = await call('PUT', `/api/plans/admin/${PLAN_ID}`, { limits: { max_agents: -1, [KEY]: -1 } });
+    expect(bad.status).toBe(400);
+    expect(bad.json).toMatchObject({ code: 'INVALID_REQUEST', field: 'limits', issues: [{ path: `limits.${KEY}` }] });
+    expect(bad.json.error).toMatch(/0 or more/);
+    expect(h.updates).toHaveLength(0);
+    expect((await call('PUT', `/api/plans/admin/${PLAN_ID}`, { limits: { max_agents: -1, [KEY]: 0 } })).status).toBe(200);
+  });
+
+  it('a workspace override of it is refused with a negative one, before anything is written', async () => {
+    const url = '/api/plans/admin/overrides/limit';
+    const workspaceId = '11111111-1111-4111-8111-111111111111';
+    h.db.length = 0;
+    const bad = await call('POST', url, { workspaceId, limitKey: KEY, limitValue: -1 });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error).toMatch(/0 or more/);
+    expect(h.db).not.toContain('workspace_limit_overrides');
+  });
+});
+
 describe('storage in MB and one monthly AI credit on save', () => {
   it('storage is saved as storage_mb, as sent', async () => {
     await call('PUT', `/api/plans/admin/${PLAN_ID}`, { limits: { max_agents: 3, storage_mb: 512 } });

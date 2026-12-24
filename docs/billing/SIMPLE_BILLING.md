@@ -341,7 +341,8 @@ price, balance or period moved meanwhile the server answers 409
   (migration 271 wrote every plan's granted amount into `ai_allowance.IRR`
   and removed the legacy `ai_credits_per_month`, so each plan has one
   monthly AI credit; every screen shows that number, as money in the
-  account currency where a rate exists). A
+  account currency where a rate exists). It is 0 or more in both places:
+  `-1` does not mean unlimited here and is refused. A
   month another path already funded is not funded again: billing v2's own
   cycle, or the old calendar grant (`YYYY-MM`) made in that month of the
   same period. Granting a month retires what is left of older calendar lots

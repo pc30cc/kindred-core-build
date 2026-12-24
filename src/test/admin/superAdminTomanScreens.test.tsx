@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { toast } from 'sonner';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 import fa from '@/i18n/locales/fa';
@@ -115,6 +116,7 @@ function wrap(node: ReactNode, locale: 'en' | 'fa' = 'en', path = '/') {
 
 beforeEach(() => {
   mocks.setLimit.mockReset().mockResolvedValue({});
+  vi.mocked(toast.error).mockClear();
   localStorage.clear();
   __resetEditionForTests();
 });
@@ -161,12 +163,13 @@ describe('Plans → Effective console: the monthly AI credit (Iranian edition)',
     expect(mocks.setLimit.mock.calls[0][0]).toMatchObject({ workspaceId: WORKSPACE_ID, limitKey: AI_KEY, limitValue: 5_000_000 });
   });
 
-  it('refuses a negative other than -1 instead of reading it as unlimited', async () => {
+  it.each(['-0.1', '-1'])('refuses %s: the credit is 0 or more, never unlimited, and the field says so', async (typed) => {
     await openConsole();
+    expect(screen.getByText(en.admin.plans.console.aiCreditNotUnlimited)).toBeInTheDocument();
     const field = screen.getByLabelText(/\(Toman\)$/) as HTMLInputElement;
-    fireEvent.change(field, { target: { value: '-0.1' } });
+    fireEvent.change(field, { target: { value: typed } });
     fireEvent.keyDown(field, { key: 'Enter' });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(en.admin.plans.console.aiCreditNotUnlimited));
     expect(mocks.setLimit).not.toHaveBeenCalled();
   });
 });

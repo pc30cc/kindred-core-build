@@ -25,6 +25,9 @@ capability_registry[key].defaultValue (default)   ← lowest / fail-safe
 
 The `-1` sentinel means **unlimited** at any layer; consumers (notably
 `requireLimit`) skip usage comparison when the resolved limit is `-1`.
+The one exception is the monthly AI credit, `included_ai_allowance_irr`: it
+is an amount of money, so it is `0` or more. `-1` is refused there (400), in
+a plan and in an override, and the grant reads a negative one as nothing.
 
 Boolean entitlements (`feature` / `module` / `channel`) are unchanged
 by this phase. Modules and channels continue to use their own override
@@ -72,7 +75,8 @@ Validation guardrails:
 * `limitKey` must exist in the registry with `type === 'limit'`.
 * Capabilities flagged `workspaceOverridable: false` are rejected (e.g.
   `max_workspaces`).
-* `limitValue` must be an integer, `-1` or `>= 0`.
+* `limitValue` must be an integer, `-1` or `>= 0`; for
+  `included_ai_allowance_irr`, `>= 0` only.
 
 Frontend client wrappers live in `src/lib/entitlements-api.ts` as
 `setWorkspaceLimitOverride` / `deleteWorkspaceLimitOverride`. The
@@ -117,7 +121,7 @@ limit and exposes:
   `deleteWorkspaceLimitOverride` (canonical `DELETE
   /api/plans/admin/overrides/limit/:id`)
 * `-1` is accepted and rendered as `∞ (unlimited)` on the resolved
-  side; non-integer / `< -1` input is rejected client-side before
+  side (never for the monthly AI credit, whose field says so); non-integer / `< -1` input is rejected client-side before
   submit (backend validation remains the final authority)
 * after every mutation the effective payload is reloaded so the UI
   source/value always reflects backend truth — there is no

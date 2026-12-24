@@ -14,7 +14,7 @@ import tr from '@/i18n/locales/tr';
 import { currencyCodeLabel, tomanLabel } from '@/lib/money';
 import { PROVIDER_SCHEMAS } from '@/features/providers/schemas';
 import { rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
-import { AI_ALLOWANCE_LIMIT_KEY, isTomanLimit, limitOverrideValue, limitValueText } from '@/lib/aiCreditLimit';
+import { AI_ALLOWANCE_LIMIT_KEY, isTomanLimit, limitFieldText, limitOverrideValue, limitValueText } from '@/lib/aiCreditLimit';
 import { capabilityDescription } from '@/lib/capability-i18n';
 
 vi.mock('@/lib/apiBase', () => ({ API_BASE: '' }));
@@ -72,7 +72,6 @@ describe('the monthly AI credit limit (Rial) in the Iranian edition', () => {
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'en', true)).toBe('500,000 Toman');
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 15, 'en', true)).toBe('1.5 Toman');
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'fa', true)).toBe('۵۰۰٬۰۰۰ تومان');
-    expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, -1, 'en', true)).toBe('∞');
     // Every other limit is a plain number; the International edition never shows Toman.
     expect(limitValueText('max_agents', 5, 'en', true)).toBe('5');
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'en', false)).toBe('5,000,000');
@@ -82,9 +81,8 @@ describe('the monthly AI credit limit (Rial) in the Iranian edition', () => {
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '500000', true)).toBe(5_000_000);
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '1.5', true)).toBe(15);
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '۵۰۰٬۰۰۰', true)).toBe(5_000_000);
-    expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-1', true)).toBe(-1);
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, 'x', true)).toBeNull();
-    // Only exactly -1 is unlimited; another negative, or a fraction of a Rial, is refused, not rounded.
+    // A negative amount, or a fraction of a Rial, is refused, not rounded.
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-0.1', true)).toBeNull();
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-5', true)).toBeNull();
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '1.55', true)).toBeNull();
@@ -94,6 +92,21 @@ describe('the monthly AI credit limit (Rial) in the Iranian edition', () => {
     expect(limitOverrideValue('max_agents', '7', true)).toBe(7);
     expect(limitOverrideValue('max_agents', '1.5', true)).toBeNull();
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '500000', false)).toBe(500_000);
+  });
+
+  it('is never unlimited, in either edition: -1 is refused, and a stored one reads as the nothing it grants', () => {
+    for (const isIran of [true, false]) {
+      expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-1', isIran)).toBeNull();
+      expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-۱', isIran)).toBeNull();
+      expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '0', isIran)).toBe(0);
+      expect(limitFieldText(AI_ALLOWANCE_LIMIT_KEY, -1, isIran)).toBe('0');
+      // -1 stays unlimited for every other limit.
+      expect(limitOverrideValue('max_agents', '-1', isIran)).toBe(-1);
+      expect(limitValueText('max_agents', -1, 'en', isIran)).toBe('∞');
+      expect(limitFieldText('max_agents', -1, isIran)).toBe('-1');
+    }
+    expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, -1, 'en', true)).toBe('0 Toman');
+    expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, -1, 'en', false)).toBe('0');
   });
 
   it('is described without Rial', () => {

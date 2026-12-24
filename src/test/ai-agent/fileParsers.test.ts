@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { parseAiFile } from '../../../server/services/ai-agent/files/parsers';
 import { extractPdfText, PDF_TEXT_LIMITS } from '../../../server/services/ai-agent/files/pdfText';
-import { OPS } from '../../../server/services/ai-agent/files/pdfRtlText.mjs';
+import { OPS, rtlPageText } from '../../../server/services/ai-agent/files/pdfRtlText.mjs';
 
 function pdf(pageStreams: string[], fontObjects: string[] = []): Buffer {
   const fonts = fontObjects.length ? `/F2 ${4 + pageStreams.length * 2} 0 R` : '';
@@ -67,7 +67,7 @@ function drawn(draw: (glyphs: (...texts: string[]) => string) => string, more: s
     if (!codes.has(text)) codes.set(text, codes.size + 1);
     return hex(codes.get(text)!);
   }).join('')}>`);
-  const width = (text: string) => (/^[\p{M}\u200c]$/u.test(text) ? 0 : text === ' ' ? 250 : 500);
+  const width = (text: string) => (/^[\p{M}\u200c\ufc60]$/u.test(text) ? 0 : text === ' ' ? 250 : 500);
   const all = [...codes];
   const map = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapType 2 def\n'
     + '1 begincodespacerange <0000> <ffff> endcodespacerange\n'
@@ -171,6 +171,100 @@ describe('AI Agent PDF text', () => {
       const file = drawn((glyphs) => `BT 3 Tr /F2 12 Tf -1 0 0 1 200 720 Tm ${glyphs(...'کالا', ' ', ...'موجود', ' ', ...'است')} Tj ET`);
       expect(await readText(file)).toBe('کالا موجود است');
     }, 30_000);
+
+    it('a letter drawn over itself is one, also as a shadow beside it', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 74 718 Td ${glyphs(...rtl('سلام'))} Tj -2 2 Td ${glyphs(...rtl('سلام'))} Tj ET`);
+      expect(await readText(file)).toBe('سلام');
+    }, 30_000);
+
+    it('a small raised or lowered figure stays in its line', async () => {
+      // The figure half a letter's height off the line, first one, then the other way, and at the line's left end.
+      const file = drawn((glyphs) => `BT /F2 12 Tf 72 720 Td /F2 10 Tf 6 Ts ${glyphs('۲')} Tj 0 Ts /F2 12 Tf ${glyphs(...rtl('متر'), ' ', ...rtl('و'), ' ', 'O')} Tj `
+        + `/F2 10 Tf -6 Ts ${glyphs('2')} Tj 0 Ts /F2 12 Tf ${glyphs('H')} Tj 0 -14 Td ${glyphs(...rtl('بعد'))} Tj ET`);
+      expect(await readText(file)).toBe('O2H و متر۲\nبعد');
+    }, 30_000);
+
+    it('the narrow cells of a tight table are apart', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 72 740 Td ${glyphs(...rtl('راهنمای قیمت'))} Tj 0 -20 Td [${glyphs('۲')} -800 ${glyphs(...'$1,199.00')} -800 ${glyphs(...'Galaxy S24', ' ', ...rtl('گوشی'))} -800 ${glyphs('۱')}] TJ ET`);
+      expect(await readText(file)).toBe('راهنمای قیمت\n۱\tگوشی Galaxy S24\t$1,199.00\t۲');
+      // A typewriter's space beside narrower ones is none.
+      const code = drawn((glyphs) => `BT /F2 12 Tf 72 720 Td [${glyphs(...rtl('اجرا'))} 0 ${glyphs(' ', ...'npm')} -600 ${glyphs(...'install', ' ', ...rtl('دستور'))}] TJ ET`);
+      expect(await readText(code)).toBe('دستور npm install اجرا');
+    }, 30_000);
+
+    it('a currency sign stays on its side of the number', async () => {
+      expect(await linesDrawn([
+        [...'25$', ' ', ':', ...rtl('قیمت')],
+        [...'₪1,250.00', ' ', ':', ...rtl('מחיר')],
+        [...'€199'],
+      ])).toBe('قیمت: $25\nמחיר: ₪1,250.00\n€199');
+    }, 30_000);
+
+    it('what belongs to a Latin word goes with it, what belongs to the line does not', async () => {
+      expect(await linesDrawn([
+        [...'macOS (Sonoma)', ' ', ...rtl('و'), ' ', '+', ...'iOS 17.2, Android 14', ' ', '،', ...'۱۱', ' ', ...rtl('ویندوز')],
+        [...'https://', ' ', ...rtl('نشانی')],
+        [...rtl('نوروز'), ' ', ...'OFF-20%', ' ', ':', ...rtl('کد')],
+        [...'WordPress .... ۱۲', ' ', ...rtl('نصب')],
+        [...'WordPress', ' ', ...rtl('و'), ' ', ...'WooCommerce'],
+        [...rtl('راهنمای خرید و نصب و پشتیبانی برای همهٔ مشتریان فروشگاه')],
+      ])).toBe('ویندوز ۱۱، iOS 17.2, Android 14+ و macOS (Sonoma)\nنشانی https://\nکد: OFF-20% نوروز\nنصب WordPress .... ۱۲\nWooCommerce و WordPress\nراهنمای خرید و نصب و پشتیبانی برای همهٔ مشتریان فروشگاه');
+    }, 30_000);
+
+    it('Persian words after a Latin one on an English page follow it, their number behind them', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 72 720 Td ${glyphs(...'You can return any product within the first month')} Tj 0 -20 Td ${glyphs(...'Contact:', ' ', ...'۱۲۳-۰۲۱', ' ', ...rtl('تلفن'), ' ', '،', ...rtl('نمونه'))} Tj ET`);
+      expect(await readText(file)).toBe('You can return any product within the first month\nContact: نمونه، تلفن ۰۲۱-۱۲۳');
+    }, 30_000);
+
+    it('a bracket without its pair opens or closes its word', async () => {
+      expect(await linesDrawn([[...rtl('نخست'), ' ', ')', '1']])).toBe('1) نخست');
+      expect(await linesDrawn([[...rtl('نخست'), ' ', '(', '1']])).toBe('1) نخست');
+    }, 30_000);
+
+    it('two vowels in one shape are marks, not a letter', async () => {
+      expect(await linesDrawn([['ب', '\ufc60', 'ر']])).toBe('رَّب');
+    }, 30_000);
+
+    it('a restored state has its place in the text again', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 1 0 0 1 90 720 Tm q 1 0 0 1 72 600 Tm ${glyphs(...rtl('پایین'))} Tj Q ${glyphs(...rtl('سلام'))} Tj 1 0 0 1 72 720 Tm ${glyphs(...rtl('به'), ' ')} Tj ET`);
+      expect(await readText(file)).toBe('پایین\nسلام به');
+    }, 30_000);
+
+    it('drawings too large to be held leave the text as pdf.js gives it', async () => {
+      const file = drawn((glyphs) => `BT /F2 12 Tf 72 720 Td ${glyphs(...rtl('کالا'), ' ', ...rtl('سلام'))} Tj ET ${'0 0 m 9 9 l S '.repeat(300_000)}`);
+      const whole = await extractPdfText(file, { ...PDF_TEXT_LIMITS, maxChars: 1000 });
+      expect(whole.text).toBe('سلام کالا');
+      const small = await extractPdfText(file, { ...PDF_TEXT_LIMITS, maxChars: 1000, maxHeapMb: 100 });
+      expect(small).toMatchObject({ pageCount: 1, truncated: false });
+      expect(small.text).toContain('سلام');
+    }, 60_000);
+
+    describe('from its operators', () => {
+      type Glyph = { unicode: string; width: number; fontChar: string };
+      const word = (text: string): Glyph[] => rtl(text).map((c) => ({ unicode: c, width: c === ' ' ? 250 : 500, fontChar: c }));
+      const objects: Record<string, unknown> = { f: { loadedName: 'f', fontMatrix: [0.001, 0, 0, 0.001, 0, 0] }, 'f_path_-': 'M0 0L9 9' };
+      const read = (...operators: [keyof typeof OPS, ...unknown[]][]) => rtlPageText({
+        fnArray: operators.map(([name]) => OPS[name]), argsArray: operators.map(([, ...args]) => args),
+      }, (name: string) => objects[name], [0, 0, 612, 792]);
+      const at = (x: number, y: number) => ['setTextMatrix', [1, 0, 0, 1, x, y]] as ['setTextMatrix', number[]];
+
+      it('a shape without a character joins the letters it stands between, an empty one does not', () => {
+        const unnamed = (fontChar: string): Glyph => ({ unicode: '\u0004', width: 400, fontChar });
+        expect(read(['beginText'], ['setFont', 'f', 12], at(72, 720), ['showText', [...word('لام'), unnamed('-'), unnamed('-'), ...word('س'), unnamed(' '), ...word('به')]]))
+          .toBe('به سلام');
+      });
+
+      it('what lies outside the page or in a mask is not its text', () => {
+        const mask = { smask: { subtype: 'Alpha' } };
+        expect(read(['beginText'], ['setFont', 'f', 12], at(700, 720), ['showText', word('بیرون')],
+          ['beginGroup', mask], at(72, 700), ['showText', word('ماسک')], ['endGroup', mask],
+          ['beginGroup', {}], at(72, 680), ['showText', word('متن')], ['endGroup', {}])).toBe('متن');
+      });
+
+      it('a font set by a graphics state is the font', () => {
+        expect(read(['beginText'], ['setGState', [['LW', 1], ['Font', ['f', 12]]]], at(72, 720), ['showText', word('سلام')])).toBe('سلام');
+      });
+    });
 
     it('leaves a page without such letters as it is', async () => {
       const file = drawn((glyphs) => `BT /F2 12 Tf 72 720 Td ${glyphs(...rtl('سلام'))} Tj ET`, [textPage('Return policy \\(2026\\)'), textPage('one'), textPage('two')]);

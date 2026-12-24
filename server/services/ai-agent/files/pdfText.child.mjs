@@ -14,7 +14,7 @@ async function rtlText(parser, n) {
   try {
     const page = await (await parser.load()).getPage(n);
     const operators = await page.getOperatorList({ annotationMode: 0 });
-    const text = rtlPageText(operators, (name) => page.commonObjs.get(name));
+    const text = rtlPageText(operators, (name) => page.commonObjs.has(name) && page.commonObjs.get(name), page.view);
     page.cleanup();
     return text;
   } catch {
@@ -23,7 +23,7 @@ async function rtlText(parser, n) {
 }
 
 process.once('disconnect', () => process.exit(0));
-process.once('message', async ({ data, maxChars, softTimeoutMs }) => {
+process.once('message', async ({ data, maxChars, softTimeoutMs, glyphs }) => {
   const started = Date.now();
   let parser = null;
   let answer;
@@ -39,12 +39,16 @@ process.once('message', async ({ data, maxChars, softTimeoutMs }) => {
       let length = 0;
       let total = 1;
       let truncated = false;
+      let told = false;
       for (let n = 1; n <= total; n++) {
         if (length > maxChars || Date.now() - started > softTimeoutMs) { truncated = true; break; }
         const read = await parser.getText({ partial: [n] });
         total = read.total;
         let text = read.pages[0]?.text || '';
-        if (hasRtlLetters(text)) text = (await rtlText(parser, n)) ?? text;
+        if (glyphs && hasRtlLetters(text)) {
+          if (!told) process.send({ fromGlyphs: told = true });
+          text = (await rtlText(parser, n)) ?? text;
+        }
         pages.push(text);
         length += text.length;
       }

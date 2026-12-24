@@ -13431,6 +13431,8 @@ const fa: TranslationKeys = {
         upload: 'آپلود و پردازش',
         uploading: 'در حال پردازش…',
         uploaded: 'لاگ پردازش شد — {{count}} درخواست ربات یافت شد.',
+        cutAtLimit: 'فقط {{count}} خط اول فایل خوانده شد: فایل از سقف هر آپلود در پلن شما بلندتر است.',
+        unreadableLines: 'خط‌هایی که خوانده نشدند: {{count}}.',
         recentImports: 'آپلودهای اخیر',
         noImports: 'هنوز لاگی آپلود نشده.',
         deleteConfirmTitle: 'این آپلود حذف شود؟',

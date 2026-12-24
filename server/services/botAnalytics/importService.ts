@@ -29,6 +29,7 @@ export interface ImportSummary {
   id: string;
   filename: string;
   format: string;
+  /** Lines read: at most the plan's lines per import (`truncated` when the file had more). */
   totalLines: number;
   matchedBotLines: number;
   unparsedLines: number;
@@ -69,6 +70,8 @@ export async function createImport(
       format: 'auto',
       total_lines: parsed.totalLines,
       matched_bot_lines: botLines.length,
+      unparsed_lines: parsed.unparsedLines,
+      truncated: parsed.truncated,
       date_range_start: dateRangeStart,
       date_range_end: dateRangeEnd,
       created_by: args.userId,
@@ -128,8 +131,8 @@ export async function listImports(config: ServerConfig, workspaceId: string): Pr
     format: row.format,
     totalLines: row.total_lines,
     matchedBotLines: row.matched_bot_lines,
-    unparsedLines: 0,
-    truncated: false,
+    unparsedLines: row.unparsed_lines ?? 0,
+    truncated: row.truncated === true,
     dateRangeStart: row.date_range_start,
     dateRangeEnd: row.date_range_end,
     createdAt: row.created_at,

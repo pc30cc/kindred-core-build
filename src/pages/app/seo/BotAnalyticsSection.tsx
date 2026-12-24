@@ -35,7 +35,7 @@ import {
   useBotImports, useUploadBotLog, useDeleteBotImport, useBotAnalyticsLimits,
 } from '@/hooks/useBotAnalytics';
 import { useAnalyticsRange, type RangePreset } from '@/hooks/useAnalyticsRange';
-import { BotAnalyticsApiError } from '@/lib/botAnalytics-api';
+import { BotAnalyticsApiError, type BotImportSummary } from '@/lib/botAnalytics-api';
 import { GradientStatCard } from './SeoPage';
 import { useArtCharts } from '@/themes/art/charts/useArtCharts';
 import { ArtTrend } from '@/themes/art/charts/ArtTrend';
@@ -462,12 +462,21 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
   const maxLines = limitsData?.limits.bot_analytics_max_log_lines ?? 0;
   const imports = importsData?.imports || [];
 
+  /** What of the file is not in the reports: nothing here means all of it was read. */
+  const leftOutNotes = (imp: BotImportSummary): string[] => [
+    ...(imp.truncated ? [t('seo.botAnalytics.import.cutAtLimit', { count: f.number(imp.totalLines) })] : []),
+    ...(imp.unparsedLines > 0 ? [t('seo.botAnalytics.import.unreadableLines', { count: f.number(imp.unparsedLines) })] : []),
+  ];
+
   const handleUpload = async () => {
     if (!selectedFile) return;
     try {
       const base64Data = await readFileAsBase64(selectedFile);
       const result = await uploadLog.mutateAsync({ filename: selectedFile.name, base64Data });
-      toast.success(t('seo.botAnalytics.import.uploaded', { count: f.number(result.import.matchedBotLines) }));
+      const done = t('seo.botAnalytics.import.uploaded', { count: f.number(result.import.matchedBotLines) });
+      const leftOut = leftOutNotes(result.import);
+      if (leftOut.length > 0) toast.warning(done, { description: leftOut.join(' ') });
+      else toast.success(done);
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err) {
@@ -518,7 +527,10 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
                 {imports.map((imp) => (
                   <div key={imp.id} className="flex items-center gap-2 rounded-lg border border-border/60 px-2.5 py-1.5 text-xs">
                     <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate font-medium" title={imp.filename}>{imp.filename}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium" title={imp.filename}>{imp.filename}</p>
+                      {leftOutNotes(imp).map((note) => <p key={note} className="text-[11px] text-amber-600">{note}</p>)}
+                    </div>
                     <span className="shrink-0 tabular-nums text-muted-foreground">{f.compact(imp.matchedBotLines)}</span>
                     <AlertDialog>
                       <AlertDialogTrigger asChild>

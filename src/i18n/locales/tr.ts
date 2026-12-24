@@ -13433,6 +13433,8 @@ const tr: TranslationKeys = {
         upload: 'Yükle ve İşle',
         uploading: 'İşleniyor…',
         uploaded: 'Günlük işlendi — {{count}} bot isteği bulundu.',
+        cutAtLimit: 'Dosyanın yalnızca ilk {{count}} satırı okundu: dosya, planınızın yükleme başına sınırından uzun.',
+        unreadableLines: 'Okunamayan satır sayısı: {{count}}.',
         recentImports: 'Son yüklemeler',
         noImports: 'Henüz günlük yüklenmedi.',
         deleteConfirmTitle: 'Bu yükleme silinsin mi?',

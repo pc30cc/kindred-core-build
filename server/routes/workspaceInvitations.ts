@@ -289,6 +289,23 @@ async function resolveEffectiveLocale(
   return LAST_RESORT_LOCALE;
 }
 
+/**
+ * The language the invitation was written in, for the page it opens (the web
+ * app uses it while the person has picked none themselves); null when it
+ * cannot be read.
+ */
+async function invitationLocale(config: ServerConfig, preview: unknown): Promise<string | null> {
+  const id = field(preview, 'invitation_id');
+  if (typeof id !== 'string') return null;
+  const { data, error } = await getServiceClient(config)
+    .from('workspace_invitations')
+    .select('locale')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) console.error('[workspace-invitations] invitation language not read:', error.message);
+  return normalizeLocale(field(data, 'locale'));
+}
+
 interface PolicyVersionRow {
   id: string;
   policy_type: string;
@@ -985,8 +1002,7 @@ workspaceInvitationsRouter.post('/preview', requireOrigin, rejectTokenInUrl, pub
   const locale = await resolveEffectiveLocale(config, workspaceIdOf(data), req.body?.locale);
   const policies = await activePolicyVersions(config, locale);
 
-
-  return res.json({ preview: data, policies });
+  return res.json({ preview: data, policies, locale: await invitationLocale(config, data) });
 });
 
 workspaceInvitationsRouter.post('/login-context', requireOrigin, rejectTokenInUrl, publicLimiter, async (req, res) => {
@@ -1042,7 +1058,7 @@ workspaceInvitationsRouter.post('/context-preview', requireOrigin, rejectTokenIn
   const contextLocale = await resolveEffectiveLocale(config, workspaceIdOf(data), req.body?.locale);
   const policies = await activePolicyVersions(config, contextLocale);
 
-  return res.json({ preview: data, policies });
+  return res.json({ preview: data, policies, locale: await invitationLocale(config, data) });
 });
 
 workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl, otpLimiter, async (req, res) => {

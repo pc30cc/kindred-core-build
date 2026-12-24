@@ -70,6 +70,14 @@ interface I18nContextValue {
    * session is the browser's (getChosenLocale).
    */
   chosenLocale: Locale | null;
+  /**
+   * The language someone wrote to this person in (their invitation's): while
+   * they have picked none themselves, the page opens in it instead of the
+   * platform's default, if the panel offers it (usePanelLanguages). For this
+   * page's lifetime; it is not a pick and is never stored.
+   */
+  suggestedLocale: Locale | null;
+  suggestLocale: (locale: Locale | null) => void;
   t: (key: TranslationKey, params?: Record<string, string | number>) => string;
   isLoading: boolean;
 }
@@ -79,6 +87,8 @@ const i18nFallbackContext: I18nContextValue = {
   dir: LOCALE_CONFIG[DEFAULT_LOCALE].dir,
   setLocale: () => {},
   chosenLocale: null,
+  suggestedLocale: null,
+  suggestLocale: () => {},
   t: (key) => key,
   isLoading: false,
 };
@@ -150,6 +160,7 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
     () => ({ locale: initialLocale, translations: initialTranslations ?? en }),
   );
   const [chosenLocale, setChosenLocale] = useState<Locale | null>(null);
+  const [suggestedLocale, suggestLocale] = useState<Locale | null>(null);
   const [fallbackTranslations] = useState<TranslationKeys>(en);
   // Before the page's own effects run: one of them may already show a toast.
   useLayoutEffect(() => setMessagesNow(translations), [translations]);
@@ -247,7 +258,7 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
   }
 
   return (
-    <I18nContext.Provider value={{ locale, dir, setLocale, chosenLocale, t, isLoading }}>
+    <I18nContext.Provider value={{ locale, dir, setLocale, chosenLocale, suggestedLocale, suggestLocale, t, isLoading }}>
       <DirectionProvider dir={dir}>{children}</DirectionProvider>
     </I18nContext.Provider>
   );

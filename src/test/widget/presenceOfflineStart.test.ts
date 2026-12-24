@@ -222,8 +222,8 @@ describe('default, the team away at load', () => {
   // stays online, and the header must not promise minutes above "nobody is online".
   it.each(['default', 't1', 't2'] as const)('%s, the thread says nobody is online: the header is the away one until a person joins', async (renderer) => {
     const at = (i: number) => new Date(Date.now() - (10 - i) * 1000).toISOString();
-    const row = (id: string, i: number, sender: string, metadata: object) => ({ id, role: sender === 'system' ? 'system' : 'agent', sender_type: sender, text: 'x', time: at(i), conversation_id: 'c1', metadata });
-    const status = async (last: object[]) => {
+    const row = (id: string, i: number, sender: string, metadata: Record<string, unknown>) => ({ id, role: sender === 'system' ? 'system' : 'agent', sender_type: sender, text: 'x', time: at(i), conversation_id: 'c1', metadata });
+    const status = async (last: Record<string, unknown>[]) => {
       resetWindow();
       const h = boot({
         renderer,

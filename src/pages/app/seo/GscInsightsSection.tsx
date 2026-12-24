@@ -11,7 +11,7 @@
  * leaves (overview/performance/queries/pages/devices/opportunities) only
  * render once a property is linked.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   Link2, Unlink, Search as SearchIcon, MousePointerClick, Eye, Percent, TrendingUp,
@@ -45,6 +45,7 @@ import type { ArtChartKit } from '@/themes/art/charts/kit';
 import { prettyUrl } from '@/lib/prettyUrl';
 import { ADDRESS } from './address';
 import { useReportFormat } from './reportFormat';
+import { ReadPending } from '@/components/common/ReadPending';
 import { unread } from './unread';
 import { limitReached } from '../../../../shared/planLimits';
 import {
@@ -74,6 +75,12 @@ function gscReasonText(code: string, t: (k: TranslationKey) => string): string |
 
 function gscErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
   return (err instanceof SeoApiError ? gscReasonText(err.code, t) : null) ?? t('seo.gsc.errors.generic');
+}
+
+/** Stands for a report without an answer: its skeleton, or why it was not read, with a way to read it again. */
+function GscPending({ query, skeleton }: { query: { isError: boolean; error: unknown; refetch: () => unknown }; skeleton: ReactNode }) {
+  const { t } = useTranslation();
+  return <ReadPending query={query} skeleton={skeleton} title={gscErrorMessage(query.error, t)} />;
 }
 
 /** What the account may do with a property, in Search Console's own three levels. */
@@ -258,10 +265,10 @@ function GscConnectCard({
 
 function GscPropertyPicker({ workspaceId, connectionEmail }: { workspaceId: string; connectionEmail: string | null }) {
   const { t } = useTranslation();
-  const { data, isLoading, error } = useGscAvailableSites(workspaceId);
+  const sitesRead = useGscAvailableSites(workspaceId);
   const linkProperty = useLinkGscProperty(workspaceId);
   const disconnect = useDisconnectGsc(workspaceId);
-  const sites = data?.sites || [];
+  const sites = sitesRead.data?.sites || [];
 
   const handleLink = async (siteUrl: string) => {
     try {
@@ -282,10 +289,8 @@ function GscPropertyPicker({ workspaceId, connectionEmail }: { workspaceId: stri
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {isLoading ? (
-          <SkeletonTable rows={4} columns={2} />
-        ) : error ? (
-          <p className="text-sm text-destructive">{gscErrorMessage(error, t)}</p>
+        {!sitesRead.data ? (
+          <GscPending query={sitesRead} skeleton={<SkeletonTable rows={4} columns={2} />} />
         ) : sites.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t('seo.gsc.pickProperty.empty')}</p>
         ) : (
@@ -378,7 +383,7 @@ function GscPropertyBar({
         )}
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-8 text-muted-foreground hover:text-destructive">
+            <Button variant="ghost" size="sm" className="h-8 text-muted-foreground hover:text-destructive" aria-label={t('seo.gsc.disconnect')} title={t('seo.gsc.disconnect')}>
               <Unlink className="h-3.5 w-3.5" />
             </Button>
           </AlertDialogTrigger>
@@ -553,10 +558,12 @@ function GscOverview({ workspaceId, propertyId }: { workspaceId: string; propert
   const topQueries = useGscSearchAnalytics(workspaceId, propertyId, { ...range, dimensions: ['query'], rowLimit: 5 });
   const topPages = useGscSearchAnalytics(workspaceId, propertyId, { ...range, dimensions: ['page'], rowLimit: 5 });
 
-  if (trend.isLoading) return <SkeletonStats count={4} />;
-  if (trend.error) return <p className="text-sm text-destructive">{gscErrorMessage(trend.error, t)}</p>;
+  if (!trend.data) {
+    const readAgain = () => Promise.all([trend, topQueries, topPages].filter((q) => q.isError).map((q) => q.refetch()));
+    return <GscPending query={{ ...trend, refetch: readAgain }} skeleton={<SkeletonStats count={4} />} />;
+  }
 
-  const rows = trend.data?.rows || [];
+  const rows = trend.data.rows;
   const stats = summarize(rows);
 
   return (
@@ -581,14 +588,12 @@ function GscOverview({ workspaceId, propertyId }: { workspaceId: string; propert
       <div className="grid gap-4 lg:grid-cols-2">
         <MiniRankedList
           title={t('seo.gsc.overview.topQueries')}
-          rows={topQueries.data?.rows || []}
-          loading={topQueries.isLoading}
+          query={topQueries}
           viewAllHref={wsPath('/seo/gsc-insights/queries')}
         />
         <MiniRankedList
           title={t('seo.gsc.overview.topPages')}
-          rows={topPages.data?.rows || []}
-          loading={topPages.isLoading}
+          query={topPages}
           viewAllHref={wsPath('/seo/gsc-insights/pages')}
         />
       </div>
@@ -600,9 +605,10 @@ function GscOverview({ workspaceId, propertyId }: { workspaceId: string; propert
 const isAddress = (key: string) => /^https?:\/\//i.test(key);
 
 function MiniRankedList({
-  title, rows, loading, viewAllHref,
-}: { title: string; rows: SeoGscSearchAnalyticsRow[]; loading: boolean; viewAllHref: string }) {
+  title, query, viewAllHref,
+}: { title: string; query: ReturnType<typeof useGscSearchAnalytics>; viewAllHref: string }) {
   const { t } = useTranslation();
+  const rows = query.data?.rows || [];
   // Art ranks the rows as bars of their clicks (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
   return (
@@ -614,8 +620,8 @@ function MiniRankedList({
         </Button>
       </CardHeader>
       <CardContent>
-        {loading ? (
-          <SkeletonTable rows={5} columns={2} withHeader={false} />
+        {!query.data ? (
+          <GscPending query={query} skeleton={<SkeletonTable rows={5} columns={2} withHeader={false} />} />
         ) : rows.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">{t('seo.gsc.empty.noData')}</p>
         ) : art ? (
@@ -625,7 +631,7 @@ function MiniRankedList({
             n={1}
             items={rows.map((r) => ({
               key: r.keys[0],
-              label: prettyUrl(r.keys[0]),
+              label: <span data-latin-digits="">{prettyUrl(r.keys[0])}</span>,
               title: prettyUrl(r.keys[0]),
               labelDir: isAddress(r.keys[0]) ? 'ltr' as const : 'auto' as const,
               value: r.clicks,
@@ -636,7 +642,7 @@ function MiniRankedList({
           <div className="space-y-1.5">
             {rows.map((r) => (
               <div key={r.keys[0]} className="flex items-center justify-between gap-3 py-1 text-sm">
-                <span {...(isAddress(r.keys[0]) ? ADDRESS : undefined)} className="truncate text-foreground">{prettyUrl(r.keys[0])}</span>
+                <span data-latin-digits="" {...(isAddress(r.keys[0]) ? ADDRESS : undefined)} className="truncate text-foreground">{prettyUrl(r.keys[0])}</span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">{formatCompact(r.clicks)}</span>
               </div>
             ))}
@@ -653,10 +659,9 @@ function GscPerformance({ workspaceId, propertyId }: { workspaceId: string; prop
   const range = useMemo(() => last28DaysRange(), []);
   const trend = useGscSearchAnalytics(workspaceId, propertyId, { ...range, dimensions: ['date'] });
 
-  if (trend.isLoading) return <SkeletonStats count={4} />;
-  if (trend.error) return <p className="text-sm text-destructive">{gscErrorMessage(trend.error, t)}</p>;
+  if (!trend.data) return <GscPending query={trend} skeleton={<SkeletonStats count={4} />} />;
 
-  const rows = [...(trend.data?.rows || [])].sort((a, b) => (a.keys[0] < b.keys[0] ? 1 : -1));
+  const rows = [...(trend.data.rows)].sort((a, b) => (a.keys[0] < b.keys[0] ? 1 : -1));
   const stats = summarize(rows);
 
   return (
@@ -712,10 +717,9 @@ function GscDimensionPage({
   const range = useMemo(() => last28DaysRange(), []);
   const query = useGscSearchAnalytics(workspaceId, propertyId, { ...range, dimensions: [dimension], rowLimit: 100 });
 
-  if (query.isLoading) return <SkeletonTable rows={8} columns={5} />;
-  if (query.error) return <p className="text-sm text-destructive">{gscErrorMessage(query.error, t)}</p>;
+  if (!query.data) return <GscPending query={query} skeleton={<SkeletonTable rows={8} columns={5} />} />;
 
-  const rows = query.data?.rows || [];
+  const rows = query.data.rows;
   const stats = summarize(rows);
 
   return (
@@ -744,7 +748,7 @@ function GscDimensionPage({
               <TableBody>
                 {rows.map((r) => (
                   <TableRow key={r.keys[0]}>
-                    <TableCell {...(dimension === 'page' ? ADDRESS : undefined)} className={`max-w-[420px] truncate font-medium ${dimension === 'page' ? 'rtl:text-end' : ''}`} title={prettyUrl(r.keys[0])}>{prettyUrl(r.keys[0])}</TableCell>
+                    <TableCell data-latin-digits="" {...(dimension === 'page' ? ADDRESS : undefined)} className={`max-w-[420px] truncate font-medium ${dimension === 'page' ? 'rtl:text-end' : ''}`} title={prettyUrl(r.keys[0])}>{prettyUrl(r.keys[0])}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCompact(r.clicks)}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCompact(r.impressions)}</TableCell>
                     <TableCell className="text-end tabular-nums">{formatCtr(r.ctr)}</TableCell>
@@ -768,10 +772,9 @@ function GscDevices({ workspaceId, propertyId }: { workspaceId: string; property
   const range = useMemo(() => last28DaysRange(), []);
   const query = useGscSearchAnalytics(workspaceId, propertyId, { ...range, dimensions: ['device'] });
 
-  if (query.isLoading) return <SkeletonStats count={3} />;
-  if (query.error) return <p className="text-sm text-destructive">{gscErrorMessage(query.error, t)}</p>;
+  if (!query.data) return <GscPending query={query} skeleton={<SkeletonStats count={3} />} />;
 
-  const rows = [...(query.data?.rows || [])].sort((a, b) => b.clicks - a.clicks);
+  const rows = [...(query.data.rows)].sort((a, b) => b.clicks - a.clicks);
   const totalClicks = rows.reduce((s, r) => s + r.clicks, 0);
 
   return (
@@ -830,10 +833,9 @@ function GscOpportunities({ workspaceId, propertyId }: { workspaceId: string; pr
   const range = useMemo(() => last28DaysRange(), []);
   const query = useGscSearchAnalytics(workspaceId, propertyId, { ...range, dimensions: ['query'], rowLimit: 1000 });
 
-  if (query.isLoading) return <SkeletonTable rows={8} columns={5} />;
-  if (query.error) return <p className="text-sm text-destructive">{gscErrorMessage(query.error, t)}</p>;
+  if (!query.data) return <GscPending query={query} skeleton={<SkeletonTable rows={8} columns={5} />} />;
 
-  const opportunities = (query.data?.rows || [])
+  const opportunities = (query.data.rows)
     .filter((r) => r.position >= 4 && r.position <= 20 && r.impressions >= 10)
     .sort((a, b) => b.impressions - a.impressions)
     .slice(0, 50);

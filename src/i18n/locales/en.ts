@@ -13769,7 +13769,7 @@ const en = {
         invalid_domain: 'Enter a valid domain, e.g. example.com',
         module_not_available: 'Site Explorer is not available on your current plan',
         workspace_concurrency_limit: 'This workspace has reached its concurrent Site Explorer lookup limit',
-        frequency_limit: 'This domain was looked up too recently — try again later',
+        frequency_limit: 'This domain was looked up too recently.',
         generic: 'Could not complete this Site Explorer lookup. Please try again.',
       },
       search: {
@@ -13791,6 +13791,10 @@ const en = {
         competitorsDescription: 'Fetch the domains that rank for the same keywords as this domain.',
         analyze: 'Analyze',
         refresh: 'Refresh',
+      },
+      competitors: {
+        runningTitle: 'The competing domains are being looked up…',
+        failedTitle: 'The last lookup of competing domains failed',
       },
       progress: {
         fetching: 'Fetching data from the provider…',
@@ -14018,6 +14022,8 @@ const en = {
       errors: {
         frequency_limit: 'Please wait {{hours}}h before running checks again.',
         limit_reached: 'You\'ve reached the maximum allowed on your plan.',
+        duplicate_competitor: 'This competitor is already in the list.',
+        duplicate_topic: 'A topic with this question is already tracked.',
         brand_radar_settings_required: 'Set up your brand name first in Settings.',
         no_topics_configured: 'Add at least one AI-visibility topic in Settings first.',
         brand_radar_site_required: 'Select a site in Settings to enable Web Visibility checks.',
@@ -14089,6 +14095,7 @@ const en = {
         brandNamePlaceholder: 'e.g. Acme Chat',
         competitorsLabel: 'Tracked competitors ({{current}}/{{max}})',
         limitsUnread: 'The limits of your plan could not be read.',
+        addCompetitor: 'Add competitor',
         competitorPlaceholder: 'Add a competitor name…',
         siteLabel: 'Site (for Web Visibility)',
         sitePlaceholder: 'Select a registered site',
@@ -14363,6 +14370,7 @@ const en = {
       newAudit: 'New Audit',
       resultsTitle: 'Performance Audit',
       lastAudited: 'Last audited',
+      ofAnotherAudit: 'These figures were measured for the site audit of {{date}}. The pages of this audit have not been measured yet.',
       avgPerformance: 'Avg. Performance',
       avgAccessibility: 'Avg. Accessibility',
       avgBestPractices: 'Avg. Best Practices',
@@ -14475,6 +14483,7 @@ const en = {
       trackedKeywords: 'Tracked Keywords',
       avgPosition: 'Avg. Position',
       inTop10: 'In Top 10',
+      checkNow: 'Check the rank now',
       addKeyword: 'Add Keyword',
       addKeywordPlaceholder: 'Enter a keyword to track…',
       columnKeyword: 'Keyword',

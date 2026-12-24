@@ -33,7 +33,7 @@ suite('388 — funnels and topics within the plan (real PostgreSQL, the whole ch
   const funnel = async (ws: string, max: number, name = 'Sales') => (await import('../../../server/services/webAnalytics/eventsService.js'))
     .createFunnel(config, { workspaceId: ws, name, steps, userId: owner, maxFunnels: max });
   const topic = async (ws: string, max: number, label = 'Chat') => (await import('../../../server/services/brandRadar/settingsService.js'))
-    .createTopic(config, { workspaceId: ws, label, prompt: 'Which chat tool?', userId: owner, maxTopics: max });
+    .createTopic(config, { workspaceId: ws, label, prompt: `Which chat tool for ${label}?`, userId: owner, maxTopics: max });
   /** What each of several savings at once answered: "saved", or why not. */
   const atOnce = async (saves: Array<Promise<unknown>>) => (await Promise.allSettled(saves))
     .map((r) => (r.status === 'fulfilled' ? 'saved' : (r.reason as { reason?: string }).reason ?? String(r.reason))).sort();
@@ -75,8 +75,8 @@ suite('388 — funnels and topics within the plan (real PostgreSQL, the whole ch
     expect(saved).toMatchObject({ workspace_id: ws, name: 'Sales', steps, created_by: owner });
     expect(await q(`SELECT id, steps FROM public.web_analytics_funnels WHERE workspace_id = $1`, [ws])).toEqual([{ id: saved.id, steps }]);
     const asked = await topic(ws, 1);
-    expect(asked).toEqual({ id: expect.any(String), workspaceId: ws, label: 'Chat', prompt: 'Which chat tool?', createdAt: expect.any(String) });
-    expect(await atOnce([funnel(ws, 1), funnel(other, 1), topic(ws, 1), topic(other, 1)])).toEqual(['limit_reached', 'saved', 'saved', 'topic_limit_reached']);
+    expect(asked).toEqual({ id: expect.any(String), workspaceId: ws, label: 'Chat', prompt: 'Which chat tool for Chat?', createdAt: expect.any(String) });
+    expect(await atOnce([funnel(ws, 1), funnel(other, 1), topic(ws, 1, 'Mail'), topic(other, 1)])).toEqual(['limit_reached', 'saved', 'saved', 'topic_limit_reached']);
     expect(await atOnce([funnel(await workspace(), 0)])).toEqual(['limit_reached']);
   });
 

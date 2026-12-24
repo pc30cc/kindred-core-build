@@ -13749,7 +13749,7 @@ const tr: TranslationKeys = {
         invalid_domain: 'Geçerli bir alan adı girin, örn. example.com',
         module_not_available: 'Site Explorer mevcut planınızda kullanılamıyor',
         workspace_concurrency_limit: 'Bu çalışma alanı eşzamanlı Site Explorer arama sınırına ulaştı',
-        frequency_limit: 'Bu alan adı çok yakın zamanda arandı — daha sonra tekrar deneyin',
+        frequency_limit: 'Bu alan adı çok yakın zamanda arandı.',
         generic: 'Bu Site Explorer araması tamamlanamadı. Lütfen tekrar deneyin.',
       },
       search: {
@@ -13771,6 +13771,10 @@ const tr: TranslationKeys = {
         competitorsDescription: 'Bu alan adıyla aynı anahtar kelimeler için sıralanan alan adlarını getirin.',
         analyze: 'Analiz Et',
         refresh: 'Yenile',
+      },
+      competitors: {
+        runningTitle: 'Rakip alan adları alınıyor…',
+        failedTitle: 'Rakip alan adlarının son aranması başarısız oldu',
       },
       progress: {
         fetching: 'Sağlayıcıdan veri alınıyor…',
@@ -13998,6 +14002,8 @@ const tr: TranslationKeys = {
       errors: {
         frequency_limit: 'Kontrolleri tekrar çalıştırmadan önce lütfen {{hours}} saat bekleyin.',
         limit_reached: 'Planınızda izin verilen maksimuma ulaştınız.',
+        duplicate_competitor: 'Bu rakip zaten listede.',
+        duplicate_topic: 'Bu soruyla bir konu zaten takip ediliyor.',
         brand_radar_settings_required: 'Önce Ayarlar\'da marka adınızı belirleyin.',
         no_topics_configured: 'Önce Ayarlar\'da en az bir AI görünürlük konusu ekleyin.',
         brand_radar_site_required: 'Web Görünürlüğü kontrollerini etkinleştirmek için Ayarlar\'da bir site seçin.',
@@ -14069,6 +14075,7 @@ const tr: TranslationKeys = {
         brandNamePlaceholder: 'örn. Acme Chat',
         competitorsLabel: 'Takip edilen rakipler ({{current}}/{{max}})',
         limitsUnread: 'Planınızın sınırları okunamadı.',
+        addCompetitor: 'Rakip ekle',
         competitorPlaceholder: 'Bir rakip adı ekleyin…',
         siteLabel: 'Site (Web Görünürlüğü için)',
         sitePlaceholder: 'Kayıtlı bir site seçin',
@@ -14343,6 +14350,7 @@ const tr: TranslationKeys = {
       newAudit: 'Yeni Denetim',
       resultsTitle: 'Performans Denetimi',
       lastAudited: 'Son denetim',
+      ofAnotherAudit: 'Bu değerler {{date}} tarihli site denetimi için ölçüldü. Bu denetimin sayfaları henüz ölçülmedi.',
       avgPerformance: 'Ort. Performans',
       avgAccessibility: 'Ort. Erişilebilirlik',
       avgBestPractices: 'Ort. En İyi Uygulamalar',
@@ -14455,6 +14463,7 @@ const tr: TranslationKeys = {
       trackedKeywords: 'Takip Edilen Anahtar Kelimeler',
       avgPosition: 'Ort. Sıralama',
       inTop10: 'İlk 10\'da',
+      checkNow: 'Sıralamayı şimdi kontrol et',
       addKeyword: 'Anahtar Kelime Ekle',
       addKeywordPlaceholder: 'Takip edilecek bir anahtar kelime girin…',
       columnKeyword: 'Anahtar Kelime',

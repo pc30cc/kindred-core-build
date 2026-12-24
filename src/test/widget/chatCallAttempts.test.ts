@@ -7,7 +7,8 @@
  *    for (the SDK, the browser's prompt, the handshake) opens a microphone or
  *    a room afterwards, and what is already open is closed;
  *  - an attempt that is over changes nothing of the next one;
- *  - what it says of the other side: there, gone, muted, camera off.
+ *  - what it says of the other side: there, gone, muted, camera off;
+ *  - it goes on while the browser asks about leaving the page.
  *
  * The SHIPPED file runs, with a fake LiveKit behind the SDK's script tag.
  */
@@ -65,8 +66,10 @@ function boot(ctl: Ctl = {}) {
     handlers: Record<string, Fn[]> = {};
     remoteParticipants: FakeRoom['remoteParticipants'] = new Map();
     localParticipant: Obj;
-    constructor() {
+    constructor(options: Obj = {}) {
       rooms.push(this);
+      // LiveKit's own default: out of the room as soon as the browser asks.
+      if (options.disconnectOnPageLeave !== false) dom.window.addEventListener('beforeunload', () => this.disconnect());
       const lp = {
         trackPublications: new Map(), isMicrophoneEnabled: false, isCameraEnabled: false,
         createTracks: async (o: Obj) => {
@@ -115,6 +118,7 @@ function boot(ctl: Ctl = {}) {
   return {
     engine, rooms, seen, tags,
     isActive: () => win.__gs_call.isActive(),
+    page: (event: string) => { dom.window.dispatchEvent(new (dom.window.Event)(event)); },
     /** The SDK's file arrives (with or without its global), or fails. */
     sdkIn: () => { win.LivekitClient = sdk; tags().forEach((s) => s.dispatchEvent(new (dom.window.Event)('load'))); },
     sdkEmpty: () => { tags().forEach((s) => s.dispatchEvent(new (dom.window.Event)('load'))); },
@@ -278,6 +282,21 @@ describe('a hang-up ends the attempt', () => {
     h.rooms[0].emit('Reconnecting');
     expect(h.engine.getState()).toMatchObject({ state: 'connected', micEnabled: true });
     expect(h.seen).toEqual(before);
+  });
+});
+
+describe('the page a call lives in', () => {
+  it('the call goes on while the browser asks, and is left once the page goes', async () => {
+    const h = boot();
+    const joined = outcome(h.engine.connect(JOIN));
+    h.sdkIn();
+    expect(await joined).toBe('resolved');
+    h.page('beforeunload');
+    expect(h.rooms[0].closed).toBe(false);
+    expect(h.isActive()).toBe(true);
+    h.page('pagehide');
+    expect(h.rooms[0].closed).toBe(true);
+    expect(h.seen[h.seen.length - 1]).toBe('disconnected');
   });
 });
 

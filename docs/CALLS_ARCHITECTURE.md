@@ -96,7 +96,9 @@ Members of any role are on that channel, so an event carries ids only.
 - A chat's call lives in the page it was joined on: a page change or a
   reload ends it, and it is not resumed on the next page (the call
   center widget's calls are). While one is joined, and only then, the
-  browser asks before the page is left (`beforeunload`).
+  browser asks before the page is left (`beforeunload`). The room is
+  left when the page really goes (`pagehide`), so a visitor who stays
+  still has the call.
 - `tabDefs` only contains `chat` and `help`. **No `voice` or
   `video` tab.** Visitor-initiated call code has been removed.
 

@@ -302,6 +302,10 @@
     return {
       adaptiveStream: { pixelDensity: 'screen' },
       dynacast: true,
+      // LiveKit would leave the room on `beforeunload` already, before the
+      // visitor has answered the browser's question (runtime.js,
+      // askBeforeLeaving): staying would find the call cut. See `pagehide`.
+      disconnectOnPageLeave: false,
       publishDefaults: {
         videoCodec: 'vp8',
         dtx: true,
@@ -678,6 +682,9 @@
     teardownInternal('disconnected');
     return Promise.resolve();
   }
+
+  // The page really goes: the operator hears of it at once.
+  window.addEventListener('pagehide', disconnect);
 
   function toggleMic() {
     if (!room || !engineFullyConnected) return Promise.resolve(micEnabled);

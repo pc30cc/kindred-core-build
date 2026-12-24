@@ -186,7 +186,7 @@ export function useArtNav() {
     const isColleagues = f === 'colleagues' && colleaguesQueueVisible(plan);
     const extraFilter = f === 'needs_human' || f === 'assigned_to_me' || isColleagues;
     inboxTabs.push(queue('open', '', t('inbox.open') || 'Open', MessagesSquare,
-      !isAi && q !== 'spam' && !extraFilter && (!st || st === 'open'), {
+      sub === '/inbox' && !ch && !isAi && q !== 'spam' && !extraFilter && (!st || st === 'open'), {
         badge: (tabCounts as Record<string, number> | undefined)?.open ?? 0,
         group: 'tabs',
       }));

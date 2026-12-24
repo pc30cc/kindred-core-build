@@ -10,10 +10,11 @@
  * be decrypted, a disabled, retired or unpriced model, and a dead or cooling
  * one (but health never empties the route); a JSON call skips a model that
  * cannot answer in JSON; the Super Admin's budget rides along; before 307,
- * without a routing, or with nothing usable, the legacy row answers; and the
- * snapshot is dropped by cache scope 'ai'.
+ * without a routing, or with nothing usable, the legacy row answers; the
+ * snapshot is dropped by cache scope 'ai'; and a read that failed once neither
+ * replaces it nor is remembered.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encryptPluginSecret, secretFingerprint } from '../../../server/lib/pluginCrypto';
 
 type Row = Record<string, unknown>;
@@ -21,6 +22,7 @@ type Row = Record<string, unknown>;
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   missing307: false,
+  failing: '',
   mode: 'ENFORCED' as 'ENFORCED' | 'METER_ONLY',
 }));
 
@@ -32,6 +34,8 @@ function fakeClient() {
       const missing = state.missing307 && (table === 'ai_platform_providers' || table === 'ai_model_health');
       const run = () => missing
         ? { data: null, error: { code: '42P01', message: `relation "public.${table}" does not exist` } }
+        : state.failing === table
+        ? { data: null, error: { message: 'connection timeout' } }
         : { data: structuredClone((state.tables[table] ?? []).filter((r) => filters.every((f) => f(r))).slice(...page)), error: null };
       const b: Record<string, unknown> = {
         select: () => b,
@@ -91,6 +95,7 @@ const LEGACY = { key: 'default_ai_provider', value: { provider_name: 'openai', c
 
 beforeEach(() => {
   state.missing307 = false;
+  state.failing = '';
   state.mode = 'ENFORCED';
   state.tables = {
     provider_configs: [],
@@ -190,5 +195,40 @@ describe('resolveAIRoute with the catalog', () => {
     expect(models(await resolveAIRoute(config, WS))?.[0]).toBe('openai/gpt-6-luna'); // still cached
     invalidateLocal(['ai']);
     expect(models(await resolveAIRoute(config, WS))).toEqual(['openai/gpt-5.4-nano']);
+  });
+});
+
+describe('a catalog read that fails', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-20T10:00:00Z') }); });
+  afterEach(() => { vi.useRealTimers(); });
+  const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+  const source = async () => (await resolveAIRoute(config, WS))?.source;
+
+  it.each(['ai_model_health', 'ai_platform_providers', 'app_runtime_config'])('(%s) leaves what was read before in use, and is read again soon', async (table) => {
+    expect(await source()).toBe('platform_chain');
+    later(16);
+    state.failing = table;
+    const route = await resolveAIRoute(config, WS);
+    expect([route?.source, models(route)]).toEqual(['platform_chain', ['openai/gpt-6-luna', 'anthropic/claude-x', 'openai/gpt-5.4-nano']]);
+    // Healthy again: within seconds the catalog is what the database says.
+    state.failing = '';
+    state.tables.ai_models.find((m) => m.model_key === 'gpt-6-luna')!.selectable = false;
+    later(3);
+    expect(models(await resolveAIRoute(config, WS))).toEqual(['anthropic/claude-x', 'openai/gpt-5.4-nano']);
+  });
+
+  it('with nothing read before, the legacy row answers for seconds only', async () => {
+    state.failing = 'ai_model_health';
+    expect(await source()).toBe('legacy_default');
+    state.failing = '';
+    later(3);
+    expect(await source()).toBe('platform_chain');
+  });
+
+  it('after a change in Super Admin the old catalog does not come back', async () => {
+    expect(await source()).toBe('platform_chain');
+    invalidateLocal(['ai']);
+    state.failing = 'ai_model_health';
+    expect(await source()).toBe('legacy_default');
   });
 });

@@ -7,7 +7,7 @@
  * ai_model_routing`) and the persisted health (`ai_model_health`). It lives
  * 15 s and is dropped at once by cache scopes 'ai' and 'all' (every node,
  * through the cache bus), so a Super Admin change applies from the next
- * message.
+ * message. A read that fails leaves the snapshot in use.
  *
  * From it:
  *   - resolvePlatformChain(): the platform chain's usable entries, in order
@@ -115,7 +115,6 @@ export interface CatalogSnapshot {
   prices: Map<string, OpenPrice>;
   routing: AiModelRouting | null;
   health: Map<string, HealthRow>;
-  loadedAt: number;
 }
 
 export const modelKey = (provider: string, model: string): string => `${provider}\u0000${model}`;
@@ -209,7 +208,10 @@ export async function readHealthRows(config: ServerConfig): Promise<HealthRow[]>
 // ─── Snapshot ────────────────────────────────────────────────────────────
 
 const SNAPSHOT_TTL_MS = 15_000;
+/** After a failed read: long enough to spare a database in trouble, short enough to be no outage of ours. */
+const SNAPSHOT_RETRY_MS = 2_000;
 let snapshot: CatalogSnapshot | null = null;
+let freshUntil = 0;
 let loading: Promise<CatalogSnapshot> | null = null;
 let generation = 0;
 
@@ -225,7 +227,7 @@ export function resetCatalogSnapshot(): void {
 onInvalidate('ai', () => resetCatalogSnapshot());
 
 function emptySnapshot(status: CatalogSnapshot['status']): CatalogSnapshot {
-  return { status, providers: new Map(), models: new Map(), prices: new Map(), routing: null, health: new Map(), loadedAt: Date.now() };
+  return { status, providers: new Map(), models: new Map(), prices: new Map(), routing: null, health: new Map() };
 }
 
 async function loadSnapshot(config: ServerConfig): Promise<CatalogSnapshot> {
@@ -246,7 +248,6 @@ async function loadSnapshot(config: ServerConfig): Promise<CatalogSnapshot> {
       prices,
       routing,
       health: new Map(health.map((h) => [modelKey(h.provider, h.model_key), h])),
-      loadedAt: Date.now(),
     };
   } catch (err) {
     if (err instanceof AiMigrationRequiredError) return emptySnapshot('missing');
@@ -255,15 +256,21 @@ async function loadSnapshot(config: ServerConfig): Promise<CatalogSnapshot> {
   }
 }
 
-/** The process's catalog snapshot (15 s; dropped by cache scopes 'ai' / 'all'). */
+/**
+ * The process's catalog snapshot (15 s; dropped by cache scopes 'ai' / 'all').
+ * A read that failed never replaces what was read before: that stays in use
+ * and is read again after 2 s. Without one, the answer is 'error' for as long.
+ */
 export async function getCatalogSnapshot(config: ServerConfig): Promise<CatalogSnapshot> {
-  if (snapshot && Date.now() - snapshot.loadedAt < SNAPSHOT_TTL_MS) return snapshot;
+  if (snapshot && Date.now() < freshUntil) return snapshot;
   if (!loading) {
     const gen = generation;
     loading = loadSnapshot(config).then((s) => {
       // An invalidation during the load wins: do not keep a stale copy.
-      if (gen === generation) snapshot = s;
-      return s;
+      if (gen !== generation) return s;
+      if (s.status !== 'error' || !snapshot) snapshot = s;
+      freshUntil = Date.now() + (s.status === 'error' ? SNAPSHOT_RETRY_MS : SNAPSHOT_TTL_MS);
+      return snapshot;
     }).finally(() => { if (gen === generation) loading = null; });
   }
   return loading;

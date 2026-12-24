@@ -59,7 +59,8 @@ for the platform chain, `failover` and per-entry `capabilities`):
 3. **Platform chain** (`source: 'platform_chain'`, migration 307):
    `app_runtime_config.ai_model_routing` over the catalog, through a
    per-process snapshot (`server/services/ai/catalog.ts`: 15 s, dropped at once
-   by cache scopes `ai` and `all` on every node). An entry is kept only when
+   by cache scopes `ai` and `all` on every node; a read that fails leaves it in
+   use and is repeated after 2 s). An entry is kept only when
    its provider is enabled and its key decrypts, the model is enabled
    (`selectable`) and not retired (a suggestion's shutdown day counts), it is
    not dead or cooling in `ai_model_health`, and, under ENFORCED, it has an

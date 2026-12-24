@@ -92,7 +92,7 @@ const { callCenterRouter } = await import('../../../server/routes/callCenter.js'
 const { callbacksRouter } = await import('../../../server/routes/callbacks.js');
 const { workspaceCallsRouter } = await import('../../../server/routes/workspaceCalls.js');
 const { adminCallsRouter } = await import('../../../server/routes/adminCalls.js');
-const { invalidatePermissionCache } = await import('../../../server/services/calls/permissions.js');
+const { invalidatePermissionCache, resolveUserCallPermissions } = await import('../../../server/services/calls/permissions.js');
 
 const CONFIG = { supabaseUrl: 'https://x.supabase.co', supabaseAnonKey: 'a', supabaseServiceRoleKey: 'k' };
 const mount = (path: string, r: Router) => startTestServer(path, r, CONFIG);
@@ -249,6 +249,19 @@ describe('a callback\'s status', () => {
       });
     } finally { server.close(); }
   }
+});
+
+describe('the visitor queue', () => {
+  it('may offer a call to every operator role until a setting says otherwise', async () => {
+    const receives = async (role: Role) => {
+      const p = await resolveUserCallPermissions(CONFIG as never, WS, USERS[role]);
+      return p.can_receive_audio_call && p.can_join_queue_calls;
+    };
+    for (const role of ['owner', 'admin', 'team_lead', 'agent', 'support_agent'] as const) expect(await receives(role), role).toBe(true);
+    for (const role of ['sales_agent', 'viewer', 'billing'] as const) expect(await receives(role), role).toBe(false);
+    rule('support_agent', 'can_receive_audio_call', false);
+    expect(await receives('support_agent')).toBe(false);
+  });
 });
 
 describe('the two tables that set it', () => {

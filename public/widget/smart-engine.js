@@ -607,6 +607,7 @@ window.__gs_smart_start = function (host, config) {
     "border-bottom:1px solid rgba(15,23,42,.06);border-bottom-right-radius:3px;",
     "transform:rotate(45deg);}",
     ".smart-nudge{font-family:inherit;}",
+    ".smart-nudge .smart-title,.smart-nudge .smart-body,.smart-nudge .smart-cta{unicode-bidi:plaintext;}",
     ".smart-nudge .smart-title{font-weight:700;font-size:13.5px;line-height:1.6;}",
     ".smart-nudge .smart-body{color:#475569;font-weight:700;white-space:pre-wrap;word-break:break-word;}",
     ".smart-nudge .smart-cta{align-self:flex-start;border:none;cursor:pointer;padding:8px 16px;",

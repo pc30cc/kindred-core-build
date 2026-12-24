@@ -152,7 +152,6 @@
     });
     function sendTranscript(cid, c) {
       if (c.tr === 'sending' || c.tr === 'sent' || c.tr === 'no') return;
-      if (api.transportStore.get().connectionState !== 'online') { c.tr = 'failed'; repaint(cid); return; }
       c.tr = 'sending';
       repaint(cid);
       var tz = null;

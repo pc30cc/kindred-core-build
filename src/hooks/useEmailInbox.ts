@@ -2,8 +2,8 @@
  * React Query hooks for the Email Inbox feature (Gmail today, Yahoo Mail
  * planned) — mirrors useSeo.ts's shape.
  */
-import { useEffect, useRef } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef } from 'react';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { resolveClientRealtimeProvider } from '@/realtime';
 import type { RealtimeSubscription } from '@/realtime/types';
 import {
@@ -69,9 +69,26 @@ export function threadBodyVersion(thread: Pick<EmailThreadSummary, 'messageCount
   return thread.messageCount != null ? `r1|${thread.messageCount}|${thread.lastMessageAt ?? ''}` : null;
 }
 
-/** The server says this mailbox is gone (disconnected / revoked): drop what this device kept. */
-function forgetOnRevoked(err: unknown, scope: string | null): void {
-  if (scope && err instanceof EmailInboxApiError && err.code === 'email_not_connected') void clearEmailCache(scope);
+type ConnectionAnswer = Awaited<ReturnType<typeof getGmailConnection>>;
+
+/**
+ * The server says this mailbox is gone (disconnected / revoked): drop what
+ * this device kept, and the page says so at once (EmailInboxPage reads the
+ * connection). The answer is taken as it is, not asked for again: a mailbox
+ * whose access is refused may still be on the server's list as connected.
+ */
+function forgetOnRevoked(err: unknown, qc: QueryClient, { workspaceId, scope, mailbox }: { workspaceId: string | undefined; scope: string | null; mailbox: EmailMailbox | undefined }): void {
+  if (!(err instanceof EmailInboxApiError) || err.code !== 'email_not_connected') return;
+  if (scope) void clearEmailCache(scope);
+  if (!mailbox) return;
+  qc.setQueryData<ConnectionAnswer>([`${mailbox}-connection`, workspaceId], (now) =>
+    now ? { ...now, connection: { ...now.connection, connected: false, status: 'error' } } : now);
+}
+
+/** For a request about a mailbox that is not a hook of this file (a file's upload). */
+export function useForgetOnRevoked(workspaceId: string | undefined, scope: string | null, mailbox: EmailMailbox | undefined): (err: unknown) => void {
+  const qc = useQueryClient();
+  return useCallback((err: unknown) => forgetOnRevoked(err, qc, { workspaceId, scope, mailbox }), [qc, workspaceId, scope, mailbox]);
 }
 
 /**
@@ -87,6 +104,7 @@ function forgetOnRevoked(err: unknown, scope: string | null): void {
 export function useEmailThreads(workspaceId: string | undefined, scope: string | null, opts: ThreadFilter = {}, mailbox?: EmailMailbox) {
   const filter = filterKeyOf(opts);
   const firstKey = scope ? listKey(scope, `${filter}|`) : null;
+  const onRevoked = useForgetOnRevoked(workspaceId, scope, mailbox);
 
   const cached = useQuery({
     queryKey: ['email-inbox-threads-cache', firstKey],
@@ -114,7 +132,7 @@ export function useEmailThreads(workspaceId: string | undefined, scope: string |
         }
         return page;
       } catch (err) {
-        forgetOnRevoked(err, scope);
+        onRevoked(err);
         throw err;
       }
     },
@@ -151,6 +169,7 @@ export function useEmailThread(
   // not be answered with this same copy from the cache.
   const shownVersionRef = useRef<string | null>(null);
   const key = scope && threadId ? threadKey(scope, threadId) : null;
+  const onRevoked = useForgetOnRevoked(workspaceId, scope, mailbox);
   const cached = useQuery({
     queryKey: ['email-inbox-thread-cache', key],
     queryFn: async () => (key ? (await readEntry<ThreadDetail>(key))?.value ?? null : null),
@@ -174,7 +193,7 @@ export function useEmailThread(
           staleVersion: shownVersionRef.current,
         });
       } catch (err) {
-        forgetOnRevoked(err, scope);
+        onRevoked(err);
         throw err;
       }
     },
@@ -292,7 +311,7 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
               refreshLists();
             }
           } catch (err) {
-            forgetOnRevoked(err, scope);
+            forgetOnRevoked(err, qc, { workspaceId, scope, mailbox: 'gmail' });
           }
         }).finally(() => {
           checking = false;
@@ -369,9 +388,11 @@ function patchThreadEverywhere(
 
 export function useSetEmailThreadRead(workspaceId?: string, scope: string | null = null, mailbox?: EmailMailbox) {
   const qc = useQueryClient();
+  const onRevoked = useForgetOnRevoked(workspaceId, scope, mailbox);
   return useMutation({
     mutationFn: ({ threadId, isRead }: { threadId: string; isRead: boolean }) =>
       setEmailThreadRead(workspaceId!, threadId, isRead, mailbox),
+    onError: onRevoked,
     onSuccess: (_data, { threadId, isRead }) => {
       patchThreadEverywhere(qc, workspaceId, scope, threadId, { isRead });
       if (!scope) qc.invalidateQueries({ queryKey: ['email-inbox-threads', workspaceId] });
@@ -381,9 +402,11 @@ export function useSetEmailThreadRead(workspaceId?: string, scope: string | null
 
 export function useSetEmailThreadStarred(workspaceId?: string, scope: string | null = null, mailbox?: EmailMailbox) {
   const qc = useQueryClient();
+  const onRevoked = useForgetOnRevoked(workspaceId, scope, mailbox);
   return useMutation({
     mutationFn: ({ threadId, starred }: { threadId: string; starred: boolean }) =>
       setEmailThreadStarred(workspaceId!, threadId, starred, mailbox),
+    onError: onRevoked,
     onSuccess: (_data, { threadId, starred }) => {
       patchThreadEverywhere(qc, workspaceId, scope, threadId, { isStarred: starred });
       if (!scope) qc.invalidateQueries({ queryKey: ['email-inbox-threads', workspaceId] });
@@ -393,8 +416,10 @@ export function useSetEmailThreadStarred(workspaceId?: string, scope: string | n
 
 export function useSendEmail(workspaceId?: string, scope: string | null = null, mailbox?: EmailMailbox) {
   const qc = useQueryClient();
+  const onRevoked = useForgetOnRevoked(workspaceId, scope, mailbox);
   return useMutation({
     mutationFn: (input: SendEmailInput) => sendEmail(workspaceId!, input, mailbox),
+    onError: onRevoked,
     onSuccess: async (_data, variables) => {
       // The sent reply exists only in Gmail: drop this device's copies so the
       // next read picks it up.

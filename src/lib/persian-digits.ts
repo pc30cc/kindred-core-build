@@ -32,7 +32,7 @@ const LITERAL_RE = new RegExp(`(${[
 /** No literal is without one of these: a plain number needs no closer look. */
 const MAYBE_LITERAL_RE = /[a-z@:._\-\u2068]/i;
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}(?![\w.-])/;
-const HOST_RE = /^[^:/?#]*[a-z][^:/?#]*\.(?:[a-z]{2,}|xn--[a-z\d-]+)(?:[:/?#]|$)/i;
+const HOST_RE = /^[^:/?#a-z]*[a-z][^:/?#]*\.(?:[a-z]{2,}|xn--[a-z\d-]+)(?:[:/?#]|$)/i;
 const WORD_RE = /\w+(?:[-.:]\w+)*/g;
 /** A number with its unit (3.5GB, 12ms, 7d, 1.2M, 2h30m, 12:30PM, 3D) is a number. */
 const MEASURE_RE = /^(?:(?:\d+[dhms])+|\d[\d.:-]*(?:[kmgt]i?b|[kmg]bps|[bdhkmpswxy]|ms|sec|min|mo|hr|px|rem|em|k?hz|fps|am|pm|st|nd|rd|th))$/i;

@@ -113,15 +113,20 @@ export interface EmailThreadPage {
   /** Gmail mailbox cursor for `/changes`. */
   historyId?: string | null;
   syncing?: boolean;
+  /** False: no mailbox is connected any more, so the list is empty for that reason. */
+  connected?: boolean;
 }
 
-export function listEmailThreads(
+export async function listEmailThreads(
   workspaceId: string,
   opts: { limit?: number; before?: string; pageToken?: string; unread?: boolean; starred?: boolean; q?: string } = {},
   mailbox?: EmailMailbox,
 ) {
   const { pageToken, ...rest } = opts;
-  return api<EmailThreadPage>(`/api/email-inbox/${workspaceId}/threads${qs({ ...rest, page_token: pageToken, provider: mailbox })}`);
+  const page = await api<EmailThreadPage>(`/api/email-inbox/${workspaceId}/threads${qs({ ...rest, page_token: pageToken, provider: mailbox })}`);
+  // The list says it with an empty page, for the apps; every other route with this error.
+  if (page.connected === false) throw new EmailInboxApiError(409, { error: 'email_not_connected' });
+  return page;
 }
 
 export function getEmailChanges(workspaceId: string, since: string, mailbox?: EmailMailbox) {

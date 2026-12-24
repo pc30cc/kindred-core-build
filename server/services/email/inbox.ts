@@ -246,15 +246,16 @@ export async function listThreads(
   workspaceId: string,
   opts: { limit?: number; before?: string | null; pageToken?: string | null; unreadOnly?: boolean; starredOnly?: boolean; search?: string; folder?: EmailFolder } = {},
   provider?: EmailProvider,
-): Promise<{ threads: EmailThreadSummary[]; nextBefore: string | null; nextPageToken?: string | null; historyId?: string | null; syncing: boolean }> {
+): Promise<{ threads: EmailThreadSummary[]; nextBefore: string | null; nextPageToken?: string | null; historyId?: string | null; syncing: boolean; connected?: false }> {
   let integration: ChannelIntegration;
   try {
     integration = await resolveConnectedIntegration(config, workspaceId, provider);
   } catch (err) {
     // No mailbox: an empty inbox, as before, so apps show their "connect a
     // mailbox" state (the Windows app treats an error here as a failure).
+    // `connected: false` tells it from a mailbox without mail.
     if (err instanceof EmailInboxError && err.code === 'email_not_connected') {
-      return { threads: [], nextBefore: null, syncing: false };
+      return { threads: [], nextBefore: null, syncing: false, connected: false };
     }
     throw err;
   }

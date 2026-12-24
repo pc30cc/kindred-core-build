@@ -81,8 +81,14 @@ describe('the availability labels and offline message (resolveAvailability)', ()
     expect(snap.labels).toEqual({ online: 'آنلاین هستیم', offline: 'آفلاین هستیم' });
     expect(snap.offline_message).toBe('');
     const en = await resolveAvailability(CONFIG, { workspaceId: 'ws-1', locale: 'en' });
-    expect(en.labels).toEqual({ online: 'Open', offline: 'Closed' });
+    // `own` marks what the owner wrote, so the widget never takes a built-in label for theirs.
+    expect(en.labels).toEqual({ online: 'Open', offline: 'Closed', own: { online: 'Open', offline: 'Closed' } });
     expect(en.offline_message).toBe('Leave us a note.');
+  });
+
+  it('one label written, or a blank one: only the written one is marked as the owner\'s', async () => {
+    db.widget = { ...db.widget, availability_labels: { en: { online: '   ', offline: ' Closed ' } } };
+    expect((await resolveAvailability(CONFIG, { workspaceId: 'ws-1', locale: 'en' })).labels.own).toEqual({ offline: 'Closed' });
   });
 
   it('the legacy single offline message stays the fallback, as the resolver\'s rule says', async () => {

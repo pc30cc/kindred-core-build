@@ -164,7 +164,8 @@ A workspace may have a connected Gmail and a connected Yahoo at once.
 - **Pick one:** every `/api/email-inbox/:workspaceId/*` route (POSTs
   included) takes an optional query parameter `provider=gmail|yahoo`. Named,
   only that mailbox is used: not connected → the usual
-  `email_not_connected` (409), and `GET threads` answers an empty list. Any
+  `email_not_connected` (409), and `GET threads` answers an empty list with
+  `connected: false` (an older app reads the empty list). Any
   other non-empty value → 400 `invalid_provider`. Without it: Gmail first,
   then Yahoo.
 - **List them:** `GET /api/email-inbox/:workspaceId/mailboxes` →
@@ -250,6 +251,25 @@ the names are the same for every mailbox (`server/services/email/folders.ts`).
   realtime connection, the same ids-only `/changes` check runs once a minute
   while the page is visible. A fetch that started before a clear never writes
   back. The Yahoo inbox keeps its server polling and no device cache.
+- **Room:** the list stands beside the mail by the Inbox's rule
+  (`useInboxColumns`: the mail keeps 380px); below 768px, or with less room
+  than that, the open mail covers the list. The address carries the mail, so
+  the browser's Back closes it; the header's own way back goes over every
+  mail opened since the list. The mail's frame is a new one for each document
+  it shows: a frame loading a second document would take a Back of its own.
+- **What is written and not sent** (`src/hooks/useMailDraft.ts`, kept by
+  `src/lib/composerDrafts.ts`): a reply per mail and the new mail, text and
+  files, for this member and workspace, in memory only. It goes when it was
+  sent and with the session; its request id stays until it went out.
+- **A mailbox that is gone:** `email_not_connected` from any request (or
+  `connected: false` in the list) shows the page's "no longer connected" card
+  with that provider's connect button (a lone Yahoo one offers Gmail too).
+  With something unsent the provider's page opens in a new tab, or not at all
+  where the browser opens none. Any other failure keeps the list on screen.
+- **A mail that did not go out:** `delivery_error` is for support. The panel
+  words the reason from it (`shared/channels/mailFailure.ts`), and a text it
+  does not know gets the general sentence. A new fixed sentence in
+  `YAHOO_ERROR_MESSAGES` or `GMAIL_ERROR_MESSAGES` belongs there too.
 
 ### Android
 

@@ -1,7 +1,8 @@
 /**
  * What is written but not sent yet, one draft per thread: the Inbox's by
  * conversation (the reply, the internal note and the AI's guidance each have
- * their own), the team chat's by colleague. A draft (text and file) belongs
+ * their own), the team chat's by colleague, the Email inbox's by mail (and one
+ * for a new mail). A draft (text and file) belongs
  * to the thread it was made in: another thread opens with its own, this one is
  * there again on return, and an upload or a refused send that ends later goes
  * back to its own thread. In memory only, for the person who wrote it: their
@@ -9,6 +10,7 @@
  * (IdentityCacheBoundary) clear it.
  */
 import { newClientMessageId } from '@/lib/conversations-api';
+import type { StagedEmailAttachment } from '@/lib/emailInbox-api';
 
 export interface ComposerAttachment {
   file: File | null;
@@ -36,10 +38,23 @@ interface Restored {
   clientMessageId: string | null;
 }
 
+/** What a mail has besides its text (`text` is its HTML then). */
+export interface MailPart {
+  /** Its files: read from here when it is sent, or already stored for the mailbox that sends later. */
+  files: { filename: string; file?: File; staged?: StagedEmailAttachment }[];
+  /** A new mail's; a reply has the thread's own. */
+  to: string;
+  subject: string;
+  /** Its idempotency key once it was tried, kept until it goes out. */
+  requestId: string | null;
+  sending: boolean;
+}
+
 export interface ComposerDraft {
   text: string;
   attachment: ComposerAttachment;
   restored: Restored | null;
+  mail?: MailPart;
 }
 
 /** A draft taken out of the composer to be sent. */
@@ -65,11 +80,13 @@ export const NO_ATTACHMENT: ComposerAttachment = Object.freeze({
   file: null, attachmentId: null, fileName: '', mimeType: '',
   sizeBytes: 0, status: 'idle' as const, progress: 0, error: '', uploadId: 0,
 });
+export const NO_MAIL: MailPart = Object.freeze({ files: [], to: '', subject: '', requestId: null, sending: false });
 const EMPTY: ComposerDraft = Object.freeze({ text: '', attachment: NO_ATTACHMENT, restored: null });
 
 const drafts = new Map<string, ComposerDraft>();
 const listeners = new Set<() => void>();
 let taken = 0;
+let epoch = 0;
 
 export function subscribeComposerDrafts(listener: () => void): () => void {
   listeners.add(listener);
@@ -80,14 +97,26 @@ export function composerDraft(key: string | null): ComposerDraft {
   return (key && drafts.get(key)) || EMPTY;
 }
 
+function isEmpty({ text, attachment, mail }: ComposerDraft): boolean {
+  return !text && attachment.status === 'idle' && !(mail && (mail.files.length || mail.to || mail.subject || mail.sending));
+}
+
 export function updateComposerDraft(key: string, change: (now: ComposerDraft) => ComposerDraft): void {
   const next = change(composerDraft(key));
-  if (!next.text && next.attachment.status === 'idle') drafts.delete(key);
+  if (isEmpty(next)) drafts.delete(key);
   else drafts.set(key, next);
   listeners.forEach((l) => l());
 }
 
+export function composerDraftKeys(prefix: string): string[] {
+  return [...drafts.keys()].filter((key) => key.startsWith(prefix));
+}
+
+/** Changes when the drafts were cleared: what began before it no longer has a draft to go to. */
+export const composerDraftsEpoch = (): number => epoch;
+
 export function clearComposerDrafts(): void {
+  epoch += 1;
   drafts.clear();
   listeners.forEach((l) => l());
 }

@@ -1391,20 +1391,9 @@
   unicode-bidi: plaintext;
 }
 
-/* ── 10. Email on a phone: the list, or the open message ────────────────── */
+/* ── 10. Email on a phone: the list, or the open message (EmailInboxPage) ── */
 
 @media (max-width: 767px) {
-  :root[data-panel-family="art"] [data-email="list"] {
-    width: 100%;
-    border-inline-end-width: 0;
-  }
-
-  :root[data-panel-family="art"] [data-email-thread-open="true"] [data-email="list"],
-  :root[data-panel-family="art"] [data-email-thread-open="true"] [data-email="bar"],
-  :root[data-panel-family="art"] [data-email-thread-open="false"] [data-email="empty"] {
-    display: none;
-  }
-
   :root[data-panel-family="art"] [data-email="reader-header"] {
     padding-inline: 0.5rem 0.75rem;
   }

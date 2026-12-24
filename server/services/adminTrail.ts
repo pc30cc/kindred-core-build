@@ -12,7 +12,7 @@
  * It runs once the answer is sent, so a row that cannot be written costs the
  * change nothing. Reads leave nothing.
  */
-import { ADMIN_PAGE_PREFIX, NOT_A_CHANGE, adminChangeOf } from '../../shared/adminTrail.js';
+import { ADMIN_PAGE_PREFIX, DRY_RUNS, NOT_A_CHANGE, adminChangeOf } from '../../shared/adminTrail.js';
 import { isPlainObject } from '../lib/secretRedaction.js';
 import { getServiceClient } from '../supabase.js';
 import type { ServerConfig } from '../config.js';
@@ -64,7 +64,7 @@ export function adminTrailRow(req: WatchedRequest, actorId: string): Record<stri
   if (!pattern) return null;
   const route = `${req.method} ${pattern}`;
   const body = isPlainObject(req.body) ? req.body : {};
-  if (NOT_A_CHANGE.has(route) || body.dryRun === true) return null;
+  if (NOT_A_CHANGE.has(route) || (DRY_RUNS.has(route) && body.dryRun === true)) return null;
 
   const ids = Object.fromEntries(Object.entries(req.params ?? {})
     .filter(([, value]) => typeof value === 'string' && ID.test(value)));

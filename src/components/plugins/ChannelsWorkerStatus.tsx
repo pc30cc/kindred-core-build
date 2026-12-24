@@ -27,10 +27,7 @@ export function ChannelsWorkerStatus() {
   // Unread is neither online nor offline, and an old answer says nothing of now.
   const known = !!health.data && !health.isError;
   const alive = (health.data?.workersAlive ?? 0) > 0;
-  const lastSeen = (health.data?.workers ?? [])
-    .map((w) => w.last_seen_at)
-    .sort()
-    .at(-1);
+  const [lastSeen] = (health.data?.workers ?? []).map((w) => w.last_seen_at).sort().reverse();
 
   return (
     <Card

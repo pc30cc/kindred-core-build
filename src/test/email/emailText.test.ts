@@ -21,6 +21,13 @@ describe('htmlToPlainText', () => {
     expect(htmlToPlainText('<pre><code>a\n  b</code></pre><p>end</p>')).toBe('a\n  b\n\nend');
   });
 
+  it('takes the spaces at the ends of lines away, a very long run in one pass', () => {
+    expect(htmlToPlainText('<pre>a \t\n  b  c \n</pre>')).toBe('a\n  b  c');
+    const started = performance.now();
+    expect(htmlToPlainText(`<pre>${' '.repeat(100_000)}x</pre>`)).toBe('x');
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
   it('is empty for an editor nobody wrote in', () => {
     expect(htmlToPlainText('')).toBe('');
     expect(htmlToPlainText('<p></p>')).toBe('');

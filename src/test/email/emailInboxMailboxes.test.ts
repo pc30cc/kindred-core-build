@@ -380,7 +380,7 @@ describe('a named mailbox that is not connected', () => {
   it('lists nothing, as an unconnected inbox always has', async () => {
     const res = await request(app()).get(`/api/email-inbox/${WS}/threads?provider=gmail`);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ threads: [], nextBefore: null, syncing: false });
+    expect(res.body).toEqual({ threads: [], nextBefore: null, syncing: false, connected: false });
   });
 
   it('is email_not_connected everywhere else, even with the other one connected', async () => {

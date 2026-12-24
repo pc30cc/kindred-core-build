@@ -1031,7 +1031,7 @@ describe('no mail without a template', () => {
       expect(props.has('templateSlug')).toBe(true);
     }
     // The template given wins over any stored row, and is filled and laid out as one.
-    expect(stripTs(read(SERVICE))).toMatch(/const tpl = input\.template\s*\?/);
+    expect(stripTs(read(SERVICE))).toMatch(/const row = input\.template\s*\?[\s\S]{0,240}?const tpl = row === 'unreadable' \? null : row;/);
   });
 
   it('every template a sender names has its rows in fa, en and tr, for both editions', () => {

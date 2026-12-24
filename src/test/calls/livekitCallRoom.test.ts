@@ -66,7 +66,7 @@ vi.mock('../../../server/services/calls/livekitTwirp.js', async (importOriginal)
 });
 vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/lib/workspaceAuth.js')>()),
-  authorizeWorkspaceAccess: async (req: { authUser?: { id: string } }) => ({ userId: req.authUser?.id, isAdmin: false, role: 'member' }),
+  authorizeWorkspaceAccess: async (req: { authUser?: { id: string } }) => ({ userId: req.authUser?.id, isAdmin: false, role: 'agent' }),
 }));
 vi.mock('../../../server/services/calls/entitlementComposer.js', () => ({
   loadEffectiveCallEntitlements: async () => ({ voice_enabled: true, video_enabled: true, recording_enabled: true, plan: {}, runtime: {} }),
@@ -115,6 +115,7 @@ const live = (id: string, workspace: string, extra: Row = {}): Row => ({
 beforeEach(() => {
   h.twirp.length = 0; h.whileStarting = null; h.startFails = false; h.roomFails = false; h.roomNotStored = false; h.stopCode = null; h.egress = 0;
   invalidateLiveKitConfigCache();
+  db.workspace_members = [WS, OTHER_WS].map((workspace_id) => ({ workspace_id, user_id: A, role: 'agent' }));
   db.app_runtime_config = [
     { key: 'call_control_plane', value: { enabled: true, primary_provider: 'livekit' } },
     { key: 'call_livekit_config', value: {

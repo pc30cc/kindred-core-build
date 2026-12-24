@@ -66,6 +66,8 @@ import {
   assignCallToAgent, transferCall, RoutingException,
 } from '../services/callCenter/routing.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspaceAuth.js';
+import { callActionRefusal } from '../services/calls/permissions.js';
+import type { CallActionKey } from '../../shared/callPermissions.js';
 import { validateSessionToken, SESSION_COOKIE_NAME } from '../services/auth/sessions.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { cancelRing } from '../services/push/callRing.js';
@@ -257,6 +259,24 @@ async function requireCallOperator(req: Request, res: Response, workspaceId: str
     return null;
   }
   return ctx;
+}
+
+/**
+ * Whether the operator's role may take a call action (the workspace's own
+ * setting, services/calls/permissions.ts). A platform admin always may. False
+ * when the refusal has been written.
+ */
+async function mayTakeCallAction(
+  ctx: { config: ServerConfig; userId: string },
+  res: Response,
+  workspaceId: string,
+  action: CallActionKey,
+): Promise<boolean> {
+  if (await isGlobalAdmin(ctx.config, ctx.userId)) return true;
+  const refusal = await callActionRefusal(ctx.config, workspaceId, ctx.userId, action);
+  if (!refusal) return true;
+  res.status(refusal.status).json(refusal.body);
+  return false;
 }
 
 async function requireGlobalAdmin(req: Request, res: Response) {
@@ -1362,7 +1382,8 @@ const recordingTypeSchema = z.enum(['composite', 'individual', 'audio_only']).op
  * Starting and stopping a recording follows the call's ownership, as joining
  * its room does (callOwnership.ts, `join`; the rule /api/calls keeps too): a
  * colleague's call is recorded, or no longer recorded, only by an elevated
- * role. False when the answer has been written.
+ * role. The operator's role must also be allowed to record. False when the
+ * answer has been written.
  */
 async function mayRecordCall(
   ctx: { config: ServerConfig; userId: string },
@@ -1388,7 +1409,7 @@ async function mayRecordCall(
     if (sendOwnershipError(res, e)) return false;
     throw e;
   }
-  return true;
+  return mayTakeCallAction(ctx, res, wid, 'can_record_calls');
 }
 
 callCenterRouter.post('/calls/:id/recording/start', async (req, res) => {
@@ -2819,7 +2840,9 @@ const assignSchema = z.object({
  * The ownership rule for a reassignment (audit 2026-11-04, calls-8): a call
  * held by another operator is moved (assigned, transferred) only by an
  * elevated role, the same as a takeover on accept; an unassigned call by any
- * operator. False when the answer has been written.
+ * operator. Giving it to somebody else is a transfer, whichever route does
+ * it, so the operator's role must be allowed to transfer calls; taking it
+ * oneself is not. False when the answer has been written.
  */
 async function mayReassignCall(
   ctx: { config: ServerConfig; userId: string },
@@ -2827,6 +2850,7 @@ async function mayReassignCall(
   wid: string,
   callId: string,
   action: 'assign' | 'transfer',
+  toSelf = false,
 ): Promise<boolean> {
   const sb = getServiceClient(ctx.config);
   const { data: call } = await sb.from('call_sessions')
@@ -2845,7 +2869,7 @@ async function mayReassignCall(
     if (sendOwnershipError(res, e)) return false;
     throw e;
   }
-  return true;
+  return toSelf || mayTakeCallAction(ctx, res, wid, 'can_transfer_calls');
 }
 
 callCenterRouter.post('/calls/:id/assign', async (req, res) => {
@@ -2856,7 +2880,7 @@ callCenterRouter.post('/calls/:id/assign', async (req, res) => {
   const parsed = assignSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten() });
   try {
-    if (!(await mayReassignCall(ctx, res, wid, req.params.id, 'assign'))) return;
+    if (!(await mayReassignCall(ctx, res, wid, req.params.id, 'assign', parsed.data.agent_id === ctx.userId))) return;
     if (parsed.data.agent_id && await areHiddenFromEachOther(ctx.config, wid, ctx.userId, parsed.data.agent_id)) {
       return res.status(404).json({ error: 'agent_not_found' });
     }

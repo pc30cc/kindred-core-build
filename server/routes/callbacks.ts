@@ -13,13 +13,14 @@ import {
   type CallbackStatus,
 } from '../services/calls/callbacks.js';
 import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
+import { OPERATOR_ROLES } from '../services/callCenter/callOwnership.js';
 
 export const callbacksRouter = Router();
 
 async function requireMember(req: any, res: any, _config: ServerConfig, workspaceId: string) {
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return null;
-  return { userId: auth.userId };
+  return auth;
 }
 
 // GET /api/callbacks/:workspaceId?status=open|requested|...
@@ -42,10 +43,14 @@ callbacksRouter.get('/:workspaceId/counts', async (req, res) => {
 });
 
 // PATCH /api/callbacks/:workspaceId/:id  { status }
+// By a role that works with calls, as the call center's callback routes.
 callbacksRouter.patch('/:workspaceId/:id', async (req, res) => {
   const config = (req as any).serverConfig as ServerConfig;
   const auth = await requireMember(req, res, config, req.params.workspaceId);
   if (!auth) return;
+  if (!auth.isAdmin && !OPERATOR_ROLES.has(String(auth.role))) {
+    return res.status(403).json({ error: 'operator_permission_required' });
+  }
   const parsed = z.object({
     status: z.enum(['requested', 'scheduled', 'in_progress', 'completed', 'cancelled']),
   }).safeParse(req.body || {});

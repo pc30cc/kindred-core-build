@@ -163,6 +163,19 @@ describe("recording start gating — deny-on-create / allow-cleanup", () => {
     expect(startCallsMock).not.toHaveBeenCalled();
   });
 
+  it("/api/calls start: a plan with recording and a switch that is off is not an upgrade", async () => {
+    const start = async () => {
+      const { req, res, get } = makeReqRes({ body: { recording_type: "composite" } });
+      await findHandler(callsRouter, "post", "/:id/recording/start")(req, res, () => {});
+      return get();
+    };
+    state.effective = { ...fullEff, recording_enabled: false, plan: { voice_video: true, call_recording: true } };
+    expect(await start()).toEqual({ statusCode: 409, jsonBody: { error: "recording_disabled" } });
+    state.effective = { ...fullEff, recording_enabled: false, plan: { voice_video: true, call_recording: false } };
+    expect(await start()).toMatchObject({ statusCode: 403, jsonBody: { error: "plan_forbidden", capability: "call_recording" } });
+    expect(startCallsMock).not.toHaveBeenCalled();
+  });
+
   it("call-center start: proceeds when composer allows", async () => {
     startCenterMock.mockResolvedValue({ ok: true });
     const handler = findHandler(callCenterRouter, "post", "/calls/:id/recording/start");

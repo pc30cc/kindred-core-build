@@ -22,11 +22,18 @@ import {
   ALL_CALL_PERMISSIONS,
   invalidatePermissionCache,
 } from '../services/calls/permissions.js';
+import {
+  CALL_PERMISSION_ROLES,
+  defaultCallPermission,
+  fixedCallPermission,
+  isCallPermissionRole,
+  type CallPermissionKey,
+} from '../../shared/callPermissions.js';
 import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 
 export const workspaceCallsRouter = Router();
 
-const ROLES = ['owner', 'admin', 'agent', 'viewer'] as const;
+const ROLES = CALL_PERMISSION_ROLES;
 
 async function requireWorkspaceAdmin(
   req: any,
@@ -114,13 +121,15 @@ workspaceCallsRouter.get('/:workspaceId/role-permissions', async (req, res) => {
     platform[r] = {};
     workspace[r] = {};
     for (const p of ALL_CALL_PERMISSIONS) {
-      platform[r][p] = false;
+      platform[r][p] = fixedCallPermission(r, p) ?? defaultCallPermission(r, p);
       workspace[r][p] = null; // null = inherit
     }
   }
   for (const row of data ?? []) {
     if (!(ALL_CALL_PERMISSIONS as string[]).includes(row.permission_key)) continue;
-    if (!ROLES.includes(row.role_slug as any)) continue;
+    if (!isCallPermissionRole(row.role_slug)) continue;
+    // A row of a fixed cell changes nothing, so it is not shown as a choice.
+    if (fixedCallPermission(row.role_slug, row.permission_key as CallPermissionKey) !== null) continue;
     if (row.workspace_id === null) {
       platform[row.role_slug][row.permission_key] = !!row.granted;
     } else {
@@ -149,6 +158,9 @@ workspaceCallsRouter.put('/:workspaceId/role-permissions', async (req, res) => {
   if (!auth) return;
   try {
     const body = wsRolePermSchema.parse(req.body);
+    if (fixedCallPermission(body.role_slug, body.permission_key as CallPermissionKey) !== null) {
+      return res.status(400).json({ error: 'permission_fixed' });
+    }
     const config: ServerConfig = (req as any).serverConfig;
     const sb = getServiceClient(config);
     // Always clear the existing override row first.

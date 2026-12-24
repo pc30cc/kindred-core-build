@@ -106,9 +106,10 @@ export function TransferCallDialog({
       setDepartmentId(null);
       setReason('');
     } catch (e: unknown) {
+      const refused = (e as { code?: unknown } | null)?.code === 'call_permission_denied';
       toast({
         title: t('callCenter.transfer.failed'),
-        description: e instanceof Error ? e.message : String(e),
+        description: refused ? t('callCenter.transfer.notAllowed') : e instanceof Error ? e.message : String(e),
         variant: 'destructive',
       });
     }

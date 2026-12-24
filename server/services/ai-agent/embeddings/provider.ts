@@ -27,6 +27,8 @@ export interface EmbeddingProvider {
   model: string;
   /** Embedding dimensionality. Must match the DB vector column. */
   dimensions: number;
+  /** Whose provider it is: the workspace's own (its key, its vendor), or the platform's. */
+  scope?: 'workspace' | 'platform';
   /** Returns one vector per input text. May return [] when disabled. */
   embedTexts(texts: string[], opts?: EmbedOptions): Promise<number[][]>;
 }

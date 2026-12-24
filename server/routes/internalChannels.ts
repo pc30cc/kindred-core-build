@@ -10,6 +10,7 @@
  * of touching contacts / conversations / conversation_messages itself.
  */
 
+import { createHash } from 'node:crypto';
 import { Router, raw } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
@@ -18,6 +19,7 @@ import {
   internalSecretFingerprint,
   requireInternalService,
 } from '../lib/internalAuth.js';
+import { isRefusedForItsValues } from '../lib/refusedValues.js';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
@@ -690,7 +692,7 @@ internalChannelsRouter.post(
       if (!bytes.byteLength) return res.status(400).json({ error: 'empty_body' });
 
       const fileKey = emailAttachmentKey({ workspaceId: message.workspace_id, fileName: filename });
-      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType });
+      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType, anyFileType: true });
       if (!uploadResult.success || !uploadResult.fileKey) {
         return res.status(502).json({ error: 'attachment_upload_failed', details: uploadResult.error });
       }
@@ -870,6 +872,22 @@ internalChannelsRouter.post('/yahoo/reschedule-poll', async (req: Request, res) 
  * conversation this belongs to").
  */
 
+/**
+ * The longest message id kept as it came. A header line ends at 998 bytes
+ * (RFC 5322), and the unique indexes these ids are in take about 2,700.
+ */
+const MAIL_ID_MAX_BYTES = 1000;
+
+/**
+ * A message id as it is stored and looked up. One past the limit is replaced
+ * by an id made from it, always the same one, so the mail is known when it
+ * comes again and an answer that cites it still finds its thread.
+ */
+function storedMailId(id: string): string {
+  if (Buffer.byteLength(id) <= MAIL_ID_MAX_BYTES) return id;
+  return `<${createHash('sha256').update(id).digest('hex')}@long-id.invalid>`;
+}
+
 function deriveYahooThreadId(input: { messageIdHeader: string; inReplyTo: string | null; references: string[] }): string {
   return input.references[0] || input.inReplyTo || input.messageIdHeader;
 }
@@ -933,9 +951,9 @@ const yahooUpsertSchema = z.object({
   // From the spam folder: kept only as part of a thread this mailbox has.
   reply_only: z.boolean().optional(),
   message: z.object({
-    external_message_id: z.string().min(1),
-    in_reply_to: z.string().nullable().optional(),
-    references: z.array(z.string()).optional(),
+    external_message_id: z.string().min(1).transform(storedMailId),
+    in_reply_to: z.string().transform(storedMailId).nullable().optional(),
+    references: z.array(z.string().transform(storedMailId)).optional(),
     from_address: z.string().min(1),
     reply_to_addresses: z.array(z.string()).optional(),
     to_addresses: z.array(z.string()).optional(),
@@ -947,6 +965,11 @@ const yahooUpsertSchema = z.object({
     sent_at: z.string().nullable().optional(),
   }),
 });
+
+/** A failed write as an error that says which kind (its SQLSTATE); the row the database names with it stays out. */
+function writeFailure(error: { message?: string; code?: string } | null, fallback: string): Error {
+  return Object.assign(new Error(error?.message || fallback), { code: error?.code });
+}
 
 internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request, res) => {
   const parsed = yahooUpsertSchema.safeParse(req.body);
@@ -1001,7 +1024,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
       // Another message of this thread was stored at the same moment: this one
       // goes on with that thread.
       if (threadError?.code === '23505') existingThread = await threadByRoot();
-      if (!existingThread && !newThread) throw new Error(threadError?.message || 'thread insert failed');
+      if (!existingThread && !newThread) throw writeFailure(threadError, 'thread insert failed');
       if (newThread) threadId = newThread.id;
     }
     if (existingThread) {
@@ -1073,7 +1096,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
           .maybeSingle();
         return res.json({ thread_id: threadId, message_id: existingMessage?.id ?? null, is_new_message: false });
       }
-      throw new Error(insertError.message);
+      throw writeFailure(insertError, 'message insert failed');
     }
 
     await updateIntegration(config, data.integration_id, { last_inbound_at: new Date().toISOString() });
@@ -1083,6 +1106,13 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
     scheduleYahooMailboxChanged(config, data.workspace_id, data.integration_id);
     notifyNewEmail(config, { ...data, message: { ...data.message, sent_at: mailTime } }, threadId, inserted!.id, 'yahoo');
   } catch (err) {
+    // Refused for what the mail holds, as it would be every time: the poll
+    // passes over it (a 4xx) instead of stopping at it (a 5xx). The database's
+    // own words may quote the mail, so only its code is logged.
+    if (isRefusedForItsValues(err)) {
+      console.error('[internal-channels] yahoo mail cannot be stored:', (err as { code?: string }).code);
+      return res.status(422).json({ error: 'mail_not_storable' });
+    }
     console.error('[internal-channels] yahoo upsert-thread-message failed:', err);
     res.status(500).json({ error: 'yahoo_upsert_failed' });
   }
@@ -1121,7 +1151,7 @@ internalChannelsRouter.post(
       }
 
       const fileKey = emailAttachmentKey({ workspaceId: message.workspace_id, fileName: filename });
-      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType });
+      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType, anyFileType: true });
       if (!uploadResult.success || !uploadResult.fileKey) {
         return res.status(502).json({ error: 'attachment_upload_failed', details: uploadResult.error });
       }

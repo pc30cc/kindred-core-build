@@ -25,6 +25,7 @@ import { getServiceClient } from '../../supabase.js';
 import { checkModuleAccess, clearEntitlementCache } from '../../middleware/featureGating.js';
 import { enqueueKnowledgeBaseCatchup } from '../ai-agent/knowledgeIndex/kbEvents.js';
 import { AI_RELEVANT_LIMIT_KEYS, type EntitlementChangeSource } from './entitlementChange.js';
+import { readEffectivePlanId } from './locks/state.js';
 
 /** Workspaces resolved per keyset page. Bounded memory, deterministic order. */
 export const FANOUT_KEYSET_PAGE_SIZE = 200;
@@ -380,18 +381,45 @@ export interface FanoutDrainOptions {
 }
 
 /**
+ * Whether a job's plan is Free: the plan billing_effective_plan_id() falls
+ * back to (slug 'free'), so its workspaces have no subscription to it and are
+ * found among all of them. Null when the plan cannot be read.
+ */
+async function isFreePlanJob(config: ServerConfig, job: ClaimRow): Promise<boolean | null> {
+  if (job.scope !== 'plan') return false;
+  try {
+    const { data, error } = await getServiceClient(config)
+      .from('billing_plans').select('slug').eq('id', job.plan_id as string).maybeSingle();
+    if (error) return null;
+    return (data as { slug?: string } | null)?.slug === 'free';
+  } catch {
+    return null;
+  }
+}
+
+/** A workspace a Free plan's job does not concern counts as decided: it is on another plan. */
+async function freePlanEligibility(config: ServerConfig, workspaceId: string, planId: string): Promise<WorkspaceEligibility | null> {
+  try {
+    return (await readEffectivePlanId(config, workspaceId)) === planId ? null : { kind: 'ineligible', reason: 'other_plan' };
+  } catch {
+    return { kind: 'lookup_failed', reason: 'effective_plan_unreadable' };
+  }
+}
+
+/**
  * Deterministic keyset page. Ordering is by primary key so the cursor is
  * total, stable and immune to concurrent inserts/deletes.
  */
 async function readKeysetPage(
   config: ServerConfig,
+  scope: FanoutScope,
   job: ClaimRow,
   cursor: string | null,
   pageSize: number,
 ): Promise<{ ids: string[]; error: boolean }> {
   const sb = getServiceClient(config);
   try {
-    if (job.scope === 'plan') {
+    if (scope === 'plan') {
       let q = sb
         .from('workspace_subscriptions')
         .select('workspace_id')
@@ -487,6 +515,13 @@ export async function drainEntitlementFanoutJobs(
       continue;
     }
 
+    const freePlan = await isFreePlanJob(config, job);
+    if (freePlan === null) {
+      summary.lookupFailures += 1;
+      await release('fanout_lookup_failed', 300, 10);
+      continue;
+    }
+
     // Cursor semantics (R7 §2): the last workspace whose required action
     // SUCCEEDED. Never the last attempted.
     // R7.1 §1: a cursor produced by a DIFFERENT generation is worthless —
@@ -532,7 +567,7 @@ export async function drainEntitlementFanoutJobs(
     };
 
     while (pages < pagesPerLease) {
-      const page = await readKeysetPage(config, job, lastSuccessfulCursor, pageSize);
+      const page = await readKeysetPage(config, freePlan ? 'platform' : job.scope, job, lastSuccessfulCursor, pageSize);
       if (page.error) {
         summary.lookupFailures += 1;
         await checkpoint();
@@ -550,7 +585,9 @@ export async function drainEntitlementFanoutJobs(
           continue;
         }
 
-        const eligibility = await resolveEligibility(workspaceId);
+        const eligibility =
+          (freePlan ? await freePlanEligibility(config, workspaceId, job.plan_id as string) : null)
+          ?? (await resolveEligibility(workspaceId));
         if (eligibility.kind === 'lookup_failed') {
           // NOT a denial and NOT permanent — leave this workspace ahead of
           // the cursor and stop the page immediately.

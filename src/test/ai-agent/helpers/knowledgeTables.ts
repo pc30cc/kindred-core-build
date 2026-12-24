@@ -69,6 +69,7 @@ class Query implements PromiseLike<Answer> {
   in(column: string, values: unknown[]) { return this.where((r) => values.includes(r[column])); }
   gt(column: string, value: string) { return this.where((r) => String(r[column]) > value); }
   gte(column: string, value: string) { return this.where((r) => String(r[column]) >= value); }
+  lt(column: string, value: string) { return this.where((r) => String(r[column]) < value); }
   is(column: string, value: null) { return this.where((r) => (r[column] ?? null) === value); }
   not(column: string, _operator: 'is', value: null) { return this.where((r) => (r[column] ?? null) !== value); }
   like(column: string, pattern: string) {

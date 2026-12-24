@@ -302,12 +302,21 @@ class FastLaunchTest {
     @Test
     fun `an operator the server lists no workspace for leaves the one kept`() = runTest(dispatcher) {
         val api = OfflineApi()
-        val app = openedOnKeptList(api)
+        val told = mutableListOf<String?>()
+        val app = openedOnKeptList(
+            api,
+            object : SessionHooks {
+                override fun workspaceSelected(user: User, workspace: Workspace, all: List<Workspace>) { told += workspace.id }
+                override fun workspaceLeft() { told += null }
+            },
+        )
+        assertEquals(1, told.size)
         api.list = emptyList()
         api.offline = false
 
         assertNull(app.selectedWorkspace.first { it == null })
         app.settle()
+        assertEquals("the socket and the sync hear of it too", listOf(null), told.drop(1))
         assertTrue(Preferences(store).workspaces("u-1").isEmpty())
     }
 

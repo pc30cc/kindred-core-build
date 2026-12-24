@@ -895,13 +895,14 @@ widgetRouter.get('/poll', widgetRateLimit('poll'), async (req: Request, res: Res
       return res.json({ status: 'unknown', messages: [], operator: null, operator_typing: false, conversation_id: null });
     }
 
-    const { data: msgs } = await supabase
+    const { data: msgs, error: msgsError } = await supabase
       .from('conversation_messages')
       .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
       .eq('conversation_id', activeConversationId)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false }) // as the thread's index (304): one instant, one order
       .limit(200);
+    if (msgsError) return res.status(500).json({ error: 'Poll failed' });
 
     const baseMessages = (msgs || []).slice().reverse().filter((m) => !isInternalMessage(m)).map((m) => ({
       id: m.id,
@@ -3980,7 +3981,8 @@ widgetRouter.get('/manifest-debug', widgetRateLimit('default'), (_req: Request, 
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     return res.json({ ok: true, diagnostics: diag });
   } catch (err) {
-    return res.status(500).json({ ok: false, error: err?.message || 'manifest_debug_failed' });
+    console.error('[widget-manifest] manifest_debug_failed:', err);
+    return res.status(500).json({ ok: false, error: 'manifest_debug_failed' });
   }
 });
 
@@ -4892,11 +4894,13 @@ widgetRouter.post('/call-queue/enqueue', widgetRateLimit('message'), async (req:
     });
     return res.json({ entry: visitorQueueEntry(entry) });
   } catch (err) {
-    const code = err?.message || 'enqueue_failed';
-    const status = code === 'queue_disabled' || code === 'voice_disabled' || code === 'video_disabled'
-      ? 409
-      : 500;
-    return res.status(status).json({ error: code });
+    // Of what enqueueCall throws, these three are codes for the caller.
+    const code = err?.message;
+    if (code === 'queue_disabled' || code === 'voice_disabled' || code === 'video_disabled') {
+      return res.status(409).json({ error: code });
+    }
+    console.error('[widget/call-queue/enqueue] enqueue_failed:', err);
+    return res.status(500).json({ error: 'enqueue_failed' });
   }
 });
 

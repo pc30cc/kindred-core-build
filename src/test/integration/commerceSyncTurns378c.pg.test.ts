@@ -155,10 +155,12 @@ suite('the commerce sync queue (real PostgreSQL)', () => {
 
   it('a product the database refuses is passed over, and an earlier copy of it stays', async () => {
     let sku = 'SKU-1';
-    const conn = await shop('odd', () => ({ products: [product('A'), product('B', { sku, updatedAt: `2026-06-0${sku.length}T10:00:00+00:00` }), product('C')], has_more: false }));
+    const endless = Array.from({ length: 200 }, () => randomUUID()).join(''); // an id longer than an index entry may be
+    const conn = await shop('odd', () => ({ products: [product('A'), product('B', { sku, updatedAt: `2026-06-0${sku.length}T10:00:00+00:00` }), product(endless), product('C')], has_more: false }));
     await sync.enqueueSyncJob(config, ws, conn, 'initial_sync');
     await turn();
-    sku = 'SKU\u00001'; // a character PostgreSQL text cannot hold
+    await q("ALTER TABLE public.commerce_products ADD CONSTRAINT refused_here CHECK (sku <> 'SKU-10')");
+    sku = 'SKU-10';
     await sync.enqueueSyncJob(config, ws, conn, 'manual_resync');
     await turn();
     expect(await jobOf(conn)).toMatchObject({ status: 'succeeded', last_error_code: null });

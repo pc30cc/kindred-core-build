@@ -30,13 +30,15 @@ import { isAllowanceExhausted } from '../../server/services/ai-billing/errors.js
 import { DbJobQueueProvider } from '../../server/services/ai-kb/queue.js';
 import type { AiKbJobRow } from '../../server/services/ai-kb/types.js';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
+import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
 import { aiKbFailure, type AiKbPublicErrorCode } from '../../server/services/ai-kb/dto.js';
 import { normalizeArticleHtml } from '../../server/services/ai-kb/htmlNormalize.js';
 import { workerLog } from './index.js';
+import { linkBase } from '../../server/services/ai-agent/crawler/extractText.js';
 import { safeCrawlFetch, type SafeCrawlFetchOptions } from '../../server/services/ai-agent/crawler/safeCrawlFetch.js';
 import { intFromEnv } from '../../server/services/jobs/idleBackoff.js';
 import { normalizeHostname } from '../../shared/net/hostGuard.js';
-import { elements, lastMatch, removeElements, startTags, stripTags } from '../../shared/markupScan.js';
+import { attributesOf, elements, removeElements, splitPage, startTags, stripTags } from '../../shared/markupScan.js';
 import { cutText } from '../../shared/cutText.js';
 
 const TIMEOUT_MS = parseInt(process.env.CRAWLER_TIMEOUT_MS || '15000', 10);
@@ -98,12 +100,13 @@ function hash(s: string): string {
 }
 
 export function stripHtml(html: string): { text: string; title: string; links: string[] } {
-  const [titleElement] = elements(html, 'title');
+  const { markup } = splitPage(html);
+  const [titleElement] = elements(markup, 'title');
   const title = cutText((titleElement?.inner || '').trim(), 200);
   const links: string[] = [];
-  for (const attrs of startTags(html, 'a')) {
-    const href = lastMatch(attrs, /href\s*=\s*["']([^"']+)["']/gi);
-    if (href) links.push(href[1]);
+  for (const tag of startTags(markup, 'a')) {
+    const href = attributesOf(tag).get('href');
+    if (href) links.push(href);
   }
   const text = stripTags(removeElements(html, ['script', 'style'], ' '), ' ')
     .replace(/\s+/g, ' ')
@@ -467,7 +470,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     corsOrigins: ['*'],
     rateLimitWindowMs: 60000,
     rateLimitMax: 100,
-    selfHostBillingUnlimited: false,
+    selfHostBillingUnlimited: selfHostBillingUnlimited(),
     // Provider isolation: Core/worker never calls a provider directly, it
     // calls the AI Runtime. Without these the worker's AI calls fail with
     // `runtime_not_configured`.
@@ -571,10 +574,11 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     }).eq('job_id', job.id).eq('url_hash', urlHash);
 
     if (depth < maxDepth) {
+      const base = linkBase(splitPage(r.html).markup, address);
       for (const href of links) {
         if (known.size >= maxTries) break;
         try {
-          const next = new URL(href, address).toString().split('#')[0];
+          const next = new URL(href, base).toString().split('#')[0];
           const np = new URL(next);
           if (!sameOrSubdomain(np.hostname, root) || !/^https?:$/.test(np.protocol)) continue;
           if (FILE_PATH.test(np.pathname) || known.has(pageKey(next))) continue;

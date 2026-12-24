@@ -361,13 +361,17 @@ export function allocateStepSeq(ctx: AiRunContext): number {
  * Records ONE provider attempt: opens the step, prices each normalized
  * component against the rate card in force right now, and ingests each
  * component as an immutable usage event.
+ *
+ * The provider has answered by now, so a write that failed is tried once more
+ * (the step and its events are idempotent). When that fails too, the run is
+ * marked `usage_not_recorded` for Super Admin and the error goes on to the
+ * caller: nothing is ever charged by guess.
  */
 export async function recordStepUsage(
   config: ServerConfig,
   ctx: AiRunContext,
   args: RecordUsageArgs,
 ): Promise<{ providerCostUsd: string; internalCostIrr: string; ingested: string[] }> {
-  const sb = getServiceClient(config);
   let stepSeq: number;
   if (args.stepSeq && args.stepSeq > 0) {
     stepSeq = args.stepSeq;
@@ -376,6 +380,53 @@ export async function recordStepUsage(
     stepSeq = allocateStepSeq(ctx);
     ctx.stepSeq = stepSeq;
   }
+
+  const written = await writeStepUsage(config, ctx, args, stepSeq, false)
+    .catch(() => writeStepUsage(config, ctx, args, stepSeq, true))
+    .catch(async (err: unknown) => {
+      await reportUnrecordedUsage(config, ctx, args, stepSeq, err);
+      throw err;
+    });
+
+  ctx.totals.providerCostUsd = D.add(ctx.totals.providerCostUsd, written.providerUsd);
+  ctx.totals.internalCostIrr = D.add(ctx.totals.internalCostIrr, written.internalIrr);
+  return {
+    providerCostUsd: D.toString(written.providerUsd),
+    internalCostIrr: D.toStoredIrr(written.internalIrr),
+    ingested: written.ingested,
+  };
+}
+
+/** A step the provider answered and the billing tables do not have: said where an operator looks. Never throws. */
+async function reportUnrecordedUsage(
+  config: ServerConfig,
+  ctx: AiRunContext,
+  args: RecordUsageArgs,
+  stepSeq: number,
+  err: unknown,
+): Promise<void> {
+  const message = String((err as { message?: unknown } | null)?.message || err);
+  const step = `${args.stepKind} step ${stepSeq}, ${args.usage.provider}/${args.usage.actualModel || args.usage.requestedModel}`;
+  console.error(`[ai-billing] usage not recorded: run ${ctx.runId}, ${step}:`, message);
+  await markUnresolved(config, ctx, 'usage_not_recorded').catch(() => undefined);
+  await recordBillingFailure(config, {
+    stage: 'record_usage',
+    workspaceId: ctx.workspaceId,
+    entryPoint: ctx.entryPoint,
+    operationKey: `run:${ctx.runId}`,
+    message: `${step}: ${message}`,
+  });
+}
+
+/** One try of recordStepUsage. `again`: an event the first try stored (NOOP) belongs to this step's total. */
+async function writeStepUsage(
+  config: ServerConfig,
+  ctx: AiRunContext,
+  args: RecordUsageArgs,
+  stepSeq: number,
+  again: boolean,
+): Promise<{ providerUsd: D.Dec; internalIrr: D.Dec; ingested: string[] }> {
+  const sb = getServiceClient(config);
   const model = args.usage.actualModel || args.usage.requestedModel || 'unknown';
 
   const { data: stepId, error: stepErr } = await sb.rpc('ai_open_step', {
@@ -439,15 +490,12 @@ export async function recordStepUsage(
     if (error) throw new AiBillingError('billing_internal_error', String(error.message), 500);
     ingested.push(String(result));
 
-    if (result === 'INSERTED') {
+    if (result === 'INSERTED' || (again && result === 'NOOP')) {
       stepProviderUsd = D.add(stepProviderUsd, usd);
       stepInternalIrr = D.add(stepInternalIrr, internalIrr);
     }
     if (result === 'CONFLICT') ctx.unresolved = true;
   }
-
-  ctx.totals.providerCostUsd = D.add(ctx.totals.providerCostUsd, stepProviderUsd);
-  ctx.totals.internalCostIrr = D.add(ctx.totals.internalCostIrr, stepInternalIrr);
 
   await sb
     .from('ai_run_steps')
@@ -466,7 +514,8 @@ export async function recordStepUsage(
       primary_model: model,
       status: 'USAGE_RECORDED',
       fallback_kind: args.failover ? 'MODEL_FAILOVER' : undefined,
-      billing_quality: args.usage.estimated ? 'ESTIMATED' : undefined,
+      // An unresolved run stays one, whatever a later step says.
+      billing_quality: args.usage.estimated && !ctx.unresolved ? 'ESTIMATED' : undefined,
       // Like the quality: one estimate among the steps stays part of the run
       // (the column's default is PROVIDER_USAGE).
       cost_source: args.usage.estimated ? 'ESTIMATED_TOKENS' : undefined,
@@ -475,11 +524,7 @@ export async function recordStepUsage(
     .eq('id', ctx.runId)
     .neq('status', 'SETTLED');
 
-  return {
-    providerCostUsd: D.toString(stepProviderUsd),
-    internalCostIrr: D.toStoredIrr(stepInternalIrr),
-    ingested,
-  };
+  return { providerUsd: stepProviderUsd, internalIrr: stepInternalIrr, ingested };
 }
 
 async function markUnresolved(config: ServerConfig, ctx: AiRunContext, reason: string): Promise<void> {

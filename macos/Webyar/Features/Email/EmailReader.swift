@@ -48,8 +48,20 @@ enum EmailHTML {
     static let personGlyph = "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"#fff\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"8\" r=\"4.2\"/><path d=\"M3.6 20.4c0-4.1 3.8-6.9 8.4-6.9s8.4 2.8 8.4 6.9c0 .6-.4 1-1 1H4.6c-.6 0-1-.4-1-1z\"/></svg>"
 
     static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+        var out = ""
+        out.reserveCapacity(s.count + 16)
+        // By scalar, not by character: some letters join the `<` after them
+        // into one character, which would then pass as it is.
+        for c in s.unicodeScalars {
+            switch c {
+            case "&": out += "&amp;"
+            case "<": out += "&lt;"
+            case ">": out += "&gt;"
+            case "\"": out += "&quot;"
+            default: out.unicodeScalars.append(c)
+            }
+        }
+        return out
     }
 
     /// Tags stripped and entities undone, for quoting a message that only came as HTML.

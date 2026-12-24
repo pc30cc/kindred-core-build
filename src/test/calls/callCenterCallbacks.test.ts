@@ -10,7 +10,11 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, fakeClient } from '../callWidget/fakeDb';
 import { startTestServer, type TestServer } from '../callWidget/callWidgetHttp';
 
-const h = vi.hoisted(() => ({ failing: null as 'read' | 'write' | null }));
+const h = vi.hoisted(() => ({
+  failing: null as 'read' | 'write' | null,
+  /** What the open desks were told. */
+  told: [] as Array<[workspaceId: string, event: string, payload: Record<string, unknown>]>,
+}));
 const FAILED = { data: null, error: { message: 'connection lost' } };
 const client = {
   from: (table: string) => {
@@ -28,6 +32,11 @@ const client = {
   rpc: async (fn: string) => (fn === 'get_workspace_role' ? { data: 'agent', error: null } : fakeClient.rpc(fn)),
 };
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => client }));
+vi.mock('../../../server/services/callCenter/realtime.js', () => ({
+  publishQueueEvent: async (_config: unknown, workspaceId: string, event: string, payload: Record<string, unknown>) => {
+    h.told.push([workspaceId, event, payload]);
+  },
+}));
 vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/lib/workspaceAuth.js')>()),
   authorizeWorkspaceAccess: async (req: { authUser?: { id: string } }) => ({ userId: req.authUser?.id, isAdmin: false, role: 'member' }),
@@ -54,6 +63,7 @@ const act = (user: string, action: 'assign' | 'complete' | 'cancel', body: Recor
 
 beforeEach(() => {
   h.failing = null;
+  h.told.length = 0;
   db.callback_requests = [{
     id: ID, workspace_id: WS, status: 'requested', handled_by: null, notes: 'Call after 5', metadata: { name: 'Sara' },
     completed_at: null, cancelled_at: null,
@@ -69,6 +79,25 @@ describe('callback actions', () => {
       status: 'completed', handled_by: ANN, metadata: { name: 'Sara', resolution_note: 'Sold the plan', resolved_by: ANN },
     });
     expect(row().notes).toMatch(/^Call after 5\n\[.+\] \(resolution\) Sold the plan$/);
+  });
+
+  it('every change is told to the colleagues\' desks, and only a change that was saved', async () => {
+    const changed = [WS, 'callback_changed', { callback_id: ID }];
+    await act(ANN, 'assign');
+    expect(h.told).toEqual([changed]);
+    // Nothing changed: a colleague's late click, and the same one again.
+    await act(BOB, 'assign');
+    await act(ANN, 'assign');
+    expect(h.told).toEqual([changed]);
+    await act(ANN, 'complete', { note: 'done' });
+    expect(h.told).toEqual([changed, changed]);
+    Object.assign(row(), { status: 'requested', handled_by: null });
+    h.failing = 'write';
+    await act(ANN, 'cancel');
+    expect(h.told).toEqual([changed, changed]);
+    h.failing = null;
+    await act(ANN, 'cancel');
+    expect(h.told).toEqual([changed, changed, changed]);
   });
 
   it('two operators assign it to themselves: the second is told, and it stays the first one\'s', async () => {

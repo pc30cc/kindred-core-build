@@ -148,6 +148,12 @@ describe('a run left RUNNING', () => {
     expect(byId('ai_runs', 'run-1')).toMatchObject({ status: 'CANCELLED', unresolved_reason: 'orphaned_run' });
   });
 
+  it('whose usage could not be written is cancelled the same way, and keeps saying so', async () => {
+    tables.ai_runs = [running('run-1', { billing_quality: 'UNRESOLVED', unresolved_reason: 'usage_not_recorded' })];
+    expect((await runAiBillingRecovery(config)).closedRuns).toBe(1);
+    expect(byId('ai_runs', 'run-1')).toMatchObject({ status: 'CANCELLED', billing_quality: 'UNRESOLVED', unresolved_reason: 'usage_not_recorded' });
+  });
+
   it('stays RUNNING while its reservation cannot be released', async () => {
     tables.ai_runs = [running('run-1', { reservation_id: 'r1' })];
     stuck.add('r1');

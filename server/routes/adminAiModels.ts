@@ -217,7 +217,6 @@ adminAiModelsRouter.get('/overview', route(async (req, res) => {
     prices,
     routing,
     health: new Map(healthRows.map((h) => [modelKey(h.provider, h.model_key), h])),
-    loadedAt: Date.now(),
   };
   const providerView = new Map(providers.map((p) => [p.provider, p]));
   const chainIndex = new Map((routing?.chain ?? []).map((r, i) => [modelKey(r.provider, r.model), i]));

@@ -36,7 +36,8 @@ import { resolveSourceDomainDetailed } from '../services/ai-kb/sourceDomain.js';
 import { resolveAiKbLimitsDetailed, countJobsThisMonthDetailed } from '../services/ai-kb/limits.js';
 import { readAiCreditStateDetailed, logAiKbUsage } from '../services/ai-kb/credits.js';
 import { firstReadFailure } from '../services/ai-kb/readResult.js';
-import { resolveKbArticleQuota, isKbQuotaDenied } from '../services/billing/kbArticleQuota.js';
+import { resolveKbArticleQuota, isKbQuotaDenied, kbArticleLimitReached, type KbQuotaAllow } from '../services/billing/kbArticleQuota.js';
+import { isCountedLimit, isPlanLimitFunctionMissing } from '../services/billing/planLimitedInsert.js';
 import {
   isKbArticleIdLocked,
   isKbArticleLockedError,
@@ -585,10 +586,17 @@ aiKbRouter.post('/generated/:id/reject', async (req: Request, res: Response) => 
  * the text is the team's from then on, and only the article's status changes.
  *
  * HTML normalization stays in the application layer and is passed in.
+ *
+ * A draft that becomes a new article does it within the plan's
+ * max_kb_articles: `ai_kb_apply_within_limit` (migration 394) counts under the
+ * workspace's lock and then runs the same transaction, or answers
+ * `limit_reached`. A database without it runs the transaction alone.
  */
 interface ApplyGeneratedResult {
   ok: boolean;
   error?: string;
+  /** With `limit_reached`: the articles counted. */
+  used?: number;
   current_status?: string;
   kb_article_id?: string;
   status?: string;
@@ -601,20 +609,27 @@ async function applyGeneratedDraft(
   gen: GeneratedDraftRow,
   userId: string,
   mode: 'accept' | 'publish',
+  maxArticles: number | null,
 ): Promise<{ result?: ApplyGeneratedResult; transportError?: unknown }> {
   // R7.2 §C — the title-derived slug is a SEED handed to the transaction, not
   // a local mutation of `gen`. Assigning `gen.slug` only changed an in-memory
   // copy the RPC never saw, so a draft without a stored slug always fell back
   // to the generic `article-<id>` slug inside the database.
+  const args = {
+    _generated_id: gen.id,
+    _workspace_id: gen.workspace_id,
+    _reviewer: userId,
+    _content: normalizeArticleHtml(gen.content_md),
+    _slug_seed: gen.slug || slugifyTitle(gen.title),
+  };
+  if (!gen.kb_article_id && isCountedLimit(maxArticles)) {
+    const { data, error } = await sb.rpc('ai_kb_apply_within_limit', { ...args, _mode: mode, _max_articles: Math.floor(maxArticles) });
+    if (!error) return { result: (data || { ok: false }) as ApplyGeneratedResult };
+    if (!isPlanLimitFunctionMissing(error)) return { transportError: error };
+  }
   const { data, error } = await sb.rpc(
     mode === 'accept' ? 'accept_ai_kb_generated_article' : 'publish_ai_kb_generated_article',
-    {
-      _generated_id: gen.id,
-      _workspace_id: gen.workspace_id,
-      _reviewer: userId,
-      _content: normalizeArticleHtml(gen.content_md),
-      _slug_seed: gen.slug || slugifyTitle(gen.title),
-    },
+    args,
   );
   if (error) return { transportError: error };
   return { result: (data || { ok: false }) as ApplyGeneratedResult };
@@ -626,8 +641,13 @@ function respondApplyFailure(
   result: ApplyGeneratedResult | undefined,
   fallback: 'accept_failed' | 'publish_failed',
   generatedId: string,
+  quota: KbQuotaAllow | null,
 ): Response {
   if (result?.error === 'not_found') return res.status(404).json({ error: 'not_found' });
+  if (result?.error === 'limit_reached' && quota) {
+    const denied = kbArticleLimitReached(quota, Number(result.used ?? 0));
+    return res.status(denied.status).json(denied.body);
+  }
   if (result?.error === 'invalid_state') {
     return res.status(409).json({
       error: 'invalid_state',
@@ -642,18 +662,19 @@ function respondApplyFailure(
  * The accept/publish transaction INSERTS a knowledge_base_articles row, so it
  * is subject to the same `max_kb_articles` plan cap as the manual editor.
  * Drafts already linked to an article update that row instead and therefore
- * consume no additional capacity. Returns false when the response was sent.
+ * consume no additional capacity (`quota` is null). `ok: false` when the
+ * response was sent.
  */
 async function enforceKbArticleQuotaForDraft(
   res: Response,
   config: ServerConfig,
   gen: { workspace_id: string; kb_article_id?: string | null },
-): Promise<boolean> {
-  if (gen.kb_article_id) return true;
+): Promise<{ ok: true; quota: KbQuotaAllow | null } | { ok: false }> {
+  if (gen.kb_article_id) return { ok: true, quota: null };
   const quota = await resolveKbArticleQuota(config, gen.workspace_id);
-  if (!isKbQuotaDenied(quota)) return true;
+  if (!isKbQuotaDenied(quota)) return { ok: true, quota };
   res.status(quota.status).json(quota.body);
-  return false;
+  return { ok: false };
 }
 
 /**
@@ -678,10 +699,11 @@ aiKbRouter.post('/generated/:id/accept', async (req: Request, res: Response) => 
   const ctx = await loadGenerated(req, res, config, ['can_manage_knowledge_base']);
   if (!ctx) return;
   const { gen, sb, userId } = ctx;
-  if (!(await enforceKbArticleQuotaForDraft(res, config, gen))) return;
+  const room = await enforceKbArticleQuotaForDraft(res, config, gen);
+  if (!room.ok) return;
   if (!(await refuseLockedLinkedArticle(res, config, gen))) return;
 
-  const { result, transportError } = await applyGeneratedDraft(sb, gen, userId, 'accept');
+  const { result, transportError } = await applyGeneratedDraft(sb, gen, userId, 'accept', room.quota?.limit ?? null);
   if (transportError && isKbArticleLockedError(transportError)) {
     return res.status(403).json(kbArticleLockedBody());
   }
@@ -690,7 +712,7 @@ aiKbRouter.post('/generated/:id/accept', async (req: Request, res: Response) => 
     return res.status(503).json({ error: 'ai_kb_status_unavailable' });
   }
   if (!result?.ok) {
-    return respondApplyFailure(res, result, 'accept_failed', gen.id);
+    return respondApplyFailure(res, result, 'accept_failed', gen.id, room.quota);
   }
   return res.json({ ok: true, kb_article_id: result.kb_article_id });
 });
@@ -703,10 +725,11 @@ aiKbRouter.post('/generated/:id/publish', async (req: Request, res: Response) =>
   ]);
   if (!ctx) return;
   const { gen, sb, userId } = ctx;
-  if (!(await enforceKbArticleQuotaForDraft(res, config, gen))) return;
+  const room = await enforceKbArticleQuotaForDraft(res, config, gen);
+  if (!room.ok) return;
   if (!(await refuseLockedLinkedArticle(res, config, gen))) return;
 
-  const { result, transportError } = await applyGeneratedDraft(sb, gen, userId, 'publish');
+  const { result, transportError } = await applyGeneratedDraft(sb, gen, userId, 'publish', room.quota?.limit ?? null);
   if (transportError && isKbArticleLockedError(transportError)) {
     return res.status(403).json(kbArticleLockedBody());
   }
@@ -715,7 +738,7 @@ aiKbRouter.post('/generated/:id/publish', async (req: Request, res: Response) =>
     return res.status(503).json({ error: 'ai_kb_status_unavailable' });
   }
   if (!result?.ok) {
-    return respondApplyFailure(res, result, 'publish_failed', gen.id);
+    return respondApplyFailure(res, result, 'publish_failed', gen.id, room.quota);
   }
   // The transaction itself is the proof of publication: the article row was
   // written with status='published' in the same statement that linked it.
@@ -823,9 +846,15 @@ aiKbRouter.post('/jobs/:jobId/publish-all', async (req: Request, res: Response) 
       failed.push({ generated_id: gen.id, error: 'kb_article_locked' });
       continue;
     }
-    const { result, transportError } = await applyGeneratedDraft(sb, gen, auth.userId, 'publish');
+    const { result, transportError } = await applyGeneratedDraft(sb, gen, auth.userId, 'publish', quota.ok ? quota.limit : null);
     if (transportError && isKbArticleLockedError(transportError)) {
       failed.push({ generated_id: gen.id, error: 'kb_article_locked' });
+      continue;
+    }
+    // The last place was taken while this batch ran.
+    if (result?.error === 'limit_reached') {
+      remaining = 0;
+      failed.push({ generated_id: gen.id, error: 'limit_reached' });
       continue;
     }
     if (transportError || !result?.ok || !result.kb_article_id) {

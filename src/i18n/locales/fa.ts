@@ -746,6 +746,8 @@ const fa: TranslationKeys = {
   },
   common: {
     retry: 'تلاش دوباره',
+    serverUnreachable: 'ارتباط با سرور برقرار نشد',
+    serverUnreachableHint: 'اتصال اینترنت خود را بررسی کنید. دوباره تلاش می‌کنیم.',
     loading: 'در حال بارگذاری...',
     error: 'خطایی رخ داد',
     save: 'ذخیره',
@@ -7819,6 +7821,7 @@ const fa: TranslationKeys = {
       saveChanges: 'ذخیره تغییرات',
       userUpdated: 'اطلاعات کاربر به‌روزرسانی شد.',
       userUpdateFailed: 'به‌روزرسانی کاربر انجام نشد.',
+      phoneNotSaved: 'بقیه تغییرات ذخیره شد، اما شماره تلفن نه: {{reason}}',
       markEmailVerified: 'تأیید ایمیل توسط مدیر',
       markEmailUnverified: 'لغو تأیید ایمیل',
       emailVerificationUpdated: 'وضعیت تأیید ایمیل به‌روزرسانی شد.',
@@ -8406,7 +8409,7 @@ const fa: TranslationKeys = {
       historyTitle: 'درخواست‌های من',
       historyDescription: 'وضعیت درخواست‌های قبلی شما برای دریافت یا حذف داده.',
       ownsAccountTitle: 'امکان حذف حساب وجود ندارد',
-      ownsAccountDescription: 'شما مالک یک یا چند اکانت هستید. ابتدا مالکیت را به عضو دیگری منتقل کنید.',
+      ownsAccountDescription: 'شما مالک یک یا چند فضای کاری هستید. ابتدا مالکیت را به عضو دیگری منتقل کنید.',
     },
     contact: {
       title: 'اقدامات حریم خصوصی',

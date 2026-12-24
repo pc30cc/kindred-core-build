@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.platform.app.core.runCatchingUnlessCancelled
+import com.platform.app.core.typedSince
 import com.platform.app.core.sync.TeamSignal
 import com.platform.app.core.sync.UnsentFile
 import com.platform.app.core.sync.UnsentStore
@@ -256,12 +257,12 @@ class TeamThreadViewModel(
             pollMs = POLL_MILLIS,
             wanted = { signal -> peerId?.let(signal::involves) == true },
             immediately = returning,
-        ) {
-            // Not while a send is in flight: the reload that follows the send
-            // is the authoritative one, and a poll landing in between puts the
-            // pre-send transcript back for a moment.
-            if (!_sending.value) reload()
-        }
+            // While a send is in flight too: an upload can take minutes, and
+            // what the colleague writes meanwhile is read as it arrives. The
+            // read after the send is newer than any of these ([shown]), so
+            // none of them can take the message just sent off the screen.
+            refresh = ::reload,
+        )
     }
 
     fun send() {
@@ -283,10 +284,10 @@ class TeamThreadViewModel(
             session,
             send = { api.sendTeamMessage(workspace, peer, body, attachmentId = null) },
             sent = {
-                // Cleared only if it is still what went: the composer
-                // stays live during the send, and words typed while it
-                // was on its way are the next message, not this one.
-                if (madeIn == opening) _draft.compareAndSet(typed, "")
+                // Only what went: the composer stays live during the send,
+                // and words typed while it was on its way are the next
+                // message, not this one.
+                if (madeIn == opening) _draft.update { typedSince(typed, it) }
             },
             notSent = { error ->
                 // On screen, the words are still in the box.

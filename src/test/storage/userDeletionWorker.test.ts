@@ -559,19 +559,27 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
     const job = baseJob({ status: 'purging_user' });
     db.user_deletion_jobs = [job as unknown as Row];
     rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
-    rpcHandlers.admin_delete_user = () => ({ data: { purged_workspaces: 0 }, error: null });
+    const purged = { purged_workspaces: 0, workspaces_left: [{ workspace_id: 'ws-left', released_conversation_ids: [] }] };
+    rpcHandlers.admin_delete_user = () => ({ data: purged, error: null });
     runScopeCleanupTickMock.mockImplementationOnce(async (ctx: { state: Record<string, unknown> }) => {
       ctx.state.default = { status: 'done', verified: true };
       return { kind: 'advance' };
     });
 
+    const seatFree: Array<string | null> = [];
+    const { onInvalidate } = await import('../../../server/lib/cacheBus.js');
+    const off = onInvalidate('entitlements', (workspace) => { seatFree.push(workspace); });
+
     workerMod.startUserDeletionWorker({} as never);
     await flush();
+    off();
 
     const call = rpcCalls.find((c) => c.fn === 'admin_delete_user');
     expect(call?.args).toEqual({ _actor_user_id: ACTOR, _user_id: USER_A });
     expect(currentJobRow().status).toBe('completed');
-    expect(currentJobRow().purge_result).toEqual({ purged_workspaces: 0 });
+    expect(currentJobRow().purge_result).toEqual(purged);
+    // The workspaces they were in hear that a seat is free (413).
+    expect(seatFree).toEqual(['ws-left']);
     expect(currentJobRow().completed_at).toBeTruthy();
     expect((currentJobRow().storage_scopes as Record<string, unknown>).default).toEqual({ status: 'done', verified: true });
   });

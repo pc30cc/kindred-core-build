@@ -21,6 +21,12 @@ private actor TeamAPI: TestAPIBase {
 
     func markTeamThreadRead(workspaceID: String, peerID: String) async throws {}
 
+    func receive(_ body: String) {
+        rows.append(TeamMessage(
+            id: body, senderId: "u2", recipientId: "u1", body: body, attachment: nil, readAt: nil, createdAt: Date()
+        ))
+    }
+
     func uploadAttachment(
         conversationID: String?, workspaceID: String, fileName: String, mimeType: String,
         data: Data, onProgress: (@Sendable (Double) -> Void)?
@@ -84,6 +90,22 @@ final class TeamThreadTests: XCTestCase {
         await sending.value
         XCTAssertEqual(vm.draft, "one\ntwo")
         XCTAssertTrue(vm.sendFailed)
+    }
+
+    /// An upload can take minutes: what the colleague writes meanwhile is read
+    /// as it arrives, and what is on its way still ends up there, once.
+    func testTheThreadIsReadWhileASendIsOnItsWay() async throws {
+        await api.setDelay(300_000_000)
+        vm.draft = "one"
+        let sending = Task { await send() }
+        _ = await eventually(timeout: 0.15) { vm.isSending }
+        await api.receive("are you there?")
+        await api.setDelay(0)
+        await vm.poll(workspaceID: "w1", peerID: "u2")
+        XCTAssertTrue(vm.isSending)
+        XCTAssertEqual(vm.state.value?.map(\.body), ["are you there?"])
+        await sending.value
+        XCTAssertEqual(vm.state.value?.map(\.body), ["are you there?", "one"])
     }
 
     // MARK: - One message, one key

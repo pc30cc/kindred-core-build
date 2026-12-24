@@ -16,6 +16,19 @@ public class ComposerTests
     public void Lines_typed_in_a_text_box_are_sent_as_lines(string? typed, string sent) =>
         Assert.Equal(sent, TypedText.Clean(typed));
 
+    [Theory]
+    [InlineData("say this", "")]
+    [InlineData(" say this\r", "")]
+    [InlineData("say this and more", "and more")]
+    [InlineData("say this\r\rmore\rstill", "more\nstill")]
+    [InlineData("say it", "say it")]
+    [InlineData("say thisle", "say thisle")]
+    [InlineData("first, say this", "first, say this")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    public void Only_the_words_that_went_leave_the_box(string? typed, string left) =>
+        Assert.Equal(left, TypedText.Since("say this", typed));
+
     [Fact]
     public void One_dictation_at_a_time_in_a_conversation()
     {

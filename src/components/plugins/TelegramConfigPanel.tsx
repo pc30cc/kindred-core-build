@@ -238,7 +238,9 @@ export function TelegramConfigPanel({
     } catch (err) {
       toast({
         title: t('plugins.telegram.photoUploadFailed'),
-        description: err instanceof Error ? err.message : undefined,
+        description: err instanceof Error
+          ? (err.message === 'unsupported_image_type' ? t('plugins.telegram.photoInvalidType') : err.message)
+          : undefined,
         variant: 'destructive',
       });
     } finally {

@@ -227,6 +227,8 @@ export interface CreateSessionInput {
   clientType?: SessionClientType;
   /** Web sessions only: a lifetime shorter than the default 30 days (impersonation). */
   ttlMs?: number;
+  /** "Login as user": the Super Admin session this one is made through, and ends with (migration 413c). */
+  impersonatorSessionId?: string;
 }
 
 export interface CreatedSession {
@@ -289,6 +291,15 @@ export async function createSession(config: ServerConfig, input: CreateSessionIn
 
   let data: { id: string } | null = null;
   let error: { message?: string; code?: string } | null = null;
+
+  if (input.impersonatorSessionId) {
+    // Never without the link: a database that cannot keep it makes no such
+    // session, and says nothing about the columns below.
+    const res = await sb.from('auth_sessions')
+      .insert({ ...extendedRow, impersonator_session_id: input.impersonatorSessionId }).select('id').single();
+    if (res.error || !res.data) throw new Error(`Failed to create session: ${res.error?.message ?? 'unknown error'}`);
+    return { token, sessionId: (res.data as { id: string }).id, expiresAt, clientType };
+  }
 
   if (mobileColumnsAvailable !== false) {
     const res = await sb.from('auth_sessions').insert(extendedRow).select('id').single();

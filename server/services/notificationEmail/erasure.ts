@@ -4,10 +4,11 @@
  * A queued or finished job can hold what a visitor wrote (a transcript, a
  * conversation's subject, their name) until the dispatcher empties it, and
  * its row lives on for KEEP_FINISHED_MS after that. The anonymizer
- * (services/privacy/anonymizer.ts) calls these: an erased contact's
+ * (services/privacy/anonymizer.ts) calls this: an erased contact's
  * conversations take every job about them (found by
- * notification_email_jobs.conversation_ids, migration 289c), sent or not; an
- * erased account takes every job addressed to it. A digest that also listed
+ * notification_email_jobs.conversation_ids, migration 289c), sent or not. The
+ * jobs addressed to a deleted account go with it (migration 316). A digest that
+ * also listed
  * other conversations goes too, and the next sweep writes a new one.
  */
 import type { ServerConfig } from '../../config.js';
@@ -41,17 +42,4 @@ export async function deleteNotificationJobsAboutConversations(
     count += (data ?? []).length;
   }
   return { count, error: null };
-}
-
-/** Every job addressed to `userId`, deleted. */
-export async function deleteNotificationJobsOfUser(
-  config: ServerConfig,
-  userId: string,
-): Promise<{ count: number; error: DbError }> {
-  const { data, error } = await getServiceClient(config)
-    .from('notification_email_jobs')
-    .delete()
-    .eq('user_id', userId)
-    .select('id');
-  return { count: (data ?? []).length, error };
 }

@@ -256,11 +256,14 @@ describe('GET /api/widget/history — a read that failed', () => {
 });
 
 describe('GET /api/widget/poll — a read that failed', () => {
-  it('is an error, never another conversation\'s answer', async () => {
-    db.failRead = 'conversations';
-    const res = await call('GET', `/api/widget/poll?workspace_id=${WS}&conversation_id=c-online`);
-    expect(res.status).toBe(500);
-    expect(res.body.conversation_id).toBeUndefined();
+  it('is an error, never another conversation\'s answer nor an empty one', async () => {
+    for (const table of ['conversations', 'conversation_messages']) {
+      db.failRead = table;
+      const res = await call('GET', `/api/widget/poll?workspace_id=${WS}&conversation_id=c-online`);
+      expect(res.status, table).toBe(500);
+      expect(res.body.conversation_id).toBeUndefined();
+      expect(res.body.messages).toBeUndefined();
+    }
   });
 });
 

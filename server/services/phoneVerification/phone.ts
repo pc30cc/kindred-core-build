@@ -5,6 +5,7 @@
  * Iranian; the country table below is the extension point — adding an entry is
  * enough to support a new country.
  */
+import type { Edition } from '../../../shared/edition.js';
 
 /**
  * Country table — adding an entry is enough to support a new country.
@@ -117,6 +118,22 @@ export function normalizeInternationalPhone(input: unknown): InternationalNormal
   const known = countryOfE164(raw);
   if (known) return normalizePhoneToE164(raw, known);
   return { ok: true, e164: raw, country: ANY_E164_COUNTRY };
+}
+
+/**
+ * A number typed for someone else (Super Admin, a shop's guest), by the
+ * platform's edition. International: a whole number (`+` or `00` first) is
+ * any country's; one without its country code is read only in the `country`
+ * that was named with it, never guessed. Everywhere else: `country`'s own rule.
+ */
+export function normalizePhoneForEdition(
+  input: unknown,
+  edition: Edition | null,
+  country: unknown,
+): InternationalNormalizeResult {
+  const whole = typeof input === 'string' && /^\s*(\+|00)/.test(toAsciiDigits(input));
+  if (edition === 'international' && (whole || !isSupportedCountry(country))) return normalizeInternationalPhone(input);
+  return normalizePhoneToE164(input, country);
 }
 
 /** `+989121234567` → `+98912*****67`. Used everywhere a phone is displayed. */

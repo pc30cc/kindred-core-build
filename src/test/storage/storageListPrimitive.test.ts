@@ -75,15 +75,12 @@ describe('listWithConfig — S3-compatible provider', () => {
   });
 
   it('parses ListObjectsV2 XML into keys and reports no cursor when not truncated', async () => {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      text: async () => `<?xml version="1.0"?>
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(new Response(`<?xml version="1.0"?>
         <ListBucketResult>
           <IsTruncated>false</IsTruncated>
           <Contents><Key>workspace/${WS_A}/a.pdf</Key></Contents>
           <Contents><Key>workspace/${WS_A}/b.pdf</Key></Contents>
-        </ListBucketResult>`,
-    });
+        </ListBucketResult>`));
 
     const result = await listWithConfig(cfg, `workspace/${WS_A}`);
 
@@ -93,10 +90,7 @@ describe('listWithConfig — S3-compatible provider', () => {
   });
 
   it('reads an answer whose tags never close once', async () => {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      text: async () => `<ListBucketResult><Key>a.pdf</Key>${'<Key>'.repeat(40_000)}`,
-    });
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(new Response(`<ListBucketResult><Key>a.pdf</Key>${'<Key>'.repeat(40_000)}`));
 
     const started = performance.now();
     const result = await listWithConfig(cfg, `workspace/${WS_A}`);
@@ -106,14 +100,11 @@ describe('listWithConfig — S3-compatible provider', () => {
   }, 60_000);
 
   it('returns the continuation token when the listing is truncated', async () => {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      ok: true,
-      text: async () => `<ListBucketResult>
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(new Response(`<ListBucketResult>
         <IsTruncated>true</IsTruncated>
         <NextContinuationToken>tok-123</NextContinuationToken>
         <Contents><Key>workspace/${WS_A}/a.pdf</Key></Contents>
-      </ListBucketResult>`,
-    });
+      </ListBucketResult>`));
 
     const result = await listWithConfig(cfg, `workspace/${WS_A}`);
 
@@ -122,7 +113,7 @@ describe('listWithConfig — S3-compatible provider', () => {
 
   it('passes a supplied cursor as the continuation-token query param', async () => {
     const fetchMock = fetch as ReturnType<typeof vi.fn>;
-    fetchMock.mockResolvedValueOnce({ ok: true, text: async () => '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>' });
+    fetchMock.mockResolvedValueOnce(new Response('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'));
 
     await listWithConfig(cfg, `workspace/${WS_A}`, 'my-cursor');
 
@@ -131,7 +122,7 @@ describe('listWithConfig — S3-compatible provider', () => {
   });
 
   it('reports failure on a non-OK response instead of throwing', async () => {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, status: 403, text: async () => 'Forbidden' });
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(new Response('Forbidden', { status: 403 }));
 
     const result = await listWithConfig(cfg, `workspace/${WS_A}`);
 
@@ -154,18 +145,15 @@ describe('listWithConfig — BunnyCDN provider', () => {
     const fetchMock = fetch as ReturnType<typeof vi.fn>;
     fetchMock.mockImplementation(async (url: string) => {
       if (url.endsWith(`workspace/${WS_A}/`)) {
-        return {
-          ok: true,
-          json: async () => [
-            { ObjectName: 'branding', IsDirectory: true },
-            { ObjectName: 'root.txt', IsDirectory: false },
-          ],
-        };
+        return Response.json([
+          { ObjectName: 'branding', IsDirectory: true },
+          { ObjectName: 'root.txt', IsDirectory: false },
+        ]);
       }
       if (url.endsWith(`workspace/${WS_A}/branding/`)) {
-        return { ok: true, json: async () => [{ ObjectName: 'logo.png', IsDirectory: false }] };
+        return Response.json([{ ObjectName: 'logo.png', IsDirectory: false }]);
       }
-      return { ok: false, status: 404 };
+      return new Response(null, { status: 404 });
     });
 
     const result = await listWithConfig(cfg, `workspace/${WS_A}`);
@@ -179,7 +167,7 @@ describe('listWithConfig — BunnyCDN provider', () => {
   });
 
   it('treats a 404 directory as empty rather than an error', async () => {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, status: 404 });
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(new Response(null, { status: 404 }));
 
     const result = await listWithConfig(cfg, `workspace/${WS_A}`);
 

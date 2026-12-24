@@ -52,6 +52,7 @@ import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
 import { operatorLocaleFrom, operatorMailLocale, type OperatorLocale } from '../operatorLocale.js';
 import { resolveWorkspaceAppUrl } from '../auth-email.js';
+import { isAccountBlocked } from '../auth/blockedAccounts.js';
 import { canUseInbox } from '../../../shared/chatRoles.js';
 import { keptRowsFrom, transcriptRow } from '../transcriptEmailRows.js';
 
@@ -516,7 +517,8 @@ export async function purgeFinishedJobs(config: ServerConfig, now: Date = new Da
 }
 
 /**
- * Why this person may not get this mail now, or null when they may.
+ * Why this person may not get this mail now, or null when they may. Never to
+ * an account the platform blocked.
  *
  * About a workspace: only while an active (not suspended) member of it,
  * still in the type's audience (an invoice notice to an owner or admin, a
@@ -530,6 +532,7 @@ async function memberStanding(
   workspaceId: string | null,
   definition: NotificationEmailDefinition,
 ): Promise<string | null> {
+  if (await isAccountBlocked(config, userId)) return 'account blocked';
   const { data, error } = await sb(config)
     .from('workspace_members')
     .select('workspace_id, role, suspended_at')

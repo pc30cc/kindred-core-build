@@ -91,6 +91,7 @@ npm run dev        # Vite dev server on http://localhost:8080
 | `PHONE_VERIFICATION_PEPPER` | For phone OTP | Minimum **16** characters (`openssl rand -hex 32`). Peppers the hashed 6-digit phone codes. **Fails closed:** unset, every phone OTP — including Super Admin → user → *resend code* — answers `phone_verification_unavailable` (HTTP 503) and **no SMS is attempted at all**. That is indistinguishable from a broken SMS provider from the UI, so check this before suspecting SMS.ir/Kavenegar. The Super Admin resend action names the cause (`detail: "pepper_missing"`). |
 | `GENERIC_VERIFICATION_PEPPER` | For email OTP / guest order lookup | Minimum **32** characters. Peppers the Generic Verification Core's codes (signup email OTP, WooCommerce guest order lookup). Fails closed the same way. Super Admin → Verification shows it as *pepper not configured*. |
 | `SELF_HOST_SEAT_LIMIT` | No | One install-wide seat limit that replaces every plan's `max_agents`. Unset, seats come from each workspace's plan; a workspace with no plan (or a plan without `max_agents`) then fails invitation acceptance closed. |
+| `SELF_HOST_BILLING_MODE` | No | Exactly `unlimited` runs the installation without plan limits: every feature, module and channel check of the server and its workers (set it on all of them) answers "allowed, unlimited", call recordings are kept without an end date, and seats are not limited. Any other value, or none, keeps each workspace's plan. |
 | `INVITATION_WORKER_INPROC` | No | Development fallback only. Production uses a dedicated `WORKER_KIND=invitations` service. |
 | `OBSERVABILITY_REPORTING_TICKERS` | No | **Risk: safe.** Set to exactly `off` to skip the six observe-and-report tickers at boot (alerting, perf/process collectors, reliability+business rollup, auto-actions ticker, auto-actions cache, SLO+enforcement) and the database churn they generate. Safe on an install with no users. Cost: alert incidents and webhooks stop, the reliability/business/process-trend charts stop filling, and automatic SLO throttling stops — a real incident then needs a manual admin auto-action. Nothing refuses work and no visitor sees a change: auto-actions only ever remove capability and the runtime check fails open, so visitors keep full transport, typing, video and no throttling. Realtime failover, call queue, billing and deletions are unaffected. |
 | `REALTIME_FAILOVER_TICKER` | No | **Risk: caution.** Set to exactly `off` to skip the 30s realtime provider health probe and the failover/failback engine — the largest periodic writer left once the flag above is off. Realtime keeps working: `/connect` reads the persisted state directly, so the effective provider freezes at its last value (on a healthy install, the default). Cost: if that provider later dies, nothing moves the platform to the polling fallback and nothing ever fails back; recovery means setting the realtime provider lock by hand in the admin panel. |
@@ -264,6 +265,8 @@ server {
 
     location /api/ {
         proxy_pass http://backend:3001;
+        # The backend's largest upload; nginx refuses everything above 1 MB by default.
+        client_max_body_size 50m;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

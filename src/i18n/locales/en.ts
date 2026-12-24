@@ -744,6 +744,8 @@ const en = {
   },
   common: {
     retry: 'Retry',
+    serverUnreachable: "Can't reach the server",
+    serverUnreachableHint: 'Check your internet connection. We keep trying.',
     loading: 'Loading...',
     error: 'Something went wrong',
     save: 'Save',
@@ -7837,6 +7839,7 @@ const en = {
       saveChanges: 'Save changes',
       userUpdated: 'User updated.',
       userUpdateFailed: 'Could not update user.',
+      phoneNotSaved: 'The other changes were saved, but not the phone number: {{reason}}',
       markEmailVerified: 'Mark email verified',
       markEmailUnverified: 'Mark email unverified',
       emailVerificationUpdated: 'Email verification updated.',
@@ -8425,7 +8428,7 @@ const en = {
       historyTitle: 'My requests',
       historyDescription: 'Status of your past export and deletion requests.',
       ownsAccountTitle: 'Cannot delete account',
-      ownsAccountDescription: 'You own one or more accounts. Transfer ownership to another member before deleting your account.',
+      ownsAccountDescription: 'You own one or more workspaces. Transfer ownership to another member before deleting your account.',
     },
     contact: {
       title: 'Privacy actions',

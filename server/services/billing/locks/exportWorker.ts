@@ -488,7 +488,7 @@ export async function readLockExportArtifact(config: ServerConfig, job: LockExpo
   if (!job.artifact_storage_key || !job.artifact_storage_provider) return null;
   const storage = await resolveLockExportStorage(config, job.workspace_id);
   if (storage.provider !== job.artifact_storage_provider) return null;
-  const dl = await downloadWithConfig(storage.config, job.artifact_storage_key);
+  const dl = await downloadWithConfig(storage.config, job.artifact_storage_key, { maxBytes: Number(job.artifact_size_bytes) || undefined });
   return dl.success && dl.data ? dl.data : null;
 }
 

@@ -258,6 +258,11 @@ struct MainTabView: View {
             guard selection != .inbox else { return }
             select(.inbox)
         }
+        .saysUnopenedReply(language: language) { target in
+            // Colleagues are there only once the plan has been read.
+            if appState.entitlements.value == nil { await appState.loadPlan() }
+            push.pendingOpen = target
+        }
         .task(id: appState.selectedWorkspace?.id) {
             await openRequestedScreen()
         }

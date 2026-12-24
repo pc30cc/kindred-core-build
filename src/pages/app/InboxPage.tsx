@@ -1867,7 +1867,7 @@ export default function InboxPage() {
                               aria-label={t('inbox.unread') || 'Unread'}
                             />
                           )}
-                          <span className="truncate">{name}</span>
+                          <span dir="auto" className="truncate">{name}</span>
                           {(() => {
                             const ch = resolveChannelKey(conv?.metadata, conv?.contacts?.metadata);
                             if (ch === 'widget') return null;
@@ -2238,9 +2238,10 @@ export default function InboxPage() {
                 <div className="min-w-0">
                   <button
                     type="button"
+                    dir="auto"
                     onClick={openContactProfile}
                     disabled={!selected?.contact_id || !contactsInPlan || contactLocked}
-                    className="block max-w-full truncate text-[14.5px] font-bold text-foreground hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default text-start"
+                    className="block max-w-full truncate text-[14.5px] font-bold text-foreground hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default"
                     title={contactLocked ? t('inbox.locked.contactHidden') : (t('inbox.openContact') || 'View contact')}
                   >
                     {conversationTitle(selected, t, locale)}
@@ -2257,11 +2258,11 @@ export default function InboxPage() {
                       const app = resolveClientPlatform(selected?.metadata, selected?.contacts?.metadata);
                       return <ChannelBadge channel={ch} t={t} clientPlatform={app} size="xs" />;
                     })()}
-                    {selected.contacts?.email && <span data-latin-digits="" className="truncate">{selected.contacts.email}</span>}
+                    {selected.contacts?.email && <span dir="ltr" data-latin-digits="" className="truncate">{selected.contacts.email}</span>}
                     {/* What they typed themselves, where nothing confirmed is known. */}
                     {!selected.contacts?.email && (typedEmail || typedPhone) && (
                       <span data-inbox="typed-address" className="flex min-w-0 items-center gap-1">
-                        <bdi data-latin-digits="" className="truncate">{typedEmail || typedPhone}</bdi>
+                        <bdi dir="ltr" data-latin-digits="" className="truncate">{typedEmail || typedPhone}</bdi>
                         <span className="shrink-0 whitespace-nowrap">({t('inbox.notConfirmed')})</span>
                       </span>
                     )}
@@ -2411,7 +2412,7 @@ export default function InboxPage() {
               </div>
               )}
               <div className="flex-1 min-w-0">
-                <div className="text-[14px] font-bold text-foreground truncate">
+                <div dir="auto" className="text-[14px] font-bold text-foreground truncate">
                   {conversationTitle(selected, t, locale)}
                 </div>
                 <div className="text-[11px] text-muted-foreground flex items-center gap-1">
@@ -2795,9 +2796,11 @@ export default function InboxPage() {
                         )}>
                           <div dir={dir} className="text-[11px] text-muted-foreground flex items-center gap-1.5">
                             <span className="font-medium">
-                              {isAgent
-                                ? agentLabel
-                                : contactDisplayName(selected?.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)}
+                              <bdi>
+                                {isAgent
+                                  ? agentLabel
+                                  : contactDisplayName(selected?.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)}
+                              </bdi>
                             </span>
                             {isAi && (
                               <span className="px-1.5 py-px rounded bg-accent/40 text-accent-foreground text-[10px] font-semibold uppercase tracking-wide">
@@ -2840,7 +2843,7 @@ export default function InboxPage() {
                   <span className="w-1.5 h-1.5 rounded-full bg-primary/60 animate-bounce" style={{ animationDelay: '300ms' }} />
                 </span>
                 <span>
-                  {contactDisplayName(selected?.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)} {t('inbox.visitorTyping') || 'typing…'}
+                  <bdi>{contactDisplayName(selected?.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)}</bdi> {t('inbox.visitorTyping') || 'typing…'}
                 </span>
               </div>
             )}
@@ -3285,10 +3288,11 @@ export default function InboxPage() {
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
+                        dir="auto"
                         onClick={openContactProfile}
                         disabled={!selected?.contact_id || !contactsInPlan || contactLocked}
                         title={t('inbox.openContact') || 'View contact'}
-                        className="block w-full text-start text-[15px] font-bold text-foreground truncate hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default"
+                        className="block w-full text-[15px] font-bold text-foreground truncate hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default"
                       >
                         {contactDisplayName(selected.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)}
                       </button>

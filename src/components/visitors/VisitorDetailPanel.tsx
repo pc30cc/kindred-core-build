@@ -119,7 +119,7 @@ export function VisitorDetailPanel({ workspaceId, sessionId, onBack }: Props) {
               />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium truncate">
+                  <span dir="auto" className="text-sm font-medium truncate">
                     {contactDisplayName(data.contact ?? null, data.contact?.id ?? data.id, t, data.geo, locale)}
                   </span>
                   <Badge variant="outline" className="text-[10px]">{t(`visitors.${data.status}` as 'visitors.online')}</Badge>
@@ -318,7 +318,7 @@ function PageJourney({
             </span>
           </div>
           {current.title && (
-            <div className="text-xs text-foreground truncate font-medium" title={current.title}>
+            <div dir="auto" className="text-xs text-foreground truncate font-medium" title={current.title}>
               {current.title}
             </div>
           )}
@@ -350,7 +350,7 @@ function PageJourney({
               <li key={p.id} className="ps-3 relative">
                 <span className="absolute -start-[5px] top-1.5 w-2 h-2 rounded-full bg-muted-foreground/50 ring-2 ring-background" />
                 {p.title && (
-                  <div className="text-xs text-foreground truncate font-medium" title={p.title}>{p.title}</div>
+                  <div dir="auto" className="text-xs text-foreground truncate font-medium" title={p.title}>{p.title}</div>
                 )}
                 <div dir="ltr" className={`text-[11px] truncate rtl:text-right ${p.title ? 'text-muted-foreground/90 font-mono' : 'text-xs text-foreground'}`} title={p.url} data-latin-digits="">
                   {p.url}

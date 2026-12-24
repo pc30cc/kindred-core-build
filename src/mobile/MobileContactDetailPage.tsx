@@ -70,7 +70,7 @@ export default function MobileContactDetailPage() {
                 size="lg"
               />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[19px] font-bold text-foreground">{name}</p>
+                <p dir="auto" className="truncate text-[19px] font-bold text-foreground">{name}</p>
                 {contact.email && (
                   <p className="truncate text-[14px] text-muted-foreground" dir="ltr">
                     {contact.email}

@@ -316,7 +316,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-semibold text-foreground truncate">
+                      <span dir="auto" className="text-[13px] font-semibold text-foreground truncate">
                         {c.full_name || c.email || t('inbox.unknownUser') || 'Unknown'}
                       </span>
                       {c.last_message && (
@@ -393,7 +393,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
                 )} title={t(presenceHintKey(presenceLabelOf(pMap.get(peer.user_id))) as TranslationKey) || undefined} />
               </div>
               <div className="min-w-0">
-                <p className="text-[13.5px] font-semibold text-foreground truncate">{peer.full_name || peer.email}</p>
+                <p dir="auto" className="text-[13.5px] font-semibold text-foreground truncate">{peer.full_name || peer.email}</p>
                 <p className="text-[11px] text-muted-foreground truncate">
                   {t(presenceLabelKey(presenceLabelOf(pMap.get(peer.user_id))) as TranslationKey) || (isOnline(peer.user_id) ? 'Online' : 'Offline')}
                 </p>

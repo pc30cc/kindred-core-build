@@ -581,8 +581,8 @@ export default function OverviewPage() {
                         size="sm"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-foreground">{name}</p>
-                        <p className="truncate text-xs text-muted-foreground">
+                        <p dir="auto" className="truncate text-sm font-medium text-foreground">{name}</p>
+                        <p dir="auto" className="truncate text-xs text-muted-foreground">
                           {preview}
                         </p>
                       </div>

@@ -572,7 +572,7 @@ export default function ContactsPage() {
                               countryName={net?.geo?.country}
                               size="sm"
                             />
-                            <span className="font-medium text-foreground truncate">{name}</span>
+                            <span dir="auto" className="font-medium text-foreground truncate">{name}</span>
                           </>
                         )}
                       </div>

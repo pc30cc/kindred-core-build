@@ -359,11 +359,11 @@ export default function CallCenterOverviewPage() {
                       {isVideo ? <Video className="h-3.5 w-3.5" /> : <Phone className="h-3.5 w-3.5" />}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium">
+                      <div dir="auto" className="truncate font-medium">
                         {q.call_session?.visitor_name || q.call_session?.visitor_email || t('callCenter.common.anonymous')}
                       </div>
                       {q.call_session?.subject && (
-                        <div className="truncate text-xs text-muted-foreground">{q.call_session.subject}</div>
+                        <div dir="auto" className="truncate text-xs text-muted-foreground">{q.call_session.subject}</div>
                       )}
                     </div>
                     <span
@@ -404,7 +404,7 @@ export default function CallCenterOverviewPage() {
                     {recentMissed.map((c) => (
                       <li key={c.id} className="flex items-center gap-2 py-2 text-sm">
                         <PhoneMissed className="h-3.5 w-3.5 shrink-0 text-destructive" />
-                        <span className="flex-1 truncate">
+                        <span dir="auto" className="flex-1 truncate">
                           {c.visitor_name || c.visitor_email || t('callCenter.common.anonymous')}
                         </span>
                         <span className="text-xs tabular-nums text-muted-foreground">
@@ -428,7 +428,7 @@ export default function CallCenterOverviewPage() {
                           className="-mx-2 flex items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-muted/50"
                         >
                           <PhoneCall className="h-3.5 w-3.5 shrink-0 text-primary" />
-                          <span className="flex-1 truncate">
+                          <span dir="auto" className="flex-1 truncate">
                             {(c.metadata as { name?: string } | null)?.name
                               || c.contact_phone
                               || c.contact_email

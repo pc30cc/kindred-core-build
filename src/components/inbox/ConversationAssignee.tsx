@@ -168,7 +168,7 @@ export function ConversationAssignee({
           {assignee ? (
             <>
               <PresenceDot state={assignee.dot} size={8} />
-              <span className="truncate">{assignee.name}</span>
+              <span dir="auto" className="truncate">{assignee.name}</span>
             </>
           ) : (
             <span className="text-muted-foreground">{t('inbox.unassigned') || 'Unassigned'}</span>

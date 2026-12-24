@@ -595,6 +595,15 @@ html[lang="en"] * {
    of its own (`:where`), so a selected, warning or hovered border keeps its
    colour utility. */
 @layer base {
+  /* One line with a direction of its own (a name or title: dir="auto", an
+     address: dir="ltr") is cut at its own end and stays on the panel's side,
+     beside its picture. A text-align class on the element still wins. */
+  :where(.truncate, .line-clamp-1)[dir] {
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
+  }
+}
+@layer base {
   :where(.admin-main [class*="border"][class*="rounded-lg"], .admin-main [class*="border"][class*="rounded-xl"]) {
     border-color: hsl(var(--border) / 0.72);
   }

@@ -325,7 +325,7 @@ export function SidebarCallCard({ workspaceId, conversationId, contactName }: Si
               )}
             </div>
             {contactName && (
-              <p className="text-[10px] text-muted-foreground truncate ms-6.5">{contactName}</p>
+              <p dir="auto" className="text-[10px] text-muted-foreground truncate ms-6.5">{contactName}</p>
             )}
           </CardHeader>
 

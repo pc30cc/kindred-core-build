@@ -900,7 +900,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           </span>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[10px] text-call-stage-foreground/60">
-          {visitorName && <span className="truncate max-w-[140px]" title={visitorName}>{visitorName}</span>}
+          {visitorName && <span dir="auto" className="truncate max-w-[140px]" title={visitorName}>{visitorName}</span>}
           {visitorName && <span>·</span>}
           <span>{wantVideo ? t('callCenter.console.video') : t('callCenter.console.voice')}</span>
           <span>·</span>
@@ -997,7 +997,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
               )} />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="text-base font-semibold truncate">
+              <div dir="auto" className="text-base font-semibold truncate">
                 {visitorName || remoteIdentities[0] || t('callCenter.console.visitor')}
               </div>
               <div className="text-xs text-call-stage-foreground/60 mt-0.5 flex items-center gap-2">

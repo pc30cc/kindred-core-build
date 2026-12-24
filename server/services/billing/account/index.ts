@@ -707,6 +707,8 @@ export interface VerifyOutcome {
   /** A payment for a plan, renewal or upgrade: what spending it did ({ action } or { error }). */
   purpose?: string;
   purposeResult?: Record<string, unknown> | null;
+  /** With the reason NOT_PAID_YET: the gateway's page, where the payment can still be made. */
+  paymentUrl?: string;
 }
 
 /** Adds what the payment was spent on to a success, so the return page can say whether it happened. */
@@ -783,6 +785,9 @@ export function returnParamsOf(payment: Pick<AccountPaymentRow, 'id' | 'provider
   if (!ref || !RETURN_BY_REFERENCE_PROVIDERS.has(payment.provider)) return null;
   return { [getProviderReferenceContract(payment.provider).callbackKeys[0]]: ref, order_id: payment.id };
 }
+
+/** verifyAccountPayment's reason when the gateway has seen no payment yet (the page then says so, with the way back to it). */
+export const NOT_PAID_YET = 'not_paid_yet';
 
 /** verifyAccountPayment's reason when a gateway did not answer an `onlyConfirm` question. */
 export const GATEWAY_UNREACHABLE = 'gateway_unreachable';
@@ -870,6 +875,7 @@ export async function verifyAccountPayment(
       return { status: 'failed', reason: `gateway_${status}` };
     }
     if (payment.status !== 'pending') return { status: 'failed', reason: payment.failure_reason || payment.status };
+    if (result.notPaidYet) return { status: 'pending', reason: NOT_PAID_YET, ...(result.paymentUrl ? { paymentUrl: result.paymentUrl } : {}) };
     return { status: 'pending' };
   }
 

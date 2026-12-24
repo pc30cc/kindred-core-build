@@ -83,6 +83,13 @@ export interface PaymentVerification {
    * credit it instead of the payment's amount.
    */
   receivedFinal?: boolean;
+  /**
+   * With `pending`: the gateway has seen no payment for this checkout yet
+   * (Apirone's `created` invoice), so nothing is being confirmed. `paymentUrl`
+   * is where it can still be paid.
+   */
+  notPaidYet?: boolean;
+  paymentUrl?: string;
 }
 
 /**

@@ -342,6 +342,8 @@ const en = {
         succeeded: 'Payment received. {{amount}} was added to your balance.',
         pending: 'Your payment is being confirmed. Your balance updates as soon as it is.',
         cryptoPending: 'Your crypto payment is being confirmed by the network. This can take a few minutes; your balance updates as soon as it is confirmed, and you can leave this page meanwhile.',
+        cryptoUnpaid: 'No payment has been seen for this invoice yet. Open the invoice to pay it; if you have just sent the money, it shows here in a moment.',
+        openInvoice: 'Open the invoice',
         failed: 'The payment was not completed. Nothing was charged to your balance.',
         receipt: 'View receipt',
         checkAgain: 'Check again',

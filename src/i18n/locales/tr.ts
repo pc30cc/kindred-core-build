@@ -344,6 +344,8 @@ const tr: TranslationKeys = {
         succeeded: 'Ödeme alındı. Bakiyenize {{amount}} eklendi.',
         pending: 'Ödemeniz doğrulanıyor. Doğrulanır doğrulanmaz bakiyeniz güncellenecek.',
         cryptoPending: 'Kripto ödemeniz ağ tarafından onaylanıyor. Bu birkaç dakika sürebilir; onaylanır onaylanmaz bakiyeniz güncellenir, bu arada sayfadan ayrılabilirsiniz.',
+        cryptoUnpaid: 'Bu fatura için henüz bir ödeme görülmedi. Ödemek için faturayı açın; parayı az önce gönderdiyseniz birazdan burada görünür.',
+        openInvoice: 'Faturayı aç',
         failed: 'Ödeme tamamlanmadı. Bakiyenizde hiçbir değişiklik olmadı.',
         receipt: 'Makbuzu görüntüle',
         checkAgain: 'Tekrar kontrol et',

@@ -31,6 +31,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
+import { hasWord } from '../../../../shared/sameWord';
 import { ReadPending } from '@/components/common/ReadPending';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { toast } from '@/lib/toast';
@@ -234,7 +235,7 @@ function AiVisibilityCard({ row }: { row: import('@/lib/brandRadar-api').AiVisib
           </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">{row.prompt}</p>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-            <span>{row.provider} · {row.model}</span>
+            <span data-latin-digits="">{row.provider} · {row.model}</span>
             <span>·</span>
             <span>{formatDateTime(row.createdAt)}</span>
             {row.competitorsMentioned.length > 0 && (
@@ -267,7 +268,7 @@ function AiVisibilityView({ workspaceId }: { workspaceId: string }) {
   const handleRun = async () => {
     try {
       const result = await runNow.mutateAsync();
-      toast.success(t('seo.brandRadar.aiVisibility.runComplete', { count: result.results.length }));
+      if (result.results.length > 0) toast.success(t('seo.brandRadar.aiVisibility.runComplete', { count: result.results.length }));
       if (result.errors.length > 0) toast.error(t('seo.brandRadar.aiVisibility.runPartialErrors', {
         count: result.errors.length, names: result.errors.map((e) => topics.find((topic) => topic.id === e.topicId)?.label ?? e.topicId).join(', '),
       }));
@@ -324,7 +325,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
   const handleRun = async () => {
     try {
       const result = await runNow.mutateAsync();
-      toast.success(t('seo.brandRadar.webVisibility.runComplete', { count: result.results.length }));
+      if (result.results.length > 0) toast.success(t('seo.brandRadar.webVisibility.runComplete', { count: result.results.length }));
       if (result.errors.length > 0) toast.error(t('seo.brandRadar.webVisibility.runPartialErrors', {
         count: result.errors.length, names: result.errors.map((e) => e.term).join(', '),
       }));
@@ -372,7 +373,7 @@ function WebVisibilityView({ workspaceId }: { workspaceId: string }) {
               <TableRow key={r.id}>
                 <TableCell className="font-medium">
                   <span className="flex items-center gap-2">
-                    {r.term}
+                    <span data-latin-digits="">{r.term}</span>
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand')}</Badge>}
                   </span>
                 </TableCell>
@@ -430,7 +431,7 @@ function SearchDemandView({ workspaceId, range }: { workspaceId: string; range: 
               <TableRow key={r.term}>
                 <TableCell className="font-medium">
                   <span className="flex items-center gap-2">
-                    {r.term}
+                    <span data-latin-digits="">{r.term}</span>
                     {r.isOwnBrand && <Badge variant="outline" className="text-[10px]">{t('seo.brandRadar.ownBrand')}</Badge>}
                   </span>
                 </TableCell>
@@ -518,7 +519,11 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
   const competitorsFull = limitReached(competitorNames.length, maxCompetitors);
   const addCompetitor = () => {
     const name = competitorInput.trim();
-    if (!name || competitorNames.includes(name) || competitorsFull) return;
+    if (!name || competitorsFull) return;
+    if (hasWord(competitorNames, name)) {
+      toast.error(t('seo.brandRadar.errors.duplicate_competitor'));
+      return;
+    }
     setCompetitorNames((prev) => [...prev, name]);
     setCompetitorInput('');
   };
@@ -571,7 +576,7 @@ function SettingsView({ workspaceId }: { workspaceId: string }) {
                 placeholder={t('seo.brandRadar.settings.competitorPlaceholder')}
                 disabled={competitorsFull}
               />
-              <Button size="sm" variant="outline" onClick={addCompetitor} disabled={!competitorInput.trim() || competitorsFull}>
+              <Button size="sm" variant="outline" aria-label={t('seo.brandRadar.settings.addCompetitor')} onClick={addCompetitor} disabled={!competitorInput.trim() || competitorsFull}>
                 <Plus className="h-3.5 w-3.5" />
               </Button>
             </div>

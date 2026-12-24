@@ -13999,6 +13999,8 @@ const tr: TranslationKeys = {
       errors: {
         frequency_limit: 'Kontrolleri tekrar çalıştırmadan önce lütfen {{hours}} saat bekleyin.',
         limit_reached: 'Planınızda izin verilen maksimuma ulaştınız.',
+        duplicate_competitor: 'Bu rakip zaten listede.',
+        duplicate_topic: 'Bu soruyla bir konu zaten takip ediliyor.',
         brand_radar_settings_required: 'Önce Ayarlar\'da marka adınızı belirleyin.',
         no_topics_configured: 'Önce Ayarlar\'da en az bir AI görünürlük konusu ekleyin.',
         brand_radar_site_required: 'Web Görünürlüğü kontrollerini etkinleştirmek için Ayarlar\'da bir site seçin.',
@@ -14070,6 +14072,7 @@ const tr: TranslationKeys = {
         brandNamePlaceholder: 'örn. Acme Chat',
         competitorsLabel: 'Takip edilen rakipler ({{current}}/{{max}})',
         limitsUnread: 'Planınızın sınırları okunamadı.',
+        addCompetitor: 'Rakip ekle',
         competitorPlaceholder: 'Bir rakip adı ekleyin…',
         siteLabel: 'Site (Web Görünürlüğü için)',
         sitePlaceholder: 'Kayıtlı bir site seçin',

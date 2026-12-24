@@ -14019,6 +14019,8 @@ const en = {
       errors: {
         frequency_limit: 'Please wait {{hours}}h before running checks again.',
         limit_reached: 'You\'ve reached the maximum allowed on your plan.',
+        duplicate_competitor: 'This competitor is already in the list.',
+        duplicate_topic: 'A topic with this question is already tracked.',
         brand_radar_settings_required: 'Set up your brand name first in Settings.',
         no_topics_configured: 'Add at least one AI-visibility topic in Settings first.',
         brand_radar_site_required: 'Select a site in Settings to enable Web Visibility checks.',
@@ -14090,6 +14092,7 @@ const en = {
         brandNamePlaceholder: 'e.g. Acme Chat',
         competitorsLabel: 'Tracked competitors ({{current}}/{{max}})',
         limitsUnread: 'The limits of your plan could not be read.',
+        addCompetitor: 'Add competitor',
         competitorPlaceholder: 'Add a competitor name…',
         siteLabel: 'Site (for Web Visibility)',
         sitePlaceholder: 'Select a registered site',

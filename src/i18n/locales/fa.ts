@@ -13997,6 +13997,8 @@ const fa: TranslationKeys = {
       errors: {
         frequency_limit: 'لطفاً {{hours}} ساعت صبر کنید تا دوباره بررسی اجرا کنید.',
         limit_reached: 'به حداکثر مجاز در پلن خود رسیده‌اید.',
+        duplicate_competitor: 'این رقیب از قبل در فهرست هست.',
+        duplicate_topic: 'موضوعی با همین پرسش از قبل پایش می‌شود.',
         brand_radar_settings_required: 'ابتدا نام برند خود را در تنظیمات وارد کنید.',
         no_topics_configured: 'ابتدا حداقل یک موضوع دیده‌پذیری هوش مصنوعی در تنظیمات اضافه کنید.',
         brand_radar_site_required: 'برای فعال‌سازی بررسی دیده‌پذیری وب، یک سایت در تنظیمات انتخاب کنید.',
@@ -14068,6 +14070,7 @@ const fa: TranslationKeys = {
         brandNamePlaceholder: 'مثلاً: چت آکمی',
         competitorsLabel: 'رقبای ردیابی‌شده ({{current}}/{{max}})',
         limitsUnread: 'سقف‌های پلن شما خوانده نشد.',
+        addCompetitor: 'افزودن رقیب',
         competitorPlaceholder: 'یک نام رقیب اضافه کنید…',
         siteLabel: 'سایت (برای دیده‌پذیری وب)',
         sitePlaceholder: 'یک سایت ثبت‌شده انتخاب کنید',

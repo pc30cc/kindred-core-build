@@ -14,6 +14,7 @@ import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
 import { UnsavedChangesGate } from '@/features/unsaved/UnsavedChangesGate';
 import { leaveFreely, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 
 let signOut: () => void = () => {};
 
@@ -34,6 +35,21 @@ function Editor() {
   );
 }
 
+/** A menu in a layer of its own, as the alerts: it closes as it navigates and gives the focus back to its button. */
+function LayerMenu() {
+  const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger>alerts</DialogTrigger>
+      <DialogContent aria-describedby={undefined}>
+        <DialogTitle>the alerts</DialogTitle>
+        <button onClick={() => { setOpen(false); navigate('/list'); }}>alerts: list</button>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const show = async () => {
   render(
     <I18nProvider initialLocale="en" initialTranslations={en}>
@@ -41,6 +57,7 @@ const show = async () => {
         <UnsavedChangesGate>
           <Link to="/list">menu: list</Link>
           <Link to="/editor">menu: editor</Link>
+          <LayerMenu />
           <Routes>
             <Route path="/list" element={<p>the list</p>} />
             <Route path="/editor" element={<Editor />} />
@@ -86,6 +103,19 @@ describe('leaving a page with unsaved changes', () => {
     expect(await screen.findByText('the list')).toBeTruthy();
     expect(window.location.pathname).toBe('/list');
     expect(asksOnClose()).toBe(false);
+  });
+
+  it('keeps the question while the menu it came from closes; a touch elsewhere means staying', async () => {
+    await show();
+    type();
+    fireEvent.click(screen.getByText('alerts'));
+    fireEvent.click(await screen.findByText('alerts: list'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('alerts')));
+    expect(question()).toBeTruthy();
+
+    fireEvent.pointerDown(screen.getByLabelText('text'));
+    await waitFor(() => expect(question()).toBeNull());
+    expect(window.location.pathname).toBe('/editor');
   });
 
   it('asks on Back too, with the address put back', async () => {

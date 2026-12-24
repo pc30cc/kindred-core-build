@@ -91,7 +91,14 @@ export function UnsavedChangesGate({ children }: { children: ReactNode }) {
         <DialogPortal>
           <div aria-hidden data-slot="dialog-overlay" className="fixed inset-0 z-50 bg-black/80" />
         </DialogPortal>
-        <DialogContent role="alertdialog" dir={dir} className="sm:max-w-md" data-testid="unsaved-changes">
+        <DialogContent
+          role="alertdialog"
+          dir={dir}
+          className="sm:max-w-md"
+          data-testid="unsaved-changes"
+          // A menu that closes as it navigates gives the focus back to its button: that is no answer.
+          onFocusOutside={(e) => e.preventDefault()}
+        >
           <DialogHeader>
             <DialogTitle>{t('common.unsavedTitle')}</DialogTitle>
             <DialogDescription>{t('common.unsavedBody')}</DialogDescription>

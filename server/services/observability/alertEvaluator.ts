@@ -231,8 +231,9 @@ async function loadOpenAlertIndex(sb: ReturnType<typeof getServiceClient>): Prom
  * the Super Admin panel comes from the Live Monitoring collector read path,
  * not from re-writing this table every cycle.
  *
- * Webhook delivery columns are written only by the dispatcher, and only when
- * an attempt actually happened or the delivery status actually changed.
+ * Webhook delivery columns are written by the dispatcher, and only when an
+ * attempt actually happened or the delivery status actually changed. Here only
+ * a transition writes them: it asks for a delivery of its own.
  *
  * State is a Map keyed by rule id, so it is bounded by the number of rules.
  * A restart simply re-earns the streaks; it never loses an incident, which
@@ -271,6 +272,12 @@ export function __setAlertFlapTuningForTests(t: { open?: number; clear?: number;
   // "still breaching" writes no longer exist at all.
 }
 
+
+/**
+ * What a transition of an incident writes to its delivery columns: it is a
+ * message of its own, and the attempts of the one before it are not its.
+ */
+const NEW_WEBHOOK_DELIVERY = { webhook_status: 'pending', webhook_attempts: 0, webhook_last_attempt_at: null };
 
 async function applyRuleResult(
   sb: ReturnType<typeof getServiceClient>,
@@ -368,7 +375,7 @@ async function applyRuleResult(
           threshold_value: result.threshold,
           sample_size: result.sample,
           details: severityDetails,
-          webhook_status: 'pending',
+          ...NEW_WEBHOOK_DELIVERY,
         })
         .eq('id', open.id);
       if (severityError) {
@@ -418,7 +425,7 @@ async function applyRuleResult(
             sample_size: result.sample,
           },
         },
-        webhook_status: 'pending',
+        ...NEW_WEBHOOK_DELIVERY,
       })
       .eq('id', open.id);
     if (resolveError) {

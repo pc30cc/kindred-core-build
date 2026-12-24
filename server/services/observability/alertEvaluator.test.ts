@@ -229,6 +229,8 @@ describe('alertEvaluator — count kind', () => {
     expect(result.state_changes).toBe(1);
     expect(fakeState.updated).toHaveLength(1);
     expect(fakeState.updated[0]).toMatchObject({ id: 'evt-1', patch: { state: 'resolved', severity: 'resolved' } });
+    // Its webhook is a new message: the attempts of the one before are not its.
+    expect(fakeState.updated[0].patch).toMatchObject({ webhook_status: 'pending', webhook_attempts: 0, webhook_last_attempt_at: null });
   });
 });
 
@@ -355,6 +357,7 @@ describe('alertEvaluator — lifecycle edge cases', () => {
     expect(result.state_changes).toBe(1);
     expect(fakeState.inserted).toHaveLength(0);
     expect(fakeState.updated[0]).toMatchObject({ id: 'evt-1', patch: { severity: 'critical' } });
+    expect(fakeState.updated[0].patch).toMatchObject({ webhook_status: 'pending', webhook_attempts: 0, webhook_last_attempt_at: null });
   });
 
   it('same severity persisting writes NOTHING (alert_events is lifecycle-only, not a live metric store)', async () => {

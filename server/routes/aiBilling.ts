@@ -27,6 +27,7 @@ import { getBillingDegradation } from '../services/ai-billing/degrade.js';
 import { getAiBillingRecoveryStatus } from '../services/ai-billing/recoveryTicker.js';
 import { editionErrorResponse, getPlatformEdition } from '../services/billing/edition.js';
 import { isCurrencyAllowedInEdition } from '../../shared/edition.js';
+import { modelKindOf } from '../../shared/ai/modelCatalog.js';
 import { AI_MODEL_ROUTING_KEY, readStoredRouting } from '../../shared/ai/modelRouting.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
 import { readCountedPage } from '../lib/pageParams.js';
@@ -260,6 +261,17 @@ interface PlanAllowanceRow {
 }
 
 /**
+ * Whether a rate card holds every component its model is billed on: an
+ * embedding model's one, a chat model's input and output (the rule of the
+ * models screen, server/services/ai/catalog.ts isPriced). Usage a card has no
+ * component for is recorded at zero.
+ */
+function pricesItsModel(provider: string, model: string, components: Array<{ component_type?: string }>): boolean {
+  const needed = modelKindOf(provider, model) === 'embedding' ? ['EMBEDDING_TOKENS'] : ['INPUT_TOKENS', 'OUTPUT_TOKENS'];
+  return needed.every((type) => components.some((c) => c.component_type === type));
+}
+
+/**
  * ACTIVE PRICING COVERAGE — the ENFORCED readiness gate.
  *
  * Enumerates every provider/model that runtime can actually bill, next to the
@@ -296,7 +308,9 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
   const [cards, fx, policies, models, routingRow, used, plans] = reads;
 
   const cardRows = (cards.data || []) as RateCardRow[];
-  const priced = new Set(cardRows.map((c) => `${c.provider}/${c.model_key}`));
+  const priced = new Set(cardRows
+    .filter((c) => pricesItsModel(c.provider, c.model_key, c.ai_rate_card_components || []))
+    .map((c) => `${c.provider}/${c.model_key}`));
   // Every billable path runtime has actually taken, plus the configured catalog.
   const runtimePaths = new Map<string, { provider: string; model: string; source: string }>();
   const add = (provider: string | null, model: string | null, source: string) => {
@@ -385,6 +399,9 @@ aiBillingRouter.post('/admin/pricing/rate-cards', async (req, res) => {
     const per_units = positiveDecimal(c.per_units, 18, D.toStoredIrr);
     if (!unit_amount || !per_units) return res.status(400).json({ error: 'invalid_price' });
     components.push({ ...c, unit_amount, per_units });
+  }
+  if (!pricesItsModel(parsed.data.provider, parsed.data.modelKey, parsed.data.components)) {
+    return res.status(400).json({ error: 'invalid_input', fields: { components: ['a price is missing for this kind of model'] } });
   }
   const sb = getServiceClient(cfg(req));
   const { data, error } = await sb.rpc('ai_publish_rate_card', {

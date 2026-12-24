@@ -21,6 +21,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { API_BASE } from '@/lib/apiBase';
 import { formatToman, tomanLabel } from '@/lib/money';
 import { rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
+import { modelKindOf } from '../../../shared/ai/modelCatalog';
 import { useEdition } from '@/hooks/useEdition';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
@@ -241,6 +242,8 @@ export default function AiBillingPage() {
     }
   };
 
+  /** An embedding model is billed on one component, its input. */
+  const embeddingCard = modelKindOf(card.provider, card.modelKey) === 'embedding';
   const publishCard = async () => {
     try {
       await api('/admin/pricing/rate-cards', {
@@ -249,7 +252,9 @@ export default function AiBillingPage() {
           provider: card.provider,
           modelKey: card.modelKey,
           currency: 'USD',
-          components: [
+          components: embeddingCard ? [
+            { component_type: 'EMBEDDING_TOKENS', unit: 'TOKEN', unit_amount: card.input, per_units: 1_000_000 },
+          ] : [
             { component_type: 'INPUT_TOKENS', unit: 'TOKEN', unit_amount: card.input, per_units: 1_000_000 },
             { component_type: 'OUTPUT_TOKENS', unit: 'TOKEN', unit_amount: card.output, per_units: 1_000_000 },
           ],
@@ -525,7 +530,7 @@ export default function AiBillingPage() {
               <Input aria-label={t('aiBilling.provider')} placeholder={t('aiBilling.provider')} value={card.provider} onChange={(e) => setCard({ ...card, provider: e.target.value })} />
               <Input aria-label={t('aiBilling.model')} placeholder={t('aiBilling.model')} value={card.modelKey} onChange={(e) => setCard({ ...card, modelKey: e.target.value })} />
               <Input aria-label={t('aiBilling.inputPerMillion')} inputMode="decimal" placeholder={t('aiBilling.inputPerMillion')} value={card.input} onChange={(e) => setCard({ ...card, input: e.target.value })} />
-              <Input aria-label={t('aiBilling.outputPerMillion')} inputMode="decimal" placeholder={t('aiBilling.outputPerMillion')} value={card.output} onChange={(e) => setCard({ ...card, output: e.target.value })} />
+              <Input aria-label={t('aiBilling.outputPerMillion')} inputMode="decimal" placeholder={t('aiBilling.outputPerMillion')} value={embeddingCard ? '' : card.output} disabled={embeddingCard} onChange={(e) => setCard({ ...card, output: e.target.value })} />
               <Button className="sm:col-span-2 lg:col-span-1" onClick={publishCard} disabled={!card.provider || !card.modelKey}>{t('aiBilling.publish')}</Button>
             </div>
             <Table className="admin-table-cards">

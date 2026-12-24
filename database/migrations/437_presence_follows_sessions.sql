@@ -43,6 +43,7 @@ BEGIN
              CASE WHEN jsonb_typeof(l.sources) = 'object' THEN l.sources ELSE '{}'::jsonb END) AS k(source)
      WHERE l.user_id = OLD.user_id
        AND right(k.source, 37) = '.' || OLD.id::text
+     ORDER BY l.workspace_id  -- two sessions ending together lock in one order
   LOOP
     -- 300000 ms: PRESENCE_LIVENESS_MS (operatorPresenceSource.ts).
     PERFORM operator_presence_leave(v.workspace_id, OLD.user_id, v.source, now(), 300000);

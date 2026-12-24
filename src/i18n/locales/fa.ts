@@ -2036,12 +2036,14 @@ const fa: TranslationKeys = {
     noArticles: 'هنوز مقاله‌ای نیست',
     noArticlesHint: 'برای شروع، اولین مقاله خود را بسازید',
     allArticles: 'همه مقالات',
+    deleteConfirm: 'مقالهٔ «{{title}}» برای همیشه حذف شود؟',
+    deleteFailed: 'مقاله حذف نشد.',
+    deleteDenied: 'شما اجازهٔ تغییر پایگاه دانش را ندارید.',
     usedByAi: 'استفاده به عنوان منبع دانش هوش مصنوعی',
     usedByAiHint: 'به دستیار هوشمند اجازه دهید این مقاله را بازیابی و در پاسخ‌ها استفاده کند.',
     aiDisabled: 'بدون استفاده در AI',
     stats: {
       articles: 'مقالات',
-      views: 'بازدیدها',
       helpful: 'مفید بود',
     },
     status: {
@@ -2161,6 +2163,8 @@ const fa: TranslationKeys = {
       charCount: '{{count}} کاراکتر',
       slugLabel: 'نامک (Slug)',
       slugHint: 'در آدرس استفاده می‌شود. اگر خالی بماند خودکار ساخته می‌شود.',
+      slugTaken: 'این نامک را مقالهٔ دیگری دارد. نامک دیگری بنویسید یا خالی بگذارید تا خودکار ساخته شود.',
+      articleChanged: 'پس از باز کردن این صفحه، مقاله جای دیگری ذخیره شده است. متن خود را کپی کنید، سپس مقاله را دوباره باز کنید.',
       localeLabel: 'زبان',
       authorLabel: 'نویسنده',
       authorNone: 'بدون نام نویسنده',
@@ -9791,6 +9795,7 @@ const fa: TranslationKeys = {
         stuckQueued: 'پردازشگر هنوز این کار را برنداشته است. گزارش‌های سرویس intelligence-worker را بررسی کنید.',
         events: 'رویدادهای اسکن ({{count}})',
         checkProvider: 'بررسی ارائه‌دهنده هوش مصنوعی',
+        providerRetryHint: 'لطفاً کمی بعد دوباره تلاش کنید و اگر باز هم تکرار شد با پشتیبانی تماس بگیرید.',
         stepFailed: 'این مرحله ناموفق بود.',
         loadFailed: 'بارگذاری کارهای سازنده دانش ناموفق بود',
         status: {
@@ -11695,6 +11700,7 @@ const fa: TranslationKeys = {
       editRule: 'ویرایش حرکت هوشمند',
       noRules: 'هنوز هیچ حرکت هوشمندی نساخته‌اید. اولین مورد را بسازید تا ویجت به‌جای شما گفتگو را شروع کند.',
       statusLabel: { draft: 'پیش‌نویس', active: 'فعال', paused: 'متوقف' },
+      unpublishedChanges: 'تغییرات منتشرنشده',
       steps: { trigger: 'محرک', audience: 'مخاطب', message: 'پیام', schedule: 'زمان‌بندی و تکرار', review: 'بازبینی' },
       fields: {
         name: 'نام داخلی',
@@ -11825,6 +11831,7 @@ const fa: TranslationKeys = {
           elapsedOf: '{{elapsed}} از {{required}} ثانیه',
           scrollOf: '{{current}}٪ از {{required}}٪',
           shownOf: '{{shown}} از {{cap}} نمایش',
+          hoursOf: '{{elapsed}} از {{cap}} ساعت',
         },
         timeline: {
           idle: 'بارگذاری صفحه',
@@ -11893,6 +11900,7 @@ const fa: TranslationKeys = {
       saved: 'حرکت هوشمند ذخیره شد.',
       published: 'حرکت هوشمند فعال شد.',
       deleted: 'حرکت هوشمند حذف شد.',
+      actionFailed: 'این کار انجام نشد. لطفاً دوباره تلاش کنید.',
       validationFailed: 'برای فعال‌سازی، چند فیلد نیاز به اصلاح دارند.',
       ai: {
         title: 'دستیار هوشمند فعال',

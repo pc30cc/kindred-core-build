@@ -5,6 +5,7 @@ import { searchKbArticles, type KbSearchResult } from '@/lib/kb-api';
 import { SUPPORTED_LOCALES, type Locale, isRtl } from '@/i18n/config';
 import { KbSearchBox } from './KbSearchBox';
 import { HelpBrandHead } from './HelpBrandHead';
+import { HelpUnavailable } from './HelpUnavailable';
 import { HelpDefaultRedirect } from '@/components/help/HelpDefaultRedirect';
 
 const COPY: Record<Locale, { help: string; results: string; empty: string; searching: string }> = {
@@ -21,17 +22,23 @@ export default function HelpSearchPage() {
   const valid = (SUPPORTED_LOCALES as readonly string[]).includes(norm) ? (norm as Locale) : null;
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<KbSearchResult[]>([]);
+  // The read failed; `attempt` asks again.
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!valid) return;
+    setFailed(false);
     if (!q) { setResults([]); return; }
     const ctrl = new AbortController();
     setLoading(true);
     searchKbArticles(valid, q, 20, ctrl.signal)
-      .then((r) => setResults(r))
-      .finally(() => setLoading(false));
+      .then((r) => { if (!ctrl.signal.aborted) setResults(r); })
+      .catch(() => { if (!ctrl.signal.aborted) { setResults([]); setFailed(true); } })
+      // Given up for a newer search: that one is still running.
+      .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
     return () => ctrl.abort();
-  }, [valid, q]);
+  }, [valid, q, attempt]);
 
   useEffect(() => {
     if (!valid) return;
@@ -64,6 +71,8 @@ export default function HelpSearchPage() {
       <div className="mt-6">
         {loading ? (
           <p className="text-muted-foreground">{COPY[valid].searching}</p>
+        ) : failed ? (
+          <HelpUnavailable locale={valid} onRetry={() => setAttempt((n) => n + 1)} />
         ) : results.length === 0 ? (
           q ? <p className="text-muted-foreground">{COPY[valid].empty}</p> : null
         ) : (

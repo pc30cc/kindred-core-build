@@ -141,6 +141,18 @@ describe('a site with more sitemaps, or more addresses in one, than are read', (
     expect((await discover(['/index.xml', '/s0.xml'])).truncatedBy).toBeNull();
   });
 
+  it('reads one that is named more than once, once', async () => {
+    const files = Array.from({ length: 15 }, (_, i) => `/s${i}.xml`);
+    site = Object.fromEntries(files.map((path, i) => [path, { body: urlset(`/p${i}`) }]));
+    site['/index.xml'] = { body: index('/index.xml', ...files) };
+    site['/news.xml'] = { body: urlset('/news') };
+    const { sitemaps, truncatedBy } = await discover(['/index.xml', ...files, '/news.xml']);
+    const all = ['/index.xml', ...files, '/news.xml'];
+    expect(paths(sitemaps.map((s) => s.url))).toEqual(all);
+    expect(asked).toEqual(all);
+    expect(truncatedBy).toBeNull();
+  });
+
   it('says so when a sitemap holds more addresses, and still reads the next one', async () => {
     const many = (count: number) => urlset(...Array.from({ length: count }, (_, i) => `/p${i}`));
     site = { '/long.xml': { body: many(20_001) }, '/next.xml': { body: urlset('/next') } };

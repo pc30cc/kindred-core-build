@@ -23,7 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Slider } from '@/components/ui/slider';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Copy, Check, Code, ExternalLink, Globe, Info, Palette, Settings, Shield, Eye, MessageSquare, Link2, Clock, Sparkles, Plus, Paperclip, Mic, Smile, Lock } from 'lucide-react';
+import { Copy, Check, Code, ExternalLink, Globe, Info, Palette, Settings, Shield, Eye, MessageSquare, Link2, Clock, Sparkles, Plus, Paperclip, Mic, Smile, Lock, Mail } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { AvailabilitySection } from '@/components/app/widget/AvailabilitySection';
 import { ConversationAssignmentSection, InactivityCloseSetting } from '@/components/app/widget/ConversationAssignmentSection';
@@ -1251,6 +1251,26 @@ function WidgetPageContent() {
                 </CardContent>
               </Card>,
               )}
+              {/* The visitor's reply email: every plan, so outside the card a
+                  plan may show read-only. */}
+              <Card className="card-elevated mt-4" data-visitor-reply-email>
+                <CardContent className="p-6 flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="p-2 rounded-lg bg-primary/10 shrink-0">
+                      <Mail className="h-4 w-4 text-primary" />
+                    </div>
+                    <div className="min-w-0">
+                      <Label className="text-sm" htmlFor="visitor-reply-email">{t('widgetPage.behavior.visitorReplyEmail')}</Label>
+                      <p className="text-xs text-muted-foreground mt-1">{t('widgetPage.behavior.visitorReplyEmailHint')}</p>
+                    </div>
+                  </div>
+                  <Switch
+                    id="visitor-reply-email"
+                    checked={widget?.visitor_reply_email ?? true}
+                    onCheckedChange={(v) => handleToggle('visitor_reply_email', v)}
+                  />
+                </CardContent>
+              </Card>
               {/* The inactivity close is never plan-gated (the server takes it
                   on every plan): on a plan without this tab it stays
                   editable here, outside the read-only copy above. */}

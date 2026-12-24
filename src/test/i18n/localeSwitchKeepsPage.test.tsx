@@ -14,6 +14,11 @@ import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
 import { formatDate, setAppDateLocale } from '@/lib/date';
 
+vi.mock('@/lib/date', async (original) => {
+  const real = await original<typeof import('@/lib/date')>();
+  return { ...real, setAppDateLocale: vi.fn(real.setAppDateLocale) };
+});
+
 const life = { mounts: 0, unmounts: 0 };
 let api: ReturnType<typeof useI18n>;
 function Page() {
@@ -50,6 +55,20 @@ describe('a switch of the language', () => {
     expect(document.documentElement.dir).toBe('ltr');
     expect((screen.getByLabelText('reply') as HTMLInputElement).value).toBe('half-written');
     expect(life).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
+  it('asked for by several parts at once, is loaded once', async () => {
+    start('fa', fa);
+    const loaded = vi.mocked(setAppDateLocale).mockClear().mock.calls;
+    act(() => { api.setLocale('tr'); api.setLocale('tr', { remember: false }); });
+    await waitFor(() => expect(screen.getByTestId('page').dataset.locale).toBe('tr'));
+    // Once when its words are here, once more by the page that shows them.
+    expect(loaded).toEqual([['tr'], ['tr']]);
+    // It can be asked for again: it is no longer on its way.
+    act(() => api.setLocale('fa'));
+    await waitFor(() => expect(screen.getByTestId('page').dataset.locale).toBe('fa'));
+    act(() => api.setLocale('tr'));
+    await waitFor(() => expect(screen.getByTestId('page').dataset.locale).toBe('tr'));
   });
 
   it('writes digits and dates in the language the page now has', async () => {

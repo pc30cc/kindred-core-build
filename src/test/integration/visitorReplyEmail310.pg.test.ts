@@ -1,0 +1,325 @@
+// @vitest-environment node
+/**
+ * 310 — "your message has a reply", against a database built by the whole
+ * migration chain, through the real send route, ticker, email outbox row and
+ * unsubscribe page (server/services/visitorReplyEmail.ts):
+ *
+ *   - an operator's reply notes the conversation once; five minutes later one
+ *     mail is queued, in the visitor's language, with the site and nothing
+ *     the visitor or the operator typed;
+ *   - nobody is mailed who read the reply, wrote after it, was told already,
+ *     never wrote, has no real address, pressed "stop", or whose workspace
+ *     turned it off, names no site, or is another channel's customer; nor
+ *     for the AI's answer or an internal row;
+ *   - a claim is taken once; the per-address limit holds; the link asks on
+ *     GET and stops on POST; the setting saves; 310 runs twice, server-only.
+ *
+ * Driven by TEST_DATABASE_URL; skipped without it.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import express from 'express';
+import request from 'supertest';
+import pg from 'pg';
+import { applyMigrationSql } from './pgMigrationChain';
+
+const DSN = process.env.TEST_DATABASE_URL;
+const suite = DSN ? describe : describe.skip;
+type Row = Record<string, unknown>;
+interface Mail {
+  to: string; templateSlug: string; locale: string; category: string; subject: string; html: string; text: string;
+  templateData: Record<string, string>; listUnsubscribe: { url: string }; footer: { html: string; text: string };
+}
+
+const state = vi.hoisted(() => ({ queued: [] as Array<{ request: unknown; opts: { dedupeKey?: string } }>, locales: ['en', 'fa', 'tr'], outbox: true }));
+vi.mock('../../../server/services/email/outbox.js', () => ({
+  enqueueEmail: async (_c: unknown, req: unknown, opts: { dedupeKey?: string }) => {
+    if (!state.outbox) return { queued: false, error: 'outbox_unavailable' };
+    state.queued.push({ request: req, opts });
+    return { queued: true, id: 'q' };
+  },
+}));
+vi.mock('../../../server/services/calls/rtcResolver.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/calls/rtcResolver.js')>()),
+  resolveApiBaseUrl: async () => 'https://api.test',
+}));
+vi.mock('../../../server/services/platformRegion.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/platformRegion.js')>()),
+  getPlatformAllowedLocales: async () => state.locales,
+}));
+vi.mock('../../../server/services/realtime/publish.js', async (orig) => ({
+  ...(await orig<typeof import('../../../server/services/realtime/publish.js')>()),
+  publishOperatorEvent: async () => undefined,
+  publishConversationEvent: async () => ({ ok: true }),
+}));
+
+const DIR = resolve(process.cwd(), 'database/migrations');
+const FILE = '310_visitor_reply_email.sql';
+
+suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
+  let admin: pg.Client;
+  let db: pg.Client;
+  const name = `visitor_reply_310_${Date.now()}`;
+  const owner = randomUUID();
+  const ws = randomUUID();
+  let config: ReturnType<typeof import('../../../server/config.js')['loadConfig']>;
+  let app: express.Express;
+  let token = '';
+  let svc: typeof import('../../../server/services/visitorReplyEmail.js');
+  let resetOrigins: () => void;
+  const q = async (sql: string, p: unknown[] = []): Promise<Row[]> => (await db.query(sql, p)).rows as Row[];
+
+  const mails = () => state.queued.map((m) => m.request as Mail);
+  const message = (cid: string, sender: string, ago: string, meta: Row = {}) => q(
+    `INSERT INTO public.conversation_messages (conversation_id, sender_type, sender_id, body, metadata, created_at)
+     VALUES ($1, $2::sender_type, $3, 'متن محرمانه', $4::jsonb, now() - $5::interval)`,
+    [cid, sender, sender === 'agent' ? owner : null, JSON.stringify(meta), ago]);
+  const visitorChat = async (o: { email?: string | null; page?: string; language?: string | null; meta?: Row; wrote?: boolean; workspace?: string } = {}) => {
+    const [session, cid] = [randomUUID(), randomUUID()];
+    const w = o.workspace ?? ws;
+    // One contact per address and workspace, as the widget keeps them.
+    const known = o.email ? (await q(`SELECT id FROM public.contacts WHERE workspace_id = $1 AND lower(email) = lower($2)`, [w, o.email]))[0] : undefined;
+    const contact = (known?.id as string | undefined) ?? randomUUID();
+    if (!known) await q(`INSERT INTO public.contacts (id, workspace_id, name, email) VALUES ($1, $2, 'Click evil.test', $3)`,
+      [contact, w, o.email === undefined ? `v-${contact.slice(0, 8)}@mail.io` : o.email]);
+    await q(`INSERT INTO public.visitor_sessions (id, workspace_id, visitor_id, current_page, language) VALUES ($1, $2, $3, $4, $5)`,
+      [session, w, `v-${contact}`, o.page ?? 'https://www.acme.io/cart?token=secret', o.language === undefined ? 'fa-IR' : o.language]);
+    await q(`INSERT INTO public.conversations (id, workspace_id, status, contact_id, visitor_session_id, metadata)
+             VALUES ($1, $2, 'open', $3, $4, $5::jsonb)`, [cid, w, contact, session, JSON.stringify(o.meta ?? {})]);
+    if (o.wrote !== false) await message(cid, 'contact', '20 minutes');
+    return cid;
+  };
+  const reply = async (cid: string) => {
+    const res = await request(app).post('/api/conversations/send-message').set({ Authorization: `Bearer ${token}` })
+      .send({ workspace_id: ws, conversation_id: cid, body: 'متن محرمانه' });
+    expect(res.status, JSON.stringify(res.body)).toBeLessThan(300);
+  };
+  const noticeOf = async (cid: string) => (await q(`SELECT due_at, last_sent_at FROM public.visitor_reply_notices WHERE conversation_id = $1`, [cid]))[0];
+  const noted = async (cid: string) => {
+    for (let i = 0; i < 80 && !(await noticeOf(cid)); i++) await new Promise((r) => setTimeout(r, 25));
+    return noticeOf(cid);
+  };
+  /** The five minutes are over. */
+  const later = () => q(`UPDATE public.visitor_reply_notices SET due_at = now() - interval '1 second' WHERE due_at IS NOT NULL`);
+  /** A reply written in the database and due, then one pass. */
+  const passFor = async (cid: string, ago = '6 minutes', sender = 'agent', meta: Row = {}, w = ws) => {
+    await message(cid, sender, ago, meta);
+    await svc.noteReplyForVisitor(config, { workspaceId: w, conversationId: cid });
+    await later();
+    return svc.runVisitorReplyEmailOnce(config);
+  };
+
+  beforeAll(async () => {
+    const adminUrl = new URL(DSN!);
+    adminUrl.pathname = '/postgres';
+    admin = new pg.Client({ connectionString: adminUrl.toString() });
+    await admin.connect();
+    await admin.query(`CREATE DATABASE ${name}`);
+    const url = new URL(DSN!);
+    url.pathname = `/${name}`;
+    db = new pg.Client({ connectionString: url.toString() });
+    await db.connect();
+    await db.query('SET client_min_messages = warning');
+    for (const file of readdirSync(DIR).filter((f) => f.endsWith('.sql')).sort()) {
+      await applyMigrationSql(db, readFileSync(resolve(DIR, file), 'utf8'));
+    }
+    await q(`INSERT INTO public.profiles (id, email, full_name) VALUES ($1, 'o@mail.io', 'Owner')`, [owner]);
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Acme', $2, $3)`, [ws, `ws-${ws.slice(0, 8)}`, owner]);
+    await q(`INSERT INTO public.workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner') ON CONFLICT DO NOTHING`, [ws, owner]);
+    await q(`INSERT INTO public.widget_settings (workspace_id, enabled) VALUES ($1, true) ON CONFLICT DO NOTHING`, [ws]);
+    await q(`INSERT INTO public.workspace_domains (workspace_id, domain, verified, is_primary) VALUES ($1, 'acme.io', true, true)`, [ws]);
+
+    Object.assign(process.env, {
+      DATABASE_URL: url.toString(),
+      PLATFORM_SIGNING_SECRET: 'signing-secret-for-this-test-only-0123456789',
+      SUPABASE_URL: 'https://legacy-project.supabase.co',
+      SUPABASE_ANON_KEY: 'legacy-anon-key-value',
+      SUPABASE_SERVICE_ROLE_KEY: 'legacy-service-role-key-value-at-least-32',
+      CORS_ORIGINS: 'http://127.0.0.1',
+    });
+    delete process.env.DATABASE_MODE;
+    config = { ...(await import('../../../server/config.js')).loadConfig(), selfHostBillingUnlimited: true };
+    svc = await import('../../../server/services/visitorReplyEmail.js');
+    const { conversationsRouter } = await import('../../../server/routes/conversations.js');
+    const { widgetSettingsRouter } = await import('../../../server/routes/widgetSettings.js');
+    const { visitorEmailUnsubscribeRouter } = await import('../../../server/routes/visitorEmailUnsubscribe.js');
+    const { createSession } = await import('../../../server/services/auth/sessions.js');
+    const { invalidateRegisteredWebsiteCache } = await import('../../../server/services/callCenter/callWidgetDomains.js');
+    const { __resetWidgetOriginCaches } = await import('../../../server/services/widget/public.js');
+    resetOrigins = () => { invalidateRegisteredWebsiteCache(); __resetWidgetOriginCaches(); };
+    app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { Object.assign(req, { serverConfig: config }); next(); });
+    app.use('/api/conversations', conversationsRouter);
+    app.use('/api/widget-settings', widgetSettingsRouter);
+    app.use('/api/visitor-email/unsubscribe', visitorEmailUnsubscribeRouter);
+    token = (await createSession(config as never, { userId: owner, email: 'o@mail.io' })).token;
+  }, 600_000);
+
+  afterAll(async () => {
+    await db?.end().catch(() => undefined);
+    await admin?.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await admin?.end();
+  });
+
+  beforeEach(async () => {
+    state.queued.length = 0;
+    state.locales = ['en', 'fa', 'tr'];
+    state.outbox = true;
+    resetOrigins();
+    await q('DELETE FROM public.visitor_reply_notices');
+    await q('DELETE FROM public.email_send_quota');
+    await q('UPDATE public.widget_settings SET visitor_reply_email = true');
+  });
+
+  it('a run of operator replies is one mail, five minutes after the first, with nothing anybody typed', async () => {
+    const cid = await visitorChat({ email: 'Ali@Mail.io' });
+    await reply(cid);
+    const first = await noted(cid);
+    const wait = new Date(first.due_at as string).getTime() - Date.now();
+    expect(wait).toBeGreaterThan(280_000);
+    expect(wait).toBeLessThanOrEqual(301_000);
+    await reply(cid);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(await noticeOf(cid)).toEqual(first);
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({});
+
+    await later();
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ queued: 1 });
+    const [mail] = mails();
+    expect(mail).toMatchObject({
+      to: 'Ali@Mail.io', templateSlug: 'visitor_reply_notice', locale: 'fa', category: 'notification',
+      templateData: { workspace: 'Acme', site: 'acme.io', action_url: 'https://www.acme.io/' },
+    });
+    expect(mail.footer.html).toContain(mail.listUnsubscribe.url);
+    expect(JSON.stringify(mail)).not.toMatch(/محرمانه|evil|secret|cart/);
+    expect((await noticeOf(cid)).last_sent_at).not.toBeNull();
+
+    // Told once: another reply before they come back says nothing, until a day has passed.
+    expect(await passFor(cid, '0 seconds')).toEqual({ already_told: 1 });
+    await q(`UPDATE public.visitor_reply_notices SET last_sent_at = now() - interval '25 hours'`);
+    await q(`UPDATE public.conversation_messages SET created_at = now() - interval '2 days' WHERE conversation_id = $1 AND sender_type = 'contact'`, [cid]);
+    expect(await passFor(cid, '0 seconds')).toEqual({ queued: 1 });
+  });
+
+  it('a visitor who read the reply, or wrote after it, is not mailed', async () => {
+    const read = await visitorChat();
+    await q(`INSERT INTO public.widget_conversation_reads (workspace_id, conversation_id, visitor_id, last_read_at) VALUES ($1, $2, 'v', now())`, [ws, read]);
+    expect(await passFor(read)).toEqual({ seen: 1 });
+    const wrote = await visitorChat();
+    await message(wrote, 'contact', '1 minute');
+    expect(await passFor(wrote)).toEqual({ seen: 1 });
+    // Read before the reply is not having read it.
+    const before = await visitorChat();
+    await q(`INSERT INTO public.widget_conversation_reads (workspace_id, conversation_id, visitor_id, last_read_at) VALUES ($1, $2, 'v', now() - interval '10 minutes')`, [ws, before]);
+    expect(await passFor(before)).toEqual({ queued: 1 });
+  });
+
+  it('nor for the AI, an internal row, a chat the visitor never wrote in, no real address, or another channel', async () => {
+    expect(await passFor(await visitorChat(), '6 minutes', 'ai')).toEqual({ seen: 1 });
+    expect(await passFor(await visitorChat(), '6 minutes', 'agent', { internal: true })).toEqual({ seen: 1 });
+    expect(await passFor(await visitorChat({ wrote: false }))).toEqual({ no_visitor_message: 1 });
+    expect(await passFor(await visitorChat({ email: null }))).toEqual({ no_email: 1 });
+    expect(await passFor(await visitorChat({ email: 'someone@example.com' }))).toEqual({ no_email: 1 });
+    const telegram = await visitorChat({ meta: { channel: 'telegram' } });
+    expect(await passFor(telegram)).toEqual({ not_widget: 1 });
+    await q('DELETE FROM public.visitor_reply_notices');
+    await svc.noteReplyForVisitor(config, { workspaceId: ws, conversationId: telegram, channel: 'telegram' });
+    expect(await noticeOf(telegram)).toBeUndefined();
+    expect(mails()).toEqual([]);
+  });
+
+  it('names only the workspace\'s own site: a foreign page falls back to the registered one, no site means no mail', async () => {
+    expect(await passFor(await visitorChat({ page: 'https://evil.test/acme.io' }))).toEqual({ queued: 1 });
+    expect(await passFor(await visitorChat({ page: 'https://notacme.io/' }))).toEqual({ queued: 1 });
+    expect(await passFor(await visitorChat({ page: 'https://shop.acme.io/x' }))).toEqual({ queued: 1 });
+    expect(mails().map((m) => m.templateData.action_url)).toEqual(['https://acme.io/', 'https://acme.io/', 'https://shop.acme.io/']);
+
+    const bare = randomUUID();
+    await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Bare', $2, $3)`, [bare, `ws-${bare.slice(0, 8)}`, owner]);
+    await q('DELETE FROM public.workspace_domains WHERE workspace_id = $1', [bare]);
+    expect(await passFor(await visitorChat({ workspace: bare }), '6 minutes', 'agent', {}, bare)).toEqual({ no_site: 1 });
+  });
+
+  it('speaks the visitor\'s language as far as the platform offers it, or the widget\'s one language', async () => {
+    await passFor(await visitorChat({ language: 'tr-TR' }));
+    await q(`UPDATE public.widget_settings SET widget_language = 'en' WHERE workspace_id = $1`, [ws]);
+    await passFor(await visitorChat({ language: 'tr-TR' }));
+    await q(`UPDATE public.widget_settings SET widget_language = 'auto' WHERE workspace_id = $1`, [ws]);
+    state.locales = ['fa'];
+    await passFor(await visitorChat({ language: 'en-US' }));
+    expect(mails().map((m) => m.locale)).toEqual(['tr', 'en', 'fa']);
+  });
+
+  it('the link asks on GET, stops on POST, for that workspace\'s mails alone; a forged one does nothing', async () => {
+    await passFor(await visitorChat({ email: 'stop@mail.io', language: 'en' }));
+    const path = new URL(mails()[0].listUnsubscribe.url).pathname;
+    expect(path).toMatch(/^\/api\/visitor-email\/unsubscribe\//);
+    expect(Buffer.from(path.split('/').pop()!.split('.')[0], 'base64url').toString()).not.toContain('stop@');
+    const asked = await request(app).get(path);
+    expect(asked.status).toBe(200);
+    expect(asked.text).toContain('<form method="post">');
+    expect(await q('SELECT 1 FROM public.visitor_email_optouts')).toHaveLength(0);
+    expect((await request(app).post(`${path}x`)).status).toBe(400);
+    expect(await q('SELECT 1 FROM public.visitor_email_optouts')).toHaveLength(0);
+
+    const stopped = await request(app).post(path).type('form').send('List-Unsubscribe=One-Click');
+    expect(stopped.status).toBe(200);
+    expect((await request(app).post(path)).status).toBe(200);
+    expect(await q('SELECT workspace_id, address_hash FROM public.visitor_email_optouts'))
+      .toEqual([{ workspace_id: ws, address_hash: svc.visitorAddressHash('STOP@mail.io') }]);
+    expect(await passFor(await visitorChat({ email: 'Stop@Mail.io' }))).toEqual({ opted_out: 1 });
+  });
+
+  it('the workspace\'s switch saves and holds; one address gets a few mails a day', async () => {
+    const off = await request(app).patch(`/api/widget-settings/${ws}`).set({ Authorization: `Bearer ${token}` }).send({ visitor_reply_email: false });
+    expect(off.status, JSON.stringify(off.body)).toBe(200);
+    expect(off.body.settings.visitor_reply_email).toBe(false);
+    expect(await passFor(await visitorChat())).toEqual({ off: 1 });
+    await q('UPDATE public.widget_settings SET visitor_reply_email = true');
+
+    const outcomes: string[] = [];
+    for (let i = 0; i <= svc.REPLY_NOTICES_PER_ADDRESS_DAY; i++) {
+      outcomes.push(...Object.keys(await passFor(await visitorChat({ email: 'victim@mail.io' }))));
+    }
+    expect(outcomes).toEqual([...Array(svc.REPLY_NOTICES_PER_ADDRESS_DAY).fill('queued'), 'capped']);
+  });
+
+  it('two processes claim a due reply once; a failed read is looked at again', async () => {
+    const cid = await visitorChat();
+    await message(cid, 'agent', '6 minutes');
+    await svc.noteReplyForVisitor(config, { workspaceId: ws, conversationId: cid });
+    await later();
+    const passes = await Promise.all([svc.runVisitorReplyEmailOnce(config), svc.runVisitorReplyEmailOnce(config)]);
+    expect(passes.map((p) => p.queued ?? 0).sort()).toEqual([0, 1]);
+    expect(mails()).toHaveLength(1);
+
+    const again = await visitorChat();
+    await q('ALTER TABLE public.widget_conversation_reads RENAME TO reads_away');
+    try {
+      expect(await passFor(again)).toEqual({ error: 1 });
+    } finally {
+      await q('ALTER TABLE public.reads_away RENAME TO widget_conversation_reads');
+    }
+    expect((await noticeOf(again)).due_at).not.toBeNull();
+    await later();
+    expect(await svc.runVisitorReplyEmailOnce(config)).toEqual({ queued: 1 });
+  });
+
+  it('310 runs a second time without a change, and its tables and functions are the server\'s alone', async () => {
+    await q(`UPDATE public.email_templates SET subject = 'EDITED' WHERE slug = 'visitor_reply_notice' AND edition = 'iran' AND locale = 'fa'`);
+    await applyMigrationSql(db, readFileSync(resolve(DIR, FILE), 'utf8'));
+    const rows = await q(`SELECT edition, locale, subject FROM public.email_templates WHERE slug = 'visitor_reply_notice'`);
+    expect(rows).toHaveLength(6);
+    expect(rows.filter((r) => r.subject === 'EDITED')).toHaveLength(1);
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      const [can] = await q(`SELECT has_table_privilege($1, 'public.visitor_reply_notices', 'select') AS a,
+        has_table_privilege($1, 'public.visitor_email_optouts', 'select') AS b,
+        has_function_privilege($1, 'public.visitor_reply_notice_claim(integer)', 'execute') AS c,
+        has_function_privilege($1, 'public.visitor_reply_notice_schedule(uuid, uuid, integer)', 'execute') AS d`, [role]);
+      expect(Object.values(can)).toEqual(Array(4).fill(role === 'service_role'));
+    }
+  });
+});

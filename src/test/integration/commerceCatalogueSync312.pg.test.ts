@@ -2,7 +2,7 @@
 /**
  * A full catalogue sync removes only what the store no longer sells: the
  * worker's own claim and run (server/services/commerce/sync.ts) over the real
- * data layer and the real RPCs, 310b's sweep included, on a database built by
+ * data layer and the real RPCs, 312's sweep included, on a database built by
  * the whole chain. Only the store's HTTP side is a stand-in: a catalogue paged
  * by number, ordered by id, as the WooCommerce plugin exports it.
  *
@@ -56,7 +56,7 @@ vi.mock('../../../server/services/commerce/httpClient.js', () => ({
   },
 }));
 
-suite('310b — a full catalogue sync on a real database', () => {
+suite('312 — a full catalogue sync on a real database', () => {
   let chain: FullChainDatabase;
   let config: never;
   let sync: typeof import('../../../server/services/commerce/sync.js');

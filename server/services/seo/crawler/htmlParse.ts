@@ -47,6 +47,8 @@ export interface ParsedPage {
   hasOpenGraph: boolean;
   hasTwitterCard: boolean;
   structuredData: StructuredDataResult;
+  /** Something the browser loads with the page is at an http: address (a link to one is not). */
+  loadsOverHttp: boolean;
   htmlSizeBytes: number;
 }
 
@@ -59,6 +61,33 @@ function metaNames(meta: Attributes): string[] {
 
 function metaContent(metas: Attributes[], wanted: string): string | null {
   return metas.find((meta) => metaNames(meta).includes(wanted) && meta.has('content'))?.get('content')?.trim() ?? null;
+}
+
+/** The attributes that name what a browser loads for an element. */
+const LOADED_BY: Record<string, readonly string[]> = {
+  img: ['src', 'srcset'], source: ['src', 'srcset'], video: ['src', 'poster'], audio: ['src'], track: ['src'],
+  iframe: ['src'], frame: ['src'], embed: ['src'], object: ['data'], input: ['src'],
+};
+/** Of a `<link>`: what its rel must say for the address to be loaded, not only named. */
+const LOADED_RELS = new Set(['stylesheet', 'icon', 'apple-touch-icon', 'preload', 'modulepreload', 'manifest']);
+
+function loadsOverHttp(markup: string, scripts: { attrs: string }[], base: string): boolean {
+  const isHttp = (address: string) => {
+    try { return new URL(address, base).protocol === 'http:'; } catch { return false; }
+  };
+  const named = (attrs: Attributes, names: readonly string[]) => names.some((name) =>
+    (name === 'srcset' ? (attrs.get(name) ?? '').split(/[\s,]+/) : [attrs.get(name)?.trim()])
+      .some((address) => !!address && isHttp(address)));
+  if (scripts.some(({ attrs }) => named(attributesOf(attrs), ['src']))) return true;
+  for (const [element, names] of Object.entries(LOADED_BY)) {
+    for (const tag of startTags(markup, element)) if (named(attributesOf(tag), names)) return true;
+  }
+  for (const tag of startTags(markup, 'link')) {
+    const attrs = attributesOf(tag);
+    const rels = attrs.get('rel')?.toLowerCase().split(/\s+/) ?? [];
+    if (rels.some((rel) => LOADED_RELS.has(rel)) && named(attrs, ['href'])) return true;
+  }
+  return false;
 }
 
 function plainText(html: string): string {
@@ -146,6 +175,7 @@ export function parseHtml(html: string, baseUrl: string): ParsedPage {
     hasOpenGraph,
     hasTwitterCard,
     structuredData,
+    loadsOverHttp: loadsOverHttp(markup, scripts, base),
     htmlSizeBytes,
   };
 }

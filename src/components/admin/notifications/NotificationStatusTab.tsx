@@ -100,11 +100,11 @@ export function NotificationStatusTab({
   };
 
   const stats = [
-    { key: 'enabled', value: fleet.data?.enabled ?? 0 },
-    { key: 'ios', value: fleet.data?.ios ?? 0 },
-    { key: 'android', value: fleet.data?.android ?? 0 },
-    { key: 'activeLast7d', value: fleet.data?.activeLast7d ?? 0 },
-    { key: 'denied', value: fleet.data?.denied ?? 0 },
+    { key: 'enabled', value: fleet.data?.enabled ?? null },
+    { key: 'ios', value: fleet.data?.ios ?? null },
+    { key: 'android', value: fleet.data?.android ?? null },
+    { key: 'activeLast7d', value: fleet.data?.activeLast7d ?? null },
+    { key: 'denied', value: fleet.data?.denied ?? null },
   ] as const;
 
   return (
@@ -161,10 +161,10 @@ export function NotificationStatusTab({
             <StatTile
               key={stat.key}
               icon={FLEET_ICON[stat.key]}
-              tone={stat.key === 'denied' && stat.value > 0 ? 'warning' : FLEET_TONE[stat.key]}
+              tone={stat.key === 'denied' && (stat.value ?? 0) > 0 ? 'warning' : FLEET_TONE[stat.key]}
               loading={fleet.isLoading}
               label={t(`admin.notifications.status.fleetStat.${stat.key}` as TranslationKey)}
-              value={stat.value}
+              value={stat.value ?? '—'}
               className="shadow-none"
             />
           ))}

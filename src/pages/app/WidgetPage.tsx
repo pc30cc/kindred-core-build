@@ -13,7 +13,7 @@ import { useWorkspaceDomains } from '@/hooks/useWorkspaceDomains';
 import { useBrandingContext } from '@/features/branding/BrandingContext';
 import { useWidgetPlatformPublicSettings } from '@/hooks/useWidgetPlatformSettings';
 import { useWorkspaceEffectiveEntitlements } from '@/hooks/useEntitlements';
-import { resolveWidgetUrls, buildWidgetEmbedSnippet } from '@/lib/widgetEmbed';
+import { resolveWidgetUrls, buildWidgetEmbedSnippet, widgetCspLines } from '@/lib/widgetEmbed';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -135,7 +135,7 @@ function WidgetPageContent() {
   // Settings → Domains: the verified ones may show the widget too while the
   // list of Widget → Domains names a site (public.ts getWorkspaceOriginRules).
   const { data: workspaceDomains } = useWorkspaceDomains(workspace?.id);
-  const [copiedVariant, setCopiedVariant] = useState<'window' | 'script' | null>(null);
+  const [copiedVariant, setCopiedVariant] = useState<'window' | 'script' | 'csp' | null>(null);
   const [newDomain, setNewDomain] = useState('');
   const [domainError, setDomainError] = useState('');
   // `?tab=install` (the getting-started checklist's "Get the install code")
@@ -458,9 +458,11 @@ function WidgetPageContent() {
     [urls, workspace?.id, platformWidget?.embed_header_comment, platformWidget?.embed_footer_comment],
   );
 
-  const handleCopy = async (variant: 'window' | 'script') => {
+  const cspLines = useMemo(() => widgetCspLines(urls), [urls]);
+
+  const handleCopy = async (variant: 'window' | 'script' | 'csp') => {
     try {
-      await navigator.clipboard.writeText(variant === 'window' ? windowEmbedCode : scriptTagEmbedCode);
+      await navigator.clipboard.writeText(variant === 'window' ? windowEmbedCode : variant === 'csp' ? cspLines : scriptTagEmbedCode);
     } catch {
       toast({ title: t('common.copyFailed'), variant: 'destructive' });
       return;
@@ -1472,6 +1474,28 @@ function WidgetPageContent() {
                       {t('widgetPage.install.missingUrls')}
                     </p>
                   )}
+                </CardContent>
+              </Card>
+              )}
+
+              {!urls.apiMissing && (
+              <Card className="card-elevated">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Info className="h-4 w-4" /> {t('widgetPage.install.cspTitle')}
+                  </CardTitle>
+                  <CardDescription>{t('widgetPage.install.cspDescription')}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="relative">
+                    <pre dir="ltr" data-testid="widget-csp" className="bg-muted rounded-lg p-4 text-xs overflow-x-auto font-mono whitespace-pre border border-border text-start">
+                      {cspLines}
+                    </pre>
+                    <Button size="sm" variant="outline" className="absolute top-2 end-2" onClick={() => handleCopy('csp')}>
+                      {copiedVariant === 'csp' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span className="ms-1 text-xs">{copiedVariant === 'csp' ? t('common.copied') : t('common.copy')}</span>
+                    </Button>
+                  </div>
                 </CardContent>
               </Card>
               )}

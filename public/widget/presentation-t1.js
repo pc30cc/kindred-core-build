@@ -197,7 +197,13 @@
       return (v && v !== key) ? v : fallback;
     }
     /** This template's own copy (fa / en / tr; English otherwise). */
-    function L(key) { var i = COPY_KEYS.indexOf(key); return i < 0 ? '' : COPY[i] || COPY_EN[i] || ''; }
+    function L(key) {
+      // Away with "show only the offline message": no line promises an answer.
+      var av = config.availability || {};
+      if (key === 'awayEmail' && (av.offlineMode || av.offline_mode) === 'show_offline_message') key = 'away';
+      var i = COPY_KEYS.indexOf(key);
+      return i < 0 ? '' : COPY[i] || COPY_EN[i] || '';
+    }
     function fill(s, map) {
       return String(s).replace(/\{(\w+)\}/g, function (m, k) { return map[k] == null ? m : String(map[k]); });
     }
@@ -332,7 +338,7 @@
       var time = iso ? fmtDate(iso, { hour: 'numeric', minute: '2-digit', hour12: true, dayPeriod: 'short' }).replace(/:(00|۰۰)/, '') : '';
       var k = time && dayKeyOf(iso);
       var day = !k || k === dayKeyOf(Date.now()) ? '' : k === dayKeyOf(Date.now() + 864e5) ? rel(1, 'day') : fmtDate(iso, { weekday: 'long' });
-      return time ? fill(L('backAt'), { time: fill(L('at'), { d: day, time: time }).trim() }) : tf('homeReplySlow', L('away'));
+      return time ? fill(L('backAt'), { time: fill(L('at'), { d: day, time: time }).trim() }) : L('awayEmail') == L('away') ? L('away') : tf('homeReplySlow', L('away'));
     }
     /** The "team is away" banner with when it is back. */
     function banHtml(cls, sub) {
@@ -1153,12 +1159,12 @@
         cards += '<button type="button" class="cd rc" data-conversation-open="' + esc(recent.id) + '">' +
           '<span class="cap">' + (online && recent.status != 'closed' ? liveHtml(1) : '') + esc(L('recent')) + '</span><span class="rrow">' + convInner(recent, 's40') +
           (Number(recent.unreadCount) ? '' : chevHtml()) + '</span></button>';
-      } else if (vm.chatEnabled) {
+      } else if (vm.chatEnabled || vm.notice) {
         cards += '<div class="cd team"><div class="tm">' + stackHtml(people, 's36', !online) +
             '<span class="lx"><span class="ct">' + esc(online ? L('team') : L('away')) + '</span>' +
-            '<span class="cs">' + liveHtml(online) + esc(online ? onlineLine() : awayLine(nextOpen)) + '</span></span></div>' +
-          (online ? '' : '<p class="note">' + svg(D.mail, 18) + '<span>' + esc(L('note')) + '</span></p>') +
-          '<button type="button" class="btn btn-p" data-home-action="chat">' + esc(online ? t('homeStartChat') : t('homeLeaveMessage')) + SEND + '</button>' +
+            (vm.notice && !nextOpen ? '' : '<span class="cs">' + liveHtml(online) + esc(online ? onlineLine() : awayLine(nextOpen)) + '</span>') + '</span></div>' +
+          (online ? '' : '<p class="note">' + svg(D.mail, 18) + '<span>' + esc(vm.notice || L('note')) + '</span></p>') +
+          (vm.notice ? '' : '<button type="button" class="btn btn-p" data-home-action="chat">' + esc(online ? t('homeStartChat') : t('homeLeaveMessage')) + SEND + '</button>') +
         '</div>';
       }
       if (vm.pastCount) {
@@ -1190,6 +1196,11 @@
     // ══════════════════════════════════════════════════════════════════
     // Messages (all conversations)
     // ══════════════════════════════════════════════════════════════════
+    /** A page of Core's own (the department picker): the shop's name, the way back home, its content. */
+    function pageHtml(inner) {
+      return viewRoot('wy-view-page') + headHtml('', backButtonHtml('home'), whoHtml('', workspaceName)) +
+        '<div class="wy-scroll">' + inner + '</div>' + footerHtml() + '</div>';
+    }
     function conversationListHtml(vm) {
       vm = vm || {};
       var items = vm.conversations || [];
@@ -1469,6 +1480,7 @@
       contactFallbackHtml: contactFallbackHtml,
       smartSurfaceHtml: smartSurfaceHtml,
       conversationListHtml: conversationListHtml,
+      pageHtml: pageHtml,
       conversationRowHtml: conversationRowHtml,
       kbHtml: kbHtml,
       kbSearchBarHtml: kbSearchBarHtml,

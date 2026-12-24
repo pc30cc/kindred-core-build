@@ -860,6 +860,7 @@ a.wy-powered:hover { color: var(--wy-text); }
   display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--wy-muted);
   background: var(--wy-hover-2); border-radius: 9999px; padding: 5px 14px; text-align: center;
 }
+.msg-system-pill svg { flex: none; }
 
 .msg-status-spinner {
   width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--wy-border);

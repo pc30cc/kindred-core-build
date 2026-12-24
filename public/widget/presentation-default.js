@@ -192,6 +192,9 @@
       // An explicit string (including '') is authoritative: the workspace
       // cleared the field, so nothing is shown. Only null/undefined falls
       // back to the locale default.
+      // Away with "show only the offline message", nothing promises an answer.
+      var av = (config && config.availability) || {};
+      if (!online && (av.offlineMode || av.offline_mode) === 'show_offline_message') return tf('availOffline', '');
       if (config && typeof config.replyTimeText === 'string') return config.replyTimeText.trim();
       return online === false ? tf('homeReplySlow', '') : tf('homeReplyFast', '');
     }
@@ -1392,6 +1395,15 @@
           '<span class="home-link-chevron" aria-hidden="true">' + ICON.chevron + '</span></button></div>';
     }
 
+    /** A page of Core's own (the department picker): the shop's name, the way back home, its content. */
+    function pageHtml(inner) {
+      return '<div class="wy-view wy-view-page"' + (String(ctx.locale || '').slice(0, 2) === 'fa' ? ' dir="rtl"' : '') + '>' +
+        '<div class="wy-head wy-head-list">' + backButtonHtml('home') +
+          '<div class="wy-head-plain">' + esc(workspaceName) + '</div></div>' +
+        '<div class="wy-body-pad"><div class="wy-scroll wy-list-scroll">' + inner + '</div>' + footerHtml() + '</div>' +
+      '</div>';
+    }
+
     function conversationListHtml(vm) {
       vm = vm || {};
       var rtl = !!vm.rtl;
@@ -1512,7 +1524,7 @@
             esc(tf('wyHelpfulNo', 'Not helpful')) + '</button>' +
         '</div>' +
         (rating ? '<span class="kb-feedback-thanks">' + esc(tf('wyFeedbackThanks', 'Thanks for your feedback!')) + '</span>' : '') +
-        (rating === 'down'
+        (rating === 'down' && !fb.noChat
           ? '<button type="button" class="wy-btn wy-btn-primary kb-feedback-cta" data-kb-action="switch-chat">' +
               esc(tf('wyTalkToSupport', t('kbSwitchToChat'))) + '</button>'
           : '') +
@@ -1856,6 +1868,7 @@
       smartSurfaceHtml: smartSurfaceHtml,
       // Generic contract extensions (template-agnostic surfaces).
       conversationListHtml: conversationListHtml,
+      pageHtml: pageHtml,
       conversationRowHtml: conversationRowHtml,
       // One conversation per visitor: Core's mode for a renderer drawing it.
       pastBarHtml: pastBarHtml,

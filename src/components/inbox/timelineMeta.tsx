@@ -137,6 +137,7 @@ function priorityLabel(p: string | undefined, t: (k: string) => string): string 
 interface TimelinePayload {
   source?: string;
   method?: string;
+  is_new_contact?: boolean;
   reason?: string;
   channel?: string;
   call_type?: string;

@@ -237,7 +237,11 @@ type NoAnswerStrategyMeta = { action: string; confidence: number | null; reason:
 export interface NoAnswerHooksResult {
   handoffExecuted: boolean;
   lastMessageId: string | null;
-  /** A workflow asked the visitor something (or stops the AI) and handed nothing off: its answer is what comes next. */
+  /**
+   * A workflow wrote to the visitor, stops the AI and handed nothing off: what
+   * they answer comes next. One that stops the AI without a word (a priority)
+   * leaves them to the team as before.
+   */
   workflowStoppedAi: boolean;
 }
 
@@ -320,7 +324,7 @@ export async function evaluateNoAnswerHooks(args: {
       if (exec.insertedMessageIds.length) summary.lastMessageId = exec.insertedMessageIds[exec.insertedMessageIds.length - 1];
       if (exec.stopAi) {
         args.decisionTimeline.push('workflow_stopped_ai');
-        summary.workflowStoppedAi = !summary.handoffExecuted;
+        summary.workflowStoppedAi = !summary.handoffExecuted && exec.insertedMessageIds.length > 0;
       }
     }
     // Internal tool: if handoff_to_operator is enabled, evaluate it for

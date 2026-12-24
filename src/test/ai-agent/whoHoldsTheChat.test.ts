@@ -749,6 +749,13 @@ describe('a workflow for "the AI has no answer"', () => {
     expect(runs()).toEqual([{ type: 'auto_reply', status: 'replied', reason: null }]);
   });
 
+  it('that stops the AI without a word leaves nobody waiting: the team gets the chat', async () => {
+    withStep({ type: 'mark_priority', priority: 'urgent', continue_ai: false }, []);
+    expect(await visitor('How much is the Pro plan?')).toMatchObject({ action: 'handoff' });
+    expect(conv.priority).toBe('urgent');
+    expect(meta().ai_state).toBe('needs_human');
+  });
+
   it('that only writes a line still hands the chat over', async () => {
     withStep({ type: 'send_message', message: 'I could not find that.' });
     expect(await visitor('How much is the Pro plan?')).toMatchObject({ action: 'handoff' });

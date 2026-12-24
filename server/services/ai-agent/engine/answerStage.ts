@@ -447,9 +447,9 @@ export async function runAnswerStage(
     buildRoutingMetadata(postRoutingResult, 'post_strategy'),
   );
 
-  // A workflow for "the AI has no answer" that stops the AI (a question to the
-  // visitor) is this turn's reply, as in runtimeDecisionStage.ts: what the
-  // visitor answers opens the next turn.
+  // A workflow for "the AI has no answer" that writes to the visitor and stops
+  // the AI (a question) is this turn's reply, as in runtimeDecisionStage.ts:
+  // what the visitor answers opens the next turn.
   const endWithWorkflowReply = async (messageId: string | null): Promise<{ terminal: MaybeRunResult }> => {
     const runId = await logRun(config, {
       workspaceId, conversationId, visitorMessageId,

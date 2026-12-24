@@ -12,8 +12,9 @@
  *     operator may answer it (`accept`), with an operator's own role.
  *   - An unassigned call may be accepted (or assigned, or transferred) by any
  *     operator; rejected, ended or joined only by an elevated role, by the
- *     operator the queue is offering it to, or, in progress, by the operator
- *     who handed it over while nobody has taken it yet.
+ *     operator the queue is offering it to, or, in progress and handed to the
+ *     team, by the operator who is on it until a colleague takes it
+ *     (`transfer_from_agent_id`, whoever moved the call: routing.ts).
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -109,8 +110,8 @@ export async function canOperateCall(
 
   if (!assigned && !OPEN_WHEN_UNASSIGNED.has(action)) {
     const offeredToMe = !!queueRow && queueRow.offered_to_user_id === userId;
-    const handedOverByMe = call?.transfer_from_agent_id === userId && !isUnansweredCall(call);
-    if (!isElevated && !offeredToMe && !handedOverByMe) {
+    const stillOnIt = call?.transfer_from_agent_id === userId && !isUnansweredCall(call);
+    if (!isElevated && !offeredToMe && !stillOnIt) {
       throw makeHttpStatusError('operator_permission_required', 403);
     }
   }

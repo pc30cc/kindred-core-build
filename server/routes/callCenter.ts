@@ -793,8 +793,8 @@ export function isInternalCallEvent(type: string | null | undefined): boolean {
 //
 // `queue` is what any operator may answer: the calls waiting for an answer,
 // and the calls in progress a colleague handed to the whole team
-// (`accepted_at` is set on those; the colleague who handed one over does not
-// see it). `handed_over` is the calls in progress handed to the reader by
+// (`accepted_at` is set on those; the operator still on one does not see it:
+// `transfer_from_agent_id`, whoever moved the call). `handed_over` is the calls in progress handed to the reader by
 // name. A call that is over is in neither.
 interface LineEntryRow {
   accepted_at?: string | null;

@@ -20,7 +20,7 @@ import {
 import { NotificationPanel, NotificationNote } from './NotificationPanel';
 import {
   TEMPLATE_EVENT_TYPES, useDeviceFleet, useSendTestNotification, transportReady,
-  type PushEventType, type PushPlatformSettings, type TransportStatus,
+  type PushEventType, type PushPlatformSettings, type PushTestFailure, type TransportStatus,
 } from '@/hooks/useAdminNotifications';
 
 type FleetKey = 'enabled' | 'ios' | 'android' | 'activeLast7d' | 'denied';
@@ -47,6 +47,23 @@ function LoadedPill({ loaded, missingTone }: { loaded: boolean; missingTone: 'ne
     : <StatusPill tone={missingTone} icon={XCircle}>{t('admin.notifications.status.notLoaded')}</StatusPill>;
 }
 
+/** What Apple's and Google's codes for a device they did not deliver to mean. */
+const FAILURE_REASONS = [
+  ['gone', /unregistered|BadDeviceToken|ExpiredToken|NOT_FOUND|registration token/i],
+  ['otherApp', /SENDER_ID_MISMATCH|DeviceTokenNotForTopic|TopicDisallowed|BadTopic/i],
+  ['notConfigured', /not_configured/],
+  ['credentials', /ProviderToken|no_access_token|THIRD_PARTY_AUTH_ERROR|PERMISSION_DENIED|UNAUTHENTICATED|invalid_grant/i],
+  ['noAnswer', /timeout|timed out|abort|connect_failed|stream_error|UNAVAILABLE|ECONN|ENOTFOUND|fetch failed/i],
+] as const;
+
+function failureReason(failure: PushTestFailure) {
+  return FAILURE_REASONS.find(([, codes]) => codes.test(failure.error ?? ''))?.[0] ?? 'other';
+}
+
+function platformName(platform: string, t: ReturnType<typeof useTranslation>['t']): string {
+  return platform === 'ios' || platform === 'android' ? t(`admin.notifications.status.fleetStat.${platform}`) : platform;
+}
+
 export function NotificationStatusTab({
   transport,
   draft,
@@ -66,9 +83,13 @@ export function NotificationStatusTab({
   const [locale, setLocale] = useState('en');
   const [preview, setPreview] = useState(true);
 
+  const [failures, setFailures] = useState<PushTestFailure[]>([]);
+
   const runTest = async () => {
+    setFailures([]);
     try {
       const result = await test.mutateAsync({ event_type: eventType, locale, preview });
+      setFailures(result.failures ?? []);
       if (result.accepted > 0) {
         toast({
           title: t('admin.notifications.status.testSent'),
@@ -80,7 +101,6 @@ export function NotificationStatusTab({
       } else {
         toast({
           title: t('admin.notifications.status.testFailed'),
-          description: result.failures[0]?.error ?? undefined,
           variant: 'destructive',
         });
       }
@@ -216,6 +236,31 @@ export function NotificationStatusTab({
             {t('admin.notifications.status.testTargetHint')}
           </p>
         </div>
+        {failures.length > 0 && (
+          <div role="status" className="space-y-1.5 text-xs">
+            <p className="font-medium text-foreground">{t('admin.notifications.status.testFailures.intro')}</p>
+            <ul className="space-y-1.5">
+              {failures.map((failure, i) => (
+                <li key={i} className="flex items-start gap-1.5 text-destructive">
+                  <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="font-medium">{platformName(failure.platform, t)}</span>
+                    {': '}
+                    {t(`admin.notifications.status.testFailures.${failureReason(failure)}`)}
+                    {(failure.error || !!failure.status) && (
+                      <>
+                        {' '}
+                        <bdi dir="ltr" data-latin-digits="" className="font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+                          {[failure.status || null, failure.error].filter(Boolean).join(' · ')}
+                        </bdi>
+                      </>
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </NotificationPanel>
     </div>
   );

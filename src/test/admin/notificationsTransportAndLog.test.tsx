@@ -63,6 +63,26 @@ describe('the page', () => {
   });
 });
 
+describe('the test notification', () => {
+  it('says for every device that did not get it why, beside the code', async () => {
+    replies = {
+      '/notifications/settings': { status: 200, body: { settings, transport: transport(true, true), provisioned: true } },
+      '/notifications/test': { status: 200, body: { success: true, devices: 3, accepted: 1, failures: [
+        { platform: 'ios', status: 410, error: 'Unregistered' },
+        { platform: 'android', status: 403, error: 'SENDER_ID_MISMATCH: SenderId mismatch' },
+      ] } },
+    };
+    show(<AdminNotificationsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: words.status.sendTest }));
+    const list = (await screen.findByText(words.status.testFailures.intro)).parentElement!;
+    const rows = [...list.querySelectorAll('li')].map((li) => li.textContent);
+    expect(rows).toEqual([
+      `iOS: ${words.status.testFailures.gone} 410 · Unregistered`,
+      `Android: ${words.status.testFailures.otherApp} 403 · SENDER_ID_MISMATCH: SenderId mismatch`,
+    ]);
+  });
+});
+
 describe('the log cleanup', () => {
   const panel = () => show(<NotificationLogCleanup draft={settings as unknown as PushPlatformSettings} set={() => {}} />);
   const cleanupWords = words.diagnostics.cleanup;

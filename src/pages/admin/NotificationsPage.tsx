@@ -22,6 +22,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   useNotificationSettings,
   useSaveNotificationSettings,
+  transportReady,
   type PushPlatformSettings,
 } from '@/hooks/useAdminNotifications';
 import { NotificationStatusTab } from '@/components/admin/notifications/NotificationStatusTab';
@@ -44,7 +45,7 @@ const TABS = [
 
 export default function AdminNotificationsPage() {
   const { t } = useTranslation();
-  const { data, isLoading, error } = useNotificationSettings();
+  const { data, isLoading, error, refetch } = useNotificationSettings();
   const save = useSaveNotificationSettings();
 
   const [tab, setTab] = useState<string>('status');
@@ -87,6 +88,15 @@ export default function AdminNotificationsPage() {
     }
   };
 
+  if (error && !data) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+        <p>{t('admin.notifications.common.loadFailed')}</p>
+        <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>
+      </div>
+    );
+  }
+
   if (isLoading || !draft || !data) {
     return (
       <div className="space-y-6">
@@ -100,7 +110,7 @@ export default function AdminNotificationsPage() {
     );
   }
 
-  const ready = data.transport.configured;
+  const ready = transportReady(data.transport);
 
   return (
     <div className="space-y-6">

@@ -10,6 +10,7 @@ import { Eye, EyeOff, Loader2, Lock, Mail } from 'lucide-react';
 import { useI18n, useTranslation } from '@/i18n';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/features/auth/AuthContext';
+import { authErrorText } from '@/features/auth/authErrorText';
 import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import { toast } from '@/lib/toast';
@@ -70,12 +71,12 @@ export default function MobileLoginPage() {
         password,
       });
       if (error) {
-        toast.error(t('auth.loginFailed'), { description: error.message });
+        toast.error(t('auth.loginFailed'), { description: authErrorText(error, t) });
         return;
       }
       navigate(destination, { replace: true });
     } catch (err: unknown) {
-      toast.error(t('auth.loginFailed'), { description: (err as Error | null)?.message });
+      toast.error(t('auth.loginFailed'), { description: authErrorText(err, t) });
     } finally {
       setLoading(false);
     }
@@ -138,7 +139,7 @@ export default function MobileLoginPage() {
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   className="p-2 -mr-2 text-muted-foreground active:opacity-60"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                   tabIndex={-1}
                 >
                   {showPassword ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}

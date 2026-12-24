@@ -22,99 +22,44 @@
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { refreshCallCenter } from '@/features/calls/callCenterLive';
-import { resolveClientRealtimeProvider } from '@/realtime';
-import type { RealtimeSubscription } from '@/realtime';
+import { keepSubscribed } from '@/realtime/keepSubscribed';
 
 export function useOperatorPresenceChannel(workspaceId: string | undefined) {
   const qc = useQueryClient();
   useEffect(() => {
     if (!workspaceId) return;
-    let disposed = false;
-    let sub: RealtimeSubscription | null = null;
-    let joining = false;
-    let attempt = 0;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let leaveChannel: (() => void) | null = null;
 
-    const channel = `ws:${workspaceId}:operators`;
-
-    const clearRetry = () => {
-      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
-    };
-
-    /**
-     * Presence membership is the operator's ONLY realtime liveness signal, so
-     * a silently failed subscribe used to pin an open panel to "offline" for
-     * its whole session (a racing unsubscribe can tear down the shared socket
-     * while this subscribe is in flight). Retry with backoff and re-join
-     * whenever the transport reports it dropped.
-     */
-    const scheduleRetry = () => {
-      if (disposed || retryTimer) return;
-      const delay = Math.min(30_000, 2_000 * 2 ** Math.min(attempt, 4));
-      attempt += 1;
-      retryTimer = setTimeout(() => {
-        retryTimer = null;
-        void join();
-      }, delay);
-    };
-
-    const join = async () => {
-      if (disposed || sub || joining) return;
-      joining = true;
-      try {
-        const provider = await resolveClientRealtimeProvider(workspaceId);
-        if (provider.vendor !== 'centrifugo') return; // DB fallback handles it
-        if (disposed) return;
-        const s = await provider.subscribe(channel, {
-          onEvent: (payload) => refreshCallCenter(qc, workspaceId, payload),
-          onStatus: (status) => {
-            if (disposed) return;
-            if (status === 'open') { attempt = 0; return; }
-            if (status === 'error' || status === 'closed') {
-              // Drop the handle so the next join() re-subscribes cleanly.
-              try { sub?.unsubscribe(); } catch { /* ignore */ }
-              sub = null;
-              scheduleRetry();
-            }
-          },
-        });
-        if (disposed) {
-          s.unsubscribe();
-          return;
-        }
-        sub = s;
-      } catch {
-        scheduleRetry();
-      } finally {
-        joining = false;
-      }
+    // Presence membership is the operator's ONLY realtime liveness signal, so
+    // a subscribe that failed must not pin an open panel to "offline" for its
+    // whole session: keepSubscribed and the Centrifugo adapter try again until
+    // the channel is held, and join it again whenever it is lost.
+    const join = () => {
+      leaveChannel ??= keepSubscribed(workspaceId, `ws:${workspaceId}:operators`, {
+        onEvent: (payload) => refreshCallCenter(qc, workspaceId, payload),
+      }, { vendors: ['centrifugo'] });
     };
 
     const leave = () => {
-      clearRetry();
-      try {
-        sub?.unsubscribe();
-      } catch {
-        /* ignore */
-      }
-      sub = null;
+      leaveChannel?.();
+      leaveChannel = null;
     };
 
-    // Visibility is used ONLY to re-heal a dropped subscription when the
-    // operator comes back — never to unsubscribe.
+    // A page brought back from the browser's back/forward cache left the
+    // channel on pagehide. Visibility never makes it leave.
     const onVisibility = () => {
-      if (document.visibilityState === 'visible' && !sub) { attempt = 0; void join(); }
+      if (document.visibilityState === 'visible') join();
     };
 
-    void join();
+    join();
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', join);
     window.addEventListener('pagehide', leave);
     return () => {
-      disposed = true;
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', join);
       window.removeEventListener('pagehide', leave);
       leave();
     };
   }, [workspaceId, qc]);
 }
-

@@ -6,7 +6,7 @@
  * Every other limit is a plain number.
  */
 import { formatToman } from '@/lib/money';
-import { rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
+import { rialFromTomanText, toAsciiDigits, tomanTextFromRial } from '@/lib/planPrice';
 
 export const AI_ALLOWANCE_LIMIT_KEY = 'included_ai_allowance_irr';
 
@@ -33,7 +33,7 @@ export function limitValueText(key: string, value: number, locale: string, isIra
  * negative amount is refused, never read as unlimited. null when invalid or empty.
  */
 export function limitOverrideValue(key: string, raw: string, isIran: boolean): number | null {
-  const trimmed = (raw ?? '').trim();
+  const trimmed = toAsciiDigits(raw ?? '').trim();
   if (trimmed === '') return null;
   if (trimmed === '-1') return -1;
   if (isTomanLimit(key, isIran)) {

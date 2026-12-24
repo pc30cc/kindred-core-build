@@ -131,7 +131,8 @@ export function useUpdateCallCenterAdminPlatform() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (patch: Partial<CallCenterPlatformSettings>) => callCenterAdminApi.updatePlatform(patch),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['call-center', 'admin'] }),
+    // Not waited for: the page notes what it saved before the settings are read again.
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['call-center', 'admin'] }); },
   });
 }
 export function useCallCenterAdminWorkspaces() {

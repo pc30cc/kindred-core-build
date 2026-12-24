@@ -380,17 +380,23 @@ export async function runDryRun(
   const toolMeta = buildToolMetadata(toolRes);
   if (requestedTools.length) decisionTimeline.push('tools_evaluated');
 
-  // Retrieval (real, but read-only)
-  const { retrieveSources } = await import('./retrieval.js');
-  const sources = routingResult.hardHandoff
-    ? []
-    : await retrieveSources(config, input.workspaceId, input.message, detectedLang || 'en', 5);
-
-  // Decision
-  const { decide } = await import('./policy.js');
+  // Retrieval (real, but read-only) and decision: what an answer to a visitor
+  // reads and decides with (previewTurn.ts).
+  const { decidePreview, loadPreviewSources, previewSourceRows } = await import('./previewTurn.js');
+  const { sources, hybridUsed } = routingResult.hardHandoff
+    ? { sources: [], hybridUsed: false }
+    : await loadPreviewSources(config, {
+        workspaceId: input.workspaceId,
+        question: input.message,
+        locale: input.visitorLocale || detectedLang || 'en',
+        pageUrl: input.pageUrl,
+      });
   const decision = routingResult.hardHandoff
     ? { action: 'handoff' as const, reason: 'routing_handoff', confidence: 0.95 }
-    : decide({ settings, question: input.message, sources });
+    : decidePreview({
+        settings, question: input.message, sources, hybridUsed,
+        topicMatched: (topicResult.detectedTopics || []).length > 0,
+      });
   decisionTimeline.push('answer_strategy_selected');
 
   // Final answer preview is left empty in dry-run (no LLM call).
@@ -407,9 +413,7 @@ export async function runDryRun(
       query: input.message,
       sourceCount: sources.length,
     },
-    selectedSources: sources.map((s) => ({
-      id: s.id, kind: s.kind, title: s.title, slug: s.slug ?? null, locale: s.locale ?? null, score: Number(s.score.toFixed(3)),
-    })),
+    selectedSources: previewSourceRows(sources),
     routingRulesMatched: routingMeta.matchedRuleIds.map((id, i) => ({
       id, name: routingMeta.matchedRuleNames[i] || id,
     })),

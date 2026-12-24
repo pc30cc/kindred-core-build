@@ -216,6 +216,18 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
         filters.push((r) => (r?.[col] ?? null) === val);
         return builder;
       },
+      neq: (col: string, val: unknown) => {
+        filters.push((r) => r?.[col] !== val);
+        return builder;
+      },
+      gt: (col: string, val: string) => {
+        filters.push((r) => r?.[col] > val);
+        return builder;
+      },
+      gte: (col: string, val: string) => {
+        filters.push((r) => r?.[col] >= val);
+        return builder;
+      },
       order: () => builder,
       limit: () => builder,
       // A real window (unlike limit()/order() above): readers that page until

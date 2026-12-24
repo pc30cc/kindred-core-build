@@ -23,7 +23,7 @@ import { API_BASE } from '@/lib/apiBase';
 
 
 export function WorkspaceRedirect() {
-  const { data: workspaces, isLoading, refetch } = useWorkspaces();
+  const { data: workspaces, isLoading, isError, refetch } = useWorkspaces();
   const { signOut, user } = useAuth();
   const { t, dir, locale } = useTranslation();
   const [provisioning, setProvisioning] = useState(false);
@@ -105,6 +105,9 @@ export function WorkspaceRedirect() {
     return <Navigate to={`/${workspaces[0].slug}${legacySuffix}${location.search}`} replace />;
   }
 
+  // The list could not be read: that says nothing about the account.
+  const loadFailed = isError && !workspaces;
+
   if (needsVerification) {
     const handleResend = async () => {
       setResending(true);
@@ -143,6 +146,7 @@ export function WorkspaceRedirect() {
                 attempted.current = false;
                 setNeedsVerification(false);
                 setError(null);
+                setAttempt((n) => n + 1);
                 refetch();
               }}
               className="w-full sm:w-auto gap-2"
@@ -173,10 +177,12 @@ export function WorkspaceRedirect() {
 
         <div className="space-y-2">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            {t('workspaceRedirect.title')}
+            {loadFailed ? t('workspaceRedirect.loadFailedTitle') : t('workspaceRedirect.title')}
           </h1>
           <p className="text-muted-foreground text-sm leading-relaxed max-w-sm mx-auto">
-            {error
+            {loadFailed
+              ? t('workspaceRedirect.connectionFailed')
+              : error
               ? t('workspaceRedirect.errorPrefix', { message: error })
               : t('workspaceRedirect.description')}
           </p>

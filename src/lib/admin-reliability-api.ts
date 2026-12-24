@@ -98,6 +98,9 @@ export async function updateSlo(
 
 export async function triggerReliabilityRollup() {
   const r = await fetch(`${API_BASE}/api/admin/reliability/rollup`, { credentials: 'include', method: 'POST' });
-  if (!r.ok) throw new Error(`Rollup failed: ${r.status}`);
+  if (!r.ok) {
+    const body = (await r.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error || `Rollup failed: ${r.status}`);
+  }
   return r.json();
 }

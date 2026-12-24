@@ -286,7 +286,7 @@ function PageJourney({
             </span>
           </div>
           {entry.landing_title && (
-            <div className="text-xs text-foreground truncate font-medium" title={entry.landing_title}>
+            <div dir="auto" className="text-xs text-foreground truncate font-medium" title={entry.landing_title}>
               {entry.landing_title}
             </div>
           )}

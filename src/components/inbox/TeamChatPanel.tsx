@@ -528,7 +528,7 @@ export default function TeamChatPanel({ openPeerId, onPeerOpened }: {
                         : <FileText className="w-4 h-4" />}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-[12px] font-medium text-foreground truncate">{att.fileName}</div>
+                      <div dir="auto" className="text-[12px] font-medium text-foreground truncate">{att.fileName}</div>
                       <div className="text-[10px] text-muted-foreground flex items-center gap-1.5">
                         <span>{humanSize(att.sizeBytes, locale)}</span>
                         <span className="opacity-40">•</span>

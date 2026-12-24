@@ -265,7 +265,7 @@ export function ConversationAssignee({
                   title={t('inbox.transferDepartmentHint')}
                 >
                   <Building2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">{d.name}</span>
+                  <span dir="auto" className="min-w-0 flex-1 truncate">{d.name}</span>
                   <span className={cn('shrink-0 text-[10px]', d.onlineCount > 0 ? 'text-success' : 'text-muted-foreground')}>
                     {t('inbox.transferDepartmentOnline', { count: String(d.onlineCount) })}
                   </span>

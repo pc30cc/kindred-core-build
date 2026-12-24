@@ -133,13 +133,13 @@ export function classifyWorkflowStep(
 }
 
 export function triggerMatchesEvent(w: WorkflowRecord, event: WorkflowEventType): boolean {
-  const t = (w.trigger_json as any) || {};
+  const t = w.trigger_json || {};
   const ev = String(t.event || t.type || '').toLowerCase();
   return ev === event;
 }
 
 function workflowConditionsMatch(w: WorkflowRecord, ctx: RuntimeEvaluationContext): boolean {
-  const t = (w.trigger_json as any) || {};
+  const t = w.trigger_json || {};
   // topic_slug on the trigger itself (common shape)
   if (t.topic_slug) {
     const want = String(t.topic_slug).toLowerCase();
@@ -200,12 +200,12 @@ export function evaluateWorkflows(
   const workflows = ctx.runtimeConfig?.workflows || [];
   if (!workflows.length) return out;
 
-  const flags = readRuntimeFlags((ctx.conversationState as any)?._metadata);
+  const flags = readRuntimeFlags(ctx.conversationState?._metadata);
   // Pass D — plannedIds is legacy; executedKeys is the source of truth.
   const plannedKeys = new Set(flags.workflowPlannedIds);
   const executedKeys = new Set<string>(
-    Array.isArray((ctx.conversationState as any)?._metadata?.ai_workflow_executed_keys)
-      ? ((ctx.conversationState as any)._metadata.ai_workflow_executed_keys as string[])
+    Array.isArray(ctx.conversationState?._metadata?.ai_workflow_executed_keys)
+      ? (ctx.conversationState._metadata.ai_workflow_executed_keys as string[])
       : [],
   );
 
@@ -288,21 +288,21 @@ export function buildWorkflowMetadata(result: WorkflowEvaluationResult) {
   return {
     matchedWorkflowIds: result.matchedWorkflowIds,
     matchedWorkflowNames: result.matchedWorkflowNames,
-    executedActions: [] as any[],
+    executedActions: [] as unknown[],
     blockedActions: result.plannedActions
-      .filter((a) => (a.payload as any)?.capability === 'blocked')
+      .filter((a) => a.payload?.capability === 'blocked')
       .map((a) => ({
         workflow_id: a.sourceId, workflow_name: a.sourceName,
-        step_index: (a.payload as any)?.step_index ?? null,
-        action_type: (a.payload as any)?.action_type ?? null,
-        reason: (a.payload as any)?.capability_reason || a.skippedReason || a.reason || null,
+        step_index: a.payload?.step_index ?? null,
+        action_type: a.payload?.action_type ?? null,
+        reason: a.payload?.capability_reason || a.skippedReason || a.reason || null,
       })),
     plannedActions: result.plannedActions.map((a) => ({
       workflow_id: a.sourceId, workflow_name: a.sourceName,
-      step_index: (a.payload as any)?.step_index ?? null,
-      step_type: (a.payload as any)?.step_type ?? null,
-      action_type: (a.payload as any)?.action_type ?? null,
-      capability: (a.payload as any)?.capability ?? null,
+      step_index: a.payload?.step_index ?? null,
+      step_type: a.payload?.step_type ?? null,
+      action_type: a.payload?.action_type ?? null,
+      capability: a.payload?.capability ?? null,
       reason: a.skippedReason || a.reason || null,
     })),
     skippedActions: result.skippedActions.map((a) => ({

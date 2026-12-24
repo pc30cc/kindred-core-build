@@ -2044,8 +2044,8 @@ async function listConversationRows(
     }
     if (c.contacts) {
       const contact = contactRowForPanel(locks, c.contacts);
-      // Read only to judge the lock: the list never carried them.
-      delete contact.phone;
+      // Read only to judge the lock: the list never carried them. The phone
+      // stays, for the Inbox's search (a locked contact has none here).
       delete contact.is_spam;
       delete contact.created_at;
       c.contacts = contact;

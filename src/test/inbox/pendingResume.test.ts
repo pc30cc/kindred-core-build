@@ -261,7 +261,7 @@ describe('ingest wiring', () => {
   });
 
   it('WhatsApp statuses (sent/delivered/read/failed) never become messages', () => {
-    expect(waNorm).toContain("const messages: any[] = Array.isArray(value?.messages) ? value.messages : [];");
+    expect(waNorm).toMatch(/const messages(: \S+)? = Array\.isArray\(value\?\.messages\) \? value\.messages : \[\];/);
     expect(waNorm).not.toContain('value?.statuses');
     // interactive/button replies are routed to the menu router, not chat content
     expect(waNorm).toContain('callback_query:');

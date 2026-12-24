@@ -104,9 +104,13 @@ describe('restricted network — AI Playground entrypoint', () => {
     expect(result.answer).toBe('hello from provider');
 
     // AI_RUNTIME_URL remained reachable and was the only AI egress from Core.
-    expect(net.runtimeHits).toEqual([`${RUNTIME_BASE}${AI_RUNTIME_ROUTES.complete}`]);
+    // The question's search vector is asked for there too, as for a visitor's.
+    expect(net.runtimeHits).toEqual([
+      `${RUNTIME_BASE}${AI_RUNTIME_ROUTES.embed}`,
+      `${RUNTIME_BASE}${AI_RUNTIME_ROUTES.complete}`,
+    ]);
     // Provider sockets originated only from the Runtime.
-    expect(net.providerHits).toHaveLength(1);
+    expect(net.providerHits).toHaveLength(2);
     // No direct provider request — and no fallback provider request either.
     expect(net.coreProviderViolations).toEqual([]);
     expect(net.otherHits).toEqual([]);

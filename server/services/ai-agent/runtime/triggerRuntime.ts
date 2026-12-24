@@ -18,6 +18,7 @@ import type { MessageTrigger } from '../runtimeConfig.js';
 import type { RuntimeEvaluationContext, RuntimeAction } from './types.js';
 import { readRuntimeFlags } from './conversationState.js';
 import { textMatchesLocale } from '../../platformRegion.js';
+import { pageAddressContains } from '../../../lib/pageAddress.js';
 
 export type TriggerEventType =
   | 'after_prechat'
@@ -95,8 +96,7 @@ function conditionsMatch(trigger: MessageTrigger, ctx: RuntimeEvaluationContext)
       case 'page_url_contains': {
         const want = String(v || '');
         if (!want) break;
-        const url = ctx.currentPageUrl || '';
-        if (!url.toLowerCase().includes(want.toLowerCase())) return { matched: false, unsupported };
+        if (!pageAddressContains(ctx.currentPageUrl, want)) return { matched: false, unsupported };
         break;
       }
       case 'confidence_below': {

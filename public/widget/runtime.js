@@ -12436,6 +12436,8 @@
   // The widget's own words, for the dashboard's live preview
   // (WidgetLivePreview.tsx), which paints with them instead of a copy.
   __gs_runtime.t = I18n.t;
+  // The panel's live preview wears the accent by the same rule (WidgetLivePreview.tsx).
+  __gs_runtime.readableAccent = Util.readableAccent;
 
   window.__gs_runtime = __gs_runtime;
 })();

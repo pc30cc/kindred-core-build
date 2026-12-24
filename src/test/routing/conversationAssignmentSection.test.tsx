@@ -260,7 +260,7 @@ describe('ConversationAssignmentSection', () => {
       expect(block().textContent).toContain('1 to 48 hours');
       // Every chat channel (migration 286); only the widget tells the visitor.
       expect(block().textContent).toContain('A conversation in which neither the visitor nor your team');
-      expect(block().textContent).toContain('in any channel (the website widget, Telegram, Bale, WhatsApp, Instagram or X), is closed automatically');
+      expect(block().textContent).toContain('in any channel (the website widget or a connected messenger), is closed automatically');
       expect(block().textContent).toContain('on the other channels nothing is sent to them. Platform support conversations follow the support workspace’s setting.');
       expect(block().textContent).toContain('The Email inbox is not affected.');
       expect(block().textContent).not.toContain('A website chat in which');
@@ -346,7 +346,7 @@ describe('ConversationAssignmentSection', () => {
       expect(block().textContent).toContain('پیش‌فرض پلتفرم: ۲۴ ساعت');
       expect(block().textContent).toContain('«گفتگو به پایان رسید»');
       expect(block().textContent).toContain('گفتگویی که در این مدت نه بازدیدکننده و نه تیم');
-      expect(block().textContent).toContain('در هر کانالی (ویجت وب‌سایت، تلگرام، بله، واتس‌اپ، اینستاگرام یا ایکس)، خودکار بسته می‌شود');
+      expect(block().textContent).toContain('در هر کانالی (ویجت وب‌سایت یا پیام‌رسان‌های متصل)، خودکار بسته می‌شود');
       expect(block().textContent).toContain('در کانال‌های دیگر چیزی برایش فرستاده نمی‌شود. گفتگوهای پشتیبانی پلتفرم از تنظیم فضای کاری پشتیبانی پیروی می‌کنند.');
       fireEvent.focus(input);
       fireEvent.change(input, { target: { value: '۱۲' } });

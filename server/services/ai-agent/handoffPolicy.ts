@@ -22,7 +22,7 @@
  * explicit request for a person is acted on at all, and every consumer
  * checks it first (runtimePolicy.decideRuntime, engine/contextStage.ts,
  * engine/runtimeDecisionStage.ts, answerStrategy.decideStrategy,
- * policy.decide). The policy only says HOW while it is on: decideHandoff()
+ * previewTurn.decidePreview). The policy only says HOW while it is on: decideHandoff()
  * runs for a request the runtime decision stage saw, and an assist attempt
  * it grants is not handed off again by decideStrategy (engine/answerStage.ts).
  * A settings write that picks a policy turns the switch on unless the same

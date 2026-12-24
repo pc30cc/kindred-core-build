@@ -39,7 +39,7 @@ export default function PrivacyRequestsPage() {
         <p className="text-sm text-muted-foreground mt-1">{t('privacy.requests.subtitle')}</p>
       </div>
 
-      <VisitorPrivacyCard workspaceId={workspace?.id} />
+      <VisitorPrivacyCard key={workspace?.id} workspaceId={workspace?.id} />
 
       <Card>
         <CardHeader>

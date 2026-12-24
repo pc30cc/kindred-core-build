@@ -190,8 +190,10 @@ export const OPERATOR_ID_METADATA_KEYS: readonly string[] = [
 
 /**
  * How the AI came to an answer (ai-agent/responder.ts, limitHandoff.ts): the
- * team's own records (the run, the model, the articles used, a used-up
- * allowance). The visitor gets the answer; the widget reads none of these.
+ * team's own records (the run, the articles used, a used-up allowance; the
+ * model on older rows, which new AI messages are stored without:
+ * services/ai/modelNames.ts). The visitor gets the answer; the widget reads
+ * none of these.
  */
 const AI_INTERNAL_METADATA_KEYS: readonly string[] = [
   'run_id', 'provider', 'model', 'confidence', 'kb_article_ids', 'qna_ids', 'mode',
@@ -215,14 +217,16 @@ function notAVisitorName(key: string, value: unknown): boolean {
 
 /**
  * A message's metadata as the visitor gets it: without
- * OPERATOR_ID_METADATA_KEYS and AI_INTERNAL_METADATA_KEYS, and without a name key that holds no name
- * (above). The same object when nothing goes (so such a row answers exactly
- * as it always did), else a shallow copy, keys in their order.
+ * OPERATOR_ID_METADATA_KEYS and AI_INTERNAL_METADATA_KEYS, and without a name
+ * key that holds no name (above). The same object when nothing goes (so such a
+ * row answers exactly as it always did), else a shallow copy, keys in their
+ * order.
  */
 export function visitorMessageMetadata<T>(metadata: T): T {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return metadata;
   const meta = metadata as Record<string, unknown>;
-  const drop = (key: string) => OPERATOR_ID_METADATA_KEYS.includes(key) || AI_INTERNAL_METADATA_KEYS.includes(key) || notAVisitorName(key, meta[key]);
+  const drop = (key: string) => OPERATOR_ID_METADATA_KEYS.includes(key) || AI_INTERNAL_METADATA_KEYS.includes(key)
+    || notAVisitorName(key, meta[key]);
   if (!Object.keys(meta).some(drop)) return metadata;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(meta)) {

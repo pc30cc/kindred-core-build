@@ -31,6 +31,8 @@ export interface ResolvedWidgetUrls {
   bootstrapUrl: string;
   /** True when one of the base URLs is missing/falling back to a default. */
   hasMissing: boolean;
+  /** True when `apiBase` is only the placeholder: a snippet with it works on no site. */
+  apiMissing: boolean;
   /** Origins that disagree (e.g. loader vs asset on different hosts). */
   mismatches: WidgetMismatch[];
 }
@@ -126,6 +128,7 @@ export function resolveWidgetUrls(
     stylesheetUrl,
     bootstrapUrl,
     hasMissing,
+    apiMissing: !api,
     mismatches,
   };
 }

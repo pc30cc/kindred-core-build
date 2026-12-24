@@ -136,6 +136,15 @@ describe('a batch whose worker is gone', () => {
     expect(batch()).toMatchObject({ status, last_error: null });
   });
 
+  it('that was only slow stops at its next case and leaves the end that was written', async () => {
+    given(3);
+    h.onRun = () => { Object.assign(batch(), { status: 'failed', last_error: 'worker_lost: gone' }); };
+    expect(await runRegressionBatch(CONFIG, 'batch-1')).toMatchObject({ total: 1 });
+    expect(h.runs).toBe(1);
+    expect(batch()).toMatchObject({ status: 'failed', last_error: 'worker_lost: gone' });
+    expect(h.alerts).toEqual([]);
+  });
+
   it('a failed sweep says so', async () => {
     h.db.failing.add('ai_agent_regression_batches');
     await expect(failAbandonedBatches(fakeServiceClient(h.db) as never)).rejects.toThrow('unavailable');

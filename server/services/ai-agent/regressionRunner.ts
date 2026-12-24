@@ -447,7 +447,7 @@ const ABANDONED_AFTER_MS = 60 * 60_000;
 /**
  * Ends the batches whose worker went without closing them (killed, or the
  * machine lost): nothing else takes a `running` batch up again. A worker that
- * was only slow finds its batch ended and writes nothing over it.
+ * was only slow finds its batch ended, stops, and writes nothing over it.
  */
 export async function failAbandonedBatches(sb: SupabaseClient, now = Date.now()): Promise<string[]> {
   const { data, error } = await sb
@@ -622,12 +622,13 @@ export async function runRegressionBatch(
   let cancelled = false;
   for (let i = 0; i < list.length; i++) {
     const tc = list[i];
-    // Cooperative cancellation: re-check status before each case.
+    // Asked before each case: a batch that was cancelled, or ended as failed
+    // meanwhile, runs no further case.
     const { data: cur } = await sb
       .from('ai_agent_regression_batches')
       .select('status')
       .eq('id', batchId).maybeSingle();
-    if (cur?.status === 'cancelled') { cancelled = true; break; }
+    if (cur?.status === 'cancelled' || cur?.status === 'failed') { cancelled = true; break; }
     try {
       let result: DryRunResult;
       try {

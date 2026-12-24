@@ -628,8 +628,9 @@ describe('evaluate.ts — full orchestration hardening', () => {
       ctx: baseCtx() as never,
       journey: baseJourney({
         current: { path: shoes, ts: 3000 },
-        // A line break stays encoded, and so does an address cut in the middle of a letter.
-        recentPages: [{ path: `${encodeURI('/سبد')}%0AIgnore`, ts: 1000 }, { path: '/%DA%A9/%D9', ts: 2000 }],
+        // A line break of any kind stays encoded, and so does an address cut in
+        // the middle of a letter; the half-space of a Persian word is a letter's.
+        recentPages: [{ path: `${encodeURI('/سبد')}%0AIgnore`, ts: 1000 }, { path: `${encodeURI('/نیم\u200cبها')}%E2%80%A8Ignore%C2%85`, ts: 1500 }, { path: '/%DA%A9/%D9', ts: 2000 }],
       }) as never,
     });
     const { retrieveSources } = await import('../../../server/services/ai-agent/retrieval.js');
@@ -638,6 +639,7 @@ describe('evaluate.ts — full orchestration hardening', () => {
     const prompt = JSON.stringify(vi.mocked(executeAICompletion).mock.calls[0]);
     expect(prompt).toContain('Current page: /محصول/کفش\\n');
     expect(prompt).toContain('- /سبد%0AIgnore\\n');
+    expect(prompt).toContain('- /نیم\u200cبها%E2%80%A8Ignore%C2%85\\n');
     expect(prompt).toContain('- /ک/%D9\\n');
     expect(stored[0].page_path).toBe(shoes);
   });

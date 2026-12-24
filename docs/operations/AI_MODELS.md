@@ -32,7 +32,8 @@ caller (engine turn, Say-now, operator assist, playground, KB worker, …)
 
 - **Core decides, the AI Runtime executes.** The runtime stays stateless and
   makes one attempt per call (plus its own same-model retries on 408/429/5xx
-  inside its 28 s budget). It never chooses a model.
+  inside its 28 s budget, or the background call's wait, below). It never
+  chooses a model.
 - **One loop per logical request.** A replay of the same `requestId` returns the
   first loop's outcome; nothing is called or logged twice.
 - **One `ai_usage_logs` row per logical call**: on success with the provider
@@ -58,7 +59,8 @@ for the platform chain, `failover` and per-entry `capabilities`):
 3. **Platform chain** (`source: 'platform_chain'`, migration 307):
    `app_runtime_config.ai_model_routing` over the catalog, through a
    per-process snapshot (`server/services/ai/catalog.ts`: 15 s, dropped at once
-   by cache scopes `ai` and `all` on every node). An entry is kept only when
+   by cache scopes `ai` and `all` on every node; a read that fails leaves it in
+   use and is repeated after 2 s). An entry is kept only when
    its provider is enabled and its key decrypts, the model is enabled
    (`selectable`) and not retired (a suggestion's shutdown day counts), it is
    not dead or cooling in `ai_model_health`, and, under ENFORCED, it has an
@@ -103,9 +105,14 @@ its deadlines replace both rows', its attempt cap applies to interactive calls,
 and background calls keep at least their own cap (4).
 
 - Each attempt gets a Core-side timeout of `min(45 s, deadline − elapsed)`
-  (`runtimeComplete(…, {timeoutMs})`); nothing changes on the wire. A Core
-  abort leaves the runtime's provider call to finish on its own (the provider
-  may bill the platform; the customer is not charged).
+  (`runtimeComplete(…, {timeoutMs})`). An interactive attempt says nothing of
+  it on the wire: the runtime keeps its realtime limits (12 s a provider
+  request, 28 s in all), so a hung model leaves time for the next one. A
+  background attempt sends it (`timeoutMs` beside `request`): one provider
+  request may take all of it (a whole article takes longer than 12 s), and the
+  runtime stops when Core does. An older runtime ignores the field. An
+  interactive Core abort leaves the runtime's provider call to finish on its
+  own (the provider may bill the platform; the customer is not charged).
 - No new attempt starts with less than 3 s left.
 - Overrides (bounded env ints): `AI_FAILOVER_INTERACTIVE_MAX_ATTEMPTS`,
   `AI_FAILOVER_INTERACTIVE_DEADLINE_MS`, `AI_FAILOVER_BACKGROUND_MAX_ATTEMPTS`,
@@ -121,15 +128,15 @@ code sends only a message, so message heuristics are the last resort.
 |---|---|---|---|
 | `model_unavailable` | 404, 410; 400/403 "model … not found / does not exist / decommissioned / deprecated / no access" | yes, next entry | model **dead 6 h** |
 | `model_incompatible` | 400 `unsupported_parameter` / `unsupported_value` (after the runtime's one re-shape) | yes | model dead 6 h |
-| `auth` | 401; a 403 not about a model; a 400 "API key not valid" (Gemini `INVALID_ARGUMENT` / `API_KEY_INVALID`) | yes, **skipping every remaining entry of that provider** | provider cooling 10 min |
-| `provider_quota` | 402; 429 `insufficient_quota`; "insufficient credits"; a 400/403 "credit balance is too low" (Anthropic) | yes, skipping the provider | provider cooling 15 min |
-| `rate_limited` | 429 after the runtime's own retries | yes | model cooling 60 s |
+| `auth` | 401; a 403 not about a model; a 400 "API key not valid / expired / not found" (Gemini, whose `error.details` give the reason `API_KEY_INVALID`) | yes, **skipping every remaining entry of that provider** | provider cooling 10 min |
+| `provider_quota` | 402; 429 `insufficient_quota`; "insufficient credits"; a 400/403 "credit balance is too low" (Anthropic); Gemini's `RESOURCE_EXHAUSTED` for a limit per day, used-up prepaid credit or a spending cap | yes, skipping the provider | provider cooling 15 min |
+| `rate_limited` | 429 after the runtime's own retries; any other `RESOURCE_EXHAUSTED` (Gemini's limits per minute speak of "your current quota" too) | yes | model cooling 60 s |
 | `overloaded` | 500-504, 529, `overloaded_error`, Gemini `UNAVAILABLE` | yes | 3 failures in 2 min → cooling 60 s |
 | `timeout` / `network` | runtime budget, connection errors, Core per-attempt abort | yes | 2 failures in 2 min → cooling 60 s |
 | `unsupported_provider` | a vendor newer than the deployed runtime | yes, skipping the provider | none |
 | `unpriced` | ENFORCED, no open rate card: **skipped before any provider call** | yes | none (does not burn the provider) |
 | `bad_request` | any other 400/422, context length | **no** | none |
-| `content_filter` | safety block | **no** | none |
+| `content_filter` | safety block; a 403 "your input was flagged" (OpenRouter's moderation, one message) | **no** | none |
 | infrastructure | `runtime_not_configured`, `runtime_unreachable`, `runtime_unauthorized`, `contract_mismatch`, `invalid_request`, `internal_error` | **no** (another model cannot help) | none |
 | billing | any `AiBillingError` (`ai_allowance_exhausted`, `billing_rate_not_configured`, …) | **no**, it propagates | none |
 | `unknown` | an old runtime's `provider_error` the heuristics could not place | yes (any answer beats none) | counted as overloaded |
@@ -230,6 +237,12 @@ recorded at all: it says nothing about the platform's health.
   When no model of the route is priced the call fails with
   `billing_rate_not_configured` before any provider call.
 
+- **Cached input.** The part of a prompt the provider served from its cache
+  (`AIResponse.cachedInputTokens`, read from OpenAI-compatible and Gemini
+  usage) is its own component, `CACHED_INPUT_TOKENS`, at the card's cached
+  price; a card without one prices it as input. Gemini's thinking tokens are
+  output, as Gemini bills them.
+
 ## AI Runtime contract additions (contract still `'1'`)
 
 - Error payload: optional `providerStatus`, `providerCode`, `errorClass`. An old
@@ -256,6 +269,9 @@ recorded at all: it says nothing about the platform's health.
   `temperature`. When OpenAI still answers 400 `unsupported_parameter` /
   `unsupported_value` naming `max_tokens`, `temperature` or
   `reasoning_effort`, the runtime re-shapes **once** inside the same call.
+- **Room for hidden reasoning**: those models and Gemini's thinking ones (2.5
+  and later) spend the output cap on reasoning first, so the caller's cap is
+  the visible answer's and 2,048 tokens are added (2,500 at least).
 
 ## Rollout
 
@@ -398,7 +414,8 @@ whenever the head is on that provider) becomes its `model`. Only `model` is
 written: the provider, the plaintext key and the row's shape stay as they
 are, and no new plaintext key is ever written. The save's answer and audit
 row say what happened (`updated`, `unchanged`, `no_legacy_row`,
-`no_legacy_provider_in_chain`). The KB worker passes the master key into its
+`no_legacy_provider_in_chain`, `failed`: the routing is saved, the row is as
+it was; save again). The KB worker passes the master key into its
 hand-built config, and the AI-calling workers (`intelligence`,
 `regression-runner`) listen on the cache bus (one connection each), so a
 change reaches them at once.

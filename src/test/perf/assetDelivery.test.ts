@@ -82,7 +82,7 @@ describe('service worker', () => {
   it('is built with the core-only precache list and the build helpers', () => {
     const config = read('vite.config.ts');
     expect(config).toContain('pwaBuild(),');
-    expect(config).toContain('bootHints(),');
+    expect(config).toContain('bootHints(brand),');
     expect(config).toContain('precompress(),');
     expect(config).toMatch(/manualChunks: \(id, meta\) => .*vendorChunk\(id, meta\)/);
     // Page files are not downloaded at install: they are listed apart.
@@ -107,7 +107,12 @@ describe('service worker', () => {
       put: vi.fn(async (url: string, response: unknown) => {
         stored.set(url, response);
       }),
-      addAll: vi.fn(async () => {}),
+      // All or nothing, as the browser's.
+      addAll: vi.fn(async (urls: string[]) => {
+        const answers = await Promise.all(urls.map((url) => fetch(url)));
+        if (answers.some((answer) => !answer.ok)) throw new TypeError('Request failed');
+        answers.forEach((answer) => stored.set(answer.url, answer));
+      }),
     };
     let inFlight = 0;
     let maxInFlight = 0;
@@ -151,6 +156,20 @@ describe('service worker', () => {
     worker.listeners.message({ data: 'WARM_CACHE', waitUntil: (promise: Promise<unknown>) => { done = promise; } });
     await done;
     expect(worker.fetch).toHaveBeenCalledTimes(lazy.length - 1);
+  });
+
+  it('installs only with every file the app starts with, so a worker that takes over can always open it offline', async () => {
+    const install = async (failing: string[]) => {
+      const worker = startWorker({ precache: ['/', '/index.html', '/assets/index-abc.js'], failing });
+      let installed: Promise<unknown> = Promise.resolve();
+      worker.listeners.install({ waitUntil: (promise: Promise<unknown>) => { installed = promise; } });
+      const outcome = await installed.then(() => 'installed', () => 'failed');
+      return { outcome, cached: [...worker.stored.keys()] };
+    };
+    expect(await install([])).toEqual({ outcome: 'installed', cached: ['/', '/index.html', '/assets/index-abc.js'] });
+    // The browser keeps the worker it has, with that one's cache, and installs
+    // this one again at its next check: only a failed install is tried again.
+    expect(await install(['/assets/index-abc.js'])).toEqual({ outcome: 'failed', cached: [] });
   });
 
   it('still applies an update only when the client asks for it', () => {

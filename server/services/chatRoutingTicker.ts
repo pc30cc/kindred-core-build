@@ -89,8 +89,9 @@ export async function runChatRoutingOnce(config: ServerConfig): Promise<ChatRout
     const rows = (Array.isArray(data) ? data : data ? [data] : []) as DueRow[];
     if (!rows.length) return pass;
     const cache = createRoutingCache();
-    // A workspace where nobody was online for its oldest waiting chat has
-    // nobody for the next ones either this pass.
+    // A workspace where nobody of the whole team was online for one waiting
+    // chat has nobody for the next ones either this pass. A chat that only its
+    // department may take says nothing about the others.
     const nobodyOnline = new Set<string>();
 
     for (const row of rows) {
@@ -103,7 +104,7 @@ export async function runChatRoutingOnce(config: ServerConfig): Promise<ChatRout
         if (nobodyOnline.has(row.due_workspace_id)) continue;
         pass.waiting++;
         const r = await routeConversationToOperator(config, args, { cache, fromTicker: true });
-        if (r.outcome === 'no_eligible_agent') nobodyOnline.add(row.due_workspace_id);
+        if (r.outcome === 'no_eligible_agent' && !r.departmentPoolOnly) nobodyOnline.add(row.due_workspace_id);
         if (r.assignedTo && r.outcome.startsWith('assigned_')) pass.assigned++;
       } else if (row.due_kind === 'timeout' && row.due_assignee) {
         pass.timeout++;

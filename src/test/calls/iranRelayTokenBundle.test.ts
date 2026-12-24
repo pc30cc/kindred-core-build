@@ -65,6 +65,9 @@ const { resetTrustedProxyCache } = await import('../../../server/utils/clientIp.
 const MASTER = 'b'.repeat(64);
 const SECRET = 'webyar-test-secret-48-characters-long-0123456789';
 const CALL_ID = '6f1c2d3e-4b5a-4978-8c6d-0e1f2a3b4c5d';
+const OTHER_CALL_ID = '7a2b3c4d-5e6f-4a1b-9c2d-3e4f5a6b7c8d';
+const MEMBER_ID = '0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e';
+const OTHER_MEMBER_ID = '1c2d3e4f-5a6b-4c7d-9e8f-0a1b2c3d4e5f';
 const RELAY = 'turn:203.0.113.7:3478?transport=udp';
 const config = { pluginSecretsMasterKey: MASTER } as never;
 const NOW = Date.UTC(2026, 10, 4, 12, 0, 0);
@@ -319,14 +322,50 @@ describe('minted credentials', () => {
     }
   });
 
-  /** The relay's log and any packet capture see the username. */
-  it('name neither the call nor anyone in it, and differ on every token', async () => {
+  /** coturn counts `user-quota` by the username without the expiry in front. */
+  const holder = (username: string | null) => String(username).split(':')[1];
+  const nameFor = async (callId: string, memberId?: string) =>
+    holder((await buildTokenNetworkBundle(config, callId, 600, viaCloudflare('IR'), memberId)).turn.username);
+
+  it('of one caller share one name, so asking for more tokens is no bigger share of the relay', async () => {
     h.rows.set('call_rtc_endpoints', relayRow());
-    const a = (await buildTokenNetworkBundle(config, CALL_ID, 600, viaCloudflare('IR'))).turn.username as string;
-    const b = (await buildTokenNetworkBundle(config, CALL_ID, 600, viaCloudflare('IR'))).turn.username as string;
-    expect(a).not.toContain(CALL_ID);
-    expect(a).not.toContain('call');
-    expect(a).not.toBe(b);
+    const first = await nameFor(CALL_ID);
+    vi.setSystemTime(NOW + 90_000);
+    expect(await nameFor(CALL_ID)).toBe(first);
+
+    // A member's share is theirs across the calls they place one after another.
+    const member = await nameFor(CALL_ID, MEMBER_ID);
+    expect(await nameFor(OTHER_CALL_ID, MEMBER_ID)).toBe(member);
+  });
+
+  it('of two callers have two names: the visitor and the member, two members, two calls', async () => {
+    h.rows.set('call_rtc_endpoints', relayRow());
+    const names = [
+      await nameFor(CALL_ID), await nameFor(OTHER_CALL_ID),
+      await nameFor(CALL_ID, MEMBER_ID), await nameFor(CALL_ID, OTHER_MEMBER_ID),
+    ];
+    expect(new Set(names).size).toBe(4);
+  });
+
+  it('of a member on the shared token route carry that member\'s name', async () => {
+    h.rows.set('call_rtc_endpoints', relayRow());
+    const session = { id: CALL_ID, workspace_id: 'w-1', provider: 'livekit' as const, provider_room_id: 'room-1' };
+    const answer = await issueParticipantToken(config, session, {
+      participantType: 'internal', participantId: MEMBER_ID, displayName: undefined, req: viaCloudflare('IR'),
+    });
+    const turn = answer.body.turn as { username: string };
+    expect(holder(turn.username)).toBe(await nameFor(OTHER_CALL_ID, MEMBER_ID));
+  });
+
+  /** The relay's log and any packet capture see the username. */
+  it('name neither the call nor anyone in it, and follow nobody past the day', async () => {
+    h.rows.set('call_rtc_endpoints', relayRow());
+    const today = await nameFor(CALL_ID, MEMBER_ID);
+    expect(today).toMatch(/^r[0-9a-f]{16}$/);
+    expect(MEMBER_ID.replace(/-/g, '')).not.toContain(today.slice(1));
+    expect(CALL_ID.replace(/-/g, '')).not.toContain(today.slice(1));
+    vi.setSystemTime(NOW + 24 * 3_600_000);
+    expect(await nameFor(CALL_ID, MEMBER_ID)).not.toBe(today);
   });
 });
 

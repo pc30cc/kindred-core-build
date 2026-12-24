@@ -198,9 +198,10 @@ do not amend the invariant.
 6a. **No single failed request decides for a whole panel session.** A
    negotiation that failed is not remembered; subscribers go through
    `keepSubscribed`, which asks again (2 to 60 seconds) and moves to the
-   transport the server names when the policy epoch changes. While no push
-   channel is open, the Inbox's lists (30 s) and open thread (15 s) are read on
-   a timer.
+   transport the server names, both ways, within 30 seconds: when the policy
+   epoch changes (a lock, a failover) or the policy answer names another vendor
+   than the tab has (a saved change). While no push channel is open, the Inbox's
+   lists (30 s) and open thread (15 s) are read on a timer.
 7. **No Edge Functions.** All backend logic runs in the Express server
    under `server/`. See `.lovable/memory/features/architecture.md`.
 8. **No widget state waits without an end.** What the visitor writes is held

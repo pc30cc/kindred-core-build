@@ -233,6 +233,10 @@
               authRecoveries = 0;
               return true;
             }
+            // The platform was moved off Centrifugo (a lock, a failover, a
+            // saved change): the chat polls. A Centrifugo that is only down is tried again.
+            var use = data && data.effective_policy && data.effective_policy.effective_provider;
+            if (data && data.vendor && data.vendor !== 'centrifugo' && (data.source === 'global_default' || data.source === 'disabled' || (use && use !== 'centrifugo'))) { stopOnAuthFailure('other_transport'); return 'auth_failed'; }
             return false;
           }, function () { return false; });
         })

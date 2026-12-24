@@ -180,7 +180,7 @@ export async function loadLiveKitConfig(
     .eq('key', RUNTIME_KEY)
     .maybeSingle();
   if (error) {
-    if (opts.strict) throw new Error(error.message);
+    if (opts.strict) throw new Error(`LiveKit settings could not be read: ${error.message}`);
     console.warn('[calls] the LiveKit settings could not be read:', error.message);
     return cache?.value ?? { ...DEFAULT_LIVEKIT_CONFIG };
   }

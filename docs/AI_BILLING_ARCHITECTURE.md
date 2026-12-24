@@ -73,7 +73,12 @@ workspace_ai_wallets
    reserves an estimate before the first billable step (sized from the route's
    first priced model), tops it up before a failover attempt
    (`ensureBudgetForAttempt` → `ensureBudgetForNextStep`, in customer-charge
-   IRR), and the reservation is consumed by settlement.
+   IRR), and the reservation is consumed by settlement. The charge leaves the
+   lot and its hold once and only the unused rest is released, so a lot's
+   `reserved_amount` is always the sum its open reservations hold (415b).
+   Credit whose time ends under a hold stays until the last hold is gone; what
+   is left then expires with an `EXPIRATION` entry, as in `ai_expire_lots`, so
+   the ledger adds up to the balance.
 5. **Refund routing is deterministic.** Consumption from purchased balance
    refunds to purchased balance; consumption from a still-active plan allowance
    refunds to that allowance; if the original allowance already expired a

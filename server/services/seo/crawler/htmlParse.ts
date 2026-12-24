@@ -8,9 +8,10 @@
  * The page is somebody else's and one worker reads every workspace's pages:
  * nothing here may look through the page again for each tag it holds.
  */
-import { elements, lastMatch, removeElements, replaceTags, startTags, stripTags } from '../../../../shared/markupScan.js';
-
-const NOT_TEXT = ['script', 'style', 'noscript', 'template'];
+import {
+  attributesOf, decodeEntities, elements, removeElements, replaceTags, splitPage, startTags, stripTags,
+} from '../../../../shared/markupScan.js';
+import { declaredLang, linkBase } from '../../ai-agent/crawler/extractText.js';
 
 export interface ParsedLink {
   href: string;
@@ -48,46 +49,23 @@ export interface ParsedPage {
   htmlSizeBytes: number;
 }
 
-type ReadAttr = 'name' | 'property' | 'content' | 'href' | 'rel' | 'src' | 'data-src' | 'alt';
+type Attributes = Map<string, string>;
 
-const quotedAttr = (name: ReadAttr) => new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i');
-const ATTR: Record<ReadAttr, RegExp> = {
-  name: quotedAttr('name'), property: quotedAttr('property'), content: quotedAttr('content'), href: quotedAttr('href'),
-  rel: quotedAttr('rel'), src: quotedAttr('src'), 'data-src': quotedAttr('data-src'), alt: quotedAttr('alt'),
-};
-
-function firstAttr(tag: string, name: ReadAttr): string | null {
-  const m = ATTR[name].exec(tag);
-  if (!m) return null;
-  return (m[2] ?? m[3] ?? '').trim();
+/** What a meta tag is about, in lower case; one tag may carry both names (`name="twitter:title" property="og:title"`). */
+function metaNames(meta: Attributes): string[] {
+  return [meta.get('name') ?? '', meta.get('property') ?? ''].map((name) => name.trim().toLowerCase());
 }
 
-function decodeEntities(s: string): string {
-  return s
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-}
-
-function metaContent(metas: string[], wanted: string): string | null {
-  for (const tag of metas) {
-    const name = (firstAttr(tag, 'name') || firstAttr(tag, 'property') || '').toLowerCase();
-    if (name === wanted) {
-      const content = firstAttr(tag, 'content');
-      if (content !== null) return decodeEntities(content).trim();
-    }
-  }
-  return null;
+function metaContent(metas: Attributes[], wanted: string): string | null {
+  return metas.find((meta) => metaNames(meta).includes(wanted) && meta.has('content'))?.get('content')?.trim() ?? null;
 }
 
 /** `<meta charset="utf-8">`, or the charset an older `http-equiv="content-type"` names in its content. */
-function declaredCharset(metas: string[]): string | null {
-  for (const tag of metas) {
-    const m = lastMatch(tag, /\bcharset\s*=\s*("([^"]+)"|'([^']+)'|([a-zA-Z0-9_-]+))/gi);
-    if (m) return (m[2] || m[3] || m[4]).toLowerCase();
+function declaredCharset(metas: Attributes[]): string | null {
+  for (const meta of metas) {
+    const older = meta.get('http-equiv')?.toLowerCase() === 'content-type' ? meta.get('content') : undefined;
+    const charset = meta.get('charset') || /\bcharset\s*=\s*["']?([\w-]+)/i.exec(older ?? '')?.[1];
+    if (charset) return charset.trim().toLowerCase();
   }
   return null;
 }
@@ -99,66 +77,66 @@ function plainText(html: string): string {
 export function parseHtml(html: string, baseUrl: string): ParsedPage {
   const htmlSizeBytes = Buffer.byteLength(html, 'utf8');
 
-  const [titleElement] = elements(html, 'title');
+  const { markup, scripts } = splitPage(html);
+  const base = linkBase(markup, baseUrl);
+
+  const [titleElement] = elements(markup, 'title');
   const title = titleElement ? plainText(titleElement.inner).slice(0, 500) || null : null;
 
-  const metas = [...startTags(html, 'meta')];
+  const metas = Array.from(startTags(markup, 'meta'), attributesOf);
   const metaDescription = metaContent(metas, 'description');
   const metaRobots = metaContent(metas, 'robots');
 
   let canonicalUrl: string | null = null;
-  for (const attrs of startTags(html, 'link')) {
-    if (!/\brel\s*=\s*("canonical"|'canonical')/i.test(attrs)) continue;
-    const href = firstAttr(attrs, 'href');
+  for (const tag of startTags(markup, 'link')) {
+    const attrs = attributesOf(tag);
+    if (!attrs.get('rel')?.toLowerCase().split(/\s+/).includes('canonical')) continue;
+    const href = attrs.get('href')?.trim();
     if (href) {
-      try { canonicalUrl = new URL(href, baseUrl).toString(); } catch { canonicalUrl = href; }
+      try { canonicalUrl = new URL(href, base).toString(); } catch { canonicalUrl = href; }
     }
     break;
   }
 
   let lang: string | null = null;
-  for (const attrs of startTags(html, 'html')) {
-    const m = lastMatch(attrs, /\blang\s*=\s*("([^"]+)"|'([^']+)')/gi);
-    if (!m) continue;
-    lang = (m[2] || m[3]).toLowerCase().slice(0, 12);
-    break;
+  for (const tag of startTags(markup, 'html')) {
+    lang = declaredLang(tag)?.slice(0, 12) ?? null;
+    if (lang) break;
   }
 
   const charset = declaredCharset(metas);
 
-  const h1Elements = [...elements(html, 'h1')];
+  const h1Elements = [...elements(markup, 'h1')];
   const h1Count = h1Elements.length;
   const h1 = h1Count > 0 ? plainText(stripTags(h1Elements[0].inner, ' ')).slice(0, 500) || null : null;
-  const h2Count = [...startTags(html, 'h2')].length;
+  const h2Count = [...startTags(markup, 'h2')].length;
 
-  // Links — collected before stripping any blocks.
   const links: ParsedLink[] = [];
-  for (const { attrs, inner } of elements(html, 'a')) {
-    const href = firstAttr(attrs, 'href');
+  for (const { attrs: tag, inner } of elements(markup, 'a')) {
+    const attrs = attributesOf(tag);
+    const href = attrs.get('href')?.trim();
     if (!href) continue;
     if (href.startsWith('#') || /^(mailto|tel|javascript):/i.test(href)) continue;
     let resolved: string;
-    try { resolved = new URL(href, baseUrl).toString(); } catch { continue; }
+    try { resolved = new URL(href, base).toString(); } catch { continue; }
     const anchorText = plainText(stripTags(inner, ' ')).slice(0, 300);
-    const rel = firstAttr(attrs, 'rel');
-    links.push({ href: resolved, anchorText, rel: rel ? rel.toLowerCase() : null });
+    links.push({ href: resolved, anchorText, rel: attrs.get('rel')?.trim().toLowerCase() || null });
   }
 
   // Images.
   const images: ParsedImage[] = [];
-  for (const attrs of startTags(html, 'img')) {
-    const src = firstAttr(attrs, 'src') || firstAttr(attrs, 'data-src') || '';
-    const alt = firstAttr(attrs, 'alt');
-    images.push({ src, hasAlt: alt !== null && alt.trim().length > 0 });
+  for (const tag of startTags(markup, 'img')) {
+    const attrs = attributesOf(tag);
+    images.push({ src: (attrs.get('src') || attrs.get('data-src') || '').trim(), hasAlt: !!attrs.get('alt')?.trim() });
   }
 
-  const hasOpenGraph = metas.some((attrs) => /\bproperty\s*=\s*("|')og:/i.test(attrs));
-  const hasTwitterCard = metas.some((attrs) => /\bname\s*=\s*("|')twitter:card/i.test(attrs));
+  const hasOpenGraph = metas.some((meta) => metaNames(meta).some((name) => name.startsWith('og:')));
+  const hasTwitterCard = metas.some((meta) => metaNames(meta).includes('twitter:card'));
 
-  const structuredData = extractStructuredData(html);
+  const structuredData = extractStructuredData(scripts);
 
-  // Word count from visible text (script/style/template stripped, tags removed).
-  const text = plainText(replaceTags(removeElements(html, NOT_TEXT, ' '), () => ' '));
+  // Word count from visible text.
+  const text = plainText(replaceTags(removeElements(markup, ['noscript'], ' '), () => ' '));
   const wordCount = text ? text.split(' ').filter(Boolean).length : 0;
 
   return {
@@ -183,13 +161,13 @@ export function parseHtml(html: string, baseUrl: string): ParsedPage {
 
 const MAX_STRUCTURED_DATA_BLOCKS = 20;
 
-function extractStructuredData(html: string): StructuredDataResult {
+function extractStructuredData(scripts: { attrs: string; inner: string }[]): StructuredDataResult {
   const types = new Set<string>();
   const errors: string[] = [];
   let count = 0;
-  const isJsonLd = (attrs: string) => /\btype\s*=\s*("application\/ld\+json"|'application\/ld\+json')/i.test(attrs);
-  for (const { inner } of elements(html, 'script', isJsonLd)) {
+  for (const { attrs, inner } of scripts) {
     if (count >= MAX_STRUCTURED_DATA_BLOCKS) break;
+    if (attributesOf(attrs).get('type')?.trim().toLowerCase() !== 'application/ld+json') continue;
     count++;
     const raw = inner.trim();
     if (!raw) continue;

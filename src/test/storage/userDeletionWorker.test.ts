@@ -40,12 +40,15 @@ const WS_B = '33333333-3333-3333-3333-333333333333';
 const JOB_1 = '77777777-7777-7777-7777-777777777771';
 const ACTOR = '99999999-9999-9999-9999-999999999999';
 
-const { runScopeCleanupTickMock, userStorageScopesMock, resolveOwnerCdnMock, purgeOwnerFromCdnMock } = vi.hoisted(() => ({
+const { runScopeCleanupTickMock, userStorageScopesMock, resolveOwnerCdnMock, purgeOwnerFromCdnMock, disconnectMemberMock } = vi.hoisted(() => ({
   runScopeCleanupTickMock: vi.fn(),
   userStorageScopesMock: vi.fn(),
   resolveOwnerCdnMock: vi.fn(async () => ({ provider: 'bunny', apiKey: 'k', hostname: 'cdn.example.com' })),
   purgeOwnerFromCdnMock: vi.fn(async () => ({ ok: true as const, url: 'https://cdn.example.com/x*' })),
+  disconnectMemberMock: vi.fn(async () => true),
 }));
+
+vi.mock('../../../server/services/realtime/memberConnections.js', () => ({ disconnectMember: disconnectMemberMock }));
 
 vi.mock('../../../server/services/cdn/ownerPurge.js', () => ({
   resolveOwnerCdn: resolveOwnerCdnMock,
@@ -922,6 +925,25 @@ describe('CDN cache purge after the account purge', () => {
     await flush();
 
     expect(purgeOwnerFromCdnMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('the realtime connections of a deleted account', () => {
+  it.each([
+    ['are closed once the account is purged', { data: { deleted_user_id: USER_A }, error: null }, [[{}, USER_A]]],
+    ['stay while the purge has not succeeded', { data: null, error: { message: 'statement timeout' } }, []],
+  ])('%s', async (_name, purge, closed) => {
+    const job = baseJob({ status: 'purging_user' });
+    db.user_deletion_jobs = [job as unknown as Row];
+    db.profiles = [{ id: USER_A }];
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    rpcHandlers.admin_delete_user = () => purge;
+    disconnectMemberMock.mockClear();
+
+    workerMod.startUserDeletionWorker({} as never);
+    await flush();
+
+    expect(disconnectMemberMock.mock.calls).toEqual(closed);
   });
 });
 

@@ -29,6 +29,8 @@ import { getServiceClient } from '../supabase.js';
 import { recordAuditAndEvent } from './conversationEvents.js';
 import { publishOperatorEvent } from './realtime/publish.js';
 import { endConversationThread } from './conversationLifecycle.js';
+import { queueTranscript } from './notificationEmail/producers.js';
+import { onSupportConversationChanged } from './platformSupport/changes.js';
 
 export type PostSendAction = 'none' | 'wait_for_customer' | 'resolve';
 
@@ -138,7 +140,14 @@ export async function applyPostSendAction(
     // 2026-10-24; services/conversationClosedNotice.ts).
     if (action === 'resolve') {
       await endConversationThread(config, { workspaceId, conversationId });
+      // As for a resolve from the Inbox (conversations.ts, PATCH): the
+      // transcript, when the platform sends it.
+      void queueTranscript(config, { conversationId, workspaceId, actorId }).catch((err: unknown) => {
+        console.error('[conversationPostSend] transcript queue failed:', err);
+      });
     }
+    // A platform-support conversation: the person who asked sees its state.
+    void onSupportConversationChanged(config, { workspaceId, conversationId });
 
     return { changed: true, status: targetStatus, reason };
   } catch {
@@ -178,19 +187,22 @@ async function applyPostSendFallback(
   }
 
   if (input.afterMessageId) {
-    const { data: anchor } = await sb
+    // Unread is not "nothing newer": the conversation stays as it is.
+    const { data: anchor, error: anchorErr } = await sb
       .from('conversation_messages')
       .select('created_at')
       .eq('id', input.afterMessageId)
       .maybeSingle();
+    if (anchorErr) return { changed: false, blocked_reason: 'rpc_error' };
     if (anchor?.created_at) {
-      const { data: newer } = await sb
+      const { data: newer, error: newerErr } = await sb
         .from('conversation_messages')
         .select('id')
         .eq('conversation_id', input.conversationId)
         .eq('sender_type', 'contact')
         .gt('created_at', anchor.created_at)
         .limit(1);
+      if (newerErr) return { changed: false, blocked_reason: 'rpc_error' };
       if (newer && newer.length > 0) {
         return { changed: false, blocked_reason: 'customer_replied' };
       }

@@ -164,6 +164,14 @@ describe('rate card pricing', () => {
     expect(D.toString(priceComponent(card, 'OUTPUT_TOKENS', 500_000).amount)).toBe('0.2');
   });
 
+  it('prices cached input at its own price, and at the input price on a card without one', () => {
+    expect(priceComponent(card, 'CACHED_INPUT_TOKENS', 1_000_000)).toEqual({ amount: D.fromString('0.05'), matched: true });
+    for (const unit_amount of ['0.005', '0']) {
+      const cached = { ...card, components: [...card.components, { component_type: 'CACHED_INPUT_TOKENS', unit: 'TOKEN', unit_amount, per_units: '1000000' }] };
+      expect(priceComponent(cached, 'CACHED_INPUT_TOKENS', 1_000_000)).toEqual({ amount: D.fromString(unit_amount), matched: true });
+    }
+  });
+
   it('returns zero for a component the card does not price', () => {
     const unpriced = priceComponent(card, 'EMBEDDING_TOKENS', 1000);
     expect(unpriced.matched).toBe(false);

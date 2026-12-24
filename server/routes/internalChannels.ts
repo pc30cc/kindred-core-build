@@ -57,6 +57,7 @@ import {
   recordMediaOutcomes,
   type TelegramMediaOutcome,
 } from '../services/channels/telegram/mediaIngest.js';
+import { applyLookedUpName } from '../services/channels/contactName.js';
 import { markAvatarChecked } from '../services/channels/telegram/avatarSync.js';
 import { botJobType, enqueueChannelJob, enqueueNextPoll, queueMetrics } from '../services/channels/jobs.js';
 import { BOT_PROVIDER_IDS } from '../../shared/channels/botProviders.js';
@@ -1629,6 +1630,8 @@ interface OperationResultPayload {
   name?: string | null;
   outcomes?: unknown;
   no_photo?: boolean;
+  /** The person's name, from a channel whose messages carry only a number. */
+  profile?: { name?: unknown; username?: unknown } | null;
   [key: string]: unknown;
 }
 
@@ -1654,6 +1657,16 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
     }
 
     const payload = (parsed.data.result ?? {}) as unknown as OperationResultPayload;
+
+    // A profile lookup gives the name whether or not the photo came with it.
+    if (operation.operation === 'avatar_fetch' && operation.request.contact_id) {
+      await applyLookedUpName(config, {
+        workspaceId: operation.workspace_id,
+        contactId: String(operation.request.contact_id),
+        name: payload.profile?.name,
+        username: payload.profile?.username,
+      });
+    }
 
     if (parsed.data.status === 'failed') {
       await applyOperationFailure(config, operation, {

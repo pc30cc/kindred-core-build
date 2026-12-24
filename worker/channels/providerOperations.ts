@@ -546,18 +546,26 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
   const userId = String(request.telegram_user_id ?? request.bot_user_id ?? '');
   const maxBytes = Number(request.max_bytes ?? 2 * 1024 * 1024);
 
+  // Told with every outcome: a photo that fails does not cost the name.
+  let named: { profile?: { name: string | null; username: string | null } } = {};
   try {
-    const fileId =
-      userId && provider.supportsUserProfilePhotos
-        ? await api.getUserProfilePhotoFileId(token, userId)
-        : null;
+    let fileId: string | null = null;
+    if (userId && provider.supportsUserProfilePhotos) {
+      if (api.getUserProfile) {
+        const { photoFileId, name, username } = await api.getUserProfile(token, userId);
+        fileId = photoFileId;
+        named = { profile: { name, username } };
+      } else {
+        fileId = await api.getUserProfilePhotoFileId(token, userId);
+      }
+    }
     if (!fileId) {
-      await report(ctx, operation, { status: 'succeeded', result: { no_photo: true } });
+      await report(ctx, operation, { status: 'succeeded', result: { no_photo: true, ...named } });
       return;
     }
     const meta = await api.getFile(token, fileId);
     if (meta.file_size && meta.file_size > maxBytes) {
-      await report(ctx, operation, { status: 'succeeded', result: { no_photo: true } });
+      await report(ctx, operation, { status: 'succeeded', result: { no_photo: true, ...named } });
       return;
     }
     const bytes = await api.downloadFile(token, meta.file_path, maxBytes);
@@ -567,10 +575,10 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
       file_key_hint: `${userId}-${fileId.slice(-12)}`,
     });
     await ctx.coreUpload(`/internal/channels/media-ingest?${query.toString()}`, bytes, 'image/jpeg');
-    await report(ctx, operation, { status: 'succeeded', result: { stored: true } });
+    await report(ctx, operation, { status: 'succeeded', result: { stored: true, ...named } });
   } catch (err) {
     const { code, message } = fail(err);
-    await report(ctx, operation, { status: 'failed', error_code: code, error_message: message });
+    await report(ctx, operation, { status: 'failed', error_code: code, error_message: message, result: named });
   }
 }
 

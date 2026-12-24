@@ -279,6 +279,53 @@ describe('a reply that only tells what it knows', () => {
       .toBe('سفارش شما ثبت شد.\n- مرحله اول\n- مرحله دوم');
     expect(await run(`شما را به همکارم وصل می‌کنم. ${block}`, held)).toBe('fallback');
   });
+
+  it.each([
+    ["I'm sorry about the delay. I'm connecting you now to a colleague. Please stay here.", "I'm sorry about the delay. Please stay here."],
+    ["Sorry about that. I've passed this on to our support team.", 'Sorry about that.'],
+    ["Got it. I'll transfer you to an agent.", 'Got it.'],
+    ['Sure. Connecting you now.', 'Sure.'],
+    ['متأسفم. موضوع را به همکاران ارجاع کردم. لطفاً منتظر بمانید.', 'متأسفم. لطفاً منتظر بمانید.'],
+    ['سفارش شما ثبت شد. الان شما را به یک کارشناس متصل می‌کنم.', 'سفارش شما ثبت شد.'],
+    ['سلام. به همکارانم اطلاع دادم.', 'سلام.'],
+    ['Üzgünüm. Sizi bir temsilciye bağlıyorum. Lütfen bekleyin.', 'Üzgünüm. Lütfen bekleyin.'],
+    ['Tamam. Talebinizi destek ekibimize ilettim.', 'Tamam.'],
+    ["I'm connecting you now.", 'fallback'],
+    ['شما را به پشتیبانی وصل می‌کنم.', 'fallback'],
+  ])('without an action, the sentence that promises a person goes: %s', async (text, kept) => {
+    expect(await run(text)).toBe(kept);
+  });
+
+  it.each([
+    'If you like, I can connect you with a colleague.',
+    'Would you like me to pass this on to a colleague?',
+    "I'll connect you with a colleague once you share your order number.",
+    "I've put it together for your team: one plan, five seats.",
+    "I'm forwarding you to the right page: https://shop.example/support",
+    'With the "Talk to support" button you are connected to a person.',
+    'اگر بخواهید، شما را به یکی از همکاران وصل می‌کنم.',
+    'می‌خواهید شما را به پشتیبانی وصل کنم؟',
+    'با دکمهٔ «گفتگو با پشتیبان» به یک کارشناس وصل می‌شوید.',
+    'مرسوله به پست ارجاع شد و مبلغ به حساب شما منتقل شد.',
+    'ما در تیم پشتیبانی نتیجه را ظرف دو روز به شما اطلاع می‌دهیم.',
+    'İsterseniz sizi bir temsilciye bağlıyorum.',
+    'Sizi destek sayfasına yönlendiriyorum: https://shop.example/destek',
+  ])('an offer, a way or a fact is no such promise: %s', async (text) => {
+    expect(await run(text)).toBe(text);
+  });
+
+  it('another action that was done makes no such promise true; a handoff that was made, or already waits, does', async () => {
+    const priority = '<ai_actions>{"actions":[{"name":"mark_priority","arguments":{"priority":"high"}}]}</ai_actions>';
+    const text = "I've marked this as urgent. I'm connecting you now.";
+    const urgent = baseGate({ visitorText: 'This is urgent' });
+    expect(await run(`${text} ${priority}`, urgent)).toBe("I've marked this as urgent.");
+    expect(await run(`${text} ${block}`)).toBe(text);
+    const waiting = await runActionPipeline({
+      rawText: `I'm connecting you now. ${block}`, gate: baseGate({ aiManaged: false }), runner: okRunner(),
+      idempotency: createMemoryIdempotencyStore(), fallbackText: 'fallback', handoffWaits: true,
+    });
+    expect(waiting).toMatchObject({ text: "I'm connecting you now.", handoffExecuted: false });
+  });
 });
 
 describe('Phase 3 — read-only tool results are data only (3.7)', () => {

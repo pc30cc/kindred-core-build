@@ -375,6 +375,40 @@ describe('the visitor never reads the action block', () => {
     expect(body()).toBe('It ships tomorrow.');
   });
 
+  describe('a handoff the model proposes', () => {
+    const proposed = "I'm connecting you now.\n<ai_actions>{\"actions\":[{\"name\":\"handoff_to_operator\",\"arguments\":{}}]}</ai_actions>";
+
+    // A chat of the widget is marked with `ai_state` alone, and an ended thread with nothing: the
+    // mark `managed_by_ai` comes with the AI's first reply.
+    it.each([['a new chat', { ai_state: 'ai_managed' }], ['a thread after one that ended', { ai_state: null, managed_by_ai: false, ai_managed_by_ai: false }]])('is made on the first message of %s', async (_name, metadata) => {
+      conv.metadata = metadata;
+      h.runtime = tools('handoff_to_operator');
+      h.answer = proposed;
+      await visitor('Is there an agent available?');
+      expect(meta()).toMatchObject({ ai_state: 'needs_human', ai_handoff_requested: true });
+      expect(h.routed).toEqual(['conv-1']);
+      expect(aiLines().map((m) => (m.metadata as Row).source)).toEqual(['ai_agent_handoff']);
+    });
+
+    it('is not made twice, and a visitor who waits already is not told to ask again', async () => {
+      setMeta({ ...WAITING, ai_handoff_at: h.db.now() });
+      h.settings.stop_on_handoff = false;
+      h.runtime = tools('handoff_to_operator');
+      h.answer = proposed;
+      expect(await visitor('Is there an agent available?')).toMatchObject({ action: 'replied' });
+      expect(h.routed).toEqual([]);
+      expect(body()).toBe("I'm connecting you now.");
+    });
+  });
+
+  it.each([['with the action turned on', true], ['with no action turned on', false]])('a person is not promised in words alone, %s', async (_name, on) => {
+    if (on) h.runtime = tools('handoff_to_operator');
+    h.answer = "Sorry about the delay. I'm connecting you now to a colleague. The parcel is in Izmir.";
+    expect(await visitor('Where is my order?')).toMatchObject({ action: 'replied' });
+    expect(body()).toBe('Sorry about the delay. The parcel is in Izmir.');
+    expect(h.routed).toEqual([]);
+  });
+
   it('a reply that proposed nothing and repeats a fact of its sources stays as it is', async () => {
     h.runtime = { ...tools('mark_priority'), topics: automations().topics };
     h.answer = 'سفارش شما ثبت شد.';

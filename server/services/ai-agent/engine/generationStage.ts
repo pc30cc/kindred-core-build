@@ -29,7 +29,7 @@ import { runLimitHandoff, detectLimitErrorReason } from '../limitHandoff.js';
 import { loadWorkspaceContext } from '../workspaceContext.js';
 import { redactSecrets } from '../../../lib/redactSecrets.js';
 import {
-  ACTION_CATALOG, getActionDefinition, parseActionPlan, runActionPipeline,
+  ACTION_CATALOG, getActionDefinition, parseActionPlan, runActionPipeline, stripUnverifiedClaims,
   createRealActionRunner, createConversationIdempotencyStore, readExecutedActionKeys,
   wantsBusinessHours, renderToolResults, businessHoursToolResult, BUSINESS_HOURS_DIRECTIVE, type GateContext,
 } from '../actions/index.js';
@@ -38,7 +38,7 @@ import { runCommerceToolStage } from '../commerce-tools/runner.js';
 import { runWhmcsToolStage, hasWhmcsData, intentForAccountData, type WhmcsStageResult } from '../commerce-tools/whmcsRunner.js';
 import { listWorkspaceConnections, selectConnection } from '../../commerce/connectionSelection.js';
 import { checkGenerationFreshness, freshnessMeta, type FreshnessCheckpoint } from '../freshness.js';
-import { chatHolder, heldReason } from '../conversationHold.js';
+import { chatHolder, heldReason, holderOfState } from '../conversationHold.js';
 import { parseAiControl, buildAiControlContract, type AiControl } from '../aiControl.js';
 import { createGuidanceRequest, hasPendingGuidanceRequest } from '../guidance.js';
 import { assistFirstMessage } from '../handoffPolicy.js';
@@ -696,6 +696,7 @@ export async function runGenerationStage(
   const modelText = aiResult.text || '';
   const actionPlan = parseActionPlan(modelText);
   if (actionPlan.blockPresent) aiResult = { ...aiResult, text: actionPlan.text };
+  const holderAtStart = state ? holderOfState(state, settings) : null;
   if (conversationId && (actionPlan.blockPresent || enabledActionNames.length)) {
     try {
       const { data: convData } = await sb
@@ -706,11 +707,13 @@ export async function runGenerationStage(
       const convRow = convData as { workspace_id?: string | null; priority?: string | null; tags?: unknown; metadata?: unknown; assigned_to?: string | null } | null;
       // The row as it is now: an operator may have taken the chat while the
       // model answered.
-      const heldByPerson = chatHolder({
-        assignedTo: convRow?.assigned_to ?? null,
-        metadata: (convRow?.metadata || {}) as Record<string, unknown>,
-        personHasWritten: !!state?.hasHumanAgentReplied,
-      }, settings) === 'person';
+      const holder = convRow
+        ? chatHolder({
+            assignedTo: convRow.assigned_to ?? null,
+            metadata: (convRow.metadata || {}) as Record<string, unknown>,
+            personHasWritten: !!state?.hasHumanAgentReplied,
+          }, settings)
+        : holderAtStart;
       const gate: GateContext = {
         workspaceId,
         conversationId,
@@ -722,8 +725,10 @@ export async function runGenerationStage(
         aiEnabled: settings.mode !== 'off',
         canAutoReply: !!decision.canAutoReply,
         canSuggest: !!decision.canSuggest,
-        humanTakeover: heldByPerson || !!state?.humanTakeoverAt || !!state?.hasHumanAgentReplied,
-        aiManaged: state ? state.managedByAi !== false : true,
+        humanTakeover: holder === 'person' || !!state?.humanTakeoverAt || !!state?.hasHumanAgentReplied,
+        // Nobody's chat is the AI's: its own mark (`managed_by_ai`) comes only
+        // with its first reply. One that waits for the team is not.
+        aiManaged: holder === null,
         strictKb: !!settings.answer_only_from_kb,
         handoffKeywords: (settings as { handoff_keywords?: string[] }).handoff_keywords || [],
         // The model may propose a handoff; deterministic authorization is
@@ -753,11 +758,8 @@ export async function runGenerationStage(
           locale,
         }),
         idempotency: createConversationIdempotencyStore(config, conversationId, gate.executedKeys || [], { workspaceId }),
-        // A reply that proposed nothing may only repeat this turn's facts
-        // («سفارش شما ثبت شد», from a tool or a source): it stays as it is.
-        fallbackText: !actionPlan.blockPresent && (readOnlyToolResults.length || strategy.groundingMode !== 'unverified')
-          ? actionPlan.text
-          : pickActionNotDone(locale),
+        fallbackText: pickActionNotDone(locale),
+        handoffWaits: holder === 'waiting',
       });
       aiResult = { ...aiResult, text: pipeline.text };
       actionHandoffExecuted = pipeline.handoffExecuted;
@@ -771,8 +773,16 @@ export async function runGenerationStage(
       const err = caught as { message?: string } | null;
       actionsMeta = { error: redactSecrets(err?.message) || 'action_pipeline_failed' };
     }
-  } else if (readOnlyToolResults.length) {
-    actionsMeta = { enabled: enabledActionNames, read_only_results: readOnlyToolResults };
+  } else {
+    // No action is turned on, so this reply handed nothing over either.
+    aiResult = {
+      ...aiResult,
+      text: stripUnverifiedClaims(aiResult.text || '', pickActionNotDone(locale), {
+        actionNotDone: false,
+        handedOver: holderAtStart === 'waiting',
+      }),
+    };
+    if (readOnlyToolResults.length) actionsMeta = { enabled: enabledActionNames, read_only_results: readOnlyToolResults };
   }
 
   // ─── Was the reply a clarifying question? (clarification.ts) ──────────

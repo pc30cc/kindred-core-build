@@ -178,19 +178,22 @@ async function applyPostSendFallback(
   }
 
   if (input.afterMessageId) {
-    const { data: anchor } = await sb
+    // Unread is not "nothing newer": the conversation stays as it is.
+    const { data: anchor, error: anchorErr } = await sb
       .from('conversation_messages')
       .select('created_at')
       .eq('id', input.afterMessageId)
       .maybeSingle();
+    if (anchorErr) return { changed: false, blocked_reason: 'rpc_error' };
     if (anchor?.created_at) {
-      const { data: newer } = await sb
+      const { data: newer, error: newerErr } = await sb
         .from('conversation_messages')
         .select('id')
         .eq('conversation_id', input.conversationId)
         .eq('sender_type', 'contact')
         .gt('created_at', anchor.created_at)
         .limit(1);
+      if (newerErr) return { changed: false, blocked_reason: 'rpc_error' };
       if (newer && newer.length > 0) {
         return { changed: false, blocked_reason: 'customer_replied' };
       }

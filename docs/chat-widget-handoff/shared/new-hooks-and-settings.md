@@ -748,7 +748,8 @@ kind is added there first, and Core, the operator localizer and the native apps 
   operator's language (`server/services/operatorSystemText.ts`, the server's copy of the dashboard's strings, tested
   equal; the requester card keeps its stored details in a thread), `system_kind`, `system_meta` and `metadata` as
   stored apart from stand-in names, set to null. The operator's language (`server/services/operatorLocale.ts`) is
-  `profiles.preferred_locale` when the platform offers it, else the platform's default language, else its first,
+  `profiles.preferred_locale` when the platform offers it, else `profiles.signup_locale` (the language they signed
+  up in) on the same terms, else the platform's default language, else its first,
   else English; push, the e-mail dispatcher, the transcript and the offline-capture e-mail (each recipient in their
   own) use the same rule, and the top bar's language switch saves `preferred_locale` as Settings → Interface does.
 - Not yet everywhere: the native apps' sources have every kind, from their next release; until then an installed app

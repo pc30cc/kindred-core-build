@@ -124,7 +124,7 @@ export default function AdminWidgetSettingsPage() {
 
         {/* Chat widget templates: the catalog workspaces pick from (loads its own data) */}
         <TabsContent value="templates">
-          <WidgetCatalogSection />
+          <WidgetCatalogSection poweredByBrand={settings.powered_by_brand_text} />
         </TabsContent>
 
         {/* Platform-owned powered-by footer */}

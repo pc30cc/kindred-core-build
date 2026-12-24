@@ -22,7 +22,7 @@ import { INTL_BRAND, useInternationalMode } from '@/lib/internationalMode';
 import { WEBYAR_BRAND, useWebyarKit } from '@/lib/webyarBrand';
 import { SHIPS_IRAN_KIT } from '../../../../../shared/buildBrand';
 import { Ltr, billingDate, money } from '../shared';
-import { gatewayLabel } from './accountUi';
+import { gatewayLabel, planLabel } from './accountUi';
 import { SELLER_KEYS, BILLING_PROFILE_KEYS } from '../../../../../shared/simpleBilling';
 import { isPaddleProvider } from '../../../../../shared/testGateways';
 
@@ -120,7 +120,7 @@ export default function ReceiptDocument({ receipt, locale, dir }: ReceiptDocumen
   const item = purpose === 'topup'
     ? t('billing.account.receipt.itemTopup')
     : t(`billing.account.history.kinds.${purpose}` as TranslationKey);
-  const planName = typeof receipt.plan_name === 'string' && receipt.plan_name ? receipt.plan_name : '';
+  const planName = planLabel(receipt.plan_name ?? null, receipt.plan_localized, locale);
   const period = receipt.period_start && receipt.period_end
     ? `${billingDate(receipt.period_start, locale)} – ${billingDate(receipt.period_end, locale)}`
     : '';

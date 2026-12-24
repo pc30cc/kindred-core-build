@@ -1312,6 +1312,7 @@ function WidgetPageContent() {
                 previewSettings={previewSettings}
                 brandName={workspace?.name || t('widgetPage.preview.brandFallback')}
                 teamMembers={previewTeamMembers}
+                poweredBy={previewPoweredBy}
                 studioKbArticles={previewKbArticles}
                 studioKbCategories={previewKbCategories}
               />,

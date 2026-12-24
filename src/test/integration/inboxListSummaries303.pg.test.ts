@@ -310,12 +310,12 @@ suite('303 — every Inbox row\'s summary is its own conversation\'s (real Postg
     expect(fn?.unreadByConv).toEqual(window.unreadByConv);
   });
 
-  it('the preview names a channel message\'s file, stored, on its way or not fetched', async () => {
+  it('the preview names a channel message\'s file, stored or on its way, and tells one that did not come', async () => {
     const stored = randomUUID();
     const list3: Array<[Row, string | null, string | null]> = [
       [{ attachments: [{ fileId: 'f', kind: 'photo', status: 'stored', attachmentId: stored }] }, stored, 'image'],
       [{ attachments: [{ fileId: 'f', kind: 'voice', status: 'pending' }] }, null, 'audio'],
-      [{ attachments: [{ fileId: 'f', kind: 'document', status: 'failed', error: 'x' }] }, null, 'file'],
+      [{ attachments: [{ fileId: 'f', kind: 'document', status: 'failed', error: 'x' }] }, null, null],
       [{}, null, null],
     ];
     const ids: string[] = [];
@@ -328,6 +328,8 @@ suite('303 — every Inbox row\'s summary is its own conversation\'s (real Postg
     const rows = await list(owner, '&scope=all');
     expect(ids.map((id) => { const l = rows[id].last_message as Row; return [l.attachment_id, l.attachment_kind]; }))
       .toEqual(list3.map(([, id, kind]) => [id, kind]));
+    expect(ids.map((id) => ((rows[id].last_message as Row).missing_files as Row[] | undefined)?.map((file) => file.reason)))
+      .toEqual([undefined, undefined, ['fetch'], undefined]);
   });
 
   it('another workspace\'s ids give nothing; EXECUTE is service_role\'s only; a second run of it (438b) changes nothing', async () => {

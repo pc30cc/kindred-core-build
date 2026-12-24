@@ -322,7 +322,9 @@ export default function AiAgentControlPage() {
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.charge')} value={edition.isIran
                     // Stored Rial, read as Toman; one decimal so a few Rial do not read as 0.
                     ? formatToman(proactiveStats.aiUsage.chargeIrr, locale, { maximumFractionDigits: 1 })
-                    : edition.formatAmount(proactiveStats.aiUsage.chargeIrr, 'IRR')} />
+                    : typeof proactiveStats.aiUsage.chargeUsd === 'number'
+                      ? `$${proactiveStats.aiUsage.chargeUsd.toFixed(2)}`
+                      : edition.formatAmount(proactiveStats.aiUsage.chargeIrr, 'IRR')} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.evaluated24h')} value={proactiveStats.last24h.evaluated} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.suppressed24h')} value={proactiveStats.last24h.suppressed} />
               </div>

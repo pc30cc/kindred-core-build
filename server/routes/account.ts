@@ -44,6 +44,8 @@ import { SESSION_COOKIE_NAME, validateSessionToken, revokeSession, revokeAllSess
 import { deleteOwnAccount, legacyAvatarFile } from '../services/userDeletion/ownAccount.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { disableOtherDevices } from '../services/push/devices.js';
+import { normalizeOwnPhone } from '../services/phoneVerification/phone.js';
+import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
 import { disconnectMember } from '../services/realtime/memberConnections.js';
 
@@ -170,6 +172,24 @@ accountRouter.patch('/me', async (req, res) => {
     const website = await websiteEdit(config, user.id, parsed.data.website_domain);
     if (website.ok === false) return res.status(website.status).json({ error: website.code, code: website.code });
     const sb = getServiceClient(config);
+    // The number is checked and stored as the phone verification does
+    // (E.164; '' and null clear it). One stored before that rule comes back
+    // unchanged with the rest of the form: it stays, and refuses nothing.
+    let phone: string | null | undefined;
+    if (parsed.data.phone) {
+      const number = normalizeOwnPhone(parsed.data.phone, await getPlatformEditionOrNull(config));
+      if (number.ok === true) {
+        phone = number.e164;
+      } else {
+        const { data: stored, error: storedErr } = await sb.from('profiles').select('phone').eq('id', user.id).maybeSingle();
+        if (storedErr) throw new Error(storedErr.message);
+        if ((stored as { phone?: string | null } | null)?.phone?.trim() !== parsed.data.phone) {
+          return res.status(400).json({ error: number.reason, code: number.reason });
+        }
+      }
+    } else if (parsed.data.phone !== undefined) {
+      phone = null;
+    }
     if (website.write) await storeWebsite(config, user.id, website.write);
 
     // Compose full_name from first/last if provided explicitly
@@ -195,10 +215,10 @@ accountRouter.patch('/me', async (req, res) => {
       }
     }
 
-    if (parsed.data.phone !== undefined) {
+    if (phone !== undefined) {
       const { error: phoneErr } = await sb
         .from('profiles')
-        .update({ phone: parsed.data.phone || null })
+        .update({ phone })
         .eq('id', user.id);
       if (phoneErr) {
         console.error('[account] phone update failed:', phoneErr.message);

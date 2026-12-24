@@ -159,7 +159,7 @@ export function AdvancedRoutingSection() {
           <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
             <p>
               {t('admin.widgetSettingsPage.routing.storageBefore')}{' '}
-              <code dir="ltr" className="mx-0.5 rounded bg-muted px-1 text-foreground [overflow-wrap:anywhere]">app_runtime_config.global_advanced_routing</code>.
+              <code dir="ltr" className="mx-0.5 rounded bg-muted px-1 text-foreground [overflow-wrap:anywhere]">app_runtime_config.global_advanced_routing</code>{' '}
               {t('admin.widgetSettingsPage.routing.storageAfter')}
             </p>
             <p>

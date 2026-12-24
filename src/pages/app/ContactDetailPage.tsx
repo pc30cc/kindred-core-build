@@ -45,6 +45,7 @@ import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
 import { CONVERSATION_STATUS_BADGE, conversationStatusLabel, normalizeConversationStatus } from '@/lib/conversationStatus';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
+import { missingFilesText, type MissingFile } from '../../../shared/channels/missingFile';
 
 type LabelT = (k: TranslationKey) => string;
 
@@ -483,7 +484,9 @@ export default function ContactDetailPage() {
                                   // rebuilt from metadata rather than shown raw.
                                   const preview = systemMessageText(
                                     conv.last_message_meta as SystemMessageMeta | null, t,
-                                  ) ?? conv.last_message_body;
+                                  ) ?? (conv.last_message_missing_files?.length
+                                    ? missingFilesText(conv.last_message_missing_files as MissingFile[], t, locale)
+                                    : conv.last_message_body);
                                   return preview ? (
                                     <p dir="auto" className="text-xs text-muted-foreground line-clamp-1 mt-1">
                                       {preview}
@@ -596,10 +599,10 @@ export default function ContactDetailPage() {
                                       <Timer className="w-3 h-3" />
                                       {t('contacts.callDuration')}: {formatDuration(call.duration_seconds)}
                                     </span>
-                                    <span className="inline-flex items-center gap-1">
+                                    {call.wait_seconds != null && <span className="inline-flex items-center gap-1">
                                       <Hourglass className="w-3 h-3" />
                                       {t('contacts.callWait')}: {formatDuration(call.wait_seconds)}
-                                    </span>
+                                    </span>}
                                     <span className="inline-flex items-center gap-1">
                                       <UserIcon className="w-3 h-3" />
                                       {call.agent_name || t('contacts.callNoAgent')}

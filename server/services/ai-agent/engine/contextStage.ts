@@ -11,20 +11,20 @@
  *
  * Preserves the Promise.all parallel fetch of conversation state and
  * operator availability, and the Phase 2 Persian-language detection fix
- * (delegated to decideResponseLanguage/detectInputLanguage, untouched).
+ * (delegated to decideResponseLanguage).
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { getConversationState } from '../conversationState.js';
 import { getOperatorAvailability } from '../availability.js';
-import { decideResponseLanguage, detectInputLanguage } from '../language.js';
+import { decideResponseLanguage } from '../language.js';
 import { detectTopics } from '../topics/detector.js';
 import type { DetectedTopic, TopicAction } from '../topics/types.js';
 import { buildRoutingMetadata } from '../runtime/routingRuntime.js';
 import { buildTriggerMetadata } from '../runtime/triggerRuntime.js';
 import { buildToolMetadata } from '../runtime/toolRuntime.js';
 import { getPlatformAllowedLocales } from '../../platformRegion.js';
-import { visitorAllowList, resolveReplyLanguage, pinnedReplyLocale } from '../replyLanguage.js';
+import { visitorAllowList, resolveReplyLanguage, pinnedReplyLocale, earlierVisitorLocale, conversationShownLocale } from '../replyLanguage.js';
 import { promptGuidanceRules } from '../prompt.js';
 import { loadActiveGuidance, type ActiveGuidanceBundle } from '../guidance.js';
 import {
@@ -138,20 +138,32 @@ export async function runContextStage(
   const platformAllowed = await getPlatformAllowedLocales(config);
   const allowList = visitorAllowList(settings.allowed_locales, platformAllowed);
 
-  const langDecision = decideResponseLanguage({
+  const decideLanguage = (shownLocale: string | null) => decideResponseLanguage({
     visitorText: question,
+    shownLocale,
     widgetLocale,
     workspaceLocale,
     allowedLocales: allowList,
   });
+  let langDecision = decideLanguage(input.shownLocale || null);
   // instructions.reply_language 'workspace_default': the workspace's default
   // language when it is an allowed one, whatever the visitor wrote in or the
   // channel reported; otherwise (and in 'visitor', the default) the chain
   // below, unchanged (replyLanguage.ts).
   const replyLanguage = resolveReplyLanguage(settings);
   const pinnedLocale = pinnedReplyLocale(replyLanguage, workspaceLocale, allowList);
+  // A message that does not say its language goes on in the visitor's earlier
+  // one, else in the one their widget shows.
+  let earlierLocale: string | null = null;
+  const saysIt = langDecision.source === 'visitor_detected' || langDecision.source === 'other_language';
+  if (!saysIt && !pinnedLocale && !input.locale && allowList.length > 1) {
+    earlierLocale = await earlierVisitorLocale(config, conversationId, allowList);
+    if (!earlierLocale && !input.shownLocale) {
+      langDecision = decideLanguage(await conversationShownLocale(config, workspaceId, conversationId, allowList));
+    }
+  }
   // `locale` from here on means the response locale.
-  let locale = pinnedLocale || (input.locale || '').toLowerCase() || langDecision.responseLanguage || 'en';
+  let locale = pinnedLocale || (input.locale || '').toLowerCase() || earlierLocale || langDecision.responseLanguage || 'en';
   locale = locale.split('-')[0];
   if (allowList.length && !allowList.includes(locale)) {
     const widgetNorm = (widgetLocale || '').toLowerCase().split('-')[0];
@@ -163,15 +175,13 @@ export async function runContextStage(
         : allowList[0];
   }
 
-  const inputLanguage = langDecision.inputLanguage !== 'unknown'
-    ? langDecision.inputLanguage
-    : detectInputLanguage(question);
+  const { inputLanguage } = langDecision;
   const languageMeta = {
     input_language: inputLanguage,
     response_language: locale,
     widget_locale: widgetLocale || null,
     reply_language: replyLanguage,
-    language_decision_source: pinnedLocale ? 'workspace_default' : langDecision.source,
+    language_decision_source: pinnedLocale ? 'workspace_default' : earlierLocale ? 'earlier_message' : langDecision.source,
     detection_confidence: langDecision.detectionConfidence,
     mixed_language_detected: langDecision.mixedLanguageDetected,
   };
@@ -183,7 +193,7 @@ export async function runContextStage(
   let humanRequestFromTopics = false;
   if (runtimeCfg && runtimeCfg.topics.length) {
     try {
-      const det = detectTopics(question, runtimeCfg.topics);
+      const det = detectTopics(question, runtimeCfg.topics, allowList);
       const top = det.detectedTopics[0] || null;
       topTopicSlug = top?.slug || null;
       topTopicAction = top?.action || null;

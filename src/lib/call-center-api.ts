@@ -711,8 +711,9 @@ export const callCenterApi = {
       `/api/call-center/calls/${callId}/accept?workspaceId=${encodeURIComponent(workspaceId)}`,
       { method: 'POST', body: JSON.stringify({ workspaceId, ...(onlyMine ? { takeover: false } : {}) }) },
     ),
+  /** `offered_since`: a call a colleague handed to this member, refused, is everyone's from then (its row's `last_routing_at`). */
   rejectCall: (workspaceId: string, callId: string) =>
-    jsonFetch<{ ok: boolean }>(
+    jsonFetch<{ ok: boolean; offered_since?: string }>(
       `/api/call-center/calls/${callId}/reject?workspaceId=${encodeURIComponent(workspaceId)}`,
       { method: 'POST', body: JSON.stringify({ workspaceId }) },
     ),

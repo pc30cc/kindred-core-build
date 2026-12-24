@@ -160,6 +160,14 @@ describe('requestTelegramMediaFetch (no provider I/O in Core)', () => {
     expect(state.attachmentRows).toHaveLength(0); // nothing persisted yet
   });
 
+  it('keeps the name and type of a file, which the one that does not come is told by', async () => {
+    const { outcomes } = await requestTelegramMediaFetch(CONFIG, {
+      ...baseInput,
+      attachments: [{ fileId: 'f1', kind: 'document', fileName: 'report.docx', mimeType: 'application/zip' }],
+    });
+    expect(outcomes).toEqual([{ fileId: 'f1', kind: 'document', status: 'pending', fileName: 'report.docx', mimeType: 'application/zip' }]);
+  });
+
   it('never puts a credential in the operation payload', async () => {
     await requestTelegramMediaFetch(CONFIG, {
       ...baseInput,
@@ -243,12 +251,12 @@ describe('persistInboundAttachment (Core owns validation + storage)', () => {
     });
 
     expect(outcome.status).toBe('failed');
-    expect(outcome.error).toContain('file_too_large');
+    expect(outcome).toMatchObject({ error: 'file_too_large', limitMb: 25 });
     expect(uploadFileMock).not.toHaveBeenCalled();
   });
 
   it('rejects a file larger than its storage takes', async () => {
-    expect(await send({ bytes: bytes(20 * 1024 * 1024 + 1) })).toMatchObject({ status: 'failed', error: 'file_too_large' });
+    expect(await send({ bytes: bytes(20 * 1024 * 1024 + 1) })).toMatchObject({ status: 'failed', error: 'file_too_large', limitMb: 20 });
     expect(uploadFileMock).not.toHaveBeenCalled();
   });
 

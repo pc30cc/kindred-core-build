@@ -22,10 +22,12 @@
 
 import type { ServiceClient } from '../supabase.js';
 import { readRows } from '../lib/pagedRows.js';
-import { attachmentPreviewKind, type AttachmentPreviewKind } from './attachmentPreviewKind.js';
+import type { AttachmentPreviewKind } from './attachmentPreviewKind.js';
 import { isChannelMenuEvent } from './inboxUnread.js';
 import { isActionableCustomerTurn, isQualifiedCustomerFacingAnswer, type NeedsReplyMessage } from './needsReply.js';
-import { operatorSystemText, withoutPlaceholderNames } from './operatorSystemText.js';
+import { missingFileFields, operatorSystemText, withoutPlaceholderNames } from './operatorSystemText.js';
+import { channelFileEntries, channelFileKind, type MissingFile } from '../../shared/channels/missingFile.js';
+import { deliveryFailureReason, type DeliveryFailureReason } from '../../shared/channels/deliveryFailure.js';
 
 /** Newest messages the fallback window reads for its previews, unread and needs-reply. */
 export const LIST_MESSAGE_WINDOW = 2000;
@@ -40,6 +42,11 @@ export interface ListPreview {
   attachment_kind?: AttachmentPreviewKind | null;
   system_kind?: string | null;
   system_meta?: Record<string, unknown> | null;
+  /** The customer's files that did not come; `body` is the sentence for them when `body_is_notice`. */
+  missing_files?: MissingFile[];
+  body_is_notice?: true;
+  /** Why this reply did not reach the customer (shared/channels/deliveryFailure.ts). */
+  delivery_failure?: DeliveryFailureReason;
 }
 
 export interface ListVisitorMessage {
@@ -78,25 +85,19 @@ const ASSIGNMENT_LINES: readonly string[] = ['routing_agent_joined', 'conversati
 
 type Locale = Parameters<typeof operatorSystemText>[1];
 
-/** What a channel calls a file (Telegram, Bale, WhatsApp…), as the preview's four kinds. */
-const CHANNEL_KINDS: Record<string, AttachmentPreviewKind> = {
-  photo: 'image', image: 'image', sticker: 'image',
-  voice: 'audio', audio: 'audio',
-  video: 'video', video_note: 'video', animation: 'video',
-};
-
 /**
  * The message's file: `metadata.attachment_id` (the widget and the panel) or
  * the first of a channel message's `metadata.attachments`, which names its
- * kind also while the file is on its way or could not be fetched.
+ * kind also while the file is on its way. One that did not come is no file of
+ * the message (`missing_files`).
  */
 function fileOf(meta: Record<string, unknown>): { id: string | null; kind: AttachmentPreviewKind | null } {
   if (meta.attachment_id) return { id: String(meta.attachment_id), kind: null };
-  const first = (Array.isArray(meta.attachments) ? meta.attachments[0] : null) as Record<string, unknown> | null;
-  if (!first || typeof first !== 'object') return { id: null, kind: null };
+  const first = channelFileEntries(meta).find((entry) => entry.status !== 'failed') as Record<string, unknown> | undefined;
+  if (!first) return { id: null, kind: null };
   return {
     id: first.attachmentId ? String(first.attachmentId) : null,
-    kind: CHANNEL_KINDS[String(first.kind ?? '')] ?? attachmentPreviewKind(first.mimeType as string | null | undefined),
+    kind: channelFileKind(first.kind, first.mimeType),
   };
 }
 
@@ -112,6 +113,7 @@ function previewOf(
 ): ListPreview {
   const isSystem = m.sender_type === 'system';
   const file = fileOf(meta);
+  const undelivered = isSystem ? null : deliveryFailureReason(meta);
   return {
     body: (isSystem ? operatorSystemText(meta, readerLocale) : null) ?? m.body ?? '',
     created_at: m.created_at,
@@ -132,6 +134,8 @@ function previewOf(
     // stand-ins once stored as a name ('a colleague') go out as null.
     system_kind: meta?.kind ? String(meta.kind) : null,
     system_meta: meta?.kind ? (isSystem ? withoutPlaceholderNames(meta) : meta) : null,
+    ...missingFileFields({ sender_type: m.sender_type, body: m.body, metadata: meta }, readerLocale),
+    ...(undelivered ? { delivery_failure: undelivered } : {}),
   };
 }
 

@@ -1111,10 +1111,13 @@ export async function routeConversationToOperator(
       );
       if (queuedAt) await recordQueueEntryPosition(config, args.workspaceId, args.conversationId);
       if (!noticeAlreadySent || returned) {
+        // `nobody_online`: the queue's words stay, and the widget's header stops
+        // promising an answer in minutes (runtime.js headerPresence).
+        const present = await anyChatOperatorPresent(config, args.workspaceId);
         await insertRoutingSystemMessage(
           config, args.workspaceId, args.conversationId,
           'Your message is in the support queue.',
-          { kind: 'routing_in_queue' },
+          { kind: 'routing_in_queue', ...(present ? {} : { reason: 'nobody_online' }) },
         );
       }
       return { outcome: 'manual_queue', assignedTo: null };

@@ -4,7 +4,8 @@
  *
  *   · `ChannelDeliveryFailed`: under a bubble the channel did not take, with
  *     the reason in words (shared/channels/deliveryFailure.ts). Nothing under
- *     one still on its way.
+ *     one still on its way. `NotDeliveredLine` is the same line in the
+ *     conversation's row of the list.
  *   · `ChannelOffNotice`: above the composer while the conversation's channel
  *     is not connected, with the way to its settings for those who may open
  *     them.
@@ -13,10 +14,25 @@ import { CircleAlert, Unplug } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { isWorkspaceAdmin, type WorkspaceRole } from '@/hooks/useWorkspaceRole';
-import { deliveryFailureReason } from '../../../shared/channels/deliveryFailure';
+import { cn } from '@/lib/utils';
+import { deliveryFailureReason, type DeliveryFailureReason } from '../../../shared/channels/deliveryFailure';
 import { channelLabel, type ChannelKey } from './ChannelBadge';
 
 type T = (key: string, params?: Record<string, string | number>) => string;
+
+export function NotDeliveredLine({ reason, t, dir, mark = 'not-delivered', className }: {
+  reason: DeliveryFailureReason;
+  t: T;
+  dir: 'ltr' | 'rtl';
+  mark?: string;
+  className?: string;
+}) {
+  return (
+    <span data-inbox={mark} data-reason={reason} dir={dir} className={cn('mt-1 flex items-center gap-1 text-[11px] font-medium text-destructive', className)}>
+      <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden /> {t(`inbox.notDelivered.${reason}`)}
+    </span>
+  );
+}
 
 export function ChannelDeliveryFailed({ metadata, t, dir }: {
   metadata: Record<string, unknown> | null | undefined;
@@ -24,12 +40,7 @@ export function ChannelDeliveryFailed({ metadata, t, dir }: {
   dir: 'ltr' | 'rtl';
 }) {
   const reason = deliveryFailureReason(metadata);
-  if (!reason) return null;
-  return (
-    <span data-inbox="not-delivered" data-reason={reason} dir={dir} className="mt-1 flex items-center gap-1 text-[11px] font-medium text-destructive">
-      <CircleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden /> {t(`inbox.notDelivered.${reason}`)}
-    </span>
-  );
+  return reason ? <NotDeliveredLine reason={reason} t={t} dir={dir} /> : null;
 }
 
 export function ChannelOffNotice({ channel, role, t, dir }: {

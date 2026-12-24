@@ -7,19 +7,22 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+const { suggestLocale } = vi.hoisted(() => ({ suggestLocale: () => {} }));
+// Its rule needs the platform's settings; src/test/invitePageLanguage.test.tsx covers it.
+vi.mock('@/components/auth/LanguageSelector', () => ({ LanguageSelector: () => null }));
 vi.mock('@/i18n', async () => {
   const en = (await import('@/i18n/locales/en')).default as Record<string, unknown>;
   const at = (path: string) => path.split('.').reduce<unknown>(
     (acc, part) => (acc && typeof acc === 'object' ? (acc as Record<string, unknown>)[part] : undefined), en);
-  return {
-    useTranslation: () => ({
-      locale: 'en' as const,
-      dir: 'ltr' as const,
-      setLocale: () => {},
-      isLoading: false,
-      t: (key: string) => { const text = at(key); return typeof text === 'string' ? text : key; },
-    }),
+  const i18n = {
+    suggestLocale,
+    locale: 'en' as const,
+    dir: 'ltr' as const,
+    setLocale: () => {},
+    isLoading: false,
+    t: (key: string) => { const text = at(key); return typeof text === 'string' ? text : key; },
   };
+  return { useI18n: () => i18n, useTranslation: () => i18n };
 });
 vi.mock('@/features/auth/AuthContext', () => ({
   useAuth: () => ({ user: { id: 'u-1', email: 'ada@example.test' }, isLoading: false, signOut: vi.fn() }),

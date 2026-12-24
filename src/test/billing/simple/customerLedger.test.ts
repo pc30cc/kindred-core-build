@@ -22,6 +22,7 @@ import express from 'express';
 const WS = '11111111-1111-4111-8111-111111111111';
 const ADMIN = '99999999-9999-4999-8999-999999999999';
 const BUYER = '88888888-8888-4888-8888-888888888888';
+const PRO = '77777777-7777-4777-8777-777777777777';
 const NOTE = 'Goodwill after a long call';
 
 const base = { workspace_id: WS, currency: 'USD', plan_id: null, balance_after: '500', created_at: '2026-10-01T00:00:00Z', receipt_number: null };
@@ -32,6 +33,10 @@ const ROWS: Array<Record<string, unknown>> = [
     ...base, id: 'topup', kind: 'topup', amount_minor: '1000', net_minor: '1000', tax_minor: '100', tax_percent: '10', receipt_number: 'R-1',
     actor_id: BUYER, idempotency_key: 'payment:p1',
     description: { purpose: 'topup', provider: 'manual', provider_name: { en: 'Card transfer' }, card_transfer_id: 't1', bank_reference: '123', approved_by: ADMIN },
+  },
+  {
+    ...base, id: 'plan', kind: 'topup', amount_minor: '1900', net_minor: '1900', receipt_number: 'R-2', actor_id: BUYER, idempotency_key: 'payment:p2',
+    description: { purpose: 'plan', provider: 'stripe', plan_id: PRO, billing_interval: 'monthly' },
   },
   {
     ...base, id: 'pack', kind: 'ai_pack', amount_minor: '-300', actor_id: BUYER, idempotency_key: 'ai_pack:k3',
@@ -61,7 +66,8 @@ vi.mock('../../../../server/supabase.js', () => ({
       const rows = () => (table === 'billing_account_ledger'
         ? ROWS.filter((r) => Object.entries(filters).every(([k, v]) => r[k] === v))
         : table === 'workspace_ai_ledger' ? [Object.fromEntries(columns.split(', ').map((c) => [c, AI_ROW[c]]))]
-          : table === 'profiles' ? [{ id: ADMIN, email: 'admin@example.org' }] : []);
+          : table === 'billing_plans' ? [{ id: PRO, name: 'Pro', localized: { tr: { name: 'Profesyonel' } } }]
+            : table === 'profiles' ? [{ id: ADMIN, email: 'admin@example.org' }] : []);
       const b: Record<string, unknown> = {
         select: (c: string) => { columns = c; return b; },
         eq: (k: string, v: unknown) => { filters[k] = v; return b; },
@@ -87,7 +93,7 @@ afterAll(() => { server.close(); });
 describe('the ledger the workspace reads', () => {
   it('a manual credit or debit has its amount, not the note or who booked it', async () => {
     const { items, total } = await listLedger(CONFIG, WS, { page: 1, pageSize: 20 });
-    expect(total).toBe(4);
+    expect(total).toBe(5);
     expect(items.slice(0, 2)).toEqual([
       expect.objectContaining({ id: 'credit', kind: 'admin_credit', amount_minor: 500, balance_after: 500, description: {} }),
       expect.objectContaining({ id: 'debit', kind: 'admin_debit', amount_minor: -100, description: {} }),
@@ -115,6 +121,12 @@ describe('the ledger the workspace reads', () => {
     expect(JSON.stringify(receipt)).not.toContain(ADMIN);
     expect(receipt).not.toHaveProperty('actor_id');
     expect(receipt).not.toHaveProperty('idempotency_key');
+  });
+
+  it('the receipt of a payment made for a plan names the plan, in every language it has', async () => {
+    const receipt = await getReceipt(CONFIG, WS, 'plan');
+    expect(receipt).toMatchObject({ receipt_number: 'R-2', plan_name: 'Pro', plan_localized: { tr: { name: 'Profesyonel' } } });
+    expect((await getReceipt(CONFIG, WS, 'topup'))?.plan_name ?? null).toBeNull();
   });
 
   it('a row with no receipt number is no receipt', async () => {

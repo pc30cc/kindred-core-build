@@ -382,6 +382,17 @@ describe('who routing asks chat_route_claim for', () => {
     expect(notices(c.id)).toEqual(['routing_in_queue']);
   });
 
+  it('the queue row says when nobody of the team is here, for the widget\'s header', async () => {
+    state.planAllows = false;
+    const reason = async () => {
+      const { c } = await route();
+      return ((state.db.tables.conversation_messages || []).find((m) => m.conversation_id === c.id && m.sender_type === 'system')?.metadata as Row)?.reason;
+    };
+    expect(await reason()).toBe('nobody_online');
+    state.presence.set(ALI, here());
+    expect(await reason()).toBeUndefined();
+  });
+
   it('the returning visitor\'s operator is asked first, alone; the window and the switches decide whether to look', async () => {
     for (const id of [ALI, BAHAR]) state.presence.set(id, here());
     const previous = conversation({}, { contact_id: 'ct-1', assigned_to: BAHAR, status: 'resolved', updated_at: new Date(NOW - 3 * 86400_000).toISOString() });

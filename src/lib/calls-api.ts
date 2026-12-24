@@ -51,6 +51,7 @@ export interface CallSession {
   recording_enabled: boolean;
   recording_state: string;
   started_at: string | null;
+  connected_at?: string | null;
   ended_at: string | null;
   duration_seconds: number | null;
 }
@@ -178,7 +179,7 @@ export const callsApi = {
     });
   },
   state(callId: string) {
-    return jsonFetch<{ session: CallSession; participants: CallParticipant[]; provider_state: CallRoomState | null }>(
+    return jsonFetch<{ session: CallSession; participants: CallParticipant[]; provider_state: CallRoomState | null; server_time?: string }>(
       '/api/calls/' + callId + '/state',
     );
   },

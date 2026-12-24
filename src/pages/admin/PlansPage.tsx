@@ -1464,6 +1464,10 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                     </Badge>
                   )}
                 </div>
+                {/* What forcing it changes, where the name alone promises more. */}
+                {canOverride && capText(cap, locale) && (
+                  <p className="text-[11px] text-muted-foreground mt-0.5">{capText(cap, locale)}</p>
+                )}
                 {eff?.note && (
                   <p className="text-[10px] text-muted-foreground mt-0.5">
                     {t('admin.plans.console.note')}: {eff.note}

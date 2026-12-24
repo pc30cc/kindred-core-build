@@ -51,7 +51,6 @@ vi.mock('@/lib/seo-api', async (importOriginal) => ({
   listSeoSites: read('sites', () => ({ sites: h.sites })),
   getSeoLimits: async () => ({ limits: h.limits }),
   getLatestCrawl: read('crawl', () => ({ crawl: { ...h.crawl } })),
-  getCrawl: async () => ({ crawl: { ...h.crawl } }),
   listCrawlHistory: async () => ({ crawls: [{ ...h.crawl }], total: 1 }),
   compareCrawl: async () => ({ hasPrevious: false, newIssues: [], resolvedIssues: [], persistentIssues: [] }),
   listCrawlIssues: async () => ({

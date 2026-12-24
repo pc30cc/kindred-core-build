@@ -184,10 +184,6 @@ export function startCrawl(workspaceId: string, siteId: string) {
   });
 }
 
-export function getCrawl(workspaceId: string, crawlId: string) {
-  return api<{ crawl: SeoCrawl }>(`/api/seo/${workspaceId}/crawls/${crawlId}`);
-}
-
 export function cancelCrawl(workspaceId: string, crawlId: string) {
   return api<{ ok: boolean }>(`/api/seo/${workspaceId}/crawls/${crawlId}/cancel`, { method: 'POST' });
 }

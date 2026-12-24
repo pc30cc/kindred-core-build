@@ -6,7 +6,7 @@
  */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  listSeoSites, getSeoLimits, getLatestCrawl, listCrawlHistory, startCrawl, getCrawl,
+  listSeoSites, getSeoLimits, getLatestCrawl, listCrawlHistory, startCrawl,
   cancelCrawl, listCrawlPages, listCrawlIssues, listIssueAffectedUrls, listCrawlLinks,
   listCrawlSitemaps, compareCrawl, TERMINAL_SEO_STATUSES, type SeoCrawl,
   getBacklinksLimits, getLatestBacklinkScan, listBacklinkScanHistory, startBacklinkScan,
@@ -57,19 +57,6 @@ export function useLatestCrawl(workspaceId?: string, siteId?: string) {
   });
 }
 
-export function useCrawl(workspaceId?: string, crawlId?: string) {
-  return useQuery({
-    queryKey: ['seo-crawl', workspaceId, crawlId],
-    queryFn: () => getCrawl(workspaceId!, crawlId!),
-    enabled: !!workspaceId && !!crawlId,
-    refetchInterval: (q) => {
-      const data = q.state.data as { crawl: SeoCrawl } | undefined;
-      if (!data?.crawl) return 4000;
-      return TERMINAL_SEO_STATUSES.has(data.crawl.status) ? false : 4000;
-    },
-  });
-}
-
 export function useCrawlHistory(workspaceId?: string, siteId?: string, limit = 20, offset = 0) {
   return useQuery({
     queryKey: ['seo-crawl-history', workspaceId, siteId, limit, offset],
@@ -98,8 +85,7 @@ export function useCancelCrawl(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (crawlId: string) => cancelCrawl(workspaceId, crawlId),
-    onSuccess: (_data, crawlId) => {
-      qc.invalidateQueries({ queryKey: ['seo-crawl', workspaceId, crawlId] });
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['seo-latest-crawl', workspaceId] });
       qc.invalidateQueries({ queryKey: ['seo-crawl-history', workspaceId] });
     },

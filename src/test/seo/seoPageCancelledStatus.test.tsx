@@ -33,7 +33,6 @@ vi.mock('@/hooks/useSeo', () => ({
   useCrawlHistory: () => ({ data: { crawls: [], total: 0 } }),
   useStartCrawl: () => ({ mutate: vi.fn(), isPending: false }),
   useCancelCrawl: () => ({ mutate: vi.fn(), isPending: false }),
-  useCrawl: () => ({ data: undefined }),
   useCrawlPages: () => ({ data: undefined, isLoading: false }),
   useCrawlIssues: () => ({ data: undefined }),
   useIssueAffectedUrls: () => ({ data: undefined }),

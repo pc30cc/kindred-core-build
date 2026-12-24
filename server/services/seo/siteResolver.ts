@@ -125,11 +125,13 @@ const SITE_DATA_TABLES = ['seo_crawls', 'seo_backlink_scans', 'seo_keyword_resea
  */
 export async function sitesWithSeoData(config: ServerConfig, siteIds: string[]): Promise<Set<string>> {
   const sb = getServiceClient(config);
-  const found = await Promise.all(siteIds.map(async (id) => {
+  const found = new Set<string>();
+  // One website after another: a long list takes no more than four connections.
+  for (const id of siteIds) {
     const reads = await Promise.all(SITE_DATA_TABLES.map((table) => sb.from(table).select('id').eq('website_id', id).limit(1)));
-    return reads.some(({ data, error }) => !!error || (data ?? []).length > 0);
-  }));
-  return new Set(siteIds.filter((_, i) => found[i]));
+    if (reads.some(({ data, error }) => !!error || (data ?? []).length > 0)) found.add(id);
+  }
+  return found;
 }
 
 export async function listWorkspaceSites(config: ServerConfig, workspaceId: string): Promise<WorkspaceSiteSummary[]> {

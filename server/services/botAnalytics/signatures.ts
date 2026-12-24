@@ -96,7 +96,8 @@ const SOCIAL_SIGNATURES: BotSignature[] = [
   { pattern: 'linkedinbot', botName: 'LinkedInBot', category: 'social' },
   { pattern: 'slackbot', botName: 'Slackbot', category: 'social' },
   { pattern: 'discordbot', botName: 'Discordbot', category: 'social' },
-  { pattern: 'whatsapp', botName: 'WhatsApp', category: 'social' },
+  // The link preview's agent starts with the name; a person's in-app browser may only carry it.
+  { pattern: /^whatsapp\//, botName: 'WhatsApp', category: 'social' },
   { pattern: 'telegrambot', botName: 'TelegramBot', category: 'social' },
   { pattern: /pinterestbot|pinterest\/0\./, botName: 'Pinterest', category: 'social' },
   { pattern: 'redditbot', botName: 'Redditbot', category: 'social' },

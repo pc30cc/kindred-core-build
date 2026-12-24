@@ -1942,6 +1942,8 @@ async function moveCallback(
     return;
   }
   if (moved) {
+    // The colleagues' desks read the callbacks again, so two do not work on one.
+    await publishQueueEvent(config, args.workspaceId, 'callback_changed', { callback_id: args.callbackId });
     res.json({ ok: true });
     return;
   }

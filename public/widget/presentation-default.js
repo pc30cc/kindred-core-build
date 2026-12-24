@@ -213,7 +213,7 @@
         identityAvatarHtml(opts.avatarSize) +
         '<div class="wy-head-text">' +
           // Online-operator stack sits BEFORE the workspace name (design source).
-          '<span class="wy-head-title">' + dot + (opts.stack || '') + '<span>' + title + '</span></span>' +
+          '<span class="wy-head-title">' + dot + (opts.stack || '') + '<span dir="auto">' + title + '</span></span>' +
           subtitle +
         '</div>';
     }
@@ -256,7 +256,7 @@
       var chipsHtml = visible.map(function (q) {
         var text = (q && q.question) ? String(q.question) : '';
         if (!text) return '';
-        return '<button type="button" class="qna-chip" data-qna-question="' + esc(text) + '">' + esc(text) + '</button>';
+        return '<button type="button" class="qna-chip" data-qna-question="' + esc(text) + '" dir="auto">' + esc(text) + '</button>';
       }).join('');
       var moreHtml = (!qnaState.expanded && remaining > 0)
         ? '<button type="button" class="qna-more-btn" data-qna-more>' + esc(t('qnaMore')) +
@@ -332,7 +332,7 @@
       return '<div class="msg-att msg-att-file">' +
         '<div class="msg-att-icon">' + iconSvg + '</div>' +
         '<div class="msg-att-meta">' +
-          '<div class="msg-att-name" title="' + name + '">' + name + '</div>' +
+          '<div class="msg-att-name" dir="auto" title="' + name + '">' + name + '</div>' +
           '<div class="msg-att-sub">' + esc(size) + '</div>' +
         '</div>' +
         '<a class="msg-att-action" href="#" data-att-download="' + id + '" data-att-download-name="' + name +
@@ -806,7 +806,7 @@
         var aiMetaHtml = (isAi && isLastInStreak)
           ? '<span class="msg-ai-badge" role="img" aria-label="' + esc(tf('wyAiShort', 'AI')) +
               '" title="' + esc(tf('wyAiAssistant', 'AI assistant')) + '">' + ICON.ai + '</span>' +
-            (aiName ? '<span class="msg-sender">' + esc(aiName) + '</span>' : '')
+            (aiName ? '<span class="msg-sender" dir="auto">' + esc(aiName) + '</span>' : '')
           : '';
 
         var timeStr = formatMsgTime(m.time);
@@ -842,7 +842,7 @@
 
 
         var quoted = quoteText
-          ? '<span class="msg-quote">' + esc(String(quoteText)) + '</span>'
+          ? '<span class="msg-quote" dir="' + ((m.replyTo && m.replyTo.dir) || 'auto') + '">' + esc(String(quoteText)) + '</span>'
           : '';
 
         // Message actions sit on the bubble's bottom line (never centered on
@@ -1249,7 +1249,7 @@
       var timeHtml = c.timeLabel ? '<span class="conv-time">' + esc(c.timeLabel) + '</span>' : '';
       if (compact) {
         return '<button type="button" class="conv-row conv-row-compact" data-conversation-open="' + esc(c.id) + '">' +
-          '<span class="conv-preview">' + esc(c.preview || tf('wyNoPreview', '…')) + '</span>' +
+          '<span class="conv-preview" dir="' + (c.previewDir || 'auto') + '">' + esc(c.preview || tf('wyNoPreview', '…')) + '</span>' +
           unreadHtml + timeHtml +
         '</button>';
       }
@@ -1259,10 +1259,10 @@
         identityAvatarHtml('sm') +
         '<span class="conv-main">' +
           '<span class="conv-line">' +
-            '<span class="conv-name">' + esc(c.title || workspaceName) + '</span>' + timeHtml +
+            '<span class="conv-name" dir="auto">' + esc(c.title || workspaceName) + '</span>' + timeHtml +
           '</span>' +
           '<span class="conv-line">' +
-            '<span class="conv-preview">' + esc(c.preview || tf('wyNoPreview', '…')) + '</span>' + unreadHtml +
+            '<span class="conv-preview" dir="' + (c.previewDir || 'auto') + '">' + esc(c.preview || tf('wyNoPreview', '…')) + '</span>' + unreadHtml +
           '</span>' +
         '</span>' +
       '</button>';
@@ -1334,7 +1334,7 @@
             '<h3 class="home-section-title">' + esc(tf('wyArticlesSuggest', t('homeHelpTitle'))) + '</h3>' +
             '<div class="home-chips">' +
               articles.slice(0, 5).map(function (a) {
-                return '<button type="button" class="home-chip" data-home-article="' + esc(a.slug || '') + '">' +
+                return '<button type="button" class="home-chip" dir="auto" data-home-article="' + esc(a.slug || '') + '">' +
                   esc(a.title || '') + '</button>';
               }).join('') +
               '<button type="button" class="home-chip home-chip-more" data-view="help">' +
@@ -1450,7 +1450,7 @@
 
     function kbArticleItemHtml(a) {
       return '<button type="button" class="kb-article" data-kb-action="open" data-kb-slug="' + esc(a.slug) + '">' +
-        '<span class="kb-article-title">' + esc(a.title) + '</span>' +
+        '<span class="kb-article-title" dir="auto">' + esc(a.title) + '</span>' +
         '<span class="kb-article-chevron" aria-hidden="true">' + ICON.chevron + '</span>' +
       '</button>';
     }
@@ -1560,7 +1560,7 @@
             '<button type="button" class="wy-back" data-view-back="back" data-view-back-fallback="home"' +
               ' aria-label="' + esc(tf('back', 'Back')) + '">' + ICON.back + '</button>' +
             identityAvatarHtml('sm') +
-            '<div class="wy-head-plain wy-head-article-title">' + esc((vm.article && vm.article.title) || '') + '</div>' +
+            '<div class="wy-head-plain wy-head-article-title" dir="auto">' + esc((vm.article && vm.article.title) || '') + '</div>' +
           '</div>'
         : '<div class="wy-head">' +
             headerIdentityHtml({ back: 'home', subtitle: tf('wyArticles', t('help')) }) +

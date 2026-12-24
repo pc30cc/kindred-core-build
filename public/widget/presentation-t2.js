@@ -462,7 +462,7 @@
       return barHtml(backButtonHtml(back || 'home') + '<h2 class="ttl">' + esc(title) + '</h2>');
     }
     function whoHtml(avatar, name, status) {
-      return '<span class="who">' + avatar + '<span class="wt"><span class="nm">' + esc(name) + '</span>' +
+      return '<span class="who">' + avatar + '<span class="wt"><span class="nm" dir="auto">' + esc(name) + '</span>' +
         (status || '') + '</span></span>';
     }
 
@@ -565,7 +565,7 @@
 
     function chipHtml(attr, value, icon, label) {
       return '<button type="button" class="chip" ' + attr + '="' + esc(value) + '">' +
-        ico(topicIcon(icon), 16, 1.8) + '<span>' + esc(label) + '</span></button>';
+        ico(topicIcon(icon), 16, 1.8) + '<span dir="auto">' + esc(label) + '</span></button>';
     }
     /** The workspace's topics (templateOptions.topics), as chips. */
     function topicChipsHtml() {
@@ -619,7 +619,7 @@
       var chipsHtml = visible.map(function (q) {
         var text = (q && q.question) ? String(q.question) : '';
         return text ? '<button type="button" class="chip" data-qna-question="' + esc(text) + '">' +
-          ico('chat', 16, 1.8) + '<span>' + esc(text) + '</span></button>' : '';
+          ico('chat', 16, 1.8) + '<span dir="auto">' + esc(text) + '</span></button>' : '';
       }).join('');
       var moreHtml = (!qnaState.expanded && remaining > 0)
         ? '<button type="button" class="chip" data-qna-more aria-label="' + esc(t('qnaMore')) + '">' +
@@ -697,7 +697,7 @@
       return '<div class="msg-att msg-att-file">' +
         '<div class="msg-att-icon" aria-hidden="true">' + (ext ? esc(ext) : ico('doc', 18, 1.7)) + '</div>' +
         '<div class="msg-att-meta">' +
-          '<div class="msg-att-name" title="' + name + '">' + name + '</div>' +
+          '<div class="msg-att-name" dir="auto" title="' + name + '">' + name + '</div>' +
           '<div class="msg-att-sub">' + esc(humanSize(att.size_bytes)) + '</div>' +
         '</div>' +
         '<a class="msg-att-action" href="#" data-att-download="' + id + '" data-att-download-name="' + name +
@@ -1016,7 +1016,7 @@
         // The AI's sparkle, read as the word for the AI (owner, 2026-10-23).
         var aiMetaHtml = (isAi && isLast)
           ? '<span class="msg-ai-badge" role="img" aria-label="' + esc(tf('wyAiShort', 'AI')) + '">' + ico('ai', 13, 1.7) + '</span>' +
-            (m.senderName ? '<span class="msg-sender">' + esc(m.senderName) + '</span>' : '')
+            (m.senderName ? '<span class="msg-sender" dir="auto">' + esc(m.senderName) + '</span>' : '')
           : '';
         var timeStr = failed ? '' : formatMsgTime(m.time);
         var metaHtml = isLast && (timeStr || statusHtml || aiMetaHtml)
@@ -1039,7 +1039,7 @@
           ? '<span class="msg-text"' + (isRevealing ? ' data-typing-id="' + esc(m.__id) + '"' : '') + '>' +
               (isRevealing ? esc(displayText) : escLinked(displayText)) + '</span>'
           : '';
-        var quoted = quoteText ? '<span class="msg-quote">' + esc(String(quoteText)) + '</span>' : '';
+        var quoted = quoteText ? '<span class="msg-quote" dir="' + (m.replyTo && m.replyTo.dir || 'auto') + '">' + esc(String(quoteText)) + '</span>' : '';
         var hasText = !!(m.body && String(m.body).trim().length > 0);
         // Reactions (`view.react`, the extras'): the badge under the bubble,
         // the visitor's heart among a team message's actions.
@@ -1257,7 +1257,7 @@
       var line = vm.past ? [sub, vm.when && digits(vm.when)].filter(Boolean).join(' · ')
         : sub || (vm.typing ? L('typing') : !online ? L('away') : on ? L('online') : replyTimeText(true));
       var st = line ? '<span class="st' + (vm.typing ? ' typ' : online ? '' : ' off') + '">' + (on ? '<i class="ondot"></i>' : '') +
-        '<b>' + esc(line) + '</b>' + (vm.typing ? '<i></i><i></i><i></i>' : '') + '</span>' : '';
+        '<b' + (sub && !vm.past ? ' dir="auto"' : '') + '>' + esc(line) + '</b>' + (vm.typing ? '<i></i><i></i><i></i>' : '') + '</span>' : '';
       // The menu (`vm.menu`) only once Core's late module drew it a list.
       return backButtonHtml(vm.back) + whoHtml(avatar, name, st) + (vm.menu ? chatMenuHtml(vm.menu) : '') +
         '<span class="cs" aria-hidden="true"></span>' +
@@ -1424,21 +1424,21 @@
     function conversationRowHtml(c) {
       var unread = Number(c.unreadCount) || 0;
       var preview = c.preview || tf('wyNoPreview', '…');
-      if (c.lastFromVisitor && c.preview) preview = tf('you', 'You') + ': ' + preview;
       return '<button type="button" class="conv-row ci" data-conversation-open="' + esc(c.id) + '">' +
         convAvatarHtml(c, 44) +
         '<span class="tx">' +
-          '<span class="l1"><span class="nm">' + esc(c.operatorName || c.title || workspaceName) + '</span>' +
+          '<span class="l1"><span class="nm" dir="auto">' + esc(c.operatorName || c.title || workspaceName) + '</span>' +
             (c.timeLabel ? '<time>' + esc(digits(c.timeLabel)) + '</time>' : '') + '</span>' +
-          '<span class="l2' + (unread ? ' u' : '') + '"><em>' + esc(preview) + '</em>' + unreadBadgeHtml(unread) + '</span>' +
+          '<span class="l2' + (unread ? ' u' : '') + '">' + (c.lastFromVisitor && c.preview ? '<i>' + esc(tf('you', 'You')) + ': </i>' : '') +
+            '<em dir="' + (c.previewDir || 'auto') + '">' + esc(preview) + '</em>' + unreadBadgeHtml(unread) + '</span>' +
         '</span>' +
       '</button>';
     }
 
-    function rowHtml(attr, lead, title, sub, tail, unread) {
+    function rowHtml(attr, lead, title, sub, tail, unread, dir) {
       return '<button type="button" class="r" ' + attr + '>' + lead +
         '<span class="tx"><span class="t1">' + esc(title) + '</span>' +
-          (sub ? '<span class="t2x' + (unread ? ' u' : '') + '">' + esc(sub) + '</span>' : '') + '</span>' +
+          (sub ? '<span class="t2x' + (unread ? ' u' : '') + (dir ? '" dir="' + dir : '') + '">' + esc(sub) + '</span>' : '') + '</span>' +
         (tail || ico('fwd', 18, 2, 'ch dirf')) +
       '</button>';
     }
@@ -1520,7 +1520,7 @@
             latest.operatorName ? L('cont', { name: latest.operatorName }) : tf('wyContinueLast', 'Continue last conversation'),
             latest.preview || '',
             '<span class="end">' + (latest.timeLabel ? '<span>' + esc(digits(latest.timeLabel)) + '</span>' : '') + unreadBadgeHtml(unread) + '</span>',
-            unread > 0));
+            unread > 0, latest.previewDir));
         }
         if (!convs.length && vm.conversationsError) {
           rows.push(rowHtml('data-home-action="conversations-retry"', tileHtml('chat'), L('convs'),
@@ -1604,8 +1604,8 @@
       if (Array.isArray(a.matches)) query = a.matches.join(' ');
       return '<button type="button" class="kb-article" data-kb-action="open" data-kb-slug="' + esc(a.slug) + '">' +
         '<span class="it" aria-hidden="true">' + ico('book', 18, 1.7) + '</span>' +
-        '<span class="tx"><span class="tt">' + markedHtml(a.title, query) + '</span>' +
-          (ex ? '<small>' + markedHtml(ex, query) + '</small>' : '') +
+        '<span class="tx"><span class="tt" dir="auto">' + markedHtml(a.title, query) + '</span>' +
+          (ex ? '<small dir="auto">' + markedHtml(ex, query) + '</small>' : '') +
         '</span>' +
       '</button>';
     }
@@ -1658,7 +1658,7 @@
       return '<p class="sec">' + esc(L('topicsT')) + '</p><div class="cats">' + cats.map(function (c) {
         return '<button type="button" class="cat" data-kb-category="' + esc(c.id) + '">' +
           '<span class="it" aria-hidden="true">' + ico(topicIcon(c.icon), 18, 1.7) + '</span>' +
-          '<span class="tx"><b>' + esc(c.name) + '</b><small>' + esc(L('arts', { n: fmtNum(c.count || 0) })) + '</small></span>' +
+          '<span class="tx"><b dir="auto">' + esc(c.name) + '</b><small>' + esc(L('arts', { n: fmtNum(c.count || 0) })) + '</small></span>' +
         '</button>';
       }).join('') + '</div>';
     }
@@ -1707,7 +1707,7 @@
       // Its author (feature `kbAuthor`): the silhouette and the name, as 03·08 draws them.
       var by = String(a.author || '').trim();
       return '<div class="art wy-scroll">' +
-          '<h1>' + esc(a.title || '') + '</h1>' +
+          '<h1 dir="auto">' + esc(a.title || '') + '</h1>' +
           (mins || by ? '<div class="am">' + (by ? '<span>' + avatarHtml(by, null, 24) + esc(by) + '</span>' : '') +
             (mins ? '<span>' + ico('clock', 15, 1.8) + esc(L('read', { n: fmtNum(mins) })) + '</span>' : '') + '</div>' : '') +
           '<div class="kb-article-body">' + (a.contentHtml || '') + '</div>' +
@@ -1722,7 +1722,7 @@
       var a = vm.article || {};
       if (state === 'article') {
         return viewOpen('wy-view-kb kb-root kb-article-root', !!vm.rtl) +
-          barHtml(backButtonHtml('back') + '<h2 class="ttl">' + esc(a.categoryTitle || a.title || '') + '</h2>',
+          barHtml(backButtonHtml('back') + '<h2 class="ttl" dir="auto">' + esc(a.categoryTitle || a.title || '') + '</h2>',
             '<i class="prog" data-kb-progress aria-hidden="true"></i>') +
           kbArticleHtml(vm) + footerHtml() +
         '</div>';
@@ -1736,7 +1736,7 @@
       // Search as you type (feature `kbSearch`): Core repaints only
       // [data-kb-results], so the field keeps its text, focus and caret.
       return viewOpen('wy-view-kb kb-root', !!vm.rtl) +
-        barHtml(backButtonHtml('back') + '<h2 class="ttl">' + esc(inCat ? vm.category.name : tf('help', 'Help center')) + '</h2>') +
+        barHtml(backButtonHtml('back') + '<h2 class="ttl" dir="auto">' + esc(inCat ? vm.category.name : tf('help', 'Help center')) + '</h2>') +
         kbSearchBarHtml(vm) +
         '<div class="wy-scroll kb-scroll" data-kb-results>' + inner + '</div>' +
         footerHtml() +

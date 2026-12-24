@@ -280,6 +280,7 @@ button.cd:hover {
 .tm-s { flex: none; font-size: 11.5px; font-weight: 500; color: var(--ink-3); }
 .l2 { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
 .l2 em { flex: 1; min-width: 0; overflow: hidden; font-style: normal; white-space: nowrap; text-overflow: ellipsis; }
+.l2 i { font-style: normal; margin-inline-end: -8px; white-space: pre; }
 .l2.u { font-weight: 600; color: var(--ink); }
 .l3 { display: block; font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .nb {

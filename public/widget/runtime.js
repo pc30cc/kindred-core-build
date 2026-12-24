@@ -186,6 +186,13 @@
   }
 
   /**
+   * The way the widget's own sentences read. One with a name in it (an
+   * invitation, a join) says so itself: read by its first letter, a Latin
+   * name at the front would turn a Persian sentence around.
+   */
+  function widgetDir(ctx) { return /^fa/i.test(ctx.locale || '') ? 'rtl' : 'ltr'; }
+
+  /**
    * mm:ss (hh:mm:ss from an hour) in the locale's digits, as the row's own
    * time label reads (Persian digits in fa). Without Intl: plain digits.
    */
@@ -3329,7 +3336,8 @@
       setTimeout(function () { if (toastEl && !toastEl.classList.contains('visible')) toastEl.style.display = 'none'; }, 220);
       if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
     }
-    function showToast(senderName, preview) {
+    /** `own`: the preview is a sentence of the widget's own (a call invitation, a file), not what someone wrote. */
+    function showToast(senderName, preview, own) {
       // Never show toast while panel is open (user is already looking at chat).
       if (shellStore.get().isOpen) return;
       ensureToastEl();
@@ -3339,8 +3347,10 @@
       if (msg.length > 90) msg = msg.slice(0, 87) + '…';
       toastEl.innerHTML =
         '<div class="gs-toast-title" dir="auto">' + Util.escapeHtml(name) + '</div>' +
-        '<div class="gs-toast-body" dir="auto">' + Util.escapeHtml(msg) + '</div>';
-      toastEl.dir = /^fa/i.test(ctx.locale || '') ? 'rtl' : 'ltr';
+        // Someone's own words read by their first letter; the widget's
+        // sentence reads as the widget, whatever letter a name in it begins with.
+        '<div class="gs-toast-body"' + (own ? '' : ' dir="auto"') + '>' + Util.escapeHtml(msg) + '</div>';
+      toastEl.dir = widgetDir(ctx);
       toastEl.style.display = 'block';
       // Above an open nudge, never on it (its offset counts up from the corner).
       var nudge = toastEl.parentNode.querySelector('.smart-nudge:not([hidden]):not(.leaving)');
@@ -4197,6 +4207,7 @@
             id: m.reply_to.id,
             text: m.reply_to.kind ? systemRowText(t, ctx.locale, m.reply_to.kind, m.reply_to.meta) : m.reply_to.text,
             senderType: m.reply_to.sender_type,
+            dir: m.reply_to.kind ? widgetDir(ctx) : 'auto',
           } : null,
         };
         // In the server's order, whatever order rows come in: what a history
@@ -8592,7 +8603,7 @@
       pendingQuote = q && q.text ? q : null;
       if (!replyPreviewEl) return;
       if (!pendingQuote) { replyPreviewEl.hidden = true; return; }
-      if (replyPreviewTextEl) replyPreviewTextEl.textContent = pendingQuote.text;
+      if (replyPreviewTextEl) { replyPreviewTextEl.dir = 'auto'; replyPreviewTextEl.textContent = pendingQuote.text; }
       if (replyPreviewAuthorEl) replyPreviewAuthorEl.textContent = pendingQuote.author || '';
       replyPreviewEl.hidden = false;
       try { if (msgInput) msgInput.focus(); } catch (_) {}
@@ -8882,6 +8893,7 @@
 
       renderAttachmentThumb(s);
       if (attName) {
+        attName.dir = 'auto';
         attName.textContent = s.fileName || '';
         attName.title = s.fileName || '';
       }
@@ -10527,12 +10539,15 @@
 
     function mapConversationVm(c) {
       var preview = c.preview || '';
+      // Which way the line reads: by its first letter where someone wrote it,
+      // as the widget where the sentence is the widget's own.
+      var own = !preview;
       // A system row ("Your message is in the support queue.") comes as its
       // kind (server/routes/widget.ts): the sentence is the visitor's
       // language, never the stored English `preview`.
       if (c.systemKind) {
         var systemText = systemRowText(t, ctx.locale, c.systemKind, c.systemMeta);
-        if (systemText) preview = systemText;
+        if (systemText) { preview = systemText; own = true; }
       }
       if (!preview && c.attachmentKind) {
         preview = attachmentPreviewText(c.attachmentKind, !!c.outbound);
@@ -10541,6 +10556,7 @@
         id: c.id,
         status: c.status,
         preview: preview,
+        previewDir: own ? widgetDir(ctx) : 'auto',
         unreadCount: badgeOf(c),
         timeLabel: relativeTimeLabel(c.lastMessageAt || c.updatedAt),
       };
@@ -11988,7 +12004,7 @@
         // with no caption has no text either, and still toasts.
         if (canToast && (lastText || !lastIsSystem)) {
           var lastFile = lastIncoming.attachment;
-          notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText || (lastFile ? attachmentPreviewText(lastFile.kind) : ''));
+          notify.showToast(lastSenderName || (ctx.config.brandName || ''), lastText || (lastFile ? attachmentPreviewText(lastFile.kind) : ''), lastIsSystem || !lastText);
         }
         notify.playBeep();
         // ─── Operator-initiated outreach: auto-open the panel ───
@@ -12391,7 +12407,8 @@
       try { seen = sessionStorage.getItem(__previewedKey) || ''; } catch (_) { seen = ''; }
       if (seen === mark) return;
       try { sessionStorage.setItem(__previewedKey, mark); } catch (_) { /* private mode: it may show again */ }
-      notify.showToast(newest.operatorName || null, mapConversationVm(newest).preview);
+      var row = mapConversationVm(newest);
+      notify.showToast(newest.operatorName || null, row.preview, row.previewDir !== 'auto');
     }
 
     // ─── Helper: clear unread for the currently-active conversation ───

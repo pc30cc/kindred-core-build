@@ -3,21 +3,25 @@
  * surface the latest effective realtime policy snapshot. On
  * `failover_epoch` change it invalidates the per-workspace client
  * realtime cache so the next subscribe re-negotiates with the new
- * vendor / token. Never throws.
+ * vendor / token; the transport the answer names moves the subscriptions
+ * that wait on polling back to a live one. Never throws.
  */
 import { useEffect, useRef, useState } from 'react';
 import {
   SAFE_DEFAULT_POLICY,
   type EffectivePolicySnapshot,
 } from '@/lib/effective-policy-api';
-import { invalidateClientRealtimeCache } from '@/realtime/resolveClientRealtimeProvider';
+import { invalidateClientRealtimeCache, noteServerVendor } from '@/realtime/resolveClientRealtimeProvider';
 import { setEffectivePolicySnapshot } from '@/realtime/policySnapshot';
+import type { RealtimeVendor } from '@/realtime/types';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 
 const API_BASE = (RESOLVED_API_BASE as string | undefined) || '';
 const POLL_MS = 30_000;
 
-async function fetchPolicy(workspaceId: string): Promise<EffectivePolicySnapshot | null> {
+async function fetchPolicy(
+  workspaceId: string,
+): Promise<{ policy: EffectivePolicySnapshot; vendor?: RealtimeVendor } | null> {
   try {
     const res = await fetch(`${API_BASE}/api/realtime/operator-connect`, {
       credentials: 'include',
@@ -31,7 +35,7 @@ async function fetchPolicy(workspaceId: string): Promise<EffectivePolicySnapshot
     if (!res.ok) return null;
     const json = await res.json();
     const p = json?.effective_policy as EffectivePolicySnapshot | undefined;
-    return p ?? null;
+    return p ? { policy: p, vendor: json.vendor } : null;
   } catch {
     return null;
   }
@@ -51,8 +55,9 @@ export function useEffectivePolicy(workspaceId: string | undefined): EffectivePo
     let timer: ReturnType<typeof setInterval> | null = null;
 
     const tick = async () => {
-      const p = await fetchPolicy(workspaceId);
-      if (cancelled || !p) return;
+      const answer = await fetchPolicy(workspaceId);
+      if (cancelled || !answer) return;
+      const p = answer.policy;
       setPolicy(p);
       // Mirror into the process-wide singleton so non-React adapters
       // (Centrifugo reconnect scheduler, typing emit guard) can read
@@ -64,6 +69,7 @@ export function useEffectivePolicy(workspaceId: string | undefined): EffectivePo
         invalidateClientRealtimeCache(workspaceId);
         lastEpochRef.current = p.failover_epoch;
       }
+      if (answer.vendor) noteServerVendor(workspaceId, answer.vendor);
     };
 
     void tick();

@@ -410,8 +410,9 @@ export function TeamCallProvider({
         const provider = await resolveClientRealtimeProvider(workspaceId);
         if (disposed) return;
         // Polling / disabled: nothing to listen to; a call this member places
-        // is still followed by its own reads.
-        if (provider.vendor === 'polling' || provider.vendor === 'disabled') return;
+        // is still followed by its own reads. Asked again (this tab's own
+        // memo, no request): the transport may be live again by then.
+        if (provider.vendor === 'polling' || provider.vendor === 'disabled') { scheduleRetry(); return; }
         // A subscribe that fails on its way (no token yet, the socket not
         // open) still answers with a handle, after it said so: that handle
         // never hears a ring and, once kept, nothing joins again (join()

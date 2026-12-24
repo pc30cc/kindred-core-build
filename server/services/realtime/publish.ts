@@ -72,11 +72,11 @@ export async function publishConversationEvent(
     }
     // Phase 5b — also fan out `message` envelopes to the workspace inbox
     // channel so the operator's conversation list updates instantly even
-    // when the affected conversation is not currently open. The list has no
-    // periodic poll, so without this it would only refresh on mount, tab
-    // switch or the operator's own actions. The widget runtime never
-    // subscribes to the inbox channel, so this is purely operator-facing
-    // and safe.
+    // when the affected conversation is not currently open. While its socket
+    // is up the list has no periodic poll, so without this it would only
+    // refresh on mount, tab switch or the operator's own actions. The widget
+    // runtime never subscribes to the inbox channel, so this is purely
+    // operator-facing and safe.
     if (event.type === 'message') {
       try {
         const inboxChannel = buildInboxChannelName(workspaceId);

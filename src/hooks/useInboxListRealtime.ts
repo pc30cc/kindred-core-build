@@ -9,10 +9,9 @@
  * visitor's message, a status, assignee, AI or spam change, a reconnect; a
  * `conversation_seen` drops the chat from it at once.
  *
- * Polling fallback: when the resolved provider is `polling`/`disabled`,
- * subscribe is a no-op. `['conversations', workspace_id]` has no refetch
- * interval, so the list then refreshes only on mount, tab switch and the
- * operator's own actions.
+ * Without pushes (the platform is on polling, or the socket is down) a
+ * visible tab reads the lists and counters again every LIST_POLL_MS:
+ * `['conversations', workspace_id]` has no refetch interval of its own.
  *
  * On the web it is mounted ONCE, by the app shell (useOperatorInboxAlerts),
  * so the sidebar's counters, the chime and the banners work on every page,
@@ -30,6 +29,7 @@ import type {
 } from '@/realtime/types';
 import { rtDebug, rtWarn } from '@/realtime/debug';
 import { invalidateThrottled } from '@/realtime/invalidationThrottle';
+import { pollWithoutPushes } from '@/realtime/pollFallback';
 import { isFirstSighting, refreshConversations } from '@/hooks/inboxListCache';
 import { dropInboxUnread } from '@/hooks/useConversations';
 import { laterReadMarker } from '@/lib/inboxSeen';
@@ -121,6 +121,9 @@ function isAlreadyHumanActive(qc: QueryClient, workspaceId: string, conversation
   return seen;
 }
 
+/** How often a visible tab reads the lists and counters again while no pushes come. */
+export const LIST_POLL_MS = 20_000;
+
 /** The unread number's refresh window: every Inbox member's tab re-reads it. */
 const UNREAD_REFRESH_WINDOW_MS = 3000;
 
@@ -159,13 +162,18 @@ export function useInboxListRealtime(workspaceId: string | undefined, viewerId?:
     let sub: RealtimeSubscription | null = null;
     let wasDown = false;
     const channel = `ws:${workspaceId}:inbox`;
+    const readInFull = () => {
+      void qc.invalidateQueries({ queryKey: ['conversations', workspaceId] });
+      void qc.invalidateQueries({ queryKey: ['inbox-counts', workspaceId] });
+      void qc.invalidateQueries({ queryKey: ['inbox-tab-counts', workspaceId] });
+      void qc.invalidateQueries({ queryKey: ['inbox-unread', workspaceId] });
+    };
+    const fallback = pollWithoutPushes(LIST_POLL_MS, readInFull);
 
     (async () => {
       try {
         const provider = await resolveClientRealtimeProvider(workspaceId);
         if (cancelled) return;
-        // Polling/disabled adapters: subscribe is a safe no-op; React Query
-        // refetch on `['conversations', workspaceId]` continues to drive the UI.
         rtDebug('inbox-list', 'subscribing', { vendor: provider.vendor, channel });
 
         const subscription = await provider.subscribe(channel, {
@@ -310,6 +318,8 @@ export function useInboxListRealtime(workspaceId: string | undefined, viewerId?:
             invalidateThrottled(qc, ['inbox-unread', workspaceId]);
           },
           onStatus: (status, info) => {
+            if (cancelled) return;
+            fallback.onStatus(status, info);
             if (status === 'error') rtWarn('inbox-list', 'status=error', { reason: info?.reason });
             // Pushes sent while the socket was down are lost: after a
             // reconnect, read the lists and counters in full once.
@@ -317,22 +327,21 @@ export function useInboxListRealtime(workspaceId: string | undefined, viewerId?:
               wasDown = true;
             } else if (status === 'open' && wasDown) {
               wasDown = false;
-              void qc.invalidateQueries({ queryKey: ['conversations', workspaceId] });
-              void qc.invalidateQueries({ queryKey: ['inbox-counts', workspaceId] });
-              void qc.invalidateQueries({ queryKey: ['inbox-tab-counts', workspaceId] });
-              void qc.invalidateQueries({ queryKey: ['inbox-unread', workspaceId] });
+              readInFull();
             }
           },
         });
         if (cancelled) { subscription.unsubscribe(); return; }
         sub = subscription;
       } catch (err) {
-        rtWarn('inbox-list', 'subscribe failed, polling continues', { error: (err as Error | undefined)?.message });
+        rtWarn('inbox-list', 'subscribe failed, polling', { error: (err as Error | undefined)?.message });
+        if (!cancelled) fallback.onStatus('error');
       }
     })();
 
     return () => {
       cancelled = true;
+      fallback.stop();
       if (sub) { try { sub.unsubscribe(); } catch { /* noop */ } sub = null; }
     };
   }, [workspaceId, qc]);

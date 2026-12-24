@@ -83,7 +83,34 @@ async function negotiate(workspaceId: string): Promise<RealtimeNegotiation | nul
   }
 }
 
+/** The workspaces this tab has on the polling adapter, each with what moves its subscriptions off it. */
+const onPolling = new Map<string, Set<() => void>>();
+
+function pollingProvider(workspaceId: string): ClientRealtimeProvider {
+  const held = onPolling.get(workspaceId) ?? new Set<() => void>();
+  onPolling.set(workspaceId, held);
+  return new PollingClientProvider((move) => {
+    const go = () => { void resolveClientRealtimeProvider(workspaceId).then(move); };
+    held.add(go);
+    return () => { held.delete(go); };
+  });
+}
+
+/**
+ * The transport the server hands out now (useEffectivePolicy asks every
+ * 30 s). A live one again: the polling answer is forgotten, and what this tab
+ * subscribed to while there was none (a lock, a failover, an outage) moves.
+ */
+export function noteServerVendor(workspaceId: string, vendor: RealtimeVendor): void {
+  const held = onPolling.get(workspaceId);
+  if (!held || !SUPPORTED_VENDORS.includes(vendor)) return;
+  onPolling.delete(workspaceId);
+  invalidateClientRealtimeCache(workspaceId);
+  held.forEach((go) => go());
+}
+
 function buildAdapter(
+  workspaceId: string,
   vendor: RealtimeVendor,
   negotiation: RealtimeNegotiation | null,
 ): ClientRealtimeProvider {
@@ -97,7 +124,7 @@ function buildAdapter(
   } catch {
     /* fall through to polling */
   }
-  return new PollingClientProvider();
+  return pollingProvider(workspaceId);
 }
 
 export function resolveClientRealtimeProvider(workspaceId: string): Promise<ClientRealtimeProvider> {
@@ -135,21 +162,22 @@ export function resolveClientRealtimeProvider(workspaceId: string): Promise<Clie
     // 2. Global active vendor as reported by the server.
     if (negotiation && SUPPORTED_VENDORS.includes(negotiation.vendor)) {
       rtDebug('resolve', 'final vendor', { vendor: negotiation.vendor, source: 'global_default' });
-      return buildAdapter(negotiation.vendor, negotiation);
+      return buildAdapter(workspaceId, negotiation.vendor, negotiation);
     }
 
     // 3. Fallback.
     rtDebug('resolve', 'final vendor', { vendor: 'polling', source: 'fallback' });
-    return new PollingClientProvider();
+    return pollingProvider(workspaceId);
   })();
 
   cache.set(workspaceId, promise);
-  // If the negotiation fails permanently we still cache the polling result,
-  // which is the desired behavior (no retry storms).
+  // A polling result is kept too (no retry storms), until the server hands
+  // out a live transport again (noteServerVendor).
   return promise;
 }
 
 /** Test/debug only — clears the per-workspace memo. Not used in app code. */
 export function __resetClientRealtimeCache(): void {
   cache.clear();
+  onPolling.clear();
 }

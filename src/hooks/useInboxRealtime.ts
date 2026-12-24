@@ -5,7 +5,7 @@
  * `resolveClientRealtimeProvider(workspaceId)` which returns one of:
  *   - CentrifugoClientProvider    (negotiated via /api/realtime/operator-connect)
  *   - SupabaseRealtimeClientProvider
- *   - PollingClientProvider       (graceful no-op; React Query polling drives the UI)
+ *   - PollingClientProvider       (no pushes: a visible tab re-reads the thread every THREAD_POLL_MS)
  *
  * Stable contracts honored exactly as they exist in production:
  *   - channel:  ws:<workspace_id>:conv:<conversation_id>
@@ -35,6 +35,7 @@ import type {
 import type { OperatorEventPayload } from '@/realtime/types';
 import { rtDebug, rtWarn } from '@/realtime/debug';
 import { invalidateThrottled } from '@/realtime/invalidationThrottle';
+import { pollWithoutPushes } from '@/realtime/pollFallback';
 import { refreshConversations } from '@/hooks/inboxListCache';
 import { applyReactionsToThread, applySeenToThread } from '@/hooks/useConversations';
 
@@ -45,6 +46,9 @@ import { applyReactionsToThread, applySeenToThread } from '@/hooks/useConversati
  */
 const MESSAGES_WINDOW_MS = 500;
 
+/** How often a visible tab reads the open thread again while no pushes come. */
+export const THREAD_POLL_MS = 5_000;
+
 export interface InboxRealtimeOptions {
   workspaceId: string | undefined;
   conversationId: string | undefined;
@@ -53,8 +57,7 @@ export interface InboxRealtimeOptions {
   onTyping?: (payload: Record<string, unknown>) => void;
   /**
    * Phase 5 — operator-only events of this conversation (heard on the
-   * workspace inbox channel). Polling/disabled adapters are no-ops; React
-   * Query refetch keeps the UI fresh in that case.
+   * workspace inbox channel). None come from the polling adapter.
    */
   onEvent?: (payload: OperatorEventPayload) => void;
   enabled?: boolean;
@@ -77,6 +80,9 @@ export function useInboxRealtime(opts: InboxRealtimeOptions) {
     const subs: RealtimeSubscription[] = [];
     const channel = `ws:${workspaceId}:conv:${conversationId}`;
     const inboxChannel = `ws:${workspaceId}:inbox`;
+    const fallback = pollWithoutPushes(THREAD_POLL_MS, () => {
+      invalidateThrottled(queryClient, ['messages', conversationId], MESSAGES_WINDOW_MS);
+    });
 
     // Phase 5 — this conversation's operator-only events. Notes routes
     // publish ONLY note_added/_deleted (no duplicate timeline_event echo), so
@@ -155,6 +161,8 @@ export function useInboxRealtime(opts: InboxRealtimeOptions) {
           // No onEvent: an `event` here is the visitor's copy of one the
           // inbox channel below delivers whole.
           onStatus: (status, info) => {
+            if (cancelled) return;
+            fallback.onStatus(status, info);
             if (status === 'error') {
               rtWarn('inbox', 'status=error', { vendor: provider.vendor, reason: info?.reason });
             } else {
@@ -201,13 +209,15 @@ export function useInboxRealtime(opts: InboxRealtimeOptions) {
         subs.push(inbox);
       } catch (err) {
         // Resolver itself never throws; this catches subscribe-time errors
-        // from a primary transport. Polling fallback is implicit.
-        rtWarn('inbox', 'subscribe failed, polling continues', { error: (err as Error | undefined)?.message });
+        // from a primary transport: the thread is read on the timer then.
+        rtWarn('inbox', 'subscribe failed, polling', { error: (err as Error | undefined)?.message });
+        if (!cancelled) fallback.onStatus('error');
       }
     })();
 
     return () => {
       cancelled = true;
+      fallback.stop();
       for (const sub of subs.splice(0)) {
         try {
           sub.unsubscribe();

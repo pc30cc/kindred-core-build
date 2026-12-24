@@ -89,6 +89,9 @@ function stripDraft(draft: SmartRuleDraft) {
   return rest;
 }
 
+/** A failed save; `savedId` names the new rule when it was written and only its publishing failed. */
+export type SmartRuleSaveError = Error & { issues?: unknown[]; savedId?: string };
+
 export function useSaveSmartRule(workspaceId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
@@ -113,7 +116,13 @@ export function useSaveSmartRule(workspaceId: string | undefined) {
             body: JSON.stringify({ ...payload, status: 'draft' }),
           });
       let saved = json.rule as SmartRuleRow;
-      if (wantsPublish) saved = await publishSmartRule(workspaceId, saved.id);
+      if (wantsPublish) {
+        const { id } = saved;
+        saved = await publishSmartRule(workspaceId, id).catch((err: SmartRuleSaveError) => {
+          err.savedId = id;
+          throw err;
+        });
+      }
       return saved;
     },
     // After a failure too: what was written may be in, unpublished.

@@ -31,6 +31,8 @@ type IntegrationRow = {
   last_outbound_at: string | null;
   last_error_code: string | null;
   last_error_at: string | null;
+  /** Read for the step a connect left open at the provider (`setup_warning`). */
+  metadata: Record<string, unknown> | null;
   created_at: string | null;
 };
 
@@ -94,7 +96,7 @@ export async function listPluginAccounts(
     sb
       .from('channel_integrations')
       .select(
-        'installation_id, provider, status, external_account_id, display_name, username, webhook_verified_at, last_inbound_at, last_outbound_at, last_error_code, last_error_at, created_at',
+        'installation_id, provider, status, external_account_id, display_name, username, webhook_verified_at, last_inbound_at, last_outbound_at, last_error_code, last_error_at, metadata, created_at',
       )
       .eq('workspace_id', workspaceId)
       .in('status', ['connected', 'error']),

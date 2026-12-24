@@ -56,7 +56,7 @@ function LevelStat({
 }) {
   return (
     <div data-level-stat className="min-w-0">
-      <div className="truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+      <div className="line-clamp-2 text-[11px] font-medium leading-tight text-muted-foreground">
         {label}
       </div>
       <div data-level-value className={cn('mt-1 text-xl font-semibold leading-none tabular-nums', TONE_TEXT[tone])}>
@@ -175,7 +175,7 @@ export default function CallCenterOverviewPage() {
               </p>
             )}
           </div>
-          <div data-banner-actions className="flex items-center gap-2">
+          <div data-banner-actions className="flex flex-wrap items-center gap-2">
             {/* The switch is the workspace owner's (masthead; owner, 2026-11-28):
                 only the owner is offered "Turn on", and it switches it here. */}
             {platformOk && !wsEnabled && master.isOwner && (

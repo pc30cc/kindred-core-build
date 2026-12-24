@@ -164,7 +164,7 @@ export function MetricTile({
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <div data-metric-label className="truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          <div data-metric-label className="line-clamp-2 text-[11px] font-medium leading-tight text-muted-foreground">
             {label}
           </div>
           <div data-metric-value className={cn('mt-1 font-semibold leading-none tabular-nums', valueSize, TONE_TEXT[tone])}>

@@ -223,6 +223,11 @@
 
   function noop() {}
 
+  /** `fn` on each of the page's `types` (gestures: what the browser lets a sound start with). */
+  function onGesture(types, fn) {
+    types.forEach(function (t) { window.addEventListener(t, fn, { capture: true, passive: true }); });
+  }
+
   // The server's own rule for an e-mail (zod's `.email()`): it refuses the
   // whole request for one that fails it, so such an address stops at the form.
   var EMAIL = /^(?!\.)(?!.*\.\.)[A-Z0-9_'+\-.]*[A-Z0-9_+-]@([A-Z0-9][A-Z0-9-]*\.)+[A-Z]{2,}$/i;
@@ -262,14 +267,11 @@
     function installUnlockHandlers() {
       if (unlockHandlersInstalled) return;
       unlockHandlersInstalled = true;
-      var retry = function () {
+      onGesture(['pointerdown', 'touchstart', 'keydown'], function () {
         // Only what the browser holds back: a sound that plays goes on as it is.
         if (!active || !needsGesture) return;
         try { Ringback.startFromGesture(lastCfg || {}); } catch (_) {}
-      };
-      window.addEventListener('pointerdown', retry, { capture: true, passive: true });
-      window.addEventListener('touchstart', retry, { capture: true, passive: true });
-      window.addEventListener('keydown', retry, { capture: true, passive: true });
+      });
     }
     /** The browser wants a gesture before it plays: the next one starts the sound. */
     function blocked() { needsGesture = true; installUnlockHandlers(); }
@@ -523,8 +525,8 @@
         active = false; needsGesture = false;
         clearTimers();
         hush();
-        if (audioEl) { try { audioEl.pause(); audioEl.src = ''; } catch (_) {} audioEl = null; }
-        if (announceAudioEl) { try { announceAudioEl.pause(); announceAudioEl.src = ''; } catch (_) {} announceAudioEl = null; }
+        [audioEl, announceAudioEl].forEach(function (a) { try { a.pause(); a.src = ''; } catch (_) {} });
+        audioEl = announceAudioEl = null;
       },
       // Never `this`: the presentation calls these on the facade it is lent.
       startFromGesture: function (cfg) {
@@ -898,6 +900,20 @@
     }
     if (!this.activeSessionKey) return;
     try { window.sessionStorage.removeItem(this.activeSessionKey); } catch (_) {}
+  };
+
+  /**
+   * Did the visitor switch `kind` (`audio`: the microphone, `video`: the
+   * camera) off in this call? `set` keeps their press. It holds wherever the
+   * call goes on (the site's next page, another tab), where that device is
+   * then not opened; another call's answer counts for nothing.
+   */
+  CallCenterWidgetCtor.prototype._off = function (kind, set) {
+    kind = 'ccw_call_off_' + kind;
+    try {
+      if (set != null) window.localStorage.setItem(kind, set ? this.callId : '');
+      return window.localStorage.getItem(kind) === this.callId;
+    } catch (_) {}
   };
 
   /**
@@ -1276,11 +1292,7 @@
           self.reset(c.end_reason === 'visitor_ended' ? null : self.t('no_operator_now'));
           return;
         }
-        self.stopPolling(); self.stopTimer(); self.stopCallTimer();
-        self.disconnectRoom();
-        Ringback.stop();
-        self.endedCallId = self.callId;
-        self.endedDuration = self.callStartedAt ? Math.floor((Date.now() - self.callStartedAt) / 1000) : 0;
+        self._halt();
         self.clearActiveSession();
         self.state = STATES.ENDED; self.render(); return;
       }
@@ -1359,7 +1371,7 @@
             else if (t.kind === 'video') held.video = t;
           });
         }).catch(function () { /* the fallback at publish time reports it */ });
-      } catch (_) { ready = Promise.resolve(); }
+      } catch (_) {}
     }
     return {
       take: function (kind) { return ready.then(function () { var t = held[kind]; held[kind] = null; return t; }); },
@@ -1446,14 +1458,15 @@
         });
       };
       self._attachedTracks = self._attachedTracks || {};
-      var wantVideo = (self.call && self.call.call_type === 'video') || self.formData.call_type === 'video';
+      var micOff = self._off('audio');
+      var wantVideo = ((self.call && self.call.call_type === 'video') || self.formData.call_type === 'video') && !self._off('video');
       var SRC = (LK.Track && LK.Track.Source) || {};
-      var pre = precaptureMedia(room, true, wantVideo);
+      var pre = precaptureMedia(room, !micOff, wantVideo);
       self._pre = pre;
       var RE = LK.RoomEvent || {};
       // The events of a room the widget has left (a cancel, a reset) change nothing.
-      var on = function (name, fallback, fn) {
-        room.on(RE[name] || fallback, function (a, b, c) { if (self.lkRoom === room) fn(a, b, c); });
+      var on = function (name, fn) {
+        room.on(RE[name] || name[0].toLowerCase() + name.slice(1), function (a, b, c) { if (self.lkRoom === room) fn(a, b, c); });
       };
       // E6: the operator is in the room: the ring stops (a resumed call's
       // ring; a transfer's hold stops with the transfer, E19).
@@ -1478,16 +1491,16 @@
         late = setTimeout(show, 2000);
         self.pollOnce().then(show, show);
       };
-      on('Disconnected', 'disconnected', function (reason) {
+      on('Disconnected', function (reason) {
         // The visitor's identity joined again: the call goes on in another page.
         if (reason === 2 || reason === 'DUPLICATE_IDENTITY') { self._elsewhere(self._entered); return; }
         // The operator's hang-up closes the room (state first, room next).
         ask(/expired|token/i.test(reason) ? 'token_expired' : 'media_disconnected');
       });
-      on('Reconnecting', 'reconnecting', function () {
+      on('Reconnecting', function () {
         self._media('media_reconnecting');
       });
-      on('Reconnected', 'reconnected', function () {
+      on('Reconnected', function () {
         self._live(self._remoteCount > 0 ? 'in_call' : 'waiting_for_operator');
         if (self._remoteCount > 0) joined();
         self.render();
@@ -1516,27 +1529,24 @@
       }
       function attachAll(p) {
         try {
-          var pubs = p.trackPublications || p.tracks;
-          pubs && pubs.forEach && pubs.forEach(function (pub) {
+          (p.trackPublications || p.tracks).forEach(function (pub) {
             if (pub && pub.track) attach(pub.track, p);
           });
         } catch (_) {}
       }
       function detach(track) {
         try {
-          var sid = track.sid || track.trackSid;
-          var el = sid && self._attachedTracks[sid];
-          if (el) delete self._attachedTracks[sid];
-          try { track.detach && track.detach(); } catch (_) {}
+          delete self._attachedTracks[track.sid || track.trackSid];
+          track.detach();
         } catch (_) {}
       }
-      on('TrackSubscribed', 'trackSubscribed', function (track, _pub, participant) {
+      on('TrackSubscribed', function (track, _pub, participant) {
         attach(track, participant);
       });
-      on('TrackUnsubscribed', 'trackUnsubscribed', function (track) {
+      on('TrackUnsubscribed', function (track) {
         detach(track);
       });
-      on('ParticipantConnected', 'participantConnected', function (p) {
+      on('ParticipantConnected', function (p) {
         self._remoteCount = (self._remoteCount || 0) + 1;
         self._joinedSincePoll = true;
         self._live('operator_connected');
@@ -1549,14 +1559,14 @@
         self.render();
         attachAll(p);
       });
-      on('ParticipantDisconnected', 'participantDisconnected', function () {
+      on('ParticipantDisconnected', function () {
         self._remoteCount = Math.max(0, (self._remoteCount || 1) - 1);
         if (self._remoteCount || self.transferring) return;
         // The last operator left: a transfer has its old operator leave too (E19).
         ask('operator_left', function () { return !self._remoteCount && !self.transferring; });
       });
       // E12: the visitor's own connection; LiveKit's `unknown` counts as none.
-      on('ConnectionQualityChanged', 'connectionQualityChanged', function (q, p) {
+      on('ConnectionQualityChanged', function (q, p) {
         if (!p || (p !== room.localParticipant && !p.isLocal)) return;
         q = /^(excellent|good|poor|lost)$/.test(q) ? q : null;
         if (q !== self.connectionQuality) { self.connectionQuality = q; self.render(); }
@@ -1565,7 +1575,7 @@
       // (E13): the camera of a video call, the operators already in the
       // room, the live status.
       var afterMic = function () {
-        self.micOn = true;
+        if (!micOff) self.micOn = true;
         return (wantVideo ? publishEarlyOr(room, pre, 'video', SRC.Camera, left, function () {
           return room.localParticipant.setCameraEnabled(true);
         }).then(function (pub) {
@@ -1579,24 +1589,27 @@
           if (self.lkRoom !== room) return;
           var existing = [];
           try {
-            if (room.remoteParticipants && room.remoteParticipants.forEach) {
-              room.remoteParticipants.forEach(function (p) { existing.push(p); });
-            }
+            room.remoteParticipants.forEach(function (p) { existing.push(p); });
           } catch (_) {}
           self._remoteCount = existing.length;
           existing.forEach(attachAll);
           if (existing.length) joined();
           self.connectStatus = existing.length ? 'in_call' : 'waiting_for_operator';
-          self.camOn = !!wantVideo && !self.cameraDenied;
+          if (wantVideo) self.camOn = !self.cameraDenied;
           self.render();
         });
       };
       self._afterMic = afterMic;
+      // Without an open microphone some browsers hold the operator's sound
+      // back until a gesture (LiveKit says so); opening one starts it too.
+      if (micOff) onGesture(['pointerup', 'keydown'], function () {
+        if (!left() && room.canPlaybackAudio === false) room.startAudio().catch(noop);
+      });
       room.connect(connect.server_url, info.token, relayOptions(info)).then(function () {
         if (self.lkRoom !== room) { pre.dispose(); return; }
-        return publishEarlyOr(room, pre, 'audio', SRC.Microphone, left, function () {
+        return (micOff ? Promise.resolve() : publishEarlyOr(room, pre, 'audio', SRC.Microphone, left, function () {
           return room.localParticipant.setMicrophoneEnabled(true);
-        }).then(function () { if (!left()) return afterMic(); }, function () {
+        })).then(function () { if (!left()) return afterMic(); }, function () {
           pre.dispose();
           if (self.lkRoom !== room) return;
           self._media('microphone_permission_denied', 'mic_denied');
@@ -1631,8 +1644,7 @@
     try {
       var track = pub && pub.track, lp = this.lkRoom.localParticipant;
       if (!track) {
-        var lpubs = lp.videoTrackPublications || lp.videoTracks;
-        lpubs && lpubs.forEach && lpubs.forEach(function (p) { if (p && p.track && !track) track = p.track; });
+        (lp.videoTrackPublications || lp.videoTracks).forEach(function (p) { if (p && p.track && !track) track = p.track; });
       }
       if (track) {
         var lv = track.attach();
@@ -1643,13 +1655,20 @@
     } catch (_) {}
   };
 
+  CallCenterWidgetCtor.prototype._detachLocal = function () {
+    try {
+      if (this._localVideoTrack && this._localVideoEl) { this._localVideoTrack.detach(this._localVideoEl); }
+    } catch (_) {}
+    this._localVideoEl = this._localVideoTrack = null;
+  };
+
   // (An answer that comes once the widget has left that room changes nothing.)
   CallCenterWidgetCtor.prototype.toggleMic = function () {
     var self = this, room = this.lkRoom, next = !this.micOn;
     if (!room) return;
     room.localParticipant.setMicrophoneEnabled(next).then(function () {
       if (self.lkRoom !== room) return;
-      self.micOn = next; self.render();
+      self.micOn = next; self._off('audio', !next); self.render();
     }, function () {
       // Refused (permission, device gone): the button keeps its state.
       self.render();
@@ -1660,7 +1679,7 @@
     if (!room) return;
     room.localParticipant.setCameraEnabled(next).then(function (pub) {
       if (self.lkRoom !== room) return;
-      self.camOn = next;
+      self.camOn = next; self._off('video', !next);
       if (next) {
         self._attachLocal(pub);
         // E7: the camera works after all.
@@ -1669,10 +1688,7 @@
           if (self.error === self.t('camera_denied')) self.error = null;
         }
       } else {
-        try {
-          if (self._localVideoTrack && self._localVideoEl) { self._localVideoTrack.detach(self._localVideoEl); }
-        } catch (_) {}
-        self._localVideoEl = null; self._localVideoTrack = null;
+        self._detachLocal();
       }
       self.render();
     }, function () {
@@ -1692,10 +1708,7 @@
     this._opJoined = this._joinedSincePoll = false;
     this.connectionQuality = null;
     this._endTransfer();
-    try {
-      if (this._localVideoTrack && this._localVideoEl) { this._localVideoTrack.detach(this._localVideoEl); }
-    } catch (_) {}
-    this._localVideoEl = null; this._localVideoTrack = null;
+    this._detachLocal();
     this._stopAudioMeter();
   };
 
@@ -1773,12 +1786,8 @@
 
   CallCenterWidgetCtor.prototype._stopAudioMeter = function () {
     try { if (this._audioRaf) cancelAnimationFrame(this._audioRaf); } catch (_) {}
-    this._audioRaf = null;
     try { this._audioSource && this._audioSource.disconnect(); } catch (_) {}
-    this._audioSource = null;
-    this._audioAnalyser = null;
-    this._audioMeterStream = null;
-    this._waveBars = null;
+    this._audioRaf = this._audioSource = this._audioAnalyser = this._audioMeterStream = this._waveBars = null;
     this.audioMeterLive = false;
   };
 
@@ -1847,14 +1856,9 @@
     // request never traps the visitor) and sends nothing more.
     if (this._cancelDone) { this._cancelDone(); return Promise.resolve(); }
     var self = this, id = this.callId, sess = this.session;
-    this.disconnectRoom();
-    Ringback.stop();
     // E21: no call id yet (the start request on its way): home at once.
     if (!id) { this.reset(); return Promise.resolve(); }
-    this.stopPolling(); this.stopTimer(); this.stopCallTimer();
-    // Snapshot for the rating screen.
-    this.endedCallId = id;
-    this.endedDuration = this.callStartedAt ? Math.floor((Date.now() - this.callStartedAt) / 1000) : 0;
+    this._halt();
     this.callId = null;
     var done = this._cancelDone = function () {
       if (self._cancelDone !== done) return;
@@ -1888,14 +1892,21 @@
     return send().then(function (r) { if (r.status >= 500 || r.status === 429) retry(); }, retry);
   };
 
+  /** The call's room, sound, polling and clocks stop; its id and its length stay for the rating screen. */
+  CallCenterWidgetCtor.prototype._halt = function () {
+    this.disconnectRoom();
+    Ringback.stop();
+    this.stopPolling(); this.stopTimer(); this.stopCallTimer();
+    this.endedCallId = this.callId;
+    this.endedDuration = this.callStartedAt ? Math.floor((Date.now() - this.callStartedAt) / 1000) : 0;
+  };
+
   /** Leaves the call or the form for the home screen, or for the error screen with the sentence `why`. */
   CallCenterWidgetCtor.prototype.reset = function (why) {
     // E21: a start request still on its way is stale from now on.
     this._reqGen = (this._reqGen || 0) + 1;
-    this.disconnectRoom();
-    Ringback.stop();
+    this._halt();
     this.clearActiveSession();
-    this.stopPolling(); this.stopTimer(); this.stopCallTimer();
     this._forget();
     this.error = why || null;
     this.checkBooking();

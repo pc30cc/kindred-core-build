@@ -3,7 +3,10 @@
  * (OperatorMediaConsole): a visitor who drops out of the room is waited for
  * and picked up again when they return, a colleague who leaves changes
  * nothing, and an operator whose own connection is lost is offered to join
- * again. A room the server closed still ends the console at once.
+ * again. A room the server closed still ends the console at once; one the
+ * operator opened in another tab, or on their phone, is said to go on there.
+ * A visitor who never comes is said to be missing, and only the operator ends
+ * the call: the server keeps one with somebody in its room.
  * A microphone or a camera that does not open is shown as off, with the
  * reason, and the call goes on. One the operator switched off stays off when
  * they join again.
@@ -67,10 +70,11 @@ const COLLEAGUE = 'operator:aaaaaaaaaaaaaaaa';
 const connect = { supported: true, provider: 'livekit', server_url: 'wss://lk.test', room_id: 'room-1' };
 const closed = vi.fn();
 const asks = vi.fn();
+const moved = vi.fn();
 const onReconnect = vi.fn(async () => ({ token: 'token-2', connect }));
 
 beforeEach(() => { vi.useFakeTimers(); });
-afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; lk.opening = null; lk.published = []; lk.captured = []; lk.turned = []; callType = 'audio'; closed.mockClear(); asks.mockClear(); onReconnect.mockClear(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); lk.rooms = []; lk.already = []; lk.refused = {}; lk.opening = null; lk.published = []; lk.captured = []; lk.turned = []; callType = 'audio'; ending = async () => {}; closed.mockClear(); asks.mockClear(); moved.mockClear(); onReconnect.mockClear(); });
 
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const room = () => lk.rooms[lk.rooms.length - 1] as FakeRoom;
@@ -87,13 +91,14 @@ const leaves = (identity: string) => act(async () => {
 const phaseShown = (label: string) => screen.queryAllByText(label).length > 0;
 
 let callType = 'audio';
+let ending: () => Promise<void> = async () => {};
 async function call(...inRoom: string[]) {
   lk.already = inRoom;
   render(
     <I18nProvider initialLocale="en" initialTranslations={en}>
       <OperatorMediaConsole
         callId="call-1" callType={callType} connect={connect} token="token-1" visitorName="Visitor"
-        onEnd={async () => {}} onReconnect={onReconnect} onEndedConfirmed={closed} onAttention={asks}
+        onEnd={() => ending()} onReconnect={onReconnect} onEndedConfirmed={closed} onElsewhere={moved} onAttention={asks}
       />
     </I18nProvider>,
   );
@@ -187,6 +192,75 @@ describe('operator console: who is in the room', () => {
     expect(phaseShown(PHASE.visitor_disconnected)).toBe(true);
     await wait(3_000);
     expect(closed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('operator console: the call opened somewhere else by the same operator', () => {
+  /** LiveKit's DisconnectReason for an identity that joined again. */
+  const DUPLICATE_IDENTITY = 2;
+
+  it('says at once that it goes on there, never that the visitor left', async () => {
+    await call(VISITOR);
+    await act(async () => { room().emit('Disconnected', DUPLICATE_IDENTITY); });
+    expect(phaseShown(PHASE.elsewhere)).toBe(true);
+    expect(phaseShown(en.callCenter.console.elsewhere)).toBe(true);
+    expect(phaseShown(PHASE.visitor_disconnected)).toBe(false);
+    expect(phaseShown(en.callCenter.console.visitorLeft)).toBe(false);
+    expect(moved).toHaveBeenCalledTimes(1);
+    await wait(5_000);
+    // Closed as a call that goes on: nothing about it is over.
+    expect(closed.mock.calls).toEqual([[true]]);
+  });
+
+  it('a call that is over is closed as one', async () => {
+    await call(VISITOR);
+    await act(async () => { room().emit('Disconnected', 5); });
+    await wait(3_000);
+    expect(closed.mock.calls).toEqual([[false]]);
+    expect(moved).not.toHaveBeenCalled();
+  });
+
+  it('while the operator ends the call: it is ended', async () => {
+    let done!: () => void;
+    ending = () => new Promise<void>((resolve) => { done = resolve; });
+    await call(VISITOR);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.callCenter.console.endCall })); });
+    await act(async () => { room().emit('Disconnected', DUPLICATE_IDENTITY); });
+    await act(async () => { done(); });
+    expect(phaseShown(PHASE.ended_by_operator)).toBe(true);
+    expect(phaseShown(en.callCenter.console.elsewhere)).toBe(false);
+  });
+});
+
+describe('operator console: a visitor who never comes', () => {
+  const late = () => screen.queryByText(en.callCenter.console.visitorLate);
+
+  it('is said after a while, once, and the call is the operator\'s to end', async () => {
+    await call(COLLEAGUE);
+    await wait(44_000);
+    expect(late()).toBeNull();
+    expect(asks).not.toHaveBeenCalled();
+    await wait(1_000);
+    expect(late()).not.toBeNull();
+    expect(asks).toHaveBeenCalledTimes(1);
+    await wait(15 * 60_000);
+    expect(phaseShown(PHASE.waiting_for_visitor)).toBe(true);
+    expect(closed).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: en.callCenter.console.endCall })); });
+    expect(phaseShown(PHASE.ended_by_operator)).toBe(true);
+    expect(late()).toBeNull();
+  });
+
+  it('comes after all: the word goes', async () => {
+    await call();
+    await wait(50_000);
+    expect(late()).not.toBeNull();
+    await joins(VISITOR);
+    expect(late()).toBeNull();
+    // One who drops out later is waited for as before.
+    await leaves(VISITOR);
+    expect(late()).toBeNull();
+    expect(phaseShown(PHASE.visitor_away)).toBe(true);
   });
 });
 

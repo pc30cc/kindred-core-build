@@ -69,6 +69,16 @@ struct ReplyDrafts {
             if let i = draft.attachments.firstIndex(where: { $0.id == item.id }) { byThread[thread]?.attachments[i] = item }
         }
     }
+
+    /// Hands them all over, when their mailbox goes: nothing is left here to tell a file on its way of its end.
+    mutating func takeAll() -> [(thread: String, draft: ReplyDraft)] {
+        defer { byThread = [:] }
+        return byThread.map { thread, kept in
+            var draft = kept
+            for i in draft.attachments.indices where draft.attachments[i].staged == nil { draft.attachments[i].failed = true }
+            return (thread, draft)
+        }
+    }
 }
 
 /// A new email as its window has it.
@@ -77,7 +87,7 @@ struct NewMailDraft {
     var files: [OutgoingAttachment] = []
 }
 
-/// Mails that did not go out after the place they were written in was gone: a new one's window closed,
+/// Mails that had not gone out when the place they were written in was gone: a new one's window closed,
 /// the app's window closed, another workspace opened. They are the session's, not a mailbox's: the one
 /// opened next in that workspace hands them back.
 struct UnsentMail {
@@ -158,6 +168,8 @@ final class EmailModel {
     var replyText = ""
     var replyAttachments: [OutgoingAttachment] = []
     private(set) var sending = false
+    /// The reply being sent: its send says what becomes of it.
+    @ObservationIgnored private var outgoing: (thread: String, draft: ReplyDraft)?
     var notice: (severity: Banner.Severity, message: String)?
 
     // A new email
@@ -166,9 +178,12 @@ final class EmailModel {
     @ObservationIgnored private(set) var composeWindow: UUID?
     /// The app's window was closed or another workspace opened: this mailbox is not shown again.
     @ObservationIgnored private var closed = false
+    /// Whose mailbox this is.
+    @ObservationIgnored private let owner: (user: String?, workspace: String?)
 
     init(app: AppModel) {
         self.app = app
+        owner = (app.user?.id, app.workspace?.id)
         #if DEBUG
         Self.debugCurrent = self
         #endif
@@ -197,10 +212,20 @@ final class EmailModel {
         searchTask?.cancel()
     }
 
-    /// The pages are let go: a mail still on its way has no box here to come back to.
+    /// The pages are let go: a mail still on its way has no box here to come back to, and the replies
+    /// written here wait for the mailbox opened next.
     func close() {
         closed = true
         stop()
+        keepReply()
+        selectedId = nil
+        detail = nil
+        let replies = replyDrafts.takeAll()
+        guard let workspace = owner.workspace, owner.user == app.user?.id else { return }
+        for (thread, draft) in replies {
+            if let outgoing, outgoing.thread == thread, outgoing.draft.isSameMail(as: draft) { continue }
+            app.unsentMail.keep(draft, for: thread, in: workspace)
+        }
     }
 
     func refresh() { poller?.kick() }
@@ -492,8 +517,12 @@ final class EmailModel {
         let staged = replyAttachments.compactMap(\.staged)
         let subject = self.subject(for: mode)
         let me = app.user?.id
+        outgoing = (threadId, draft)
         Task {
-            defer { sending = false }
+            defer {
+                sending = false
+                outgoing = nil
+            }
             do {
                 // A forward starts a new conversation with its new recipient.
                 try await send(workspaceId: ws.id, threadId: mode == .forward ? nil : threadId, to: to, cc: cc, bcc: bcc,

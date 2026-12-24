@@ -169,6 +169,20 @@ final class EmailTests: XCTestCase {
         XCTAssertNil(unsent.takeNew(in: "w1"))
     }
 
+    func testAMailboxThatGoesHandsItsRepliesOver() {
+        var drafts = ReplyDrafts()
+        var draft = reply("with files")
+        draft.attachments = [OutgoingAttachment(name: "there.txt", mime: "text/plain", size: 1,
+                                                staged: StagedEmailAttachment(storageKey: "k", filename: "there.txt", contentType: "text/plain")),
+                             OutgoingAttachment(name: "on its way.txt", mime: "text/plain", size: 1)]
+        drafts.keep(draft, for: "a")
+        let all = drafts.takeAll()
+        XCTAssertEqual(all.map(\.thread), ["a"])
+        // The file that had not arrived is said to have failed: nobody hears of its end any more.
+        XCTAssertEqual(all.first?.draft.attachments.map(\.failed), [false, true])
+        XCTAssertNil(drafts.take("a"))
+    }
+
     func testTheMailboxOpenedNextSaysItOnce() {
         var unsent = UnsentMail()
         unsent.say("not sent", in: "w1")

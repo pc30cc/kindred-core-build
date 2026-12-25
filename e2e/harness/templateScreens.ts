@@ -159,6 +159,9 @@ interface Fixture {
    * body, the articles' author with meta=1); default the shared one.
    */
   kb?: { categories: unknown[]; articles: Array<Record<string, unknown>>; search: Record<string, unknown[]>; body?: string; author?: string };
+  /** Every GET /api/widget/kb/categories (or /kb/search) answers this status (the help center failed). */
+  kbStatus?: number;
+  kbSearchStatus?: number;
   /** GET /api/widget/kb-suggest: the articles offered for a draft, by the draft (runtime-late.js, t2). */
   suggest?: Record<string, unknown[]>;
   /** GET /api/widget/conversations/:id/csat (the rating card, the transcript); default: nothing to rate, no transcript. */
@@ -1777,6 +1780,7 @@ async function routeApi(page: Page, fixture: Fixture, fontsFile: string | null, 
     if (p === '/widget/runtime-rt-centrifugo.js') {
       return route.fulfill({ status: 200, contentType: 'application/javascript', body: FAKE_DRIVER });
     }
+    if (p === '/harness/card.svg') return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: IMAGE_SVG });
     if (p === '/harness/avatar.svg') return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: AVATAR_SVG });
     if (p.startsWith('/widget/') || p.startsWith('/brand/')) {
       const file = path.join(root, 'public', p);
@@ -1855,7 +1859,16 @@ async function routeApi(page: Page, fixture: Fixture, fontsFile: string | null, 
       return json({ questions: fixture.qna.map((question, i) => ({ id: `q${i}`, question })) });
     }
     const kb: NonNullable<Fixture['kb']> = fixture.kb || { categories: CATEGORIES, articles: ARTICLES, search: SEARCH, body: ARTICLE_BODY };
-    if (p.includes('/api/widget/kb/categories')) return json({ locale, categories: kb.categories, articles: kb.articles });
+    if (p.includes('/api/widget/kb/categories')) {
+      if (fixture.kbStatus) return json({ error: 'unavailable' }, fixture.kbStatus);
+      // The home cards' articles, in the asked order, as the server.
+      const wanted = url.searchParams.get('featured');
+      const featured = wanted === null ? {} : {
+        featured: wanted.split(',').map((slug) => kb.articles.find((a) => a.slug === slug)).filter(Boolean)
+          .map((a) => ({ slug: a!.slug, title: a!.title, excerpt: a!.excerpt })),
+      };
+      return json({ locale, categories: kb.categories, articles: kb.articles, total: kb.articles.length, ...featured });
+    }
     if (p.includes('/api/widget/kb/article')) {
       const slug = url.searchParams.get('slug');
       const a = kb.articles.find((x) => x.slug === slug);
@@ -1866,6 +1879,7 @@ async function routeApi(page: Page, fixture: Fixture, fontsFile: string | null, 
         : json({ error: 'not_found' }, 404);
     }
     if (p.includes('/api/widget/kb/search')) {
+      if (fixture.kbSearchStatus) return json({ error: 'unavailable' }, fixture.kbSearchStatus);
       const q = (url.searchParams.get('q') || '').trim();
       // The snippet and the matched words only for match=words (runtime-ext.js), as the server.
       const words = url.searchParams.get('match') === 'words';
@@ -2142,6 +2156,100 @@ Object.assign(SCREEN_STATES, {
     },
   },
 });
+
+// ─── First impression (docs/visitor-widget/P1.md): topics, home cards, the
+// help center's states, the place in the queue. States `p1-*`, any template.
+const P1_CARD_WORDS = {
+  fa: { guide: 'راهنمای شروع', image: 'مجموعه‌ی پاییز رسید', alt: 'ویترین پاییز', video: 'آشنایی با فروشگاه در دو دقیقه', contact: 'سؤالی دارید؟', text: 'با تیم فروش گفتگو کنید' },
+  en: { guide: 'Getting started', image: 'The autumn collection is here', alt: 'The autumn window', video: 'The store in two minutes', contact: 'Got a question?', text: 'Talk to our sales team' },
+};
+const P1_TOPICS = {
+  fa: [
+    { label: 'تعرفه‌ها و قیمت‌ها', icon: 'card' }, { label: 'گفتگو با دستیار هوشمند', icon: 'chat' },
+    { label: 'راهنمای نصب', icon: 'help' }, { label: 'رزرو جلسه', icon: 'clock', url: 'https://example.com/demo' },
+  ],
+  en: [
+    { label: 'Plans & Pricing', icon: 'card' }, { label: 'Try AI Assistant', icon: 'chat' },
+    { label: 'Installation Guide', icon: 'help' }, { label: 'Book a Demo', icon: 'clock', url: 'https://example.com/demo' },
+  ],
+};
+const p1Lang = () => (EN_FIXTURE ? 'en' : 'fa') as 'en' | 'fa';
+function p1Topics(f: Fixture) {
+  f.config.templateOptions = { ...((f.config.templateOptions as Record<string, unknown>) || {}), topics: P1_TOPICS[p1Lang()] };
+}
+function p1Home(f: Fixture) {
+  p1Topics(f);
+  const w = P1_CARD_WORDS[p1Lang()];
+  f.config.homeCards = [
+    { id: 'a', type: 'article', slug: 'track-order', title: w.guide },
+    { id: 'i', type: 'image', src: `${ORIGIN}/harness/card.svg`, alt: w.alt, title: w.image, href: 'https://example.com/autumn' },
+    { id: 'v', type: 'video', kind: 'link', src: 'https://example.com/watch', title: w.video, poster: `${ORIGIN}/harness/card.svg` },
+    { id: 'c', type: 'contact', title: w.contact, text: w.text },
+  ];
+  f.config.homeStyleUrl = `${ORIGIN}/widget/runtime-home.css`;
+  f.config.modules = { home: '/widget/runtime-home.js' };
+}
+/** The end of home's scroller, where the cards are. */
+async function p1HomeEnd(page: Page) {
+  await page.locator('[data-home-cards] .wy-hc').first().waitFor();
+  await page.evaluate(() => {
+    const el = document.getElementById('gs-host')!.shadowRoot!.querySelector('.wy-home-scroll')!;
+    el.scrollTop = el.scrollHeight;
+  });
+  await pause(page, 400);
+}
+function p1Queue(f: Fixture) {
+  f.config.templateOptions = { ...((f.config.templateOptions as Record<string, unknown>) || {}), queuePlace: true };
+  // As /config: only a template without Core features asks through this module.
+  if (/^(default|intl)$/.test(String(f.config.templateId))) f.config.modules = { queue: '/widget/runtime-queue.js' };
+  t1Thread(f, 'c-t1-queue');
+  f.queue = { position: 2, wait_minutes: 3 };
+}
+async function p1Help(page: Page) {
+  await inst(page, "i.setTab('help');");
+  await page.locator('.wy-view-kb:not(.wy-skeleton)').waitFor();
+  await pause(page, 300);
+}
+/** Types into Help's search field and waits for what it answers. */
+async function p1Search(page: Page, text: string) {
+  await p1Help(page);
+  await page.locator('.kb-search').first().fill(text);
+  await pause(page, 900);
+}
+const P1_STATES: Record<string, StateSpec> = {
+  home: { home: true, setup: p1Home, drive: async ({ page }) => { await pause(page, 500); } },
+  'home-end': { home: true, setup: p1Home, drive: async ({ page }) => { await p1HomeEnd(page); } },
+  'empty-thread': { setup: p1Topics, drive: async ({ page }) => { await newConversation(page); } },
+  queue: { setup: p1Queue, drive: async ({ page }) => { await openThread(page, 'c-t1-queue'); await pause(page, 700); } },
+  'help-search': { home: true, drive: async ({ page }) => { await p1Search(page, tx('ارسال')); } },
+  'help-nothing-found': { home: true, drive: async ({ page }) => { await p1Search(page, 'qqqq'); } },
+  'help-search-failed': { home: true, setup: (f) => { f.kbSearchStatus = 503; }, drive: async ({ page }) => { await p1Search(page, tx('ارسال')); } },
+  'help-failed': { home: true, setup: (f) => { f.kbStatus = 503; }, drive: async ({ page }) => { await p1Help(page); } },
+  // Its list did not come: home keeps the way in, the chat off too.
+  'home-help-failed': { home: true, setup: (f) => { f.kbStatus = 503; f.config.features = { chat: false, knowledgeBase: true }; }, drive: async ({ page }) => { await pause(page, 600); } },
+  // A page topic's own mark, and the measured reply time, where a visitor meets them.
+  'pages-and-pace': {
+    home: true,
+    setup: (f) => {
+      p1Topics(f);
+      f.config.replyEstimate = { minutes: 30 };
+      const o = (f.config.templateOptions || {}) as { topics?: Record<string, unknown>[] };
+      f.config.templateOptions = { ...o, topics: (o.topics || []).map((x, i) => (i === 1 ? { ...x, url: 'https://example.com/demo' } : x)) };
+    },
+    drive: async ({ page }) => { await pause(page, 600); },
+  },
+  'pages-in-thread': {
+    setup: (f) => { P1_STATES['pages-and-pace'].setup!(f); },
+    drive: async ({ page }) => { await newConversation(page); },
+  },
+  // Nothing published: no way to Help on home, and Help itself (a link) offers the chat.
+  'home-no-help': { home: true, setup: (f) => { f.kb = { categories: [], articles: [], search: {} }; }, drive: async ({ page }) => { await pause(page, 600); } },
+  'help-none': { home: true, setup: (f) => { f.kb = { categories: [], articles: [], search: {} }; }, drive: async ({ page }) => { await p1Help(page); } },
+};
+for (const [name, spec] of Object.entries(P1_STATES)) {
+  SCREEN_STATES[`p1-${name}`] = spec;
+  SCREEN_STATES[`p1-mobile-${name}`] = { ...spec, mobile: true };
+}
 
 export async function renderTemplateScreens(opts: ScreenOptions): Promise<string[]> {
   const names = opts.states && opts.states.length ? opts.states : Object.keys(SCREEN_STATES);

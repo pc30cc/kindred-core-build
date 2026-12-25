@@ -89,6 +89,8 @@ function optionSpec(id: string): Record<string, unknown> {
     // On / off, the code's default (on) first.
     if (key === 'csat') spec.csat = [true, false];
     if (key === 'transcriptEmail') spec.transcriptEmail = [true, false];
+    // Off first, as the code's default.
+    if (key === 'queuePlace') spec.queuePlace = [false, true];
   }
   return spec;
 }

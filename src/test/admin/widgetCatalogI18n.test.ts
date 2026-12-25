@@ -21,6 +21,8 @@ const files = [
   'src/components/app/widget/TemplateChoiceCard.tsx',
   'src/components/app/widget/TemplateOptionsFields.tsx',
   'src/components/app/widget/TemplateSketch.tsx',
+  'src/components/app/widget/HomeCardsEditor.tsx',
+  'src/components/app/widget/ReplyEstimateSetting.tsx',
 ];
 
 const visibleProps = new Set(['label', 'title', 'description', 'placeholder', 'aria-label', 'alt', 'message']);
@@ -61,6 +63,19 @@ describe('widget template catalog copy', () => {
     const expected = leaves(en.widgetCatalog).sort();
     expect(leaves(fa.widgetCatalog).sort()).toEqual(expected);
     expect(leaves(tr.widgetCatalog).sort()).toEqual(expected);
+  });
+
+  it('the home cards and the measured reply time: the same keys, the same placeholders, no brand word', () => {
+    const holes = (value: unknown) => strings(value).map((text) => (text.match(/\{\{\w+\}\}/g) ?? []).sort().join());
+    for (const key of ['homeCards', 'replyEstimate', 'widgetCatalog'] as const) {
+      for (const locale of [fa, tr]) {
+        expect(leaves(locale[key])).toEqual(leaves(en[key]));
+        expect(holes(locale[key])).toEqual(holes(en[key]));
+      }
+    }
+    for (const locale of [en, fa, tr]) {
+      expect([locale.homeCards, locale.replyEstimate].flatMap(strings).filter((text) => /respok|webyar|وب\s?یار/i.test(text))).toEqual([]);
+    }
   });
 
   it('names and describes every template, every option value and icon', () => {

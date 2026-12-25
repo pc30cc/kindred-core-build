@@ -81,7 +81,6 @@
     var shadowRoot = panel.getRootNode();
     var msgInput = chatQ('[data-msg-input]');
     var inputBar = chatQ('[data-input-bar]');
-    var chatEnabled = config.features && config.features.chat !== false;
     var teamMembers = Array.isArray(config.teamMembers) ? config.teamMembers.slice(0, 4) : [];
     // The chat view's own parts (runtime.js createChatUI's `x`, same order).
     var qnaState = chatUI.x[0];
@@ -293,9 +292,6 @@
         showAiThinking();
       } catch (_) {}
     }
-    function bindTopics(root) {
-      if (feat('topics')) onClick(root, '[data-topic]', function (el) { sendChip(el.getAttribute('data-topic')); });
-    }
 
     // After a successful pre-chat submit the thread shows the renderer's
     // summary card once, as a local row (never a message), until the
@@ -448,38 +444,9 @@
       var text = homeAskDraft.trim();
       if (!text) return;
       homeAskDraft = '';
-      startConversationWith(text);
+      ctx.startWith(text);
     }
-    // A conversation the visitor opens with their own words (the home ask
-    // field, a topic chip): a new thread (one conversation: the current one,
-    // else a fresh thread), the text sent through the one send path
-    // (identity, connection and pre-chat gates included; a gate keeps it as
-    // the composer draft), and no AI greeting for that thread, which would
-    // otherwise land ahead of the question it is answering. Away (the
-    // leave-a-message form owns the tab), the text pre-fills that form.
-    var introSuppressedEpoch = 0;
-    function startConversationWith(text) {
-      text = String(text || '').trim();
-      if (!text || !chatEnabled) return;
-      function go() {
-        try { ctx.__handoffRequested = false; } catch (_) {}
-        introSuppressedEpoch = ConvEpoch.get();
-        var away = deriveChatTabState().name === 'OFFLINE_CONTACT';
-        if (away) ctx.__quotaDraft = text;
-        else {
-          setDraftFor(currentDraftKey(), text);
-          // Through Core's own draft path, so a gate that keeps the text
-          // shows it as a draft (send button, height), not a bare value.
-          restoreDraftToInput();
-        }
-        switchTab('chat');
-        if (!away) trySend();
-      }
-      // Core picks the thread (it may wait for the list), greets none, then this.
-      if (ctx.convNav) { ctx.convNav.goCurrent({ noIntro: true, then: go }); return; }
-      try { if (chatUI.startNewConversation) chatUI.startNewConversation(); } catch (_) {}
-      go();
-    }
+    // The home ask field's words open a conversation (Core's ctx.startWith).
     wrap('homeHtml', function (orig, vm) {
       if (feat('visitorName')) {
         var contactName = String(((identityStore.get() || {}).contact || {}).name || '').trim();
@@ -586,8 +553,8 @@
       }
       searchDebounce = setTimeout(searchNow, 300);
     }
-    function showResults(results) {
-      kbStore.set({ searchResults: results });
+    function showResults(results, ok) {
+      kbStore.set({ searchResults: results, searchError: !ok });
       // An article opened meanwhile stays open; back shows these results.
       if (kb.article || kb.loading) return;
       kb.view = 'results';
@@ -597,7 +564,7 @@
       searchDebounce = null;
       var q = kb.query.trim();
       if (q.length < KB_SEARCH_MIN) return;
-      if (Object.prototype.hasOwnProperty.call(searchCache, q)) { showResults(searchCache[q]); return; }
+      if (Object.prototype.hasOwnProperty.call(searchCache, q)) { showResults(searchCache[q], true); return; }
       if (searchInFlight) return;
       searchInFlight = true;
       if (kb.view !== 'searching' && !kb.article) { kb.view = 'searching'; paintSearchState(); }
@@ -618,7 +585,7 @@
         searchInFlight = false;
         if (ok) searchCache[q] = results;
         var latest = kb.query.trim();
-        if (latest === q) { showResults(results); return; }
+        if (latest === q) { showResults(results, ok); return; }
         // The visitor kept typing: run the query they have now.
         if (latest.length >= KB_SEARCH_MIN && !searchDebounce) searchNow();
       }
@@ -873,7 +840,7 @@
       renderBody: renderBody, renderHome: renderHome, switchTab: switchTab, deriveChatTabState: deriveChatTabState,
       trySend: trySend, applyComposerState: applyComposerState, syncAttachButton: syncAttachButton, showPrechatSummary: showPrechatSummary,
       feat: feat, each: each, onClick: onClick, wrap: wrap, currentOperator: currentOperator,
-      startConversationWith: startConversationWith, loadLatePack: loadLatePack, paintChatHeader: repaintChatHeader,
+      startConversationWith: ctx.startWith, loadLatePack: loadLatePack, paintChatHeader: repaintChatHeader,
       /** Registers `fn` on hook `name` (one runtime.js runs); false for any other name. */
       on: function (name, fn) {
         var table = lateHooks || lateTaking;
@@ -1069,12 +1036,8 @@
           });
         }
         if (feat('homeAsk') || feat('kbSearch')) bindHomeFields(homeKeep);
-        // A topic (the track-order row is one) starts one conversation: a
-        // second press on the home it left behind does nothing.
-        if (feat('topics')) onClick(root, '[data-topic]', function (el) { if (el.isConnected) startConversationWith(el.getAttribute('data-topic')); });
       },
       conv: mapConversation,
-      noIntro: function () { return introSuppressedEpoch === ConvEpoch.get(); },
 
       // Core's late composer focus (after the identity answer, after an
       // open) leaves a control of the panel the visitor is already on; not
@@ -1093,11 +1056,9 @@
       empty: function (root) {
         if (!emptyVmGiven) return;
         wireQnaChips(root);
-        bindTopics(root);
         wirePrechatSummary(root);
       },
       wired: function (root) {
-        bindTopics(root);
         if (feat('operatorTyping')) {
           // Once on screen a typing row does not replay its entrance.
           var row = root.querySelector('.typing-row');

@@ -1,4 +1,5 @@
 // Core data models
+import type { PanelHomeCard } from '../../shared/widgetHomeCards';
 
 export interface Profile {
   id: string;
@@ -250,6 +251,10 @@ export interface WidgetSettings {
   inactivity_close_hours?: number | null;
   /** Email a visitor who left when the team replies (migration 310; absent before it: on). */
   visitor_reply_email?: boolean;
+  /** The home screen's cards (shared/widgetHomeCards.ts; migration 448, absent before it). */
+  home_cards?: PanelHomeCard[];
+  /** Show an estimate made of the team's own first replies while `reply_time_text` is null (migration 448). */
+  reply_time_estimate_enabled?: boolean;
   allowed_domains: string[];
   allow_subdomains: boolean;
   chat_enabled: boolean;

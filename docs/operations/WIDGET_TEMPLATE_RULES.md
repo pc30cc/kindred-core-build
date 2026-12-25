@@ -218,6 +218,16 @@ templates: `docs/operations/EDITIONS.md`.
   search field's first use only, so a visitor who never searches never
   downloads it; 3.8 KB of a 4 KB budget. An emoji added to a picker gets
   its words there too (`emojiSearch.test.ts` checks every one).
+- The home screen's cards (`public/widget/runtime-home.js` and
+  `runtime-home.css`, `shared/widgetHomeCards.ts`, P1 of the visitor widget
+  brief): one markup for every template, coloured by the template's own
+  properties, put by Core at the end of `.wy-home-scroll` (every renderer's
+  home has that scroller). /config names them (`modules.home`,
+  `homeStyleUrl`) only for a workspace with cards. Renderer rules apply.
+- The place in the queue for a template without Core features
+  (`public/widget/runtime-queue.js`, `modules.queue`): only while the
+  template's `queuePlace` option is on, asked for by Core when the thread
+  holds the queue's line. Contract of both: `docs/visitor-widget/P1.md`.
 - The launcher's styles (`public/widget/runtime-fab.css`, issue #340: the
   pill with the launcher text inside, the classic bubble, two bubbles, the
   agent's face; `fab.shape` / `fab.icon` in `shared/launcherStyles.ts`):
@@ -524,6 +534,30 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
     wears the workspace mark (never a letter, §4 avatars);
   - a menu that draws the history item declares `features.pastChats`
     (t1, t2: runtime-late.js reads it; `default` has no menu).
+- The first impression (P1 of the visitor widget brief,
+  `docs/visitor-widget/P1.md`; `presentationFirstImpression.test.ts`):
+  - the workspace's topics are `[data-topic]` buttons, only while a chat can
+    be started, and none leaves a view exactly as it was. `default` and
+    `intl` draw them on home and in the empty thread from
+    `config.templateOptions.topics`; t1 in its thread, and on home through
+    its extras; t2 under its ask field;
+  - two surfaces have no room in t1's and t2's full renderers, so Core calls
+    them on the extras MODULE after a paint: `placeHomeTopics(scroller,
+    topics)` (t1) and `placeQueue(thread, q)` (t2). The late
+    module looks for them before the renderer takes the extras, so they are
+    on the module from its load and draw once `create(H)` ran; they are not
+    among the surfaces it returns, and leave `v` alone. Both can be called again at any time and
+    take their own markup away (`[]`, `null`);
+  - the place in the queue (`queuePlace`): `default` and `intl` from
+    `view.queue` under the queued line, t1 in that line, t2 by `placeQueue`.
+    No minutes while the team is away;
+  - Help says `vm.emptyText` when Core gives one (a failed load or search is
+    not «no articles»). `default` and `intl` have a search field from the
+    seventh article on. Core puts `kb-none` on the panel when nothing is
+    published: t1 then takes Help out of its menu;
+  - kept apart on purpose: t2's ask field and its examples, reactions,
+    instant answers and order row, and t1's stepped pre-chat. Each needs the
+    lazy pack, which `default` and `intl` never download.
 - Call widget: the presentation (the core and the panel module) never calls
   the network or storage; the runtime never touches the DOM
   (`src/test/callWidgetPresentationContract.test.ts`).
@@ -555,6 +589,8 @@ one is a decision, with the reason in the commit and here.
 | chat renderer extras (each `presentation-<renderer>-x.js`; not in the template total) | 12 KB | after the first paint |
 | chat `runtime-fab.css` | 2 KB | page views of a workspace wearing a launcher style |
 | chat `runtime-emoji.js` | 4 KB | the emoji search's first use |
+| chat `runtime-home.js` / `runtime-home.css` | 2 KB / 1.5 KB | the first open of a workspace with home cards |
+| chat `runtime-queue.js` | 1.5 KB | a `default`/`intl` visitor waiting in the queue, its option on |
 | call `l.js` (built) | 2.6 KB | every page view |
 | call engine (built: `runtime-core.js` + one `runtime-i18n-<id>.js`; `runtime.js` whole) | 21.1 KB | first page view |
 | call core presentation | 10.5 KB | first page view |
@@ -634,6 +670,14 @@ largest language, and `runtime.js` whole.
 
 The International skins on 2026-10-18: `presentation-t1-intl.css` 2.1 KB
 and `presentation-t2-intl.css` 2.0 KB (of 6), in both builds.
+
+After P1 (2026-12-25, gzip 5, larger of both builds):
+`presentation-default.js` 16,420 B and `.css`
+13,210 B; `presentation-t1.css` 15,421 B, `presentation-t2.css`
+16,158 B; `presentation-t1-x.js` 6,732 B, `presentation-t2-x.js` 6,787 B;
+`runtime-home.js` 985 B and `.css` 778 B. `presentation-t1.js`
+(19,590 B) and `presentation-t2.js` (19,945 B) are full: new markup goes to
+their extras.
 
 A launcher look belongs to `loader.js` (every page view): a template that
 wants its own launcher must fit the loader budget, or take its look from

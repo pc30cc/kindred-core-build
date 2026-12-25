@@ -58,6 +58,13 @@
  *   pastBarHtml(vm)     a past conversation's bar in the composer's place (feature
  *                       `pastChats`): vm = { current (a current conversation exists), online }.
  *                       Hooks: [data-past-bar], [data-chat-current] (to the current one).
+ *
+ * On the module itself (docs/visitor-widget/P1.md §8; the late
+ * module calls it after a paint, so it is no part of the versioned contract):
+ *   placeHomeTopics(scroller, topics)  the workspace's topics ({ label, url })
+ *                       as chips at the end of home's scroller, before the home
+ *                       cards ([data-home-cards]); again as often as wished, []
+ *                       takes them away. Hook: [data-topic].
  */
 (function () {
   'use strict';
@@ -81,6 +88,8 @@
     '🌹 🌷 🌸 🌻 🍀 🌙 ☀️ 🌈 🐱 🐶 🦋 🐝 🌊 ❄️ 🌿 🍂',
     '☕ 🍰 🎂 🍫 🍕 🍔 🍎 🍉 🍓 🍇 🍩 🍪 🧁 🍦 🍵 🥤',
   ];
+
+  var place = null;
 
   function create(H) {
     var esc = H.esc;
@@ -302,6 +311,29 @@
       '</div></div>';
     }
 
+    // ── The workspace's topics on home (`topics`) ──
+    // The thread's chips; one with a page says it opens in a new tab.
+    function placeHomeTopics(scroller, topics) {
+      if (!scroller) return;
+      var html = (topics || []).filter(function (x) { return x && x.label; }).slice(0, 4).map(function (x) {
+        return '<button type="button" class="chip" data-topic="' + esc(x.label) + '"><span dir="auto">' + esc(x.label) + '</span>' +
+          (x.url ? svg(P('M8 16 16 8M9.5 8H16v6.5'), 14, 2) + '<span class="sr-only">' + esc(H.tf('newTab', '')) + '</span>' : '') + '</button>';
+      }).join('');
+      var box = scroller.querySelector('[data-home-topics]');
+      if (!html) { if (box) box.parentNode.removeChild(box); return; }
+      if (!box) {
+        box = scroller.ownerDocument.createElement('div');
+        box.className = 'chips';
+        box.setAttribute('data-home-topics', '');
+      }
+      if (box.__html !== html) { box.innerHTML = html; box.__html = html; }
+      var cards = scroller.querySelector('[data-home-cards]');
+      if (cards && cards.parentNode !== scroller) cards = null;
+      // Moved only when out of place: a chip being used keeps its focus.
+      if (box.parentNode !== scroller || box.nextSibling !== cards) scroller.insertBefore(box, cards);
+    }
+    place = placeHomeTopics;
+
     return {
       emojiPickerHtml: emojiPickerHtml, chatMenuHtml: chatMenuHtml, prechatStepsHtml: prechatStepsHtml,
       prechatStepBoxHtml: prechatStepBoxHtml, queueRowHtml: queueRowHtml, awayReplyHtml: awayReplyHtml,
@@ -310,4 +342,7 @@
   }
 
   window.__gs_mod_extras = { id: 't1', v: 4, create: create };
+  // There from the start (the late module looks for it before the renderer
+  // takes this file); draws once created.
+  window.__gs_mod_extras.placeHomeTopics = function (el, what) { if (place) place(el, what); };
 })();

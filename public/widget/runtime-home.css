@@ -1,0 +1,50 @@
+/*
+ * The home screen's cards (runtime-home.js), in every template: the colours
+ * and corners are the template's own properties, whichever set it has.
+ * Requested only by a workspace with cards (config.homeStyleUrl).
+ */
+[data-home-cards] {
+  --hc-ink: var(--ink, var(--wy-text, #1f2937));
+  --hc-soft: var(--ink-3, var(--wy-muted, #5b6472));
+  --hc-line: var(--line, var(--wy-border, #e5e7eb));
+  --hc-bg: var(--paper, var(--wy-card, var(--wy-surface, #fff)));
+  --hc-a: var(--a, var(--wy-accent, #2563eb));
+  display: grid;
+  flex: none;
+  gap: 10px;
+}
+[data-home-cards]:empty { display: none; }
+.wy-hc {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--hc-line);
+  border-radius: var(--wy-radius-lg, 14px);
+  background: var(--hc-bg);
+  color: var(--hc-ink);
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+}
+a.wy-hc, button.wy-hc { cursor: pointer; }
+a.wy-hc:hover, button.wy-hc:hover { border-color: var(--hc-a); }
+a.wy-hc:focus-visible, button.wy-hc:focus-visible { outline: 2px solid var(--hc-a); outline-offset: 2px; }
+.wy-hc-row { display: flex; align-items: center; gap: 12px; min-block-size: 52px; padding: 12px 14px; }
+.wy-hc-i { flex: none; inline-size: 20px; block-size: 20px; color: var(--hc-a); }
+.wy-hc-w { display: block; min-inline-size: 0; }
+.wy-hc-media > .wy-hc-w { padding: 10px 14px; }
+.wy-hc-t { display: block; font-size: 14px; font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
+.wy-hc-s { display: -webkit-box; overflow: hidden; color: var(--hc-soft); font-size: 12.5px; line-height: 1.7; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.wy-hc img, .wy-hc video { display: block; inline-size: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--hc-line); }
+.wy-hc video { object-fit: contain; background: #000; }
+.wy-hc-v { display: block; position: relative; aspect-ratio: 16 / 9; background: var(--hc-line); }
+button.wy-hc-v { inline-size: 100%; margin: 0; padding: 0; border: 0; cursor: pointer; }
+button.wy-hc-v:focus-visible { outline: 2px solid var(--hc-a); outline-offset: -2px; }
+button.wy-hc-v + video { display: none; }
+.wy-hc-play { position: absolute; inset: 0; inline-size: 48px; block-size: 48px; margin: auto; fill: #fff; }
+.wy-hc-play circle { fill: rgb(0 0 0 / 60%); }
+.wy-hc-sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

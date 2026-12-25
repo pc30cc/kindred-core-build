@@ -179,7 +179,43 @@ widgetKbRouter.get('/help-host', async (req: Request, res: Response) => {
 const categoriesSchema = z.object({
   workspace_id: z.string().uuid(),
   locale: z.string().min(2).max(10).optional(),
+  featured: z.unknown().optional(),
 });
+
+/** The home cards' articles asked for with the categories (shared/widgetHomeCards.ts: 4 cards at most). */
+const KB_FEATURED_MAX = 4;
+
+/** `?featured=slug-a,slug-b`: the slugs a row can have, once each; more than 4 are left out. Null: not asked. */
+function featuredSlugs(value: unknown): string[] | null {
+  if (typeof value !== 'string') return null;
+  const slugs = value.split(',').map((s) => s.trim())
+    .filter((s) => s && s.length <= 200 && !isImpossibleSlug(s));
+  return [...new Set(slugs)].slice(0, KB_FEATURED_MAX);
+}
+
+/**
+ * Those articles' cards, in the order asked, of the ones a visitor may read:
+ * the live title and excerpt, so an article taken back leaves the home page.
+ * A slug is unique per language only: the newest one, as /article opens.
+ * Null when the read fails.
+ */
+async function featuredArticles(
+  config: ServerConfig, workspaceId: string, slugs: string[], kbLock: KbLock,
+): Promise<Array<{ slug: string; title: string; excerpt: string }> | null> {
+  if (!slugs.length) return [];
+  const { data, error } = await publicArticles(config, workspaceId, 'slug, title, excerpt, updated_at', kbLock)
+    .in('slug', slugs)
+    .order('updated_at', { ascending: false });
+  if (error || !data) {
+    console.error('[kb] featured articles failed:', error?.message);
+    return null;
+  }
+  const rows = data as KbArticleRow[];
+  return slugs.flatMap((slug) => {
+    const row = rows.find((r) => r.slug === slug);
+    return row ? [{ slug, title: row.title ?? '', excerpt: row.excerpt ?? '' }] : [];
+  });
+}
 
 /** The articles of a help center listed with its categories (the rest: GET /articles, page by page). */
 const KB_FIRST_PAGE = 50;
@@ -235,12 +271,13 @@ widgetKbRouter.get('/categories', async (req: Request, res: Response) => {
 
   const { workspace_id } = parsed.data;
   const locale = normalizeLocale(parsed.data.locale);
+  const asked = featuredSlugs(parsed.data.featured);
 
   const supabase = getServiceClient(config);
   const kbLock = await resolveKbLock(config, workspace_id);
   // Articles are NOT split by language: every published article of the
   // workspace is returned regardless of its locale.
-  const [{ data: cats, error: catsError }, { data: articles, error: articlesError }, categoryIds] = await Promise.all([
+  const [{ data: cats, error: catsError }, { data: articles, error: articlesError }, categoryIds, featured] = await Promise.all([
     supabase
       .from('knowledge_base_categories')
       .select('id, name, slug, description, icon, sort_order')
@@ -251,15 +288,18 @@ widgetKbRouter.get('/categories', async (req: Request, res: Response) => {
     // not only the first page's, which left a category past it at 0 (t1
     // hid it) or empty (t2).
     publishedCategoryIds(config, workspace_id, kbLock),
+    asked ? featuredArticles(config, workspace_id, asked, kbLock) : null,
   ]);
 
   if (catsError || articlesError) return kbUnavailable(res, 'categories', catsError || articlesError).json({ error: 'unavailable' });
 
   const list = (articles || []) as KbArticleRow[];
+  // Only when asked for, and read: without it the widget keeps the cards it had.
+  const cards = featured ? { featured } : {};
   // An unreadable count leaves the categories as they were: the widget then
   // counts the articles it has.
   if (!categoryIds) {
-    return res.json({ locale, categories: cats || [], articles: list, article_total: list.length });
+    return res.json({ locale, categories: cats || [], articles: list, article_total: list.length, ...cards });
   }
   const perCategory = new Map<string, number>();
   for (const id of categoryIds) if (id) perCategory.set(id, (perCategory.get(id) ?? 0) + 1);
@@ -269,6 +309,7 @@ widgetKbRouter.get('/categories', async (req: Request, res: Response) => {
     articles: list,
     // All of them: more than `articles` → the widget reads the next pages.
     article_total: Math.max(categoryIds.length, list.length),
+    ...cards,
   });
 });
 

@@ -124,6 +124,8 @@ export interface WorkspaceWidgetCatalog {
   planAllowsChoice: boolean;
   /** Two or more templates enabled, migration 275 applied, and the plan allows it. */
   canChoose: boolean;
+  /** The platform's own workspace: "Fill with examples" is offered (shared/widgetStarterPresets.ts). Absent on an older backend. */
+  starterExamples?: boolean;
 }
 
 export function useWorkspaceWidgetCatalog(workspaceId: string | undefined, locale: string) {

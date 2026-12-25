@@ -178,7 +178,8 @@ export function integrationAvatarKey(opts: {
 
 export function widgetAssetKey(opts: {
   workspaceId: string;
-  category: 'launcher' | 'assets';
+  /** `home`: a picture of the widget's home cards (shared/widgetHomeCards.ts isHomeImageKey). */
+  category: 'launcher' | 'assets' | 'home';
   fileName: string;
 }): string {
   return `${workspaceRoot(opts.workspaceId)}/widget/${opts.category}/${newUuid()}-${safeFileName(opts.fileName)}`;

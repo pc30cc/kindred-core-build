@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
   features: {} as Record<string, boolean>,
   platformWelcome: null as string | null,
   aiGreets: false,
+  aiAnswers: false,
   uploads: 0,
 }));
 
@@ -61,7 +62,7 @@ vi.mock('../../../server/services/widget/entitlements.js', async (orig) => ({
 vi.mock('../../../server/services/widget/configSnapshot.js', async (orig) => ({
   ...(await orig<object>()),
   getWidgetPlatformSnapshot: async () => ({ widget: { default_welcome_message: state.platformWelcome } }),
-  getWorkspaceWidgetSnapshot: async () => ({ aiAgent: { suppressGreeting: state.aiGreets } }),
+  getWorkspaceWidgetSnapshot: async () => ({ aiAgent: { suppressGreeting: state.aiGreets, visitorFacing: state.aiAnswers } }),
 }));
 
 const { widgetSettingsRouter } = await import('../../../server/routes/widgetSettings.js');
@@ -98,6 +99,7 @@ beforeEach(() => {
   state.features = {};
   state.platformWelcome = null;
   state.aiGreets = false;
+  state.aiAnswers = false;
   state.uploads = 0;
 });
 
@@ -161,7 +163,7 @@ describe('POST /:workspaceId/fab-image', () => {
 describe('GET /:workspaceId/welcome', () => {
   it('the platform\'s default when it wrote one; else the built-in one in the language asked', async () => {
     state.platformWelcome = 'به فروشگاه ما خوش آمدید';
-    expect((await call('GET', '/welcome?locale=fa')).body).toEqual({ default_text: 'به فروشگاه ما خوش آمدید', ai_greeting: false });
+    expect((await call('GET', '/welcome?locale=fa')).body).toEqual({ default_text: 'به فروشگاه ما خوش آمدید', ai_greeting: false, ai_answers: false });
     state.platformWelcome = 'Hello! How can we help you?';
     expect((await call('GET', '/welcome?locale=tr')).body.default_text).toBe('Merhaba! Size nasıl yardımcı olabiliriz?');
     state.platformWelcome = null;
@@ -171,5 +173,10 @@ describe('GET /:workspaceId/welcome', () => {
   it('says when the AI agent greets first', async () => {
     state.aiGreets = true;
     expect((await call('GET', '/welcome?locale=en')).body.ai_greeting).toBe(true);
+  });
+
+  it('says when the AI agent answers visitors, greeting or not (a topic that names it keeps its label)', async () => {
+    state.aiAnswers = true;
+    expect((await call('GET', '/welcome?locale=en')).body).toMatchObject({ ai_greeting: false, ai_answers: true });
   });
 });

@@ -18,7 +18,7 @@ owner are in Persian.
 | Phase | State | Commit(s) | Evidence |
 | --- | --- | --- | --- |
 | Audit | done | first commit | "What existed" below |
-| P1 First impression | not started | | |
+| P1 First impression | done locally, reviewed, not deployed | "Visitor widget P1" | "P1: state" below; `docs/visitor-widget/P1.md` |
 | P2 Languages, translation | not started | | |
 | P3 Flows, forms, consent | not started | | |
 | P4 Storefront | not started | | |
@@ -41,6 +41,13 @@ owner are in Persian.
 - Browsers: Chromium only in the container.
 - Disposable stores: WordPress, WooCommerce and OpenCart come from their GitHub
   releases; wordpress.org is not reachable.
+
+## Test baseline at the base commit
+
+Full `npx vitest run`: 27,845 passed, 0 failed, 2,122 skipped (the pg suites,
+without a database). Both typechecks: exit 0. The pg suites with a database: 2,127 passed at first and 60
+failed only because that cluster was `SQL_ASCII` with collation `C`; on a
+`UTF8` / `C.UTF-8` cluster they pass. So any failure is a regression.
 
 ## Rules every phase follows
 
@@ -66,7 +73,7 @@ owner are in Persian.
 7. A rich message always carries readable text in `body`, so older widgets,
    the phone apps and mail show something useful.
 
-Migration numbers: P1 448, P2 449, P3 450, P4 451, P5 452, P6 453, P7 454.
+Migration numbers: P1 448, P2 449 (languages) and 449b (translation), P3 450, P4 451, P5 452, P6 453, P7 454.
 
 ## Decisions (safe defaults; the owner may change each)
 
@@ -82,6 +89,10 @@ Migration numbers: P1 448, P2 449, P3 450, P4 451, P5 452, P6 453, P7 454.
 | D8 | A ticket is one row linked to one ordinary conversation | one inbox, one set of counters |
 | D9 | `VISITOR_EMAIL_FEATURES_ENABLED` stays `false` | the brief, P6 |
 | D10 | A call that records cannot share a screen | LiveKit's room recording cannot leave a track out |
+| D11 | A topic pressed on home sends its own words only; held back by a form, they wait above the visitor's draft | nothing unsent (a file, a quote) leaves by a click on something else |
+| D12 | The reply estimate may hold the first page view 400 ms at most, and the last figures (up to a day old) are said while new ones are read | otherwise a quiet site's visitors never see it |
+| D13 | A video's cover is a lazy picture over the player, never its `poster` | a poster is fetched at once and tells the other site the page's address |
+| D14 | A save that names a deleted picture is refused, not stored broken | an older panel tab |
 
 ## What existed at the base (audit summary)
 
@@ -107,3 +118,38 @@ Migration numbers: P1 448, P2 449, P3 450, P4 451, P5 452, P6 453, P7 454.
 | Reply notice after five minutes | existed, `not_queued` and `outbox_unavailable` already apart | all |
 | Voice, video, callback from the chat | missing (in the call widget only) | |
 | Screen share | missing; call tokens did not limit what may be published | |
+
+## P1: state
+
+Built and proven locally, not deployed. Contract: `docs/visitor-widget/P1.md`;
+migration `448_widget_first_impression.sql` goes before the code. Everything
+new is off: the plan key `widget_home_cards`, the reply estimate, the queue
+place and the ready-made examples.
+
+| Check | Where |
+| --- | --- |
+| Both editions, six templates, a full and an empty workspace, real server, database and storage, the panel's own snippet | `e2e/widgetFirstImpression.spec.ts` (24 tests; `E2E_FULL_STACK=1`, CI job `full-stack-e2e`) |
+| AI on and off, a booking page given and missing, the demo content | `e2e/widgetDemo.spec.ts` (hermetic; the API is mocked) |
+| `/config` unchanged with all of it off | `src/test/widget/configBaseline.test.ts` |
+| Room left in every size budget | `node scripts/widget-budget-report.mjs` |
+| Full `npx vitest run` after P1: 28,197 passed, 1 failed (a file edited during that run; it passes on its own), 2,130 skipped (pg) | 2026-12-25 |
+| Each review fix fails its test when taken out | 14 mutations, one at a time, on 2026-12-25 |
+
+Sizes (gzip; WebYar / RESPOK): `runtime-home.js` 999 of 2,000, `runtime-home.css`
+811 of 1,500, `runtime-queue.js` 638 of 1,500. First open: `default` 30,906 /
+`intl` 32,042, `t1` 36,190 / 38,223, `t2` 37,267 / 39,080, of 40,000. Tightest
+room: the t2 renderer 55 / 207 bytes, the t1 renderer 399 / 478,
+`runtime-ext.js` 630, the call widget's `runtime.js` 8 / 78.
+
+Seen once and not explained: the full-stack spec's "Your place in the queue: 1"
+did not appear within 10 seconds in one run (`intl`); the ten complete runs after
+it passed. A failed read of the place used to end the asking; it is asked again
+now, which may have been the cause (not proven).
+`aiKbTailMigrationCompatibility.pg.test.ts` passes only on a database it has not
+run on before; it is older than this work.
+
+Open questions for the owner: keep "Typically replies in a few minutes" where
+nothing is measured; whether 20 conversations are enough for an estimate;
+which plans get `widget_home_cards`; the booking page of each brand; the
+topics t1 workspaces had saved now also show on their home; the owner's own long
+reply-time line running under the close button in `default`/`intl`, as before.

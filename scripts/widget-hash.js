@@ -93,8 +93,11 @@ if (!existsSync(SRC_DIR)) {
 // first paint with the renderer's extras (docs/operations/WIDGET_TEMPLATE_RULES.md §2);
 // `runtime-emoji.js`: the emoji search's keywords, loaded on its first use;
 // `runtime-fab.css`: the launcher styles, loaded by the loader only for a
-// workspace wearing one (shared/launcherStyles.ts).
-const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js'];
+// workspace wearing one (shared/launcherStyles.ts);
+// `runtime-home.js` / `.css`: the home screen's cards, only for a workspace
+// with some; `runtime-queue.js`: the place in the queue for a template
+// without Core features, only while its option is on.
+const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-home.js', 'runtime-home.css', 'runtime-queue.js', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js'];
 
 // Presentation layer (template system) — DISCOVERED, never hard-coded.
 // Any `presentation-<id>.js` / `presentation-<id>.css` dropped into

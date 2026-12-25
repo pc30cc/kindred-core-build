@@ -80,9 +80,11 @@ describe('runtime.js and runtime-ext.js agree', () => {
       'feat(', 'searchCache', 'prechatSummary', 'homeAskDraft', 'paintTabBadges', 'setOperatorTypingVm',
       'paintChatHeader', 'startConversationWith', 'recSendWhenReady', 'data-kb-category', 'data-tab-badge',
       'data-emoji-tab', 'data-prechat-skip', 'data-rec-send', 'data-vn-rate', 'data-home-ask',
-      // The late features (runtime-late.js): reactions, steps, away, queue.
+      // The late features (runtime-late.js): reactions, steps, away. (The place
+      // in the queue is Core's to ask for in a template without features:
+      // runtime-queue.js, queuePlaceCore.test.ts.)
       'data-msg-react', 'toggleReaction', '/reactions', 'data-prechat-step', 'prechatStepsHtml', 'offline-email',
-      'client_message_id: req', 'awayReply', '/api/widget/queue', 'data-ph-away',
+      'client_message_id: req', 'awayReply', 'data-ph-away',
       // Round 4: instant answers, the order card, the emoji search, download progress, the author.
       'kb-suggest', 'suggestArticles', 'data-kb-suggest', 'order_status', 'data-emoji-search', 'runtime-emoji', 'dl-on', 'author_name',
     ]) expect(RUNTIME.includes(name), name).toBe(false);

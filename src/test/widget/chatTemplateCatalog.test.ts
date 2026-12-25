@@ -11,6 +11,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHAT_TEMPLATE_OPTIONS,
+  CHAT_TEMPLATE_TOPIC_CONTACT,
+  visitorTopics,
   CHAT_TEMPLATE_OPTION_KEYS,
   CHAT_TEMPLATE_PRECHAT_MODES,
   canonicalChatTemplateId,
@@ -321,9 +323,9 @@ describe('cleanChatTemplateCatalogInput — a Super Admin save', () => {
 describe('the after-chat options (issue #340): csat, transcriptEmail, prechatMode', () => {
   it('who reads which: the rating card every template\'s, the transcript both new templates\', the step form Template 1\'s', () => {
     expect(CHAT_TEMPLATE_OPTIONS.t1).toEqual(['navStyle', 'navMode', 'topics', 'prechatMode', 'csat', 'transcriptEmail']);
-    expect(CHAT_TEMPLATE_OPTIONS.t2).toEqual(['topics', 'askExamples', 'csat', 'transcriptEmail']);
-    expect(CHAT_TEMPLATE_OPTIONS.default).toEqual(['csat']);
-    expect(CHAT_TEMPLATE_OPTIONS.intl).toEqual(['csat']);
+    expect(CHAT_TEMPLATE_OPTIONS.t2).toEqual(['topics', 'askExamples', 'csat', 'transcriptEmail', 'queuePlace']);
+    expect(CHAT_TEMPLATE_OPTIONS.default).toEqual(['topics', 'csat', 'queuePlace']);
+    expect(CHAT_TEMPLATE_OPTIONS.intl).toEqual(['topics', 'csat', 'queuePlace']);
     expect(CHAT_TEMPLATE_OPTION_KEYS).toEqual(expect.arrayContaining(['prechatMode', 'csat', 'transcriptEmail']));
     expect(CHAT_TEMPLATE_PRECHAT_MODES).toEqual(['card', 'steps']);
   });
@@ -377,6 +379,57 @@ describe('the after-chat options (issue #340): csat, transcriptEmail, prechatMod
     expect(ids.filter((id) => chatTemplateOptionKeys(id).includes('csat'))).toEqual(ids);
     for (const id of ids) expect(chatTemplateOptionDefaults(id), id).toMatchObject({ csat: true });
     // That it is the renderer's own closedNotice: runtimeExt.test.ts.
+  });
+});
+
+describe('topics in every template, the queue place, and topics that need something (P1)', () => {
+  it('a template that got them later has no key until something is set, and none again once it is cleared', () => {
+    const c = iranOn();
+    for (const stored of [{}, { topics: [], queuePlace: false }, { topics: 'x', queuePlace: 'yes' }]) {
+      expect(resolveChatTemplateOptions(c, 'default', stored)).toEqual({ csat: true });
+      expect(resolveChatTemplateOptions(c, 't2', stored)).toEqual({ topics: [], askExamples: [], csat: true, transcriptEmail: false });
+    }
+    expect(resolveChatTemplateOptions(c, 'default', { topics: [{ label: 'a', icon: 'tag' }], queuePlace: true }))
+      .toEqual({ topics: [{ label: 'a', icon: 'tag' }], csat: true, queuePlace: true });
+    // Template 1 always shows the place: it has no switch.
+    expect(resolveChatTemplateOptions(c, 't1', { queuePlace: true })).not.toHaveProperty('queuePlace');
+    // The workspace clears what the Super Admin set for everybody.
+    const set = iranOn({ default: { enabled: true, options: { topics: [{ label: 'a', icon: 'tag' }], queuePlace: true } } });
+    expect(resolveChatTemplateOptions(set, 'default', {})).toMatchObject({ queuePlace: true, topics: [{ label: 'a', icon: 'tag' }] });
+    expect(resolveChatTemplateOptions(set, 'default', { topics: [], queuePlace: false })).toEqual({ csat: true });
+  });
+
+  it('kind, page and fallback: cleaned, kept, and a page that is not https refused by name', () => {
+    const topic = (over: Record<string, unknown>) => cleanTemplateOptionsInput({ topics: [{ label: 'Book a demo', icon: 'clock', ...over }] });
+    expect(topic({ kind: 'link', url: ' https://example.com/demo ', fallback: ' Ask  us ' })).toEqual({
+      ok: true, value: { topics: [{ label: 'Book a demo', icon: 'clock', kind: 'link', url: 'https://example.com/demo', fallback: 'Ask us' }] },
+    });
+    expect(topic({ kind: 'link', url: '' })).toEqual({ ok: true, value: { topics: [{ label: 'Book a demo', icon: 'clock', kind: 'link' }] } });
+    // A page without the kind that opens it is not kept.
+    expect(topic({ url: 'https://example.com' })).toEqual({ ok: true, value: { topics: [{ label: 'Book a demo', icon: 'clock' }] } });
+    for (const bad of [
+      { kind: 'link', url: 'http://example.com' }, { kind: 'link', url: 'javascript:alert(1)' }, { kind: 'link', url: 'https://a:b@example.com' },
+      { kind: 'link', url: 'https://example.com/' + 'x'.repeat(300) }, { kind: 'form' }, { kind: 'ai', fallback: 'x'.repeat(25) },
+    ]) expect(topic(bad), JSON.stringify(bad)).toMatchObject({ ok: false, key: 'topics' });
+  });
+
+  it('visitors never get a chip that promises an AI or a page that is not there', () => {
+    const topics = [
+      { label: 'Plans', icon: 'card' as const },
+      { label: 'Try the assistant', icon: 'chat' as const, kind: 'ai' as const, fallback: 'Talk to support' },
+      { label: 'Book a demo', icon: 'clock' as const, kind: 'link' as const, url: 'https://example.com/demo' },
+    ];
+    expect(visitorTopics(topics, { aiAnswers: true, locale: 'en' })).toEqual([
+      { label: 'Plans', icon: 'card' }, { label: 'Try the assistant', icon: 'chat' }, { label: 'Book a demo', icon: 'clock', url: 'https://example.com/demo' },
+    ]);
+    const without = [topics[0], topics[1], { ...topics[2], url: undefined }];
+    expect(visitorTopics(without, { aiAnswers: false, locale: 'fa-IR' })).toEqual([
+      { label: 'Plans', icon: 'card' }, { label: 'Talk to support', icon: 'chat' }, { label: CHAT_TEMPLATE_TOPIC_CONTACT.fa, icon: 'clock' },
+    ]);
+    // Two of them without what they need and without words of their own: one way to the team.
+    expect(visitorTopics([{ ...topics[1], fallback: undefined }, { ...topics[2], url: undefined }], { aiAnswers: false, locale: 'xx' }))
+      .toEqual([{ label: CHAT_TEMPLATE_TOPIC_CONTACT.en, icon: 'chat' }]);
+    for (const words of Object.values(CHAT_TEMPLATE_TOPIC_CONTACT)) expect([...words].length).toBeLessThanOrEqual(24);
   });
 });
 

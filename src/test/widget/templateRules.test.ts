@@ -59,6 +59,12 @@ export const BUDGETS = {
     extras: 12_000,
     /** The launcher styles' stylesheet (runtime-fab.css), only for a workspace wearing one. */
     fab: 2_000,
+    /** The home screen's cards (runtime-home.js), only for a workspace with some. */
+    home: 2_000,
+    /** Their stylesheet (runtime-home.css), likewise. */
+    homeCss: 1_500,
+    /** The place in the queue without Core features (runtime-queue.js), only while its option is on and the visitor waits. */
+    queue: 1_500,
     /** The emoji search's keywords (runtime-emoji.js), on the search's first use (issue #340). */
     emoji: 4_000,
   },
@@ -214,6 +220,8 @@ describe('template stylesheets carry no fonts and fetch nothing', () => {
     `${CHAT_DIR}/runtime.css`,
     // The launcher styles (the loader's shadow root, like runtime.css).
     FAB,
+    // The home cards' (Core links it into the same root).
+    `${CHAT_DIR}/runtime-home.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -276,6 +284,7 @@ describe('template stylesheets: a :has() selector never shares a rule with other
     `${CALL_DIR}/runtime.css`,
     `${CHAT_DIR}/runtime.css`,
     `${CHAT_DIR}/runtime-fab.css`,
+    `${CHAT_DIR}/runtime-home.css`,
   ]);
   for (const sheet of sheets) {
     it(sheet, () => {
@@ -340,7 +349,7 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
       ...fontsStylesheets.map((s) => `${CHAT_DIR}/${s}`),
       ...chatTemplates.flatMap((t) => [t.style, t.skin].filter(Boolean).map((f) => `${CHAT_DIR}/${f}`)),
       ...callTemplates.flatMap((t) => [`${CALL_DIR}/${t.style}`, `${CALL_DIR}/${t.panel.style}`]),
-      `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`,
+      `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`, `${CHAT_DIR}/runtime-home.css`,
     ]);
     let named = 0;
     for (const sheet of sheets) {
@@ -486,6 +495,9 @@ describe('renderers reach no network, no storage and no other host', () => {
     `${CALL_DIR}/presentation-registry.js`,
     // Core's emoji keywords: pure data, held to the same rules.
     `${CHAT_DIR}/runtime-emoji.js`,
+    // The home cards' markup, and the queue's place (Core asks for it).
+    `${CHAT_DIR}/runtime-home.js`,
+    `${CHAT_DIR}/runtime-queue.js`,
   ]);
   for (const script of scripts) {
     it(script, () => {
@@ -550,6 +562,15 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
   it(`chat runtime-fab.css ≤ ${BUDGETS.chat.fab} B, in both builds`, () => {
     for (const brand of ['iran', 'respok'] as const) {
       expect(shippedGzip(`${CHAT_DIR}/runtime-fab.css`, brand)).toBeLessThanOrEqual(BUDGETS.chat.fab);
+    }
+  });
+
+  // The home cards and the queue's place: only the workspaces that use them download them.
+  it(`chat runtime-home.js ≤ ${BUDGETS.chat.home} B, runtime-home.css ≤ ${BUDGETS.chat.homeCss} B and runtime-queue.js ≤ ${BUDGETS.chat.queue} B, in both builds`, () => {
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-home.js`, brand), `runtime-home.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.home);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-home.css`, brand), `runtime-home.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.homeCss);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-queue.js`, brand), `runtime-queue.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.queue);
     }
   });
 

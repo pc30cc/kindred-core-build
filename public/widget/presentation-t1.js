@@ -292,7 +292,7 @@
       return typeof config.replyTimeText === 'string' ? config.replyTimeText.trim() : fallback || L('reply');
     }
     /** «Online · {note}», or «Online» alone when the note is cleared. */
-    function onlineLine() { return [L('online'), replyText()].filter(Boolean).join(' · '); }
+    function onlineLine() { return [L('online'), replyText(config.replyEstimate && tf('homeReplyFast', ''))].filter(Boolean).join(' · '); }
     function configOnline() {
       var av = config.availability || {};
       return av.state ? av.state === 'online' : true;

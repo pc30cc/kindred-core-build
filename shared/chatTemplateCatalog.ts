@@ -44,6 +44,7 @@
 import type { Edition } from './edition.js';
 import { EDITION_CHAT_WIDGET_TEMPLATES, chatWidgetTemplate, type ChatWidgetTemplateId } from './widgetTemplates.js';
 import { VISITOR_EMAIL_FEATURES_ENABLED, VISITOR_EMAIL_TEMPLATE_OPTIONS } from './visitorEmail.js';
+import { publicHttpsUrl } from './publicLink.js';
 
 // ─── Names ─────────────────────────────────────────────────────────────────
 
@@ -118,10 +119,42 @@ export const CHAT_TEMPLATE_LIMITS = {
   askExample: 60,
 } as const;
 
+/**
+ * What a topic chip needs to keep its promise (none = it only starts the
+ * conversation, which is every topic written before 2026-12-25):
+ *   ai    the AI answering visitors
+ *   link  its page (`url`), which opens in a new tab
+ * Without it the chip is the way to the team instead, under its `fallback`
+ * label (visitorTopics).
+ */
+export const CHAT_TEMPLATE_TOPIC_KINDS = ['ai', 'link'] as const;
+export type ChatTemplateTopicKind = (typeof CHAT_TEMPLATE_TOPIC_KINDS)[number];
+
+/** A topic as a workspace keeps it. */
 export interface ChatTemplateTopic {
   label: string;
   icon: ChatTemplateTopicIcon;
+  kind?: ChatTemplateTopicKind;
+  /** `kind: 'link'`: an https page; '' or none while the owner has not given it. */
+  url?: string;
+  /** The chip's label while what it needs is not there; none: CHAT_TEMPLATE_TOPIC_CONTACT. */
+  fallback?: string;
 }
+
+/** A topic as visitors get it (`config.templateOptions.topics`). */
+export interface VisitorTopic {
+  label: string;
+  icon: ChatTemplateTopicIcon;
+  /** Opens this page in a new tab instead of starting the conversation. */
+  url?: string;
+}
+
+/** A chip's label without its AI or its page, and without a `fallback` of the owner's. */
+export const CHAT_TEMPLATE_TOPIC_CONTACT: Readonly<Record<ChatTemplateLocale, string>> = {
+  fa: 'گفتگو با پشتیبانی',
+  en: 'Talk to our team',
+  tr: 'Ekibimize yazın',
+};
 
 export interface ChatTemplateOptions {
   navStyle?: ChatTemplateNavStyle;
@@ -153,24 +186,52 @@ export interface ChatTemplateOptions {
    * default in the catalog; a workspace may set its own.
    */
   logoDirection?: ChatTemplateLogoDirection;
+  /**
+   * The visitor's place in the queue, and its wait once it can be told, under
+   * the line that says they are waiting (GET /api/widget/queue). Off by
+   * default; Template 1 has always shown it and has no switch.
+   */
+  queuePlace?: boolean;
 }
 
 export type ChatTemplateOptionKey = keyof ChatTemplateOptions;
 
 /** Which options each template reads, in the order its settings show them. */
 export const CHAT_TEMPLATE_OPTIONS: Readonly<Record<ChatWidgetTemplateId, readonly ChatTemplateOptionKey[]>> = {
-  default: ['csat'],
-  intl: ['csat'],
+  default: ['topics', 'csat', 'queuePlace'],
+  intl: ['topics', 'csat', 'queuePlace'],
   t1: ['navStyle', 'navMode', 'topics', 'prechatMode', 'csat', 'transcriptEmail'],
-  t2: ['topics', 'askExamples', 'csat', 'transcriptEmail'],
+  t2: ['topics', 'askExamples', 'csat', 'transcriptEmail', 'queuePlace'],
   // The International skins read what their renderer reads, and the logo direction.
   't1-intl': ['logoDirection', 'navStyle', 'navMode', 'topics', 'prechatMode', 'csat', 'transcriptEmail'],
-  't2-intl': ['logoDirection', 'topics', 'askExamples', 'csat', 'transcriptEmail'],
+  't2-intl': ['logoDirection', 'topics', 'askExamples', 'csat', 'transcriptEmail', 'queuePlace'],
 };
+
+/**
+ * Options that came later, and are in a template's options only once
+ * something is set: with none (`topics: []`, `queuePlace: false`) the key is
+ * left out everywhere, so a workspace that never touched it gets the widget
+ * config it always got. A reader takes a missing key as its default.
+ */
+const QUIET_OPTIONS: Readonly<Partial<Record<ChatWidgetTemplateId, readonly ChatTemplateOptionKey[]>>> = {
+  default: ['topics', 'queuePlace'],
+  intl: ['topics', 'queuePlace'],
+  t2: ['queuePlace'],
+  't2-intl': ['queuePlace'],
+};
+
+function withoutQuietDefaults(id: string, options: ChatTemplateOptions): ChatTemplateOptions {
+  const out: ChatTemplateOptions = { ...options };
+  for (const key of QUIET_OPTIONS[id as ChatWidgetTemplateId] ?? []) {
+    const value = out[key];
+    if (!value || (Array.isArray(value) && !value.length)) delete out[key];
+  }
+  return out;
+}
 
 /** Every option any template reads. */
 export const CHAT_TEMPLATE_OPTION_KEYS: readonly ChatTemplateOptionKey[] = [
-  'navStyle', 'navMode', 'topics', 'askExamples', 'prechatMode', 'csat', 'transcriptEmail', 'logoDirection',
+  'navStyle', 'navMode', 'topics', 'askExamples', 'prechatMode', 'csat', 'transcriptEmail', 'logoDirection', 'queuePlace',
 ];
 
 /** The options a template reads (none for an unknown id). */
@@ -190,14 +251,15 @@ function optionDefault(key: ChatTemplateOptionKey): ChatTemplateOptions[ChatTemp
     case 'csat': return true;
     case 'transcriptEmail': return true;
     case 'logoDirection': return CHAT_TEMPLATE_LOGO_DIRECTIONS[0];
+    case 'queuePlace': return false;
   }
 }
 
-/** The code's defaults for a template's options (every key it reads). */
+/** The code's defaults for a template's options (every key it reads but the QUIET_OPTIONS). */
 export function chatTemplateOptionDefaults(id: string): ChatTemplateOptions {
   const out: Record<string, unknown> = {};
   for (const key of chatTemplateOptionKeys(id)) out[key] = optionDefault(key);
-  return out as ChatTemplateOptions;
+  return withoutQuietDefaults(id, out as ChatTemplateOptions);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -218,6 +280,41 @@ function rawTooLong(value: unknown, max: number): boolean {
   return typeof value === 'string' && value.length > max * 4;
 }
 
+/** A topic's `kind`, `url` and `fallback`, cleaned ({} for a plain one); null when one is not valid. */
+function topicNeeds(item: Record<string, unknown>): Pick<ChatTemplateTopic, 'kind' | 'url' | 'fallback'> | null {
+  if (item.kind === undefined || item.kind === null) return {};
+  if (!oneOf(CHAT_TEMPLATE_TOPIC_KINDS, item.kind) || rawTooLong(item.fallback, CHAT_TEMPLATE_LIMITS.topicLabel)) return null;
+  const fallback = cleanTemplateText(item.fallback);
+  if (textLength(fallback) > CHAT_TEMPLATE_LIMITS.topicLabel) return null;
+  // An address still empty is kept: the chip is the way to the team until it is given.
+  const given = item.kind === 'link' && typeof item.url === 'string' && item.url.trim() !== '';
+  const url = given ? publicHttpsUrl(item.url) : null;
+  if (given && !url) return null;
+  return { kind: item.kind, ...(url ? { url } : {}), ...(fallback ? { fallback } : {}) };
+}
+
+/**
+ * The topics as visitors get them: one whose AI does not answer visitors, or
+ * whose page is not given, reads its `fallback` and starts the conversation
+ * with the team. Never a chip that promises what is not there, and never two
+ * with one label.
+ */
+export function visitorTopics(
+  topics: readonly ChatTemplateTopic[] | null | undefined,
+  now: { aiAnswers: boolean; locale: string | null | undefined },
+): VisitorTopic[] {
+  const base = String(now.locale || '').toLowerCase().split('-')[0];
+  const contact = (CHAT_TEMPLATE_TOPIC_CONTACT as Record<string, string | undefined>)[base] ?? CHAT_TEMPLATE_TOPIC_CONTACT.en;
+  const out: VisitorTopic[] = [];
+  for (const topic of topics ?? []) {
+    const kept = !topic.kind || (topic.kind === 'ai' ? now.aiAnswers : !!topic.url);
+    const label = kept ? topic.label : topic.fallback || contact;
+    if (topic.kind && out.some((t) => t.label === label)) continue;
+    out.push({ label, icon: topic.icon, ...(kept && topic.kind === 'link' && topic.url ? { url: topic.url } : {}) });
+  }
+  return out;
+}
+
 /**
  * One option value, cleaned: `{ ok: true, value }` or `{ ok: false }`.
  * A topic or an example question left empty is dropped (the editor sends the
@@ -236,6 +333,7 @@ function checkOption(key: ChatTemplateOptionKey, value: unknown): { ok: true; va
       return oneOf(CHAT_TEMPLATE_LOGO_DIRECTIONS, value) ? { ok: true, value } : { ok: false };
     case 'csat':
     case 'transcriptEmail':
+    case 'queuePlace':
       return typeof value === 'boolean' ? { ok: true, value } : { ok: false };
     case 'topics': {
       if (!Array.isArray(value) || value.length > CHAT_TEMPLATE_LIMITS.topics) return { ok: false };
@@ -247,7 +345,9 @@ function checkOption(key: ChatTemplateOptionKey, value: unknown): { ok: true; va
         if (textLength(label) > CHAT_TEMPLATE_LIMITS.topicLabel || !oneOf(CHAT_TEMPLATE_TOPIC_ICONS, item.icon)) {
           return { ok: false };
         }
-        topics.push({ label, icon: item.icon });
+        const rest = topicNeeds(item);
+        if (!rest) return { ok: false };
+        topics.push({ label, icon: item.icon, ...rest });
       }
       return { ok: true, value: topics };
     }
@@ -388,7 +488,7 @@ export function resolveChatTemplateCatalog(edition: Edition | null | undefined, 
       enabled: typeof item.enabled === 'boolean' ? item.enabled : id === spec.default,
       order: isOrder(item.order) ? item.order : index,
       name: readNames(item.name),
-      options: { ...chatTemplateOptionDefaults(id), ...readTemplateOptions(item.options, chatTemplateOptionKeys(id)) },
+      options: withoutQuietDefaults(id, { ...chatTemplateOptionDefaults(id), ...readTemplateOptions(item.options, chatTemplateOptionKeys(id)) }),
     };
   }).sort((a, b) => a.order - b.order || position(a.id) - position(b.id));
   // The default is always an enabled template: a stored default that is not
@@ -452,7 +552,7 @@ export function resolveChatTemplateOptions(
   if (!VISITOR_EMAIL_FEATURES_ENABLED) {
     for (const key of VISITOR_EMAIL_TEMPLATE_OPTIONS) if (keys.includes(key)) out[key] = false;
   }
-  return out;
+  return withoutQuietDefaults(templateId, out);
 }
 
 // ─── The Super Admin's save ────────────────────────────────────────────────

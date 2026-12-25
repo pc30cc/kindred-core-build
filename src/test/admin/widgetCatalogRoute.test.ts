@@ -20,6 +20,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import cookieParser from 'cookie-parser';
 import { readFileSync } from 'node:fs';
+import { chatTemplateOptionKeys } from '../../../shared/chatTemplateCatalog';
 
 type Row = Record<string, unknown>;
 
@@ -219,8 +220,14 @@ describe('GET', () => {
     expect(templates[1].optionSpec).toMatchObject({ prechatMode: ['card', 'steps'], transcriptEmail: [true, false] });
     expect(templates[2].optionSpec).toMatchObject({ csat: [true, false], transcriptEmail: [true, false] });
     expect(templates[2].optionSpec).not.toHaveProperty('prechatMode');
+    // The queue place: off first, and not in the options of a template nobody set it on.
+    for (const t of [templates[0], templates[2]]) {
+      expect(t.optionSpec).toMatchObject({ queuePlace: [false, true] });
+      expect(t.options).not.toHaveProperty('queuePlace');
+    }
+    expect(templates[1].optionSpec).not.toHaveProperty('queuePlace');
     for (const t of templates) {
-      expect(Object.keys(t.optionSpec as Row).sort(), String(t.id)).toEqual(Object.keys(t.options as Row).sort());
+      expect(Object.keys(t.optionSpec as Row), String(t.id)).toEqual(chatTemplateOptionKeys(String(t.id)));
     }
   });
 
@@ -247,7 +254,7 @@ describe('GET', () => {
     expect(t1i.optionSpec).toMatchObject({ logoDirection: ['thread', 'open'] });
     expect(t2i.optionSpec).toMatchObject({ logoDirection: ['thread', 'open'] });
     for (const t of intl.json.templates as Row[]) {
-      expect(Object.keys(t.optionSpec as Row).sort(), String(t.id)).toEqual(Object.keys(t.options as Row).sort());
+      expect(Object.keys(t.optionSpec as Row), String(t.id)).toEqual(chatTemplateOptionKeys(String(t.id)));
     }
   });
 

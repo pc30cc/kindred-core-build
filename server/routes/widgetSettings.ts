@@ -13,6 +13,7 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { boundedArray, boundedRecord } from '../lib/boundedZod.js';
 import { FAB_ICON_IDS, FAB_SHAPES } from '../../shared/launcherStyles.js';
+import { HOME_CARD_LIMITS, cleanHomeCardsInput, homeCardImageKeys, isHomeImageKey, readHomeCards } from '../../shared/widgetHomeCards.js';
 import { WIDGET_COLOR_PATTERN, widgetOwnColor } from '../../shared/widgetColor.js';
 import { resolveWelcomeMessage } from '../../shared/widgetTextDefaults.js';
 import type { ServerConfig } from '../config.js';
@@ -34,9 +35,12 @@ import { validateAvatarBytes } from '../services/ai-agent/customerSafe.js';
 import { uploadForOwner, deleteForOwner } from '../services/storage/index.js';
 import { widgetAssetKey } from '../services/storage/keys.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
+import { deletedHomeImageAt, deleteUnusedHomeImages, withHomeCardImages, withHomeCardTurn } from '../services/widget/homeCardImages.js';
 import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { isPlatformWorkspace } from '../services/platformHosts.js';
+import { readReplyEstimate, replyEstimateSummary } from '../services/widget/replyEstimate.js';
 import { changedFieldProblems } from '../../shared/platformFields.js';
 import { PLATFORM_TUNING_RANGES } from '../../shared/platformTuning.js';
 import {
@@ -161,10 +165,13 @@ widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   const sb = getServiceClient(config);
-  const [{ catalog, edition, ready }, rowResult, entitlements] = await Promise.all([
+  const [{ catalog, edition, ready }, rowResult, entitlements, starterExamples] = await Promise.all([
     getChatTemplateCatalog(config),
     sb.from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle(),
     resolveWidgetEntitlements(config, workspaceId),
+    // The ready-made topics and cards are written for the platform's own
+    // site: only its workspace is offered them.
+    isPlatformWorkspace(config, workspaceId).catch(() => false),
   ]);
   if (rowResult.error) return res.status(500).json({ error: rowResult.error.message });
   const row = (rowResult.data ?? {}) as Record<string, unknown>;
@@ -195,6 +202,7 @@ widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
     effectiveOptions: resolveChatTemplateOptions(catalog, effectiveId, planAllowsChoice ? selectedOptions : {}),
     planAllowsChoice,
     canChoose: ready && columnReady && enabled.length >= 2 && planAllowsChoice,
+    starterExamples,
   });
 });
 
@@ -242,6 +250,28 @@ widgetSettingsRouter.get('/:workspaceId/availability', async (req, res) => {
 });
 
 /**
+ * Widget → Behavior, beside "show the estimated reply time": the figures the
+ * widget would say it from at this hour, for the whole workspace
+ * (services/widget/replyEstimate.ts), whether or not the switch is on.
+ * `unavailable` is an answer of its own: the rest of the page works.
+ */
+widgetSettingsRouter.get('/:workspaceId/reply-estimate', async (req, res) => {
+  const config = serverConfigOf(req);
+  const workspaceId = req.params.workspaceId;
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
+  if (!auth) return;
+  // The hours as the widget reads them (the plan applied). Without them the
+  // figures would be of other hours than the visitors', so none are given.
+  const read = await getWorkspaceWidgetSnapshot(config, workspaceId)
+    .then((snap) => readReplyEstimate(config, workspaceId, snap.settings))
+    .catch((err: unknown) => {
+      console.error('[widget-settings] reply estimate failed:', err instanceof Error ? err.message : err);
+      return null;
+    });
+  return res.json(replyEstimateSummary(read));
+});
+
+/**
  * Widget → Appearance's welcome field: what visitors read while the field is
  * empty (`default_text`: the Super Admin's platform default, else the
  * built-in one in `?locale=`, shared/widgetTextDefaults.ts, the rule GET
@@ -268,6 +298,8 @@ widgetSettingsRouter.get('/:workspaceId/welcome', async (req, res) => {
     return res.json({
       default_text: resolveWelcomeMessage(null, platform.widget?.default_welcome_message, locale),
       ai_greeting: (whileTeamIs ?? snapshot.aiAgent)?.suppressGreeting === true,
+      // A quick topic that names the AI keeps its label only then (visitorTopics).
+      ai_answers: (whileTeamIs ?? snapshot.aiAgent)?.visitorFacing === true,
     });
   } catch (err) {
     console.error('[widget-settings] welcome failed:', err instanceof Error ? err.message : err);
@@ -295,7 +327,7 @@ async function withDerivedFabImageUrl(
   const key = typeof row.fab_image_storage_key === 'string' ? row.fab_image_storage_key : null;
   const derived = await createStorageUrlResolver(config).workspace(workspaceId, key);
   const { fab_image_storage_key: _key, ...safe } = row;
-  return { ...safe, fab_image_url: derived ?? row.fab_image_url ?? null };
+  return withHomeCardImages(config, workspaceId, { ...safe, fab_image_url: derived ?? row.fab_image_url ?? null });
 }
 
 /**
@@ -400,6 +432,11 @@ const widgetSettingsPatchSchema = z.object({
   // keys are dropped.
   widget_template_id: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,31}$/).nullable().optional(),
   widget_template_options: z.record(z.string(), z.unknown()).optional(),
+  // The home screen's cards (migration 448), each checked by
+  // shared/widgetHomeCards.ts below: [] clears them on any plan.
+  home_cards: boundedArray(z.record(z.string(), z.unknown()), HOME_CARD_LIMITS.cards).optional(),
+  // The estimated reply time (migration 448), while reply_time_text is null.
+  reply_time_estimate_enabled: z.boolean().optional(),
   // Launcher (FAB)
   fab_label: z.string().max(100).nullable().optional(),
   fab_scale: z.number().min(50).max(300).optional(),
@@ -531,31 +568,60 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
     patch.widget_template_options = options.value;
   }
 
-  const { data, error } = await sb
-    .from('widget_settings')
-    .update({ ...patch, updated_at: new Date().toISOString() })
-    .eq('workspace_id', workspaceId)
-    .select()
-    .single();
-  if (error) {
-    // A database from before migration 275 has no template columns yet.
-    if (isTemplateColumnMissing(error)) return res.status(409).json(TEMPLATE_CATALOG_MIGRATION_REQUIRED);
-    // Before migration 284 there is no inactivity_close_hours column.
-    if ('inactivity_close_hours' in patch && isInactivityColumnMissing(error)) {
-      return res.status(409).json(INACTIVITY_CLOSE_MIGRATION_REQUIRED);
+  const store = async () => {
+    let storedHomeCards: unknown = null;
+    if ('home_cards' in patch) {
+      const cards = cleanHomeCardsInput(patch.home_cards, workspaceId);
+      if (cards.ok === false) {
+        const path = ['home_cards', cards.index, cards.field].filter((part) => part !== null).join('.');
+        return res.status(400).json({ error: 'invalid_home_cards', issues: [{ path, message: cards.problem }] });
+      }
+      patch.home_cards = cards.value;
+      // What the save drops is deleted after it. Unreadable (before 448 there is
+      // no column): nothing is deleted, and the save below answers.
+      storedHomeCards = (await sb.from('widget_settings').select('home_cards').eq('workspace_id', workspaceId).maybeSingle()).data?.home_cards;
+      // A list from a window opened earlier may still name a picture that a later save deleted.
+      const gone = await deletedHomeImageAt(config, workspaceId, storedHomeCards, cards.value);
+      if (gone >= 0) {
+        return res.status(400).json({ error: 'invalid_home_cards', issues: [{ path: `home_cards.${gone}.image_key`, message: 'image_deleted' }] });
+      }
     }
-    // Before migration 310 there is no visitor_reply_email column.
-    if ('visitor_reply_email' in patch && ['42703', 'PGRST204'].includes(String(error.code)) && /visitor_reply_email/.test(error.message)) {
-      return res.status(409).json({ error: 'visitor_reply_email_migration_required' });
+
+    const { data, error } = await sb
+      .from('widget_settings')
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .eq('workspace_id', workspaceId)
+      .select()
+      .single();
+    if (error) {
+      // A database from before migration 275 has no template columns yet.
+      if (isTemplateColumnMissing(error)) return res.status(409).json(TEMPLATE_CATALOG_MIGRATION_REQUIRED);
+      // Before migration 284 there is no inactivity_close_hours column.
+      if ('inactivity_close_hours' in patch && isInactivityColumnMissing(error)) {
+        return res.status(409).json(INACTIVITY_CLOSE_MIGRATION_REQUIRED);
+      }
+      // Before migration 310 there is no visitor_reply_email column.
+      if ('visitor_reply_email' in patch && ['42703', 'PGRST204'].includes(String(error.code)) && /visitor_reply_email/.test(error.message)) {
+        return res.status(409).json({ error: 'visitor_reply_email_migration_required' });
+      }
+      // Before migration 448 there are neither home cards nor an estimated reply time.
+      if (['42703', 'PGRST204'].includes(String(error.code))) {
+        if ('home_cards' in patch && /home_cards/.test(error.message)) return res.status(409).json({ error: 'home_cards_migration_required' });
+        if ('reply_time_estimate_enabled' in patch && /reply_time_estimate_enabled/.test(error.message)) {
+          return res.status(409).json({ error: 'reply_estimate_migration_required' });
+        }
+      }
+      return res.status(500).json({ error: error.message });
     }
-    return res.status(500).json({ error: error.message });
-  }
-  // Embed allow-list / subdomain policy is read on every widget request from
-  // a short-lived cache — drop it now so the change is live immediately
-  // instead of after the TTL. The widget config snapshot too, on every node.
-  invalidateWorkspaceOriginCache(workspaceId);
-  publishCacheInvalidation([`widget:${workspaceId}`, `origin:${workspaceId}`]);
-  return res.json({ settings: await withDerivedFabImageUrl(config, workspaceId, data) });
+    // Embed allow-list / subdomain policy is read on every widget request from
+    // a short-lived cache — drop it now so the change is live immediately
+    // instead of after the TTL. The widget config snapshot too, on every node.
+    invalidateWorkspaceOriginCache(workspaceId);
+    publishCacheInvalidation([`widget:${workspaceId}`, `origin:${workspaceId}`]);
+    if ('home_cards' in patch) await deleteUnusedHomeImages(config, workspaceId, storedHomeCards);
+    return res.json({ settings: await withDerivedFabImageUrl(config, workspaceId, data) });
+  };
+  return 'home_cards' in patch ? withHomeCardTurn(workspaceId, store) : store();
 });
 
 // ── widget launcher (FAB) image ───────────────────────────────────
@@ -587,6 +653,25 @@ const fabImageSchema = z.object({
   fileName: z.string().max(160).optional(),
 }).strict();
 
+/**
+ * An uploaded picture's bytes and its own type, or null once it was refused
+ * (the answer is sent). The bytes decide the type (a JPEG saved as .png is
+ * still a JPEG): the type and the name sent with them go no further.
+ */
+function decodedImage(
+  res: Response, input: { contentType?: string; data?: string }, name: string, maxBytes: number,
+): { buffer: Buffer; contentType: string; ext: string } | null {
+  const refuse = (status: number, error: string) => { res.status(status).json({ error }); return null; };
+  if (!FAB_IMAGE_MIMES[String(input.contentType).toLowerCase()]) return refuse(415, 'unsupported_image_type');
+  const buffer = Buffer.from(String(input.data), 'base64');
+  if (buffer.length === 0) return refuse(400, 'empty_file');
+  if (buffer.length > maxBytes) return refuse(413, 'file_too_large');
+  const image = Object.entries(FAB_IMAGE_MIMES).find(([mime, ext]) => validateAvatarBytes({
+    filename: `${name}.${ext}`, declaredMime: mime, buf: buffer, maxBytes,
+  }).ok);
+  return image ? { buffer, contentType: image[0], ext: image[1] } : refuse(415, 'unsupported_image_type');
+}
+
 widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
   const config = serverConfigOf(req);
   const workspaceId = req.params.workspaceId;
@@ -608,25 +693,9 @@ widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
     return res.status(403).json({ error: 'plan_upgrade_required', denied: ['widget_launcher_icon'] });
   }
 
-  if (!FAB_IMAGE_MIMES[parsed.data.contentType.toLowerCase()]) {
-    return res.status(415).json({ error: 'unsupported_image_type' });
-  }
-
-  let buffer: Buffer;
-  try {
-    buffer = Buffer.from(parsed.data.data, 'base64');
-  } catch {
-    return res.status(400).json({ error: 'invalid_data' });
-  }
-  if (buffer.length === 0) return res.status(400).json({ error: 'empty_file' });
-  if (buffer.length > FAB_IMAGE_MAX_BYTES) return res.status(413).json({ error: 'file_too_large' });
-  // The bytes decide the type (a JPEG saved as .png is still a JPEG): the
-  // type and the name sent with them go no further than this line.
-  const image = Object.entries(FAB_IMAGE_MIMES).find(([mime, ext]) => validateAvatarBytes({
-    filename: `launcher.${ext}`, declaredMime: mime, buf: buffer, maxBytes: FAB_IMAGE_MAX_BYTES,
-  }).ok);
-  if (!image) return res.status(415).json({ error: 'unsupported_image_type' });
-  const [contentType, ext] = image;
+  const image = decodedImage(res, parsed.data, 'launcher', FAB_IMAGE_MAX_BYTES);
+  if (!image) return;
+  const { buffer, contentType, ext } = image;
   // The image counts toward storage_mb: over the plan's limit no new file is
   // stored (simple billing phase 4; only while billing locks are on).
   if (!(await storageUploadAllowed(config, workspaceId, res))) return;
@@ -719,6 +788,66 @@ widgetSettingsRouter.delete('/:workspaceId/fab-image', async (req, res) => {
   }
 
   return res.json({ settings: await withDerivedFabImageUrl(config, workspaceId, saved) });
+});
+
+// ── a home card's uploaded picture ────────────────────────────────
+//
+// The launcher image's way (the server checks the bytes and builds the key),
+// except that no row is written: the card names the key once the cards are
+// saved (PATCH), which also deletes a picture they stop naming.
+widgetSettingsRouter.post('/:workspaceId/home-image', async (req, res) => {
+  const config = serverConfigOf(req);
+  const workspaceId = req.params.workspaceId;
+  const parsed = fabImageSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: 'Invalid input',
+      issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+    });
+  }
+  const auth = await requireManageWithPhoneVerified(req, res, workspaceId);
+  if (!auth) return;
+  const entitlements = await resolveWidgetEntitlements(config, workspaceId);
+  if (entitlements.features.widget_home_cards === false) {
+    // A plan that could not be read refuses nothing for good: try again.
+    if (entitlements.degraded) return res.status(503).json({ error: 'entitlements_unavailable' });
+    return res.status(403).json({ error: 'plan_upgrade_required', denied: ['widget_home_cards'] });
+  }
+  const image = decodedImage(res, parsed.data, 'card', HOME_CARD_LIMITS.imageBytes);
+  if (!image) return;
+  if (!(await storageUploadAllowed(config, workspaceId, res))) return;
+
+  const key = widgetAssetKey({ workspaceId: workspaceId.toLowerCase(), category: 'home', fileName: `card.${image.ext}` });
+  const uploaded = await uploadForOwner(config, {
+    owner: { kind: 'workspace', workspaceId },
+    fileKey: key,
+    data: image.buffer,
+    contentType: image.contentType,
+  });
+  if (!uploaded.success) return res.status(502).json({ error: 'upload_failed', details: uploaded.error });
+  const url = await createStorageUrlResolver(config).workspace(workspaceId, key);
+  return res.json({ key, url });
+});
+
+/** Gives up a picture that no saved card names (one uploaded and then replaced or removed before the save). */
+widgetSettingsRouter.delete('/:workspaceId/home-image', async (req, res) => {
+  const config = serverConfigOf(req);
+  const workspaceId = req.params.workspaceId;
+  const auth = await requireManageWithPhoneVerified(req, res, workspaceId);
+  if (!auth) return;
+  const key: unknown = (req.body as { key?: unknown } | undefined)?.key;
+  if (!isHomeImageKey(key, workspaceId)) return res.status(400).json({ error: 'invalid_key' });
+  return withHomeCardTurn(workspaceId, async () => {
+    const { data, error } = await getServiceClient(config)
+      .from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle();
+    // Not known to be unused: kept.
+    if (error) return res.status(500).json({ error: error.message });
+    if (homeCardImageKeys(readHomeCards((data as { home_cards?: unknown } | null)?.home_cards, workspaceId)).includes(key)) {
+      return res.status(409).json({ error: 'in_use' });
+    }
+    await deleteForOwner(config, { kind: 'workspace', workspaceId }, key).catch(() => undefined);
+    return res.json({ ok: true });
+  });
 });
 
 // ── widget_settings.debug_mode (per workspace, platform-admin only) ──

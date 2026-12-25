@@ -16755,6 +16755,7 @@ export type Database = {
           fab_shape: string | null
           fab_text_color: string | null
           greeting_message: string | null
+          home_cards: Json
           id: string
           inactivity_close_hours: number | null
           kb_enabled: boolean | null
@@ -16770,6 +16771,7 @@ export type Database = {
           position: string | null
           primary_color: string | null
           read_receipts_enabled: boolean
+          reply_time_estimate_enabled: boolean
           reply_time_text: string | null
           round_robin_cursor_user_id: string | null
           secondary_color: string | null
@@ -16818,6 +16820,7 @@ export type Database = {
           fab_shape?: string | null
           fab_text_color?: string | null
           greeting_message?: string | null
+          home_cards?: Json
           id?: string
           inactivity_close_hours?: number | null
           kb_enabled?: boolean | null
@@ -16833,6 +16836,7 @@ export type Database = {
           position?: string | null
           primary_color?: string | null
           read_receipts_enabled?: boolean
+          reply_time_estimate_enabled?: boolean
           reply_time_text?: string | null
           round_robin_cursor_user_id?: string | null
           secondary_color?: string | null
@@ -16881,6 +16885,7 @@ export type Database = {
           fab_shape?: string | null
           fab_text_color?: string | null
           greeting_message?: string | null
+          home_cards?: Json
           id?: string
           inactivity_close_hours?: number | null
           kb_enabled?: boolean | null
@@ -16896,6 +16901,7 @@ export type Database = {
           position?: string | null
           primary_color?: string | null
           read_receipts_enabled?: boolean
+          reply_time_estimate_enabled?: boolean
           reply_time_text?: string | null
           round_robin_cursor_user_id?: string | null
           secondary_color?: string | null
@@ -21634,6 +21640,21 @@ export type Database = {
       wi_revoke_login_context: {
         Args: { _handle_hash: string }
         Returns: undefined
+      }
+      widget_reply_estimate: {
+        Args: {
+          p_now: string
+          p_open_hours?: number[]
+          p_timezone: string
+          p_workspace_id: string
+        }
+        Returns: {
+          answered: number
+          comparable: boolean
+          department_id: string
+          median_seconds: number
+          sample: number
+        }[]
       }
       wi_revoke_secrets: {
         Args: {

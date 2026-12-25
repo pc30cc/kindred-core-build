@@ -191,7 +191,7 @@
   color: var(--ink);
   font-size: 14px;
   line-height: 1.6;
-  animation: t2-in .3s var(--ease) both;
+  animation: t2-in .3s var(--ease) backwards;
 }
 .wy-view-home { background: var(--paper); }
 .shell.no-anim .wy-view { animation: none; }
@@ -537,6 +537,9 @@
 /* Quiet rows. */
 .list { position: relative; margin: 16px 14px 0; padding: 4px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
 .list.lift { z-index: 1; margin-top: -52px; }
+.wy-home-scroll [data-home-cards] { --hc-bg: #fff; --wy-radius-lg: 18px; margin: 14px 14px 0; }
+/* With cards home scrolls under the close button: it stays readable over them. */
+.panel[data-view='home']:has([data-home-cards] > .wy-hc) .panel-close { background: rgba(22, 20, 43, .5); }
 .r {
   position: relative;
   display: flex;
@@ -764,6 +767,7 @@ a.wy-powered:hover { color: var(--ink-2); }
 .msg-day span { padding: 3px 10px; border-radius: 999px; background: var(--paper); font-size: 11.5px; font-weight: 600; line-height: 1.6; color: var(--ink-3); }
 .msg-system-pill { display: flex; align-items: center; gap: 10px; width: 100%; margin: 6px 6px 14px; font-size: 12px; color: var(--ink-3); text-align: center; }
 .msg-system-pill::before, .msg-system-pill::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+[data-queue-place] { margin-block: -8px 6px; }
 
 /* Typing (the person who types, as the last row) and the AI thinking. */
 .typing-bubble { display: flex; align-items: center; height: 38px; padding: 0 15px; }

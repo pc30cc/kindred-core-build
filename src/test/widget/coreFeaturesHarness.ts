@@ -55,6 +55,8 @@ export interface RuntimeInstance {
   setTab: (key: string, articleSlug?: string) => void;
   /** Smart Engagement's panel surface (false: refused, e.g. while a conversation is active). */
   showSmart: (surface: Record<string, unknown>) => boolean;
+  /** The visitor's identity read again: a repaint of the view on screen. */
+  refreshIdentity: () => void;
   __test: {
     /** Core's send path itself (chatUI.sendMessage), whatever the composer shows. */
     send: (text: string) => void;
@@ -133,6 +135,9 @@ export interface BootOptions {
    * releaseEmoji()) or 'fail' (onerror for both names).
    */
   emoji?: 'load' | 'hold' | 'fail';
+  /** runtime-home.js and runtime-queue.js: the shipped file after a tick (default), or 'fail'. */
+  home?: 'load' | 'fail';
+  queue?: 'load' | 'fail';
   config?: Record<string, unknown>;
   conversations?: ConversationSeed[];
   /** Keeps the thread list's answer until releaseConversations() (home paints its skeleton meanwhile). */
@@ -407,6 +412,18 @@ export function boot(opts: BootOptions = {}): Harness {
         const answer = () => { new Function(read('public/widget/runtime-emoji.js')).call(window); load(); };
         if (opts.emoji === 'hold') heldEmoji.push(answer);
         else setTimeout(answer, 0);
+        return node;
+      }
+      // The home cards and the queue's place: the shipped files (or an error,
+      // the canonical retry included).
+      const lazy = /\/runtime-(home|queue)\b[^/]*\.js/.exec(script.src);
+      if (lazy) {
+        const name = lazy[1] as 'home' | 'queue';
+        setTimeout(() => {
+          if (opts[name] === 'fail') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
+          new Function(read(`public/widget/runtime-${name}.js`)).call(window);
+          load();
+        }, 0);
         return node;
       }
       const extrasReq = /\/presentation-[a-z0-9-]+-x\b/.test(script.src);

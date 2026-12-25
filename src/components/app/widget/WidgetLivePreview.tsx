@@ -28,6 +28,8 @@ import {
   LOCAL_KIT_LAUNCHER_CLOSE_GLYPH,
   LOCAL_KIT_LAUNCHER_CSS,
 } from '../../../../shared/localKitLauncher';
+import { visitorTopics, type ChatTemplateTopic } from '../../../../shared/chatTemplateCatalog';
+import { publicHomeCards, readHomeCards, type PanelHomeCard, type PublicHomeCard } from '../../../../shared/widgetHomeCards';
 import { SHIPS_IRAN_KIT } from '../../../../shared/buildBrand';
 import { resolveLauncherStyle } from '../../../../shared/launcherStyles';
 import { onlineFirst, widgetTeamName } from '../../../../shared/widgetTeam';
@@ -230,6 +232,16 @@ export interface WidgetLivePreviewProps {
   defaultWelcome?: string | null;
   /** Said in the frame where the widget would be, while offline with "Hide the widget". */
   hiddenNote?: string;
+  /** The AI agent answers visitors now: a quick topic that names it keeps its label only then. */
+  aiAnswers?: boolean;
+  /** The measured reply time in minutes, while it is shown (null: the usual text). */
+  replyMinutes?: number | null;
+  /** How many articles visitors may read: with none known, Help is not offered. Null or absent: not known. */
+  kbTotal?: number | null;
+  /** The home cards' owner (their pictures' storage keys carry it); without it no cards are drawn. */
+  workspaceId?: string;
+  /** The published articles the home cards name. */
+  cardArticles?: { slug: string; title: string; excerpt?: string | null; content?: string | null }[];
 }
 
 /** The views that need the chat (production's `features.chat`). */
@@ -238,7 +250,7 @@ const CHAT_VIEWS: readonly PreviewView[] = ['chat', 'list', 'prechat', 'offline'
 export function WidgetLivePreview({
   settings, prechat, prechatPolicy, prechatFormAllowed, workspaceName, platformName, poweredBy, brandName, teamMembers, view, kbArticles, kbCategories, onViewChange,
   operatorAvatar, operatorName, previewMode = 'generic', smartScenario, onSmartEvent, templateId, templateOptions,
-  availabilityState, aiGreets, defaultWelcome, hiddenNote,
+  availabilityState, aiGreets, defaultWelcome, hiddenNote, aiAnswers, replyMinutes, kbTotal, workspaceId, cardArticles,
 }: WidgetLivePreviewProps) {
   // The mock page around the widget: the panel theme's own colours under
   // Art (useArtPreviewStage), the cool slate otherwise.
@@ -427,7 +439,9 @@ export function WidgetLivePreview({
     };
 
     /** One article view-model per published article, opened on click. */
-    const kbArticleVms = realArticles.map(a => ({
+    const listedArticles = realArticles.length;
+    const homeArticles = (cardArticles || []).filter(a => a && a.title);
+    const kbArticleVms = [...realArticles, ...homeArticles].map(a => ({
       rtl,
       state: 'article',
       hideSearch: true,
@@ -466,7 +480,29 @@ export function WidgetLivePreview({
       : isInternational
         ? resolveChatWidgetTemplate('international', s.widget_template_id)
         : (s.widget_template_id as string | undefined) || null;
-    const previewTemplateOptions = (templateOptions !== undefined ? templateOptions : s.widget_template_options) || {};
+    const chosenOptions = ((templateOptions !== undefined ? templateOptions : s.widget_template_options) || {}) as Record<string, unknown>;
+    // The topics as /config sends them: one whose AI does not answer, or whose
+    // page is not given, is the way to the team.
+    const topics = Array.isArray(chosenOptions.topics)
+      ? visitorTopics((chosenOptions.topics as ChatTemplateTopic[]).filter(tp => tp && String(tp.label || '').trim()), { aiAnswers: aiAnswers === true, locale })
+      : [];
+    const previewTemplateOptions: Record<string, unknown> = topics.length ? { ...chosenOptions, topics } : chosenOptions;
+    // The home cards as /config sends them, each article with the title and
+    // the place of its view-model (Core reads them with the categories).
+    const drafted = (Array.isArray(s.home_cards) ? s.home_cards : []) as PanelHomeCard[];
+    const homeCards = workspaceId
+      ? publicHomeCards({
+          cards: readHomeCards(drafted, workspaceId),
+          locales: [locale, s.widget_language],
+          imageUrl: key => drafted.find(c => c && 'image_key' in c && c.image_key === key)?.image_src,
+          chatEnabled,
+          kbEnabled,
+        }).flatMap((card): Array<PublicHomeCard & { excerpt?: string }> => {
+          if (card.type !== 'article') return [card];
+          const at = homeArticles.findIndex(a => a.slug === card.slug);
+          return at < 0 ? [] : [{ ...card, slug: String(listedArticles + at), title: card.title || homeArticles[at].title, excerpt: homeArticles[at].excerpt || '' }];
+        })
+      : [];
     // RESPOK's logo direction (a template option of t1-intl / t2-intl): the
     // server credits with that direction's lockup in the International
     // edition; the loader (the build that ships RESPOK's kit) puts one class
@@ -497,6 +533,7 @@ export function WidgetLivePreview({
             showPoweredBy: poweredBy !== null,
           }
         : {}),
+      features: { chat: chatEnabled, knowledgeBase: kbEnabled },
       replyTimeText: typeof s.reply_time_text === 'string' ? s.reply_time_text.trim() : null,
       welcomeMessage: welcome,
       placeholderText: placeholder,
@@ -560,7 +597,8 @@ export function WidgetLivePreview({
         rtl,
         isOnline: !away,
         chatEnabled,
-        kbEnabled,
+        // Help is not offered while it is known to hold nothing.
+        kbEnabled: kbEnabled && kbTotal !== 0,
         welcomeMessage: welcome,
         primaryColor: primary,
         showTeamAvatars: s.show_team_avatars !== false,
@@ -639,6 +677,11 @@ export function WidgetLivePreview({
       prechat: previewPrechatForm(prechat, prechatPolicy, { planAllowsForm: prechatFormAllowed }),
       kbVm,
       kbArticleVms,
+      kbNone: kbEnabled && kbTotal === 0,
+      topics: chatEnabled ? topics : [],
+      homeCards: shown === 'home' ? homeCards : [],
+      /** Said in place of the usual reply time, while the team is online. */
+      replyMinutes: replyMinutes && replyMinutes > 0 ? replyMinutes : 0,
 
       phase,
       /** The launcher wears a style: the frame asks for runtime-fab.css. */
@@ -794,9 +837,11 @@ export function WidgetLivePreview({
       // The widget's own dictionary (runtime.js, __gs_runtime.t): the frame
       // speaks with the words visitors read, never a copy of them.
       var wordsReady = !!(window.__gs_runtime && window.__gs_runtime.t);
+      // The home cards' module and stylesheet, only with cards (as Core).
+      var cardsReady = !GS_PREVIEW.homeCards.length || !!window.__gs_mod_home;
       var mod = null;
       function prepareAndRender() {
-        if (!styleReady || !skinReady || !scriptReady || !extrasReady || !wordsReady || !mod || !mod.create) return;
+        if (!styleReady || !skinReady || !scriptReady || !extrasReady || !wordsReady || !cardsReady || !mod || !mod.create) return;
         var preparation = typeof mod.prepare === 'function'
           ? mod.prepare({ locale: GS_PREVIEW.locale, templateId: GS_PREVIEW.templateId })
           : null;
@@ -823,6 +868,18 @@ export function WidgetLivePreview({
         rt.src = '/widget/' + ((manifest && manifest['runtime.js']) || 'runtime.js');
         rt.onload = rt.onerror = function () { wordsReady = true; prepareAndRender(); };
         document.body.appendChild(rt);
+      }
+      if (GS_PREVIEW.homeCards.length) {
+        var hs = document.createElement('link');
+        hs.rel = 'stylesheet';
+        hs.href = '/widget/' + ((manifest && manifest['runtime-home.css']) || 'runtime-home.css');
+        document.head.appendChild(hs);
+      }
+      if (!cardsReady) {
+        var hm = document.createElement('script');
+        hm.src = '/widget/' + ((manifest && manifest['runtime-home.js']) || 'runtime-home.js');
+        hm.onload = hm.onerror = function () { cardsReady = true; prepareAndRender(); };
+        document.body.appendChild(hm);
       }
       var scr = document.createElement('script');
       scr.src = '/widget/' + scriptFile;
@@ -875,6 +932,51 @@ export function WidgetLivePreview({
     function tOr(key, fallbackKey) {
       var v = t(key);
       return v && v !== key ? v : t(fallbackKey);
+    }
+
+    // The measured reply time in the usual text's place, as Core puts it.
+    var minutes = GS_PREVIEW.replyMinutes;
+    var estimateKey = minutes >= 60 ? 'homeReplyEstimateHour' : 'homeReplyEstimate';
+    var estimate = minutes ? t(estimateKey) : '';
+    if (estimate && estimate !== estimateKey && !(GS_PREVIEW.config.words || {}).homeReplyFast) {
+      GS_PREVIEW.config.replyEstimate = { minutes: minutes };
+      GS_PREVIEW.config.words = Object.assign({}, GS_PREVIEW.config.words, {
+        homeReplyFast: estimate.replace('{n}', /^fa/.test(GS_PREVIEW.locale)
+          ? String(minutes).replace(/[0-9]/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.charAt(+d); }) : String(minutes)),
+      });
+    }
+
+    // The home's own additions, as Core makes them after a paint: the topics
+    // of a renderer whose extras place them, then the cards, last.
+    function gsHomeExtras(body, homeVm) {
+      var scroller = body.querySelector('.wy-home-scroll');
+      if (!scroller) return;
+      var extras = window.__gs_mod_extras;
+      if (extras && typeof extras.placeHomeTopics === 'function') {
+        extras.placeHomeTopics(scroller, homeVm.chatEnabled ? GS_PREVIEW.topics : []);
+      }
+      var home = window.__gs_mod_home;
+      var cards = GS_PREVIEW.homeCards.filter(function (c) { return c.type !== 'contact' || homeVm.chatEnabled; }).map(function (c) {
+        var out = Object.assign({}, c);
+        ['title', 'text', 'alt', 'excerpt'].forEach(function (k) { if (out[k]) out[k] = own(out[k]); });
+        return out;
+      });
+      if (!home || !cards.length) return;
+      var host = document.createElement('div');
+      host.setAttribute('data-home-cards', '');
+      host.innerHTML = home.html({ cards: cards, t: { video: t('homeCardPlay'), newTab: t('newTab') } });
+      // A video's cover, as Core takes it off.
+      host.addEventListener('click', function (e) {
+        var cover = e.target.closest('[data-home-play]');
+        var film = cover && cover.parentNode.querySelector('video');
+        if (!film) return;
+        cover.parentNode.removeChild(cover);
+        var p = film.play();
+        if (p && p.catch) p.catch(function () {});
+      });
+      // A picture that does not load leaves its card's words.
+      host.addEventListener('error', function (e) { if (e.target && e.target.tagName === 'IMG') e.target.hidden = true; }, true);
+      scroller.appendChild(host);
     }
 
     // The workspace's privacy line, by the widget's own rule (runtime.js
@@ -944,6 +1046,7 @@ export function WidgetLivePreview({
     panel.innerHTML = R.shellHtml(GS_PREVIEW.shellVm);
     // The view the panel shows, as Core marks it (a template may style by it).
     panel.setAttribute('data-view', GS_PREVIEW.shellVm.activeTab);
+    panel.classList.toggle('kb-none', GS_PREVIEW.kbNone);
 
     var body = panel.querySelector('[data-body]');
     var view = GS_PREVIEW.view;
@@ -957,6 +1060,7 @@ export function WidgetLivePreview({
         homeVm.notice = own(homeVm.welcomeMessage);
       }
       body.innerHTML = R.homeHtml(homeVm);
+      gsHomeExtras(body, homeVm);
     } else if (view === 'list') {
       body.innerHTML = R.conversationListHtml ? R.conversationListHtml(GS_PREVIEW.listVm) : '';
     } else if (view === 'prechat') {
@@ -1291,6 +1395,14 @@ export function WidgetLivePreview({
         nav(back.getAttribute('data-view-back') || 'home');
         return;
       }
+      // A quick topic starts the conversation; one with a page opens nothing here.
+      var topic = target.closest('[data-topic]');
+      if (topic) {
+        e.preventDefault();
+        var label = topic.getAttribute('data-topic');
+        if (!GS_PREVIEW.topics.some(function (x) { return x.label === label && x.url; })) nav('chat');
+        return;
+      }
       if (target.closest('[data-conversation-open]')) { e.preventDefault(); nav('chat'); return; }
       var viewEl = target.closest('[data-view]');
       if (viewEl && viewEl !== document.querySelector('.panel')) {
@@ -1344,7 +1456,7 @@ export function WidgetLivePreview({
       }
 
       var homeAction = target.closest('[data-home-action]');
-      if (homeAction) {
+      if (homeAction && !target.closest('[data-topic]')) {
         e.preventDefault();
         var act = homeAction.getAttribute('data-home-action');
         parent.postMessage({ source: 'gs-widget-preview', nav: act === 'help' ? 'help' : 'chat' }, '*');
@@ -1418,7 +1530,7 @@ export function WidgetLivePreview({
     templateId, templateOptions,
     previewMode, smartScenario?.rule, smartScenario?.content, smartScenario?.locale,
     smartScenario?.rtl, stageBackground, stageBar, isInternational, localKit, respokKit, uploadedLogo,
-    availabilityState, aiGreets, defaultWelcome, hiddenNote,
+    availabilityState, aiGreets, defaultWelcome, hiddenNote, aiAnswers, replyMinutes, kbTotal, workspaceId, cardArticles,
   ]);
 
   return (

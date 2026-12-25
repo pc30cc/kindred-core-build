@@ -8,11 +8,13 @@
  *   GET /api/widget/kb-suggest
  *
  * Public API (window.__gs_mod_kb):
- *   loadCategories({ apiBase, workspaceId, locale, sessionToken, onResult })
- *                  onResult({ ok, categories, articles, total })
+ *   loadCategories({ apiBase, workspaceId, locale, sessionToken, featured, onResult })
+ *                  onResult({ ok, categories, articles, total, featured }); `featured`: the asked
+ *                  slugs' live { slug, title, excerpt }, undefined when not asked or not read
  *   loadArticles  ({ apiBase, workspaceId, locale, sessionToken, categoryId, offset, limit, onResult })
  *                  onResult({ ok, articles, nextOffset }); nextOffset null on the last page
  *   loadArticle   ({ apiBase, workspaceId, locale, sessionToken, slug, meta, onResult })
+ *                  onResult({ ok, status, article }); status 404: no such published article
  *   searchArticles({ apiBase, workspaceId, locale, sessionToken, query, limit, signal, onResult })
  *   suggestArticles({ apiBase, workspaceId, locale, fetchWith, query, limit, signal, onResult })
  *                  onResult({ ok, status, results }); an abort answers nothing
@@ -53,11 +55,12 @@
       var url = buildUrl(opts.apiBase, '/api/widget/kb/categories', {
         workspace_id: opts.workspaceId,
         locale: opts.locale || 'en',
+        featured: (opts.featured || []).join(','),
       });
       doFetch(url, opts)
         .then(function (data) {
           // `article_total`: every published article (the list holds the first 50).
-          opts.onResult({ ok: true, categories: data.categories || [], articles: data.articles || [], total: data.article_total });
+          opts.onResult({ ok: true, categories: data.categories || [], articles: data.articles || [], total: data.article_total, featured: data.featured });
         })
         .catch(function () { opts.onResult({ ok: false, categories: [], articles: [] }); });
     },
@@ -96,8 +99,8 @@
         meta: opts.meta,
       });
       doFetch(url, opts)
-        .then(function (data) { opts.onResult({ ok: true, article: data.article || null }); })
-        .catch(function () { opts.onResult({ ok: false, article: null }); });
+        .then(function (data) { opts.onResult({ ok: true, status: 200, article: data.article || null }); })
+        .catch(function (e) { opts.onResult({ ok: false, status: (e && e.status) || 0, article: null }); });
     },
 
     searchArticles: function (opts) {

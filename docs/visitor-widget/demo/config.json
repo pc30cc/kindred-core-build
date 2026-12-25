@@ -1,0 +1,34 @@
+{
+  "webyar-fa": {
+    "edition": "iran",
+    "locale": "fa",
+    "settings": {
+      "widget_template_id": "t2",
+      "chat_enabled": true,
+      "kb_enabled": true,
+      "offline_mode": "capture_message",
+      "reply_time_estimate_enabled": false,
+      "home_cards": [
+        { "id": "setup", "type": "article", "slug": "setup" },
+        { "id": "ai-usage", "type": "article", "slug": "ai-usage" },
+        { "id": "contact", "type": "contact", "title": { "fa": "سؤال دیگری دارید؟" }, "text": { "fa": "بنویسید تا با هم پیدایش کنیم." } }
+      ]
+    }
+  },
+  "respok-en": {
+    "edition": "international",
+    "locale": "en",
+    "settings": {
+      "widget_template_id": "t2-intl",
+      "chat_enabled": true,
+      "kb_enabled": true,
+      "offline_mode": "capture_message",
+      "reply_time_estimate_enabled": false,
+      "home_cards": [
+        { "id": "setup", "type": "article", "slug": "setup" },
+        { "id": "ai-usage", "type": "article", "slug": "ai-usage" },
+        { "id": "contact", "type": "contact", "title": { "en": "Still have a question?", "tr": "Başka bir sorunuz mu var?" }, "text": { "en": "Write to us and we will work it out together.", "tr": "Bize yazın, birlikte çözelim." } }
+      ]
+    }
+  }
+}

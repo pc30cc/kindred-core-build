@@ -91,6 +91,7 @@ const EN_LABELS: Record<string, string> = {
   widget_appearance: 'Widget Appearance Editor',
   widget_behavior: 'Widget Behaviour Settings',
   widget_prechat_form: 'Widget Pre-chat Form',
+  widget_home_cards: 'Widget Home Cards',
   inbox_ai_queue: 'Inbox AI Queue Tab',
   inbox_needs_human: 'Inbox "Needs Human" Tab',
   inbox_team_chat: 'Inbox Colleagues Chat',
@@ -338,6 +339,10 @@ const FA: Record<string, CapabilityText> = {
   widget_prechat_form: {
     label: 'فرم پیش از گفتگو',
     description: 'گرفتن اطلاعات بازدیدکننده پیش از شروع گفتگو (ویجت ← فرم پیش از گفتگو).',
+  },
+  widget_home_cards: {
+    label: 'کارت‌های صفحه‌ی اول ویجت',
+    description: 'افزودن کارت به صفحه‌ی اول ویجت: مقاله‌ی راهنما، تصویر لینک‌دار، ویدیو و کارت تماس (ویجت ← ظاهر). اگر پلن آن را نداشته باشد، کارت‌های ذخیره‌شده می‌مانند ولی به بازدیدکننده نشان داده نمی‌شوند.',
   },
   inbox_ai_queue: {
     label: 'تب صف هوش مصنوعی در صندوق ورودی',
@@ -799,6 +804,10 @@ const TR: Record<string, CapabilityText> = {
   widget_prechat_form: {
     label: 'Sohbet Öncesi Form',
     description: 'Sohbet başlamadan önce ziyaretçi bilgilerini toplar (Widget → Sohbet öncesi form).',
+  },
+  widget_home_cards: {
+    label: 'Widget ana ekran kartları',
+    description: 'Widget ana ekranına kart ekler: yardım makaleleri, bağlantılı görseller, videolar ve iletişim kartı (Widget → Görünüm). Plan izin vermezse kayıtlı kartlar saklanır ama ziyaretçilere gösterilmez.',
   },
   inbox_ai_queue: {
     label: 'Gelen Kutusu Yapay Zekâ Kuyruğu Sekmesi',

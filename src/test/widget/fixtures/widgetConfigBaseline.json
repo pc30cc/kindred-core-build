@@ -1,0 +1,1044 @@
+{
+ "default": {
+  "enabled": true,
+  "workspaceId": "7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e",
+  "apiBase": "https://api.test",
+  "assetBase": "https://app.test",
+  "debugMode": false,
+  "brandName": "Acme Store",
+  "platformName": "WebYar",
+  "poweredBy": {
+   "text": "Powered by",
+   "brand": "WebYar",
+   "url": "https://brand.example",
+   "logo": "https://app.test/brand/webyar/webyar-logo-fa-color.svg"
+  },
+  "showPoweredBy": true,
+  "edition": "iran",
+  "platformBrandName": "WebYar",
+  "calendar": "jalali",
+  "timeZone": "Asia/Tehran",
+  "primaryColor": "#112233",
+  "secondaryColor": "#6366f1",
+  "logoUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/branding/logo.png",
+  "launcherText": "با ما گفتگو کنید",
+  "welcomeMessage": "Welcome!",
+  "replyTimeText": null,
+  "greetingMessage": "",
+  "placeholderText": "",
+  "offlineMessage": "Leave a message",
+  "position": "bottom-left",
+  "locale": "fa",
+  "widgetLanguage": "fa",
+  "loaderVersion": "<build>",
+  "theme": "modern",
+  "fab": {
+   "icon": "chat",
+   "helpIcon": "help_circle",
+   "shape": "circle",
+   "label": "",
+   "chatLabel": "",
+   "helpLabel": "",
+   "scale": 100,
+   "iconColor": "#ffffff",
+   "textColor": "#ffffff",
+   "animation": true,
+   "imageUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/widget/fab.png"
+  },
+  "features": {
+   "chat": true,
+   "knowledgeBase": true,
+   "visitorTracking": true
+  },
+  "preChat": {
+   "name": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_on",
+    "workspaceOverride": null
+   },
+   "email": {
+    "enabled": true,
+    "locked": true,
+    "mode": "force_on",
+    "workspaceOverride": null
+   },
+   "phone": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_off",
+    "workspaceOverride": true
+   }
+  },
+  "availability": {
+   "state": "online",
+   "reason": "within_hours",
+   "next_open_at": null,
+   "timezone": "Asia/Tehran",
+   "offline_mode": "capture_message",
+   "labels": {
+    "online": "آنلاین هستیم",
+    "offline": "آفلاین هستیم"
+   },
+   "offline_message": "پیام بگذارید"
+  },
+  "attachments": {
+   "enabled": true,
+   "maxSizeMb": 25,
+   "allowedMimes": [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "text/plain"
+   ],
+   "maxCount": 1,
+   "voiceNotesEnabled": true
+  },
+  "composer": {
+   "emojiEnabled": true
+  },
+  "readReceipts": {
+   "enabled": true
+  },
+  "supportMode": "human_first",
+  "defaultMode": "chat",
+  "mobileBehavior": "bottom_sheet",
+  "autoOpenDelay": 0,
+  "showLogo": true,
+  "showTeamAvatars": true,
+  "workspaceName": "Acme Store",
+  "teamMembers": [
+   {
+    "name": "Sara",
+    "avatar": "https://cdn.test/users/1a2b3c4d-0000-4000-8000-00000000000a/avatar/a.png",
+    "online": true
+   },
+   {
+    "name": "اپراتور",
+    "avatar": null,
+    "online": false
+   }
+  ],
+  "onlineOperators": 0,
+  "runtimeUrl": "https://app.test/widget/runtime.js",
+  "styleUrl": "https://app.test/widget/runtime.css",
+  "callRuntimeUrl": "https://app.test/widget/runtime-call.js",
+  "templateId": "default",
+  "templateOptions": {
+   "csat": true
+  },
+  "presentationRegistryUrl": "https://app.test/widget/presentation-registry.js",
+  "presentationUrl": "https://app.test/widget/presentation-default.js",
+  "presentationStyleUrl": "https://app.test/widget/presentation-default.css",
+  "presentationSkinUrl": null,
+  "presentationFontsUrl": "https://app.test/widget/presentation-default-fonts.css",
+  "livekitSdkUrl": "https://app.test/widget/vendor/livekit-client.umd.min.js",
+  "modules": {
+   "chat": "https://app.test/widget/runtime-chat.js",
+   "kb": "https://app.test/widget/runtime-kb.js",
+   "rt_resolver": "https://app.test/widget/runtime-rt-resolver.js",
+   "rt_centrifugo": "https://app.test/widget/runtime-rt-centrifugo.js",
+   "rt_supabase": "https://app.test/widget/runtime-rt-supabase.js"
+  },
+  "smart": {
+   "enabled": false,
+   "engineUrl": null,
+   "rules": [],
+   "aiProactive": {
+    "enabled": false,
+    "mode": "off"
+   }
+  },
+  "aiAgent": {
+   "enabled": false,
+   "mode": "off",
+   "introEnabled": false,
+   "suppressGreeting": false,
+   "visitorFacing": false,
+   "introCapable": false,
+   "providerReady": false,
+   "reason": "platform_disabled",
+   "agentName": null,
+   "agentLogoUrl": null,
+   "disabledByPlatform": true,
+   "disabledMessage": "AI is off",
+   "handoffPrechatMessageLocalized": {}
+  }
+ },
+ "t1": {
+  "enabled": true,
+  "workspaceId": "7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e",
+  "apiBase": "https://api.test",
+  "assetBase": "https://app.test",
+  "debugMode": false,
+  "brandName": "Acme Store",
+  "platformName": "WebYar",
+  "poweredBy": {
+   "text": "Powered by",
+   "brand": "WebYar",
+   "url": "https://brand.example",
+   "logo": "https://app.test/brand/webyar/webyar-logo-fa-color.svg"
+  },
+  "showPoweredBy": true,
+  "edition": "iran",
+  "platformBrandName": "WebYar",
+  "calendar": "jalali",
+  "timeZone": "Asia/Tehran",
+  "primaryColor": "#112233",
+  "secondaryColor": "#6366f1",
+  "logoUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/branding/logo.png",
+  "launcherText": "با ما گفتگو کنید",
+  "welcomeMessage": "Welcome!",
+  "replyTimeText": null,
+  "greetingMessage": "",
+  "placeholderText": "",
+  "offlineMessage": "Leave a message",
+  "position": "bottom-left",
+  "locale": "fa",
+  "widgetLanguage": "fa",
+  "loaderVersion": "<build>",
+  "theme": "modern",
+  "fab": {
+   "icon": "chat",
+   "helpIcon": "help_circle",
+   "shape": "circle",
+   "label": "",
+   "chatLabel": "",
+   "helpLabel": "",
+   "scale": 100,
+   "iconColor": "#ffffff",
+   "textColor": "#ffffff",
+   "animation": true,
+   "imageUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/widget/fab.png"
+  },
+  "features": {
+   "chat": true,
+   "knowledgeBase": true,
+   "visitorTracking": true
+  },
+  "preChat": {
+   "name": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_on",
+    "workspaceOverride": null
+   },
+   "email": {
+    "enabled": true,
+    "locked": true,
+    "mode": "force_on",
+    "workspaceOverride": null
+   },
+   "phone": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_off",
+    "workspaceOverride": true
+   }
+  },
+  "availability": {
+   "state": "online",
+   "reason": "within_hours",
+   "next_open_at": null,
+   "timezone": "Asia/Tehran",
+   "offline_mode": "capture_message",
+   "labels": {
+    "online": "آنلاین هستیم",
+    "offline": "آفلاین هستیم"
+   },
+   "offline_message": "پیام بگذارید"
+  },
+  "attachments": {
+   "enabled": true,
+   "maxSizeMb": 25,
+   "allowedMimes": [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "text/plain"
+   ],
+   "maxCount": 1,
+   "voiceNotesEnabled": true
+  },
+  "composer": {
+   "emojiEnabled": true
+  },
+  "readReceipts": {
+   "enabled": true
+  },
+  "supportMode": "human_first",
+  "defaultMode": "chat",
+  "mobileBehavior": "bottom_sheet",
+  "autoOpenDelay": 0,
+  "showLogo": true,
+  "showTeamAvatars": true,
+  "workspaceName": "Acme Store",
+  "teamMembers": [
+   {
+    "name": "Sara",
+    "avatar": "https://cdn.test/users/1a2b3c4d-0000-4000-8000-00000000000a/avatar/a.png",
+    "online": true
+   },
+   {
+    "name": "اپراتور",
+    "avatar": null,
+    "online": false
+   }
+  ],
+  "onlineOperators": 0,
+  "runtimeUrl": "https://app.test/widget/runtime.js",
+  "styleUrl": "https://app.test/widget/runtime.css",
+  "callRuntimeUrl": "https://app.test/widget/runtime-call.js",
+  "templateId": "t1",
+  "templateOptions": {
+   "navStyle": "vb",
+   "navMode": "active",
+   "topics": [],
+   "prechatMode": "card",
+   "csat": true,
+   "transcriptEmail": false
+  },
+  "presentationRegistryUrl": "https://app.test/widget/presentation-registry.js",
+  "presentationUrl": "https://app.test/widget/presentation-t1.js",
+  "presentationStyleUrl": "https://app.test/widget/presentation-t1.css",
+  "presentationSkinUrl": null,
+  "presentationFontsUrl": "https://app.test/widget/presentation-default-fonts.css",
+  "livekitSdkUrl": "https://app.test/widget/vendor/livekit-client.umd.min.js",
+  "modules": {
+   "chat": "https://app.test/widget/runtime-chat.js",
+   "kb": "https://app.test/widget/runtime-kb.js",
+   "ext": "https://app.test/widget/runtime-ext.js",
+   "emoji": "https://app.test/widget/runtime-emoji.js",
+   "late": "https://app.test/widget/runtime-late.js",
+   "extras": "https://app.test/widget/presentation-t1-x.js",
+   "rt_resolver": "https://app.test/widget/runtime-rt-resolver.js",
+   "rt_centrifugo": "https://app.test/widget/runtime-rt-centrifugo.js",
+   "rt_supabase": "https://app.test/widget/runtime-rt-supabase.js"
+  },
+  "smart": {
+   "enabled": false,
+   "engineUrl": null,
+   "rules": [],
+   "aiProactive": {
+    "enabled": false,
+    "mode": "off"
+   }
+  },
+  "aiAgent": {
+   "enabled": false,
+   "mode": "off",
+   "introEnabled": false,
+   "suppressGreeting": false,
+   "visitorFacing": false,
+   "introCapable": false,
+   "providerReady": false,
+   "reason": "platform_disabled",
+   "agentName": null,
+   "agentLogoUrl": null,
+   "disabledByPlatform": true,
+   "disabledMessage": "AI is off",
+   "handoffPrechatMessageLocalized": {}
+  }
+ },
+ "t2": {
+  "enabled": true,
+  "workspaceId": "7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e",
+  "apiBase": "https://api.test",
+  "assetBase": "https://app.test",
+  "debugMode": false,
+  "brandName": "Acme Store",
+  "platformName": "WebYar",
+  "poweredBy": {
+   "text": "Powered by",
+   "brand": "WebYar",
+   "url": "https://brand.example",
+   "logo": "https://app.test/brand/webyar/webyar-logo-fa-color.svg"
+  },
+  "showPoweredBy": true,
+  "edition": "iran",
+  "platformBrandName": "WebYar",
+  "calendar": "jalali",
+  "timeZone": "Asia/Tehran",
+  "primaryColor": "#112233",
+  "secondaryColor": "#6366f1",
+  "logoUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/branding/logo.png",
+  "launcherText": "با ما گفتگو کنید",
+  "welcomeMessage": "Welcome!",
+  "replyTimeText": null,
+  "greetingMessage": "",
+  "placeholderText": "",
+  "offlineMessage": "Leave a message",
+  "position": "bottom-left",
+  "locale": "fa",
+  "widgetLanguage": "fa",
+  "loaderVersion": "<build>",
+  "theme": "modern",
+  "fab": {
+   "icon": "chat",
+   "helpIcon": "help_circle",
+   "shape": "circle",
+   "label": "",
+   "chatLabel": "",
+   "helpLabel": "",
+   "scale": 100,
+   "iconColor": "#ffffff",
+   "textColor": "#ffffff",
+   "animation": true,
+   "imageUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/widget/fab.png"
+  },
+  "features": {
+   "chat": true,
+   "knowledgeBase": true,
+   "visitorTracking": true
+  },
+  "preChat": {
+   "name": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_on",
+    "workspaceOverride": null
+   },
+   "email": {
+    "enabled": true,
+    "locked": true,
+    "mode": "force_on",
+    "workspaceOverride": null
+   },
+   "phone": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_off",
+    "workspaceOverride": true
+   }
+  },
+  "availability": {
+   "state": "online",
+   "reason": "within_hours",
+   "next_open_at": null,
+   "timezone": "Asia/Tehran",
+   "offline_mode": "capture_message",
+   "labels": {
+    "online": "آنلاین هستیم",
+    "offline": "آفلاین هستیم"
+   },
+   "offline_message": "پیام بگذارید"
+  },
+  "attachments": {
+   "enabled": true,
+   "maxSizeMb": 25,
+   "allowedMimes": [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "text/plain"
+   ],
+   "maxCount": 1,
+   "voiceNotesEnabled": true
+  },
+  "composer": {
+   "emojiEnabled": true
+  },
+  "readReceipts": {
+   "enabled": true
+  },
+  "supportMode": "human_first",
+  "defaultMode": "chat",
+  "mobileBehavior": "bottom_sheet",
+  "autoOpenDelay": 0,
+  "showLogo": true,
+  "showTeamAvatars": true,
+  "workspaceName": "Acme Store",
+  "teamMembers": [
+   {
+    "name": "Sara",
+    "avatar": "https://cdn.test/users/1a2b3c4d-0000-4000-8000-00000000000a/avatar/a.png",
+    "online": true
+   },
+   {
+    "name": "اپراتور",
+    "avatar": null,
+    "online": false
+   }
+  ],
+  "onlineOperators": 0,
+  "runtimeUrl": "https://app.test/widget/runtime.js",
+  "styleUrl": "https://app.test/widget/runtime.css",
+  "callRuntimeUrl": "https://app.test/widget/runtime-call.js",
+  "templateId": "t2",
+  "templateOptions": {
+   "topics": [],
+   "askExamples": [],
+   "csat": true,
+   "transcriptEmail": false
+  },
+  "presentationRegistryUrl": "https://app.test/widget/presentation-registry.js",
+  "presentationUrl": "https://app.test/widget/presentation-t2.js",
+  "presentationStyleUrl": "https://app.test/widget/presentation-t2.css",
+  "presentationSkinUrl": null,
+  "presentationFontsUrl": "https://app.test/widget/presentation-default-fonts.css",
+  "livekitSdkUrl": "https://app.test/widget/vendor/livekit-client.umd.min.js",
+  "modules": {
+   "chat": "https://app.test/widget/runtime-chat.js",
+   "kb": "https://app.test/widget/runtime-kb.js",
+   "ext": "https://app.test/widget/runtime-ext.js",
+   "emoji": "https://app.test/widget/runtime-emoji.js",
+   "late": "https://app.test/widget/runtime-late.js",
+   "extras": "https://app.test/widget/presentation-t2-x.js",
+   "rt_resolver": "https://app.test/widget/runtime-rt-resolver.js",
+   "rt_centrifugo": "https://app.test/widget/runtime-rt-centrifugo.js",
+   "rt_supabase": "https://app.test/widget/runtime-rt-supabase.js"
+  },
+  "smart": {
+   "enabled": false,
+   "engineUrl": null,
+   "rules": [],
+   "aiProactive": {
+    "enabled": false,
+    "mode": "off"
+   }
+  },
+  "aiAgent": {
+   "enabled": false,
+   "mode": "off",
+   "introEnabled": false,
+   "suppressGreeting": false,
+   "visitorFacing": false,
+   "introCapable": false,
+   "providerReady": false,
+   "reason": "platform_disabled",
+   "agentName": null,
+   "agentLogoUrl": null,
+   "disabledByPlatform": true,
+   "disabledMessage": "AI is off",
+   "handoffPrechatMessageLocalized": {}
+  }
+ },
+ "intl": {
+  "enabled": true,
+  "workspaceId": "7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e",
+  "apiBase": "https://api.test",
+  "assetBase": "https://app.test",
+  "debugMode": false,
+  "brandName": "Acme Store",
+  "platformName": "WebYar TR",
+  "poweredBy": {
+   "text": "Powered by",
+   "brand": "WebYar TR",
+   "url": "https://brand.example",
+   "logo": "https://app.test/brand/intl/respok-thread-horizontal-color.svg"
+  },
+  "showPoweredBy": true,
+  "edition": "international",
+  "platformBrandName": "WebYar TR",
+  "calendar": "gregorian",
+  "timeZone": null,
+  "primaryColor": "#112233",
+  "secondaryColor": "#6366f1",
+  "logoUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/branding/logo.png",
+  "launcherText": "Bizimle sohbet edin",
+  "welcomeMessage": "Welcome!",
+  "replyTimeText": null,
+  "greetingMessage": "",
+  "placeholderText": "",
+  "offlineMessage": "Leave a message",
+  "position": "bottom-left",
+  "locale": "tr",
+  "widgetLanguage": "auto",
+  "loaderVersion": "<build>",
+  "theme": "modern",
+  "fab": {
+   "icon": "chat",
+   "helpIcon": "help_circle",
+   "shape": "circle",
+   "label": "",
+   "chatLabel": "",
+   "helpLabel": "",
+   "scale": 100,
+   "iconColor": "#ffffff",
+   "textColor": "#ffffff",
+   "animation": true,
+   "imageUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/widget/fab.png"
+  },
+  "features": {
+   "chat": true,
+   "knowledgeBase": true,
+   "visitorTracking": true
+  },
+  "preChat": {
+   "name": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_on",
+    "workspaceOverride": null
+   },
+   "email": {
+    "enabled": true,
+    "locked": true,
+    "mode": "force_on",
+    "workspaceOverride": null
+   },
+   "phone": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_off",
+    "workspaceOverride": true
+   }
+  },
+  "availability": {
+   "state": "online",
+   "reason": "within_hours",
+   "next_open_at": null,
+   "timezone": "Asia/Tehran",
+   "offline_mode": "capture_message",
+   "labels": {
+    "online": "Çevrimiçiyiz",
+    "offline": "Çevrimdışıyız"
+   },
+   "offline_message": "Leave a message"
+  },
+  "attachments": {
+   "enabled": true,
+   "maxSizeMb": 25,
+   "allowedMimes": [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "text/plain"
+   ],
+   "maxCount": 1,
+   "voiceNotesEnabled": true
+  },
+  "composer": {
+   "emojiEnabled": true
+  },
+  "readReceipts": {
+   "enabled": true
+  },
+  "supportMode": "human_first",
+  "defaultMode": "chat",
+  "mobileBehavior": "bottom_sheet",
+  "autoOpenDelay": 0,
+  "showLogo": true,
+  "showTeamAvatars": true,
+  "workspaceName": "Acme Store",
+  "teamMembers": [
+   {
+    "name": "Sara",
+    "avatar": "https://cdn.test/users/1a2b3c4d-0000-4000-8000-00000000000a/avatar/a.png",
+    "online": true
+   },
+   {
+    "name": "Operatör",
+    "avatar": null,
+    "online": false
+   }
+  ],
+  "onlineOperators": 0,
+  "runtimeUrl": "https://app.test/widget/runtime.js",
+  "styleUrl": "https://app.test/widget/runtime.css",
+  "callRuntimeUrl": "https://app.test/widget/runtime-call.js",
+  "templateId": "intl",
+  "templateOptions": {
+   "csat": true
+  },
+  "presentationRegistryUrl": "https://app.test/widget/presentation-registry.js",
+  "presentationUrl": "https://app.test/widget/presentation-default.js",
+  "presentationStyleUrl": "https://app.test/widget/presentation-default.css",
+  "presentationSkinUrl": "https://app.test/widget/presentation-intl.css",
+  "presentationFontsUrl": "https://app.test/widget/presentation-default-fonts.css",
+  "livekitSdkUrl": "https://app.test/widget/vendor/livekit-client.umd.min.js",
+  "modules": {
+   "chat": "https://app.test/widget/runtime-chat.js",
+   "kb": "https://app.test/widget/runtime-kb.js",
+   "rt_resolver": "https://app.test/widget/runtime-rt-resolver.js",
+   "rt_centrifugo": "https://app.test/widget/runtime-rt-centrifugo.js",
+   "rt_supabase": "https://app.test/widget/runtime-rt-supabase.js"
+  },
+  "smart": {
+   "enabled": false,
+   "engineUrl": null,
+   "rules": [],
+   "aiProactive": {
+    "enabled": false,
+    "mode": "off"
+   }
+  },
+  "aiAgent": {
+   "enabled": false,
+   "mode": "off",
+   "introEnabled": false,
+   "suppressGreeting": false,
+   "visitorFacing": false,
+   "introCapable": false,
+   "providerReady": false,
+   "reason": "platform_disabled",
+   "agentName": null,
+   "agentLogoUrl": null,
+   "disabledByPlatform": true,
+   "disabledMessage": "AI is off",
+   "handoffPrechatMessageLocalized": {}
+  }
+ },
+ "t1-intl": {
+  "enabled": true,
+  "workspaceId": "7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e",
+  "apiBase": "https://api.test",
+  "assetBase": "https://app.test",
+  "debugMode": false,
+  "brandName": "Acme Store",
+  "platformName": "WebYar TR",
+  "poweredBy": {
+   "text": "Powered by",
+   "brand": "WebYar TR",
+   "url": "https://brand.example",
+   "logo": "https://app.test/brand/intl/respok-thread-horizontal-color.svg"
+  },
+  "showPoweredBy": true,
+  "edition": "international",
+  "platformBrandName": "WebYar TR",
+  "calendar": "gregorian",
+  "timeZone": null,
+  "primaryColor": "#112233",
+  "secondaryColor": "#6366f1",
+  "logoUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/branding/logo.png",
+  "launcherText": "Bizimle sohbet edin",
+  "welcomeMessage": "Welcome!",
+  "replyTimeText": null,
+  "greetingMessage": "",
+  "placeholderText": "",
+  "offlineMessage": "Leave a message",
+  "position": "bottom-left",
+  "locale": "tr",
+  "widgetLanguage": "auto",
+  "loaderVersion": "<build>",
+  "theme": "modern",
+  "fab": {
+   "icon": "chat",
+   "helpIcon": "help_circle",
+   "shape": "circle",
+   "label": "",
+   "chatLabel": "",
+   "helpLabel": "",
+   "scale": 100,
+   "iconColor": "#ffffff",
+   "textColor": "#ffffff",
+   "animation": true,
+   "imageUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/widget/fab.png"
+  },
+  "features": {
+   "chat": true,
+   "knowledgeBase": true,
+   "visitorTracking": true
+  },
+  "preChat": {
+   "name": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_on",
+    "workspaceOverride": null
+   },
+   "email": {
+    "enabled": true,
+    "locked": true,
+    "mode": "force_on",
+    "workspaceOverride": null
+   },
+   "phone": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_off",
+    "workspaceOverride": true
+   }
+  },
+  "availability": {
+   "state": "online",
+   "reason": "within_hours",
+   "next_open_at": null,
+   "timezone": "Asia/Tehran",
+   "offline_mode": "capture_message",
+   "labels": {
+    "online": "Çevrimiçiyiz",
+    "offline": "Çevrimdışıyız"
+   },
+   "offline_message": "Leave a message"
+  },
+  "attachments": {
+   "enabled": true,
+   "maxSizeMb": 25,
+   "allowedMimes": [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "text/plain"
+   ],
+   "maxCount": 1,
+   "voiceNotesEnabled": true
+  },
+  "composer": {
+   "emojiEnabled": true
+  },
+  "readReceipts": {
+   "enabled": true
+  },
+  "supportMode": "human_first",
+  "defaultMode": "chat",
+  "mobileBehavior": "bottom_sheet",
+  "autoOpenDelay": 0,
+  "showLogo": true,
+  "showTeamAvatars": true,
+  "workspaceName": "Acme Store",
+  "teamMembers": [
+   {
+    "name": "Sara",
+    "avatar": "https://cdn.test/users/1a2b3c4d-0000-4000-8000-00000000000a/avatar/a.png",
+    "online": true
+   },
+   {
+    "name": "Operatör",
+    "avatar": null,
+    "online": false
+   }
+  ],
+  "onlineOperators": 0,
+  "runtimeUrl": "https://app.test/widget/runtime.js",
+  "styleUrl": "https://app.test/widget/runtime.css",
+  "callRuntimeUrl": "https://app.test/widget/runtime-call.js",
+  "templateId": "t1-intl",
+  "templateOptions": {
+   "logoDirection": "thread",
+   "navStyle": "vb",
+   "navMode": "active",
+   "topics": [],
+   "prechatMode": "card",
+   "csat": true,
+   "transcriptEmail": false
+  },
+  "presentationRegistryUrl": "https://app.test/widget/presentation-registry.js",
+  "presentationUrl": "https://app.test/widget/presentation-t1.js",
+  "presentationStyleUrl": "https://app.test/widget/presentation-t1.css",
+  "presentationSkinUrl": "https://app.test/widget/presentation-t1-intl.css",
+  "presentationFontsUrl": "https://app.test/widget/presentation-default-fonts.css",
+  "livekitSdkUrl": "https://app.test/widget/vendor/livekit-client.umd.min.js",
+  "modules": {
+   "chat": "https://app.test/widget/runtime-chat.js",
+   "kb": "https://app.test/widget/runtime-kb.js",
+   "ext": "https://app.test/widget/runtime-ext.js",
+   "emoji": "https://app.test/widget/runtime-emoji.js",
+   "late": "https://app.test/widget/runtime-late.js",
+   "extras": "https://app.test/widget/presentation-t1-x.js",
+   "rt_resolver": "https://app.test/widget/runtime-rt-resolver.js",
+   "rt_centrifugo": "https://app.test/widget/runtime-rt-centrifugo.js",
+   "rt_supabase": "https://app.test/widget/runtime-rt-supabase.js"
+  },
+  "smart": {
+   "enabled": false,
+   "engineUrl": null,
+   "rules": [],
+   "aiProactive": {
+    "enabled": false,
+    "mode": "off"
+   }
+  },
+  "aiAgent": {
+   "enabled": false,
+   "mode": "off",
+   "introEnabled": false,
+   "suppressGreeting": false,
+   "visitorFacing": false,
+   "introCapable": false,
+   "providerReady": false,
+   "reason": "platform_disabled",
+   "agentName": null,
+   "agentLogoUrl": null,
+   "disabledByPlatform": true,
+   "disabledMessage": "AI is off",
+   "handoffPrechatMessageLocalized": {}
+  }
+ },
+ "t2-intl": {
+  "enabled": true,
+  "workspaceId": "7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e",
+  "apiBase": "https://api.test",
+  "assetBase": "https://app.test",
+  "debugMode": false,
+  "brandName": "Acme Store",
+  "platformName": "WebYar TR",
+  "poweredBy": {
+   "text": "Powered by",
+   "brand": "WebYar TR",
+   "url": "https://brand.example",
+   "logo": "https://app.test/brand/intl/respok-thread-horizontal-color.svg"
+  },
+  "showPoweredBy": true,
+  "edition": "international",
+  "platformBrandName": "WebYar TR",
+  "calendar": "gregorian",
+  "timeZone": null,
+  "primaryColor": "#112233",
+  "secondaryColor": "#6366f1",
+  "logoUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/branding/logo.png",
+  "launcherText": "Bizimle sohbet edin",
+  "welcomeMessage": "Welcome!",
+  "replyTimeText": null,
+  "greetingMessage": "",
+  "placeholderText": "",
+  "offlineMessage": "Leave a message",
+  "position": "bottom-left",
+  "locale": "tr",
+  "widgetLanguage": "auto",
+  "loaderVersion": "<build>",
+  "theme": "modern",
+  "fab": {
+   "icon": "chat",
+   "helpIcon": "help_circle",
+   "shape": "circle",
+   "label": "",
+   "chatLabel": "",
+   "helpLabel": "",
+   "scale": 100,
+   "iconColor": "#ffffff",
+   "textColor": "#ffffff",
+   "animation": true,
+   "imageUrl": "https://cdn.test/workspace/7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e/widget/fab.png"
+  },
+  "features": {
+   "chat": true,
+   "knowledgeBase": true,
+   "visitorTracking": true
+  },
+  "preChat": {
+   "name": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_on",
+    "workspaceOverride": null
+   },
+   "email": {
+    "enabled": true,
+    "locked": true,
+    "mode": "force_on",
+    "workspaceOverride": null
+   },
+   "phone": {
+    "enabled": true,
+    "locked": false,
+    "mode": "default_off",
+    "workspaceOverride": true
+   }
+  },
+  "availability": {
+   "state": "online",
+   "reason": "within_hours",
+   "next_open_at": null,
+   "timezone": "Asia/Tehran",
+   "offline_mode": "capture_message",
+   "labels": {
+    "online": "Çevrimiçiyiz",
+    "offline": "Çevrimdışıyız"
+   },
+   "offline_message": "Leave a message"
+  },
+  "attachments": {
+   "enabled": true,
+   "maxSizeMb": 25,
+   "allowedMimes": [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "text/plain"
+   ],
+   "maxCount": 1,
+   "voiceNotesEnabled": true
+  },
+  "composer": {
+   "emojiEnabled": true
+  },
+  "readReceipts": {
+   "enabled": true
+  },
+  "supportMode": "human_first",
+  "defaultMode": "chat",
+  "mobileBehavior": "bottom_sheet",
+  "autoOpenDelay": 0,
+  "showLogo": true,
+  "showTeamAvatars": true,
+  "workspaceName": "Acme Store",
+  "teamMembers": [
+   {
+    "name": "Sara",
+    "avatar": "https://cdn.test/users/1a2b3c4d-0000-4000-8000-00000000000a/avatar/a.png",
+    "online": true
+   },
+   {
+    "name": "Operatör",
+    "avatar": null,
+    "online": false
+   }
+  ],
+  "onlineOperators": 0,
+  "runtimeUrl": "https://app.test/widget/runtime.js",
+  "styleUrl": "https://app.test/widget/runtime.css",
+  "callRuntimeUrl": "https://app.test/widget/runtime-call.js",
+  "templateId": "t2-intl",
+  "templateOptions": {
+   "logoDirection": "thread",
+   "topics": [],
+   "askExamples": [],
+   "csat": true,
+   "transcriptEmail": false
+  },
+  "presentationRegistryUrl": "https://app.test/widget/presentation-registry.js",
+  "presentationUrl": "https://app.test/widget/presentation-t2.js",
+  "presentationStyleUrl": "https://app.test/widget/presentation-t2.css",
+  "presentationSkinUrl": "https://app.test/widget/presentation-t2-intl.css",
+  "presentationFontsUrl": "https://app.test/widget/presentation-default-fonts.css",
+  "livekitSdkUrl": "https://app.test/widget/vendor/livekit-client.umd.min.js",
+  "modules": {
+   "chat": "https://app.test/widget/runtime-chat.js",
+   "kb": "https://app.test/widget/runtime-kb.js",
+   "ext": "https://app.test/widget/runtime-ext.js",
+   "emoji": "https://app.test/widget/runtime-emoji.js",
+   "late": "https://app.test/widget/runtime-late.js",
+   "extras": "https://app.test/widget/presentation-t2-x.js",
+   "rt_resolver": "https://app.test/widget/runtime-rt-resolver.js",
+   "rt_centrifugo": "https://app.test/widget/runtime-rt-centrifugo.js",
+   "rt_supabase": "https://app.test/widget/runtime-rt-supabase.js"
+  },
+  "smart": {
+   "enabled": false,
+   "engineUrl": null,
+   "rules": [],
+   "aiProactive": {
+    "enabled": false,
+    "mode": "off"
+   }
+  },
+  "aiAgent": {
+   "enabled": false,
+   "mode": "off",
+   "introEnabled": false,
+   "suppressGreeting": false,
+   "visitorFacing": false,
+   "introCapable": false,
+   "providerReady": false,
+   "reason": "platform_disabled",
+   "agentName": null,
+   "agentLogoUrl": null,
+   "disabledByPlatform": true,
+   "disabledMessage": "AI is off",
+   "handoffPrechatMessageLocalized": {}
+  }
+ }
+}

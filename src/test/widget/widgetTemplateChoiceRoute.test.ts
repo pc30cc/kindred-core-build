@@ -32,6 +32,8 @@ const state = vi.hoisted(() => ({
   published: [] as string[][],
   /** The update fails as PostgREST does when a column is missing (before 275). */
   columnMissing: false,
+  /** Is it the platform's own workspace? null: that could not be read. */
+  platform: false as boolean | null,
 }));
 
 vi.mock('../../../server/supabase.js', () => ({
@@ -63,6 +65,10 @@ vi.mock('../../../server/supabase.js', () => ({
 vi.mock('../../../server/lib/workspaceAuth.js', () => ({
   authorizeWorkspaceAccess: async () => ({ userId: 'owner-1' }),
   requirePlatformAdmin: async () => null,
+}));
+vi.mock('../../../server/services/platformHosts.js', async (orig) => ({
+  ...await orig<typeof import('../../../server/services/platformHosts.js')>(),
+  isPlatformWorkspace: async () => { if (state.platform === null) throw new Error('unreadable'); return state.platform; },
 }));
 vi.mock('../../../server/services/phoneVerification/index.js', () => ({ assertPhoneVerificationSatisfied: async () => {} }));
 vi.mock('../../../server/services/phoneVerification/types.js', () => ({ PhoneVerificationError: class extends Error {} }));
@@ -138,6 +144,7 @@ beforeEach(() => {
   state.updates = [];
   state.published = [];
   state.columnMissing = false;
+  state.platform = false;
 });
 
 describe('GET /:workspaceId/templates', () => {
@@ -161,11 +168,20 @@ describe('GET /:workspaceId/templates', () => {
       effectiveOptions: { navStyle: 'vc', navMode: 'none', topics: [], prechatMode: 'card', csat: true, transcriptEmail: false },
       planAllowsChoice: true,
       canChoose: true,
+      // Not the platform's own workspace: no ready-made examples.
+      starterExamples: false,
     });
     const en = await templates('?locale=en');
     expect((en.json.templates as Row[]).map((t) => t.name)).toEqual(['Familiar', null]);
     // Without a locale: the edition's dashboard language (Iran: Persian).
     expect(((await templates()).json.templates as Row[])[0].name).toBe('آشنا');
+  });
+
+  it('the ready-made examples are offered in the platform\'s own workspace only, and never on a doubt', async () => {
+    for (const [platform, offered] of [[true, true], [false, false], [null, false]] as const) {
+      state.platform = platform;
+      expect((await templates()).json.starterExamples, String(platform)).toBe(offered);
+    }
   });
 
   it('a disabled choice is reported and visitors get the default', async () => {

@@ -256,6 +256,28 @@
     return (hh > 0 ? two(hh) + ':' : '') + two(Math.floor((seconds % 3600) / 60)) + ':' + two(seconds % 60);
   }
 
+  /** A number in the visitor's digits. */
+  function localNumber(ctx, n) {
+    return /^fa/i.test(ctx.locale || '') ? String(n).replace(/\d/g, function (d) { return String.fromCharCode(0x6f0 + +d); }) : String(n);
+  }
+
+  /**
+   * The estimated reply time in place of "a few minutes"
+   * (`config.replyEstimate`, shared/replyEstimate.ts `replyEstimateFor`): the
+   * chosen department's minutes, where it has its own, else the workspace's.
+   * '' with nothing to say (a department's 0 included): the usual line stays.
+   */
+  function replyEstimateText(ctx, t) {
+    var est = ctx.config.replyEstimate;
+    if (!est) return '';
+    var dep = ctx.departments && ctx.departments.getSelectedId && ctx.departments.getSelectedId();
+    var own = est.departments || {};
+    var n = dep && Object.prototype.hasOwnProperty.call(own, dep) ? own[dep] : est.minutes;
+    if (!(n > 0)) return '';
+    if (n >= 60) return t('homeReplyEstimateHour');
+    return t('homeReplyEstimate').split('{n}').join(localNumber(ctx, n));
+  }
+
   function resolvePresentation(ctx, t) {
     var registry = window.__gs_presentation_registry;
     var desc = registry && typeof registry.resolve === 'function'
@@ -265,7 +287,7 @@
     if (!mod || typeof mod.create !== 'function') return null;
     ownWords(ctx.config, ctx.locale);
     return mod.create({
-      t: function (key) { return ctx.config.words[key] || t(key); },
+      t: function (key) { return ctx.config.words[key] || (key === 'homeReplyFast' && replyEstimateText(ctx, t)) || t(key); },
       escapeHtml: Util.escapeHtml,
       // Linking is Core's call, not a template's: the scheme allow-list and
       // the escaping are security, and every presentation has to inherit
@@ -1167,6 +1189,17 @@
         homeStartChat: 'Start a conversation',
         homeLeaveMessage: 'Leave a message',
         homeReplyFast: 'Typically replies in a few minutes',
+        homeReplyEstimate: 'Usually replies in about {n} minutes',
+        homeReplyEstimateHour: 'Usually replies in about an hour',
+        kbLoadError: 'We couldn\'t load the articles. Try again in a moment, or ask us in chat.',
+        kbLoadErrorNoChat: 'We couldn\'t load the articles. Try again in a moment.',
+        kbFound: 'Articles found: {n}',
+        kbSearchError: 'The search didn\'t work. Please try again.',
+        kbArticleGone: 'This article is no longer available.',
+        queuePlace: 'Your place in the queue: {n}',
+        queuePlaceWait: 'Your place in the queue: {n}, about {min} min',
+        homeCardPlay: 'Play the video',
+        newTab: 'opens in a new tab',
         homeReplySlow: "We'll reply here as soon as we're back",
         homeHelpTitle: 'Find an answer',
         homeSeeAll: 'See all',
@@ -1437,6 +1470,17 @@
         homeStartChat: 'شروع گفتگو',
         homeLeaveMessage: 'پیغام بگذارید',
         homeReplyFast: 'معمولاً در چند دقیقه پاسخ می‌دهیم',
+        homeReplyEstimate: 'معمولاً در حدود {n} دقیقه پاسخ می‌دهیم',
+        homeReplyEstimateHour: 'معمولاً در حدود یک ساعت پاسخ می‌دهیم',
+        kbLoadError: 'مقاله‌ها بارگذاری نشد. کمی بعد دوباره امتحان کنید یا در گفتگو بپرسید.',
+        kbLoadErrorNoChat: 'مقاله‌ها بارگذاری نشد. کمی بعد دوباره امتحان کنید.',
+        kbFound: '{n} مقاله پیدا شد',
+        kbSearchError: 'جستجو انجام نشد. دوباره امتحان کنید.',
+        kbArticleGone: 'این مقاله دیگر در دسترس نیست.',
+        queuePlace: 'نوبت شما در صف: {n}',
+        queuePlaceWait: 'نوبت شما در صف: {n}، حدود {min} دقیقه',
+        homeCardPlay: 'پخش ویدیو',
+        newTab: 'در زبانه‌ی تازه باز می‌شود',
         homeReplySlow: 'به‌محض بازگشت، همین‌جا در گفتگو پاسخ می‌دهیم',
         homeHelpTitle: 'پاسخ خود را پیدا کنید',
         homeSeeAll: 'مشاهده همه',
@@ -1688,6 +1732,17 @@
         homeStartChat: 'Sohbeti başlat',
         homeLeaveMessage: 'Mesaj bırakın',
         homeReplyFast: 'Genellikle birkaç dakika içinde yanıtlıyoruz',
+        homeReplyEstimate: 'Genellikle yaklaşık {n} dakikada yanıtlıyoruz',
+        homeReplyEstimateHour: 'Genellikle yaklaşık bir saatte yanıtlıyoruz',
+        kbLoadError: 'Makaleler yüklenemedi. Birazdan yeniden deneyin ya da sohbetten sorun.',
+        kbLoadErrorNoChat: 'Makaleler yüklenemedi. Birazdan yeniden deneyin.',
+        kbFound: '{n} makale bulundu',
+        kbSearchError: 'Arama yapılamadı. Lütfen yeniden deneyin.',
+        kbArticleGone: 'Bu makale artık yayında değil.',
+        queuePlace: 'Sıradaki yeriniz: {n}',
+        queuePlaceWait: 'Sıradaki yeriniz: {n}, yaklaşık {min} dk',
+        homeCardPlay: 'Videoyu oynat',
+        newTab: 'yeni sekmede açılır',
         homeReplySlow: 'Döner dönmez burada yanıtlayacağız',
         homeHelpTitle: 'Yanıtınızı bulun',
         homeSeeAll: 'Tümünü gör',
@@ -4350,6 +4405,7 @@
       lastRenderedChatHtml = null;
       body.scrollTop = body.scrollHeight;
       ext('empty', body);
+      if (ctx.markTopics) ctx.markTopics();
     }
 
 
@@ -5076,12 +5132,7 @@
     function buildMessagesHtml(s, extraRowHtml) {
       var visitorHasReplied = s.messages.some(function (m) { return m.sender === 'visitor'; });
       if (!visitorHasReplied) loadQnaSuggestions();
-      // (An open invitation's end, on the clock its template counts by.)
-      return Presentation.messagesHtml(Object.assign({}, s, { messages: s.messages.map(function (m) {
-        var meta = m.metadata;
-        if (!meta || meta.kind !== 'call_invitation' || (meta.status || 'pending') !== 'pending') return m;
-        return Object.assign({}, m, { metadata: Object.assign({}, meta, { expires_at: onDeviceClock(meta.expires_at) }) });
-      }) }), extraRowHtml, {
+      var view = {
         typewriter: typewriter,
         qna: {
           questions: qnaState.questions,
@@ -5090,7 +5141,15 @@
         },
         // A plain thread only (a pre-chat card passed in has none).
         csat: extraRowHtml === undefined ? csatVm(s) : null,
-      });
+      };
+      var place = extraRowHtml === undefined && ctx.queueView && ctx.queueView(s);
+      if (place) view.queue = place;
+      // (An open invitation's end, on the clock its template counts by.)
+      return Presentation.messagesHtml(Object.assign({}, s, { messages: s.messages.map(function (m) {
+        var meta = m.metadata;
+        if (!meta || meta.kind !== 'call_invitation' || (meta.status || 'pending') !== 'pending') return m;
+        return Object.assign({}, m, { metadata: Object.assign({}, meta, { expires_at: onDeviceClock(meta.expires_at) }) });
+      }) }), extraRowHtml, view);
     }
 
     // Event wiring for a rendered messages list — shared by the normal chat
@@ -6348,6 +6407,15 @@
 
   }
 
+  /** The articles the home cards name (shared/widgetHomeCards.ts `homeCardSlugs`), once each. */
+  function homeCardSlugs(cards) {
+    var out = [];
+    (Array.isArray(cards) ? cards : []).forEach(function (c) {
+      if (c && c.type === 'article' && c.slug && out.indexOf(c.slug) < 0) out.push(c.slug);
+    });
+    return out;
+  }
+
   // ════════════════════════════════════════════════════════════════════
   // UI.KB
   // ════════════════════════════════════════════════════════════════════
@@ -6357,6 +6425,7 @@
     var kbStore = deps.kbStore;
     var onSwitchToChat = deps.onSwitchToChat || function () {};
     var helpShown = deps.helpShown || function () { return true; };
+    var say = deps.say || function () {};
 
     // Per-instance ephemeral state (not persisted).
     var rootEl = null;          // current tab body element
@@ -6378,6 +6447,15 @@
     // fetch. Callbacks queue and all fire once the single in-flight load
     // resolves.
     var kbEnsurePending = null; // array of callbacks, or null when idle
+    // Reading the list again is the visitor's doing (Help or the panel
+    // opened, a tab pressed: again()), never a render's: a failed read stays
+    // failed until then, and home reads a list older than the TTL only then.
+    var askedAgain = false;
+    var notice = '';            // an article that did not open: its text's key, above the list
+    var unread = '';            // that article's slug, while it may be asked for again
+    var retrying = false;       // "Retry" was pressed: its answer is on its way
+    var shown = {};             // the view-model last drawn
+    var caret = null;           // the search field's caret, while a repaint replaces the field
 
     function isRtl() { return (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa'; }
 
@@ -6390,15 +6468,31 @@
       return origin + '/help/' + encodeURIComponent(ctx.locale || 'en') + '/a/' + encodeURIComponent(slug);
     }
 
-    function ensure(cb) {
+    var KB_TTL_MS = 60 * 1000;
+    function fresh() {
       var s = kbStore.get();
-      var TTL_MS = 60 * 1000;
-      var fresh = s.loaded && s.loadedAt && (Date.now() - s.loadedAt) < TTL_MS;
-      if (fresh) return cb && cb();
+      return !!(s.loaded && !s.error && s.loadedAt && Date.now() - s.loadedAt < KB_TTL_MS);
+    }
+    function again() {
+      dropNotice();
+      if (!fresh()) askedAgain = true;
+    }
+    /** Is there a list to read (or on its way)? */
+    function due() {
+      var s = kbStore.get();
+      return !!kbEnsurePending || (askedAgain ? !fresh() : !s.loaded && !s.error);
+    }
+    // What was read stays; the visitor is told only when there is nothing.
+    function loadFailed() {
+      kbStore.set({ error: true });
+    }
+    function ensure(cb) {
+      if (!kbEnsurePending && (fresh() || (kbStore.get().error && !askedAgain))) return cb && cb();
       // A load is already in flight — queue this callback instead of
       // starting a second, redundant fetch (see kbEnsurePending above).
       if (kbEnsurePending) { kbEnsurePending.push(cb); return; }
       kbEnsurePending = [cb];
+      askedAgain = false;
       function resolveAll() {
         var queued = kbEnsurePending || [];
         kbEnsurePending = null;
@@ -6412,21 +6506,26 @@
             workspaceId: ctx.workspaceId,
             sessionToken: ctx.sessionToken,
             locale: ctx.locale,
+            // The home cards' articles, with the list: their live titles.
+            featured: homeCardSlugs(ctx.config.homeCards),
             onResult: function (r) {
+              if (!r.ok) { loadFailed(); resolveAll(); return; }
               var arts = r.articles || [];
               var cats = r.categories || [];
               Util.log('[Widget KB] loaded articles', { count: arts.length, categories: cats.length, locale: ctx.locale });
               // `total` (every published article; older servers send none)
               // and the categories' own lists start over with each load.
               kbStore.set({
-                loaded: true, loadedAt: Date.now(), categories: cats, articles: arts,
+                loaded: true, loadedAt: Date.now(), error: false, categories: cats, articles: arts,
                 total: typeof r.total === 'number' ? r.total : arts.length, catArticles: {},
+                featured: r.featured || kbStore.get().featured,
               });
+              catFailed = {};
               resolveAll();
             },
           });
         } else {
-          kbStore.set({ loaded: true, loadedAt: Date.now(), categories: [], articles: [] });
+          loadFailed();
           resolveAll();
         }
       });
@@ -6448,6 +6547,7 @@
     var KB_CAT_MAX = 500;
     var morePending = false;
     var catPending = {};
+    var catFailed = {};         // a category whose own articles did not all come
     function readPage(params, done) {
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
         var mod = ModuleLoader.modules.kb;
@@ -6494,13 +6594,14 @@
     /**
      * Reads category `id`'s own articles (when it holds more than the first
      * page brought) into kbStore.catArticles[id], then calls `done(true)`;
-     * `done(false)` when nothing was read.
+     * `done(false)` when nothing was read. A read that failed is marked
+     * (`catFailed`), and asked again when the category is opened again.
      */
     function loadCategory(id, done) {
       var s = kbStore.get();
       var cat = (s.categories || []).filter(function (c) { return String(c.id) === String(id); })[0];
       var have = (s.articles || []).filter(function (a) { return a && String(a.category_id) === String(id); }).length;
-      if (!cat || catPending[id] || (s.catArticles || {})[id] || !(Number(cat.article_count) > have)) { done && done(false); return; }
+      if (!cat || catPending[id] || ((s.catArticles || {})[id] && !catFailed[id]) || !(Number(cat.article_count) > have)) { done && done(false); return; }
       catPending[id] = true;
       var got = [];
       (function next(offset) {
@@ -6508,7 +6609,9 @@
           if (r && r.ok) got = bySlug(got, r.articles);
           if (r && r.ok && r.nextOffset != null && got.length < KB_CAT_MAX) { next(r.nextOffset); return; }
           catPending[id] = false;
-          if (!got.length) { done && done(false); return; }
+          catFailed[id] = !(r && r.ok);
+          // (An answer without an article, for a category that shows none: it is empty now.)
+          if (!got.length && (catFailed[id] || have)) { done && done(false); return; }
           var map = Object.assign({}, kbStore.get().catArticles || {});
           map[id] = got;
           kbStore.set({ catArticles: map });
@@ -6528,9 +6631,84 @@
         if (el.scrollHeight - el.scrollTop - el.clientHeight < 240) loadMore();
       }, { capture: true, passive: true });
     }
+    /**
+     * An open category that shows no article although the server counts some:
+     * on its way ('loading', and asked for if nobody did), or 'failed'. ''
+     * for any other view, and for a category that really is empty.
+     */
+    function categoryGap(vm) {
+      var c = vm.state === 'category' && vm.category;
+      if (!c || (vm.articles || []).length || !(c.count > 0) || (kbStore.get().catArticles || {})[c.id]) return '';
+      return catFailed[c.id] && !catPending[c.id] ? 'failed' : 'loading';
+    }
+    /** The view as it is drawn; such a category gets the list's loading rows, or what went wrong, in the list's place. */
+    function drawView() {
+      var vm = buildVm();
+      rootEl.innerHTML = Presentation && Presentation.kbHtml ? Presentation.kbHtml(vm) : '';
+      var gap = categoryGap(vm);
+      var list = gap && kbScroller();
+      if (!list) return;
+      list.innerHTML = gap === 'loading' ? Presentation.kbLoadingHtml(vm)
+        : Presentation.kbEmptyHtml({ state: 'list', emptyText: t(failedText(vm.hideChatCta)), hideChatCta: vm.hideChatCta });
+      if (gap === 'loading' && !catPending[vm.category.id]) readOpenCategory(vm.category.id);
+    }
+    function readOpenCategory(id) {
+      loadCategory(id, function () {
+        // (Never inside the paint that asked: a missing module answers at once.)
+        setTimeout(function () { if (view === 'category' && (shown.category || {}).id === id) settle(); }, 0);
+      });
+    }
+    /**
+     * "Retry" under a list, category or article that could not be read: it
+     * asks once more for exactly that. The button stays, busy, until the
+     * answer is in; then the focus goes to what came, or to the button again.
+     */
+    function placeRetry() {
+      if (!failedNow()) { retrying = false; return; }
+      // Under the words that say so, wherever the template draws them.
+      var words = view === 'category' ? t(failedText(shown.hideChatCta)) : shown.emptyText;
+      var line = Array.prototype.filter.call(rootEl.querySelectorAll('p'), function (p) { return p.textContent.trim() === words; })[0];
+      if (!line || rootEl.querySelector('[data-kb-retry]')) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('data-kb-retry', '');
+      btn.style.cssText = 'display:block;margin:0 auto 12px;padding:8px 18px;min-height:40px;border:1px solid currentColor;border-radius:9999px;background:none;color:inherit;font:inherit;font-size:13px;font-weight:500;cursor:pointer';
+      btn.textContent = t('retry');
+      if (retrying) busy(btn);
+      btn.addEventListener('click', function () {
+        if (retrying) return;
+        retrying = true;
+        busy(btn);
+        if (view === 'category') { readOpenCategory(shown.category.id); return; }
+        if (unread) { openArticle(unread); return; }
+        again();
+        ensure(settle);
+      });
+      line.insertAdjacentElement('afterend', btn);
+    }
+    function busy(btn) { btn.setAttribute('aria-busy', 'true'); btn.style.opacity = '.55'; }
+    /** What "Retry" would ask for again: nothing while there is something to read. */
+    function failedNow() {
+      if (view === 'results' || view === 'searching' || view === 'article') return false;
+      if (view === 'category') return categoryGap(shown) === 'failed';
+      return !hasList() && !!(notice ? unread : kbStore.get().error);
+    }
+    /** The answer a retry waited for is in: painted, said, and the focus kept in the view. */
+    function settle() {
+      var asked = retrying;
+      retrying = false;
+      paint();
+      if (!asked || !rootEl || !helpShown()) return;
+      var btn = rootEl.querySelector('[data-kb-retry]');
+      if (btn) say(btn.previousElementSibling.textContent);
+      var list = kbScroller();
+      var to = btn || (list && list.querySelector('button')) || rootEl.querySelector('[data-view-back]');
+      if (to) { try { to.focus({ preventScroll: true }); } catch (_) {} }
+    }
+    function kbScroller() { return rootEl && rootEl.querySelector('.wy-scroll, .kb-scroll, .wy-kb-scroll'); }
     // A repaint replaces the view's scroller: the place in a long list stays.
     function keptScroll() {
-      var el = rootEl && rootEl.querySelector('.wy-scroll, .kb-scroll, .wy-kb-scroll');
+      var el = kbScroller();
       return el && el.scrollTop ? { cls: el.className, top: el.scrollTop } : null;
     }
 
@@ -6540,6 +6718,7 @@
     function paint() {
       if (!rootEl || !helpShown()) return;
       var keep = view === 'list' ? keptScroll() : null;
+      keepCaret();
       if (articleLoading) {
         var skel = '';
         try {
@@ -6548,15 +6727,57 @@
         } catch (_) { skel = ''; }
         if (skel) { rootEl.innerHTML = skel; return; }
       }
-      rootEl.innerHTML = Presentation && Presentation.kbHtml ? Presentation.kbHtml(buildVm()) : '';
+      drawView();
       if (keep && view === 'list') {
-        var el = rootEl.querySelector('.wy-scroll, .kb-scroll, .wy-kb-scroll');
+        var el = kbScroller();
         if (el && el.className === keep.cls) el.scrollTop = keep.top;
       }
+      paintNotice();
       bindEvents();
       bindPaging();
       ext('kbPaint');
+      putCaret();
     }
+    // The plain search field (`.kb-search`; runtime-ext.js keeps its own) is
+    // redrawn with the view: the visitor typing in it stays in it.
+    function focusedIn(sel) {
+      var root = rootEl.getRootNode && rootEl.getRootNode();
+      var at = root && root.activeElement;
+      return at && rootEl.contains(at) && at.matches(sel) ? at : null;
+    }
+    function keepCaret() {
+      var el = focusedIn('.kb-search');
+      if (el) caret = el.selectionStart != null ? el.selectionStart : currentQuery.length;
+    }
+    function putCaret() {
+      if (caret == null) return;
+      var el = rootEl.querySelector('.kb-search');
+      // Not drawn meanwhile (an article): the visitor went on to something else.
+      if (el && !focusedIn('*')) { try { el.focus({ preventScroll: true }); } catch (_) {} restoreCaret(el, caret); }
+      caret = null;
+    }
+    // An article that did not open says so above the list it leaves the
+    // visitor in (with no list, in its empty state: buildVm).
+    function paintNotice() {
+      var list = notice && view !== 'article' && hasList() && kbScroller();
+      if (!list) return;
+      var el = document.createElement('p');
+      el.setAttribute('data-kb-notice', '');
+      el.setAttribute('role', 'status');
+      el.style.cssText = 'margin:0 0 10px;padding:9px 12px;border-radius:10px;background:rgba(127,127,127,.12);font-size:13px;line-height:1.7';
+      el.textContent = t(notice);
+      list.insertBefore(el, list.firstChild);
+    }
+    function dropNotice() {
+      notice = unread = '';
+      var el = rootEl && rootEl.querySelector('[data-kb-notice]');
+      if (el) el.parentNode.removeChild(el);
+    }
+    function hasList() {
+      var s = kbStore.get();
+      return !!((s.articles || []).length || (s.categories || []).length);
+    }
+    function failedText(noChat) { return noChat ? 'kbLoadErrorNoChat' : 'kbLoadError'; }
 
     function buildVm() {
       var s = kbStore.get();
@@ -6601,7 +6822,12 @@
         }),
       };
       if (noChat) vm.hideChatCta = true;
+      // A read that failed never reads as "nothing here" (the renderers draw
+      // `emptyText` where they say that).
+      if (view === 'results') { if (s.searchError && !vm.results.length) vm.emptyText = t('kbSearchError'); }
+      else if (!hasList() && (notice || s.error)) vm.emptyText = t(notice || failedText(noChat));
       ext('kbVm', vm);
+      shown = vm;
       return vm;
     }
 
@@ -6695,27 +6921,42 @@
     function bindEvents(scope) {
       if (!rootEl) return;
       scope = scope || rootEl;
+      placeRetry();
       var input = !ext('kbBind', scope) && scope === rootEl && rootEl.querySelector('.kb-search');
       if (input) {
-        input.addEventListener('input', function (e) {
-          currentQuery = e.target.value || '';
+        var typed = function (e) {
+          currentQuery = input.value || '';
           if (searchDebounce) clearTimeout(searchDebounce);
+          // A word still being composed is not searched, nor its field redrawn.
+          if (e && e.isComposing) return;
           if (!currentQuery.trim()) {
             cancelSearch();
             view = 'list';
             paint();
-            try { input.focus(); restoreCaret(rootEl.querySelector('.kb-search'), currentQuery.length); } catch (_) {}
             return;
           }
           searchDebounce = setTimeout(runSearch, 220);
-        });
+        };
+        input.addEventListener('input', typed);
+        input.addEventListener('compositionend', function () { typed(); });
         input.addEventListener('keydown', function (e) {
-          if (e.key === 'Escape') {
-            currentQuery = '';
-            cancelSearch();
-            view = 'list';
-            paint();
+          if (e.isComposing || e.keyCode === 229) return;
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            currentQuery = input.value || '';
+            if (currentQuery.trim()) runSearch();
+            return;
           }
+          // Escape empties a filled field first; an empty one lets the
+          // panel's own Escape close the widget.
+          if (e.key !== 'Escape' || !currentQuery) return;
+          e.preventDefault();
+          e.stopPropagation();
+          currentQuery = '';
+          input.value = '';
+          cancelSearch();
+          view = 'list';
+          paint();
         });
       }
 
@@ -6790,13 +7031,20 @@
       cancelSearch();
       var q = currentQuery.trim();
       if (!q) { view = 'list'; paint(); return; }
+      // An article opened meanwhile stays open; back shows the results.
+      function show(patch) {
+        kbStore.set(patch);
+        if (currentArticle || articleLoading) return;
+        view = 'results';
+        paint();
+      }
+      dropNotice();
       view = 'searching'; paint();
       try { searchAbort = new AbortController(); } catch (_) { searchAbort = null; }
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
         var mod = ModuleLoader.modules.kb;
         if (!mod || !mod.searchArticles) {
-          kbStore.set({ searchResults: [] });
-          view = 'results'; paint();
+          if (currentQuery.trim() === q) show({ searchResults: [], searchError: true });
           return;
         }
         mod.searchArticles({
@@ -6810,14 +7058,7 @@
           onResult: function (r) {
             // Ignore if user has cleared / changed query meanwhile.
             if (currentQuery.trim() !== q) return;
-            kbStore.set({ searchResults: r.results || [] });
-            view = 'results';
-            paint();
-            // Keep focus + caret in the input.
-            try {
-              var input = rootEl && rootEl.querySelector('.kb-search');
-              if (input) { input.focus(); restoreCaret(input, currentQuery.length); }
-            } catch (_) {}
+            show({ searchResults: r.results || [], searchError: !r.ok });
           },
         });
       });
@@ -6826,6 +7067,8 @@
     function openArticle(slug) {
       if (!slug) return;
       ext('kbOpen');
+      dropNotice();
+      retrying = false;
       pendingSlug = slug;
       // Article bodies are fetched on demand — show the article skeleton
       // immediately so the surface never sits on the previous list.
@@ -6833,7 +7076,8 @@
       paint();
       ModuleLoader.loadFor(ctx, 'kb', 'runtime-kb.js', function () {
         var mod = ModuleLoader.modules.kb;
-        if (!mod || !mod.loadArticle) return;
+        if (pendingSlug !== slug) return;
+        if (!mod || !mod.loadArticle) { articleFailed(slug, false); return; }
         mod.loadArticle({
           apiBase: ctx.apiBase,
           workspaceId: ctx.workspaceId,
@@ -6844,16 +7088,55 @@
           meta: ext('kbMeta'),
           onResult: function (r) {
             if (pendingSlug !== slug) return;
+            if (!r.ok || !r.article) { articleFailed(slug, r.ok || r.status === 404); return; }
             articleLoading = false;
-            if (r.ok && r.article) {
-              currentArticle = r.article;
-              view = 'article';
-            }
+            currentArticle = r.article;
+            view = 'article';
             paint();
           },
         });
       });
     }
+
+    /**
+     * The article did not open: the visitor is back in the list they came
+     * from, told why. One that is `gone` (taken back since the list was
+     * read) leaves the search's answers, and the list is read again.
+     */
+    function articleFailed(slug, gone) {
+      articleLoading = false;
+      pendingSlug = null;
+      currentArticle = null;
+      if (view === 'article') view = currentQuery.trim() ? 'results' : 'list';
+      notice = gone ? 'kbArticleGone' : failedText(!!(deps.noChat && deps.noChat()));
+      unread = gone ? '' : slug;
+      if (gone) {
+        var s = kbStore.get();
+        kbStore.set({
+          searchResults: (s.searchResults || []).filter(function (a) { return a.slug !== slug; }),
+          loadedAt: 0,
+        });
+        askedAgain = true;
+      }
+      // The list itself still on its way: it is drawn when it is in.
+      var first = !kbStore.get().loaded && !!kbEnsurePending;
+      if (gone) ensure(function () { paint(); });
+      if (!first) paint();
+    }
+
+    // The search's outcome, for a screen reader: the focus stays in the field
+    // while the list under it changes. (A renderer whose results are a live
+    // region themselves, or a notice above them, has said it.)
+    var foundLast = null;
+    kbStore.subscribe(function (s) {
+      if (s.searchResults === foundLast) return;
+      foundLast = s.searchResults;
+      setTimeout(function () {
+        if (s.searchResults !== foundLast || view !== 'results' || !rootEl || !helpShown() || rootEl.querySelector('[role="status"]')) return;
+        var n = (foundLast || []).length;
+        say(n ? t('kbFound').replace('{n}', localNumber(ctx, n)) : t(s.searchError ? 'kbSearchError' : 'kbZeroResults'));
+      }, 0);
+    });
 
     function render(body) {
       rootEl = body;
@@ -6864,6 +7147,8 @@
 
     return {
       ensure: ensure,
+      due: due,
+      again: again,
       render: render,
       openArticle: openArticle,
       /**
@@ -6887,7 +7172,7 @@
       // What runtime-ext.js builds on (renderer features).
       x: {
         get view() { return view; }, set view(v) { view = v; },
-        get query() { return currentQuery; }, set query(v) { currentQuery = v; },
+        get query() { return currentQuery; }, set query(v) { currentQuery = v; dropNotice(); },
         get article() { return currentArticle; }, set article(v) { currentArticle = v; },
         get loading() { return articleLoading; },
         paint: paint, vm: buildVm, bind: bindEvents, loadCategory: loadCategory,
@@ -8391,7 +8676,23 @@
       total: 0,
       catArticles: {},
       searchResults: [],
+      // The last read of the list (or of a search) did not come.
+      error: false,
+      searchError: false,
+      // The home cards' articles that are published now: { slug, title, excerpt }.
+      featured: [],
     });
+    /** What home and Help draw of it: a list read again unchanged repaints nothing. */
+    function kbDrawn() {
+      var s = kbStore.get();
+      return JSON.stringify([s.articles, s.categories, s.error, s.featured, kbNone()]);
+    }
+    // Help with nothing published is not offered (home's section, t1's menu:
+    // `kb-none` on the panel); known only from a list that was read.
+    function kbNone() {
+      var s = kbStore.get();
+      return !!(s.loaded && !s.error && !s.total && !(s.articles || []).length);
+    }
     // notifyStore — Phase 4
     //   perConversation: { [cid]: count }   (per-conversation unread)
     //   totalUnread:    aggregated count for the launcher badge
@@ -8493,7 +8794,8 @@
       t: t,
       kbStore: kbStore,
       helpShown: function () { return shellStore.get().activeTab === 'help'; },
-      noChat: function () { return !!noChatToOffer(); },
+      say: say,
+      noChat: function () { return !chatEnabled || !!noChatToOffer(); },
       onSwitchToChat: function () {
         if (!chatEnabled) return;
         // One conversation: help's "chat with us" is that one (or a fresh thread).
@@ -8719,6 +9021,11 @@
         setTimeout(syncJumpButton, 260);
         setTimeout(syncJumpButton, 600);
       });
+    }
+    /** Says `text` through that region, the same words twice in a row too. */
+    function say(text) {
+      srAnnouncer.textContent = '';
+      setTimeout(function () { srAnnouncer.textContent = text; }, 60);
     }
     function announceIncoming(senderName, text) {
       if (!text) return;
@@ -10070,13 +10377,19 @@
     });
 
     // ─── Send handler ───
-    function trySend() {
+    /**
+     * The composer's send; or, with `words` (ctx.startWith), those alone
+     * through the same gates: what the visitor typed, attached or quoted and
+     * has not sent stays where it is. True once they are on their way.
+     */
+    function trySend(words) {
       if (!msgInput || isPastChat()) return;
-      var text = msgInput.value.trim();
+      var own = typeof words !== 'string'; // (a click hands its event)
+      var text = own ? msgInput.value.trim() : words;
       var att = attachmentStore.get();
-      var hasReadyAttach = att.status === 'ready' && att.attachmentId;
+      var hasReadyAttach = own && att.status === 'ready' && att.attachmentId;
       if (!text && !hasReadyAttach) return;
-      if (att.status === 'uploading') return; // wait for upload to finish
+      if (own && att.status === 'uploading') return; // wait for upload to finish
       if (!identityStore.get().loaded) return;
       // No connection check: without one the message waits on its bubble
       // and goes by itself once connected (chatUI.sendMessage, flushQueued).
@@ -10092,10 +10405,12 @@
         renderBody();
         return;
       }
-      msgInput.value = '';
-      try { syncComposerDraftState(); } catch (_) {}
-      try { autosizeComposer(); } catch (_) {}
-      setDraftFor(currentDraftKey(), '');
+      if (own) {
+        msgInput.value = '';
+        try { syncComposerDraftState(); } catch (_) {}
+        try { autosizeComposer(); } catch (_) {}
+        setDraftFor(currentDraftKey(), '');
+      }
       if (transport.hasCapability && transport.hasCapability('supportsTyping')) {
         transport.sendTyping({ conversationId: chatStore.get().conversationId });
       }
@@ -10121,7 +10436,7 @@
       // history) without depending on that column being read back.
       var outText = text;
       var replyToId = null;
-      if (pendingQuote && pendingQuote.text) {
+      if (own && pendingQuote && pendingQuote.text) {
         var qLine = String(pendingQuote.text).replace(/\s*\n+\s*/g, ' ').trim();
         if (pendingQuote.author) qLine = pendingQuote.author + ': ' + qLine;
         // The quote never pushes the message past the server's limit: it is
@@ -10137,6 +10452,7 @@
       try {
         if (sendState.aiOwnsThread) showAiThinking();
       } catch (_) {}
+      return true;
     }
     if (sendBtn) sendBtn.addEventListener('click', trySend);
     if (msgInput) msgInput.addEventListener('keydown', function (e) {
@@ -10359,7 +10675,14 @@
 
     // Re-render body when department state changes (mode resolves, or user
     // selects). Only redraw if currently visible to avoid wasted paints.
+    // The chat's header is drawn once: the chosen department's own reply time
+    // (`config.replyEstimate`) takes the place of the one it says.
+    var paceSaid = replyEstimateText(ctx, t) || t('homeReplyFast');
     departmentStore.subscribe(function () {
+      var pace = replyEstimateText(ctx, t) || t('homeReplyFast');
+      var sub = pace !== paceSaid && chatFrame && chatFrame.querySelector('.wy-head-sub');
+      if (sub && sub.textContent === paceSaid) sub.textContent = pace;
+      paceSaid = pace;
       if (shellStore.get().isOpen && !deptRetrying) renderBody();
     });
 
@@ -10409,7 +10732,6 @@
         Util.log('[Widget AI Agent] intro suppressed (AI not visitor-facing)', source || 'auto');
         return;
       }
-      if (ext('noIntro')) return;
       // A conversation the visitor opens with their own words (goCurrent's
       // `noIntro`) is not greeted ahead of them.
       if (introHold || noIntroEpoch === ConvEpoch.get()) return;
@@ -10605,6 +10927,7 @@
     function switchTab(key) {
       // One conversation: a past one read in the chat goes when the visitor does.
       if (key !== 'chat' && pastInStore()) dropPast();
+      if (key === 'home' || key === 'help') kbUI.again();
       syncViewChrome(key);
       if (shellStore.get().activeTab === key) { renderBody(); return; }
       shellStore.set({ activeTab: key });
@@ -11503,8 +11826,11 @@
     // Same contract as renderConversationList() above: pure render of
     // current store state, never itself a loadConversations() call site.
     function renderHome() {
-      // A renderer feature may hold a repaint back (a field mid-composition).
-      if (!body || ext('hold')) return;
+      // A card's video that plays holds a repaint back until it stops; a
+      // renderer feature may too (a field mid-composition).
+      if (!body) return;
+      if (cardVideo()) { cardsHeld = true; return; }
+      if (ext('hold')) return;
       var pState = presenceStore.get();
       var kbState = kbStore.get() || {};
       var convState = conversationsStore.get() || {};
@@ -11517,13 +11843,16 @@
         conversations: convState.items || [],
         conversationsError: !!convState.error,
         headerTitle: headerTitle,
-        kbEnabled: kbEnabled,
+        kbEnabled: !!kbEnabled && !kbNone(),
         chatEnabled: chatEnabled,
         primaryColor: ctx.primaryColor,
         welcomeMessage: welcomeMessage,
         showTeamAvatars: config.showTeamAvatars !== false,
         smartSurface: smartSurface,
       };
+      // Help's list did not come: home keeps the way into it (`default` draws
+      // its section from the articles), where it can be asked for again.
+      if (homeVm.kbEnabled && kbState.error && !homeVm.articles.length) homeVm.kbFailed = true;
       // One conversation: home shows the current one (or none), how many are
       // history and the answers unseen there.
       if (oneChat()) {
@@ -11538,7 +11867,26 @@
       if (notice) { homeVm.chatEnabled = false; homeVm.welcomeMessage = notice; homeVm.notice = ownText(notice, ctx.locale); }
       body.innerHTML = Presentation.homeHtml(homeVm);
       bindViewHooks(body);
-      Array.prototype.forEach.call(body.querySelectorAll('[data-home-action="chat"]'), function (ctaBtn) {
+      bindHomeDoors(body);
+      var retryBtn = body.querySelector('[data-home-action="conversations-retry"]');
+      if (retryBtn) {
+        retryBtn.addEventListener('click', function () { retryConversationsLoad(); });
+      }
+
+      var seeAll = body.querySelector('[data-home-action="help"]');
+      if (seeAll) seeAll.addEventListener('click', function () { switchTab('help'); });
+      Array.prototype.forEach.call(body.querySelectorAll('[data-home-cat]'), function (el) {
+        el.addEventListener('click', function () { switchTab('help'); });
+      });
+      bindSmartSurface(body.querySelector('.smart-home-card'), smartSurface);
+      homeChat = !!homeVm.chatEnabled;
+      ctx.markTopics();
+      placeHomeCards();
+    }
+
+    /** Home's ways into the chat and into an article, wherever `root` draws them. */
+    function bindHomeDoors(root) {
+      Array.prototype.forEach.call(root.querySelectorAll('[data-home-action="chat"]'), function (ctaBtn) {
         ctaBtn.addEventListener('click', function () {
           // The CTA does what it says. Beside any earlier thread every
           // template labels it as a new one ("New conversation", "Send a
@@ -11553,25 +11901,266 @@
           switchTab('chat');
         });
       });
-      var retryBtn = body.querySelector('[data-home-action="conversations-retry"]');
-      if (retryBtn) {
-        retryBtn.addEventListener('click', function () { retryConversationsLoad(); });
-      }
-
-      var seeAll = body.querySelector('[data-home-action="help"]');
-      if (seeAll) seeAll.addEventListener('click', function () { switchTab('help'); });
-      Array.prototype.forEach.call(body.querySelectorAll('[data-home-article]'), function (el) {
+      Array.prototype.forEach.call(root.querySelectorAll('[data-home-article]'), function (el) {
         el.addEventListener('click', function () {
           var slug = el.getAttribute('data-home-article');
           switchTab('help');
           if (slug && kbUI.openArticle) kbUI.openArticle(slug);
         });
       });
-      Array.prototype.forEach.call(body.querySelectorAll('[data-home-cat]'), function (el) {
-        el.addEventListener('click', function () { switchTab('help'); });
-      });
-      bindSmartSurface(body.querySelector('.smart-home-card'), smartSurface);
     }
+
+    // ─── The home cards (`config.homeCards`, shared/widgetHomeCards.ts) ───
+    // Drawn by runtime-home.js with runtime-home.css, both asked for when
+    // home is first shown in an open panel, and put in as the last child of
+    // home's scroller, so nothing above them moves. Home's repaints keep the
+    // node: a picture does not load twice and a video keeps its place.
+    var homeCards = Array.isArray(config.homeCards) && config.homeCards.length ? config.homeCards : null;
+    var homeChat = false;    // home's last paint offered the chat
+    var cardsAsked = false;
+    var cardsMod = null;     // the module, once it and its stylesheet settled
+    var cardsBox = null;     // the node, while it is drawn
+    var cardsHtml = '';
+    var cardsHeld = false;   // a repaint of home waits for the video to stop
+    /** The card's video that is playing, or null. */
+    function cardVideo() {
+      var all = cardsBox && cardsBox.isConnected ? cardsBox.querySelectorAll('video') : [];
+      for (var i = 0; i < all.length; i++) if (!all[i].paused && !all[i].ended) return all[i];
+      return null;
+    }
+    function stopCardVideo() {
+      var v = cardVideo();
+      if (v) { try { v.pause(); } catch (_) {} }
+      return v;
+    }
+    function loadHomeCards() {
+      cardsAsked = true;
+      var mod = null;
+      var pending = 2;
+      function show() {
+        if (!mod || cardsMod) return;
+        cardsMod = mod;
+        placeHomeCards();
+      }
+      function done() { if (!--pending) show(); }
+      // By its content hash, else by its canonical name (moduleSources).
+      var canonical = ctx.assetBase + '/widget/runtime-home.css?v=' + encodeURIComponent(config.loaderVersion || config._loaderVersion || 'dev');
+      (function link(href, retry) {
+        var el = document.createElement('link');
+        el.rel = 'stylesheet';
+        el.setAttribute('data-gs-home', '');
+        el.onload = done;
+        el.onerror = function () {
+          if (el.parentNode) el.parentNode.removeChild(el);
+          if (retry) link(retry); else done();
+        };
+        el.href = href;
+        shadowRoot.appendChild(el);
+      })(config.homeStyleUrl || canonical, config.homeStyleUrl && canonical);
+      ModuleLoader.loadFor(ctx, 'home', 'runtime-home.js', function (m) {
+        mod = m && typeof m.html === 'function' ? m : null;
+        // A stylesheet that never answers does not keep the cards away for good.
+        if (mod) setTimeout(show, 3000);
+        done();
+      });
+    }
+    /**
+     * The cards of this paint: an article while it is published (its live
+     * title, unless the owner wrote one), a way into the chat while the chat
+     * is offered.
+     */
+    function shownHomeCards() {
+      var live = {};
+      (kbStore.get().featured || []).forEach(function (a) { if (a && a.slug) live[a.slug] = a; });
+      var own = function (text) { return text ? ownText(String(text), ctx.locale) : ''; };
+      return homeCards.filter(function (c) {
+        return c && (c.type === 'article' ? kbEnabled && Object.prototype.hasOwnProperty.call(live, c.slug) : c.type !== 'contact' || homeChat);
+      }).map(function (c) {
+        var a = c.type === 'article' ? live[c.slug] : {};
+        return Object.assign({}, c, { title: own(c.title || a.title), text: own(c.text), excerpt: own(a.excerpt) });
+      });
+    }
+    function placeHomeCards() {
+      if (!homeCards || !shellStore.get().isOpen || shellStore.get().activeTab !== 'home') return;
+      if (!cardsAsked) loadHomeCards();
+      var scroller = cardsMod && body && body.querySelector('.wy-home-scroll');
+      // (Not into the skeleton, which has a scroller of the same name.)
+      if (!scroller || scroller.closest('.wy-skeleton')) return;
+      var html = cardsMod.html({ cards: shownHomeCards(), t: { video: t('homeCardPlay'), newTab: t('newTab') } }) || '';
+      if (html !== cardsHtml || !cardsBox) {
+        if (cardsBox && cardsBox.parentNode) cardsBox.parentNode.removeChild(cardsBox);
+        cardsHtml = html;
+        cardsBox = html ? homeCardsNode(html) : null;
+      }
+      if (cardsBox && scroller.lastChild !== cardsBox) scroller.appendChild(cardsBox);
+    }
+    function homeCardsNode(html) {
+      var box = document.createElement('div');
+      box.setAttribute('data-home-cards', '');
+      // The picture that cannot load goes, and with it a card with no words.
+      // (Listening before the markup is in: neither event bubbles.)
+      box.addEventListener('error', function (ev) {
+        var el = ev.target;
+        if (!el || !/^(IMG|VIDEO)$/.test(el.tagName)) return;
+        el.style.display = 'none';
+        var card = el.closest('.wy-hc');
+        if (card && !card.querySelector('.wy-hc-t')) card.style.display = 'none';
+      }, true);
+      // Dragging a video's position pauses it for a moment: home waits a little.
+      var stopped = function () {
+        setTimeout(function () {
+          if (!cardsHeld || cardVideo()) return;
+          cardsHeld = false;
+          if (shellStore.get().activeTab === 'home') renderHome();
+        }, 400);
+      };
+      // A video under its cover (runtime-home.js): the press takes the cover
+      // away and starts it; nothing of it is asked for before.
+      box.addEventListener('click', function (ev) {
+        var cover = ev.target.closest('[data-home-play]');
+        var film = cover && cover.parentNode.querySelector('video');
+        if (!film) return;
+        cover.parentNode.removeChild(cover);
+        try { film.focus({ preventScroll: true }); } catch (_) {}
+        try { var p = film.play(); if (p && p.catch) p.catch(function () {}); } catch (_) {}
+      });
+      box.addEventListener('pause', stopped, true);
+      box.addEventListener('ended', stopped, true);
+      box.innerHTML = html;
+      bindHomeDoors(box);
+      return box;
+    }
+
+    // ─── Topics (`templateOptions.topics`), in every template ───
+    /**
+     * A conversation the visitor opens with their own words: the current one,
+     * else a fresh thread, the text sent through the one send path (identity,
+     * connection and pre-chat gates included; a gate keeps it as the
+     * composer's draft), and no AI greeting for that thread, which would
+     * otherwise land ahead of the question it is answering. Away (the
+     * leave-a-message form owns the tab), the text pre-fills that form.
+     * Only these words go: a text, a file or a quote the visitor has in the
+     * composer and has not sent is still there afterwards, unsent.
+     */
+    var waiting = '';
+    ctx.startWith = function (text) {
+      text = String(text || '').trim();
+      if (!text || !chatEnabled) return;
+      function go() {
+        try { ctx.__handoffRequested = false; } catch (_) {}
+        noIntroEpoch = ConvEpoch.get();
+        var away = deriveChatTabState().name === ENTRY_FLOW_STATE.OFFLINE_CONTACT;
+        if (away) { ctx.__quotaDraft = text; switchTab('chat'); return; }
+        switchTab('chat');
+        if (!trySend(text)) {
+          // A gate keeps them: they wait in the composer, in the place of the
+          // last ones that did and above what was being typed there.
+          var typed = getDraftFor(currentDraftKey());
+          if (waiting && (typed + '\n').indexOf(waiting + '\n') === 0) typed = typed.slice(waiting.length + 1);
+          waiting = text;
+          setDraftFor(currentDraftKey(), typed ? text + '\n' + typed : text);
+        }
+        // Through the draft's own path (send button, height), not a bare value.
+        restoreDraftToInput();
+      }
+      // It picks the thread (it may wait for the list: the last words pressed
+      // meanwhile are the ones sent), greets none, then this.
+      if (oneChat()) { goCurrent({ noIntro: true, then: go }); return; }
+      startNewConversation();
+      go();
+    };
+    /** The workspace's topics that open a page. */
+    function pageTopics() {
+      var list = (config.templateOptions || {}).topics;
+      return (Array.isArray(list) ? list : []).filter(function (x) { return x && x.url; });
+    }
+    /**
+     * A chip that opens a page says so, to the eye and to a screen reader,
+     * where its template does not (t2, and t1's empty thread).
+     */
+    ctx.markTopics = function () {
+      var pages = pageTopics();
+      if (!pages.length) return;
+      Array.prototype.forEach.call(panel.querySelectorAll('[data-topic]'), function (el) {
+        if (el.querySelector('.sr-only') || !pages.some(function (x) { return String(x.label).trim() === el.getAttribute('data-topic').trim(); })) return;
+        el.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5"/></svg>' +
+          '<span class="sr-only"> ' + Util.escapeHtml(t('newTab')) + '</span>');
+      });
+    };
+    /** A topic pressed: its page (one with an address), else its words sent: in the thread as an answer, from home as a new conversation. */
+    ctx.openTopic = function (label) {
+      label = String(label || '').trim();
+      if (!label) return;
+      var page = pageTopics().filter(function (x) { return String(x.label).trim() === label; })[0];
+      if (page) { window.open(page.url, '_blank', 'noopener,noreferrer'); return; }
+      if (shellStore.get().activeTab !== 'chat') { ctx.startWith(label); return; }
+      chatUI.sendMessage(label, renderBody);
+      // Topics also show in a human-only thread, where a "thinking" row would
+      // wait for an AI that never answers.
+      try { if (deriveChatTabState().aiOwnsThread) showAiThinking(); } catch (_) {}
+    };
+    panel.addEventListener('click', function (ev) {
+      var el = ev.target && ev.target.closest && ev.target.closest('[data-topic]');
+      if (!el || !panel.contains(el)) return;
+      try { ev.preventDefault(); } catch (_) {}
+      ctx.openTopic(el.getAttribute('data-topic'));
+    });
+
+    // ─── The place in the queue (`modules.queue`: the option `queuePlace` of
+    // a template without features; the others have it in runtime-late.js) ───
+    var queue = null;
+    var queueAsked = false;
+    function queueRow(s) {
+      var mod = ModuleLoader.modules.queue;
+      var msgs = s.messages || [];
+      var i = mod && s.conversationId ? mod.queuedRow(msgs) : -1;
+      return i < 0 ? null : { at: i, cid: String(s.conversationId), row: msgs[i].__id || i, away: (msgs[i].metadata || {}).reason === 'nobody_online' };
+    }
+    /** `view.queue` for the thread's queued line, null without a place to show. */
+    ctx.queueView = function (s) {
+      var r = queue && queueRow(s);
+      var place = r && queue.get(r.cid, r.row);
+      return place ? { at: r.at, position: place.position, waitMinutes: place.waitMinutes, away: r.away } : null;
+    };
+    function syncQueue() {
+      if (queue) { queue.sync(); return; }
+      if (queueAsked || !(config.modules && config.modules.queue)) return;
+      if (!(chatStore.get().messages || []).some(function (m) { return m && m.metadata && m.metadata.kind === 'routing_in_queue'; })) return;
+      queueAsked = true;
+      ModuleLoader.loadFor(ctx, 'queue', 'runtime-queue.js', function (mod) {
+        if (!mod || typeof mod.create !== 'function') return;
+        var shown = function () { return readInView() && deriveChatTabState().name !== ENTRY_FLOW_STATE.HANDOFF_PRECHAT; };
+        queue = mod.create({
+          wanted: function () { return shown() ? queueRow(chatStore.get()) : null; },
+          ask: function (cid, cb) {
+            ctx.fetchWith(ctx.apiBase + '/api/widget/queue?workspace_id=' + encodeURIComponent(ctx.workspaceId) +
+              '&conversation_id=' + encodeURIComponent(cid), { method: 'GET' }).then(function (r) {
+              return r.json().catch(function () { return {}; }).then(function (j) { cb(r.status, j); });
+            }).catch(function () { cb(0, {}); });
+          },
+          onChange: function () { if (shown()) renderBody(); },
+        });
+        queue.sync();
+      });
+    }
+    // Another conversation asks at once, not when this one's turn comes.
+    ConvEpoch.onChange(function () { if (queue) queue.stop(); });
+    document.addEventListener('visibilitychange', syncQueue);
+
+    // The panel opened: Help's list is asked for again (one that failed, or
+    // is no longer fresh), and home gets its cards; closed, a video stops.
+    var kbSawOpen = false;
+    shellStore.subscribe(function (s) {
+      var opened = s.isOpen && !kbSawOpen;
+      kbSawOpen = !!s.isOpen;
+      if (!s.isOpen) stopCardVideo();
+      syncQueue();
+      if (!opened || (s.activeTab !== 'home' && s.activeTab !== 'help')) return;
+      kbUI.again();
+      if (kbEnabled && kbUI.due()) renderBody();
+      else if (s.activeTab === 'home') placeHomeCards();
+    });
+    kbStore.subscribe(function () { panel.classList.toggle('kb-none', !!kbEnabled && kbNone()); });
 
 
     // Canonical entry-flow state names (spec §21). Internal naming only —
@@ -11718,6 +12307,8 @@
       __paintedSkeleton = false;
       renderBodyInner();
       ext('body');
+      ctx.markTopics();
+      syncQueue();
       stopUnseenRecording();
       // Every repaint can change the scroll geometry (a new bubble, a lazy
       // image finishing, a view swap), so the pill is re-evaluated after
@@ -11754,6 +12345,8 @@
       } catch (_) {}
       var tab = shellStore.get().activeTab;
       syncViewChrome(tab);
+      // Another view: home's video stops, and home paints anew on the way back.
+      if (tab !== 'home') { stopCardVideo(); cardsHeld = false; }
       // A renderer with features paints its skeleton until runtime-ext.js is
       // in (or its short wait is over): one paint with them, not a flip.
       if (extWait) { extHeld = true; renderLoading(); return; }
@@ -11792,9 +12385,10 @@
         renderHome();
         refreshListSoon('home');
 
-        if (kbEnabled && !kbStore.get().loaded) {
+        if (kbEnabled && kbUI.due()) {
+          var homeKb = kbDrawn();
           kbUI.ensure(function () {
-            if (shellStore.get().activeTab === 'home') renderHome();
+            if (shellStore.get().activeTab === 'home' && kbDrawn() !== homeKb) renderHome();
           });
         }
         return;
@@ -11911,9 +12505,15 @@
           // The owner's offline message alone, as the empty thread's welcome
           // bubble (which every template draws), with no composer.
           if (inputBar) inputBar.style.display = 'none';
+          // (No topic either: there is nobody to send one to.)
           var ownWelcome = config.welcomeMessage;
+          var ownTopics = (config.templateOptions || {}).topics;
           config.welcomeMessage = offlineMessageOf(config) || t('offlineNotice');
-          try { chatUI.renderChat(mountChatFrame() || body); } finally { config.welcomeMessage = ownWelcome; }
+          if (ownTopics) config.templateOptions.topics = [];
+          try { chatUI.renderChat(mountChatFrame() || body); } finally {
+            config.welcomeMessage = ownWelcome;
+            if (ownTopics) config.templateOptions.topics = ownTopics;
+          }
           return;
         }
 
@@ -11962,12 +12562,22 @@
         if (inputBar) inputBar.style.display = 'none';
         // Knowledge Base cold entry: articles are fetched lazily, so paint the
         // KB skeleton first and swap it for the real list when it resolves.
-        if (!(kbStore.get() || {}).loaded) renderLoading('articles');
-        kbUI.ensure(function () {
-          if (shellStore.get().activeTab !== 'help') return;
+        // A list read before is shown at once, and read again behind it.
+        var drawn = '';
+        var listed = false;
+        var drawHelp = function () {
+          var now = kbDrawn();
+          listed = true;
+          // Nothing new, or an article being read: the visitor's place stays.
+          if (drawn && (drawn === now || kbUI.x.article || kbUI.x.loading)) return;
+          drawn = now;
           kbUI.render(body);
           markUsableContent('articles');
-        });
+        };
+        kbUI.ensure(function () { if (shellStore.get().activeTab === 'help') drawHelp(); });
+        if (listed) return;
+        if (kbStore.get().loaded) drawHelp();
+        else renderLoading('articles');
       }
 
     }

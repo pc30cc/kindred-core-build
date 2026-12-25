@@ -32,7 +32,7 @@ import { PlanReadOnlySection } from '@/components/app/widget/PlanReadOnlySection
 import { WidgetSaveStatus } from '@/components/app/widget/WidgetSaveStatus';
 import { useWidgetSettingsDraft } from '@/hooks/useWidgetSettingsDraft';
 import { cn } from '@/lib/utils';
-import { askFirst } from '@/features/unsaved/unsavedChanges';
+import { askFirst, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { PhoneVerificationGate } from '@/features/phone-verification/PhoneVerificationGate';
 import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
 import { WidgetLoadFailed } from '@/components/app/widget/WidgetLoadFailed';
@@ -40,8 +40,14 @@ import { PrechatSection } from '@/components/app/widget/PrechatSection';
 import { WidgetLivePreview, FAB_ICONS, type PreviewView } from '@/components/app/widget/WidgetLivePreview';
 import { TemplateChoiceCard } from '@/components/app/widget/TemplateChoiceCard';
 import { LauncherStylePicker } from '@/components/app/widget/LauncherStylePicker';
+import { HomeCardsEditor } from '@/components/app/widget/HomeCardsEditor';
+import { homeCardsProblem } from '@/components/app/widget/homeCardsDraft';
+import { ReplyEstimateSetting } from '@/components/app/widget/ReplyEstimateSetting';
+import { drawableTemplateOptions, templateOptionsSavable } from '@/components/app/widget/topicDraft';
+import { useStarterExamples } from '@/components/app/widget/useStarterExamples';
+import { useWidgetReplyEstimate } from '@/hooks/useWidgetFirstImpression';
 import { effectiveWorkspaceTemplate, templateCardVisible, useWorkspaceWidgetCatalog } from '@/hooks/useWidgetCatalog';
-import { useKBArticles, useKBCategories } from '@/hooks/useKnowledgeBase';
+import { isKBArticleLocked, useKBArticles, useKBCategories } from '@/hooks/useKnowledgeBase';
 import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useTeamPresence } from '@/hooks/useTeamPresence';
 import { useWidgetPrechatSettings } from '@/hooks/useWidgetIdentity';
@@ -55,7 +61,8 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
 import { SkeletonForm, Skeleton } from '@/components/common/Skeletons';
 import type { WidgetSettings } from '@/types/models';
-import { chatTemplateOptionKeys } from '../../../shared/chatTemplateCatalog';
+import { chatTemplateOptionKeys, type ChatTemplateOptions } from '../../../shared/chatTemplateCatalog';
+import { WIDGET_HOME_CARDS_KEY, type PanelHomeCard } from '../../../shared/widgetHomeCards';
 import { launcherChoiceFields, type LauncherStyleChoice } from '../../../shared/launcherStyles';
 import { previewTeam } from '@/components/app/widget/previewTeam';
 
@@ -166,7 +173,13 @@ function WidgetPageContent() {
   const shownTab = useRef(tab);
   shownTab.current = tab;
   // A smart action being written lives in its tab: asked before it is left.
-  const setTab = useCallback((next: string) => { if (next !== shownTab.current) askFirst(() => showTab(next)); }, []);
+  // What waits in the Appearance tab (examples, a card not finished) stays in
+  // the page's draft: only leaving the page asks for it.
+  const setTab = useCallback((next: string) => {
+    if (next === shownTab.current) return;
+    if (shownTab.current === 'smart') askFirst(() => showTab(next));
+    else showTab(next);
+  }, []);
   useEffect(() => {
     if (askedTab && WIDGET_TAB_IDS.has(askedTab)) setTab(askedTab);
   }, [askedTab, locationKey, setTab]);
@@ -180,9 +193,10 @@ function WidgetPageContent() {
    * refused save says why and puts the field back on the stored value;
    * leaving the page sends what is still waiting (useWidgetSettingsDraft).
    */
+  const settingsDraft = useWidgetSettingsDraft(workspace?.id, widget);
   const {
     live, draft, setDraft, setField: setDraftField, setFields, saveNow, cancelField, status: saveStatus, errorMessage: saveError,
-  } = useWidgetSettingsDraft(workspace?.id, widget);
+  } = settingsDraft;
   const setField = (field: WidgetField, value: unknown, delay = 500) => setDraftField(field, value, delay);
 
   /** Launcher (FAB) image upload — goes through the workspace storage provider. */
@@ -296,11 +310,39 @@ function WidgetPageContent() {
       templateView,
       edition,
       live?.widget_template_id,
-      live?.widget_template_options,
+      drawableTemplateOptions(live?.widget_template_options),
       appearanceAllowed,
     ),
     [templateView, edition, live?.widget_template_id, live?.widget_template_options, appearanceAllowed],
   );
+
+  /**
+   * The template's options: saved like every field, but a page address that is
+   * not one yet, and the examples of the platform's own workspace, stay in
+   * the draft (the preview shows them) until they may be saved.
+   */
+  const examples = useStarterExamples(settingsDraft, { edition, locale: effectiveLocale, templateId: previewTemplate.id });
+  const optionsSavable = templateOptionsSavable(live?.widget_template_options);
+  const changeTemplateOptions = (next: ChatTemplateOptions) =>
+    setFields({ widget_template_options: next } as Partial<WidgetSettings>, { delay: 600, draftOnly: examples.pending || !templateOptionsSavable(next) });
+
+  /**
+   * The home screen's cards (migration 448: without its column there is no
+   * editor). They reach the server only as a whole, valid list. A plan that
+   * was read and lacks them keeps the editor only for what is stored.
+   */
+  const homeCards = useMemo<PanelHomeCard[]>(() => (Array.isArray(live?.home_cards) ? live.home_cards : []), [live?.home_cards]);
+  const homeCardsAllowed = (effectiveEnts as EntitlementBag | undefined)?.features?.[WIDGET_HOME_CARDS_KEY]?.value === true;
+  const homeCardsShown = Array.isArray(widget?.home_cards) && (homeCardsAllowed || homeCards.length > 0);
+  const homeCardsWait = homeCardsAllowed && 'home_cards' in draft && !!homeCardsProblem(homeCards, workspace?.id ?? '');
+  const changeHomeCards = (next: PanelHomeCard[]) =>
+    setFields({ home_cards: next } as Partial<WidgetSettings>, { delay: 600, draftOnly: !!homeCardsProblem(next, workspace?.id ?? '') });
+  useUnsavedChanges(examples.pending || !optionsSavable || homeCardsWait);
+
+  // The measured reply time (migration 448), said while the owner wrote none.
+  const estimateReady = typeof widget?.reply_time_estimate_enabled === 'boolean';
+  const estimateAllowed = capAllowed('widget_reply_time_text');
+  const { data: replyEstimate, isError: replyEstimateFailed } = useWidgetReplyEstimate(workspace?.id, estimateReady && estimateAllowed);
 
   /**
    * A template pick: saved at once; the preview follows the draft. Through
@@ -356,6 +398,7 @@ function WidgetPageContent() {
       // The launcher image is a launcher style (widget_launcher_icon).
       if (!capAllowed('widget_launcher_icon')) base.fab_image_url = null;
       if (!capAllowed('widget_workspace_logo')) base.show_logo = false;
+      if (!homeCardsAllowed) base.home_cards = [];
       // Every preview (this page's and the smart studio's) renders the
       // template visitors would wear.
       base.widget_template_id = previewTemplate.id;
@@ -410,7 +453,14 @@ function WidgetPageContent() {
    * option, kept with the workspace's other options).
    */
   const chooseLauncher = (choice: LauncherStyleChoice) => {
-    for (const [field, value] of launcherChoiceFields(choice, live?.widget_template_options)) setField(field, value, 0);
+    const waiting = examples.pending || !optionsSavable;
+    for (const [field, value] of launcherChoiceFields(choice, live?.widget_template_options)) {
+      if (field !== 'widget_template_options' || !waiting) { setField(field, value, 0); continue; }
+      // The options wait (examples, an address being typed): the logo joins
+      // them in the draft and is saved with the stored ones.
+      setFields({ widget_template_options: value } as Partial<WidgetSettings>, { draftOnly: true });
+      void saveNow({ widget_template_options: { ...(widget?.widget_template_options ?? {}), logoDirection: value.logoDirection } } as Partial<WidgetSettings>);
+    }
   };
 
   const LOCALE_LABELS: Record<string, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
@@ -428,11 +478,20 @@ function WidgetPageContent() {
   const { data: kbCategoriesData } = useKBCategories(workspace?.id, effectiveLocale);
   // Fallback: workspaces that authored content in another locale still get a
   // realistic preview instead of an empty Help tab.
-  const { data: kbArticlesAny } = useKBArticles(workspace?.id, undefined, 'published');
+  const { data: kbArticlesAny, isError: kbArticlesFailed } = useKBArticles(workspace?.id, undefined, 'published');
   const { data: kbCategoriesAny } = useKBCategories(workspace?.id, undefined);
+  // What visitors may open: every published article the plan does not lock, in any language.
+  const openArticles = useMemo(() => kbArticlesAny?.filter((a) => !isKBArticleLocked(a)), [kbArticlesAny]);
+  const homeCardArticles = useMemo(() => openArticles?.map((a) => ({ slug: a.slug, title: a.title })), [openArticles]);
+  const previewCardArticles = useMemo(() => {
+    const slugs = new Set(homeCards.map((c) => (c.type === 'article' ? c.slug : '')).filter(Boolean));
+    return (openArticles ?? []).filter((a) => slugs.has(a.slug)).map((a) => ({ slug: a.slug, title: a.title, excerpt: a.excerpt, content: a.content }));
+  }, [openArticles, homeCards]);
+  // Help lists every language's articles: this one's first. Eight are enough
+  // for its search field to show as it does live (from the seventh).
   const previewKbArticles = useMemo(
-    () => ((kbArticlesData?.length ? kbArticlesData : kbArticlesAny) || [])
-      .slice(0, 6)
+    () => [...(kbArticlesData ?? []), ...(kbArticlesAny ?? []).filter((a) => !kbArticlesData?.some((b) => b.slug === a.slug && b.title === a.title))]
+      .slice(0, 8)
       .map((a) => ({ title: a.title, excerpt: a.excerpt, content: a.content })),
     [kbArticlesData, kbArticlesAny],
   );
@@ -672,7 +731,25 @@ function WidgetPageContent() {
                   draftOptions={live?.widget_template_options}
                   planAllows={appearanceAllowed}
                   onChoose={chooseTemplate}
-                  onOptionsChange={(next) => setField('widget_template_options', next, 600)}
+                  onOptionsChange={changeTemplateOptions}
+                  optionsUnsaved={!optionsSavable}
+                  visitorLocale={effectiveLocale}
+                  examples={templateView.starterExamples
+                    ? { pending: examples.pending, onFill: examples.fill, onSave: examples.save, onUndo: examples.undo } : null}
+                />
+              )}
+              {homeCardsShown && workspace?.id && (
+                <HomeCardsEditor
+                  workspaceId={workspace.id}
+                  cards={homeCards}
+                  saved={widget.home_cards}
+                  allowed={homeCardsAllowed}
+                  locales={[effectiveLocale, ...regionLocales]}
+                  articles={homeCardArticles}
+                  articlesFailed={kbArticlesFailed}
+                  kbEnabled={live?.kb_enabled !== false && capAllowed('knowledge_base')}
+                  chatEnabled={live?.chat_enabled !== false}
+                  onChange={changeHomeCards}
                 />
               )}
               <Card className="card-elevated">
@@ -751,6 +828,16 @@ function WidgetPageContent() {
                       <p className="text-[11px] text-muted-foreground">{t('widgetPage.preview.replyTimeHint')}</p>
                     ) : (
                       <p className="text-[11px] text-primary">{t('plan.locked.upgradeHint')}</p>
+                    )}
+                    {estimateReady && (
+                      <ReplyEstimateSetting
+                        enabled={live?.reply_time_estimate_enabled === true}
+                        allowed={estimateAllowed}
+                        ownText={live?.reply_time_text}
+                        estimate={replyEstimate}
+                        failed={replyEstimateFailed}
+                        onChange={(on) => setField('reply_time_estimate_enabled', on, 0)}
+                      />
                     )}
                   </div>
 
@@ -1539,6 +1626,11 @@ function WidgetPageContent() {
                 aiGreets={welcomeInfo?.ai_greeting === true}
                 defaultWelcome={welcomeInfo?.default_text ?? null}
                 hiddenNote={t('widgetPage.preview.hiddenNote')}
+                workspaceId={workspace?.id}
+                cardArticles={previewCardArticles}
+                kbTotal={openArticles ? openArticles.length : null}
+                aiAnswers={welcomeInfo?.ai_answers === true}
+                replyMinutes={estimateAllowed && live?.reply_time_estimate_enabled && (live.reply_time_text ?? null) === null ? replyEstimate?.minutes ?? null : null}
               />
             </div>
             <p className="text-[11px] text-muted-foreground">{t('widgetPage.preview.liveHint')}</p>

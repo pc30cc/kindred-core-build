@@ -71,6 +71,13 @@
  *                         conversation, `pastChats`): vm = { current (a current
  *                         conversation exists), online }. Hooks: [data-past-bar],
  *                         [data-chat-current] (to the current one, else a fresh thread).
+ *
+ * On the module itself (docs/visitor-widget/P1.md §8; the late
+ * module calls it after a paint, so it is no part of the versioned contract):
+ *   placeQueue(thread, q) the visitor's place under the thread's queued line (the
+ *                         `queuePlace` option): q = { position, waitMinutes (null:
+ *                         unknown), away }, null takes it away; again as often as
+ *                         wished. Marker: [data-queue-place].
  */
 (function () {
   'use strict';
@@ -117,6 +124,8 @@
   var ORDER_ACTIVE = { pending: 1, on_hold: 1, processing: 1, shipped: 1 };
   var ORDER_STEPS = ['Placed', 'Preparing', 'Shipped', 'Delivered'];
   function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  var place = null;
 
   function create(H) {
     var esc = H.esc;
@@ -362,6 +371,35 @@
         }).join('') + '</div>';
     }
 
+    // ── The visitor's place in the queue (`queuePlace`) ──
+    /** The last queued line drawn (known by its words, which no other line has), or null. */
+    function queuedLine(thread) {
+      var lines = thread.querySelectorAll('.msg-system-pill');
+      for (var i = lines.length - 1; i >= 0; i--) {
+        var text = lines[i].textContent;
+        if (text === H.t('routingInQueue') || text === H.t('routingAllBusy')) return lines[i].parentNode;
+      }
+      return null;
+    }
+    function placeQueue(thread, q) {
+      if (!thread) return;
+      var line = q && q.position > 0 ? queuedLine(thread) : null;
+      // Nobody online (`away`): the place alone, no minutes.
+      var text = line ? H.tf(q.waitMinutes > 0 && !q.away ? 'queuePlaceWait' : 'queuePlace', '')
+        .split('{n}').join(H.digits(q.position)).split('{min}').join(H.digits(q.waitMinutes)) : '';
+      var row = thread.querySelector('[data-queue-place]');
+      if (!text) { if (row) row.parentNode.removeChild(row); return; }
+      if (!row) {
+        row = thread.ownerDocument.createElement('div');
+        row.className = 'msg-row system';
+        row.setAttribute('data-queue-place', '');
+        row.innerHTML = '<span class="pill"></span>';
+      }
+      if (row.textContent !== text) row.firstChild.textContent = text;
+      if (line.nextSibling !== row) line.parentNode.insertBefore(row, line.nextSibling);
+    }
+    place = placeQueue;
+
     return {
       closedHtml: closedHtml, chatMenuHtml: chatMenuHtml, reactHtml: reactHtml, reactBtnHtml: reactBtnHtml, awayReplyHtml: awayReplyHtml,
       orderCardHtml: orderCardHtml, kbSuggestHtml: kbSuggestHtml, pastBarHtml: pastBarHtml,
@@ -369,4 +407,7 @@
   }
 
   window.__gs_mod_extras = { id: 't2', v: 3, create: create };
+  // There from the start (the late module looks for it before the renderer
+  // takes this file); draws once created.
+  window.__gs_mod_extras.placeQueue = function (el, what) { if (place) place(el, what); };
 })();

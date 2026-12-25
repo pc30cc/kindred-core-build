@@ -942,6 +942,7 @@
     var timer = null;
     var asking = false;
     var over = {};       // queued rows the server said are not waiting any more
+    var place = null;    // the place this paint shows (`placeQueue`)
     /** Index of the queued row that is the thread's last word on routing, else -1. */
     function queuedRow(msgs) {
       for (var i = msgs.length - 1; i >= 0; i--) {
@@ -977,18 +978,25 @@
         } else if (status > 399 && status < 500 && status !== 429) over[w.row] = 1; // refused: not asked again
         // The next ask is planned before the repaint (which would ask again).
         if (wanted()) timer = setTimeout(poll, 30000);
-        if (JSON.stringify(next) !== JSON.stringify(q)) { q = next; repaintThread(api); }
+        if (JSON.stringify(next) !== JSON.stringify(q)) { q = next; repaintThread(api); putPlace(); }
       });
     }
     api.wrap('messagesHtml', function (orig, s, extra, view) {
       var i = view && q ? queuedRow(s.messages || []) : -1;
+      place = null;
       if (i >= 0 && q.cid === String(chatStore.get().conversationId) && (s.messages[i].__id || i) === q.row) {
-        view.queue = { at: i, position: q.position, waitMinutes: q.waitMinutes, away: s.messages[i].metadata.reason === 'nobody_online' };
+        view.queue = place = { at: i, position: q.position, waitMinutes: q.waitMinutes, away: s.messages[i].metadata.reason === 'nobody_online' };
       }
       return orig(s, extra, view);
     });
     // Asked when such a row is shown, then every 30 s while it is wanted.
     api.on('body', function () { if (!timer && !asking) poll(); });
+    // A renderer without room for the line has it put in after the paint (P1.md §8),
+    // and after an answer: the thread's own markup is the same then, so its
+    // repaint changed nothing and wired nothing. (The thread is looked up: the
+    // one on screen may have been painted before this file came.)
+    function putPlace() { if (api.extras.placeQueue) api.extras.placeQueue(api.panel.querySelector('[data-chat-messages]'), place); }
+    api.on('wired', putPlace);
     document.addEventListener('visibilitychange', function () { if (!timer && !asking) poll(); });
     // A closed panel or another view pauses it; back, it asks at once.
     shellStore.subscribe(function () {
@@ -1279,13 +1287,29 @@
     });
   }
 
+  // ═══ The workspace's topics on home, put in by a renderer's extras (P1.md §8) ═══
+  function homeTopics(api, topics) {
+    if (!Array.isArray(topics) || !topics.length) return function () {};
+    var offered = false;   // this paint of home offers the chat
+    function place() {
+      var home = api.shellStore.get().activeTab === 'home' && api.panel.querySelector('.wy-home-scroll');
+      if (home && !home.closest('.wy-skeleton')) api.extras.placeHomeTopics(home, offered ? topics : []);
+    }
+    api.wrap('homeHtml', function (orig, vm) { offered = !!vm.chatEnabled; return orig(vm); });
+    api.on('view', place);
+    // The home already on screen was painted before this.
+    return function () { if (api.shellStore.get().activeTab === 'home') api.renderBody(); };
+  }
+
   function create(api) {
     var kicks = [];
     if (api.feat('csat') || api.feat('chatMenu')) afterChat(api);
     if (api.feat('reactions')) kicks.push(reactions(api));
     if (api.feat('prechatSteps')) steps(api);
     if (api.feat('awayThread')) away(api);
-    if (api.feat('queuePosition')) kicks.push(queue(api));
+    var opts = (api.ctx.config || {}).templateOptions || {};
+    if (api.feat('queuePosition') || (opts.queuePlace && api.extras.placeQueue)) kicks.push(queue(api));
+    if (api.extras.placeHomeTopics) kicks.push(homeTopics(api, opts.topics));
     if (api.feat('instantAnswers')) suggest(api);
     if (api.feat('dlProgress')) downloads(api);
     if (api.feat('emojiSearch')) emojiFind(api);

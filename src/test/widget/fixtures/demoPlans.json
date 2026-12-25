@@ -1,0 +1,28 @@
+{
+  "plans": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001", "name": "Free", "slug": "free", "description": "Invented for tests",
+      "prices": { "IRR": { "monthly": 0, "yearly": 0 }, "USD": { "monthly": 0, "yearly": 0 } },
+      "entitlements": { "chat": true }, "limits": { "max_agents": 3, "max_visitors": 4321, "ai_credits_per_month": 0 },
+      "is_free": true, "is_active": true, "sort_order": 0, "trial_days": 0, "default_currency": "USD",
+      "localized": { "fa": { "name": "رایگان" } }, "ai_allowance": {}, "ai_credit": null, "pricing_group": "human", "is_popular": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002", "name": "Growth", "slug": "startup-ai", "description": "Invented for tests",
+      "prices": { "IRR": { "monthly": 12340000, "yearly": 123400000 }, "USD": { "monthly": 1234, "yearly": 12340 } },
+      "entitlements": { "chat": true }, "limits": { "max_agents": 7, "max_visitors": 54321, "ai_credits_per_month": 5670000 },
+      "is_free": false, "is_active": true, "sort_order": 1, "trial_days": 0, "default_currency": "USD",
+      "localized": { "fa": { "name": "رشد" } }, "ai_allowance": { "IRR": 5670000 },
+      "ai_credit": { "irr": 5670000, "usd": 5.67, "conversations": 890, "cost_per_conversation_irr": 6370, "model": null }, "pricing_group": "human_ai", "is_popular": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003", "name": "Pro", "slug": "pro-ai", "description": "Invented for tests",
+      "prices": { "IRR": { "monthly": 56780000, "yearly": 567800000 }, "USD": { "monthly": 5600, "yearly": 56000 } },
+      "entitlements": { "chat": true }, "limits": { "max_agents": -1, "max_visitors": -1, "ai_credits_per_month": 23450000 },
+      "is_free": false, "is_active": true, "sort_order": 2, "trial_days": 0, "default_currency": "USD",
+      "localized": { "fa": { "name": "حرفه‌ای" } }, "ai_allowance": { "IRR": 23450000 },
+      "ai_credit": { "irr": 23450000, "usd": 23, "conversations": 3680, "cost_per_conversation_irr": 6370, "model": null }, "pricing_group": "human_ai", "is_popular": true
+    }
+  ],
+  "signup_trial_days": 0
+}

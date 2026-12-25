@@ -37,6 +37,11 @@ export interface WidgetManifest {
   'runtime-emoji.js'?: string;
   // The launcher styles (loaded by the loader only for a workspace wearing one).
   'runtime-fab.css'?: string;
+  // The home screen's cards (loaded by Core only for a workspace with some).
+  'runtime-home.js'?: string;
+  'runtime-home.css'?: string;
+  // The place in the queue, for a template without Core features (its option on).
+  'runtime-queue.js'?: string;
   'runtime-call.js'?: string;
   'runtime-rt-centrifugo.js'?: string;
   'runtime-rt-supabase.js'?: string;
@@ -66,6 +71,9 @@ type WidgetCoreAssetKey =
   | 'runtime-late.js'
   | 'runtime-emoji.js'
   | 'runtime-fab.css'
+  | 'runtime-home.js'
+  | 'runtime-home.css'
+  | 'runtime-queue.js'
   | 'runtime-call.js'
   | 'runtime-rt-centrifugo.js'
   | 'runtime-rt-supabase.js'
@@ -280,6 +288,9 @@ function fallbackManifest(): WidgetManifest {
     'runtime-late.js': 'runtime-late.js',
     'runtime-emoji.js': 'runtime-emoji.js',
     'runtime-fab.css': 'runtime-fab.css',
+    'runtime-home.js': 'runtime-home.js',
+    'runtime-home.css': 'runtime-home.css',
+    'runtime-queue.js': 'runtime-queue.js',
     'runtime-call.js': 'runtime-call.js',
     'runtime-rt-centrifugo.js': 'runtime-rt-centrifugo.js',
     'runtime-rt-supabase.js': 'runtime-rt-supabase.js',

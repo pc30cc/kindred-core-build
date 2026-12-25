@@ -96,6 +96,24 @@
       ai: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5z"/><path d="M18.5 15.5v4M16.5 17.5h4"/></svg>',
     };
 
+    // The topics' icons a workspace may pick (24px grid, as t2 draws them);
+    // anything else gets the speech bubble.
+    var TOPIC = {
+      truck: '<path d="M2.75 6.75h11v9.5h-11zM13.75 10h4l3.5 3.5v2.75h-7.5"/><circle cx="7" cy="17.75" r="1.75"/><circle cx="17.25" cy="17.75" r="1.75"/>',
+      return: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+      ruler: '<path d="M3.5 16.5 16.5 3.5l4 4-13 13z"/><path d="M7.5 12.5l2 2M10.5 9.5l2 2M13.5 6.5l2 2"/>',
+      card: '<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/>',
+      box: '<path d="M12 3.5 20 8v8.5l-8 4.5-8-4.5V8z"/><path d="M4 8l8 4.5L20 8M12 12.5V21"/>',
+      chat: '<path d="M20 4.5H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3v4l5-4h8a1 1 0 0 0 1-1v-10a1 1 0 0 0-1-1z"/>',
+      help: '<circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.7M12 17h.01"/>',
+      gift: '<rect x="4" y="9.5" width="16" height="10.5" rx="1.5"/><path d="M3 9.5h18M12 9.5V20M12 9.5C10.5 6 6.5 5.3 6.5 7.7s3.4 1.8 5.5 1.8c2.1 0 5.5.6 5.5-1.8S13.5 6 12 9.5"/>',
+      clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+      tag: '<path d="M3.5 12.6V4.5a1 1 0 0 1 1-1h8.1l8 8a1.4 1.4 0 0 1 0 2l-7 7a1.4 1.4 0 0 1-2 0z"/><circle cx="8" cy="8" r="1.5"/>',
+    };
+    function topicSvg(inner, size) {
+      return '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
+    }
+
     // Delivery ticks: one tick = sent, two ticks = delivered, two accent
     // ticks = read. No textual label (design decision).
     var TICKS = {
@@ -200,6 +218,9 @@
     }
 
 
+    /** Home's header; with a measured reply time its line may take two, beside the close button. */
+    function homeHeadClass() { return 'wy-head-home' + (config && config.replyEstimate ? ' has-pace' : ''); }
+
     function headerIdentityHtml(opts) {
       opts = opts || {};
       var title = esc(opts.title || workspaceName);
@@ -223,6 +244,25 @@
     // Chat surfaces
     // ══════════════════════════════════════════════════════════════════
 
+    /**
+     * The workspace's topics (`templateOptions.topics`, four at most; Core
+     * answers `[data-topic]`): '' without one, or without a chat to start. One
+     * with a page says it opens in a new tab.
+     */
+    function topicsHtml(attrs) {
+      var list = (config && config.templateOptions || {}).topics;
+      if (!Array.isArray(list) || (config.features || {}).chat === false) return '';
+      var chips = list.slice(0, 4).map(function (tp) {
+        var label = String((tp && tp.label) || '').trim();
+        return label ? '<button type="button" class="wy-topic" data-topic="' + esc(label) + '">' +
+          topicSvg(Object.prototype.hasOwnProperty.call(TOPIC, tp.icon) ? TOPIC[tp.icon] : TOPIC.chat, 15) +
+          '<span dir="auto">' + esc(label) + '</span>' +
+          (tp.url ? topicSvg('<path d="M8 16 16 8M9.5 8H16v6.5"/>', 13) + '<span class="sr-only">' + esc(tf('newTab', '')) + '</span>' : '') +
+        '</button>' : '';
+      }).join('');
+      return chips ? '<div class="wy-topics"' + (attrs || '') + '>' + chips + '</div>' : '';
+    }
+
     function emptyHtml() {
       var ai = ctx.config && ctx.config.aiAgent;
       if (ai && ai.suppressGreeting === true) {
@@ -243,7 +283,7 @@
       return '<div class="messages welcome-only">' +
         '<div class="msg-row operator">' + avatarHtml +
           '<div class="msg operator welcome-bubble">' + lines + '</div>' +
-        '</div>' +
+        '</div>' + topicsHtml() +
       '</div>';
     }
 
@@ -371,9 +411,16 @@
       return /^fa/i.test(String(ctx.locale || '')) ? String(str).replace(/\d/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.charAt(+d); }) : String(str);
     }
 
-    function systemPillHtml(icon, text) {
+    /** A quiet line of the thread; `more`: a second one under it. */
+    function systemPillHtml(icon, text, more) {
       return '<div class="msg-row system"><div class="msg-system-pill">' + icon +
-        '<span>' + esc(text) + '</span></div></div>';
+        '<span>' + esc(text) + (more ? '<span class="wy-queue">' + esc(more) + '</span>' : '') + '</span></div></div>';
+    }
+    /** The visitor's place in the queue (Core's `view.queue`), in words; no minutes while the team is away. */
+    function queueText(q) {
+      if (!q || !(q.position > 0)) return '';
+      return tf(q.waitMinutes > 0 && !q.away ? 'queuePlaceWait' : 'queuePlace', '')
+        .replace('{n}', localDigits(q.position)).replace('{min}', localDigits(q.waitMinutes));
     }
 
     function renderCallEndedRow(msg) {
@@ -398,7 +445,7 @@
       return systemPillHtml(icon, text);
     }
 
-    function renderRoutingOutcomeRow(msg) {
+    function renderRoutingOutcomeRow(msg, queue) {
       var meta = msg.metadata || {};
       var kind = meta.kind;
       var text;
@@ -422,7 +469,7 @@
       var icon = kind === 'routing_agent_joined'
         ? '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
         : '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>';
-      return systemPillHtml(icon, text);
+      return systemPillHtml(icon, text, queueText(queue));
     }
 
     function renderCallInvitationCard(msg) {
@@ -744,7 +791,8 @@
               || m.metadata.kind === 'conversation_transferred'
               || m.metadata.kind === 'routing_no_agent_available'
               || m.metadata.kind === 'routing_in_queue')) {
-          html += renderRoutingOutcomeRow(m); return;
+          // The queued line Core gives the visitor's place (`view.queue`, the `queuePlace` option).
+          html += renderRoutingOutcomeRow(m, view.queue && view.queue.at === idx ? view.queue : null); return;
         }
         var cls = m.sender === 'visitor' ? 'visitor' : 'operator';
         var isAi = m.senderType === 'ai';
@@ -1329,7 +1377,11 @@
           '</section>'
         : '';
 
-      var chipsHtml = showChips
+      // Help's list did not come (Core's `kbFailed`): the way in stays.
+      var chipsHtml = vm.kbFailed
+        ? '<section class="home-section"><button type="button" class="home-link" data-view="help">' +
+            esc(tf('wyArticles', t('help'))) + '<span class="home-link-chevron" aria-hidden="true">' + ICON.chevron + '</span></button></section>'
+        : showChips
         ? '<section class="home-section">' +
             '<h3 class="home-section-title">' + esc(tf('wyArticlesSuggest', t('homeHelpTitle'))) + '</h3>' +
             '<div class="home-chips">' +
@@ -1357,7 +1409,7 @@
       }
 
       return '<div class="wy-view wy-view-home home-root"' + (rtl ? ' dir="rtl"' : '') + '>' +
-        '<div class="wy-head wy-head-home">' +
+        '<div class="wy-head ' + homeHeadClass() + '">' +
           headerIdentityHtml({
              title: vm.workspaceName || vm.headerTitle || workspaceName,
             subtitle: replyTimeText(online),
@@ -1373,7 +1425,7 @@
             recentHtml + convErrorHtml + chipsHtml +
           '</div>' +
           '<div class="wy-actions-block">' +
-            '<div class="wy-actions">' + actions + '</div>' + footerHtml() +
+            '<div class="wy-actions">' + actions + '</div>' + (vm.chatEnabled ? topicsHtml() : '') + footerHtml() +
           '</div>' +
         '</div>' +
       '</div>';
@@ -1441,6 +1493,7 @@
     // ══════════════════════════════════════════════════════════════════
     // Knowledge Base surfaces (articles / article, design §10 + §11)
     // ══════════════════════════════════════════════════════════════════
+    var KB_SEARCH_FROM = 6; // more articles than this: a search field above them
     var KB_ICON_SEARCH =
       '<svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
         '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>';
@@ -1566,8 +1619,12 @@
             headerIdentityHtml({ back: 'home', subtitle: tf('wyArticles', t('help')) }) +
           '</div>';
 
+      // The search, once the list is too long to take in at a glance (and
+      // while a search is on, whatever it found).
+      var search = !isArticle && (state !== 'list' || (vm.articles || []).length > KB_SEARCH_FROM) ? kbSearchBarHtml(vm) : '';
+
       return '<div class="wy-view wy-view-kb kb-root"' + (vm.rtl ? ' dir="rtl"' : '') + '>' + head +
-        '<div class="wy-body-pad wy-kb-body">' +
+        '<div class="wy-body-pad wy-kb-body">' + search +
           '<div class="wy-scroll wy-kb-scroll">' +
             inner +
           '</div>' + footerHtml() +
@@ -1650,7 +1707,7 @@
     function skeletonHomeHtml(vm) {
       vm = vm || {};
       return '<div class="wy-view wy-view-home home-root wy-skeleton"' + (vm.rtl ? ' dir="rtl"' : '') + '>' +
-        skHeadIdentityHtml({ headClass: 'wy-head-home', avatar: 44, sub: !!replyTimeText(true) }) +
+        skHeadIdentityHtml({ headClass: homeHeadClass(), avatar: 44, sub: !!replyTimeText(true) }) +
         '<div class="wy-home-body">' +
           '<div class="wy-scroll wy-home-scroll" aria-hidden="true">' +
             '<section class="home-greeting-block">' +
@@ -1673,7 +1730,8 @@
           '<div class="wy-actions-block">' +
             '<div class="wy-actions" aria-hidden="true">' +
               sk('wy-sk-btn') +
-            '</div>' + footerHtml() +
+            // The topics' own room (their words are known), so the button stays put.
+            '</div>' + (vm.chatEnabled ? topicsHtml(' style="visibility:hidden"') : '') + footerHtml() +
           '</div>' +
         '</div>' +
       '</div>';

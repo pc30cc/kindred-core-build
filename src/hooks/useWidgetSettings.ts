@@ -136,6 +136,8 @@ export interface WidgetWelcomeInfo {
   default_text: string;
   /** The AI agent speaks first, so no template shows the welcome. */
   ai_greeting: boolean;
+  /** The AI agent answers visitors at this moment (/config aiAgent.visitorFacing); absent on an older backend. */
+  ai_answers?: boolean;
 }
 
 export function useWidgetWelcome(workspaceId: string | undefined, locale: string) {

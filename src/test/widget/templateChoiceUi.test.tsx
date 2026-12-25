@@ -149,11 +149,12 @@ describe('TemplateChoiceCard', () => {
     expect(templateVisitorFeatures('nope')).toEqual([]);
   });
 
-  it('the default template shows its one option, the rating after a chat (on unless turned off)', async () => {
+  it('the default template shows its switches: the rating after a chat (on unless turned off) and the place in the queue (off)', async () => {
     const { onOptionsChange } = await card();
     const sw = document.querySelector('[data-tpl-toggle="csat"] [role="switch"]') as HTMLButtonElement;
     expect(sw.getAttribute('aria-checked')).toBe('true');
-    expect(document.querySelectorAll('[data-tpl-toggle]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-tpl-toggle]')).toHaveLength(2);
+    expect(document.querySelector('[data-tpl-toggle="queuePlace"] [role="switch"]')!.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(sw);
     expect(onOptionsChange).toHaveBeenCalledWith({ csat: false });
   });

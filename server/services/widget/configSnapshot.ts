@@ -68,9 +68,11 @@ import { EDITION_CHAT_WIDGET_TEMPLATES, chatWidgetTemplate, widgetDateHints, typ
 import {
   resolveChatTemplateCatalog,
   resolveChatTemplateOptions,
+  visitorTopics,
   type ChatTemplateCatalog,
   type ChatTemplateOptions,
 } from '../../../shared/chatTemplateCatalog.js';
+import { publicHomeCards, readHomeCards } from '../../../shared/widgetHomeCards.js';
 import { INTL_BRAND } from '../../../shared/internationalMode.js';
 import { resolveLauncherStyle } from '../../../shared/launcherStyles.js';
 import { onlineFirst, widgetTeamMembers, widgetTeamName } from '../../../shared/widgetTeam.js';
@@ -100,6 +102,7 @@ import {
   type WorkspaceAvailabilityPrefs,
 } from './customerAvailability.js';
 import { createStorageUrlResolver, hydrateUserAvatars, type StorageUrlResolver } from '../storage/urlResolver.js';
+import { homeCardImageUrls } from './homeCardImages.js';
 import { resolveAgentLogoUrl, type AgentMode } from '../ai-agent/settings.js';
 import {
   getPlatformAiAgentSettings,
@@ -110,6 +113,7 @@ import {
 import { PLATFORM_STATUS_UNAVAILABLE } from '../ai-agent/platformGuards.js';
 import { loadEffectiveCallChannels, type EffectiveCallChannels } from '../calls/controlPlane.js';
 import { getPlatformAllowedLocales, getPlatformEditionOrNull } from '../platformRegion.js';
+import { replyEstimateNow } from './replyEstimate.js';
 import { listWorkspaceConnections } from '../commerce/connectionSelection.js';
 import { getProviderDescriptor } from '../commerce/connectors/registry.js';
 import { isDirectProvider } from '../commerce/providers.js';
@@ -163,6 +167,9 @@ export const DEFAULT_WIDGET_SETTINGS = {
   fab_icon_color: '#ffffff',
   fab_image_storage_key: null as string | null,
   fab_image_url: null as string | null,
+  // Migration 448: no cards, and the usual reply-time line.
+  home_cards: [] as unknown,
+  reply_time_estimate_enabled: false,
   fab_text_color: '#ffffff',
   default_mode: 'chat',
   chat_enabled: true,
@@ -405,6 +412,8 @@ export interface WorkspaceWidgetSnapshot {
   team: TeamProfile[] | null;
   logoUrl: string | null;
   fabImageUrl: string | null;
+  /** The uploaded pictures of the home cards, by storage key (empty without any). */
+  homeImageUrls: ReadonlyMap<string, string>;
   /** null = could not be read (resolves as every channel off). */
   callChannels: EffectiveCallChannels | null;
 }
@@ -529,6 +538,7 @@ function emptySnapshot(builtAt: number, degraded: boolean): WorkspaceWidgetSnaps
     team: null,
     logoUrl: null,
     fabImageUrl: null,
+    homeImageUrls: new Map(),
     callChannels: null,
   };
 }
@@ -708,7 +718,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
   const chatMemberIdsRead: Promise<string[] | undefined> = needsPrefs && memberIds.length
     ? chatReceivingMemberIds(config, workspaceId, memberRows)
     : Promise.resolve(undefined);
-  const [prefsResult, chatMemberIds, teamResult, smart, aiProactive, aiAgent, logoUrl, fabImageUrl] = await Promise.all([
+  const [prefsResult, chatMemberIds, teamResult, smart, aiProactive, aiAgent, logoUrl, fabImageUrl, homeImageUrls] = await Promise.all([
     needsPrefs && memberIds.length
       ? readGlobalAvailabilityPrefs(sb, memberIds)
       : Promise.resolve({ data: [] as AvailabilityPrefsRow[], error: null }),
@@ -775,6 +785,8 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
           ? settings.fab_image_url.trim()
           : null))()
       : Promise.resolve(null),
+    // The home cards' uploaded pictures, derived the same way.
+    homeCardImageUrls(resolver, workspaceId, forConfig ? readHomeCards(settings.home_cards, workspaceId) : []),
   ]);
   note(prefsResult.error);
   if (teamResult.error || smart.error) degraded = true;
@@ -803,6 +815,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
     team: teamResult.team,
     logoUrl,
     fabImageUrl,
+    homeImageUrls,
     callChannels,
   };
 }
@@ -1239,7 +1252,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   const {
     id: templateId,
     descriptor: templateDescriptor,
-    options: templateOptions,
+    options: resolvedTemplateOptions,
   } = resolveEffectiveChatTemplate(platform, edition, ws);
   // The track-order row (t2 home): asked only for a template with Core
   // features, so `default` / `intl` neither read commerce_connections nor
@@ -1324,7 +1337,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // A template wearing the Open logo (its option logoDirection, t1-intl /
     // t2-intl only) credits with the Open lockup, so the footer agrees with
     // the launcher.
-    if ((templateOptions as { logoDirection?: unknown }).logoDirection === 'open') {
+    if ((resolvedTemplateOptions as { logoDirection?: unknown }).logoDirection === 'open') {
       (poweredBy as typeof poweredBy & { logo?: string }).logo = `${assetBase}${INTL_BRAND.horizontalOpen.light}`;
     }
   }
@@ -1359,6 +1372,24 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   // The launcher's look (shared/launcherStyles.ts): what the row says,
   // normalised (an unknown icon is `chat`, a pill needs its text). `ws` has
   // the plan applied, so without widget_launcher_icon it is a chat circle.
+  const aiAgent = aiAgentNow(snap.aiAgent, aiPlatform, availability.state);
+  // A topic that names the AI, or a page, is only that while it is there
+  // (visitorTopics); `topics` is absent where the template has none.
+  const templateOptions = resolvedTemplateOptions.topics
+    ? { ...resolvedTemplateOptions, topics: visitorTopics(resolvedTemplateOptions.topics, { aiAnswers: aiAgent.visitorFacing, locale: effectiveLocale }) }
+    : resolvedTemplateOptions;
+  const homeCards = publicHomeCards({
+    cards: readHomeCards(ws.home_cards, workspaceId),
+    locales: [effectiveLocale, ws.locale],
+    imageUrl: (key) => snap.homeImageUrls.get(key),
+    chatEnabled: ws.chat_enabled ?? true,
+    kbEnabled: ws.kb_enabled ?? true,
+  });
+  // The estimated reply time (P1 §5): opt-in, and only while the owner wrote
+  // no reply time of their own ('' hides the line).
+  const replyEstimate = ws.reply_time_estimate_enabled === true && typeof ws.reply_time_text !== 'string'
+    ? await replyEstimateNow(config, workspaceId, ws, now)
+    : null;
   const launcher = resolveLauncherStyle({ shape: ws.fab_shape, icon: ws.fab_icon, label: ws.fab_label });
   const widgetConfig = {
     enabled: true,
@@ -1409,6 +1440,9 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // empty string means "hide it"; NULL (never configured) falls back to
     // the locale default in the presentation layer.
     replyTimeText: typeof ws.reply_time_text === 'string' ? ws.reply_time_text.trim() : null,
+    // Additive, only with something to say (shared/replyEstimate.ts): minutes
+    // the widget then says in place of its own "a few minutes".
+    ...(replyEstimate ? { replyEstimate } : {}),
 
     greetingMessage: ws.greeting_message || '',
     placeholderText: ws.placeholder_text || '',
@@ -1515,6 +1549,11 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // store that can answer order questions (getStoreOrders); absent
     // otherwise, so other payloads are unchanged.
     ...(trackOrder ? { commerce: { trackOrder: true } } : {}),
+    // Additive, only while the workspace has cards to show at the end of the
+    // home screen (shared/widgetHomeCards.ts): the cards in the widget's
+    // language and their stylesheet, which Core asks for with `modules.home`
+    // when the home screen is first drawn in an open panel.
+    ...(homeCards.length ? { homeCards, homeStyleUrl: assetUrl(getWidgetAssetName('runtime-home.css')) } : {}),
     // Additive, only while visitor email is switched on (shared/visitorEmail.ts;
     // off since 2026-10-21): the away thread's "where should the reply go"
     // email step (runtime-late.js) is drawn only then. Absent otherwise.
@@ -1556,6 +1595,11 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
         late: assetUrl(getWidgetAssetName('runtime-late.js')),
         extras: assetUrl(getWidgetAssetName(templateDescriptor.extras)),
       } : {}),
+      ...(homeCards.length ? { home: assetUrl(getWidgetAssetName('runtime-home.js')) } : {}),
+      // The place in the queue for a template without Core features (the
+      // others have it in their late pack), only while its option is on;
+      // requested when the server says the visitor is waiting.
+      ...(templateOptions.queuePlace && !templateDescriptor?.coreFeatures ? { queue: assetUrl(getWidgetAssetName('runtime-queue.js')) } : {}),
       rt_resolver: assetUrl(getWidgetAssetName('runtime-rt-resolver.js')),
       rt_centrifugo: assetUrl(getWidgetAssetName('runtime-rt-centrifugo.js')),
       rt_supabase: assetUrl(getWidgetAssetName('runtime-rt-supabase.js')),
@@ -1575,7 +1619,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // Phase 4 — AI Agent snapshot. Used by the widget runtime to decide
     // whether to suppress the generic welcome greeting (the AI intro will
     // take its place after pre-chat).
-    aiAgent: aiAgentNow(snap.aiAgent, aiPlatform, availability.state),
+    aiAgent,
   };
 
   return { status: 200, body: widgetConfig };

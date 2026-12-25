@@ -246,6 +246,10 @@
 }
 /* Home header — symmetric 20px padding, 12px avatar gutter (design source). */
 .wy-head-home { padding: 20px; gap: 12px; justify-content: space-between; }
+/* With a measured reply time (`replyEstimate`): its longer line keeps clear of
+   the close button, on two lines at most. */
+.wy-head-home.has-pace { padding-inline-end: 60px; }
+.wy-head-home.has-pace .wy-head-sub { display: -webkit-box; white-space: normal; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .wy-head-home .wy-head-text { gap: 4px; }
 .wy-head-home .wy-head-title { font-size: 17px; font-weight: 700; line-height: 1.1; }
 /* Chat header — design box: 16px padding, panel surface, no bottom rule.
@@ -555,6 +559,26 @@ a.wy-powered:hover { color: var(--wy-text); }
 .home-chip:hover { background: var(--wy-hover-2); transform: translateY(-1px); }
 .home-chip-more { border-color: var(--wy-accent); color: var(--wy-accent); background: transparent; font-weight: 500; }
 
+/* The workspace's topics (`templateOptions.topics`): under home's button,
+   and under the welcome of an empty thread. */
+.wy-topics { display: flex; flex-wrap: wrap; gap: 6px; }
+.wy-actions-block .wy-topics { justify-content: center; }
+.welcome-only .wy-topics { margin-top: 10px; }
+.wy-topic {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 32px; padding: 4px 12px; font-size: 12.5px;
+  border: 1px solid var(--wy-border); border-radius: 9999px; background: var(--wy-card);
+  color: var(--wy-text); transition: background-color 0.15s, border-color 0.15s;
+}
+.wy-topic svg { flex: none; color: var(--wy-accent); }
+.wy-topic > span[dir] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wy-topic:hover { background: var(--wy-hover-2); border-color: var(--wy-border-strong); }
+@media (max-width: 640px) { .wy-topic { min-height: 40px; font-size: 13.5px; } }
+/* A low screen (a small phone, or one on its side): one row that scrolls, so home keeps its room. */
+@media (max-height: 600px) {
+  .wy-actions-block .wy-topics { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  .wy-actions-block .wy-topic { flex: none; }
+}
+
 /* ─── Conversation rows (home compact + list) ───────────────────────── */
 .conv-row {
   display: flex; width: 100%; box-sizing: border-box; gap: 10px; align-items: flex-start;
@@ -863,6 +887,9 @@ a.wy-powered:hover { color: var(--wy-text); }
   background: var(--wy-hover-2); border-radius: 9999px; padding: 5px 14px; text-align: center;
 }
 .msg-system-pill svg { flex: none; }
+/* The visitor's place in the queue, under the line that says they wait. */
+.wy-queue { display: block; font-weight: 500; color: var(--wy-text); }
+.msg-system-pill:has(.wy-queue) { border-radius: var(--wy-radius-lg); }
 
 .msg-status-spinner {
   width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--wy-border);
@@ -1788,6 +1815,8 @@ a.wy-powered:hover { color: var(--wy-text); }
 
 /* ─── Knowledge Base ────────────────────────────────────────────────── */
 .kb-search-wrap { margin-bottom: 12px; }
+/* As wide as the rows under it. */
+.wy-kb-body > .kb-search-wrap { flex: none; margin: 0 -6px; }
 .kb-search {
   width: 100%; box-sizing: border-box; height: 40px; padding: 0 12px;
   border: 1px solid var(--wy-border); border-radius: var(--wy-radius-sm); background: var(--wy-card);

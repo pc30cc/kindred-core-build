@@ -34,6 +34,8 @@ export const WIDGET_SETTING_CAPABILITY: Record<string, string> = {
   store_raw_ip: 'widget_raw_ip_storage',
   show_team_avatars: 'widget_team_avatars',
   show_logo: 'widget_workspace_logo',
+  // The estimated reply time stands where the workspace's own note does.
+  reply_time_estimate_enabled: 'widget_reply_time_text',
 };
 
 /**
@@ -88,6 +90,8 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   position: { capability: 'widget_appearance', reset: 'bottom-right' },
   brand_name: { capability: 'widget_appearance', reset: null },
   widget_language: { capability: 'widget_appearance', reset: 'auto' },
+  // The home cards (migration 448): kept as stored, shown to nobody.
+  home_cards: { capability: 'widget_home_cards', reset: [] },
 };
 
 const MODULE_KEYS = new Set(['chat', 'knowledge_base', 'visitor_tracking']);
@@ -142,6 +146,7 @@ export const WIDGET_CAPABILITY_KEYS = [
   'widget_appearance',
   'widget_behavior',
   'widget_prechat_form',
+  'widget_home_cards',
   // Grants the workspace switch that may hide the powered-by footer. Never
   // mapped in WIDGET_SETTING_CAPABILITY: denial forces `show_powered_by` ON.
   'widget_powered_by_toggle',
@@ -301,9 +306,9 @@ export function applyWidgetEntitlementsToSettings<T extends Record<string, unkno
 }
 
 
-/** `{}`: an options object that sets nothing (the default of a jsonb options column). */
-function isEmptyObject(value: unknown): boolean {
-  return !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0;
+/** `{}` or `[]`: options or a list that set nothing (the default of a jsonb column). */
+function isEmptyJson(value: unknown): boolean {
+  return !!value && typeof value === 'object' && Object.keys(value).length === 0;
 }
 
 export interface PatchGuardResult {
@@ -340,7 +345,7 @@ export function guardWidgetSettingsPatch(
     if (!(column in patch)) continue;
     if (ent.features[def.capability] !== false) continue;
     const value = patch[column];
-    const isDefault = value === def.reset || value === null || value === '' || value === undefined || isEmptyObject(value);
+    const isDefault = value === def.reset || value === null || value === '' || value === undefined || isEmptyJson(value);
     if (!isDefault && !denied.includes(def.capability)) denied.push(def.capability);
   }
 

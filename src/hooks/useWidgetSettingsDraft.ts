@@ -16,7 +16,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/hooks/use-toast';
 import { useUpdateWidgetSettings, WidgetSettingsSaveError } from '@/hooks/useWidgetSettings';
+import { homeCardsEn } from '@/i18n/widgetHome';
 import type { WidgetSettings } from '@/types/models';
+import { HOME_CARD_LIMITS } from '../../shared/widgetHomeCards';
 
 export type WidgetSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
@@ -26,6 +28,8 @@ type Translate = ReturnType<typeof useTranslation>['t'];
 const FIELD_LABEL_KEYS: Record<string, string> = {
   brand_name: 'widgetPage.appearance.brandName',
   reply_time_text: 'widgetPage.preview.replyTimeLabel',
+  reply_time_estimate_enabled: 'replyEstimate.label',
+  home_cards: 'homeCards.title',
   welcome_message: 'widget.welcomeMessage',
   placeholder_text: 'widgetPage.preview.inputPlaceholder',
   fab_label: 'widgetPage.appearance.fabLabel',
@@ -52,6 +56,11 @@ export function widgetSaveErrorMessage(err: unknown, t: Translate): string {
   if (!e || e.code === 'network') return t(e ? 'widgetPage.save.errorNetwork' : 'widgetPage.save.errorGeneric');
   if (e.status === 401) return t('widgetPage.save.errorSession');
   if (e.code === 'plan_upgrade_required') return t('widgetPage.save.errorPlan');
+  if (e.code === 'home_cards_migration_required') return t('homeCards.errors.home_cards_migration_required');
+  if (e.code === 'reply_estimate_migration_required') return t('replyEstimate.migration');
+  if (e.code === 'invalid_home_cards' && Object.prototype.hasOwnProperty.call(homeCardsEn.problems, e.issues[0]?.message ?? '')) {
+    return t(`homeCards.problems.${e.issues[0].message}` as Parameters<Translate>[0], { max: HOME_CARD_LIMITS.cards });
+  }
   if (e.status === 400) {
     const field = e.issues[0]?.path.split('.')[0];
     const key = field ? FIELD_LABEL_KEYS[field] : undefined;

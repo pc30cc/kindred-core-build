@@ -422,7 +422,9 @@ export interface AiSection {
   /** The packs on offer; empty unless sellable. */
   packs: AiPack[];
   sellable: boolean;
-  reason: null | 'mode' | 'no_packs' | 'no_rate';
+  reason: null | 'mode' | 'plan' | 'no_packs' | 'no_rate';
+  /** False when the workspace's plan has no AI; missing from an older server. */
+  plan_has_ai?: boolean;
   can_manage?: boolean;
   /** "≈ N conversations" at this workspace's model and the profile in use; missing from an older server. */
   conversations?: {

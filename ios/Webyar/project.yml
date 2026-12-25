@@ -37,7 +37,7 @@ settings:
     # (server/services/push/teamCallRing.ts, TEAM_CALL_PUSH_STAMP_BUILDS), so
     # never upload a build below 6 again. Build 7 (2026-11-26): threads in
     # pages of 100 (#422) and the security fixes (#423). Build 8
-    # (2026-12-25, both brands): the repairs of that release.  Build 9
+    # (2026-12-25, both brands): the repairs of that release. Build 9
     # (2026-12-25): the "Send with AI" question names the AI service.
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "9"

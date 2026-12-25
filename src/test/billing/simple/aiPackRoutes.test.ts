@@ -32,6 +32,8 @@ const h = vi.hoisted(() => ({
   account: { workspace_id: '', currency: 'USD', balance_minor: 0 } as Record<string, unknown> | null,
   packs: {} as Record<string, unknown>,
   rate: 600_000 as number | null,
+  /** checkModuleAccess(ai_assistant): the plan has AI, has none, or cannot be read. */
+  ai: 'yes' as 'yes' | 'no' | 'unreadable',
   lots: [] as Lot[],
   ledgerLabel: null as unknown,
   /** rpc name → answer ({data} or {error}); billing_ai_wallet_rate answers h.rate. */
@@ -73,6 +75,13 @@ vi.mock('../../../../server/supabase.js', () => ({
       return h.rpcAnswer[name] ?? { data: null, error: { message: `unexpected rpc ${name}` } };
     },
   }),
+}));
+vi.mock('../../../../server/middleware/featureGating.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../server/middleware/featureGating.js')>()),
+  checkModuleAccess: async (_url: string, _key: string, ws: string, module: string) => {
+    if (ws !== WS || module !== 'ai_assistant') throw new Error(`unexpected module check ${ws} ${module}`);
+    return h.ai === 'unreadable' ? { allowed: false, reason: 'rpc_error' } : { allowed: h.ai === 'yes', reason: 'plan' };
+  },
 }));
 vi.mock('../../../../server/services/ai-billing/mode.js', () => ({ getBillingMode: async () => h.mode }));
 vi.mock('../../../../server/services/billing/index.js', () => ({
@@ -186,6 +195,7 @@ beforeEach(() => {
   h.account = { currency: 'USD', balance_minor: 2000 };
   h.packs = { USD: [SMALL, { ...BIG, active: false }, BIG], TRY: [{ id: 't', price_minor: 20_000, credit_minor: 20_000 }] };
   h.rate = 600_000;
+  h.ai = 'yes';
   h.lots = [];
   h.ledgerLabel = { en: 'Small' };
   h.rpcAnswer = {};
@@ -196,6 +206,19 @@ beforeEach(() => {
 });
 
 describe('GET /ai', () => {
+  it('a plan without AI is offered no pack; the credit it holds is still shown', async () => {
+    h.ai = 'no';
+    h.lots = [{ source_type: 'PURCHASED', remaining_amount: 600_000, reserved_amount: 0, expires_at: null }];
+    expect((await call('GET', '/ai')).json).toMatchObject({
+      plan_has_ai: false, packs: [], sellable: false, reason: 'plan', wallet: { available: 600_000 }, display: { purchased_remaining_minor: 100 },
+    });
+  });
+
+  it('a plan that cannot be read keeps the card as on a plan with AI', async () => {
+    h.ai = 'unreadable';
+    expect((await call('GET', '/ai')).json).toMatchObject({ plan_has_ai: true, sellable: true, reason: null });
+  });
+
   it('shows the wallet in the account currency, rounded down, and the active packs', async () => {
     const future = new Date(Date.now() + 10 * 86_400_000).toISOString();
     const sooner = new Date(Date.now() + 3 * 86_400_000).toISOString();
@@ -219,6 +242,7 @@ describe('GET /ai', () => {
       packs: [{ ...SMALL, active: true }, { ...BIG, active: true }],
       sellable: true,
       reason: null,
+      plan_has_ai: true,
       can_manage: true,
       // No priced model here, so the fixed fallback (7000 Rial since
       // 2026-12-17): 7000 / 600,000 = 1.1667 cents a conversation,
@@ -307,6 +331,19 @@ describe('POST /ai-pack', () => {
     h.mode = 'METER_ONLY';
     const res = await call('POST', '/ai-pack', body());
     expect(res).toMatchObject({ status: 409, json: { error: 'AI_PACKS_UNAVAILABLE' } });
+    expect(rpcNames()).not.toContain('billing_account_buy_ai_pack');
+  });
+
+  it('a plan without AI cannot buy a pack: 409 with the section as it is, nothing bought', async () => {
+    h.ai = 'no';
+    const res = await call('POST', '/ai-pack', body());
+    expect(res).toMatchObject({ status: 409, json: { error: 'AI_PACK_PLAN_REQUIRED', details: { section: { plan_has_ai: false, packs: [], reason: 'plan' } } } });
+    expect(rpcNames()).not.toContain('billing_account_buy_ai_pack');
+  });
+
+  it('a plan that cannot be read sells nothing until it can', async () => {
+    h.ai = 'unreadable';
+    expect(await call('POST', '/ai-pack', body())).toMatchObject({ status: 409, json: { error: 'AI_PACKS_UNAVAILABLE' } });
     expect(rpcNames()).not.toContain('billing_account_buy_ai_pack');
   });
 
@@ -407,6 +444,9 @@ describe('POST /checkout with purpose ai_pack', () => {
     h.mode = 'METER_ONLY';
     expect((await call('POST', '/checkout', body())).json).toMatchObject({ error: 'AI_PACKS_UNAVAILABLE' });
     h.mode = 'ENFORCED';
+    h.ai = 'no';
+    expect((await call('POST', '/checkout', body())).json).toMatchObject({ error: 'AI_PACK_PLAN_REQUIRED' });
+    h.ai = 'yes';
     expect((await call('POST', '/checkout', body({ currency: 'TRY' }))).json).toMatchObject({ error: 'CURRENCY_CHANGED' });
     expect(h.createPayment).not.toHaveBeenCalled();
   });

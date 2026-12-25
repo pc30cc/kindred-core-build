@@ -13,6 +13,11 @@
  * page sends the price it showed, and a pack changed meanwhile is refused
  * (QUOTE_CHANGED) with the card as it is now.
  *
+ * On a plan without AI (plan_has_ai false) no pack is offered, since its
+ * credit could not be used: whoever manages billing gets a short card that
+ * opens the plans on their AI tab. Credit already held is shown, with a line
+ * that it is kept until the plan has AI again.
+ *
  * "≈ N conversations" (the wallet now and each pack) and the cost of one
  * conversation always follow the workspace's model, as the server estimates
  * them (server/services/ai/conversationPricing.ts: the model at the profile
@@ -36,7 +41,7 @@ import { accountErrorText, aiSectionOf, newPurchaseKey } from './accountUi';
 import { TLatin } from '@/features/aiModels/shared';
 
 /** Refusals after which the card shows what is on offer now. */
-const REDRAW = new Set(['QUOTE_CHANGED', 'AI_PACK_NOT_AVAILABLE', 'AI_PACKS_UNAVAILABLE', 'AI_CREDIT_UNAVAILABLE']);
+const REDRAW = new Set(['QUOTE_CHANGED', 'AI_PACK_NOT_AVAILABLE', 'AI_PACK_PLAN_REQUIRED', 'AI_PACKS_UNAVAILABLE', 'AI_CREDIT_UNAVAILABLE']);
 
 type Chosen = { pack: AiPack; key: string; online: boolean };
 
@@ -76,6 +81,7 @@ export default function AiCreditCard({
   locked = false,
   onChanged,
   onPayOnline,
+  onSeeAiPlans,
 }: {
   workspaceId: string;
   /** The account: its balance (what a pack is paid from) and whether this member can buy. */
@@ -87,6 +93,8 @@ export default function AiCreditCard({
   /** A pack was bought: the page reloads the balance and the history. */
   onChanged: () => void;
   onPayOnline: (request: PayOnlineRequest) => void;
+  /** Opens the plans on the ones with AI. */
+  onSeeAiPlans?: () => void;
 }) {
   const { t, locale } = useTranslation();
   const [section, setSection] = useState<AiSection | null>(null);
@@ -120,7 +128,9 @@ export default function AiCreditCard({
   const amount = (minor: number) => money(minor, locale, currency);
   const display = section.display;
   const packs = view.can_manage && section.sellable && display ? section.packs : [];
-  const conv = section.conversations ?? null;
+  const noAi = section.plan_has_ai === false;
+  // What the credit would answer means nothing while the plan has no AI.
+  const conv = noAi ? null : section.conversations ?? null;
   const count = (n: number) => localNumber(n, locale);
   const nameOf = (pack: AiPack) => packLabel(pack, locale, t('billing.account.ai.packCredit', { credit: amount(pack.credit_minor) }));
 
@@ -190,6 +200,30 @@ export default function AiCreditCard({
   const shortfall = pack ? Math.max(pack.price_minor - view.balance_minor, 0) : 0;
   const online = Boolean(chosen && (chosen.online || shortfall > 0));
 
+  const seePlans = noAi && view.can_manage && onSeeAiPlans && (
+    <Button variant="outline" onClick={onSeeAiPlans} disabled={locked} data-testid="ai-see-plans">
+      {t('billing.account.ai.seePlans')}
+    </Button>
+  );
+
+  if (noAi && section.wallet.available <= 0) {
+    if (!seePlans) return null;
+    return (
+      <Card data-testid="ai-plan-card">
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-6">
+          <div className="min-w-0 space-y-1">
+            <p className="flex items-center gap-2 text-sm font-medium text-foreground">
+              <Sparkles className="h-4 w-4" aria-hidden />
+              {t('billing.account.ai.noAiTitle')}
+            </p>
+            <p className="text-sm text-muted-foreground">{t('billing.account.ai.noAiBody')}</p>
+          </div>
+          {seePlans}
+        </CardContent>
+      </Card>
+    );
+  }
+
   return (
     <Card data-testid="ai-credit-card">
       <CardHeader className="pb-2">
@@ -202,7 +236,7 @@ export default function AiCreditCard({
             <CardTitle className="text-3xl tabular-nums" data-testid="ai-available">
               {amount(display.available_minor)}
             </CardTitle>
-            <p className="text-xs text-muted-foreground">{t('billing.account.ai.available')}</p>
+            <p className="text-xs text-muted-foreground">{t(noAi ? 'billing.account.ai.held' : 'billing.account.ai.available')}</p>
             {conv && (
               <p className="text-xs text-muted-foreground" data-testid="ai-conversations">
                 {conv.model
@@ -244,6 +278,13 @@ export default function AiCreditCard({
               {t('billing.account.ai.purchasedPart', { amount: amount(display.purchased_remaining_minor) })}
             </li>
           </ul>
+        )}
+
+        {noAi && (
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground" data-testid="ai-credit-kept">{t('billing.account.ai.keptWithoutAi')}</p>
+            {seePlans}
+          </div>
         )}
 
         {packs.length > 0 && (

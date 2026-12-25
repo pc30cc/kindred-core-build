@@ -29,7 +29,7 @@ import { toast } from '@/lib/toast';
 import { accountErrorText, billingReturnOrigin, followCheckout, isCryptoGateway } from './accountUi';
 
 /** Refusals of an AI pack's checkout after which the page reloads (the pack, the mode or the balance changed). */
-const AI_PACK_STALE = ['QUOTE_CHANGED', 'AI_PACK_NOT_AVAILABLE', 'AI_PACKS_UNAVAILABLE', 'AI_CREDIT_UNAVAILABLE', 'BALANCE_SUFFICIENT'];
+const AI_PACK_STALE = ['QUOTE_CHANGED', 'AI_PACK_NOT_AVAILABLE', 'AI_PACK_PLAN_REQUIRED', 'AI_PACKS_UNAVAILABLE', 'AI_CREDIT_UNAVAILABLE', 'BALANCE_SUFFICIENT'];
 
 /** Refusals of a renewal's checkout that mean the page's figures are old (the price, the balance, the plan or the period changed). */
 const RENEWAL_STALE = ['QUOTE_CHANGED', 'BALANCE_SUFFICIENT', 'ALREADY_RENEWED', 'NO_PAID_PLAN', 'RENEWAL_TO_FREE', 'PLAN_PRICE_UNAVAILABLE'];

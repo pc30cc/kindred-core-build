@@ -38,6 +38,7 @@ const api = {
   setAutoRenew: vi.fn(),
   checkout: vi.fn(),
   chargeCardUpgrade: vi.fn(),
+  ai: vi.fn(),
   updateCard: vi.fn(),
   removeCard: vi.fn(),
 };
@@ -175,6 +176,29 @@ describe('the plan picker\'s tabs', () => {
     } finally {
       Element.prototype.scrollIntoView = before;
     }
+  });
+
+  it('from the AI card of a plan without AI, opens on the Human + AI tab', async () => {
+    api.ai.mockResolvedValue({
+      mode: 'ENFORCED', currency: 'USD', rate_available: true, plan_has_ai: false, packs: [], sellable: false, reason: 'plan',
+      wallet: { available: 0, reserved: 0, plan_remaining: 0, purchased_remaining: 0 },
+      display: { available_minor: 0, plan_remaining_minor: 0, purchased_remaining_minor: 0 }, plan_expires_at: null,
+    });
+    api.plans.mockResolvedValue({
+      currency: 'USD',
+      plans: PLANS.map((p) => (p.id === 'biz' ? { ...p, pricing_group: 'human_ai' } : p)),
+    });
+    renderPage();
+    fireEvent.click(await screen.findByTestId('ai-see-plans'));
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByTestId('plan-group-tab-human_ai')).toHaveAttribute('data-state', 'active'));
+    expect(within(dialog).getByTestId('plan-option-biz')).toBeInTheDocument();
+    // The page's own button opens where it did before.
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByText('billing.account.plan.change'));
+    const again = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(again).getByTestId('plan-group-tab-human')).toHaveAttribute('data-state', 'active'));
   });
 
   it('shows the Most popular badge on the plans the Super Admin marked', async () => {

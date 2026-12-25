@@ -771,6 +771,12 @@ spent first.
   currency, and stays once saved; an Iranian price is whole Toman (a multiple
   of 10 Rial). None are seeded: until Super Admin saves packs, none are
   offered.
+- **Who may buy.** Only a workspace whose plan has AI (module `ai_assistant`,
+  overrides included; owner, 2026-12-25): without it `GET /ai` answers
+  `plan_has_ai: false` with no packs, and buying or paying for one answers 409
+  `AI_PACK_PLAN_REQUIRED`. The page then shows a short card that opens the plans
+  on the AI tab, or the credit already held as kept. A payment that settles
+  after the plan changed still delivers its pack.
 - **When they are sold.** Only while AI billing is `ENFORCED` (in
   `METER_ONLY` credit blocks nothing, so selling it would mislead; the
   billing page hides the AI card), and only with an exchange rate for the

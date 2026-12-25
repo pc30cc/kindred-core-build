@@ -79,7 +79,7 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
   const [page, setPage] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [topup, setTopup] = useState<{ open: boolean; amountMinor: number | null }>({ open: false, amountMinor: null });
-  const [picker, setPicker] = useState<{ open: boolean; preselect: PlanPreselect | null }>({ open: false, preselect: null });
+  const [picker, setPicker] = useState<{ open: boolean; preselect: PlanPreselect | null; openOn?: 'human_ai' }>({ open: false, preselect: null });
   const [payOnline, setPayOnline] = useState<PayOnlineRequest | null>(null);
   const [ret, setRet] = useState<Return | null>(null);
   const [cardRet, setCardRet] = useState<CardReturn | null>(null);
@@ -413,6 +413,7 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
         locked={switchingCurrency}
         onChanged={changed}
         onPayOnline={setPayOnline}
+        onSeeAiPlans={() => setPicker({ open: true, preselect: null, openOn: 'human_ai' })}
       />
 
       <BillingProfileCard
@@ -528,6 +529,7 @@ export default function AccountBillingPage({ workspaceId, slug }: { workspaceId:
         open={picker.open}
         onOpenChange={(open) => setPicker((v) => ({ ...v, open }))}
         preselect={picker.preselect}
+        openOn={picker.openOn ?? null}
         workspaceId={workspaceId}
         view={view}
         onDone={changed}

@@ -305,6 +305,10 @@ export type OperatorEventKind =
   // names. The native apps tolerate a kind they do not know: iOS re-reads its
   // lists, Windows wakes its poll.
   | 'conversation_seen'
+  // A conversation's translation settings changed (services/translation/
+  // settings.ts; TRANSLATION_SETTINGS_EVENT): the open threads read them
+  // again. Operators only, ids only.
+  | 'translation_settings_changed'
   // A call on a conversation ended (services/calls/endSession.ts): its
   // session id, who ended it and how long it lasted; the widget reads it too
   // (WIDGET_EVENT_FIELDS).

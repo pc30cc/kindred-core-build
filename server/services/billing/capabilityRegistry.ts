@@ -144,6 +144,12 @@ export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
   // (shared/aiModelChoice.ts); without it a saved choice is kept but never
   // used. Plan-only, never overridden per workspace.
   { key: 'ai_model_choice',       type: 'feature', label: 'Choose the AI model',    group: 'ai',       description: 'The workspace\'s owner and admins choose which AI model answers, among the models the platform offers to workspaces; the platform falls back automatically when it does not answer. Bounded by the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 50 },
+  // Two-way translation of website conversations (docs/visitor-widget/P2B.md).
+  // Off by default, so off on every plan until the Super Admin turns it on in
+  // one (no migration names it). With it on, whoever answers in the Inbox may
+  // turn it on for a conversation (shared/messageTranslation.ts); it spends
+  // the workspace's ordinary AI credit. Plan-only.
+  { key: 'ai_message_translation', type: 'feature', label: 'AI Message Translation', group: 'ai',      description: 'Operators read visitors\' messages and answer them in their own language: website conversations are translated both ways, once an operator turns it on in a conversation. Uses the workspace\'s AI credit. Bounded by the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 60 },
   { key: 'priority_support',      type: 'feature', label: 'Priority Support',       group: 'support',  defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 10 },
   // RESERVED: there is no single sign-on; nothing reads the key.
   { key: 'sso',                   type: 'feature', label: 'SSO / SAML',             group: 'security', description: 'Reserved: there is no single sign-on yet, so this grants nothing. Kept because existing plans may set it.', defaultValue: false, planConfigurable: false, workspaceOverridable: false, userVisible: false, sortOrder: 10 },

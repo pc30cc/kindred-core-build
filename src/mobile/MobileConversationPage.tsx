@@ -21,6 +21,7 @@ import {
   Smile,
   Square,
   X,
+  Languages,
   CheckCircle2,
   Bot,
   Loader2,
@@ -59,6 +60,14 @@ import { FileOnTheWay, MessageAttachmentView } from '@/components/inbox/MessageA
 import { MessageText } from '@/components/inbox/MessageText';
 import { MissingFiles } from '@/components/inbox/MissingFiles';
 import { useReplyBox } from '@/components/inbox/replyBox';
+import { OutgoingPreview } from '@/components/inbox/translation/OutgoingPreview';
+import { ThreadTranslationBar, TranslateThreadButton } from '@/components/inbox/translation/ThreadTranslationBar';
+import { useOtherTexts } from '@/components/inbox/translation/bubbleText';
+import { TranslatedBubble, TranslateMessageButton } from '@/components/inbox/translation/TranslatedBubble';
+import { usePlanAccess } from '@/hooks/useEntitlements';
+import { useThreadTranslation } from '@/hooks/useThreadTranslation';
+import type { TakenTranslation } from '@/hooks/useOutgoingTranslation';
+import type { TranslationView } from '../../shared/messageTranslation';
 import type { MissingFile } from '../../shared/channels/missingFile';
 import { contactDisplayName, type ContactDisplayT } from '@/lib/contact-display';
 import { formatTime, formatDate } from '@/lib/date';
@@ -96,6 +105,7 @@ interface TimelineMessage {
   read_at?: string | null;
   metadata?: SystemMessageMeta | null;
   reactions?: MessageReaction[];
+  translation?: TranslationView | null;
 }
 
 /** The fields of a conversation this screen actually reads. */
@@ -148,7 +158,7 @@ export default function MobileConversationPage() {
     if (deleted) navigate(`/${slug}/inbox`, { replace: true });
   }, [deleted, navigate, slug]);
 
-  const { data: messages, isLoading, hasOlder, loadingOlder, loadOlder } = useConversationMessages(conversationId);
+  const { data: messages, isLoading, hasOlder, loadingOlder, loadOlder, translated: threadTranslated } = useConversationMessages(conversationId);
   const sendMessage = useSendMessage();
   const updateConversation = useUpdateConversation();
   const markSeen = useMarkConversationSeen();
@@ -292,14 +302,66 @@ export default function MobileConversationPage() {
     ? contactDisplayName(conversation.contacts, conversation.id, displayT, conversation.visitor_country_name, locale)
     : '';
 
+  // Translation, by the desktop inbox's rule: while it is on here, a reply is
+  // seen in the visitor's language first, and only then sent.
+  const plan = usePlanAccess(workspace?.id);
+  const translation = useThreadTranslation({
+    workspaceId: workspace?.id,
+    conversationId: conversationId ?? null,
+    conversation,
+    messages: messages as unknown as TimelineMessage[] | undefined,
+    translated: threadTranslated,
+    draftKey: composer.key,
+    draftText: draft,
+    plan,
+  });
+  const { outgoing } = translation;
+  const otherTexts = useOtherTexts();
+  const translates = translation.gate !== 'off' && !!draft.trim() && outgoing.draftState !== 'skipped';
+  const translationHolds = translates
+    && (translation.gate === 'wait' || outgoing.draftState === 'translating' || outgoing.draftState === 'failed' || outgoing.taking);
+  const sendLabel = !translates ? t('inbox.send')
+    : t(translation.gate === 'wait' ? 'messageTranslation.preview.waiting'
+      : outgoing.draftState === 'ready' ? 'messageTranslation.preview.sendTranslation' : 'messageTranslation.preview.preview');
+
   const handleSend = async () => {
-    if (!conversationId || !workspace?.id || sendMessage.isPending || !composer.canSend) return;
-    const reply = takeReply({ name: name || t('inbox.visitor'), channel: conversation?.metadata?.channel });
-    if (!reply) return;
+    if (!conversationId || !workspace?.id || sendMessage.isPending || !composer.canSend || translationHolds) return;
+    if (translates) {
+      if (outgoing.draftState === 'none') void outgoing.preview();
+      else await sendTranslated();
+      return;
+    }
+    if (outgoing.draftState === 'skipped') outgoing.takeOriginal('draft');
+    await sendDraft();
+  };
+  const sendTranslated = async () => {
+    if (sendMessage.isPending || !composer.canSend) return;
+    const translated = await outgoing.takeForSend('draft');
+    if (translated) await sendDraft(translated);
+  };
+  const sendOriginal = async () => {
+    if (sendMessage.isPending || !composer.canSend) return;
+    if (outgoing.takeOriginal('draft')) await sendDraft();
+  };
+
+  /** What stands in the box, or its translation, is sent. */
+  const sendDraft = async (translated?: TakenTranslation) => {
+    if (!workspace?.id) return;
+    const reply = takeReply({ name: name || t('inbox.visitor'), channel: conversation?.metadata?.channel }, !!translated);
+    if (!reply) { translated?.putBack(); return; }
     // `mutateAsync`: heard also when the operator has left the screen. A
     // failure is `onFailed`'s to tell; the row is read again after either.
     const sent = await sendMessage
-      .mutateAsync({ ...reply, body: reply.body.trim(), workspaceId: workspace.id })
+      .mutateAsync({
+        ...reply,
+        body: reply.body.trim(),
+        ...(translated && {
+          body: translated.body,
+          translationId: translated.translationId,
+          onFailed: (error: unknown) => { reply.onFailed(error); translated.putBack(error); },
+        }),
+        workspaceId: workspace.id,
+      })
       .catch(() => null);
     if (sent?.attachment_unavailable) toast.error(t('inbox.attachNotSent'));
   };
@@ -371,6 +433,12 @@ export default function MobileConversationPage() {
 
         </button>
 
+        <TranslateThreadButton
+          key={conversationId}
+          translation={translation}
+          iconOnly
+          className="flex h-9 w-9 shrink-0 justify-center rounded-full p-0 text-primary active:bg-muted [&>svg]:h-[20px] [&>svg]:w-[20px]"
+        />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -413,6 +481,7 @@ export default function MobileConversationPage() {
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
+      <ThreadTranslationBar translation={translation} className="bg-card/95" />
 
       {/* Messages */}
       <div
@@ -463,6 +532,8 @@ export default function MobileConversationPage() {
             }
 
             const body = erasedMessageText(m, displayT) ?? m.body;
+            const said = { ...m, body };
+            const inbound = translation.inboundOf(said);
             const atts = m.attachments ?? (m.attachment ? [m.attachment] : []);
             return (
               <div key={m.id}>
@@ -499,10 +570,15 @@ export default function MobileConversationPage() {
                     <FileOnTheWay metadata={m.metadata} since={m.created_at} t={displayT} />
                     <MissingFiles files={m.missing_files} t={displayT} locale={locale} dir={dir as 'ltr' | 'rtl'} />
                     {body && (
-                      <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap text-[15px] leading-relaxed [overflow-wrap:anywhere]">
-                        <MessageText text={body} />
-                      </p>
+                      <TranslatedBubble message={said} inbound={inbound} other={otherTexts.has(m.id)} onToggle={() => otherTexts.toggle(m.id)}>
+                        {(text, written) => (
+                          <p {...written} data-latin-digits="" className="whitespace-pre-wrap text-[15px] leading-relaxed [overflow-wrap:anywhere]">
+                            <MessageText text={text} />
+                          </p>
+                        )}
+                      </TranslatedBubble>
                     )}
+                    <TranslateMessageButton inbound={inbound} withText className="mt-1 text-[11px] font-medium text-primary" />
                     <span className="mt-1 flex items-center justify-end gap-1 text-[11px] text-muted-foreground">
                       {formatTime(m.created_at)}
                       {isOutbound && !isReplyUndelivered(m.metadata) &&
@@ -572,7 +648,7 @@ export default function MobileConversationPage() {
                 <button
                   type="button"
                   onClick={handleSend}
-                  disabled={!canSend || sendMessage.isPending}
+                  disabled={!canSend || sendMessage.isPending || translationHolds}
                   className={cn(
                     'flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-all active:scale-95',
                     canSend
@@ -581,7 +657,7 @@ export default function MobileConversationPage() {
                   )}
                 >
                   <Send className="h-3.5 w-3.5 rtl:-scale-x-100" />
-                  {t('inbox.send')}
+                  {sendLabel}
                 </button>
               </div>
             </div>
@@ -604,6 +680,15 @@ export default function MobileConversationPage() {
             : 'calc(2px + max(0px, env(safe-area-inset-bottom) - var(--kb-inset, 0px)))',
         }}
       >
+        <OutgoingPreview
+          translation={translation}
+          disabled={sendMessage.isPending || !composer.canSend}
+          // A tap leaves the on-screen keyboard as it was.
+          onUsed={(byKeyboard) => { if (byKeyboard) textRef.current?.focus(); }}
+          onSendTranslation={() => { void sendTranslated(); }}
+          onSendOriginal={() => { void sendOriginal(); }}
+          className="mx-2 mb-0 mt-2"
+        />
         {recorder.recording ? (
           <div className="flex items-center gap-2 px-2 pt-1.5">
             <button
@@ -669,6 +754,7 @@ export default function MobileConversationPage() {
               <textarea
                 ref={textRef}
                 value={draft}
+                dir={translation.gate === 'on' && draft ? 'auto' : undefined}
                 onFocus={() => setEmojiOpen(false)}
                 onChange={(e) => setDraft(e.target.value)}
                 rows={1}
@@ -695,8 +781,8 @@ export default function MobileConversationPage() {
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={!canSend || sendMessage.isPending}
-                aria-label={t('inbox.send')}
+                disabled={!canSend || sendMessage.isPending || translationHolds}
+                aria-label={sendLabel}
                 className={cn(
                   'flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all active:scale-90',
                   canSend
@@ -706,6 +792,8 @@ export default function MobileConversationPage() {
               >
                 {sendMessage.isPending ? (
                   <Loader2 className="h-[18px] w-[18px] animate-spin" />
+                ) : translates && outgoing.draftState === 'none' ? (
+                  <Languages className="h-[18px] w-[18px]" />
                 ) : (
                   <Send className="h-[18px] w-[18px] rtl:-scale-x-100" />
                 )}

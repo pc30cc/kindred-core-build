@@ -487,7 +487,8 @@ async function anonymizeCalls(
  * Step 3b: what the AI kept of the conversations. A run stays for the counts
  * and its cost, without the question, the answer and its details; drafts,
  * guidance, learning suggestions and the operators' assist runs (their
- * feedback with them) quote the conversation and go.
+ * feedback with them) quote the conversation and go, and so do its messages'
+ * translations, with the operators' own words behind the sent ones.
  */
 async function anonymizeAiTexts(
   sb: ReturnType<typeof getServiceClient>,
@@ -513,7 +514,7 @@ async function anonymizeAiTexts(
       summary.ai_runs_anonymized += ids.length;
     }
   });
-  for (const table of ['ai_agent_suggestions', 'ai_agent_guidance_requests', 'ai_agent_guidance', 'ai_agent_learning_candidates', 'ai_operator_assist_runs']) {
+  for (const table of ['ai_agent_suggestions', 'ai_agent_guidance_requests', 'ai_agent_guidance', 'ai_agent_learning_candidates', 'ai_operator_assist_runs', 'message_translations']) {
     for (const ids of slices(conversationIds)) {
       const { data, error } = await sb.from(table).delete().eq('workspace_id', wsId).in('conversation_id', ids).select('id');
       check(`deleting ${table}`, error);
@@ -525,6 +526,11 @@ async function anonymizeAiTexts(
     const { data, error } = await sb.from('ai_agent_reply_now_claims').delete().eq('workspace_id', wsId).in('conversation_id', ids).select('claim_key');
     check('deleting ai_agent_reply_now_claims', error);
     summary.ai_texts_deleted += data?.length || 0;
+  }
+  // Which language the visitor writes in (keyed by its conversation).
+  for (const ids of slices(conversationIds)) {
+    const { error } = await sb.from('conversation_translation_settings').delete().eq('workspace_id', wsId).in('conversation_id', ids);
+    check('deleting conversation_translation_settings', error);
   }
 }
 

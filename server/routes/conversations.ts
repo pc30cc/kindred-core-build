@@ -129,6 +129,9 @@ import { operatorLocale } from '../services/operatorLocale.js';
 import { attachmentPreviewKind } from '../services/attachmentPreviewKind.js';
 import { readListSummaries } from '../services/conversationListSummaries.js';
 import { missingFileFields, operatorSystemText, withOperatorSystemBody, withoutPlaceholderNames } from '../services/operatorSystemText.js';
+import { readMessagesTranslations } from '../services/translation/read.js';
+import { bindReplay, bindToMessage, releaseReservation, reserveForSend, writeWasRefused } from '../services/translation/send.js';
+import { translationView } from '../services/translation/store.js';
 import { coalesce } from '../lib/inflight.js';
 import { beforeRow, parseThreadBefore } from '../lib/threadCursor.js';
 import { onSupportConversationChanged, onTeamReply } from '../services/platformSupport/service.js';
@@ -170,9 +173,18 @@ const sendMessageSchema = z.object({
   client_message_id: z.string().min(8).max(64).optional(),
   /** The message this one answers, from the same conversation (shown as a quote). */
   reply_to_message_id: z.string().uuid().nullable().optional(),
+  /**
+   * The stored translation this reply is (routes/ai-agent/translation.ts):
+   * `body` is its text, what the visitor reads. Never translated here; without
+   * the field a send is an ordinary one.
+   */
+  translation: z.object({ id: z.string().uuid() }).optional(),
 }).refine(
   d => (d.body && d.body.trim().length > 0) || !!d.attachment_id,
   { message: 'body or attachment_id required' }
+).refine(
+  d => !d.translation || !!d.client_message_id,
+  { message: 'client_message_id required with translation', path: ['client_message_id'] }
 );
 
 
@@ -532,6 +544,32 @@ conversationsRouter.post('/send-message', async (req, res) => {
       replyTo = quoted.id;
     }
 
+    // A translated reply takes its stored translation before anything is
+    // written (services/translation/send.ts): nothing goes out that is not
+    // exactly what the operator saw, and no translation goes out twice. A
+    // replay's message is there already: only its tie may be missing. A send
+    // whose key is on a message with other words is no replay (its first answer
+    // was lost, and the translation changed since): it is told, not dropped.
+    const translated = parsed.data.translation && clientMessageId ? { id: parsed.data.translation.id, clientMessageId } : null;
+    const otherWordsSent = () => !!translated && duplicate && (inserted as { body?: string | null } | null)?.body !== messageBody;
+    const ALREADY_SENT = { error: 'translation_already_sent', code: 'translation_already_sent' };
+    if (otherWordsSent()) return res.status(409).json(ALREADY_SENT);
+    let translation: ReturnType<typeof translationView> | null = null;
+    if (translated && !duplicate) {
+      if (!isWidgetChannel((conv as { channel?: string | null }).channel)) {
+        return res.status(409).json({ error: 'translation_channel_unsupported', code: 'translation_channel_unsupported' });
+      }
+      const reserved = await reserveForSend(config, {
+        ...translated,
+        workspaceId: conv.workspace_id,
+        conversationId: conv.id,
+        userId: auth.userId,
+        body: messageBody,
+      });
+      if (reserved.ok === false) return res.status(reserved.status).json({ error: reserved.code, code: reserved.code });
+      translation = translationView(reserved.row);
+    }
+
     // The visitor reads "X joined" right before X's first message after the
     // AI (operatorReplyJoin.ts): the check, that line and the reply run
     // under the conversation's lock, so two messages sent at once write one
@@ -562,17 +600,24 @@ conversationsRouter.post('/send-message', async (req, res) => {
           .select(MESSAGE_COLUMNS)
           .single();
         if (insErr || !row) {
-          // Lost the race against a concurrent replay of the same key.
-          if (clientMessageId && /duplicate key|23505/i.test(insErr?.message || '')) {
+          // Lost the race against a concurrent replay of the same key. Or, for
+          // a translated reply, only the insert's answer was lost: the message
+          // is this request's own, and everything after it is still to be done.
+          const raced = /duplicate key|23505/i.test(insErr?.message || '');
+          const unsure = !!translated && !raced && !writeWasRefused(insErr);
+          if (clientMessageId && (raced || unsure)) {
             const { data: prior } = await sb
               .from('conversation_messages')
               .select(MESSAGE_COLUMNS)
               .eq('conversation_id', parsed.data.conversation_id)
               .filter('metadata->>client_message_id', 'eq', clientMessageId)
               .maybeSingle();
-            if (prior) { inserted = prior; duplicate = true; }
+            if (prior) { inserted = prior; duplicate = raced; }
           }
           if (!inserted) {
+            // Not known to have failed: it keeps its key, for this send's own
+            // retry; another send gets it a minute later (heldByAnother).
+            if (translated && !unsure) await releaseReservation(config, translated);
             // No reply, so no line announcing it.
             if (join) await dropReplyJoin(config, join.id);
             return res.status(500).json({ error: insErr?.message || 'Insert failed' });
@@ -586,6 +631,10 @@ conversationsRouter.post('/send-message', async (req, res) => {
       if (duplicate && join) {
         await dropReplyJoin(config, join.id);
         join = null;
+      }
+      if (translated && otherWordsSent()) {
+        await releaseReservation(config, translated);
+        return res.status(409).json(ALREADY_SENT);
       }
 
       // Phase 2 — Bind the file the message names to it and to this conversation:
@@ -643,6 +692,11 @@ conversationsRouter.post('/send-message', async (req, res) => {
       }
     } finally {
       releaseReplyLock?.();
+    }
+    if (translated && inserted?.id) {
+      const tie = { ...translated, conversationId: conv.id, messageId: inserted.id };
+      if (duplicate) await bindReplay(config, { ...tie, workspaceId: conv.workspace_id, userId: auth.userId, body: messageBody });
+      else await bindToMessage(config, tie);
     }
     // Awaited, so the line reaches the visitor before the reply's publish below.
     if (join) {
@@ -839,7 +893,8 @@ conversationsRouter.post('/send-message', async (req, res) => {
 
     // AI Agent — learning candidate v1. Pair this operator reply with the
     // visitor's last question if the AI recently bailed out. Best-effort.
-    if (!told && inserted?.id && (parsed.data.body || '').trim().length > 0) {
+    // Not of a translated reply: the pair would be in two languages.
+    if (!told && !translated && inserted?.id && (parsed.data.body || '').trim().length > 0) {
       void maybeCreateLearningCandidateFromOperatorReply(config, {
         workspaceId: parsed.data.workspace_id,
         conversationId: parsed.data.conversation_id,
@@ -873,7 +928,9 @@ conversationsRouter.post('/send-message', async (req, res) => {
 
     return res.json({
       ok: true,
-      message: enriched,
+      // The operator's own words behind a translated reply: for this answer
+      // only, never in the event above.
+      message: translation ? { ...enriched, translation } : enriched,
       duplicate,
       // The text was sent and its file was not (it can no longer be sent).
       ...(!duplicate && parsed.data.attachment_id && !attachmentBound ? { attachment_unavailable: true } : {}),
@@ -2578,6 +2635,11 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
     const reactionsP: Promise<ConversationReactions | null> = widgetThread && ids.size
       ? readMessagesReactions(sb, conversationId, ids, { type: 'operator', userId: auth.userId })
       : Promise.resolve(null);
+    // What this member reads instead of, or behind, a message (a website
+    // conversation somebody turned translation on for).
+    const translationsP = widgetThread
+      ? readMessagesTranslations(config, { conversationId, userId: auth.userId, messages })
+      : null;
     const attMap: Record<string, MessageAttachment> = {};
     // A single inbound channel message can carry SEVERAL media parts
     // (WhatsApp album, Telegram document + caption, …) so this is a list.
@@ -2639,7 +2701,7 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
       ? await resolveWorkspaceAgentLogoUrl(config, conv.workspace_id).catch(() => null)
       : null;
 
-    const [reactions, reactionsShown, readerLocale, channelOff] = await Promise.all([reactionsP, reactionsShownP, readerLocaleP, channelOffP]);
+    const [reactions, reactionsShown, readerLocale, channelOff, translations] = await Promise.all([reactionsP, reactionsShownP, readerLocaleP, channelOffP, translationsP]);
     const canReact = reactionsShown && !!reactions?.ready;
 
     const enriched = messages.map((m) => {
@@ -2652,6 +2714,7 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
       }
       const prof = m.sender_id ? senderMap[m.sender_id] : null;
       const reacted = m.id ? reactions?.byMessage.get(m.id) : undefined;
+      const translation = m.id ? translations?.byMessage.get(m.id) : undefined;
       // A system row's stored body is English; it goes out written in this
       // operator's language for a client that prints `body` (an installed
       // native app without the kind). `metadata` keeps the stored values,
@@ -2671,6 +2734,7 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
         // reactions changed, and none means none now).
         ...(reacted && reacted.length ? { reactions: reacted } : {}),
         ...(canReact && reactableByOperator(m) ? { can_react: true } : {}),
+        ...(translation ? { translation } : {}),
       };
     });
 
@@ -2678,8 +2742,10 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
     // `sync` is new: older clients ignore it. `cursor` is null until the database has
     // `updated_at` (then the client simply keeps reading in full).
     // `older` is new too: the page before this one, null at the thread's
-    // start or on a delta read.
-    return res.json({ messages: enriched, sync: { mode: syncMode, cursor: syncCursor }, older, ...(channelOff ? { channel_disconnected: true } : {}) });
+    // start or on a delta read. `translation_on`: only where an operator
+    // turned translation on (null: that could not be read), so that a panel
+    // knows it with the thread, whatever else it could not read.
+    return res.json({ messages: enriched, sync: { mode: syncMode, cursor: syncCursor }, older, ...(channelOff ? { channel_disconnected: true } : {}), ...(translations && translations.on !== false ? { translation_on: translations.on } : {}) });
   } catch (err) {
     console.error('[conversations messages] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });

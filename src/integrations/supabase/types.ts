@@ -8710,6 +8710,57 @@ export type Database = {
         }
         Relationships: []
       }
+      conversation_translation_settings: {
+        Row: {
+          conversation_id: string
+          created_at: string
+          created_by: string | null
+          detected_visitor_language: string | null
+          enabled: boolean
+          updated_at: string
+          updated_by: string | null
+          visitor_language: string | null
+          workspace_id: string
+        }
+        Insert: {
+          conversation_id: string
+          created_at?: string
+          created_by?: string | null
+          detected_visitor_language?: string | null
+          enabled?: boolean
+          updated_at?: string
+          updated_by?: string | null
+          visitor_language?: string | null
+          workspace_id: string
+        }
+        Update: {
+          conversation_id?: string
+          created_at?: string
+          created_by?: string | null
+          detected_visitor_language?: string | null
+          enabled?: boolean
+          updated_at?: string
+          updated_by?: string | null
+          visitor_language?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "conversation_translation_settings_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: true
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conversation_translation_settings_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       conversations: {
         Row: {
           ai_state: string | null
@@ -10294,6 +10345,115 @@ export type Database = {
           web_analytics_enabled?: boolean
         }
         Relationships: []
+      }
+      message_translations: {
+        Row: {
+          attempt: number
+          conversation_id: string
+          corrected_text: string | null
+          created_at: string
+          created_by: string | null
+          direction: string
+          draft_id: string | null
+          error_code: string | null
+          id: string
+          lease_expires_at: string | null
+          lease_token: string | null
+          message_id: string | null
+          operation_key: string
+          requested_source_language: string | null
+          send_key: string | null
+          send_key_at: string | null
+          skip_reason: string | null
+          source_hash: string
+          source_language: string | null
+          source_text: string | null
+          status: string
+          target_language: string
+          translated_text: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          attempt?: number
+          conversation_id: string
+          corrected_text?: string | null
+          created_at?: string
+          created_by?: string | null
+          direction: string
+          draft_id?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          message_id?: string | null
+          operation_key: string
+          requested_source_language?: string | null
+          send_key?: string | null
+          send_key_at?: string | null
+          skip_reason?: string | null
+          source_hash: string
+          source_language?: string | null
+          source_text?: string | null
+          status?: string
+          target_language: string
+          translated_text?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          attempt?: number
+          conversation_id?: string
+          corrected_text?: string | null
+          created_at?: string
+          created_by?: string | null
+          direction?: string
+          draft_id?: string | null
+          error_code?: string | null
+          id?: string
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          message_id?: string | null
+          operation_key?: string
+          requested_source_language?: string | null
+          send_key?: string | null
+          send_key_at?: string | null
+          skip_reason?: string | null
+          source_hash?: string
+          source_language?: string | null
+          source_text?: string | null
+          status?: string
+          target_language?: string
+          translated_text?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_translations_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_translations_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "conversation_messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_translations_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       mobile_app_settings: {
         Row: {
@@ -11949,6 +12109,7 @@ export type Database = {
           ai_mode: string | null
           avatar_storage_key: string | null
           avatar_url: string | null
+          chat_reading_language: string | null
           company_name: string | null
           created_at: string | null
           email: string
@@ -11966,6 +12127,7 @@ export type Database = {
           ai_mode?: string | null
           avatar_storage_key?: string | null
           avatar_url?: string | null
+          chat_reading_language?: string | null
           company_name?: string | null
           created_at?: string | null
           email: string
@@ -11983,6 +12145,7 @@ export type Database = {
           ai_mode?: string | null
           avatar_storage_key?: string | null
           avatar_url?: string | null
+          chat_reading_language?: string | null
           company_name?: string | null
           created_at?: string | null
           email?: string
@@ -21078,6 +21241,19 @@ export type Database = {
           _visitor_id: string
           _workspace_id: string
         }
+        Returns: Json
+      }
+      message_translation_claim: {
+        Args: {
+          _lease_seconds?: number
+          _max_attempts?: number
+          _op: Json
+          _retry?: boolean
+        }
+        Returns: Json
+      }
+      message_translation_finish: {
+        Args: { _id: string; _lease_token: string; _result: Json }
         Returns: Json
       }
       normalize_domain: { Args: { _input: string }; Returns: string }

@@ -11,6 +11,9 @@ owner are in Persian.
 
 ## Resume here
 
+0. The owner's decisions of 2026-12-25 are in
+   `docs/visitor-widget/OWNER_DECISIONS.md`: binding, and they win over the brief.
+
 1. `git status`, `git log --oneline 1608381a..HEAD`, then the phase table.
 2. Continue with the first phase that is not "done"; its document in
    `docs/visitor-widget/` holds its contract, evidence and open points.
@@ -20,13 +23,38 @@ owner are in Persian.
 | Audit | done | first commit | "What existed" below |
 | P1 First impression | done locally, reviewed, not deployed | "Visitor widget P1" | "P1: state" below; `docs/visitor-widget/P1.md` |
 | P2A Languages | done locally, reviewed, not deployed | "Visitor widget P2A" | "P2A: state" below; `docs/visitor-widget/P2A.md` |
-| P2B Translation | not started | | |
+| P2B Translation | done locally, reviewed, not deployed | "Visitor widget P2B" | "P2B: state" below; `docs/visitor-widget/P2B.md` |
+| P2C Decisions on P1/P2A, quality | not started | | |
+| P2D Workspace content in several languages | not started | | |
+| P2E Multilingual AI and visitor mail | not started | | |
 | P3 Flows, forms, consent | not started | | |
 | P4 Storefront | not started | | |
 | P5 Tickets | not started | | |
 | P6 Menu, window, PDF, close | not started | | |
 | P7 Calls, screen share | not started | | |
 | P8 Integration, handoff | not started | | |
+
+## Decisions on the audits of the owner's message (P2C, P2D, P2E)
+
+P2C
+- Drop `usual`: no built-in unmeasured promise at all, no column and no control for it. An owner who wants a promise writes custom text (kept as today). t2's help button follows availability too.
+- Booking follows the audit; the callback step is P7.
+- Languages: preview is panel-only; all 17 new packs stay `review:"machine"`; the panel says so. Production lists unchanged.
+- Apply every pack correction of the packs audit (wrong meanings first), then rerun the packs check and the layout matrix.
+- Apply the four QA patches, and with language-lists.patch the `.filter(isPanelLocale)` change in BrandingPage.tsx in the same commit. Fix the four small display defects of the call center language settings and set assignment_mode='manual' in the queue-place spec. Look at the wrapped Russian/Ukrainian badge at 320 px.
+- Layout matrix: 320 and 768 px on every PR; full matrix on path changes, weekly, by hand.
+P2D
+- Outdated published text keeps being served with a mark for the owner; consent and flows fall back to the original.
+- One plan key `content_translation` for widget and help center, off by default. Server-rendered help pages/sitemap: later. A home card keeps one link. "Mark all as reviewed" exists, with one confirmation.
+- askModel becomes one shared function, never a copy.
+P2E
+- The AI's visitor languages = today's plus (Published and chosen by the workspace); same rule on both brands.
+- The understanding call is part of the turn's one billing run, only when the feature is on; no new price or allowance. Record its estimated cost for the owner's report.
+- Fact check applies only when the feature is effective, so today's answers are untouched.
+- No plan gets the key and no mail switch is turned on; both are in the owner's list.
+
+Complete unit suite on a still tree after P2B: 28,903 passed, 0 failed, 2,171
+skipped (the pg suites, run apart: 127 passed); typechecks clean.
 
 ## Local environment (what a fresh container needs)
 
@@ -74,7 +102,7 @@ failed only because that cluster was `SQL_ASCII` with collation `C`; on a
 7. A rich message always carries readable text in `body`, so older widgets,
    the phone apps and mail show something useful.
 
-Migration numbers: P1 448, P2 449 (languages) and 449b (translation), P3 450, P4 451, P5 452, P6 453, P7 454.
+Migration numbers: P1 448, P2 449 (languages) and 449b (translation), P2C 449c, P2D 449d, P2E 449e, P3 450, P4 451, P5 452, P6 453, P7 454.
 
 ## Decisions (safe defaults; the owner may change each)
 
@@ -186,3 +214,32 @@ reads them; a workspace's own welcome, topics and cards stay in the language
 they were written in; the AI and e-mails keep the site's languages (a picked
 one of those is followed); whether Turkish may take the wider layout too (a few
 words are 2 to 7 px too long at 320 px today, `P2A.md` section 13).
+
+## P2B: state
+
+Two-way translation of website conversations between a visitor and an operator,
+built and proven locally with a fake AI provider, not deployed. As built:
+`docs/visitor-widget/P2B.md`; migration `449b_message_translation.sql` goes
+before the code. Off until a plan has `ai_message_translation` (Super Admin →
+Plans → the plan → "AI Message Translation", module "AI Assistant" on) and an
+operator turns it on in a conversation (Inbox → its header → "Translate").
+
+| Check | Where |
+| --- | --- |
+| Both editions on a real server and database, the shipped widget in six templates, the panel at 1440, 390 and 320 px, the phone's thread | `e2e/messageTranslationFullStack.spec.ts` (CI job `full-stack-e2e`; about 2 minutes) |
+| One counted use per try, both billing modes, failover, two sends at once, a crash in between | the four P2B `*.pg.test.ts` files (P2B.md §12) |
+| Each review fix fails its test when taken out | 20 mutations, one at a time, 2026-12-25 |
+| `/config` unchanged | `src/test/widget/configBaseline.test.ts` |
+
+Sizes: the visitor's widget is unchanged (no file of `public/widget` or
+`public/call-widget` touched). The panel's Inbox chunk is 194.86 kB (51.82 kB
+gzip) with it; it has no budget.
+
+Decided while reviewing (safe defaults): what a reply quotes is not translated;
+a model's word that a text "is already in that language" counts only when it
+also gave the same text back; replies and visitors' messages have separate
+limits (120 each per member in 5 minutes); "Send original" after a translated
+send without an answer is a message of its own.
+
+Open questions for the owner: which plans get the key; a trial with the real
+model on a test workspace before that.

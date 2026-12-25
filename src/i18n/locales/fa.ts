@@ -3,6 +3,7 @@ import { widgetBridgeFa } from '../widgetBridge';
 import { widgetCatalogFa } from '../widgetCatalog';
 import { homeCardsFa, replyEstimateFa } from '../widgetHome';
 import { visitorLanguagesFa } from '../visitorLanguages';
+import { messageTranslationFa } from '../messageTranslation';
 import { adminAiModelsFa } from '../adminAiModels';
 import { adminCallsFa } from '../adminPages/calls';
 import { adminWidgetsFa } from '../adminPages/widgets';
@@ -28,6 +29,7 @@ const fa: TranslationKeys = {
   homeCards: homeCardsFa,
   replyEstimate: replyEstimateFa,
   visitorLanguages: visitorLanguagesFa,
+  messageTranslation: messageTranslationFa,
   adminAiModels: adminAiModelsFa,
   adminPages: {
     calls: adminCallsFa,
@@ -531,6 +533,7 @@ const fa: TranslationKeys = {
         ai_operator_assist: 'کمک هوشمند به اپراتور',
         ai_advanced_tools: 'ابزارهای پیشرفتهٔ هوش مصنوعی',
         ai_model_choice: 'انتخاب مدل هوش مصنوعی',
+        ai_message_translation: 'ترجمهٔ گفتگو با هوش مصنوعی',
         knowledge_base: 'پایگاه دانش', help_center: 'مرکز راهنما',
         call_center: 'مرکز تماس', call_recording: 'ضبط تماس', call_queue: 'صف تماس', voice_video: 'تماس صوتی و تصویری',
         team_calls: 'تماس با همکاران در پنل و اپ‌های موبایل',
@@ -1148,6 +1151,8 @@ const fa: TranslationKeys = {
       errNoVisitor: 'هنوز پیامی از بازدیدکننده در این گفتگو نیست.',
       errRateLimited: 'درخواست‌های زیادی ارسال شده است. کمی صبر کنید و دوباره تلاش کنید.',
       errNoCredit: 'اعتبار هوش مصنوعی این فضای کاری تمام شده است. مالک می‌تواند از صفحهٔ صورتحساب اعتبار اضافه کند.',
+      errNoPrice: 'این مدل هوش مصنوعی هنوز قیمت ندارد و نمی‌شود از آن استفاده کرد. لطفاً به پشتیبانی خبر بدهید.',
+      errInProgress: 'همین درخواست در حال انجام است. چند لحظه صبر کنید و دوباره تلاش کنید.',
       errGeneric: 'تولید پیشنهاد ممکن نشد: {{msg}}',
       noKnowledge: 'بدون استفاده از منبع دانش',
       notes: {
@@ -3916,6 +3921,7 @@ const fa: TranslationKeys = {
       operator_say_now: 'ارسال پیام اپراتور با هوش مصنوعی',
       ai_agent_topic_guard: 'تشخیص پرسش‌های خارج از موضوع',
       brand_radar_ai_visibility: 'دیده‌پذیری هوش مصنوعی در رادار برند',
+      message_translation: 'ترجمهٔ گفتگو (صندوق ورودی)',
     },
 
     status: 'وضعیت',

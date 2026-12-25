@@ -2,6 +2,7 @@ import { widgetBridgeEn } from '../widgetBridge';
 import { widgetCatalogEn } from '../widgetCatalog';
 import { homeCardsEn, replyEstimateEn } from '../widgetHome';
 import { visitorLanguagesEn } from '../visitorLanguages';
+import { messageTranslationEn } from '../messageTranslation';
 import { adminAiModelsEn } from '../adminAiModels';
 import { adminCallsEn } from '../adminPages/calls';
 import { adminWidgetsEn } from '../adminPages/widgets';
@@ -26,6 +27,7 @@ const en = {
   homeCards: homeCardsEn,
   replyEstimate: replyEstimateEn,
   visitorLanguages: visitorLanguagesEn,
+  messageTranslation: messageTranslationEn,
   adminAiModels: adminAiModelsEn,
   adminPages: {
     calls: adminCallsEn,
@@ -529,6 +531,7 @@ const en = {
         ai_operator_assist: 'AI operator assist',
         ai_advanced_tools: 'AI advanced tools',
         ai_model_choice: 'Choose the AI model',
+        ai_message_translation: 'AI message translation',
         knowledge_base: 'Knowledge base', help_center: 'Help center',
         call_center: 'Call center', call_recording: 'Call recording', call_queue: 'Call queue', voice_video: 'Voice & video calls',
         team_calls: 'Calls with colleagues in the panel and the phone apps',
@@ -1146,6 +1149,8 @@ const en = {
       errNoVisitor: 'No visitor message in this conversation yet.',
       errRateLimited: 'Too many AI Assist requests. Please wait a moment and try again.',
       errNoCredit: 'The workspace\'s AI credit is used up. The owner can add credit on the Billing page.',
+      errNoPrice: 'This AI model has no price yet, so it cannot be used. Please tell support.',
+      errInProgress: 'The same request is already on its way. Wait a moment and try again.',
       errGeneric: 'Could not generate a suggestion: {{msg}}',
       noKnowledge: 'No knowledge source used',
       notes: {
@@ -3934,6 +3939,7 @@ const en = {
       operator_say_now: 'Operator message sent through the AI',
       ai_agent_topic_guard: 'Off-topic guard',
       brand_radar_ai_visibility: 'Brand Radar AI visibility',
+      message_translation: 'Translating a conversation (Inbox)',
     },
 
     status: 'Status',

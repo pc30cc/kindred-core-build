@@ -22,6 +22,7 @@ import { composerDraftsEpoch, type TakenDraft } from '@/lib/composerDrafts';
 import { isAttachmentUnavailable, newClientMessageId } from '@/lib/conversations-api';
 import { isNativePlatform } from '@/lib/native';
 import { aiErrorIsKnown, aiErrorWords } from './aiErrorWords';
+import { isTranslationRefusal, translationErrorWords } from './translation/words';
 
 /** Core answers in JSON, a refusal too: a broken connection or a proxy's own page say nothing about the reply. */
 export const unanswered = (error: unknown): boolean =>
@@ -44,9 +45,9 @@ interface OutgoingReply extends Outgoing {
 }
 
 /** A suggestion waits in its card, not in the box: only the key of one that failed is kept, for as long as the drafts are. */
-const suggestions = { epoch: composerDraftsEpoch(), keys: new Map<string, string>() };
+const suggestions = { epoch: composerDraftsEpoch(), keys: new Map<string, { clientMessageId: string; translated: boolean }>() };
 
-function failedSuggestions(): Map<string, string> {
+function failedSuggestions(): typeof suggestions.keys {
   if (suggestions.epoch !== composerDraftsEpoch()) {
     suggestions.epoch = composerDraftsEpoch();
     suggestions.keys.clear();
@@ -57,7 +58,7 @@ function failedSuggestions(): Map<string, string> {
 /** Of `useComposerDraft`, or of `useDraftText` for the box of what the AI is told. */
 interface Draft {
   key: string | null;
-  take: () => TakenDraft | null;
+  take: (translated?: boolean) => TakenDraft | null;
 }
 
 /**
@@ -81,6 +82,7 @@ export function useReplyBox({ key, take }: Draft, conversationId: string | null 
   const reasonOf = (error: unknown, channel: Customer['channel']): string | undefined => {
     const code = error instanceof Error ? error.message : '';
     if (channel && code === 'plan_locked') return undefined;
+    if (isTranslationRefusal(code)) return translationErrorWords(t, code);
     return lockedReason(t, error) ?? (forAi && aiErrorIsKnown(code) ? aiErrorWords(t, error) : undefined);
   };
 
@@ -100,9 +102,12 @@ export function useReplyBox({ key, take }: Draft, conversationId: string | null 
     });
   };
 
-  /** What stands in the box, to be sent now; it leaves the box at once. Null while there is nothing to send. */
-  const takeReply = (to: Customer): OutgoingReply | null => {
-    const reply = conversationId ? take() : null;
+  /**
+   * What stands in the box, to be sent now; it leaves the box at once. Null
+   * while there is nothing to send. `translated`: its translation goes out.
+   */
+  const takeReply = (to: Customer, translated = false): OutgoingReply | null => {
+    const reply = conversationId ? take(translated) : null;
     if (!reply || !conversationId) return null;
     const session = composerDraftsEpoch();
     return {
@@ -125,10 +130,12 @@ export function useReplyBox({ key, take }: Draft, conversationId: string | null 
   };
 
   /** A suggestion, to be sent as it is; when it fails it is still in its card. */
-  const takeSuggestion = (body: string, to: Customer): Outgoing | null => {
+  const takeSuggestion = (body: string, to: Customer, translated = false): Outgoing | null => {
     if (!conversationId) return null;
     const id = `${key}/${body}`;
-    const clientMessageId = failedSuggestions().get(id) ?? newClientMessageId();
+    const failed = failedSuggestions().get(id);
+    // What goes out as written after its translation failed to is another message.
+    const clientMessageId = failed && !(failed.translated && !translated) ? failed.clientMessageId : newClientMessageId();
     failedSuggestions().delete(id);
     const session = composerDraftsEpoch();
     return {
@@ -138,7 +145,8 @@ export function useReplyBox({ key, take }: Draft, conversationId: string | null 
       clientMessageId,
       onFailed: (error) => {
         if (session !== composerDraftsEpoch()) return;
-        failedSuggestions().set(id, clientMessageId);
+        // Sent under this key before: sent again, it is a new message.
+        if (!(error instanceof Error && error.message === 'translation_already_sent')) failedSuggestions().set(id, { clientMessageId, translated });
         tell(error, to, []);
       },
     };

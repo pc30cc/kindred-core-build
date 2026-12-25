@@ -28,6 +28,8 @@ const WORDS: Record<string, TranslationKey> = {
   ai_allowance_exhausted: 'inbox.aiAssist.errNoCredit',
   no_credits: 'inbox.aiAssist.errNoCredit',
   rate_limited: 'inbox.aiAssist.errRateLimited',
+  billing_rate_not_configured: 'inbox.aiAssist.errNoPrice',
+  idempotency_conflict: 'inbox.aiAssist.errInProgress',
 };
 
 const own = (map: Record<string, TranslationKey>, code: string): TranslationKey | undefined =>

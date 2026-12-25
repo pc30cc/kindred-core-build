@@ -3,6 +3,7 @@ import { widgetBridgeTr } from '../widgetBridge';
 import { widgetCatalogTr } from '../widgetCatalog';
 import { homeCardsTr, replyEstimateTr } from '../widgetHome';
 import { visitorLanguagesTr } from '../visitorLanguages';
+import { messageTranslationTr } from '../messageTranslation';
 import { adminAiModelsTr } from '../adminAiModels';
 import { adminCallsTr } from '../adminPages/calls';
 import { adminWidgetsTr } from '../adminPages/widgets';
@@ -28,6 +29,7 @@ const tr: TranslationKeys = {
   homeCards: homeCardsTr,
   replyEstimate: replyEstimateTr,
   visitorLanguages: visitorLanguagesTr,
+  messageTranslation: messageTranslationTr,
   adminAiModels: adminAiModelsTr,
   adminPages: {
     calls: adminCallsTr,
@@ -531,6 +533,7 @@ const tr: TranslationKeys = {
         ai_operator_assist: 'YZ operatör desteği',
         ai_advanced_tools: 'YZ gelişmiş araçları',
         ai_model_choice: 'YZ modelini seçme',
+        ai_message_translation: 'YZ ile mesaj çevirisi',
         knowledge_base: 'Bilgi bankası', help_center: 'Yardım merkezi',
         call_center: 'Çağrı merkezi', call_recording: 'Çağrı kaydı', call_queue: 'Çağrı kuyruğu', voice_video: 'Sesli ve görüntülü arama',
         team_calls: 'Panelde ve mobil uygulamalarda iş arkadaşlarıyla arama',
@@ -1148,6 +1151,8 @@ const tr: TranslationKeys = {
       errNoVisitor: 'Bu sohbette henüz ziyaretçi mesajı yok.',
       errRateLimited: 'Çok fazla istek gönderildi. Lütfen biraz bekleyip tekrar deneyin.',
       errNoCredit: 'Çalışma alanının yapay zekâ kredisi bitti. Hesap sahibi Faturalama sayfasından kredi ekleyebilir.',
+      errNoPrice: 'Bu yapay zekâ modelinin henüz fiyatı yok, bu yüzden kullanılamıyor. Lütfen desteğe bildirin.',
+      errInProgress: 'Aynı istek zaten işleniyor. Biraz bekleyip tekrar deneyin.',
       errGeneric: 'Öneri oluşturulamadı: {{msg}}',
       noKnowledge: 'Bilgi kaynağı kullanılmadı',
       notes: {
@@ -3920,6 +3925,7 @@ const tr: TranslationKeys = {
       operator_say_now: 'Operatör mesajının AI ile gönderilmesi',
       ai_agent_topic_guard: 'Konu dışı soru denetimi',
       brand_radar_ai_visibility: 'Marka Radarı AI görünürlüğü',
+      message_translation: 'Sohbet çevirisi (Gelen kutusu)',
     },
 
     status: 'Durum',

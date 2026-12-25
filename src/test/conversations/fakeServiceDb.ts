@@ -48,6 +48,8 @@ export interface FakeServiceDb {
   honourOr?: boolean;
   /** Inserts into a table that answer this error, its reads and other writes going on. */
   failInserts?: Record<string, { code: string; message: string }>;
+  /** Inserts into a table that are stored and whose answer is lost: this error is what the caller gets. */
+  loseInserts?: Record<string, { code?: string; message: string }>;
   /** Updates of a table that fail before one goes through. */
   failUpdates?: Record<string, number>;
   /** Columns a table does not have yet (a database before their migration): a write naming one answers 42703. */
@@ -196,6 +198,8 @@ export function fakeServiceClient(db: FakeServiceDb) {
           db.inserts.push({ table, row });
           out.push({ ...row });
         }
+        const lost = mode === 'insert' ? db.loseInserts?.[table] : undefined;
+        if (lost) return { data: null, error: { details: null, ...lost } };
         return { data: returning ? out : null, error: null };
       }
       const rows = matching();

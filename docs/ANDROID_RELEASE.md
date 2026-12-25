@@ -6,13 +6,21 @@ made of things that fail late.
 
 ## Before the next release: what is already out (read first)
 
-Published copies, as of 2026-11-26:
+Published copies, as of 2026-12-25:
 
 | App | Where | Version | Signed with |
 |-----|-------|---------|-------------|
-| WebYar `com.webyar.ai` | `app.webyar.ai/downloads/Webyar-Android.apk` (since 2026-11-26) | 1.9.2, `versionCode` 32 | `webyar-release.jks` (cert SHA-256 `f1ed448f…b2160142`) |
-| WebYar `com.webyar.ai` | Cafe Bazaar (1.8 since 2026-11-04; the owner uploads each new file, 1.9.2 next) | 1.8, `versionCode` 29 | the same key |
-| RESPOK `com.respok.app` | `app.respok.app/downloads/RESPOK-Android.apk` only (not on Google Play yet; since 2026-11-26) | 1.0.7, `versionCode` 8 | `respok-release.jks` (cert SHA-256 `c71c4665…8b8ee500`) |
+| WebYar `com.webyar.ai` | `app.webyar.ai/downloads/Webyar-Android.apk` (since 2026-12-25) | 1.10, `versionCode` 33 | `webyar-release.jks` (cert SHA-256 `f1ed448f…b2160142`) |
+| WebYar `com.webyar.ai` | Cafe Bazaar (1.8 since 2026-11-04; the owner uploads each new file, 1.10 next) | 1.8, `versionCode` 29 | the same key |
+| RESPOK `com.respok.app` | `app.respok.app/downloads/RESPOK-Android.apk` only (not on Google Play yet; since 2026-12-25) | 1.1.0, `versionCode` 9 | `respok-release.jks` (cert SHA-256 `c71c4665…8b8ee500`) |
+
+1.10 and 1.1.0 were built on the owner's Mac from `main` at `db58fabeb`
+(`~/Desktop/WebYar-RESPOK/scripts/kcb-brands-android-8.sh`, then
+`kcb-brands-apk-publish-8.sh`): the repairs of the 2026-12-25 release. 1.10
+was installed over 1.9.2 on the emulator (`Webyar_API36`) in place, and
+opened; nobody was signed in there, so an update with an open sign-in was not
+tried (the code that keeps it is unchanged since 1.9.2). 1.1.0 was installed
+there too, and opened.
 
 1.9.2 and 1.0.7 were built on the owner's Mac from `main` at `5e5cf01`
 (`~/Desktop/WebYar-RESPOK/scripts/kcb-brands-android-7.sh`, then
@@ -47,7 +55,7 @@ and placed a colleague video call that connected and went active. The 1.7
 and 1.0.3 before them (built from `main` at `b6fee6e`) brought colleague
 calls, the mobile app as a plan feature, the sign-in Website link, the movable
 small picture and the call lines in the team chat. The next WebYar build must
-be above 32.
+be above 33.
 
 **The next WebYar release is the first built from the brand-neutral sources**
 (#323: code namespace `com.platform.app`, shared class names). Nothing a
@@ -58,9 +66,9 @@ all of these hold:
    change it).
 2. Signed with **`webyar-release.jks`**, the same certificate as every earlier
    WebYar version. Bazaar and phones refuse an update signed with any other key.
-3. `versionCode` **above the last one published** (32 for 1.9.2 on the site;
+3. `versionCode` **above the last one published** (33 for 1.10 on the site;
    check Bazaar's developer panel before building), e.g.
-   `-Pwebyar.versionCode=33 -Pwebyar.versionName=2.0`.
+   `-Pwebyar.versionCode=34 -Pwebyar.versionName=2.0`.
 4. The same APK goes to Bazaar and to `public/downloads/Webyar-Android.apk`
    (with its `.json` sidecar), so the site and the store never offer
    different builds under one version.
@@ -70,7 +78,7 @@ all of these hold:
    (the `com.webyar.ai.MainActivity` alias in `src/webyar/AndroidManifest.xml`),
    and that notifications arrive on the `webyar_messages` channel.
 
-RESPOK's next version must be above `versionCode` 8. On Google Play, the
+RESPOK's next version must be above `versionCode` 9. On Google Play, the
 first upload fixes the app's signing setup for good: see "The signing keys"
 below before doing it.
 

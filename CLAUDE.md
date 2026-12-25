@@ -21,13 +21,13 @@ Why each of those holds, with measurements: `docs/ANDROID_LOCAL_DEV.md`.
 
 ## Before building an Android release
 
-WebYar 1.9.2 (`versionCode` 32) is on the site since 2026-11-26 (Cafe Bazaar
-still has 1.8, `versionCode` 29, until the owner uploads 1.9.2; the owner
-uploads each new file there); RESPOK 1.0.7 (`versionCode` 8) is on the site
+WebYar 1.10 (`versionCode` 33) is on the site since 2026-12-25 (Cafe Bazaar
+gets each new file from the owner, by hand; the last one known there is 1.8,
+`versionCode` 29); RESPOK 1.1.0 (`versionCode` 9) is on the site
 only. Read `docs/ANDROID_RELEASE.md` → "Before the next release" first: every
 WebYar build must keep `com.webyar.ai`, be signed with
 `~/dev/webyar-release.jks` and use a `versionCode` above the last one
-published (32).
+published (33).
 
 ## Widget templates (chat widget and call center widget)
 

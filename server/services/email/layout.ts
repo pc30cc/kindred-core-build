@@ -217,9 +217,9 @@ export interface EmailBrand {
   edition: Edition;
   /** The platform's name in the mail's language ({brand}). */
   name: string;
-  /** The panel's address (https://app…), '' when unknown: the footer link and the font host. */
+  /** The panel's address (https://app…), '' when unknown: the font host, and the footer link when the site is unknown. */
   appUrl: string;
-  /** Where the logo links to, '' for no link. */
+  /** The public site (https://respok.app): the logo's link and the footer's address (owner, 2026-12-25); '' for none. */
   siteUrl: string;
   supportEmail: string;
   /** The footer's last line, already in the mail's language (legalLine). */
@@ -234,6 +234,11 @@ export interface EmailBrand {
    * needed. Null: the brand name stands in, in text.
    */
   logo: { light: string; dark: string; width: number; height: number } | null;
+}
+
+/** The address in the footer: the public site, never the panel while the site is known. */
+function footerSite(brand: EmailBrand): string {
+  return brand.siteUrl || brand.appUrl;
 }
 
 /**
@@ -1474,7 +1479,7 @@ export function renderEmailDocument(input: EmailDocumentInput): string {
   if (brand.siteUrl) mark = `<a href="${escapeText(brand.siteUrl)}" style="display:inline-block;text-decoration:none;">${mark}</a>`;
 
   // The footer: why the mail came (or the caller's own closing line), the
-  // brand with its panel and support addresses, then the legal line. Plain
+  // brand with its site and support addresses, then the legal line. Plain
   // spaces around the dots: the line wraps on a narrow screen. There the
   // support address takes a line of its own (the narrow rules, x-fsup), and
   // the dot before it goes (x-fdot), so no line ends on a separator.
@@ -1485,7 +1490,7 @@ export function renderEmailDocument(input: EmailDocumentInput): string {
   const dot = (cls: string) => `<span class="${cls}" style="color:${footInk};">${rtl ? '&rlm;·&rlm;' : '·'}</span>`;
   let links = [
     `<strong class="x-ink" style="font-weight:700;color:${p.ink};">${name}</strong>`,
-    brand.appUrl ? footLink(brand.appUrl, hostOf(brand.appUrl)) : '',
+    footerSite(brand) ? footLink(footerSite(brand), hostOf(footerSite(brand))) : '',
   ].filter(Boolean).join(` ${dot('x-foot')} `);
   if (brand.supportEmail) links += ` ${dot('x-foot x-fdot')} <span class="x-fsup">${footLink(`mailto:${brand.supportEmail}`, brand.supportEmail)}</span>`;
   const footRow = (inner: string, pad: string, [size, lh]: [number, number]) =>
@@ -1582,6 +1587,6 @@ export function renderEmailText(input: Omit<EmailDocumentInput, 'title' | 'schem
   const { brand } = input;
   const content = contentToText(input.contentHtml);
   const note = input.footer?.text?.trim() || whyLine(input.category, input.locale, brand.name);
-  const links = [brand.name, brand.appUrl ? hostOf(brand.appUrl) : '', brand.supportEmail].filter(Boolean).join(' · ');
+  const links = [brand.name, footerSite(brand) ? hostOf(footerSite(brand)) : '', brand.supportEmail].filter(Boolean).join(' · ');
   return [content, [note, links, brand.legal].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
 }

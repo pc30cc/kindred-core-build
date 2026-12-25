@@ -140,7 +140,7 @@ describe('a row\'s content wears the layout, with the brand as it is now', () =>
     expect(mail.html).toContain('<title>Payment receipt R-7001 — RESPOK</title>');
     expect(mail.html).toContain('src="https://app.respok.app/brand/intl/email/respok-logo-dark.png"');
     expect(mail.html).toContain('<a href="https://respok.app" style="display:inline-block;text-decoration:none;">');
-    expect(mail.html).toContain('>app.respok.app</a>');
+    expect(mail.html).toContain('>respok.app</a>');
     expect(mail.html).toContain('href="mailto:support@respok.app"');
     expect(mail.html).toContain(`>© ${YEAR} RESPOK</td>`);
     expect(mail.html).toContain('class="action x-btnt"');
@@ -151,7 +151,7 @@ describe('a row\'s content wears the layout, with the brand as it is now', () =>
   it('the text part is the content as text with the footer\'s lines, never the preheader or the layout', async () => {
     await receipt();
     expect(sent().text).toBe(
-      `Payment receipt\n\nThanks.\n\nReceipt: R-7001\n\nView receipt (https://app.respok.app/acme/billing)\n\nThis is a service email from RESPOK.\nRESPOK · app.respok.app · support@respok.app\n© ${YEAR} RESPOK`,
+      `Payment receipt\n\nThanks.\n\nReceipt: R-7001\n\nView receipt (https://app.respok.app/acme/billing)\n\nThis is a service email from RESPOK.\nRESPOK · respok.app · support@respok.app\n© ${YEAR} RESPOK`,
     );
   });
 
@@ -187,7 +187,7 @@ describe('the caller\'s closing line sits inside the designed footer', () => {
     expect(unsubscribe).toBeLessThan(html.indexOf('>RESPOK</strong>'));
     expect(html).not.toContain('border-top:1px solid #e5e7eb');
     expect(html).not.toContain('This is a service email');
-    expect(text).toContain('You get this because receipts are on.\nUnsubscribe: https://app.respok.app/u/t\nRESPOK · app.respok.app');
+    expect(text).toContain('You get this because receipts are on.\nUnsubscribe: https://app.respok.app/u/t\nRESPOK · respok.app');
   });
 });
 

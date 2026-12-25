@@ -583,13 +583,13 @@ describe('the footer', () => {
 
   it('the brand line wraps on a narrow screen: plain spaces around the dots', () => {
     const html = doc('<p>x</p>');
-    expect(html).toContain('>RESPOK</strong> <span class="x-foot" style="color:#5E5C75;">·</span> <a href="https://app.respok.app"');
+    expect(html).toContain('>RESPOK</strong> <span class="x-foot" style="color:#5E5C75;">·</span> <a href="https://respok.app"');
     expect(renderEmailDocument({ brand: WEBYAR, locale: 'fa', title: 't', contentHtml: '', category: 'transactional' })).toContain('&rlm;·&rlm;');
   });
 
   it('on a phone the support address takes its own line, and no line ends on a dot', () => {
     const html = doc('<p>x</p>');
-    expect(html).toContain('>app.respok.app</a> <span class="x-foot x-fdot" style="color:#5E5C75;">·</span> <span class="x-fsup"><a href="mailto:support@respok.app"');
+    expect(html).toContain('>respok.app</a> <span class="x-foot x-fdot" style="color:#5E5C75;">·</span> <span class="x-fsup"><a href="mailto:support@respok.app"');
     expect(html).toMatch(/@media only screen and \(max-width:620px\)\{[^}]*\}[^@]*\.x-fdot\{display:none!important;\}\.x-fsup\{display:block!important;\}\}/);
     // The words are all there for every reader; only the separator before the broken line goes.
     expect(doc('<p>x</p>', { brand: { ...RESPOK, supportEmail: '' } })).not.toMatch(/class="[^"]*\bx-f(dot|sup)\b/);
@@ -602,6 +602,12 @@ describe('the year and the legal line', () => {
     expect(localYear('fa', 'iran', now)).toBe('۱۴۰۵');
     expect(localYear('fa', 'international', now)).toBe('۲۰۲۶');
     expect(localYear('en', 'iran', now)).toBe('2026');
+  });
+
+  it('shows the panel\'s address only while the site\'s is unknown', () => {
+    expect(doc('<p>x</p>')).not.toContain('>app.respok.app</a>');
+    const siteless = { ...RESPOK, siteUrl: '' };
+    expect(renderEmailText({ brand: siteless, locale: 'en', contentHtml: '<p>Hi</p>', category: 'transactional' })).toContain('RESPOK · app.respok.app');
   });
 
   it('the Super Admin\'s footer text, else © the year and the company, else © the year and the brand', () => {
@@ -625,7 +631,7 @@ describe('the text part', () => {
 
   it('then the footer\'s lines', () => {
     const text = renderEmailText({ brand: RESPOK, locale: 'en', contentHtml: '<p>Hi</p>', category: 'transactional' });
-    expect(text).toBe('Hi\n\nThis is a service email from RESPOK.\nRESPOK · app.respok.app · support@respok.app\n© 2026 RESPOK');
+    expect(text).toBe('Hi\n\nThis is a service email from RESPOK.\nRESPOK · respok.app · support@respok.app\n© 2026 RESPOK');
     const withFooter = renderEmailText({ brand: RESPOK, locale: 'en', contentHtml: '<p>Hi</p>', category: 'notification', footer: { html: '', text: 'Why.\nUnsubscribe: https://u' } });
     expect(withFooter).toContain('Hi\n\nWhy.\nUnsubscribe: https://u\nRESPOK');
   });

@@ -858,6 +858,16 @@ over unchanged. A full disk stops Postgres too.
     The code's per-slug fallbacks name both sets. On the sites' pricing
     pages a card is "Contact sales" only for a plan with no price, never by
     its slug (owner).
+    Since 2026-12-25 (owner) both brands sell the same three plans: Free
+    (`free`), Growth (`startup-ai`) and Pro (`pro-ai`, popular), RESPOK's at
+    $0, $19 and $39 a month (yearly = 10x). RESPOK's other plans are hidden,
+    not deleted; its AI credits stay its own, Bale and Yahoo Mail are off, and
+    a new sign-up starts on Free, without a trial. Monthly visitors on both
+    brands: Free 5,000, Growth 50,000, Pro unlimited. By hand, through the
+    backend's own services: scripts, dumps and logs in
+    `/root/respok-plans-20261225/`. RESPOK's site (repo `pc30cc/spok`) got
+    its real products and solutions the same day
+    (`/root/respok-catalog-20261225/`).
     Then `306_app_review_seed_plan_business.sql` (the App Review seed reads
     the `business` plan, else `enterprise`; it only replaces that function
     and writes no data), applied by hand before its merge, 2026-11-30

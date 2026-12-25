@@ -200,7 +200,9 @@ caller's words for the template's own language (`localizedData`) over them.
 The layout reads the logo from `resolveBrandAssets`
 (`server/services/platformBrandAssets.ts`, the one place the project reads a
 logo; PNGs, the dark variant on the band, the light one on a paper plate when
-there is no dark one), the app's address (`platform_domains.app_base_url`),
+there is no dark one), the public site's address for the logo's link and the
+footer (owner, 2026-12-25: `respok.app`, `webyar.ai`; the panel's only while
+the site is unknown),
 the legal line (the language's `footer_company_text`, else © the year and
 `legal_company_display_name`, else © the year and the brand) and the line
 saying why the mail came, by its category, in fa, en and tr. A notification's

@@ -13,6 +13,7 @@ const RUN_REASON: Record<string, TranslationKey> = {
   human_already_joined: 'aiAgent.codes.handoffReason.human_already_joined',
   pending_handoff: 'aiAgent.codes.handoffReason.pending_handoff',
   max_replies_reached: 'aiAgent.codes.handoffReason.max_replies_reached',
+  max_replies: 'aiAgent.codes.handoffReason.max_replies_reached',
   rate_limited: 'aiAgent.codes.handoffReason.rate_limited',
   human_request: 'aiAgent.codes.handoffReason.human_request',
   ok: 'aiAgent.codes.handoffReason.ok',
@@ -57,6 +58,7 @@ const RUN_REASON: Record<string, TranslationKey> = {
   conflicting_sources: 'aiAgent.adv.testRun.reason.conflicting_sources',
   weak_evidence_only: 'aiAgent.adv.testRun.reason.weak_evidence_only',
   no_verified_evidence: 'aiAgent.adv.testRun.reason.no_verified_evidence',
+  no_kb_match: 'aiAgent.codes.handoffReason.insufficient_verified_info_requires_human',
   no_verified_info_silent: 'aiAgent.adv.testRun.reason.no_verified_info_silent',
   commit_failed: 'aiAgent.codes.handoffReason.handoff_failed',
   handoff_state_commit_failed: 'aiAgent.codes.handoffReason.handoff_failed',
@@ -75,4 +77,14 @@ export function runWhyKey(run: { status?: string | null; skip_reason?: string | 
   if (run.skip_reason) return runReasonKey(run.skip_reason);
   if (run.status !== 'failed' || !run.error_message) return undefined;
   return runReasonKey(run.error_message) ?? RUN_REASON.model_failed;
+}
+
+/**
+ * What the Inbox says of a chat the AI handed to the team, in the list and in
+ * its header: why, in the panel's language. A code without words is never
+ * printed; the plain "the AI handed off" stands for it.
+ */
+export function handoffTip(t: (key: TranslationKey) => string, code: string | null | undefined): string {
+  const key = runReasonKey(code);
+  return key ? `${t('inbox.handoffReason')}: ${t(key)}` : t('inbox.needsHumanTip');
 }

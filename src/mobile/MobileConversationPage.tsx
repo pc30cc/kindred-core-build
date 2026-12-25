@@ -486,7 +486,7 @@ export default function MobileConversationPage() {
                   >
                     {m.sender_type === 'ai' && (
                       <span className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-primary">
-                        <Bot className="h-3.5 w-3.5" /> AI
+                        <Bot className="h-3.5 w-3.5" /> {t('inbox.timeline.ai')}
                       </span>
                     )}
                     {atts.length > 0 && (

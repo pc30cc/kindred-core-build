@@ -19,6 +19,7 @@ import { useInboxDepartments } from '@/hooks/useInboxDepartments';
 import {
   canSeeAllConversations, effectiveInboxScope, isAssignmentConflict, readStoredInboxScope, writeStoredInboxScope, type InboxScope,
 } from '@/lib/inboxAccess';
+import { handoffTip } from '@/lib/ai-agent/runReason';
 import { departmentFilterOptions, departmentNameOf, matchesDepartmentFilter } from '@/lib/inboxDepartments';
 import { DepartmentFilter } from '@/components/inbox/DepartmentFilter';
 import { ClosedConversationNotice } from '@/components/inbox/ClosedConversationNotice';
@@ -2031,14 +2032,12 @@ export default function InboxPage() {
                                 className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md font-medium bg-primary/10 text-primary border border-primary/20"
                                 title={t('inbox.aiManagedTip') || 'AI is currently handling this conversation'}
                               >
-                                <Bot className="w-3 h-3" /> AI
+                                <Bot className="w-3 h-3" /> {t('inbox.timeline.ai')}
                               </span>
                             );
                           }
                           if (aiState === 'needs_human') {
-                            const titleText = reason
-                              ? `${t('inbox.handoffReason') || 'Handoff reason'}: ${reason}`
-                              : (t('inbox.needsHumanTip') || 'AI handed off — needs human');
+                            const titleText = handoffTip(t, reason);
                             return (
                               <span
                                 className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md font-medium bg-destructive/10 text-destructive border border-destructive/20"
@@ -2325,11 +2324,7 @@ export default function InboxPage() {
                     <Badge
                       variant="destructive"
                       className="text-[11px] gap-1"
-                      title={
-                        (metaOf(selected).ai_handoff_reason as string)
-                          ? `${t('inbox.handoffReason') || 'Handoff reason'}: ${metaOf(selected).ai_handoff_reason}`
-                          : (t('inbox.needsHumanTip') || 'AI handed off — needs human')
-                      }
+                      title={handoffTip(t, metaOf(selected).ai_handoff_reason)}
                     >
                       <AlertCircle className="w-3.5 h-3.5" /> {t('inbox.needsHuman') || 'Needs human'}
                     </Badge>

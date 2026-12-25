@@ -21,7 +21,7 @@
  * dashboard imports it as `@/lib/systemMessageText`. Every kind in
  * `SYSTEM_MESSAGE_KINDS` (`shared/systemMessages.ts`) has a case here.
  */
-import { isPlaceholderName } from './systemMessages.js';
+import { ERASED_MESSAGE_BODY, isPlaceholderName } from './systemMessages.js';
 
 /** Whatever the server put in `conversation_messages.metadata`. */
 export interface SystemMessageMeta {
@@ -218,6 +218,22 @@ export function systemMessageText(
   }
 }
 
+/**
+ * The reader's sentence for a visitor's message that was erased at their
+ * request, or null for any other message. Known by the stored text, or by
+ * its metadata when the text was already written in a reader's language.
+ */
+export function erasedMessageText(
+  row: { sender_type?: unknown; body?: unknown; metadata?: unknown } | null | undefined,
+  t: Translate,
+): string | null {
+  if (row?.sender_type !== 'contact') return null;
+  const marked = (row.metadata as { anonymized?: unknown } | null | undefined)?.anonymized === true;
+  return marked || row.body === ERASED_MESSAGE_BODY
+    ? line(t, 'inbox.system.erased', "Deleted at the visitor's request")
+    : null;
+}
+
 // ─── Attachment-only previews ────────────────────────────────────────
 
 /** Mirrors server/services/attachmentPreviewKind.ts. */
@@ -256,6 +272,5 @@ export function attachmentPreviewText(
   // subject reads like a fragment in every language this ships in.
   const name = String(sender.name || '').trim()
     || line(t, 'inbox.previewSomeone', 'A visitor');
-  return line(t, `inbox.previewSentBy${suffix}`, `{name} sent ${noun}`)
-    .replace('{name}', name);
+  return fill(line(t, `inbox.previewSentBy${suffix}`, `{name} sent ${noun}`), { name });
 }

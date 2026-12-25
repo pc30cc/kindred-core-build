@@ -16,6 +16,7 @@ const req: CheckoutRequest = {
   currency: 'TRY',
   callbackUrl: 'https://app.example.com/callback',
   customerName: 'Mock Buyer',
+  description: 'Brand: Plan renewal',
   customerEmail: 'mock-buyer@example.com',
   metadata: { amount: '9990' },
 };
@@ -91,7 +92,7 @@ describe('iyzico createCheckoutSession', () => {
       },
       shippingAddress: { contactName: 'User', city: 'Istanbul', country: 'Turkey', address: 'Istanbul' },
       billingAddress: { contactName: 'User', city: 'Istanbul', country: 'Turkey', address: 'Istanbul' },
-      basketItems: [{ id: 'pro', name: 'Plan pro', category1: 'Subscription', itemType: 'VIRTUAL', price: '99.90' }],
+      basketItems: [{ id: 'pro', name: 'Brand: Plan renewal', category1: 'Subscription', itemType: 'VIRTUAL', price: '99.90' }],
     });
   });
 

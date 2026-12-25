@@ -63,6 +63,7 @@ export interface RuntimeInstance {
     setConnectionState: (state: string) => void;
     /** The thread list read again (its Retry). */
     retryConversations: () => void;
+    callSurface: (patch: Dict) => void;
     chatState: () => { drafts: Record<string, string>; aiThinking: boolean; freshIntent: boolean } & Dict;
   };
 }
@@ -74,6 +75,7 @@ interface DriverHooks {
   onConnectionState?: (state: string) => void;
   onReaction?: (p: unknown) => void;
   onSeen?: (p: unknown) => void;
+  onTeam?: (p: unknown) => void;
   onReconnect?: () => void;
 }
 /**
@@ -135,6 +137,8 @@ export interface BootOptions {
   conversations?: ConversationSeed[];
   /** Keeps the thread list's answer until releaseConversations() (home paints its skeleton meanwhile). */
   holdConversations?: boolean;
+  /** What every history says of the team having the chat (`with_team`). */
+  withTeam?: boolean;
   /** Messages of a thread when its history loads. */
   history?: Record<string, Array<Record<string, unknown>>>;
   /** A history answers after a tick, as the network does (default: at once). */
@@ -203,6 +207,8 @@ export interface Harness {
   emitMessages: (messages: Array<Record<string, unknown>>) => void;
   /** A `seen` envelope's payload, as the drivers hand it to the runtime (`realtime: true`). */
   emitSeen: (payload: Dict) => void;
+  /** Who answers the chat changed (`chat_team`: the team, or the AI again). */
+  emitTeam: (payload: Dict) => void;
   /** The driver's reconnect signal (`realtime: true`). */
   emitReconnect: () => void;
   /** A /poll answer with these messages (without `realtime`: the polling transport). */
@@ -213,6 +219,8 @@ export interface Harness {
   pollConversationId: () => string | null;
   /** Every count Core gave the launcher's badge (shell.setUnread). */
   unread: number[];
+  /** The panel's state each time Core told the loader it changed it (shell.onOpenState). */
+  openStates: boolean[];
   /** The public bus's events (`publicEvents: true`). */
   events: Array<{ name: string; payload: unknown }>;
   releaseKbSearch: () => void;
@@ -277,11 +285,13 @@ export function boot(opts: BootOptions = {}): Harness {
   let messageHook: ((e: { messages: unknown[] }) => void) | null = null;
   let reactionHook: ((p: unknown) => void) | null = null;
   let seenHook: ((p: unknown) => void) | null = null;
+  let teamHook: ((p: unknown) => void) | null = null;
   let reconnectHook: (() => void) | null = null;
   let pollHook: ((msgs: unknown[]) => void) | null = null;
   let pollConvHook: ((cid: string, status?: string) => void) | null = null;
   let pollCidHook: (() => string | null) | null = null;
   const unread: number[] = [];
+  const openStates: boolean[] = [];
   const events: Array<{ name: string; payload: unknown }> = [];
   if (opts.publicEvents) win.__gs_public_events = { emit: (name: string, payload: unknown) => { events.push({ name, payload }); } };
   const heldSearches: Array<() => void> = [];
@@ -309,6 +319,7 @@ export function boot(opts: BootOptions = {}): Harness {
         conversationId: o.conversationId,
         messages: (opts.history || {})[o.conversationId] || [],
         assignedOperator: opts.assignedOperator ?? null,
+        withTeam: opts.withTeam,
       });
       if (opts.holdHistory) heldHistory.push(answer);
       else if (opts.asyncHistory) setTimeout(answer, 0); else answer();
@@ -328,6 +339,7 @@ export function boot(opts: BootOptions = {}): Harness {
         messageHook = hooks.onMessage || null;
         reactionHook = hooks.onReaction || null;
         seenHook = hooks.onSeen || null;
+        teamHook = hooks.onTeam || null;
         reconnectHook = hooks.onReconnect || null;
         return {
           connect() { if (hooks.onConnectionState) hooks.onConnectionState('connected'); },
@@ -554,7 +566,10 @@ export function boot(opts: BootOptions = {}): Harness {
       ],
       ...(opts.config || {}),
     },
-    { shadowRoot: shadow, shellEl: host, launcher, setUnread(n: number) { unread.push(n); }, setOperatorTyping() {} },
+    {
+      shadowRoot: shadow, shellEl: host, launcher, setUnread(n: number) { unread.push(n); }, setOperatorTyping() {},
+      onOpenState() { openStates.push(runtime.isOpen()); },
+    },
   );
   if (opts.open !== false) runtime.open();
 
@@ -578,11 +593,13 @@ export function boot(opts: BootOptions = {}): Harness {
     emitReaction: (payload: Dict) => { if (reactionHook) reactionHook(payload); },
     emitMessages: (messages) => { if (messageHook) messageHook({ messages }); },
     emitSeen: (payload: Dict) => { if (seenHook) seenHook(payload); },
+    emitTeam: (payload: Dict) => { if (teamHook) teamHook(payload); },
     emitReconnect: () => { if (reconnectHook) reconnectHook(); },
     emitPoll: (messages) => { if (pollHook) pollHook(messages); },
     emitPollConversation: (cid, status) => { if (pollConvHook) pollConvHook(cid, status); },
     pollConversationId: () => (pollCidHook ? pollCidHook() || null : null),
     unread,
+    openStates,
     events,
     releaseKbSearch: () => { while (heldSearches.length) heldSearches.shift()!(); },
     scripts,

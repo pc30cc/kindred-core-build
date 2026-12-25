@@ -14,6 +14,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
+import fa from '@/i18n/locales/fa';
+import tr from '@/i18n/locales/tr';
 import type { BusinessHoursConfig } from '@/types/models';
 import { WeeklyHoursEditor } from '@/components/app/widget/WeeklyHoursEditor';
 import { hoursProblem, intervalsProblem } from '@/components/app/widget/businessHoursProblems';
@@ -37,10 +39,10 @@ const HOURS: BusinessHoursConfig = {
   overrides: [],
 };
 
-function mount(props: Partial<Parameters<typeof WeeklyHoursEditor>[0]> = {}) {
+function mount(props: Partial<Parameters<typeof WeeklyHoursEditor>[0]> = {}, locale: 'en' | 'fa' | 'tr' = 'en') {
   const onChange = vi.fn();
   const view = render(
-    <I18nProvider initialLocale="en" initialTranslations={en}>
+    <I18nProvider initialLocale={locale} initialTranslations={{ en, fa, tr }[locale]}>
       <WeeklyHoursEditor hours={HOURS} onChange={onChange} {...props} />
     </I18nProvider>,
   );
@@ -51,29 +53,39 @@ const dayOrder = (container: HTMLElement) =>
   [...container.querySelectorAll('[data-hours-day]')].map((el) => el.getAttribute('data-hours-day'));
 
 describe('WeeklyHoursEditor', () => {
-  it('Monday first by default; Saturday first when asked', () => {
-    const a = mount();
-    expect(dayOrder(a.view.container)).toEqual(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
-    cleanup();
-    const b = mount({ firstDay: 'sat' });
-    expect(dayOrder(b.view.container)).toEqual(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri']);
+  it('Saturday first in Persian, Monday first in the others, whichever the working week', () => {
+    const monday = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+    const saturday = ['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'];
+    for (const workWeekFrom of ['mon', 'sat'] as const) {
+      for (const [locale, days] of [['en', monday], ['tr', monday], ['fa', saturday]] as const) {
+        expect(dayOrder(mount({ workWeekFrom }, locale).view.container), `${locale}, ${workWeekFrom}`).toEqual(days);
+        cleanup();
+      }
+    }
   });
 
-  it('a zone outside the short list is shown and offered', async () => {
+  it('offers every zone, found by its city, the browser\'s first, and no two rows read the same', async () => {
     const { view } = mount();
-    const trigger = view.container.querySelector<HTMLElement>('[data-hours-timezone]')!;
-    // Its name in the page's language and its offset (Brazil keeps UTC-3 all year).
-    expect(trigger.textContent).toContain('(UTC-3)');
-    fireEvent.keyDown(trigger, { key: 'Enter' });
+    const trigger = within(view.container.querySelector<HTMLElement>('[data-hours-timezone]')!).getByRole('button');
+    // Its name in the page's language, its id and its offset (Brazil keeps UTC-3 all year).
+    expect(trigger.textContent).toMatch(/Brasilia.*America\/Sao_Paulo.*UTC-03:00/);
+    fireEvent.click(trigger);
+    const own = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const options = await screen.findAllByRole('option');
-    expect(options).toHaveLength(14);
-    expect(options[13].textContent).toContain('(UTC-3)');
+    expect(options[0].textContent).toContain(own);
+    const all = options.filter((o) => (o.getAttribute('data-value') || '').startsWith('a-')).map((o) => o.textContent);
+    expect(all.length).toBeGreaterThan(300);
+    expect(new Set(all).size).toBe(all.length);
+    for (const city of ['Toronto', 'Cairo', 'Paris']) {
+      fireEvent.change(screen.getByTestId('timezone-search'), { target: { value: city } });
+      expect(screen.getAllByRole('option')[0].textContent).toContain(city);
+    }
   });
 
   it('choosing a zone writes it', async () => {
     const { onChange, view } = mount();
-    fireEvent.keyDown(view.container.querySelector<HTMLElement>('[data-hours-timezone]')!, { key: 'Enter' });
-    fireEvent.click((await screen.findAllByRole('option')).find((o) => (o.textContent || '').includes('UTC+3:30'))!);
+    fireEvent.click(within(view.container.querySelector<HTMLElement>('[data-hours-timezone]')!).getByRole('button'));
+    fireEvent.click((await screen.findAllByRole('option')).find((o) => (o.textContent || '').includes('UTC+03:30'))!);
     expect(onChange).toHaveBeenCalledWith({ ...HOURS, timezone: 'Asia/Tehran' });
   });
 
@@ -123,6 +135,17 @@ describe('WeeklyHoursEditor', () => {
     expect(hoursProblem({ ...HOURS, timezone: 'Mars/Olympus' })).toBe('invalidTimezone');
     expect(hoursProblem({ ...HOURS, overrides: [{ date: '2026-10-29', intervals: [{ from: '18:00', to: '10:00' }] }] })).toBe('endAfterStart');
     expect(hoursProblem({ ...HOURS, overrides: [{ date: '2026-10-29', closed: true, intervals: [{ from: '18:00', to: '10:00' }] }] })).toBeNull();
+  });
+
+  it('a dated override without its date is a problem, closed or not, and says so under its row', () => {
+    for (const date of ['', '2026-13-01', '29/10/2026']) {
+      expect(hoursProblem({ ...HOURS, overrides: [{ date, closed: true }] }), date).toBe('invalidDate');
+      expect(hoursProblem({ ...HOURS, overrides: [{ date, closed: false, intervals: [] }] }), date).toBe('invalidDate');
+    }
+    const { view } = mount({ hours: { ...HOURS, overrides: [{ date: '2026-10-29', closed: true }, { date: '', closed: true }] } });
+    const rows = [...view.container.querySelectorAll('[data-hours-override]')];
+    expect(rows[0].textContent).not.toContain(en.widgetPage.availability.invalidDate);
+    expect(rows[1].textContent).toContain(en.widgetPage.availability.invalidDate);
   });
 
   it('a timezone this browser does not know is flagged under the select', () => {

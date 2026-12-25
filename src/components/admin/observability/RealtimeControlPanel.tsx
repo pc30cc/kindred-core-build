@@ -5,7 +5,7 @@
  * `resolveRealtimeProvider()`; the failover engine that consumes these
  * settings is delivered in Phase 6B.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AdminPanel } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
@@ -17,9 +17,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useToast } from '@/hooks/use-toast';
 import { ArrowDown, ArrowUp, History, ListOrdered, Lock, Radio, RotateCcw, Save, SlidersHorizontal, TrendingDown } from 'lucide-react';
-import { realtimeControlApi, type RealtimeControlSettings, type RealtimeProviderId } from '@/lib/realtime-control-api';
+import { realtimeControlApi, type RealtimeControlBundle, type RealtimeControlSettings, type RealtimeProviderId } from '@/lib/realtime-control-api';
 import FailoverStatePanel from './FailoverStatePanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { refusalText } from '@/lib/refusedFields';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const PROVIDER_LABEL: Record<RealtimeProviderId, string> = {
   centrifugo: 'Centrifugo',
@@ -100,6 +102,18 @@ function BoolRow({
   );
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The settings the draft changes, compared with the ones it started from. */
+function changedSettings(
+  draft: RealtimeControlSettings,
+  baseline: RealtimeControlSettings,
+): Partial<RealtimeControlSettings> {
+  return Object.fromEntries(
+    Object.entries(draft).filter(([k, v]) => !same(v, baseline[k as keyof RealtimeControlSettings])),
+  ) as Partial<RealtimeControlSettings>;
+}
+
 export default function RealtimeControlPanel() {
   const { t, locale } = useTranslation();
   const qc = useQueryClient();
@@ -118,19 +132,37 @@ export default function RealtimeControlPanel() {
 
   const [draft, setDraft] = useState<RealtimeControlSettings | null>(null);
 
-  useEffect(() => {
-    if (q.data?.settings && !draft) setDraft(q.data.settings);
-  }, [q.data, draft]);
+  // The server settings the draft was made from. When they change (another
+  // admin, another tab), what is edited here stays and the rest follows them.
+  const baseline = useRef<RealtimeControlSettings | null>(null);
+  const adopt = (settings: RealtimeControlSettings, sent: Partial<RealtimeControlSettings> = {}) => {
+    const before = baseline.current;
+    baseline.current = settings;
+    setDraft((d) => {
+      if (!d || !before) return settings;
+      // What was just saved takes the value the server stored for it, unless
+      // it was changed again while the save was under way.
+      return { ...settings, ...changedSettings(d, { ...before, ...sent }) };
+    });
+  };
 
-  const dirty = useMemo(() => {
-    if (!draft || !q.data) return false;
-    return JSON.stringify(draft) !== JSON.stringify(q.data.settings);
-  }, [draft, q.data]);
+  const serverSettings = q.data?.settings;
+  useEffect(() => {
+    if (serverSettings) adopt(serverSettings);
+  }, [serverSettings]);
+
+  const patch = useMemo(
+    () => (draft && serverSettings ? changedSettings(draft, serverSettings) : {}),
+    [draft, serverSettings],
+  );
+  const dirty = Object.keys(patch).length > 0;
+  useUnsavedChanges(dirty);
 
   const save = useMutation({
     mutationFn: (patch: Partial<RealtimeControlSettings>) => realtimeControlApi.update(patch),
-    onSuccess: ({ settings }) => {
-      setDraft(settings);
+    onSuccess: ({ settings }, sent) => {
+      adopt(settings, sent);
+      qc.setQueryData<RealtimeControlBundle>(['admin-realtime-control'], (old) => (old ? { ...old, settings } : old));
       qc.invalidateQueries({ queryKey: ['admin-realtime-control'] });
       qc.invalidateQueries({ queryKey: ['admin-realtime-control-audit'] });
       toast({ title: t('admin.observability.realtimeControl.saved' as TranslationKey) });
@@ -138,16 +170,24 @@ export default function RealtimeControlPanel() {
     onError: (err: Error) =>
       toast({
         title: t('admin.observability.realtimeControl.saveFailed' as TranslationKey),
-        description: err.message,
+        description: refusalText(err, t, t('settings.errors.generic'), {
+          realtime_reconnect_backoff_multiplier_on_overload: t('admin.observability.realtimeControl.degradation.backoff' as TranslationKey),
+          realtime_degraded_mode_ttl_seconds: t('admin.observability.realtimeControl.degradation.ttl' as TranslationKey),
+          realtime_failover_cooldown_seconds: t('admin.observability.realtimeControl.thresholds.cooldown' as TranslationKey),
+          realtime_failback_stable_window_seconds: t('admin.observability.realtimeControl.thresholds.stableWindow' as TranslationKey),
+          realtime_failover_error_threshold: t('admin.observability.realtimeControl.thresholds.errorRate' as TranslationKey),
+          realtime_failover_latency_threshold_ms: t('admin.observability.realtimeControl.thresholds.latency' as TranslationKey),
+          realtime_failover_health_window_seconds: t('admin.observability.realtimeControl.thresholds.healthWindow' as TranslationKey),
+        }),
         variant: 'destructive',
       }),
   });
 
-  if (q.isLoading || !draft) {
-    return <p className="text-muted-foreground text-sm">{t('admin.observability.realtimeControl.loading' as TranslationKey)}</p>;
+  if (q.isError && !q.data) {
+    return <p role="alert" className="text-destructive text-sm">{t('admin.observability.realtimeControl.loadFailed' as TranslationKey)}</p>;
   }
-  if (q.error || !q.data) {
-    return <p className="text-destructive text-sm">{t('admin.observability.realtimeControl.loadFailed' as TranslationKey)}</p>;
+  if (!q.data || !draft) {
+    return <p className="text-muted-foreground text-sm">{t('admin.observability.realtimeControl.loading' as TranslationKey)}</p>;
   }
 
   const set = <K extends keyof RealtimeControlSettings>(k: K, v: RealtimeControlSettings[K]) =>
@@ -419,7 +459,7 @@ export default function RealtimeControlPanel() {
           <RotateCcw className="h-4 w-4 me-2" />
           {t('admin.observability.realtimeControl.resetDefaults' as TranslationKey)}
         </Button>
-        <Button onClick={() => draft && save.mutate(draft)} disabled={!dirty || save.isPending}>
+        <Button onClick={() => save.mutate(patch)} disabled={!dirty || save.isPending}>
           <Save className="h-4 w-4 me-2" />
           {save.isPending
             ? t('admin.observability.realtimeControl.saving' as TranslationKey)
@@ -453,7 +493,14 @@ export default function RealtimeControlPanel() {
                   </TableCell>
                 </TableRow>
               ))}
-              {!auditQ.isLoading && (auditQ.data?.length ?? 0) === 0 && (
+              {auditQ.isError && !auditQ.data && (
+                <TableRow>
+                  <TableCell colSpan={4} role="alert" className="text-center text-destructive text-sm">
+                    {t('adminProviders.panel.changeLogLoadFailed')}
+                  </TableCell>
+                </TableRow>
+              )}
+              {auditQ.data?.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="text-center text-muted-foreground text-sm">
                     {t('admin.observability.realtimeControl.audit.empty' as TranslationKey)}

@@ -13,6 +13,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { checkKeywordRank, getRankTrackingProviderInfo } from '../seo/rankTracking/index.js';
 import { isRankTrackingError } from '../seo/rankTracking/types.js';
+import type { TrackedNames } from './settingsService.js';
 
 export interface WebVisibilityCheckResult {
   id: string;
@@ -24,7 +25,18 @@ export interface WebVisibilityCheckResult {
   createdAt: string;
 }
 
-function toResult(row: Record<string, any>): WebVisibilityCheckResult {
+/** A `brand_radar_web_checks` row, as far as it is read here. */
+interface WebCheckRow {
+  id: string;
+  term: string;
+  is_own_brand: boolean;
+  device: string;
+  position: number | null;
+  ranking_url: string | null;
+  created_at: string;
+}
+
+function toResult(row: WebCheckRow): WebVisibilityCheckResult {
   return {
     id: row.id,
     term: row.term,
@@ -85,8 +97,16 @@ export async function runAllTermsWebVisibility(
   return { results, errors };
 }
 
-/** Most recent check per tracked term (the "current web visibility state"). */
-export async function getLatestWebChecks(config: ServerConfig, workspaceId: string): Promise<WebVisibilityCheckResult[]> {
+/**
+ * Most recent check per term tracked now (the "current web visibility
+ * state"). A rank belongs to the term it was asked for, so a name that is no
+ * longer the brand's or a competitor's has no row here, and a new one has
+ * none until its first check.
+ */
+export async function getLatestWebChecks(config: ServerConfig, workspaceId: string, names: TrackedNames | null): Promise<WebVisibilityCheckResult[]> {
+  if (!names) return [];
+  const brand = names.brandName.toLowerCase();
+  const tracked = new Set([brand, ...names.competitorNames.map((c) => c.toLowerCase())]);
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('brand_radar_web_checks')
@@ -95,13 +115,14 @@ export async function getLatestWebChecks(config: ServerConfig, workspaceId: stri
     .order('created_at', { ascending: false })
     .limit(200);
   if (error) throw new Error(`brand_radar_web_checks_read_failed: ${error.message}`);
-  const rows = (data || []) as Record<string, any>[];
-  const latestByTerm = new Map<string, Record<string, any>>();
+  const rows = (data || []) as WebCheckRow[];
+  const latestByTerm = new Map<string, WebCheckRow>();
   for (const row of rows) {
+    if (!tracked.has(row.term.toLowerCase())) continue;
     const key = `${row.term.toLowerCase()}:${row.device}`;
     if (!latestByTerm.has(key)) latestByTerm.set(key, row);
   }
-  return Array.from(latestByTerm.values()).map(toResult);
+  return Array.from(latestByTerm.values()).map((row) => ({ ...toResult(row), isOwnBrand: row.term.toLowerCase() === brand }));
 }
 
 export async function getWebCheckHistory(config: ServerConfig, workspaceId: string, term?: string): Promise<WebVisibilityCheckResult[]> {

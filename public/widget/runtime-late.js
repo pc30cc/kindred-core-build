@@ -152,7 +152,6 @@
     });
     function sendTranscript(cid, c) {
       if (c.tr === 'sending' || c.tr === 'sent' || c.tr === 'no') return;
-      if (api.transportStore.get().connectionState !== 'online') { c.tr = 'failed'; repaint(cid); return; }
       c.tr = 'sending';
       repaint(cid);
       var tz = null;
@@ -519,8 +518,11 @@
       if (key === 'email') return EMAIL_RE.test(raw) ? raw : null;
       // Persian and Arabic digits, spaces and punctuation; 00 or + is a
       // country code, else the edition's prefix without the leading zeros.
+      // An Iranian number is ten digits, never beginning with 0, whether
+      // typed with +98, 0098, 98 or 0 before them, or with both.
       var d = raw.replace(/[۰-۹٠-٩]/g, function (c) { return String(c.charCodeAt(0) & 15); }).replace(/[\s\-().]/g, '');
-      d = /^00/.test(d) ? '+' + d.slice(2) : d.charAt(0) === '+' || !PREFIX ? d : PREFIX + d.replace(/^0+/, '');
+      var ten = PREFIX && /^(?:(?:\+|00)?98)?0?([1-9]\d{9})$/.exec(d);
+      d = ten ? PREFIX + ten[1] : /^00/.test(d) ? '+' + d.slice(2) : d.charAt(0) === '+' || !PREFIX ? d : PREFIX + d.replace(/^0+/, '');
       return /^\+?\d{6,20}$/.test(d) ? d : null;
     }
     function firstName() {
@@ -776,6 +778,7 @@
       if (c.name) body.name = c.name;
       if (c.email) body.email = c.email;
       if (c.phone) body.phone = c.phone;
+      if (req.departmentId) body.department_id = req.departmentId;
       captured[id] = 1;
       later = [];
       for (var k = 0; k < held.length; k++) if (held[k] !== id) later.push(held[k], null);
@@ -980,7 +983,7 @@
     api.wrap('messagesHtml', function (orig, s, extra, view) {
       var i = view && q ? queuedRow(s.messages || []) : -1;
       if (i >= 0 && q.cid === String(chatStore.get().conversationId) && (s.messages[i].__id || i) === q.row) {
-        view.queue = { at: i, position: q.position, waitMinutes: q.waitMinutes };
+        view.queue = { at: i, position: q.position, waitMinutes: q.waitMinutes, away: s.messages[i].metadata.reason === 'nobody_online' };
       }
       return orig(s, extra, view);
     });

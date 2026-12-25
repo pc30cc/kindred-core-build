@@ -5,7 +5,9 @@
  *
  *   - Gmail: each system folder is its label (All mail is none; Spam and
  *     Trash include them), a label is `label:<id>`; Sent and Drafts name
- *     whom a mail is to; Spam, Trash and Drafts show their own messages.
+ *     whom a mail is to; Spam, Trash and Drafts show their own messages. A
+ *     thread that is only in Spam or Trash opens without a folder too, and
+ *     can be answered.
  *   - The menu is the system folders, then the user's labels by name, with
  *     Gmail's own counters and nothing of the mail.
  *   - Yahoo (table-backed) has Inbox, Starred and Sent; any other folder is
@@ -96,13 +98,25 @@ const rawThread = {
   ],
 };
 
+const FILED = '18c3f4a5b6c7d8f0';
+/** A thread that is only in Spam (or, in one test, Trash). */
+const filedThread = {
+  id: FILED,
+  historyId: '901',
+  messages: [
+    { ...message('18c3f4a5b6c7d811', ['SPAM'], { From: 'sara@example.com', To: 'me@gmail.com', Subject: 'Quote', 'Message-ID': '<q1@example.com>' }, 1), threadId: FILED },
+    { ...message('18c3f4a5b6c7d812', ['DRAFT'], { From: 'me@gmail.com', To: 'sara@example.com', Subject: 'Re: Quote', 'Message-ID': '<draft@gmail.com>' }, 2), threadId: FILED },
+  ],
+};
+
 const gmail = {
   requests: [] as URL[],
+  sent: [] as Array<{ threadId?: string; mime: string }>,
   labels: [] as Array<Record<string, unknown>>,
   counts: {} as Record<string, { threadsUnread?: number; threadsTotal?: number } | 'fail'>,
 };
 
-async function fakeGmail(input: string | URL | Request): Promise<Response> {
+async function fakeGmail(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const url = new URL(String(input));
   gmail.requests.push(url);
   const path = url.pathname.replace('/gmail/v1/users/me', '');
@@ -115,6 +129,12 @@ async function fakeGmail(input: string | URL | Request): Promise<Response> {
   }
   if (path === '/threads') return json(200, { threads: [{ id: THREAD, historyId: '900' }] });
   if (path === `/threads/${THREAD}`) return json(200, rawThread);
+  if (path === `/threads/${FILED}`) return json(200, filedThread);
+  if (path === '/messages/send') {
+    const body = JSON.parse(String(init?.body)) as { raw: string; threadId?: string };
+    gmail.sent.push({ threadId: body.threadId, mime: Buffer.from(body.raw, 'base64url').toString('utf8') });
+    return json(200, { id: '18c3f4a5b6c7d8ff', threadId: body.threadId });
+  }
   return json(404, { error: { message: 'not found' } });
 }
 
@@ -162,6 +182,7 @@ beforeEach(() => {
   state.installations = {};
   state.integrations.clear();
   gmail.requests.length = 0;
+  gmail.sent.length = 0;
   gmail.labels = [
     { id: 'INBOX', name: 'INBOX', type: 'system' },
     { id: 'SPAM', name: 'SPAM', type: 'system' },
@@ -284,6 +305,66 @@ describe('Gmail folders', () => {
     } finally {
       rawThread.messages.push(message('18c3f4a5b6c7d804', ['SPAM', 'UNREAD'], { From: 'win@lottery.example', To: 'me@gmail.com', Subject: 'Re: Invoice' }, 4));
     }
+  });
+});
+
+describe('a thread that is only in Spam or Trash', () => {
+  beforeEach(() => connect('gmail'));
+  afterEach(() => { filedThread.messages[0].labelIds = ['SPAM']; });
+
+  it('opens where it is when no folder is named, and not in a folder it is not in', async () => {
+    const a = app();
+    for (const label of ['SPAM', 'TRASH']) {
+      filedThread.messages[0].labelIds = [label];
+      const res = await request(a).get(`/api/email-inbox/${WS}/threads/${FILED}`);
+      expect(res.status, label).toBe(200);
+      expect(res.body.thread).toMatchObject({ subject: 'Quote', participants: [{ email: 'sara@example.com' }] });
+      // Its draft is no part of it.
+      expect(res.body.messages.map((m: { id: string }) => m.id)).toEqual(['18c3f4a5b6c7d811']);
+      const inbox = await request(a).get(`/api/email-inbox/${WS}/threads/${FILED}?folder=inbox`);
+      expect(inbox.status, label).toBe(404);
+    }
+  });
+
+  it('can be answered: the reply names the mail it answers', async () => {
+    const res = await request(app()).post(`/api/email-inbox/${WS}/send`).send({
+      thread_id: FILED, to: ['sara@example.com'], subject: 'Quote', text_body: 'Here it is.',
+    });
+    expect(res.status).toBe(200);
+    expect(gmail.sent).toHaveLength(1);
+    expect(gmail.sent[0].threadId).toBe(FILED);
+    expect(gmail.sent[0].mime).toMatch(/^Subject: Re: Quote\r$/m);
+    expect(gmail.sent[0].mime).toMatch(/^In-Reply-To: <q1@example\.com>\r$/m);
+  });
+});
+
+// ── Whom a thread is with ────────────────────────────────────────────────
+
+describe('whom a thread is with', () => {
+  const saved = [...rawThread.messages];
+  beforeEach(() => connect('gmail'));
+  afterEach(() => { rawThread.messages.splice(0, rawThread.messages.length, ...saved); });
+
+  it('a message says where it asks to be answered, and nothing when it names nowhere', async () => {
+    rawThread.messages.splice(0, rawThread.messages.length,
+      message('18c3f4a5b6c7d801', ['INBOX'], { From: 'Form <forms@site.example>', 'Reply-To': '"Lee, Sara" <sara@example.com>, ali@example.com', To: 'me@gmail.com', Subject: 'Contact' }, 1),
+      message('18c3f4a5b6c7d802', ['SENT'], { From: 'me@gmail.com', To: 'sara@example.com', Subject: 'Re: Contact' }, 2));
+    const res = await request(app()).get(`/api/email-inbox/${WS}/threads/${THREAD}`);
+    expect(res.status).toBe(200);
+    expect(res.body.messages.map((m: { fromAddress: string; replyToAddresses: unknown }) => [m.fromAddress, m.replyToAddresses])).toEqual([
+      ['Form <forms@site.example>', [{ email: '"Lee, Sara" <sara@example.com>' }, { email: 'ali@example.com' }]],
+      ['me@gmail.com', []],
+    ]);
+  });
+
+  it('a thread nobody answered names whom our last mail was to, in every folder', async () => {
+    rawThread.messages.splice(0, rawThread.messages.length,
+      message('18c3f4a5b6c7d801', ['SENT', 'STARRED'], { From: 'me@gmail.com', To: 'first@example.com', Subject: 'Offer' }, 1),
+      message('18c3f4a5b6c7d802', ['SENT'], { From: 'me@gmail.com', To: 'ali@example.com', Subject: 'Offer' }, 2));
+    const starred = await request(app()).get(`/api/email-inbox/${WS}/threads?folder=starred`);
+    expect(starred.body.threads[0].participants).toEqual([{ email: 'ali@example.com' }]);
+    const opened = await request(app()).get(`/api/email-inbox/${WS}/threads/${THREAD}`);
+    expect(opened.body.thread.participants).toEqual([{ email: 'ali@example.com' }]);
   });
 });
 

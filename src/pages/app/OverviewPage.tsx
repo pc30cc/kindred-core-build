@@ -8,7 +8,7 @@ import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useConversations } from '@/hooks/useConversations';
-import { useOnlineVisitors, useVisitorSessions } from '@/hooks/useVisitors';
+import { useOnlineVisitors, useVisitsToday } from '@/hooks/useVisitors';
 import { useKBArticles } from '@/hooks/useKnowledgeBase';
 import { useContacts } from '@/hooks/useContacts';
 import { useTeamPresence } from '@/hooks/useTeamPresence';
@@ -27,6 +27,8 @@ import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { OperatorAvatar } from '@/components/ui/operator-avatar';
 import { contactDisplayName } from '@/lib/contact-display';
 import { IdentityListSkeleton } from '@/components/common/IdentitySkeleton';
+import { ReadPending } from '@/components/common/ReadPending';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Area, AreaChart, ResponsiveContainer, Tooltip as ReTooltip, XAxis, YAxis, CartesianGrid,
 } from 'recharts';
@@ -35,6 +37,7 @@ import {
   Phone, Sparkles, CheckCircle2, Clock, ShieldCheck, CreditCard, Radio, HardDrive, Timer,
 } from 'lucide-react';
 import { AI_ACCENT, type AiAccent } from '@/components/ai-agent/AiPageHeader';
+import { valueAxisWidth } from '@/lib/chartAxis';
 import { cn } from '@/lib/utils';
 import { useArtCharts } from '@/themes/art/charts/useArtCharts';
 import { ArtColumns } from '@/themes/art/charts/ArtColumns';
@@ -97,15 +100,27 @@ export default function OverviewPage() {
   const inboxOk = sections.visible('inbox');
   // Read once the role is known: the Inbox shows while it loads, but staff
   // without one get 403 from its routes.
-  const { data: conversations, isPending: conversationsPending } = useConversations(inboxOk && sections.roleKnown ? workspace?.id : undefined);
+  const conversationList = useConversations(inboxOk && sections.roleKnown ? workspace?.id : undefined);
+  const conversations = conversationList.data;
+  const roleRead = useWorkspaceRole(workspace?.id);
+  const wsRole = roleRead.data;
+  /** The conversations wait for the role: one that failed is read again first. */
+  const conversationsRead = sections.roleKnown ? conversationList : roleRead;
   const visitorsInPlan = sections.visible('visitors');
   const contactsInPlan = sections.visible('contacts');
   const { data: visitors } = useOnlineVisitors(visitorsInPlan ? workspace?.id : undefined);
-  const { data: sessions } = useVisitorSessions(visitorsInPlan ? workspace?.id : undefined);
+  const { data: visitsToday } = useVisitsToday(visitorsInPlan ? workspace?.id : undefined);
   const { data: articles } = useKBArticles(workspace?.id);
   const { data: contacts } = useContacts(contactsInPlan ? workspace?.id : undefined);
-  const { data: teamData, isPending: teamPending } = useTeamPresence(workspace?.id);
-  const { data: members, isPending: membersPending } = useWorkspaceMembers(workspace?.id);
+  const presenceRead = useTeamPresence(workspace?.id);
+  const teamData = presenceRead.data;
+  const memberList = useWorkspaceMembers(workspace?.id);
+  const members = memberList.data;
+  /** The team card is drawn from both reads; one that failed is read again. */
+  const teamRead = {
+    isError: (presenceRead.isError && !teamData) || (memberList.isError && !members),
+    refetch: () => Promise.all([presenceRead, memberList].filter((q) => q.isError).map((q) => q.refetch())),
+  };
   // Presence only carries availability; identity comes from the member directory.
   const memberById = useMemo(() => {
     const m = new Map<string, { full_name: string | null; email: string | null; avatar_url: string | null }>();
@@ -125,7 +140,6 @@ export default function OverviewPage() {
       }),
     [teamData, memberById],
   );
-  const { data: wsRole } = useWorkspaceRole(workspace?.id);
   // Operators (agents/viewers) never see plan, billing or onboarding surfaces.
   const canSeeBilling = isWorkspaceAdmin(wsRole);
   // The plan card reads the same effective snapshot every gate reads
@@ -150,6 +164,9 @@ export default function OverviewPage() {
   const isRtl = dir === 'rtl';
   const numberLocale = locale === 'fa' ? 'fa-IR' : locale === 'tr' ? 'tr-TR' : 'en-US';
   const fmt = (v: number) => v.toLocaleString(numberLocale);
+  /** A figure of a read: a dash until it has answered (and when it failed), never 0. */
+  const figure = (read: unknown, v: number) => (read === undefined ? undefined : v);
+  const shown = (v: number | undefined) => (v === undefined ? '—' : fmt(v));
 
   const list = (conversations ?? []) as unknown as DashboardConversation[];
   // Waiting for an answer from us: the server's needs-reply (an open thread
@@ -170,17 +187,6 @@ export default function OverviewPage() {
     if (!ts) return true;
     return Date.now() - new Date(ts).getTime() < 5 * 60 * 1000;
   }).length;
-  // Distinct visitors seen today (total visits today)
-  const visitsToday = useMemo(() => {
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const ids = new Set<string>();
-    for (const s of (sessions ?? []) as Array<{ id?: string; visitor_id?: string; started_at?: string; created_at?: string; first_seen_at?: string; last_seen_at?: string }>) {
-      const ts = s.started_at || s.created_at || s.first_seen_at || s.last_seen_at;
-      if (ts && new Date(ts).getTime() >= start.getTime()) ids.add(s.id ?? s.visitor_id ?? String(ts));
-    }
-    return ids.size;
-  }, [sessions]);
   const teamOnline = team.filter((m) => m.state === 'online' || m.status === 'online').length;
 
 
@@ -208,16 +214,12 @@ export default function OverviewPage() {
     cutoff.setDate(cutoff.getDate() - 13);
     const anchor = latest.getTime() >= cutoff.getTime() ? now : latest;
 
-    const days: { key: string; label: string; value: number }[] = [];
+    const days: { key: string; value: number }[] = [];
     for (let i = 13; i >= 0; i--) {
       const d = new Date(anchor);
       d.setHours(0, 0, 0, 0);
       d.setDate(d.getDate() - i);
-      days.push({
-        key: localKey(d),
-        label: d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }),
-        value: 0,
-      });
+      days.push({ key: localKey(d), value: 0 });
     }
     const idx = new Map(days.map((d, i) => [d.key, i]));
     for (const d of dates) {
@@ -227,6 +229,9 @@ export default function OverviewPage() {
     return days;
   }, [list]);
 
+  /** A day of the chart, in the panel's language of the moment. */
+  const dayLabel = (key: string) => new Date(`${key}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+
   const planLocalized = (effective?.plan?.localized || {}) as Record<string, { name?: string | null } | null | undefined>;
   const planName =
     planLocalized[locale]?.name?.trim() ||
@@ -234,41 +239,43 @@ export default function OverviewPage() {
     effective?.plan?.name ||
     '—';
   const planLimits = planAccessOf(effective, false);
-  const usageNum = (k: string) => {
+  const usageNum = (k: string): number | undefined => {
+    if (usageRow === undefined) return undefined;
     const v = (usageRow as Record<string, unknown> | null | undefined)?.[k];
     return typeof v === 'number' && Number.isFinite(v) ? v : 0;
   };
   const storageBytes = usageNum('storage_bytes');
-  // The effective limit (-1 = unlimited, 0 = not allowed, >0 = capped); while
-  // the snapshot is loading nothing is claimed to be capped.
-  const limitNum = (key: string) => planLimits.limit(key) ?? -1;
-  const isUnlimited = (v: number) => v < 0;
+  // The effective limit (-1 = unlimited, 0 = not allowed, >0 = capped);
+  // undefined while the snapshot is not read: neither capped nor unlimited.
+  const limitNum = (key: string) => planLimits.limit(key) ?? (effective ? -1 : undefined);
+  const isUnlimited = (v: number | undefined) => v !== undefined && v < 0;
   // Storage in MB.
   const storageLimitMb = limitNum('storage_mb');
-  const storagePct = storageLimitMb > 0
+  const storagePct = storageLimitMb !== undefined && storageLimitMb > 0 && storageBytes !== undefined
     ? Math.min(100, Math.round((storageBytes / (storageLimitMb * BYTES_PER_MB)) * 100))
     : 0;
 
   const seatLimit = limitNum('max_agents');
-  const seatUsed = team.length;
+  const seatUsed = figure(teamData, team.length);
   const contactLimit = limitNum('max_contacts');
-  const contactUsed = (contacts ?? []).length;
+  const contactUsed = contacts?.length;
 
 
-  const stats: { label: string; value: number; icon: React.ElementType; accent: AiAccent; path: string }[] = [
+  // `undefined`: not known yet, or its read failed.
+  const stats: { label: string; value: number | undefined; icon: React.ElementType; accent: AiAccent; path: string }[] = [
     ...(inboxOk
-      ? [{ label: tr('dashboard.statOpenConversations'), value: openConvos, icon: Inbox, accent: 'indigo' as AiAccent, path: '/inbox' }]
+      ? [{ label: tr('dashboard.statOpenConversations'), value: figure(conversations, openConvos), icon: Inbox, accent: 'indigo' as AiAccent, path: '/inbox' }]
       : []),
     ...(visitorsInPlan
       ? [
-          { label: tr('dashboard.statOnlineVisitors'), value: onlineVisitors, icon: Radio, accent: 'emerald' as AiAccent, path: '/visitors' },
+          { label: tr('dashboard.statOnlineVisitors'), value: figure(visitors, onlineVisitors), icon: Radio, accent: 'emerald' as AiAccent, path: '/visitors' },
           { label: tr('dashboard.statVisitsToday'), value: visitsToday, icon: Eye, accent: 'sky' as AiAccent, path: '/visitors' },
         ]
       : []),
     ...(contactsInPlan
       ? [{ label: tr('dashboard.statContacts'), value: contactUsed, icon: Users, accent: 'amber' as AiAccent, path: '/contacts' }]
       : []),
-    { label: tr('dashboard.statTeamOnline'), value: teamOnline, icon: ShieldCheck, accent: 'rose', path: '/settings/team' },
+    { label: tr('dashboard.statTeamOnline'), value: figure(teamData, teamOnline), icon: ShieldCheck, accent: 'rose', path: '/team' },
   ];
 
   const recent = list.slice(0, 6);
@@ -310,9 +317,9 @@ export default function OverviewPage() {
         <div data-hero-actions className={cn('relative flex flex-wrap gap-2', canSeeBilling && 'mt-5')}>
           {[
             { label: tr('dashboard.openInbox'), icon: Inbox, path: '/inbox', accent: 'emerald' as AiAccent, hidden: !inboxOk },
-            { label: tr('dashboard.manageContacts'), icon: Users, path: '/contacts', accent: 'amber' as AiAccent },
+            { label: tr('dashboard.manageContacts'), icon: Users, path: '/contacts', accent: 'amber' as AiAccent, hidden: !contactsInPlan },
             { label: tr('dashboard.manageKb'), icon: BookOpen, path: '/knowledge-base', accent: 'cyan' as AiAccent },
-            { label: tr('dashboard.aiAgent'), icon: Bot, path: '/ai-agent', accent: 'violet' as AiAccent },
+            { label: tr('dashboard.aiAgent'), icon: Bot, path: '/ai-agent', accent: 'violet' as AiAccent, hidden: !sections.visible('aiAgent') },
           ].filter((a) => !a.hidden).map((a) => (
             <Link
               key={a.label}
@@ -352,8 +359,8 @@ export default function OverviewPage() {
                   <s.icon className="h-4 w-4" />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-lg font-bold leading-none tabular-nums text-foreground">{typeof s.value === 'number' ? <NumberTicker value={s.value} format={(n) => fmt(n)} /> : fmt(s.value)}</div>
-                  <div className="mt-1 truncate text-[11px] font-medium text-muted-foreground">{s.label}</div>
+                  <div className="text-lg font-bold leading-none tabular-nums text-foreground">{typeof s.value === 'number' ? <NumberTicker value={s.value} format={(n) => fmt(n)} /> : '—'}</div>
+                  <div className="mt-1 line-clamp-2 text-[11px] font-medium leading-tight text-muted-foreground">{s.label}</div>
                 </div>
               </div>
 
@@ -381,7 +388,7 @@ export default function OverviewPage() {
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span data-panel-stat data-resolved className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-emerald-600 ring-1 ring-emerald-500/20 dark:text-emerald-300">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {tr('dashboard.resolvedConversations')}: <b className="text-foreground">{fmt(resolved)}</b>
+                {tr('dashboard.resolvedConversations')}: <b className="text-foreground">{shown(figure(conversations, resolved))}</b>
               </span>
               {autoClosed > 0 && (
                 <span
@@ -396,12 +403,14 @@ export default function OverviewPage() {
               )}
               <span data-panel-stat className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 px-2.5 py-1 text-amber-600 ring-1 ring-amber-500/20 dark:text-amber-300">
                 <Clock className="h-3.5 w-3.5" />
-                {tr('dashboard.avgResponse')}: <b className="text-foreground">{fmt(needsReplyConvos)}</b>
+                {tr('dashboard.avgResponse')}: <b className="text-foreground">{shown(figure(conversations, needsReplyConvos))}</b>
               </span>
             </div>
           </div>
           <div className="relative h-[240px] w-full" dir="ltr">
-            {art ? (
+            {!conversations ? (
+              <ReadPending query={conversationsRead} skeleton={<Skeleton className="h-full w-full rounded-xl" />} />
+            ) : art ? (
               <ArtColumns
                 kit={art}
                 data={chartData}
@@ -412,7 +421,7 @@ export default function OverviewPage() {
               />
             ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={chartData} margin={{ top: 6, right: 6, left: -22, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
                 <defs>
                   {/* Violet-500, indigo-500, cyan-500 through the palette
                       variables, so a panel theme can repaint the chart. */}
@@ -428,9 +437,10 @@ export default function OverviewPage() {
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-                <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} interval="preserveStartEnd" />
-                <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} width={36} />
+                <XAxis dataKey="key" tickFormatter={dayLabel} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} interval="preserveStartEnd" />
+                <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} width={valueAxisWidth(chartData.map((d) => d.value), 10)} />
                 <ReTooltip
+                  labelFormatter={dayLabel}
                   contentStyle={{
                     background: 'hsl(var(--popover))',
                     border: '1px solid hsl(var(--border))',
@@ -440,7 +450,7 @@ export default function OverviewPage() {
                   }}
                   labelStyle={{ color: 'hsl(var(--muted-foreground))' }}
                 />
-                <Area type="monotone" dataKey="value" stroke="url(#convStroke)" strokeWidth={2.5} fill="url(#convGrad)" />
+                <Area type="monotone" dataKey="value" name={tr('dashboard.usageConversations')} stroke="url(#convStroke)" strokeWidth={2.5} fill="url(#convGrad)" />
               </AreaChart>
             </ResponsiveContainer>
             )}
@@ -478,20 +488,20 @@ export default function OverviewPage() {
                 {tr('dashboard.storageUsed')}
               </span>
               <span className="font-medium tabular-nums text-foreground">
-                {formatBytesAsMb(storageBytes, locale)}
-                {isUnlimited(storageLimitMb) ? ' / ∞' : ` / ${formatMb(storageLimitMb, locale)}`}
+                {storageBytes === undefined ? '—' : formatBytesAsMb(storageBytes, locale)}
+                {isUnlimited(storageLimitMb) ? ' / ∞' : ` / ${storageLimitMb === undefined ? '—' : formatMb(storageLimitMb, locale)}`}
               </span>
             </div>
             <div data-unlimited={isUnlimited(storageLimitMb) || undefined} className="h-2 w-full overflow-hidden rounded-full bg-muted">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 transition-all duration-500"
-                style={{ width: `${isUnlimited(storageLimitMb) ? 6 : Math.max(storagePct, storageLimitMb === 0 ? 0 : 3)}%` }}
+                style={{ width: `${isUnlimited(storageLimitMb) ? 6 : Math.max(storagePct, storageLimitMb && storageBytes !== undefined ? 3 : 0)}%` }}
               />
             </div>
             <div className="mt-3 grid grid-cols-3 gap-2">
               {[
-                { label: tr('dashboard.usageConversations'), value: fmt(usageNum('conversations_count')) },
-                { label: tr('dashboard.usageMessages'), value: fmt(usageNum('messages_count')) },
+                { label: tr('dashboard.usageConversations'), value: shown(usageNum('conversations_count')) },
+                { label: tr('dashboard.usageMessages'), value: shown(usageNum('messages_count')) },
                 {
                   label: tr('dashboard.usageAiCredits'),
                   // As the billing page's AI card shows it (useAiWalletSummary.ts).
@@ -502,7 +512,7 @@ export default function OverviewPage() {
               ].map((m) => (
                 <div key={m.label} className="rounded-2xl border border-border/50 bg-card/70 px-2.5 py-2.5 text-center backdrop-blur">
                   <div className="text-sm font-bold tabular-nums text-foreground">{m.value}</div>
-                  <div className="mt-0.5 truncate text-[10px] text-muted-foreground">{m.label}</div>
+                  <div className="mt-0.5 line-clamp-2 text-[10px] leading-tight text-muted-foreground">{m.label}</div>
                 </div>
               ))}
             </div>
@@ -513,24 +523,24 @@ export default function OverviewPage() {
               ...(contactsInPlan
                 ? [{ label: tr('dashboard.statContacts'), used: contactUsed, limit: contactLimit, grad: 'from-amber-500 to-orange-500' }]
                 : []),
-              { label: tr('dashboard.statTeamOnline'), used: seatUsed, limit: seatLimit, grad: 'from-rose-500 to-pink-500' },
+              { label: tr('dashboard.usageMembers'), used: seatUsed, limit: seatLimit, grad: 'from-rose-500 to-pink-500' },
               // The snapshot already reads the legacy KB keys enforcement falls back to.
-              { label: tr('dashboard.statKbArticles'), used: articles?.length ?? 0, limit: limitNum('max_kb_articles'), grad: 'from-cyan-500 to-sky-500' },
+              { label: tr('dashboard.statKbArticles'), used: articles?.length, limit: limitNum('max_kb_articles'), grad: 'from-cyan-500 to-sky-500' },
             ].map((row) => {
               const unlimited = isUnlimited(row.limit);
-              const pct = unlimited || row.limit === 0 ? 0 : Math.min(100, Math.round((row.used / row.limit) * 100));
+              const pct = unlimited || !row.limit || row.used === undefined ? 0 : Math.min(100, Math.round((row.used / row.limit) * 100));
               return (
                 <div key={row.label}>
                   <div className="mb-1.5 flex items-center justify-between text-xs">
                     <span className="text-muted-foreground">{row.label}</span>
                     <span className="font-medium tabular-nums text-foreground">
-                      {fmt(row.used)}{unlimited ? ' / ∞' : ` / ${fmt(row.limit)}`}
+                      {shown(row.used)}{unlimited ? ' / ∞' : ` / ${shown(row.limit)}`}
                     </span>
                   </div>
                   <div data-unlimited={unlimited || undefined} className="h-2 w-full overflow-hidden rounded-full bg-muted">
                     <div
                       className={cn('h-full rounded-full bg-gradient-to-r transition-all duration-500', row.grad)}
-                      style={{ width: `${unlimited ? 6 : row.limit === 0 ? 0 : Math.max(pct, 3)}%` }}
+                      style={{ width: `${unlimited ? 6 : !row.limit || row.used === undefined ? 0 : Math.max(pct, 3)}%` }}
                     />
                   </div>
                 </div>
@@ -558,8 +568,8 @@ export default function OverviewPage() {
               {tr('dashboard.viewAll')}
             </Link>
           </div>
-          {conversationsPending ? (
-            <IdentityListSkeleton rows={5} avatarClassName="h-8 w-8" />
+          {!conversations ? (
+            <ReadPending query={conversationsRead} skeleton={<IdentityListSkeleton rows={5} avatarClassName="h-8 w-8" />} />
           ) : recent.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 px-5 py-12 text-center">
               <MessageSquare className="h-7 w-7 text-muted-foreground/50" />
@@ -591,8 +601,8 @@ export default function OverviewPage() {
                         size="sm"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-foreground">{name}</p>
-                        <p className="truncate text-xs text-muted-foreground">
+                        <p dir="auto" className="truncate text-sm font-medium text-foreground">{name}</p>
+                        <p dir="auto" className="truncate text-xs text-muted-foreground">
                           {preview}
                         </p>
                       </div>
@@ -632,13 +642,13 @@ export default function OverviewPage() {
               </span>
               <h2 className="text-sm font-semibold text-foreground">{tr('dashboard.teamStatus')}</h2>
             </div>
-            <span data-panel-live data-count={teamOnline} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[10px] font-semibold text-emerald-600 ring-1 ring-emerald-500/20 dark:text-emerald-300">
+            <span data-panel-live data-count={figure(teamData, teamOnline)} className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[10px] font-semibold text-emerald-600 ring-1 ring-emerald-500/20 dark:text-emerald-300">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-              {fmt(teamOnline)} {tr('dashboard.liveNow')}
+              {shown(figure(teamData, teamOnline))} {tr('dashboard.liveNow')}
             </span>
           </div>
-          {teamPending || membersPending ? (
-            <IdentityListSkeleton rows={4} avatarClassName="h-8 w-8" rowClassName="px-5 py-2.5" />
+          {!teamData || !members ? (
+            <ReadPending query={teamRead} skeleton={<IdentityListSkeleton rows={4} avatarClassName="h-8 w-8" rowClassName="px-5 py-2.5" />} />
           ) : team.length === 0 ? (
             <div data-panel-empty="team" className="px-5 py-10 text-center text-sm text-muted-foreground">{tr('dashboard.noTeam')}</div>
           ) : (

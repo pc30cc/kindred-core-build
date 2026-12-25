@@ -11,20 +11,21 @@
  *
  * Preserves the Promise.all parallel fetch of conversation state and
  * operator availability, and the Phase 2 Persian-language detection fix
- * (delegated to decideResponseLanguage/detectInputLanguage, untouched).
+ * (delegated to decideResponseLanguage).
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { getConversationState } from '../conversationState.js';
 import { getOperatorAvailability } from '../availability.js';
-import { decideResponseLanguage, detectInputLanguage } from '../language.js';
-import { detectTopics } from '../topics/detector.js';
-import type { TopicAction } from '../topics/types.js';
+import { decideResponseLanguage, saysLanguage } from '../language.js';
+import { detectTopics, topicEvidence } from '../topics/detector.js';
+import type { DetectedTopic, TopicAction } from '../topics/types.js';
 import { buildRoutingMetadata } from '../runtime/routingRuntime.js';
 import { buildTriggerMetadata } from '../runtime/triggerRuntime.js';
 import { buildToolMetadata } from '../runtime/toolRuntime.js';
 import { getPlatformAllowedLocales } from '../../platformRegion.js';
-import { visitorAllowList, resolveReplyLanguage, pinnedReplyLocale } from '../replyLanguage.js';
+import { visitorAllowList, resolveReplyLanguage, pinnedReplyLocale, earlierVisitorLocale, conversationShownLocale } from '../replyLanguage.js';
+import { promptGuidanceRules } from '../prompt.js';
 import { loadActiveGuidance, type ActiveGuidanceBundle } from '../guidance.js';
 import {
   loadWorkingMemory, deriveTurnPatch, applyMemoryPatch, renderMemoryBlock,
@@ -57,6 +58,13 @@ export interface PageContextMeta {
   intent_override: string | null;
 }
 
+/** The turn's topics for the run log and the automations; `topTopic` is absent when none were looked for. */
+export interface DetectedTopicsMeta {
+  detectedTopics: Array<Pick<DetectedTopic, 'slug' | 'name' | 'confidence' | 'matchedKeywords' | 'matchedExamples' | 'action' | 'oneSign'>>;
+  topTopic?: Pick<DetectedTopic, 'slug' | 'name' | 'confidence'> | null;
+  language?: string;
+}
+
 export interface ContextStageResult {
   sb: ReturnType<typeof getServiceClient>;
   locale: string;
@@ -64,7 +72,7 @@ export interface ContextStageResult {
   workspaceName: string | null;
   inputLanguage: string;
   languageMeta: Record<string, unknown>;
-  detectedTopicsMeta: Record<string, unknown>;
+  detectedTopicsMeta: DetectedTopicsMeta;
   topTopicSlug: string | null;
   /**
    * Action of the top-detected topic. The ONLY value the engine treats as a
@@ -130,20 +138,31 @@ export async function runContextStage(
   const platformAllowed = await getPlatformAllowedLocales(config);
   const allowList = visitorAllowList(settings.allowed_locales, platformAllowed);
 
-  const langDecision = decideResponseLanguage({
+  const decideLanguage = (shownLocale: string | null) => decideResponseLanguage({
     visitorText: question,
+    shownLocale,
     widgetLocale,
     workspaceLocale,
     allowedLocales: allowList,
   });
+  let langDecision = decideLanguage(input.shownLocale || null);
   // instructions.reply_language 'workspace_default': the workspace's default
   // language when it is an allowed one, whatever the visitor wrote in or the
   // channel reported; otherwise (and in 'visitor', the default) the chain
   // below, unchanged (replyLanguage.ts).
   const replyLanguage = resolveReplyLanguage(settings);
   const pinnedLocale = pinnedReplyLocale(replyLanguage, workspaceLocale, allowList);
+  // A message that does not say its language goes on in the visitor's earlier
+  // one, else in the one their widget shows.
+  let earlierLocale: string | null = null;
+  if (!saysLanguage(langDecision) && !pinnedLocale && !input.locale && allowList.length > 1) {
+    earlierLocale = await earlierVisitorLocale(config, conversationId, allowList);
+    if (!earlierLocale && !input.shownLocale) {
+      langDecision = decideLanguage(await conversationShownLocale(config, workspaceId, conversationId, allowList));
+    }
+  }
   // `locale` from here on means the response locale.
-  let locale = pinnedLocale || (input.locale || '').toLowerCase() || langDecision.responseLanguage || 'en';
+  let locale = pinnedLocale || (input.locale || '').toLowerCase() || earlierLocale || langDecision.responseLanguage || 'en';
   locale = locale.split('-')[0];
   if (allowList.length && !allowList.includes(locale)) {
     const widgetNorm = (widgetLocale || '').toLowerCase().split('-')[0];
@@ -155,29 +174,27 @@ export async function runContextStage(
         : allowList[0];
   }
 
-  const inputLanguage = langDecision.inputLanguage !== 'unknown'
-    ? langDecision.inputLanguage
-    : detectInputLanguage(question);
+  const { inputLanguage } = langDecision;
   const languageMeta = {
     input_language: inputLanguage,
     response_language: locale,
     widget_locale: widgetLocale || null,
     reply_language: replyLanguage,
-    language_decision_source: pinnedLocale ? 'workspace_default' : langDecision.source,
+    language_decision_source: pinnedLocale ? 'workspace_default' : earlierLocale ? 'earlier_message' : langDecision.source,
     detection_confidence: langDecision.detectionConfidence,
     mixed_language_detected: langDecision.mixedLanguageDetected,
   };
 
   // Pass C1 — deterministic topic detection from configured ai_agent_topics.
-  let detectedTopicsMeta: Record<string, unknown> = { detectedTopics: [] };
+  let detectedTopicsMeta: DetectedTopicsMeta = { detectedTopics: [] };
   let topTopicSlug: string | null = null;
   let topTopicAction: TopicAction | null = null;
   let humanRequestFromTopics = false;
   if (runtimeCfg && runtimeCfg.topics.length) {
     try {
-      const det = detectTopics(question, runtimeCfg.topics);
+      const det = detectTopics(question, runtimeCfg.topics, allowList);
       const top = det.detectedTopics[0] || null;
-      topTopicSlug = top?.slug || null;
+      topTopicSlug = topicEvidence(det.detectedTopics)[0]?.slug || null;
       topTopicAction = top?.action || null;
       humanRequestFromTopics = top?.slug === 'human-request';
       detectedTopicsMeta = {
@@ -188,6 +205,7 @@ export async function runContextStage(
           matchedKeywords: t.matchedKeywords,
           matchedExamples: t.matchedExamples,
           action: t.action,
+          ...(t.oneSign ? { oneSign: true } : {}),
         })),
         topTopic: top ? { slug: top.slug, name: top.name, confidence: top.confidence } : null,
         language: det.language,
@@ -206,13 +224,13 @@ export async function runContextStage(
     }
   }
 
-  const guidanceMeta = runtimeCfg
-    ? {
-        appliedRuleIds: runtimeCfg.guidanceRules.map((g) => g.id),
-        appliedRuleTitles: runtimeCfg.guidanceRules.map((g) => g.title),
-        appliedRuleTypes: Array.from(new Set(runtimeCfg.guidanceRules.map((g) => g.type))),
-      }
-    : { appliedRuleIds: [], appliedRuleTitles: [], appliedRuleTypes: [] };
+  // The rules the prompt really carries (prompt.ts).
+  const appliedRules = promptGuidanceRules(runtimeCfg?.guidanceRules);
+  const guidanceMeta = {
+    appliedRuleIds: appliedRules.map((g) => g.id),
+    appliedRuleTitles: appliedRules.map((g) => g.title),
+    appliedRuleTypes: Array.from(new Set(appliedRules.map((g) => g.type))),
+  };
   if (runtimeCfg?.guidanceRules.length) decisionTimeline.push('guidance_loaded');
 
   // Helper to enrich every logRun call below with the new metadata bundles.
@@ -264,7 +282,7 @@ export async function runContextStage(
   // are best-effort reads: each degrades to an empty value on failure and can
   // never break the existing auto-reply flow.
   const [state, availability, operatorGuidance, storedMemory, previousAssistantText] = await Promise.all([
-    getConversationState(config, workspaceId, conversationId),
+    getConversationState(config, workspaceId, conversationId, settings),
     getOperatorAvailability(config, workspaceId, locale),
     loadActiveGuidance(config, workspaceId, conversationId),
     loadWorkingMemory(config, workspaceId, conversationId),

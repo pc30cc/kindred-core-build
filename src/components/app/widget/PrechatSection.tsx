@@ -9,7 +9,9 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { User, Mail, Phone, ShieldCheck, Lock, Info, Clock, Sparkles, UserCheck, EyeOff, FileLock2 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
-import { defaultPrechatRow, privacyPolicyUrl, PRIVACY_NOTICE_MAX, PRIVACY_URL_MAX } from '../../../../shared/prechatPolicy';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
+import { WidgetLoadFailed } from './WidgetLoadFailed';
+import { defaultPrechatRow, effectivePrechat, privacyPolicyUrl, PRIVACY_NOTICE_MAX, PRIVACY_URL_MAX } from '../../../../shared/prechatPolicy';
 
 
 interface Props {
@@ -38,7 +40,7 @@ function resolveLock(policy: PreChatPolicy | undefined) {
 
 export function PrechatSection({ workspaceId }: Props) {
   const { t, dir } = useTranslation();
-  const { data: settings, isLoading } = useWidgetPrechatSettings(workspaceId);
+  const { data: settings, isLoading, isFetching, refetch } = useWidgetPrechatSettings(workspaceId);
   // The public projection: workspace owners are not platform admins.
   const { data: platform } = useWidgetPlatformPublicSettings();
   const updateMut = useUpdateWidgetPrechatSettings(workspaceId);
@@ -46,11 +48,14 @@ export function PrechatSection({ workspaceId }: Props) {
   const update = (patch: Partial<WidgetPrechatSettings>) => {
     updateMut.mutate(patch, {
       onSuccess: () => toast({ title: t('widgetPage.prechat.saved'), description: t('widgetPage.prechat.savedDescription') }),
-      onError: (e: Error) => toast({ title: t('common.error'), description: e.message, variant: 'destructive' }),
+      onError: (e: Error) => toast({ title: t('common.error'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
     });
   };
 
   if (isLoading) return <div dir={dir} className="text-sm text-muted-foreground">{t('widgetPage.loading')}</div>;
+  // Not read (null is a workspace without a row): the defaults below are not
+  // what visitors are asked then.
+  if (settings === undefined) return <WidgetLoadFailed busy={isFetching} onRetry={() => void refetch()} />;
 
   const policyByField: Record<FieldKey, PreChatPolicy | undefined> = {
     name: platform?.prechat_name_policy,
@@ -67,7 +72,10 @@ export function PrechatSection({ workspaceId }: Props) {
     history_continue_window_hours: 24,
   };
 
-  const anyFieldAsked = !!(s.ask_name || s.ask_email || s.ask_phone);
+  // What visitors are asked, the platform's locks counted: the timing card
+  // speaks of this form, not of the stored row.
+  const effective = effectivePrechat(s, policyByField);
+  const anyFieldAsked = effective.ask_name || effective.ask_email || effective.ask_phone;
   const timing: PrechatTiming = (['always', 'after_handoff', 'never'] as const).includes(s.prechat_timing as PrechatTiming)
     ? (s.prechat_timing as PrechatTiming)
     : 'after_handoff';
@@ -121,10 +129,16 @@ export function PrechatSection({ workspaceId }: Props) {
               <p>{t('widgetPage.prechat.timingNoFields')}</p>
             </div>
           )}
+          {effective.timing !== timing && (
+            <div className="flex items-start gap-2 bg-amber-500/10 text-amber-700 dark:text-amber-400 rounded-lg p-3 text-xs">
+              <Info className="h-4 w-4 mt-0.5 shrink-0" />
+              <p>{t('widgetPage.prechat.timingForced')}</p>
+            </div>
+          )}
         </CardContent>
       </Card>
 
-      <Card className={`card-elevated transition-opacity ${timing === 'never' ? 'opacity-60' : ''}`}>
+      <Card className={`card-elevated transition-opacity ${effective.timing === 'never' ? 'opacity-60' : ''}`}>
         <CardHeader className="pb-3">
           <CardTitle className="text-base flex items-center gap-2">
 

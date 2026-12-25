@@ -12,7 +12,8 @@
 export type BotCategory = 'ai_assistant' | 'search_engine' | 'seo_tool' | 'social' | 'other';
 
 export interface BotSignature {
-  pattern: string;
+  /** A part of the lower-cased agent; a RegExp where the plain name is also in people's browsers. */
+  pattern: string | RegExp;
   botName: string;
   category: BotCategory;
 }
@@ -65,7 +66,7 @@ const SEARCH_ENGINE_SIGNATURES: BotSignature[] = [
   { pattern: 'duckduckbot', botName: 'DuckDuckBot', category: 'search_engine' },
   { pattern: 'baiduspider', botName: 'Baiduspider', category: 'search_engine' },
   { pattern: 'yandexbot', botName: 'YandexBot', category: 'search_engine' },
-  { pattern: 'sogou', botName: 'Sogou', category: 'search_engine' },
+  { pattern: /sogou[\w -]{0,20}spider/, botName: 'Sogou', category: 'search_engine' },
   { pattern: 'applebot', botName: 'Applebot', category: 'search_engine' },
   { pattern: 'naverbot', botName: 'Naverbot', category: 'search_engine' },
   { pattern: 'seznambot', botName: 'SeznamBot', category: 'search_engine' },
@@ -95,9 +96,10 @@ const SOCIAL_SIGNATURES: BotSignature[] = [
   { pattern: 'linkedinbot', botName: 'LinkedInBot', category: 'social' },
   { pattern: 'slackbot', botName: 'Slackbot', category: 'social' },
   { pattern: 'discordbot', botName: 'Discordbot', category: 'social' },
-  { pattern: 'whatsapp', botName: 'WhatsApp', category: 'social' },
+  // The link preview's agent starts with the name; a person's in-app browser may only carry it.
+  { pattern: /^whatsapp\//, botName: 'WhatsApp', category: 'social' },
   { pattern: 'telegrambot', botName: 'TelegramBot', category: 'social' },
-  { pattern: 'pinterest', botName: 'Pinterest', category: 'social' },
+  { pattern: /pinterestbot|pinterest\/0\./, botName: 'Pinterest', category: 'social' },
   { pattern: 'redditbot', botName: 'Redditbot', category: 'social' },
 ];
 
@@ -116,6 +118,42 @@ export const BOT_CATEGORY_LABELS: Record<BotCategory, string> = {
   other: 'Other Bot',
 };
 
+/** The entry of the list above an agent matches. */
+function listedBot(userAgent: string): BotSignature | undefined {
+  const ua = userAgent.toLowerCase();
+  return ALL_SIGNATURES.find((sig) => (typeof sig.pattern === 'string' ? ua.includes(sig.pattern) : sig.pattern.test(ua)));
+}
+
+/**
+ * Whether an agent is a crawler of the list, by name. Some run a page's
+ * scripts, the widget among them: they are no visitors, so visitor tracking
+ * stores nothing for them. An agent the list does not name (a headless
+ * browser, an unknown bot) is tracked like anyone.
+ */
+export function isListedCrawler(userAgent: string | null | undefined): boolean {
+  return !!userAgent && !!listedBot(userAgent);
+}
+
+/** More of an agent than this is not read for its name (what is stored of it is shorter still). */
+const NAME_SCAN_CHARS = 2000;
+
+/**
+ * The name of a self-declared bot outside the list: the word its agent opens
+ * with, unless that is the "Mozilla" browsers and crawlers alike open with.
+ * Then the word that says bot, spider or crawler, else the one after
+ * "compatible;". Links and addresses are left out: they say "bot" too
+ * ("+http://yandex.com/bots").
+ */
+function unlistedBotName(userAgent: string): string {
+  const text = userAgent.slice(0, NAME_SCAN_CHARS).trim();
+  const lead = /^[a-z0-9._-]+/i.exec(text)?.[0];
+  if (lead && !/^mozilla$/i.test(lead)) return lead;
+  const words = text.split(/[^a-z0-9._:@/+-]+/i).filter((w) => !/:\/\/|@|^\+?www\./i.test(w)).map((w) => w.split('/')[0]);
+  const declared = words.find((w) => /bot|spider|crawler/i.test(w));
+  const compatible = /\(compatible;\s*([a-z0-9._-]+)/i.exec(text)?.[1];
+  return declared || compatible || 'Unknown bot';
+}
+
 /**
  * Returns null for a non-bot User-Agent (a real browser) — callers use that
  * to drop the line, since Bot Analytics only ever stores matched bot hits.
@@ -125,13 +163,12 @@ export const BOT_CATEGORY_LABELS: Record<BotCategory, string> = {
  */
 export function classifyBot(userAgent: string | null | undefined): { botName: string; category: BotCategory } | null {
   if (!userAgent) return null;
-  const ua = userAgent.toLowerCase();
-  for (const sig of ALL_SIGNATURES) {
-    if (ua.includes(sig.pattern)) return { botName: sig.botName, category: sig.category };
-  }
-  if (/bot|spider|crawler|crawling|slurp/i.test(userAgent)) {
-    const nameMatch = /^([a-z0-9._-]+)/i.exec(userAgent.trim());
-    return { botName: nameMatch ? nameMatch[1] : 'Unknown bot', category: 'other' };
+  const listed = listedBot(userAgent);
+  if (listed) return { botName: listed.botName, category: listed.category };
+  // CUBOT is a phone brand ("CUBOT X30", "CUBOT_X18_Plus"): its owners' browsers are no bots.
+  const agent = userAgent.replace(/\bcubot(?![a-z])/gi, '');
+  if (/bot|spider|crawler|crawling|slurp/i.test(agent)) {
+    return { botName: unlistedBotName(agent), category: 'other' };
   }
   return null;
 }

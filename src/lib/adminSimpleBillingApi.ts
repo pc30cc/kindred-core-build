@@ -109,6 +109,8 @@ export interface SimpleBillingSettings {
   /** The AI credit currencies of this edition (also the plan form's monthly AI credit keys). */
   ai_currencies: string[];
   ai_packs: Record<string, AiPack[]>;
+  /** International edition: the published USD→IRR rate the monthly AI credit is read through; null without one. */
+  ai_usd_rate?: { rate: number; since: string | null } | null;
 }
 
 export interface SimpleBillingSettingsInput {
@@ -165,7 +167,7 @@ export const adminSimpleBillingApi = {
   listCardTransfers: (status: CardTransferStatus | 'all' = 'pending') =>
     request<{ items: AdminCardTransfer[]; pending: number }>(`/card-transfers${query({ status })}`),
   approveCardTransfer: (id: string, netMinor?: number) =>
-    request<{ replayed: boolean; ledger_id: string | null; receipt_number: string | null; balance_minor: number | null }>(
+    request<{ replayed: boolean; ledger_id: string | null; receipt_number: string | null; balance_minor: number | null; net_minor?: number | null }>(
       `/card-transfers/${encodeURIComponent(id)}/approve`,
       { method: 'POST', body: JSON.stringify(netMinor !== undefined ? { netMinor } : {}) },
     ),

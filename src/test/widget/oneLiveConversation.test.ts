@@ -21,6 +21,9 @@
  *   /offline-messages the away thread's first message goes on in the live
  *                     conversation.
  *   /poll             without an id, only a live conversation.
+ *   the read marker   covers what the widget showed (`shown_at`), never later
+ *                     than now and never back; a widget that does not say has
+ *                     seen everything up to now.
  *   the race          a message within 60 s of an inactivity close (migration
  *                     284), named or caught by the touch, goes back into that
  *                     conversation as it was; an operator's close, or one
@@ -211,6 +214,7 @@ vi.mock('../../../server/routes/widgetDepartments.js', () => ({ widgetDepartment
 vi.mock('../../../server/routes/widgetCallInvitations.js', () => ({ widgetCallInvitationsRouter: express.Router() }));
 
 const { widgetRouter } = await import('../../../server/routes/widget.js');
+const { invalidateDepartmentCache } = await import('../../../server/services/calls/departments.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -260,7 +264,11 @@ function message(conversationId: unknown, senderType: string, fields: Row = {}):
 const messagesOf = (id: unknown) => (state.db.tables.conversation_messages || []).filter((m) => m.conversation_id === id);
 const created = () => state.db.rpcs.filter((r) => r.fn === 'ensure_active_conversation');
 
-/** ensure_active_conversation (072): thread key, then session, then contact (live statuses), else insert. */
+/**
+ * ensure_active_conversation (072, 334): thread key, then session, then the contact's
+ * widget conversations (live statuses), else insert. The SQL's own channel rule is
+ * pinned in src/test/integration/widgetContactMatchChannel.pg.test.ts.
+ */
 function ensureActiveConversation(args: Record<string, unknown>) {
   const live = (c: Row) => c.workspace_id === args.p_workspace_id && ['open', 'pending', 'resolved'].includes(String(c.status));
   const rows = (state.db.tables.conversations ||= []);
@@ -268,7 +276,8 @@ function ensureActiveConversation(args: Record<string, unknown>) {
   if (byKey) return { data: [{ id: byKey.id, created: false, matched_by: 'thread_key' }], error: null };
   const bySession = args.p_match_session_id ? rows.find((c) => live(c) && c.visitor_session_id === args.p_match_session_id) : null;
   if (bySession) return { data: [{ id: bySession.id, created: false, matched_by: 'session' }], error: null };
-  const byContact = args.p_match_contact_id ? rows.find((c) => live(c) && c.contact_id === args.p_match_contact_id) : null;
+  const widgets = (c: Row) => ['', 'widget'].includes(String((c.metadata as Row)?.channel ?? '').trim().toLowerCase());
+  const byContact = args.p_match_contact_id ? rows.find((c) => live(c) && widgets(c) && c.contact_id === args.p_match_contact_id) : null;
   if (byContact) return { data: [{ id: byContact.id, created: false, matched_by: 'contact' }], error: null };
   const row = conversation({
     contact_id: args.p_contact_id ?? null, visitor_session_id: args.p_visitor_session_id ?? null,
@@ -570,6 +579,38 @@ describe('a body or query visitor_id / session_id proves no conversation theirs 
   });
 });
 
+describe('another channel\'s conversation of the visitor\'s contact is never the widget\'s', () => {
+  for (const channel of ['platform_support', 'telegram']) {
+    it(`${channel}: a message of theirs starts a widget conversation, that one is untouched`, async () => {
+      const other = conversation({ metadata: { channel }, visitor_session_id: null, updated_at: ago(1) });
+      const res = await send({ message: 'سلام', client_message_id: `cmid-other-${channel}` });
+      expect(res.status).toBe(200);
+      expect(res.body.conversation_id).not.toBe(other.id);
+      expect(messagesOf(other.id)).toHaveLength(0);
+      expect(messagesOf(res.body.conversation_id)).toHaveLength(1);
+      // The next one continues the widget's own.
+      const next = await send({ message: 'دو', client_message_id: `cmid-other2-${channel}` });
+      expect(next.body.conversation_id).toBe(res.body.conversation_id);
+    });
+
+    it(`${channel}: naming it proves nothing (the real ownership check): not written into, not read, not marked as read`, async () => {
+      state.realOwnership = true;
+      const other = conversation({ metadata: { channel }, visitor_session_id: null, updated_at: ago(1) });
+      message(other.id, 'agent', { body: 'secret' });
+      const res = await send({ conversation_id: other.id, message: 'سلام', client_message_id: `cmid-named-${channel}` });
+      expect(res.body.conversation_id).not.toBe(other.id);
+      expect(messagesOf(other.id)).toHaveLength(1);
+      const query = `workspace_id=${WS}&conversation_id=${other.id}`;
+      expect((await call('GET', `/api/widget/history?${query}`)).status).toBe(403);
+      const poll = await call('GET', `/api/widget/poll?${query}`);
+      expect(poll.body.conversation_id).not.toBe(other.id);
+      expect(JSON.stringify(poll.body)).not.toContain('secret');
+      expect((await call('POST', `/api/widget/conversations/${other.id}/read`, {})).status).toBe(404);
+      expect(state.db.tables.widget_conversation_reads ?? []).toHaveLength(0);
+    });
+  }
+});
+
 describe('POST /message: reply_to_message_id that is no message id is dropped, never a 400', () => {
   it('the local id of a greeting not yet stored', async () => {
     const res = await send({ message: 'همین', reply_to_message_id: 'ai-intro-local-1729760000000', client_message_id: 'cmid-reply-001' });
@@ -749,6 +790,19 @@ describe('POST /offline-messages: the away thread\'s first message while one is 
     expect(state.routed).toEqual([expect.objectContaining({ conversationId: live.id, reopened: true })]);
   });
 
+  it('the department the visitor picked is on the message, as for POST /message', async () => {
+    const SUPPORT = 'aaaaaaaa-0000-4000-8000-000000000002';
+    state.db.tables.workspace_departments = [{ id: SUPPORT, workspace_id: WS, name: 'پشتیبانی', enabled: true, chat_enabled: true, audio_enabled: false, video_enabled: false, sort_order: 0 }];
+    invalidateDepartmentCache(WS);
+    try {
+      const live = conversation({ status: 'open' });
+      expect((await away({ department_id: SUPPORT })).body).toMatchObject({ conversation_id: live.id, continued: true });
+      expect(messagesOf(live.id)[0].metadata).toMatchObject({ client_message_id: 'cmid-away-0001', department_id: SUPPORT });
+    } finally {
+      invalidateDepartmentCache(WS);
+    }
+  });
+
   it('an AI that answers the live conversation answers it: the engine runs, routing (for real) leaves it to the AI', async () => {
     // AI on, auto-reply always, the intro off (so the widget took the away
     // path): the live thread is the AI's and nobody has it.
@@ -759,7 +813,7 @@ describe('POST /offline-messages: the away thread\'s first message while one is 
     expect(res.body).toMatchObject({ conversation_id: live.id, continued: true });
     const [row] = messagesOf(live.id);
     await new Promise((r) => setTimeout(r, 20));
-    expect(state.aiRuns).toEqual([expect.objectContaining({ conversationId: live.id, visitorMessageId: row.id, question: 'کسی هست؟', locale: 'fa' })]);
+    expect(state.aiRuns).toEqual([expect.objectContaining({ conversationId: live.id, visitorMessageId: row.id, question: 'کسی هست؟', shownLocale: 'fa' })]);
     expect(state.routed).toEqual([expect.objectContaining({ conversationId: live.id, platformAiOff: false, quiet: true })]);
     // Still the AI's, nobody assigned, no routing notice posted.
     expect(live).toMatchObject({ assigned_to: null, metadata: { ai_state: 'ai_managed' } });
@@ -775,6 +829,18 @@ describe('POST /offline-messages: the away thread\'s first message while one is 
     expect(state.aiRuns).toEqual([]);
     expect(state.restores).toEqual([expect.objectContaining({ conversationId: live.id, reason: 'platform_ai_disabled' })]);
     expect(state.routed).toEqual([expect.objectContaining({ conversationId: live.id, platformAiOff: true, quiet: true })]);
+  });
+
+  it('the department the visitor chose is on the message, where routing reads it', async () => {
+    const BILLING = '66666666-6666-4666-8666-666666666666';
+    invalidateDepartmentCache(WS);
+    state.db.tables.workspace_departments = [
+      { id: BILLING, workspace_id: WS, name: 'Billing', enabled: true, chat_enabled: true, audio_enabled: false, video_enabled: false, sort_order: 0 },
+    ];
+    const live = conversation({ status: 'open' });
+    await away({ department_id: BILLING });
+    invalidateDepartmentCache(WS);
+    expect(messagesOf(live.id)[0].metadata).toMatchObject({ source: 'offline_capture', department_id: BILLING });
   });
 
   it('a retry of it answers the same message, with no second row', async () => {
@@ -984,5 +1050,40 @@ describe('a message racing the inactivity close (migration 284) goes back into t
     expect(res.body).toMatchObject({ conversation_id: live.id, continued: true });
     expect(live.status).toBe('pending');
     expect(state.lifecycle).toEqual([expect.objectContaining({ conversationId: live.id, knownStatus: 'pending' })]);
+  });
+});
+
+describe('POST /conversations/:id/read: the marker covers what the widget showed', () => {
+  const markers = () => (state.db.tables.widget_conversation_reads ??= []);
+  const read = async (id: unknown, body: Row) => {
+    expect((await call('POST', `/api/widget/conversations/${id}/read`, body)).status).toBe(200);
+    const row = markers()[markers().length - 1];
+    expect(Math.abs(Date.now() - Date.parse(String(row.updated_at)))).toBeLessThan(5000);
+    expect(state.operatorEvents.at(-1)).toMatchObject({ kind: 'visitor_read', visitor_last_read_at: row.last_read_at });
+    return Date.parse(String(row.last_read_at));
+  };
+
+  it('a reply stored after the newest line shown is not covered', async () => {
+    const live = conversation();
+    const shown = message(live.id, 'agent');
+    const missed = message(live.id, 'agent');
+    const at = await read(live.id, { shown_at: shown.created_at });
+    expect(at).toBe(Date.parse(String(shown.created_at)));
+    expect(at).toBeLessThan(Date.parse(String(missed.created_at)));
+  });
+
+  it('never later than now; without a time, or with none that reads, it is now', async () => {
+    const live = conversation();
+    for (const body of [{ shown_at: new Date(Date.now() + 3_600_000).toISOString() }, {}, { shown_at: 'soon' }, { shown_at: 5 }] as Row[]) {
+      expect(Math.abs(Date.now() - await read(live.id, body))).toBeLessThan(5000);
+    }
+  });
+
+  it('never back: another tab that shows less leaves it where it is', async () => {
+    const live = conversation();
+    const before = tick();
+    const later = tick();
+    markers().push({ workspace_id: WS, conversation_id: live.id, visitor_id: VISITOR, last_read_at: later, updated_at: later });
+    expect(await read(live.id, { shown_at: before })).toBe(Date.parse(later));
   });
 });

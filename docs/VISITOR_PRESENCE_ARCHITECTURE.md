@@ -48,9 +48,21 @@ v2 inverts the direction: **Postgres proposes, Centrifugo confirms.**
 | May this heartbeat skip its write? | The per-session `presence_lease`, verified server-side |
 | What page are they on, what did they do? | Postgres — always |
 
-There is exactly one resolver. The Visitors list and
-`/api/visitors/presence-by-conversation` both go through
-`resolveVisitorPresenceForSessions()` + `applyVisitorPresence()`.
+There is exactly one resolver. The Visitors list, a visitor's own card
+(`GET /api/visitor-intel/:id`) and
+`/api/visitor-intel/presence-by-conversation` (the Inbox) all go through
+`resolveVisitorPresenceForSessions()` + `visitorStatus()`
+(`server/services/visitors/intelligence.ts`), and Web Analytics' live visitor
+count asks the same resolver. The stored status ages
+(`mergeStatus()`: online, then idle, then offline) only where realtime cannot
+tell; where it can, a visitor who is not connected is offline. The browser
+shows that answer as it is and never ages it by `updated_at`.
+
+A session has one `visitor_presence` row (unique index
+`visitor_presence_session_unique`, migration 326). The chat widget and the
+call widget of one page start it at the same moment; the insert that comes
+second is refused and updates the row that is there
+(`upsertVisitorPresence()`, `server/services/widget/crossWidgetIdentity.ts`).
 
 ## Write discipline is per session, not per workspace
 
@@ -131,6 +143,20 @@ cluster hands out a different node (`ws_url` changed), when Centrifugo rejects
 the renewal, or when realtime stops being authoritative for the workspace. A
 healthy visitor therefore keeps one connection for the whole visit instead of
 reconnecting once per token TTL.
+
+- The renewal is asked with the widget's session token (15 minutes): when that
+  one ends within two minutes it is renewed first, through the page's session
+  manager (`window.__gs_token.refresh()`), so every renewal moves the next one
+  on.
+- Expiries are the server's. The page reads them on the server's clock
+  (`window.__gs_token.now()`, set from the `iat` of each session token as it
+  arrives), so a device whose own clock is wrong renews at the same moments.
+- No answer to a presence request (the network, a 5xx, a 429) is asked again
+  with the same jittered backoff: a renewal keeps its socket meanwhile, and a
+  lease that ends brings the heartbeat's writes back. A server that says no
+  (a refusal, or `presence: false`) is not asked again on that page.
+- None of it runs while the visitor's consent is withdrawn; a consent given
+  again opens the presence again.
 
 ## Candidate discovery (why an idle visitor does not vanish)
 

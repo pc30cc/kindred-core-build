@@ -50,6 +50,8 @@ vi.mock('../../../server/services/channels/telegram/offlineDelivery.js', () => (
 vi.mock('../../../server/services/ai-agent/settings.js', () => ({ resolveWorkspaceAgentLogoUrl: async () => null }));
 
 const { insertAiMessage } = await import('../../../server/services/ai-agent/responder.js');
+const { pickHandoffOfflineMessage } = await import('../../../server/services/ai-agent/runtime/templates.js');
+const { visitorMessageMetadata } = await import('../../../server/services/realtime/publish.js');
 const { systemMessageText } = await import('../../../src/lib/systemMessageText.js');
 
 const CONFIG = {} as ServerConfig;
@@ -63,8 +65,12 @@ const BASE = {
   handoff: false, agentName: 'Nova', agentLogoUrl: null, decisionType: 'answer',
 };
 
-/** The AI row's metadata keys as they were before the order card (pinned). */
-const TODAY_KEYS = ['source', 'run_id', 'mode', 'kb_article_ids', 'qna_ids', 'confidence', 'provider', 'model', 'handoff', 'agent_name', 'decision_type', 'answer_strategy'];
+/**
+ * The AI row's metadata keys without a card (pinned). No provider and no model:
+ * the row goes to the visitor and to the inbox, and those are the run's
+ * (services/ai/modelNames.ts).
+ */
+const TODAY_KEYS = ['source', 'run_id', 'mode', 'kb_article_ids', 'qna_ids', 'confidence', 'handoff', 'agent_name', 'decision_type', 'answer_strategy'];
 
 beforeEach(() => { inserts.length = 0; published.length = 0; outbound.length = 0; });
 
@@ -77,6 +83,14 @@ describe('the AI row’s metadata', () => {
       expect(row.metadata).not.toHaveProperty('kind');
     }
     expect(inserts[0]).toEqual(inserts[1]);
+  });
+
+  it('the away message says so in the row, for the widget\'s header; no other text does', async () => {
+    for (const locale of ['fa', 'tr', 'en']) {
+      for (const contact of [true, false]) await insertAiMessage(CONFIG, { ...BASE, body: pickHandoffOfflineMessage(locale, contact) });
+    }
+    expect(inserts.map((row) => (row.metadata as Loose).reason)).toEqual(Array(6).fill('nobody_online'));
+    expect(visitorMessageMetadata(inserts[0].metadata as Loose).reason).toBe('nobody_online');
   });
 
   it('with a card: kind and order added, nothing else changes', async () => {

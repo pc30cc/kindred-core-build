@@ -4,6 +4,7 @@
  * ended. Connected, switched off, out of the plan: the plugins' catalogue
  * says it, the same here as in Plugins.
  */
+import type { ReactNode } from 'react';
 import { Mail } from 'lucide-react';
 import { MailboxProblem } from '@/features/plugins/mail/MailboxProblem';
 import { MailboxSignInButton } from '@/features/plugins/mail/MailboxSignInButton';
@@ -37,15 +38,18 @@ export function MailboxNotice({ workspaceId, plugin, brief, signingIn }: {
 }
 
 /** No mailbox can be opened: connect one, or read why the connected one stands still. */
-export function ConnectMailbox({ workspaceId, plugins, signingIn }: {
+export function ConnectMailbox({ workspaceId, plugins, signingIn, note }: {
   workspaceId: string;
   /** The mailbox plugins this workspace is offered or has. */
   plugins: readonly PluginCatalogItem[];
   signingIn: boolean;
+  note?: ReactNode;
 }) {
   const { t } = useTranslation();
   const connected = plugins.filter((plugin) => isPluginConnected(plugin.state));
-  const connectable = connected.length ? [] : plugins.filter(canSetUp);
+  // Beside one that lost its access another can be connected in its place.
+  const lost = connected.length > 0 && connected.every((plugin) => plugin.state === 'attention' && mailboxTroubleOf(plugin));
+  const connectable = connected.length && !lost ? [] : plugins.filter((plugin) => !connected.includes(plugin) && canSetUp(plugin));
   // With nothing connected and nothing to connect, each reason is said once.
   const notices = connected.length || connectable.length
     ? connected
@@ -70,10 +74,11 @@ export function ConnectMailbox({ workspaceId, plugins, signingIn }: {
             {notices.map((plugin) => <MailboxNotice key={plugin.id} workspaceId={workspaceId} plugin={plugin} signingIn={signingIn} />)}
           </div>
         )}
+        {note}
         {!signingIn && connectable.length > 0 && (
           <div className="flex flex-wrap items-center justify-center gap-2">
             {connectable.map(({ id }, index) => (
-              <MailboxSignInButton key={id} workspaceId={workspaceId} pluginId={id} size="lg" variant={index ? 'outline' : undefined}>
+              <MailboxSignInButton key={id} workspaceId={workspaceId} pluginId={id} size="lg" variant={index || lost ? 'outline' : undefined}>
                 {t(`plugins.${mailPluginOf(id).id}.connect`)}
               </MailboxSignInButton>
             ))}

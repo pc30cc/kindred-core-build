@@ -412,7 +412,8 @@ export function fakeApi(route: (req: ApiRequest) => ApiAnswer | Promise<ApiAnswe
 // ─── A fake media client (LiveKit's surface the engine uses) ───────────────
 
 export interface FakeTrack { sid: string; kind: 'audio' | 'video'; attach(): HTMLMediaElement; detach(el?: unknown): void; stop?(): void; stopped?: number }
-export interface FakeParticipant { identity: string; isLocal: boolean; trackPublications: Map<string, { track: FakeTrack }> }
+export interface FakeParticipant { identity: string; isLocal: boolean; trackPublications: Map<string, FakePublication> }
+export interface FakePublication { track: FakeTrack; kind?: string; isMuted?: boolean }
 export interface FakeLocalParticipant extends FakeParticipant {
   setMicrophoneEnabled(on: boolean): Promise<unknown>;
   setCameraEnabled(on: boolean): Promise<unknown>;
@@ -436,7 +437,9 @@ export interface FakeRoom {
   on(event: string, fn: (...args: unknown[]) => void): FakeRoom;
   emit(event: string, ...args: unknown[]): void;
   /** A remote participant joins with an audio track (+ video): in the room, then ParticipantConnected. */
-  join(identity: string, opts?: { video?: boolean }): FakeParticipant;
+  join(identity: string, opts?: { video?: boolean; mic?: boolean }): FakeParticipant;
+  /** A remote participant's microphone or camera goes off (`on` false) or on: LiveKit mutes the track, which stays in the room. */
+  mute(identity: string, kind: 'audio' | 'video', on?: boolean): void;
   /** A remote participant leaves: out of the room, then ParticipantDisconnected. */
   leave(identity: string): void;
   /** The engine's hang-up; `disconnected` follows a moment later, as LiveKit does. */
@@ -466,6 +469,8 @@ export interface FakeLiveKitControls {
   earlyDenials?: number;
   /** Every track the early capture opened. */
   earlyTracks?: FakeTrack[];
+  /** With `early`: the browser's prompt, answered when this resolves. The client then opens its devices through `createTracks`, as livekit-client does. */
+  prompt?: Promise<void>;
 }
 export interface FakeLiveKit extends FakeLiveKitControls {
   rooms: FakeRoom[];
@@ -478,7 +483,7 @@ const ROOM_EVENTS = {
   Disconnected: 'disconnected', Reconnecting: 'reconnecting', Reconnected: 'reconnected',
   TrackSubscribed: 'trackSubscribed', TrackUnsubscribed: 'trackUnsubscribed',
   ParticipantConnected: 'participantConnected', ParticipantDisconnected: 'participantDisconnected',
-  ConnectionQualityChanged: 'connectionQualityChanged',
+  ConnectionQualityChanged: 'connectionQualityChanged', TrackMuted: 'trackMuted', TrackUnmuted: 'trackUnmuted',
 };
 
 /** Puts the fake media client (`window.LivekitClient`) and a fake AudioContext on `win`. */
@@ -504,8 +509,8 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
     };
   };
   const participant = (identity: string, kinds: Array<'audio' | 'video'>): FakeParticipant => {
-    const pubs = new Map<string, { track: FakeTrack }>();
-    for (const k of kinds) { const t = track(k); pubs.set(t.sid, { track: t }); }
+    const pubs = new Map<string, FakePublication>();
+    for (const k of kinds) { const t = track(k); pubs.set(t.sid, { track: t, kind: k, isMuted: false }); }
     return { identity, isLocal: false, trackPublications: pubs };
   };
   class Room implements FakeRoom {
@@ -524,6 +529,7 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
         created: [], published: [],
         setMicrophoneEnabled(on) {
           local.micCalls.push(on);
+          if (on && lk.prompt && local.createTracks) return local.createTracks({ audio: true });
           if (on && lk.micDenials > 0) { lk.micDenials -= 1; return Promise.reject(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' })); }
           return Promise.resolve({ track: null });
         },
@@ -552,7 +558,7 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
             (lk.earlyTracks ||= []).push(t);
             out.push(t);
           }
-          return Promise.resolve(out);
+          return lk.prompt ? lk.prompt.then(() => out) : Promise.resolve(out);
         };
         local.publishTrack = (t, o) => {
           local.published.push({ kind: t.kind, source: o.source });
@@ -567,16 +573,28 @@ export function installFakeLiveKit(win: Mounted['win'], init: Partial<FakeLiveKi
     emit(event: string, ...args: unknown[]) { for (const fn of this.handlers[event] || []) fn(...args); }
     connect(url: string) {
       this.url = url;
-      if (lk.connectError) return Promise.reject(new Error(lk.connectError));
+      if (lk.connectError) {
+        // As livekit-client: the room says that it is disconnected, then connect() rejects.
+        this.emit(ROOM_EVENTS.Disconnected, 0);
+        return Promise.reject(new Error(lk.connectError));
+      }
       for (const id of lk.present) this.remoteParticipants.set(id, participant(id, ['audio']));
       this.connected = true;
       return Promise.resolve();
     }
-    join(identity: string, opts: { video?: boolean } = {}) {
-      const p = participant(identity, opts.video ? ['audio', 'video'] : ['audio']);
+    join(identity: string, opts: { video?: boolean; mic?: boolean } = {}) {
+      const p = participant(identity, [...(opts.mic === false ? [] : ['audio' as const]), ...(opts.video ? ['video' as const] : [])]);
       this.remoteParticipants.set(identity, p);
       this.emit(ROOM_EVENTS.ParticipantConnected, p);
       return p;
+    }
+    mute(identity: string, kind: 'audio' | 'video', on = false) {
+      const p = this.remoteParticipants.get(identity)!;
+      for (const pub of p.trackPublications.values()) {
+        if (pub.kind !== kind) continue;
+        pub.isMuted = !on;
+        this.emit(on ? ROOM_EVENTS.TrackUnmuted : ROOM_EVENTS.TrackMuted, pub, p);
+      }
     }
     leave(identity: string) {
       const p = this.remoteParticipants.get(identity);
@@ -770,6 +788,10 @@ export interface CallServerState {
   agent?: string | null;
   name?: string | null;
   startedAt?: string | null;
+  /** When the visitor was in the call; undefined: a server that does not say. */
+  connectedAt?: string | null;
+  /** How long the visitor was in it (`call.duration_seconds`), once it is over. */
+  seconds?: number | null;
   position?: number | null;
 }
 
@@ -785,7 +807,7 @@ export function callRoutes(s: CallServerState, more?: (req: ApiRequest) => ApiAn
     if (/\/calls\/[^/]+\/status$/.test(req.path)) {
       return {
         body: {
-          call: { state: s.state, call_type: s.type ?? 'audio', assigned_agent_id: s.agent ?? null, started_at: s.startedAt ?? null },
+          call: { state: s.state, call_type: s.type ?? 'audio', assigned_agent_id: s.agent ?? null, started_at: s.startedAt ?? null, ...(s.connectedAt !== undefined ? { connected_at: s.connectedAt } : {}), duration_seconds: s.seconds ?? null },
           operator_name: s.name ?? null,
           ...(s.position != null ? { position: s.position } : {}),
         },

@@ -14,12 +14,13 @@ import tr from '@/i18n/locales/tr';
 import { currencyCodeLabel, tomanLabel } from '@/lib/money';
 import { PROVIDER_SCHEMAS } from '@/features/providers/schemas';
 import { rialFromTomanText, tomanTextFromRial } from '@/lib/planPrice';
-import { AI_ALLOWANCE_LIMIT_KEY, isTomanLimit, limitOverrideValue, limitValueText } from '@/lib/aiCreditLimit';
+import { AI_ALLOWANCE_LIMIT_KEY, isTomanLimit, limitFieldText, limitOverrideValue, limitValueText } from '@/lib/aiCreditLimit';
 import { capabilityDescription } from '@/lib/capability-i18n';
 
 vi.mock('@/lib/apiBase', () => ({ API_BASE: '' }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
-vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ isIran: true, edition: 'iran' }) }));
+vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ isIran: edition.current === 'iran', edition: edition.current }) }));
+const edition = vi.hoisted(() => ({ current: 'iran' }));
 
 import AiBillingPage from '@/pages/admin/AiBillingPage';
 
@@ -72,19 +73,27 @@ describe('the monthly AI credit limit (Rial) in the Iranian edition', () => {
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'en', true)).toBe('500,000 Toman');
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 15, 'en', true)).toBe('1.5 Toman');
     expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'fa', true)).toBe('۵۰۰٬۰۰۰ تومان');
-    expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, -1, 'en', true)).toBe('∞');
+    // An amount is never unlimited: a -1 stored before that rule grants nothing.
+    expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, -1, 'en', true)).toBe('0 Toman');
+    expect(limitValueText('max_agents', -1, 'en', true)).toBe('∞');
+    for (const isIran of [true, false]) {
+      expect(limitFieldText(AI_ALLOWANCE_LIMIT_KEY, -1, isIran)).toBe('0');
+      expect(limitFieldText('max_agents', -1, isIran)).toBe('-1');
+    }
     // Every other limit is a plain number; the International edition never shows Toman.
     expect(limitValueText('max_agents', 5, 'en', true)).toBe('5');
-    expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'en', false)).toBe('5,000,000');
+    expect(limitValueText(AI_ALLOWANCE_LIMIT_KEY, 5_000_000, 'en', false)).toBe('5,000,000 IRR');
   });
 
   it('takes a workspace override in Toman and sends whole Rial', () => {
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '500000', true)).toBe(5_000_000);
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '1.5', true)).toBe(15);
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '۵۰۰٬۰۰۰', true)).toBe(5_000_000);
-    expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-1', true)).toBe(-1);
+    expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-1', true)).toBeNull();
+    expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-1', false)).toBeNull();
+    expect(limitOverrideValue('max_agents', '-1', true)).toBe(-1);
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, 'x', true)).toBeNull();
-    // Only exactly -1 is unlimited; another negative, or a fraction of a Rial, is refused, not rounded.
+    // A negative, or a fraction of a Rial, is refused, not rounded.
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-0.1', true)).toBeNull();
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '-5', true)).toBeNull();
     expect(limitOverrideValue(AI_ALLOWANCE_LIMIT_KEY, '1.55', true)).toBeNull();
@@ -274,5 +283,23 @@ describe('AI Billing → USD→Toman rate (Iranian edition)', () => {
     expect(screen.getByText(fa.aiBilling.fxDescription)).toBeInTheDocument();
     expect(input.placeholder).toBe('مثلاً ۱۰۰۰۰۰');
     expect(document.body.textContent).not.toMatch(/ریال/);
+  });
+
+  it('International edition: the rate card takes the plain rate, says what it is, and offers no Iranian quotes', async () => {
+    edition.current = 'international';
+    try {
+      render(<I18nProvider initialLocale="en" initialTranslations={en}><AiBillingPage /></I18nProvider>);
+      const input = (await screen.findByLabelText('Manual rate (IRR per 1 USD)')) as HTMLInputElement;
+      expect(screen.getByText('1,000,000 IRR / $1')).toBeInTheDocument();
+      expect(screen.getByText(en.aiBilling.fxWalletUnit)).toBeInTheDocument();
+      expect(screen.queryByText(en.aiBilling.fxFetch)).toBeNull();
+      expect(document.body.textContent).not.toMatch(/Toman/);
+      fireEvent.change(input, { target: { value: '1300000.5' } });
+      fireEvent.click(publishBeside(input));
+      await waitFor(() => expect(published()).toHaveLength(1));
+      expect(published()[0]).toEqual({ from: 'USD', to: 'IRR', rate: '1300000.5' });
+    } finally {
+      edition.current = 'iran';
+    }
   });
 });

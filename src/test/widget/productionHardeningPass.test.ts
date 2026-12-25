@@ -94,7 +94,7 @@ describe('visitor message send idempotency (server/routes/widget.ts)', () => {
     expect(widgetRoute).toContain('if (!duplicate && convId && insertedMsg?.id)');
     expect(widgetRoute).toContain('if (!duplicate && data.attachment_id && insertedMsg?.id)');
     expect(widgetRoute).toContain('if (insertedMsg && !duplicate)');
-    expect(widgetRoute).toContain('if (!duplicate && insertedMsg?.id && convId && !platformAiOff)');
+    expect(widgetRoute).toContain('if (!duplicate && insertedMsg?.id && convId && !platformAiOff && messageBody.trim())');
   });
 });
 
@@ -136,8 +136,9 @@ describe('visitor reply-to-message — real persisted relationship', () => {
 
 describe('failed message — retry/resend', () => {
   it('the composer creates a visible failed bubble (not a silent no-op) when the message cannot go yet: it waits, said in words, and goes once connected', () => {
-    expect(runtime).toContain("status: canSendNow() ? 'sending' : 'failed',");
-    expect(runtime).toContain("failText: canSendNow() ? null : t('msgFailOffline'),");
+    expect(runtime).toContain('var goes = canSendNow() && !earlierWaits();');
+    expect(runtime).toContain("status: goes ? 'sending' : 'failed',");
+    expect(runtime).toContain("failText: goes ? null : t('msgFailOffline'),");
   });
 
   it('resendMessage() is exported on the chat UI and re-sends with the SAME localId as client_message_id', () => {
@@ -201,7 +202,7 @@ describe('clipboard image/file paste', () => {
 
 describe('regression: attachCfg ReferenceError (startUpload previously threw on every call)', () => {
   it('startUpload declares attachCfg locally from the real config object before using it', () => {
-    const idx = runtime.indexOf('function startUpload(file) {');
+    const idx = runtime.indexOf('function startUpload(file, voiceMs) {');
     expect(idx).toBeGreaterThan(-1);
     const body = runtime.slice(idx, idx + 600);
     expect(body).toContain('var attachCfg = (ctx.config && ctx.config.attachments) || {};');

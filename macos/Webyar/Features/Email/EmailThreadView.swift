@@ -14,6 +14,7 @@ struct EmailDetail: View {
             if model.selectedId == nil {
                 EmptyState(systemImage: "envelope.open", title: s["noEmailSelected"], message: s["noEmailSelectedBody"])
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .safeAreaInset(edge: .top, spacing: 0) { notice }
             } else {
                 thread
             }
@@ -26,15 +27,26 @@ struct EmailDetail: View {
         }
     }
 
+    @ViewBuilder
+    private var notice: some View {
+        if let n = model.notice {
+            Banner(severity: n.severity, message: n.message, onClose: { model.notice = nil })
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+        }
+    }
+
     private var thread: some View {
         let s = app.strings
         return ZStack {
             if let d = model.detail {
-                MailWebView(html: EmailHTML.page(d, dark: scheme == .dark, s: s)) { id in
-                    if let a = (d.messages ?? []).flatMap({ $0.attachments ?? [] }).first(where: { $0.id == id }) {
-                        model.openAttachment(a)
-                    }
-                }
+                let files = (d.messages ?? []).flatMap { $0.attachments ?? [] }
+                MailWebView(html: EmailHTML.page(d, dark: scheme == .dark, s: s), picture: { id in
+                    guard let a = files.first(where: { $0.id == id }) else { return nil }
+                    return await model.inlinePicture(a)
+                }, onAttachment: { id in
+                    if let a = files.first(where: { $0.id == id }) { model.openAttachment(a) }
+                })
             } else if let error = model.detailError {
                 EmptyState(systemImage: "exclamationmark.triangle", title: error, tint: Palette.warning)
             } else {
@@ -45,11 +57,7 @@ struct EmailDetail: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 EmailHeader(model: model)
-                if let n = model.notice {
-                    Banner(severity: n.severity, message: n.message, onClose: { model.notice = nil })
-                        .padding(.horizontal, 14)
-                        .padding(.top, 8)
-                }
+                notice
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -127,9 +135,6 @@ struct EmailHeader: View {
 struct EmailReplyBox: View {
     let model: EmailModel
     @Environment(AppModel.self) private var app
-    @State private var to = ""
-    @State private var cc = ""
-    @State private var bcc = ""
     @State private var showCopies = false
     @State private var picking = false
     @FocusState private var focused: Bool
@@ -152,10 +157,10 @@ struct EmailReplyBox: View {
                     .buttonStyle(.link)
                     .appFont(12)
             }
-            addressRow(s["emailTo"], $to)
+            addressRow(s["emailTo"], $model.replyAddresses.to)
             if showCopies {
-                addressRow("Cc", $cc)
-                addressRow("Bcc", $bcc)
+                addressRow("Cc", $model.replyAddresses.cc)
+                addressRow("Bcc", $model.replyAddresses.bcc)
             }
             Divider()
             TextField(model.replyMode == .forward ? s["emailForwardPlaceholder"] : s["emailReplyPlaceholder"], text: $model.replyText, axis: .vertical)
@@ -205,9 +210,12 @@ struct EmailReplyBox: View {
             }
             return true
         }
-        .onAppear(perform: fill)
-        .onChange(of: model.replyMode) { _, _ in fill() }
-        .onChange(of: model.detail?.messages?.count) { _, _ in fill() }
+        .onAppear {
+            if !model.replyAddresses.cc.isEmpty || !model.replyAddresses.bcc.isEmpty { showCopies = true }
+        }
+        .onChange(of: model.replyAddresses.cc) { _, cc in
+            if !cc.isEmpty { showCopies = true }
+        }
     }
 
     private func addressRow(_ label: String, _ text: Binding<String>) -> some View {
@@ -236,17 +244,9 @@ struct EmailReplyBox: View {
         }
     }
 
-    /// Recipients follow the mode, as every mail app does.
-    private func fill() {
-        let r = model.replyRecipients(model.replyMode)
-        to = r.to.map(\.email).joined(separator: ", ")
-        cc = r.cc.map(\.email).joined(separator: ", ")
-        bcc = ""
-        if !r.cc.isEmpty { showCopies = true }
-    }
-
     private var recipients: (to: [EmailAddress], cc: [EmailAddress], bcc: [EmailAddress]) {
-        (EmailAddress.parse(to), EmailAddress.parse(cc), EmailAddress.parse(bcc))
+        let a = model.replyAddresses
+        return (EmailAddress.parse(a.to), EmailAddress.parse(a.cc), EmailAddress.parse(a.bcc))
     }
 
     private var canSend: Bool {
@@ -311,6 +311,10 @@ struct EmailComposeSheet: View {
     @State private var picking = false
     @State private var sending = false
     @State private var error: String?
+    /// Its mail has gone out, and the window stays with what was written since.
+    @State private var sent = false
+    /// Which compose window this is, for a mail that ends after it was closed.
+    @State private var window = UUID()
 
     var body: some View {
         let s = app.strings
@@ -356,6 +360,9 @@ struct EmailComposeSheet: View {
             if let error {
                 Banner(severity: .error, message: error, onClose: { self.error = nil }).padding(.horizontal, 16).padding(.bottom, 8)
             }
+            if sent {
+                Banner(severity: .success, message: s["emailSent"], onClose: { sent = false }).padding(.horizontal, 16).padding(.bottom, 8)
+            }
             Divider()
             HStack(spacing: 10) {
                 if app.plan.emailAttachments {
@@ -378,6 +385,17 @@ struct EmailComposeSheet: View {
         }
         .frame(width: 640)
         .frame(minHeight: 520)
+        .onAppear {
+            guard let unsent = model.composeOpened(window) else { return }
+            to = unsent.to
+            cc = unsent.cc
+            bcc = unsent.bcc
+            subject = unsent.subject
+            text = unsent.text
+            files = unsent.files
+            showCopies = !cc.isEmpty || !bcc.isEmpty
+        }
+        .onDisappear { model.composeClosed(window) }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { urls.forEach(stage) }
         }
@@ -409,7 +427,7 @@ struct EmailComposeSheet: View {
     }
 
     private func stage(_ url: URL) {
-        model.stage(url) { item, replacing in
+        model.stage(url, refused: { error = $0 }) { item, replacing in
             guard let item else { return }
             if let replacing, let i = files.firstIndex(where: { $0.id == replacing }) { files[i] = item } else if replacing == nil { files.append(item) }
         }
@@ -427,13 +445,23 @@ struct EmailComposeSheet: View {
         guard canSend else { return }
         sending = true
         error = nil
+        sent = false
+        let draft = NewMailDraft(to: to, cc: cc, bcc: bcc, subject: subject, text: text, files: files)
+        let window = self.window
         Task {
-            let failure = await model.sendNew(to: EmailAddress.parse(to), cc: EmailAddress.parse(cc), bcc: EmailAddress.parse(bcc),
-                                              subject: subject.trimmingCharacters(in: .whitespaces),
-                                              body: text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                              attachments: files.compactMap(\.staged))
+            let failure = await model.sendNew(draft, from: window)
+            // Closed meanwhile: the one open now, if any, is another mail's.
+            guard model.composeWindow == window else { return }
             sending = false
-            if let failure { error = failure } else { dismiss() }
+            if let failure {
+                error = failure
+            } else if let left = NewMailDraft(to: to, cc: cc, bcc: bcc, subject: subject, text: text, files: files).added(since: draft) {
+                text = left.text
+                files = left.files
+                sent = true
+            } else {
+                dismiss()
+            }
         }
     }
 }

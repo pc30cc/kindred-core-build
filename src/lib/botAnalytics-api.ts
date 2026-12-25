@@ -11,13 +11,16 @@ export class BotAnalyticsApiError extends Error {
   status: number;
   code: string;
   upgradeRequired?: boolean;
-  constructor(status: number, body: any) {
+  /** Of `bot_import_duplicate`: when the same log was uploaded before. */
+  uploadedAt?: string;
+  constructor(status: number, body: { error?: unknown; upgrade_required?: unknown; uploadedAt?: unknown } | null) {
     const code = typeof body?.error === 'string' ? body.error : 'bot_analytics_request_failed';
     super(code);
     this.name = 'BotAnalyticsApiError';
     this.status = status;
     this.code = code;
     this.upgradeRequired = body?.upgrade_required === true;
+    this.uploadedAt = typeof body?.uploadedAt === 'string' ? body.uploadedAt : undefined;
   }
 }
 
@@ -29,11 +32,11 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const text = await res.text();
   const body = text ? safeJson(text) : null;
-  if (!res.ok) throw new BotAnalyticsApiError(res.status, body);
+  if (!res.ok) throw new BotAnalyticsApiError(res.status, body as ConstructorParameters<typeof BotAnalyticsApiError>[1]);
   return body as T;
 }
 
-function safeJson(t: string): any {
+function safeJson(t: string): unknown {
   try { return JSON.parse(t); } catch { return null; }
 }
 
@@ -51,6 +54,8 @@ export interface DateRangeParams {
 export interface BotAnalyticsLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: { bot_analytics_max_log_lines: number; [key: string]: number };
 }
 

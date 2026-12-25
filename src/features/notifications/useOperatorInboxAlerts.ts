@@ -10,8 +10,9 @@
  *
  *   - useInboxListRealtime: the conversation lists and the sidebar's counters;
  *   - the chime and the banner for a visitor's message in a conversation that
- *     is this operator's to answer (passesScope);
- *   - the "assigned to you" alert;
+ *     is this operator's to answer (concernsOperator);
+ *   - the "assigned to you" alert, and the AI's hand-over to the team;
+ *   - a colleague's message in the team chat (teamChatAlert.ts);
  *   - the Inbox's unread number in the tab title, "(3) …" (inboxTabTitle.ts);
  *   - the operator's notification preferences, read once, so all of them
  *     honour the settings without the Settings page having been opened.
@@ -34,6 +35,8 @@ import { canUseInbox } from '../../../shared/chatRoles';
 import { useOperatorMessageChime } from './operatorMessageSound';
 import { useOperatorBrowserNotifications } from './operatorBrowserNotification';
 import { useOperatorAssignmentAlerts } from './operatorAssignmentAlert';
+import { useOperatorHandoffAlerts } from './operatorHandoffAlert';
+import { useTeamChatAlerts } from './teamChatAlert';
 import { useInboxTabTitle } from './inboxTabTitle';
 
 export function useOperatorInboxAlerts(workspaceId: string | undefined): void {
@@ -41,8 +44,8 @@ export function useOperatorInboxAlerts(workspaceId: string | undefined): void {
   const { user } = useAuth();
   const navigate = useNavigate();
   const wsPath = useWorkspacePath();
-  const { data: role, isSuccess: roleKnown } = useWorkspaceRole(workspaceId);
-  const ws = workspaceId && roleKnown && canUseInbox(role) ? workspaceId : undefined;
+  const { data: role } = useWorkspaceRole(workspaceId);
+  const ws = workspaceId && canUseInbox(role) ? workspaceId : undefined;
 
   // Same key and shape as Settings → Notifications, which shares the entry.
   useQuery({
@@ -85,6 +88,24 @@ export function useOperatorInboxAlerts(workspaceId: string | undefined): void {
     title: t('notifications.assignedTitle'),
     body: t('notifications.assignedBody'),
     openLabel: t('notifications.assignedOpen'),
+    onOpenConversation: openConversation,
+  });
+  useTeamChatAlerts({
+    workspaceId: ws,
+    viewerId: user?.id,
+    body: t('notifications.teamMessage'),
+    fallbackName: t('inbox.unknownUser'),
+    openLabel: t('notifications.assignedOpen'),
+    onOpenThread: useCallback(
+      (peerId: string) => navigate(`${wsPath('/inbox')}?filter=colleagues&peer=${encodeURIComponent(peerId)}`),
+      [navigate, wsPath],
+    ),
+  });
+  useOperatorHandoffAlerts({
+    workspaceId: ws,
+    viewerId: user?.id,
+    title: t('notifications.handoffTitle'),
+    body: t('notifications.handoffBody'),
     onOpenConversation: openConversation,
   });
 }

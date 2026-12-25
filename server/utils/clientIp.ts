@@ -34,8 +34,9 @@
  * invent a placeholder.
  */
 import type { Request } from 'express';
-import { createHash } from 'crypto';
+import { createHmac } from 'crypto';
 import { BlockList, isIP } from 'node:net';
+import { platformSigningSecret } from '../lib/platformSecret.js';
 
 /**
  * The eight 16-bit groups of an IPv6 address (any spelling, an embedded
@@ -345,11 +346,17 @@ export function installClientIpGetter(app: { request: object }): void {
   });
 }
 
-/** Stable, irreversible 16-char hex hash. Null-safe — returns '' for no IP. */
+/**
+ * A 16-char hex name of an address, keyed by the platform's own secret: the
+ * same address always gets the same one here, and the stored value alone does
+ * not say which address it was. Rows written before the key was added carry
+ * another value for the same address and get this one on the visitor's next
+ * visit. Null-safe — returns '' for no IP.
+ */
 export function hashIp(ip: string | null | undefined): string {
   const norm = normalizeIp(ip ?? null);
   if (!norm) return '';
-  return createHash('sha256').update(norm).digest('hex').slice(0, 16);
+  return createHmac('sha256', platformSigningSecret()).update(`visitor-ip:v1|${norm}`).digest('hex').slice(0, 16);
 }
 
 /**

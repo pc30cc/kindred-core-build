@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { GUIDE_LOADERS } from '@/features/plugins/guides';
+import { hasUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { UnsavedGuard } from '@/features/plugins/messaging/LeaveGuard';
 import { MessagingPanel } from '@/features/plugins/messaging/MessagingPanel';
 import { canSetUp, pluginSectionsOf, type PluginPanelSection } from '@/features/plugins/panel';
@@ -781,6 +782,8 @@ describe('the messages and the menu', () => {
     const before = (await welcome()).value;
     expect(save().disabled).toBe(true);
     type(await welcome(), 'Hello from the shop');
+    // The panel's own gate asks at Back and at a sign-out.
+    expect(hasUnsavedChanges()).toBe(true);
     fireEvent.click(screen.getByRole('link', { name: 'elsewhere' }));
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: m.leave.stay }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -790,8 +793,18 @@ describe('the messages and the menu', () => {
     // Nothing is left to ask about once they are taken back.
     press(m.save.discard);
     expect((await welcome()).value).toBe(before);
+    expect(hasUnsavedChanges()).toBe(false);
     fireEvent.click(screen.getByRole('link', { name: 'elsewhere' }));
     expect(screen.getByTestId('address').textContent).toBe('/acme/inbox');
+  });
+
+  it('asks once: left for the link, nothing holds the next page back', async () => {
+    show('telegram', 'active', { section: 'messages' });
+    type(await welcome(), 'Hello from the shop');
+    fireEvent.click(screen.getByRole('link', { name: 'elsewhere' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: m.leave.leave }));
+    expect(screen.getByTestId('address').textContent).toBe('/acme/inbox');
+    expect(hasUnsavedChanges()).toBe(false);
   });
 
   it('switches an entry of the menu off, and shows the menu without it', async () => {

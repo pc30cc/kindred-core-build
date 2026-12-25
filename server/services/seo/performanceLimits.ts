@@ -14,7 +14,6 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { readServicePlanInfo, registryLimits, servicePlanIdentity } from '../billing/servicePlanLimits.js';
-import { getServiceClient } from '../../supabase.js';
 
 export interface SeoPerformanceLimits {
   seo_performance_max_pages_per_audit: number;
@@ -29,24 +28,12 @@ export const SEO_PERFORMANCE_PLAN_KEYS = [
 
 export interface ResolvedSeoPerformanceLimits {
   limits: SeoPerformanceLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolvePerformanceLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedSeoPerformanceLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, SEO_PERFORMANCE_PLAN_KEYS) };
-}
-
-/** Most recent performance audit (any status) started for this crawl, for the frequency-limit check. */
-export async function getMostRecentPerformanceAuditStart(config: ServerConfig, crawlId: string): Promise<string | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_performance_audits')
-    .select('created_at')
-    .eq('crawl_id', crawlId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as { created_at: string } | null)?.created_at ?? null;
+  return { ...servicePlanIdentity(info), ...registryLimits(info, SEO_PERFORMANCE_PLAN_KEYS) };
 }

@@ -3,7 +3,7 @@
  * read from our tables). Which mailbox is connected is the plugins'
  * catalogue's answer (src/features/plugins/usePlugins.ts).
  */
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from '@tanstack/react-query';
 import { pluginCatalogKey } from '@/features/plugins/usePlugins';
 import { resolveClientRealtimeProvider } from '@/realtime';
@@ -57,10 +57,11 @@ function filterKeyOf(opts: ThreadFilter): string {
 /**
  * A thread body's cache version. Bodies never change once sent; only new or
  * deleted messages change what a thread shows, so read/star label changes do
- * not force a re-download.
+ * not force a re-download. The leading `r1` is the shape of what is kept: a
+ * body stored before messages carried Reply-To is read again.
  */
 export function threadBodyVersion(thread: Pick<EmailThreadSummary, 'messageCount' | 'lastMessageAt'>): string | null {
-  return thread.messageCount != null ? `${thread.messageCount}|${thread.lastMessageAt ?? ''}` : null;
+  return thread.messageCount != null ? `r1|${thread.messageCount}|${thread.lastMessageAt ?? ''}` : null;
 }
 
 /** Switched off, disconnected or revoked; or the plan no longer has the Email Inbox. */
@@ -74,6 +75,12 @@ function onNotConnected(qc: QueryClient, workspaceId: string | undefined, scope:
   if (!(err instanceof PluginApiError) || !err.code || !CLOSED.includes(err.code)) return;
   if (scope) void clearEmailCache(scope);
   void qc.invalidateQueries({ queryKey: pluginCatalogKey(workspaceId) });
+}
+
+/** The same for what this file's hooks ask, and for a request that is not one of them (a file's upload). */
+export function useForgetOnRevoked(workspaceId: string | undefined, scope: string | null): (err: unknown) => void {
+  const qc = useQueryClient();
+  return useCallback((err: unknown) => onNotConnected(qc, workspaceId, scope, err), [qc, workspaceId, scope]);
 }
 
 /**
@@ -90,6 +97,7 @@ export function useEmailThreads(workspaceId: string | undefined, scope: string |
   const qc = useQueryClient();
   const filter = filterKeyOf(opts);
   const firstKey = scope ? listKey(scope, `${filter}|`) : null;
+  const onRevoked = useForgetOnRevoked(workspaceId, scope);
 
   const cached = useQuery({
     queryKey: ['email-inbox-threads-cache', firstKey],
@@ -117,7 +125,7 @@ export function useEmailThreads(workspaceId: string | undefined, scope: string |
         }
         return page;
       } catch (err) {
-        onNotConnected(qc, workspaceId, scope, err);
+        onRevoked(err);
         throw err;
       }
     },
@@ -155,6 +163,7 @@ export function useEmailThread(
   // not be answered with this same copy from the cache.
   const shownVersionRef = useRef<string | null>(null);
   const key = scope && threadId ? threadKey(scope, threadId) : null;
+  const onRevoked = useForgetOnRevoked(workspaceId, scope);
   const cached = useQuery({
     queryKey: ['email-inbox-thread-cache', key],
     queryFn: async () => (key ? (await readEntry<ThreadDetail>(key))?.value ?? null : null),
@@ -178,7 +187,7 @@ export function useEmailThread(
           staleVersion: shownVersionRef.current,
         });
       } catch (err) {
-        onNotConnected(qc, workspaceId, scope, err);
+        onRevoked(err);
         throw err;
       }
     },
@@ -250,11 +259,20 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
     let everOpened = false;
     let subscription: RealtimeSubscription | undefined;
     let debounce: ReturnType<typeof setTimeout> | undefined;
+    let checking = false;
+    let changedMeanwhile = false;
 
     const onChanged = () => {
       if (debounce) return;
+      // The check that is running may have read the cursor before this change
+      // (and holds the lock): one more follows it.
+      if (checking) {
+        changedMeanwhile = true;
+        return;
+      }
       debounce = setTimeout(() => {
         debounce = undefined;
+        checking = true;
         void asLeader(scope, async () => {
           const cursor = (await readEntry<string>(cursorKey(scope)))?.value;
           if (!cursor) {
@@ -289,6 +307,11 @@ export function useEmailMailboxSync(workspaceId: string | undefined, scope: stri
           } catch (err) {
             onNotConnected(qc, workspaceId, scope, err);
           }
+        }).finally(() => {
+          checking = false;
+          if (!changedMeanwhile || cancelled) return;
+          changedMeanwhile = false;
+          onChanged();
         });
       }, 1_500);
     };
@@ -359,9 +382,11 @@ function patchThreadEverywhere(
 
 export function useSetEmailThreadRead(workspaceId?: string, scope: string | null = null, mailbox?: EmailMailbox) {
   const qc = useQueryClient();
+  const onRevoked = useForgetOnRevoked(workspaceId, scope);
   return useMutation({
     mutationFn: ({ threadId, isRead }: { threadId: string; isRead: boolean }) =>
       setEmailThreadRead(workspaceId!, threadId, isRead, mailbox),
+    onError: onRevoked,
     onSuccess: (_data, { threadId, isRead }) => {
       patchThreadEverywhere(qc, workspaceId, scope, threadId, { isRead });
       if (!scope) qc.invalidateQueries({ queryKey: ['email-inbox-threads', workspaceId] });
@@ -371,9 +396,11 @@ export function useSetEmailThreadRead(workspaceId?: string, scope: string | null
 
 export function useSetEmailThreadStarred(workspaceId?: string, scope: string | null = null, mailbox?: EmailMailbox) {
   const qc = useQueryClient();
+  const onRevoked = useForgetOnRevoked(workspaceId, scope);
   return useMutation({
     mutationFn: ({ threadId, starred }: { threadId: string; starred: boolean }) =>
       setEmailThreadStarred(workspaceId!, threadId, starred, mailbox),
+    onError: onRevoked,
     onSuccess: (_data, { threadId, starred }) => {
       patchThreadEverywhere(qc, workspaceId, scope, threadId, { isStarred: starred });
       if (!scope) qc.invalidateQueries({ queryKey: ['email-inbox-threads', workspaceId] });
@@ -383,9 +410,10 @@ export function useSetEmailThreadStarred(workspaceId?: string, scope: string | n
 
 export function useSendEmail(workspaceId?: string, scope: string | null = null, mailbox?: EmailMailbox) {
   const qc = useQueryClient();
+  const onRevoked = useForgetOnRevoked(workspaceId, scope);
   return useMutation({
     mutationFn: (input: SendEmailInput) => sendEmail(workspaceId!, input, mailbox),
-    onError: (err) => onNotConnected(qc, workspaceId, scope, err),
+    onError: onRevoked,
     onSuccess: async (_data, variables) => {
       // The sent reply exists only in Gmail: drop this device's copies so the
       // next read picks it up.

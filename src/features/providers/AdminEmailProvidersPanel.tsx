@@ -118,14 +118,18 @@ interface TestOutcome {
   detail: string;
 }
 
-function SlotStatus({ slot, state }: { slot: EmailProviderSlot; state: EmailProvidersState }) {
+function SlotStatus({ slot, state, testFailed }: { slot: EmailProviderSlot; state: EmailProvidersState; testFailed: boolean }) {
   const { t, locale } = useI18n();
   const slotState = state.slots[slot];
   const provider = slotState.provider_name;
-  const tone = slotState.readiness === 'configured'
-    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+  // Filled in, but the saved settings did not work when they were last tried.
+  const failed = testFailed && slotState.readiness === 'configured';
+  const tone = failed
+    ? 'border-destructive/30 bg-destructive/10 text-destructive'
+    : slotState.readiness === 'configured'
+    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
     : slotState.readiness === 'invalid'
-      ? 'border-amber-500/30 bg-amber-500/10 text-amber-400'
+      ? 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400'
       : 'border-border bg-muted text-muted-foreground';
   const change = slotState.lastChange;
   return (
@@ -135,7 +139,7 @@ function SlotStatus({ slot, state }: { slot: EmailProviderSlot; state: EmailProv
           {provider ?? t('adminProviders.email.notSet')}
         </span>
         <Badge variant="outline" className={cn('h-5 text-[10px]', tone)} data-readiness={slotState.readiness}>
-          {t(`adminProviders.email.status.${slotState.readiness}` as never)}
+          {failed ? t('adminProviders.email.lastTestFailed') : t(`adminProviders.email.status.${slotState.readiness}` as never)}
         </Badge>
         <span className="text-[11px] text-muted-foreground">
           {change
@@ -155,7 +159,7 @@ function SlotStatus({ slot, state }: { slot: EmailProviderSlot; state: EmailProv
       {provider && isEmailProviderAdapter(provider) && slotState.problems.length > 0 && (
         <ul className="space-y-0.5">
           {slotState.problems.map((p) => (
-            <li key={`${p.field}:${p.problem}`} className="flex items-start gap-1.5 text-xs text-amber-400">
+            <li key={`${p.field}:${p.problem}`} className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
               <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
               {t(`adminProviders.email.problem.${p.problem}` as never, { field: fieldLabel(t, p.field) } as never)}
             </li>
@@ -202,6 +206,8 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<TestOutcome | null>(null);
+  // What the last test that ran said of the saved provider.
+  const [testFailed, setTestFailed] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [saves, setSaves] = useState(0);
 
@@ -217,6 +223,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
     onSuccess: (next) => {
       applyState(next);
       clearMessages();
+      setTestFailed(false);
       setSaves((n) => n + 1);
       toast({ title: t('adminProviders.email.saved'), description: vendor?.label ?? selected });
     },
@@ -238,6 +245,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
     onSuccess: (next) => {
       applyState(next);
       clearMessages();
+      setTestFailed(false);
       setRemoveOpen(false);
       setPicked(null);
       toast({ title: t('adminProviders.email.removed') });
@@ -253,11 +261,14 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
   const verify = useMutation({
     mutationFn: () => verifyEmailProviderSlot(slot),
     onMutate: () => setOutcome(null),
-    onSuccess: (r) => setOutcome({
-      ok: r.ok,
-      title: r.ok ? t('adminProviders.email.testOk') : t('adminProviders.email.testFailed'),
-      detail: r.detail,
-    }),
+    onSuccess: (r) => {
+      setTestFailed(!r.ok);
+      setOutcome({
+        ok: r.ok,
+        title: r.ok ? t('adminProviders.email.testOk') : t('adminProviders.email.testFailed'),
+        detail: r.detail,
+      });
+    },
     onError: (err) => setOutcome({
       ok: false,
       title: t('adminProviders.email.testFailed'),
@@ -268,7 +279,10 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
   const sendTest = useMutation({
     mutationFn: () => sendEmailProviderTest(slot),
     onMutate: () => setOutcome(null),
-    onSuccess: (r) => setOutcome(r.success
+    onSuccess: (r) => {
+      // An address that cannot be mailed says nothing about the provider.
+      if (r.errorCode !== 'suppressed' && r.errorCode !== 'invalid_recipient') setTestFailed(!r.success);
+      setOutcome(r.success
       ? {
           ok: true,
           title: t('adminProviders.email.sendOk', { email: r.to ?? state.testRecipient ?? '' }),
@@ -278,7 +292,8 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
           ok: false,
           title: tOr(t, `adminProviders.email.sendErrors.${r.errorCode ?? ''}`, t('adminProviders.email.sendFailed')),
           detail: r.error ?? '',
-        }),
+        });
+    },
     onError: (err) => setOutcome({
       ok: false,
       title: t('adminProviders.email.sendFailed'),
@@ -311,7 +326,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
           </div>
         </div>
 
-        <SlotStatus slot={slot} state={state} />
+        <SlotStatus slot={slot} state={state} testFailed={testFailed} />
 
         {slot === 'default' && state.legacyReplyTo && (
           <p className="flex items-start gap-1.5 rounded-lg border border-border bg-muted/20 p-2.5 text-[11px] text-muted-foreground leading-relaxed">
@@ -331,7 +346,8 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
               }}
               stateOf={stateOf}
               badgeLabel={badgeLabel}
-              subtitleOf={(v) => (v.comingSoon ? t('adminProviders.email.notAvailable') : null)}
+              // The badge says a vendor is not available; once is enough.
+              subtitleOf={() => null}
             />
           </div>
 
@@ -340,14 +356,14 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
               <p className="text-xs text-muted-foreground py-6 text-center">{t('adminProviders.panel.noVendorMatch')}</p>
             ) : vendor.comingSoon ? (
               <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3" data-not-available>
-                <AlertTriangle className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
+                <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
                 <p className="text-xs text-muted-foreground leading-relaxed">{t('adminProviders.email.notAvailableDesc')}</p>
               </div>
             ) : (
               <>
                 <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground leading-relaxed">
                   {isConfigured
-                    ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
+                    ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
                     : <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />}
                   {isConfigured ? t('adminProviders.email.activeNote') : t('adminProviders.email.inactiveNote')}
                 </p>
@@ -422,7 +438,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
                     )}
                   >
                     {outcome.ok
-                      ? <CheckCircle2 className="h-4 w-4 text-emerald-400 mt-0.5 shrink-0" />
+                      ? <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
                       : <XCircle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />}
                     <div className="min-w-0 space-y-0.5">
                       <p className="text-xs font-medium text-foreground">{outcome.title}</p>
@@ -439,7 +455,7 @@ function EmailProviderSlotCard({ slot, state }: { slot: EmailProviderSlot; state
       </CardContent>
 
       <AlertDialog open={removeOpen} onOpenChange={setRemoveOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground">{t('adminProviders.email.removeTitle')}</AlertDialogTitle>
             <AlertDialogDescription className="text-muted-foreground">
@@ -517,7 +533,7 @@ function EmailProviderHistoryCard({ history }: { history: EmailProviderChange[] 
 
 export function AdminEmailProvidersPanel() {
   const { t } = useI18n();
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, refetch } = useQuery({
     queryKey: EMAIL_PROVIDERS_QUERY_KEY,
     queryFn: fetchEmailProviders,
   });
@@ -531,7 +547,9 @@ export function AdminEmailProvidersPanel() {
       </Card>
     );
   }
-  if (isError || !data) {
+  // A failed refresh keeps the settings that are on screen, and what is being
+  // typed into them; only a first load that failed has nothing to show.
+  if (!data) {
     return (
       <Card className="border-destructive/30">
         <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -549,7 +567,7 @@ export function AdminEmailProvidersPanel() {
     <div className="space-y-4" data-email-providers>
       {!data.encryptionAvailable && (
         <p className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-xs text-muted-foreground leading-relaxed">
-          <AlertTriangle className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
+          <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
           {t('adminProviders.email.encryptionUnavailable')}
         </p>
       )}

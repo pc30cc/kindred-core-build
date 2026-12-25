@@ -49,6 +49,8 @@ export type ProcessAverageMetric =
   | 'heap_used_over_limit';
 
 const DEFAULT_BUDGET_BYTES = 512 * 1024 * 1024;
+/** How often the event loop is measured. An idle loop reads as this much: it is not lag. */
+const LOOP_RESOLUTION_MS = 20;
 const HEAP_LIMIT_BYTES = getHeapStatistics().heap_size_limit;
 
 export class ProcessCollector {
@@ -59,7 +61,7 @@ export class ProcessCollector {
 
   private ensureEventLoopMonitor(): void {
     if (!this.elDelay) {
-      this.elDelay = monitorEventLoopDelay({ resolution: 20 });
+      this.elDelay = monitorEventLoopDelay({ resolution: LOOP_RESOLUTION_MS });
       this.elDelay.enable();
     }
   }
@@ -68,8 +70,8 @@ export class ProcessCollector {
   snapshotNow(): ProcessSnapshot {
     this.ensureEventLoopMonitor();
     const mem = process.memoryUsage();
-    const rawLag = this.elDelay ? this.elDelay.mean / 1e6 : 0;
-    const lagMs = Number.isFinite(rawLag) ? Number(rawLag.toFixed(3)) : 0;
+    const rawLag = this.elDelay ? this.elDelay.mean / 1e6 - LOOP_RESOLUTION_MS : 0;
+    const lagMs = Number.isFinite(rawLag) ? Number(Math.max(0, rawLag).toFixed(3)) : 0;
     return {
       occurred_at: new Date().toISOString(),
       event_loop_lag_ms: lagMs,
@@ -94,7 +96,7 @@ export class ProcessCollector {
       }
       this.trendCursor = (this.trendCursor + 1) % PROCESS_TREND_CAPACITY;
     }, intervalMs);
-    if (typeof (this.timer as any)?.unref === 'function') (this.timer as any).unref();
+    if (typeof this.timer?.unref === 'function') this.timer.unref();
   }
 
   stopTrendSampler(): void {
@@ -121,8 +123,8 @@ export class ProcessCollector {
    * live snapshot, never a stale trend entry.
    */
   queryTrend(range: '1h' | '24h'): ProcessTrend {
-    const samples = this.orderedTrend();
     const sinceMs = Date.now() - (range === '1h' ? 3_600_000 : 86_400_000);
+    const samples = this.orderedTrend().filter((s) => Date.parse(s.occurred_at) >= sinceMs);
     return { range, since: new Date(sinceMs).toISOString(), samples, latest: this.snapshotNow() };
   }
 

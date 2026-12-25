@@ -75,7 +75,12 @@ export default function RetentionPage() {
     setBusy(policy.policy_key);
     try {
       const { outcome } = await runRetentionPolicy(policy.policy_key, dryRun);
-      if (dryRun) toast.success(t('admin.retention.dryRunDone' as TranslationKey, { matched: outcome.rowsMatched }));
+      // The answer is a 200 whatever became of the run: its status says it.
+      const description = outcome.error ?? undefined;
+      if (outcome.status === 'skipped') toast.warning(t('admin.retention.runSkipped'));
+      else if (outcome.status === 'partial' && !dryRun) toast.warning(t('admin.retention.runPartial', { deleted: outcome.rowsDeleted }), { description });
+      else if (outcome.status !== 'completed') toast.error(t('admin.retention.runFailed'), { description });
+      else if (dryRun) toast.success(t('admin.retention.dryRunDone' as TranslationKey, { matched: outcome.rowsMatched }));
       else toast.success(t('admin.retention.runDone' as TranslationKey, { deleted: outcome.rowsDeleted }));
       await Promise.all([load(), loadRuns()]);
     } catch {
@@ -270,7 +275,7 @@ export default function RetentionPage() {
                   setBusy('backfill');
                   try {
                     const { result } = await runSeoStorageBackfill(25);
-                    toast.success(t('admin.retention.seo.backfillDone' as TranslationKey, { crawls: result.crawlsProcessed, urls: result.urlsCreated }));
+                    toast.success(t('admin.retention.seo.backfillDone' as TranslationKey, { crawls: result.crawlsProcessed, pages: result.observationsCreated }));
                     await loadMetrics();
                   } catch { toast.error(t('admin.retention.seo.backfillFailed' as TranslationKey)); }
                   finally { setBusy(null); }

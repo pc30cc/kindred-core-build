@@ -5,6 +5,7 @@ import { BrandLockup } from '@/components/brand/BrandLogo';
 import { AuthHeroPanel } from '@/components/auth/AuthHeroPanel';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
+import { authErrorText } from '@/features/auth/authErrorText';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/lib/toast';
@@ -13,6 +14,9 @@ import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { sendResetEmail } from '@/lib/auth-email-api';
 import { withRedirect } from '@/lib/inAppRedirect';
+
+/** As the sign-in form takes it: an account's address may be older than today's rule. */
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function ForgotPasswordPage() {
   const [params] = useSearchParams();
@@ -26,13 +30,17 @@ export default function ForgotPasswordPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!EMAIL_RE.test(email.trim())) {
+      toast.error(t('auth.emailInvalid'));
+      return;
+    }
     setLoading(true);
     try {
       await sendResetEmail(email.trim().toLowerCase(), locale);
       setSent(true);
       toast.success(t('auth.forgotSent'));
     } catch (err) {
-      toast.error(t('auth.error'), { description: (err as Error | null)?.message });
+      toast.error(t('auth.error'), { description: authErrorText(err, t) });
     }
     setLoading(false);
   };

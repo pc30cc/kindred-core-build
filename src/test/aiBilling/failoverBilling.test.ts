@@ -11,7 +11,10 @@
  *    "never more than the chosen model" cap any more;
  *  - ENFORCED tops the reservation up before a pricier attempt and refuses
  *    (ai_allowance_exhausted) when it cannot be funded;
- *  - the reservation is sized from the first PRICED model of the route.
+ *  - the reservation is sized from the first PRICED model of the route;
+ *  - a sell policy that halts starts only work that is funded in full;
+ *  - usage that could not be written is written on a second try, or else the
+ *    run says so and nothing is charged by guess.
  *
  * The real SQL semantics are pinned by src/test/integration/aiBillingFinancial.pg.test.ts.
  */
@@ -23,17 +26,28 @@ const rpcCalls: Array<{ fn: string; args: any }> = [];
 const updates: Array<{ table: string; patch: any; id: any }> = [];
 let reservationAmount = '0';
 let reservationState = 'ACTIVE';
+let overagePolicy = 'CAP_AND_ABSORB';
 let usageEvents: Array<{ provider_cost_usd: string; internal_cost_irr: string }> = [];
+/** Usage events by their key, as the table's unique index keeps them. */
+const storedKeys = new Set<string>();
+/** The numbers of the ingestion calls that fail. */
+let failingWrites: number[] = [];
+let writes = 0;
 
 const fakeSb = {
   rpc: async (fn: string, args: any) => {
     rpcCalls.push({ fn, args });
     if (fn === 'ai_open_step') return { data: `step-${args.p_step_seq}-${args.p_attempt_no}`, error: null };
     if (fn === 'ai_ingest_usage_event') {
+      writes += 1;
+      if (failingWrites.includes(writes)) return { data: null, error: { message: 'connection lost' } };
+      const key = `${args.p_step_id}|${args.p_component_type}|${args.p_usage_event_key}`;
+      if (storedKeys.has(key)) return { data: 'NOOP', error: null };
+      storedKeys.add(key);
       usageEvents.push({ provider_cost_usd: args.p_payload.provider_cost_usd, internal_cost_irr: args.p_payload.internal_cost_irr });
       return { data: 'INSERTED', error: null };
     }
-    if (fn === 'ai_begin_run') return { data: [{ id: 'run-1', status: 'RUNNING', sell_multiplier: '4', billing_fx_rate: '1000000', overage_policy: 'CAP_AND_ABSORB' }], error: null };
+    if (fn === 'ai_begin_run') return { data: [{ id: 'run-1', status: 'RUNNING', sell_multiplier: '4', billing_fx_rate: '1000000', overage_policy: overagePolicy }], error: null };
     return { data: null, error: null };
   },
   from: (table: string) => {
@@ -49,6 +63,7 @@ const fakeSb = {
         if (table === 'ai_usage_events') return Promise.resolve({ data: usageEvents, error: null });
         return b;
       },
+      neq: () => b,
       maybeSingle: async () =>
         table === 'workspace_ai_reservations'
           ? { data: { amount: reservationAmount, state: reservationState }, error: null }
@@ -102,6 +117,8 @@ vi.mock('../../../server/services/ai-billing/ledger.js', () => ({
 
 const rc = await import('../../../server/services/ai-billing/runContext.js');
 const { normalizeUsage } = await import('../../../server/services/ai-billing/normalize.js');
+const { getBillingDegradation, resetBillingDegradation } = await import('../../../server/services/ai-billing/degrade.js');
+const D = await import('../../../server/services/ai-billing/decimal.js');
 
 function ctx(overrides: Partial<any> = {}): any {
   return {
@@ -130,8 +147,13 @@ beforeEach(() => {
   updates.length = 0;
   rateLookups.length = 0;
   usageEvents = [];
+  storedKeys.clear();
+  failingWrites = [];
+  writes = 0;
+  resetBillingDegradation();
   reservationAmount = '0';
   reservationState = 'ACTIVE';
+  overagePolicy = 'CAP_AND_ABSORB';
   mode = 'ENFORCED';
   ledger.topup.mockClear();
   ledger.settle.mockClear();
@@ -188,6 +210,52 @@ describe('the attempt that answered', () => {
   });
 });
 
+describe('usage that could not be written', () => {
+  const usage = normalizeUsage({ provider: 'anthropic', requestedModel: 'pricey', actualModel: 'pricey', promptTokens: 1000, completionTokens: 100, kind: 'completion' });
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  beforeEach(() => errors.mockClear());
+
+  it('is written on the second try, on the same step, and counted once', async () => {
+    failingWrites = [2]; // the input tokens are in, the output tokens are not
+    const c = ctx();
+    await rc.recordStepUsage({} as any, c, { stepKind: 'COMPLETION', usage });
+    expect(rpcCalls.filter((r) => r.fn === 'ai_open_step').map((r) => [r.args.p_step_seq, r.args.p_attempt_no])).toEqual([[1, 1], [1, 1]]);
+    expect(usageEvents).toHaveLength(2);
+    // 0.008 USD at 1,000,000 Rial: what the settlement will read.
+    expect(D.toString(c.totals.providerCostUsd)).toBe(D.toString(D.fromString('0.008')));
+    expect(D.toString(c.totals.internalCostIrr)).toBe(D.toString(D.fromString('8000')));
+    expect(updates.some((u) => u.patch.billing_quality === 'UNRESOLVED')).toBe(false);
+    expect(errors).not.toHaveBeenCalled();
+    expect(getBillingDegradation().total).toBe(0);
+  });
+
+  it('is reported with its run, and nothing is charged by guess', async () => {
+    failingWrites = [1, 2];
+    const c = ctx();
+    await expect(rc.recordStepUsage({} as any, c, { stepKind: 'COMPLETION', usage })).rejects.toMatchObject({ code: 'billing_internal_error' });
+    expect(writes).toBe(2);
+    expect(usageEvents).toEqual([]);
+    expect(c.totals).toEqual({ providerCostUsd: 0n, internalCostIrr: 0n });
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(errors.mock.calls[0].join(' ')).toMatch(/run-1.*connection lost/);
+    // Super Admin -> AI billing lists the unresolved runs, and counts the failure.
+    expect(updates.find((u) => u.table === 'ai_runs')).toMatchObject({ id: 'run-1', patch: { billing_quality: 'UNRESOLVED', unresolved_reason: 'usage_not_recorded' } });
+    expect(getBillingDegradation().recent[0]).toMatchObject({ stage: 'record_usage', workspaceId: 'ws-1', operationKey: 'run:run-1' });
+  });
+
+  it('leaves its mark on the run: a later estimated step does not take it off', async () => {
+    failingWrites = [1, 2];
+    const c = ctx();
+    await rc.recordStepUsage({} as any, c, { stepKind: 'COMPLETION', usage }).catch(() => undefined);
+    const estimated = normalizeUsage({ provider: 'openai', requestedModel: 'cheap', actualModel: 'cheap', promptTokens: 10, kind: 'embedding', estimatedUsage: true });
+    await rc.recordStepUsage({} as any, c, { stepKind: 'EMBEDDING', usage: estimated });
+    const last = updates.filter((u) => u.table === 'ai_runs').at(-1);
+    expect(last?.patch).toMatchObject({ status: 'USAGE_RECORDED', cost_source: 'ESTIMATED_TOKENS' });
+    expect(last?.patch.billing_quality).toBeUndefined();
+  });
+});
+
 describe('settlement', () => {
   it('charges the usage events × the frozen multiplier — no cap to a cheaper model', async () => {
     usageEvents = [
@@ -223,7 +291,7 @@ describe('ENFORCED budget before a pricier attempt', () => {
     ).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
   });
 
-  it('never tops up a reservation that is no longer ACTIVE (a resumed, settled run)', async () => {
+  it('never tops up a reservation that is no longer ACTIVE (closed during the run)', async () => {
     for (const state of ['SETTLED', 'RELEASED', 'EXPIRED']) {
       reservationState = state;
       reservationAmount = '0';
@@ -248,6 +316,30 @@ describe('ENFORCED budget before a pricier attempt', () => {
   it('ENFORCED: an unpriced model is not routable', async () => {
     expect(await rc.isModelPricedForRun({} as any, ctx(), 'openai', 'nope')).toBe(false);
     expect(await rc.isModelPricedForRun({} as any, ctx(), 'openai', 'cheap')).toBe(true);
+  });
+});
+
+describe('a reservation the balance covers in part', () => {
+  const begin = () => rc.beginAiRun({} as any, {
+    workspaceId: 'ws-1', operationKey: 'op-1', payload: { x: 1 }, entryPoint: 'agent_turn',
+    estimate: { promptChars: 4000, maxTokens: 600, provider: 'openai', model: 'cheap' },
+  });
+  /** What the balance grants of the amount asked for. */
+  const grant = (share: number) => ledger.reserve.mockImplementationOnce((async (_c: any, args: any) => (
+    { reservation_id: 'res-1', reserved: Number(args.amount) * share })) as any);
+
+  it('starts under CAP_AND_ABSORB: the platform takes the rest', async () => {
+    grant(0.5);
+    expect(await begin()).toMatchObject({ runId: 'run-1', reservationId: 'res-1' });
+  });
+
+  it('does not start under HALT_BILLABLE_EXECUTION, and its run is closed', async () => {
+    overagePolicy = 'HALT_BILLABLE_EXECUTION';
+    grant(0.5);
+    await expect(begin()).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
+    expect(updates.find((u) => u.table === 'ai_runs')?.patch).toMatchObject({ status: 'FAILED', unresolved_reason: 'ai_allowance_exhausted' });
+    grant(1);
+    expect(await begin()).toMatchObject({ runId: 'run-1', overagePolicy: 'HALT_BILLABLE_EXECUTION' });
   });
 });
 

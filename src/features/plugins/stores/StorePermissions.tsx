@@ -23,16 +23,17 @@ export function StorePermissions({ workspaceId, provider, store, features, disab
   const { toastError } = usePluginErrors(nameOf(provider));
   const params = useGuideParams(provider);
   const save = useMutation({
-    // One after the other: each sends every switch, so the last one pressed is the one that stays.
+    // One after the other, in the order they were pressed.
     scope: { id: `store-permissions:${store.id}` },
     // Without a connection it fails at once, and the switch goes back.
     networkMode: 'always',
-    mutationFn: (permissions: Permissions) => storesApi.setPermissions(workspaceId, store.id, permissions),
+    // Only what was pressed: the server keeps the others as they are stored.
+    mutationFn: ({ pressed }: { shown: Permissions; pressed: Permissions }) => storesApi.setPermissions(workspaceId, store.id, pressed),
     onError: toastError,
     onSettled: refresh,
   });
   // A switch moves when it is pressed, and goes back if it could not be saved.
-  const permissions = save.isPending ? save.variables : permissionsOf(STORE_PERMISSIONS[provider], store.permissions);
+  const permissions = save.isPending ? save.variables.shown : permissionsOf(STORE_PERMISSIONS[provider], store.permissions);
 
   return (
     <section className="space-y-4 border-t border-border/70 pt-5">
@@ -40,7 +41,7 @@ export function StorePermissions({ workspaceId, provider, store, features, disab
         <SectionHeading icon={ShieldCheck} wrap title={t('plugins.stores.permissions.title')} />
         <p className="text-sm leading-relaxed text-muted-foreground">{t(`plugins.${provider}.permissions.description` as TranslationKey, { ...params })}</p>
       </div>
-      <PermissionList provider={provider} permissions={permissions} features={features} disabled={disabled} onChange={(next) => save.mutate(next)} />
+      <PermissionList provider={provider} permissions={permissions} features={features} disabled={disabled} onChange={(shown, pressed) => save.mutate({ shown, pressed })} />
     </section>
   );
 }

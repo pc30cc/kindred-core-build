@@ -12,7 +12,18 @@ import { pluginsErrorsFa } from './fa/errors';
 
 export { commerceAuthorizeFa } from './fa/stores';
 
+/** The plugins still to come, by the names people know them by (Messenger's is with the texts of the messengers). */
+const upcomingFa = {
+  slack: { name: 'اسلک' },
+  discord: { name: 'دیسکورد' },
+  sms: { name: 'پیامک' },
+  shopify: { name: 'شاپیفای' },
+  hubspot: { name: 'هاب‌اسپات' },
+  webhooks: { name: 'وب‌هوک‌ها' },
+};
+
 export const pluginsFa = {
+  ...upcomingFa,
   ...pluginsShellFa,
   ...pluginsChannelsFa,
   ...pluginsMailFa,

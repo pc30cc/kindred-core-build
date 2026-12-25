@@ -11,12 +11,13 @@
  * - Live preview happens inside the form using SAMPLE_CONTEXT only.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
+import { isReadOnlyRole } from '../../../../shared/readOnlyRole';
 import {
   useCannedResponses,
   useCreateCannedResponse,
@@ -38,6 +39,8 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Plus, Pencil, Trash2, Search, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { toast } from '@/hooks/use-toast';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { CannedResponseForm, type CannedFormValues } from '@/components/canned-responses/CannedResponseForm';
 import { formatDate as formatLocalizedDate } from '@/lib/date';
 
@@ -53,6 +56,8 @@ export default function SettingsCannedResponsesPage() {
   const { user } = useAuth();
   const { data: role } = useWorkspaceRole(workspace?.id);
   const isAdmin = isWorkspaceAdmin(role);
+  // A read-only member (viewer) reads the replies and changes none.
+  const readOnly = isReadOnlyRole(role);
 
   // The platform's active region/language mode decides which languages a
   // canned response can be authored in — a single-language platform has no
@@ -70,7 +75,7 @@ export default function SettingsCannedResponsesPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
   // 200ms debounce on search input
-  useMemo(() => {
+  useEffect(() => {
     const id = setTimeout(() => setDebouncedSearch(search.trim()), 200);
     return () => clearTimeout(id);
   }, [search]);
@@ -79,7 +84,8 @@ export default function SettingsCannedResponsesPage() {
     workspaceId: workspace?.id,
     locale: activeLocale,
     q: debouncedSearch,
-    limit: 50,
+    limit: 500,
+    includeInactive: true,
   });
 
   const createMut = useCreateCannedResponse(workspace?.id);
@@ -94,7 +100,7 @@ export default function SettingsCannedResponsesPage() {
   const items = list.data?.items ?? [];
 
   const canManageRow = (row: CannedResponse): boolean => {
-    if (!user) return false;
+    if (!user || readOnly) return false;
     if (isAdmin) return true;
     return row.created_by === user.id;
   };
@@ -103,7 +109,7 @@ export default function SettingsCannedResponsesPage() {
     setServerError(null);
     createMut.mutate(values, {
       onSuccess: () => setCreateOpen(false),
-      onError: (e) => setServerError(e instanceof Error ? e.message : t('canned.createFailed')),
+      onError: (e) => setServerError(settingsErrorMessage(e, t, t('canned.createFailed'))),
     });
   };
 
@@ -114,20 +120,23 @@ export default function SettingsCannedResponsesPage() {
       { id: editing.id, patch: values },
       {
         onSuccess: () => setEditing(null),
-        onError: (e) => setServerError(e instanceof Error ? e.message : t('canned.updateFailed')),
+        onError: (e) => setServerError(settingsErrorMessage(e, t, t('canned.updateFailed'))),
       },
     );
   };
 
   const handleToggleActive = (row: CannedResponse, next: boolean) => {
     if (!canManageRow(row)) return;
-    updateMut.mutate({ id: row.id, patch: { is_active: next } });
+    updateMut.mutate({ id: row.id, patch: { is_active: next } }, {
+      onError: (e) => toast({ title: t('canned.updateFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
+    });
   };
 
   const handleDelete = () => {
     if (!confirmDelete) return;
     deleteMut.mutate(confirmDelete.id, {
-      onSettled: () => setConfirmDelete(null),
+      onSuccess: () => setConfirmDelete(null),
+      onError: (e) => toast({ title: t('canned.deleteFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
     });
   };
 
@@ -139,13 +148,15 @@ export default function SettingsCannedResponsesPage() {
           <h1 className="text-2xl font-bold text-foreground">{t('canned.title')}</h1>
           <p className="text-sm text-muted-foreground mt-1">
             {t('canned.subtitle')}
-            {!isAdmin && ` ${t('canned.memberHint')}`}
+            {!isAdmin && !readOnly && ` ${t('canned.memberHint')}`}
           </p>
         </div>
-        <Button onClick={() => { setServerError(null); setCreateOpen(true); }} disabled={!workspace}>
-          <Plus className="h-4 w-4 me-1.5" />
-          {t('canned.new')}
-        </Button>
+        {!readOnly && (
+          <Button onClick={() => { setServerError(null); setCreateOpen(true); }} disabled={!workspace}>
+            <Plus className="h-4 w-4 me-1.5" />
+            {t('canned.new')}
+          </Button>
+        )}
       </div>
 
       {/* Locale tabs + search */}
@@ -177,9 +188,9 @@ export default function SettingsCannedResponsesPage() {
           <div className="p-12 flex items-center justify-center text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin me-2" /> {t('canned.loading')}
           </div>
-        ) : list.isError ? (
+        ) : list.isError && !list.data ? (
           <div className="p-8 text-sm text-destructive">
-            {t('canned.loadFailed', { error: (list.error as Error)?.message ?? t('canned.unknownError') })}
+            {t('canned.loadFailed', { error: settingsErrorMessage(list.error, t) })}
           </div>
         ) : items.length === 0 ? (
           <div className="p-12 text-center">
@@ -316,7 +327,9 @@ export default function SettingsCannedResponsesPage() {
           <AlertDialogFooter>
             <AlertDialogCancel>{t('canned.cancel')}</AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleDelete}
+              // The question stays open until the response is gone.
+              onClick={(e) => { e.preventDefault(); handleDelete(); }}
+              disabled={deleteMut.isPending}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deleteMut.isPending ? t('canned.deleting') : t('canned.delete')}

@@ -5,13 +5,14 @@
  *
  * The visitor-facing text is never delivered claiming an action succeeded
  * before it actually did: execution happens here, inside the generation
- * stage, strictly before the delivery stage inserts any message, and any
- * unverified completion claim is stripped when nothing executed.
+ * stage, strictly before the delivery stage inserts any message, and what the
+ * reply says was done though it was not is taken out (claims.ts).
  */
 import { parseActionPlan } from './planner.js';
 import { evaluateActionPlan, type ActionDecision, type GateContext } from './policyGate.js';
-import type { ActionRunner } from './runner.js';
+import type { ActionRunner, ActionRunResult } from './runner.js';
 import type { IdempotencyStore } from './idempotency.js';
+import { stripUnverifiedClaims } from './claims.js';
 
 export interface ActionExecutionRecord {
   name: string;
@@ -33,32 +34,15 @@ export interface ActionPipelineResult {
   metadata: Record<string, unknown>;
 }
 
-const CLAIM_PATTERNS = [
-  /i(?:'ve| have) (?:marked|tagged|escalated|flagged|created|assigned|added)/i,
-  /(?:marked|escalated) (?:this|it) as (?:urgent|high)/i,
-  /connecting you (?:now|to)/i,
-  /(?:علامت|ثبت|ارجاع) (?:زدم|شد|کردم)/,
-];
-
-export function containsCompletionClaim(text: string): boolean {
-  const t = String(text || '');
-  return CLAIM_PATTERNS.some((re) => re.test(t));
-}
-
-export function stripUnverifiedClaims(text: string, fallback: string): string {
-  const sentences = String(text || '').split(/(?<=[.!?؟\n])\s+/);
-  const kept = sentences.filter((s) => !containsCompletionClaim(s));
-  const out = kept.join(' ').replace(/\s{2,}/g, ' ').trim();
-  return out || fallback;
-}
-
 export interface ActionPipelineInput {
   rawText: string;
   gate: GateContext;
   runner: ActionRunner;
   idempotency: IdempotencyStore;
-  /** Safe text used when the whole reply was an unverified claim. */
+  /** Safe text used when the whole reply was an unverified claim. Never the raw reply. */
   fallbackText: string;
+  /** The chat waits for the team already: "a colleague is on the way" is true. */
+  handoffWaits?: boolean;
 }
 
 export async function runActionPipeline(input: ActionPipelineInput): Promise<ActionPipelineResult> {
@@ -85,14 +69,14 @@ export async function runActionPipeline(input: ActionPipelineInput): Promise<Act
       }
     }
     const started = Date.now();
-    const res = await input.runner.run(d.name, d.arguments).catch(() => ({ ok: false, reason: 'execution_error' }));
+    const res = await input.runner.run(d.name, d.arguments).catch((): ActionRunResult => ({ ok: false, reason: 'execution_error' }));
     const rec: ActionExecutionRecord = {
       name: d.name,
       ok: !!res.ok,
       reason: res.reason || (res.ok ? 'ok' : 'failed'),
       durationMs: Date.now() - started,
       idempotencyKey: d.idempotencyKey,
-      data: (res as any).data,
+      data: res.data,
     };
     executions.push(rec);
     if (res.ok) {
@@ -106,10 +90,14 @@ export async function runActionPipeline(input: ActionPipelineInput): Promise<Act
     }
   }
 
-  let text = plan.text;
-  if (!anySideEffectExecuted && containsCompletionClaim(text)) {
-    text = stripUnverifiedClaims(text, input.fallbackText);
-  }
+  // Only a reply that wanted something done can wrongly report it as done; one
+  // that proposed nothing tells what it knows. A person on the way is promised
+  // by none of them unless the chat was handed over.
+  const wantedSideEffect = !!plan.parseError || decisions.some((d) => !d.readOnly);
+  const text = stripUnverifiedClaims(plan.text, input.fallbackText, {
+    actionNotDone: wantedSideEffect && !anySideEffectExecuted,
+    handedOver: handoffExecuted || !!input.handoffWaits,
+  });
 
   const metadata = {
     planning_attempted: plan.blockPresent,

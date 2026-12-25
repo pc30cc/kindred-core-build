@@ -29,8 +29,11 @@
  * artifact_storage_key on the row and write an audit entry. The row itself
  * is preserved for audit/history — only the artifact bytes are removed.
  *
- * Failures don't crash the sweep — each row is independent. Provider
- * outages are logged so an operator can re-run later.
+ * Failures don't crash the sweep — each row is independent. Every expired
+ * row is looked at in each run, so files that cannot be deleted never keep
+ * the others; a storage that keeps us waiting for nothing is asked once per
+ * run and workspace, and a failure is written to the audit log once per
+ * export, not every hour.
  *
  * The same hourly sweep also deletes the owner's locked-data exports (simple
  * billing phase 4, billing_lock_exports) once their 7 days are over:
@@ -43,10 +46,10 @@ import { resolvePrivacyStoragePolicy, PrivacyStorageNotConfigured } from './stor
 import { deleteWithConfig, logWorkspaceStorageUsage } from '../storage/index.js';
 import { deleteLegacyArtifact, legacyArtifactExists } from './artifactStore.js';
 import { writePrivacyAudit } from './audit.js';
-import { purgeExpiredLockExports } from '../billing/locks/exportWorker.js';
+import { SLOW_STORAGE_MS, purgeExpiredLockExports } from '../billing/locks/exportWorker.js';
+import { keyPage, readRowsByKey } from '../../lib/pagedRows.js';
 
 const SWEEP_INTERVAL_MS = 60 * 60_000; // hourly
-const BATCH_SIZE = 100;
 
 let started = false;
 
@@ -74,7 +77,8 @@ export async function purgeOne(config: ServerConfig, job: ExpiredJobRow): Promis
         };
       }
       const r = await deleteWithConfig(policy.config, job.artifact_storage_key);
-      if (!r.success) {
+      // Not there any more (404) is as good as deleted.
+      if (!r.success && r.httpStatus !== 404) {
         return { ok: false, provider: policy.provider, reason: r.error || 'delete_failed' };
       }
       // Mirror worker.ts's upload-side logWorkspaceStorageUsage() call so a
@@ -118,30 +122,48 @@ async function sweepLockExports(config: ServerConfig): Promise<void> {
   }
 }
 
-async function tick(config: ServerConfig): Promise<void> {
+/** Is the failed deletion of this export in the audit log already? Unread counts as yes: the next run asks again. */
+async function purgeFailureRecorded(config: ServerConfig, row: ExpiredJobRow): Promise<boolean> {
+  const recorded = getServiceClient(config).from('audit_logs').select('id');
+  // A person's own export is no workspace's.
+  const { data, error } = await (row.workspace_id ? recorded.eq('workspace_id', row.workspace_id) : recorded.is('workspace_id', null))
+    .eq('entity_type', 'privacy_job')
+    .eq('entity_id', row.id)
+    .eq('action', 'privacy.export.expired_purge_failed')
+    .gte('created_at', String(row.expires_at))
+    .limit(1);
+  return Boolean(error) || (data ?? []).length > 0;
+}
+
+export async function runExpirySweepTick(config: ServerConfig): Promise<void> {
   await sweepLockExports(config);
   const sb = getServiceClient(config);
   const nowIso = new Date().toISOString();
 
-  const { data: rows, error } = await sb
+  const { data: rows, error } = await readRowsByKey<ExpiredJobRow>('id', (after, size) => keyPage(sb
     .from('privacy_jobs')
     .select('id, workspace_id, actor_user_id, artifact_storage_provider, artifact_storage_key, artifact_path, artifact_size_bytes, expires_at')
     .eq('action', 'export')
     .eq('status', 'completed')
     .not('artifact_path', 'is', null)
     .not('expires_at', 'is', null)
-    .lt('expires_at', nowIso)
-    .limit(BATCH_SIZE);
+    .lt('expires_at', nowIso), 'id', after, size));
 
   if (error) {
     console.error('[privacy expiry sweep] query error:', error.message);
     return;
   }
-  if (!rows || rows.length === 0) return;
+  if (rows.length === 0) return;
 
   let purged = 0;
   let skipped = 0;
-  for (const row of rows as ExpiredJobRow[]) {
+  const slow = new Set<string | null>();
+  for (const row of rows) {
+    if (slow.has(row.workspace_id)) {
+      skipped++;
+      continue;
+    }
+    const asked = Date.now();
     const result = await purgeOne(config, row);
     if (result.ok) {
       // Clear artifact pointers but keep the row for audit history.
@@ -158,27 +180,30 @@ async function tick(config: ServerConfig): Promise<void> {
       });
       purged++;
     } else {
-      await writePrivacyAudit(config, {
-        workspaceId: row.workspace_id,
-        userId: row.actor_user_id,
-        action: 'privacy.export.expired_purge_failed',
-        jobId: row.id,
-        metadata: { provider: result.provider, reason: result.reason, expires_at: row.expires_at },
-      });
+      if (Date.now() - asked > SLOW_STORAGE_MS) slow.add(row.workspace_id);
+      if (!(await purgeFailureRecorded(config, row))) {
+        await writePrivacyAudit(config, {
+          workspaceId: row.workspace_id,
+          userId: row.actor_user_id,
+          action: 'privacy.export.expired_purge_failed',
+          jobId: row.id,
+          metadata: { provider: result.provider, reason: result.reason, expires_at: row.expires_at },
+        });
+      }
       skipped++;
     }
   }
 
-  console.log(`[privacy expiry sweep] purged=${purged} skipped=${skipped} batch=${rows.length}`);
+  console.log(`[privacy expiry sweep] purged=${purged} skipped=${skipped}`);
 }
 
 export function startPrivacyExpirySweep(config: ServerConfig): void {
   if (started) return;
   started = true;
   // Run once on boot, then on interval.
-  tick(config).catch((e) => console.error('[privacy expiry sweep] initial tick error:', e));
+  runExpirySweepTick(config).catch((e) => console.error('[privacy expiry sweep] initial tick error:', e));
   const id = setInterval(() => {
-    tick(config).catch((e) => console.error('[privacy expiry sweep] tick error:', e));
+    runExpirySweepTick(config).catch((e) => console.error('[privacy expiry sweep] tick error:', e));
   }, SWEEP_INTERVAL_MS);
   id.unref?.();
   console.log('[privacy expiry sweep] started, interval', SWEEP_INTERVAL_MS, 'ms');

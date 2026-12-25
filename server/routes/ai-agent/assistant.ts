@@ -7,6 +7,7 @@
  */
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
+import { boundedArray, boundedRecord } from '../../lib/boundedZod.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { checkModuleAccess, requireModule } from '../../middleware/featureGating.js';
@@ -17,21 +18,24 @@ import {
   type AgentSettings,
 } from '../../services/ai-agent/settings.js';
 import { getKnowledgeStatus } from '../../services/ai-agent/retrieval.js';
+import { syncKnowledgeSource } from '../../services/ai-agent/knowledgeIndex/sync.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../services/knowledge-base/locks.js';
 import { listRuns } from '../../services/ai-agent/logs.js';
 import { resolveAIConfig } from '../../services/ai/index.js';
+import { errorWithoutModelNames, maySeeModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import { describeOperatorAvailability } from '../../services/ai-agent/availability.js';
 import { buildOverview } from '../../services/ai-agent/overview.js';
 import { randomUUID } from 'crypto';
 import { uploadFile, deleteFile } from '../../services/storage/index.js';
 import { aiAgentAvatarKey } from '../../services/storage/keys.js';
 import { createStorageUrlResolver } from '../../services/storage/urlResolver.js';
+import { storageUploadAllowed } from '../../services/billing/planStops.js';
 import {
   toCustomerSafeAiAgentSettings,
   validateAvatarBytes,
 } from '../../services/ai-agent/customerSafe.js';
 import { getWorkspaceAiAgentCapabilities } from '../../services/ai-agent/platformSettings.js';
-import { resolveCurrentUserId, authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
+import { resolveCurrentUserId, authorizeMember, authorizeOwnerOrAdmin, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 
 export const assistantRouter: Router = express.Router();
@@ -64,7 +68,15 @@ assistantRouter.get('/capabilities', async (req: Request, res: Response) => {
       workspaceId,
       userId || null,
     );
-    return res.json({ capabilities });
+    // The workspace's own Operator Assist switch, for the Inbox's draft button.
+    // Unread, the button stays: suggest-reply keeps the rule itself.
+    const settings = await getOrCreateSettings(config, workspaceId).catch(() => null);
+    return res.json({
+      capabilities: {
+        ...capabilities,
+        operator_assist_on: settings?.allow_suggestions_after_takeover !== false,
+      },
+    });
   } catch (e) {
     return res.status(500).json({ error: e?.message || 'capabilities_read_failed' });
   }
@@ -89,10 +101,10 @@ const updateSchema = z.object({
   strict_topic_scope: z.boolean().optional(),
   welcome_message: z.string().max(500).nullable().optional(),
   fallback_message: z.string().max(500).optional(),
-  handoff_keywords: z.array(z.string().max(100)).max(50).optional(),
+  handoff_keywords: boundedArray(z.string().max(100), 50).optional(),
   max_replies_per_conversation: z.number().int().min(0).max(100).optional(),
   max_replies_per_hour: z.number().int().min(0).max(1000).optional(),
-  allowed_locales: z.array(z.string().max(10)).max(20).optional(),
+  allowed_locales: boundedArray(z.string().max(10), 20).optional(),
   show_sources_to_operator: z.boolean().optional(),
   show_sources_to_visitor: z.boolean().optional(),
   handoff_on_low_confidence: z.boolean().optional(),
@@ -110,14 +122,14 @@ const updateSchema = z.object({
   instructions: z.object({
     tone: z.string().max(200).optional(),
     custom_instructions: z.string().max(2000).optional(),
-    forbidden_topics: z.array(z.string().max(120)).max(40).optional(),
+    forbidden_topics: boundedArray(z.string().max(120), 40).optional(),
     escalation_instructions: z.string().max(1000).optional(),
     max_answer_length: z.enum(['short','medium','long']).optional(),
     // Pass A — extended workspace-level instruction fields
     brand_voice: z.string().max(500).optional(),
     business_description: z.string().max(2000).optional(),
-    do_list: z.array(z.string().max(300)).max(40).optional(),
-    dont_list: z.array(z.string().max(300)).max(40).optional(),
+    do_list: boundedArray(z.string().max(300), 40).optional(),
+    dont_list: boundedArray(z.string().max(300), 40).optional(),
     handoff_instructions: z.string().max(1000).optional(),
     pricing_instructions: z.string().max(1000).optional(),
     support_instructions: z.string().max(1000).optional(),
@@ -127,9 +139,9 @@ const updateSchema = z.object({
   }).optional(),
   ai_intro_enabled: z.boolean().optional(),
   intro_message: z.string().max(1000).nullable().optional(),
-  intro_message_localized: z.record(z.string().max(1000)).optional(),
-  handoff_message_localized: z.record(z.string().max(1000)).optional(),
-  handoff_prechat_message_localized: z.record(z.string().max(1000)).optional(),
+  intro_message_localized: boundedRecord(z.string().max(1000), 50).optional(),
+  handoff_message_localized: boundedRecord(z.string().max(1000), 50).optional(),
+  handoff_prechat_message_localized: boundedRecord(z.string().max(1000), 50).optional(),
   fallback_behavior: z.enum(['handoff','silent']).optional(),
   stop_on_handoff: z.boolean().optional(),
   pause_auto_reply_after_human_reply: z.boolean().optional(),
@@ -194,6 +206,11 @@ assistantRouter.put('/settings', async (req: Request, res: Response) => {
 
   try {
     const updated = await updateSettings(config, workspaceId, patch as Partial<AgentSettings>);
+    // The business profile is a source of the knowledge index too: what was
+    // changed or cleared here is changed or cleared there. Best-effort.
+    if ('business_description' in patch || 'instructions' in patch) {
+      void syncKnowledgeSource(config, { workspaceId, sourceType: 'business_profile', sourceId: workspaceId });
+    }
     return res.json({ settings: toCustomerSafeAiAgentSettings(updated, await resolveAgentLogoUrl(config, workspaceId, updated)) });
   } catch (err) {
     return res.status(500).json({ error: 'update_failed', details: err?.message });
@@ -254,6 +271,9 @@ assistantRouter.post('/settings/avatar', async (req: Request, res: Response) => 
     const code = v.error === 'file_too_large' ? 413 : 400;
     return res.status(code).json({ error: v.error || 'invalid_image' });
   }
+  // The avatar counts toward storage_mb: over the plan's limit no new file is
+  // stored (simple billing phase 4; only while billing locks are on).
+  if (!(await storageUploadAllowed(config, workspaceId, res))) return;
   const ext = v.ext!;
   const finalMime = v.mime!;
 
@@ -358,7 +378,7 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
   if (!workspaceId) return res.status(400).json({ error: 'Missing workspaceId' });
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeOwnerOrAdmin(req, res, config, workspaceId);
   if (!auth) return;
 
   const [settings, ai, ks, mod] = await Promise.all([
@@ -377,6 +397,7 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
   };
   const ready = checks.ai_provider_configured && checks.has_knowledge && checks.module_enabled;
   const recentRuns = await listRuns(config, workspaceId, { limit: 5 }).catch(() => []);
+  const namesModels = await maySeeModelNames(config, auth, workspaceId);
   const availability = await describeOperatorAvailability(config, workspaceId).catch(() => null);
 
   // Phase 3.1 — automated inbox counts (best-effort).
@@ -395,7 +416,10 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
         .from('conversations')
         .select('id', { count: 'exact', head: true })
         .eq('workspace_id', workspaceId)
-        .eq('ai_state', s);
+        .eq('ai_state', s)
+        // "Right now": what is over, or spam, is with nobody.
+        .in('status', ['open', 'pending'])
+        .eq('is_spam', false);
       automatedCounts[s] = count ?? 0;
     }
     const { data: lastHandoff } = await sb
@@ -425,7 +449,8 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
   return res.json({
     ready,
     checks,
-    provider: ai ? { name: ai.provider, model: ai.model } : null,
+    // Whether one is configured is `checks.ai_provider_configured`.
+    provider: ai && namesModels ? { name: ai.provider, model: ai.model } : null,
     knowledge: ks,
     is_global_admin: auth.isAdmin,
     role: auth.role,
@@ -447,7 +472,7 @@ assistantRouter.get('/diagnostics', async (req: Request, res: Response) => {
       keep_in_automated_until_handoff:
         settings.keep_in_automated_until_handoff !== false,
     },
-    recent_runs: recentRuns,
+    recent_runs: namesModels ? recentRuns : recentRuns.map(withoutModelNames),
   });
 });
 
@@ -495,6 +520,7 @@ assistantRouter.post('/generate-business-description', requireModule('ai_assista
   }
 
   const { executeAICompletion } = await import('../../services/ai/index.js');
+  const namesModels = await maySeeModelNames(config, auth, workspaceId);
   const sys = 'You write a single short business description (2–4 sentences, plain text, no markdown). Describe what the company does and how it helps its customers. Stay grounded in the provided context. Never invent pricing, legal, financial, or medical claims.';
   const ctx = [
     `Company: ${wsName}`,
@@ -516,7 +542,7 @@ assistantRouter.post('/generate-business-description', requireModule('ai_assista
         operationKey: `assistant_describe_business:${workspaceId}:${randomUUID()}`,
       },
     });
-    return res.json({ description: (r.text || '').trim(), source: 'ai', provider: r.provider, model: r.model });
+    return res.json({ description: (r.text || '').trim(), source: 'ai', ...(namesModels ? { provider: r.provider, model: r.model } : {}) });
   } catch (err) {
     const code = err?.code || '';
     if (
@@ -526,7 +552,7 @@ assistantRouter.post('/generate-business-description', requireModule('ai_assista
     ) {
       return res.status(402).json({ error: 'ai_credits_exhausted' });
     }
-    return res.status(500).json({ error: 'generation_failed', details: err?.message });
+    return res.status(500).json({ error: 'generation_failed', details: namesModels ? err?.message : errorWithoutModelNames(String(err?.message)) });
   }
 });
 
@@ -539,7 +565,7 @@ assistantRouter.get('/overview', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
   if (!workspaceId) return res.status(400).json({ error: 'missing_workspace_id' });
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeOwnerOrAdmin(req, res, config, workspaceId);
   if (!auth) return;
   try {
     const overview = await buildOverview(config, workspaceId);

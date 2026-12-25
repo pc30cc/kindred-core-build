@@ -3,20 +3,23 @@
  * Editing a rule opens the scenario studio next to the builder, so the
  * operator always sees the real widget reacting to the real evaluator.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
+import { ReadPending } from '@/components/common/ReadPending';
+import { SkeletonCard } from '@/components/common/Skeletons';
 import { toast } from '@/hooks/use-toast';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Copy, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   useSmartRules, useSaveSmartRule, useSetSmartRuleStatus,
-  useDeleteSmartRule, useDuplicateSmartRule, useSmartRuleStats,
+  useDeleteSmartRule, useDuplicateSmartRule, useSmartRuleStats, type SmartRuleSaveError,
 } from '@/hooks/useSmartRules';
-import { createEmptySmartRule, type SmartRuleDraft, type SmartRuleRow } from '@/lib/widget/smartRules';
+import { createEmptySmartRule, withoutEmptyLanguages, type SmartRuleDraft, type SmartRuleRow } from '@/lib/widget/smartRules';
 import { SmartRuleEditor } from './SmartRuleEditor';
 import { SmartRulePreviewStudio, type SmartRulePreviewStudioProps } from './SmartRulePreviewStudio';
 import { AiProactiveNudgeCard } from './AiProactiveNudgeCard';
@@ -34,34 +37,43 @@ export interface SmartRulesTabProps {
   brandName?: string;
   /** The team visitors see (previewTeam.ts), for the studio's launcher and stack. */
   teamMembers?: SmartRulePreviewStudioProps['teamMembers'];
+  poweredBy?: SmartRulePreviewStudioProps['poweredBy'];
   studioKbArticles?: { title: string; excerpt?: string | null; content?: string | null }[];
   studioKbCategories?: { name: string; description?: string | null }[];
 }
 
 export function SmartRulesTab({
   workspaceId, masterEnabled, onToggleMaster, locale, locales, localeLabels,
-  kbArticles, previewSettings, brandName, teamMembers,
+  kbArticles, previewSettings, brandName, teamMembers, poweredBy,
   studioKbArticles, studioKbCategories,
 }: SmartRulesTabProps) {
   const { t, dir } = useTranslation();
-  const { data: rules } = useSmartRules(workspaceId);
+  const ruleList = useSmartRules(workspaceId);
+  const rules = ruleList.data;
   const { data: stats } = useSmartRuleStats(workspaceId);
   const save = useSaveSmartRule(workspaceId);
+  const { run: runSave } = useOneAtATime();
   const setStatus = useSetSmartRuleStatus(workspaceId);
   const remove = useDeleteSmartRule(workspaceId);
   const duplicate = useDuplicateSmartRule(workspaceId);
 
   const [draft, setDraft] = useState<SmartRuleDraft | null>(null);
-
+  /** Counts the editors closed, so that a save answered later leaves the next one alone. */
+  const closed = useRef(0);
+  const actionFailed = () => toast({ variant: 'destructive', description: t('widgetPage.smart.actionFailed') });
 
   const handleSave = async (status: 'draft' | 'active') => {
     if (!draft) return;
+    const editor = closed.current;
     try {
       await save.mutateAsync({ ...draft, status });
       toast({ description: t(status === 'active' ? 'widgetPage.smart.published' : 'widgetPage.smart.saved') });
-      setDraft(null);
+      if (closed.current === editor) setDraft(null);
     } catch (err) {
-      const failure = err as { issues?: unknown[]; message?: string } | null;
+      const failure = err as SmartRuleSaveError | null;
+      // A new rule that is there by now: the next try saves that one, not another.
+      const id = failure?.savedId;
+      if (id && closed.current === editor) setDraft((d) => (d ? { ...d, id } : d));
       toast({
         variant: 'destructive',
         description: failure?.issues?.length
@@ -81,8 +93,8 @@ export function SmartRulesTab({
           kbArticles={kbArticles}
           saving={save.isPending}
           onChange={setDraft}
-          onCancel={() => setDraft(null)}
-          onSave={handleSave}
+          onCancel={() => { closed.current += 1; setDraft(null); }}
+          onSave={(status) => runSave(() => handleSave(status))}
         />
         {/* Scenario studio — a simulator, not the generic tab preview. */}
         <div className="min-w-0">
@@ -92,6 +104,7 @@ export function SmartRulesTab({
               settings={previewSettings}
               brandName={brandName || ''}
               teamMembers={teamMembers}
+              poweredBy={poweredBy}
               locale={locale}
               locales={locales}
               localeLabels={localeLabels}
@@ -122,7 +135,9 @@ export function SmartRulesTab({
       {/* AI Proactive Nudge — extends this same Smart Engagement surface, never a second engine. */}
       <AiProactiveNudgeCard workspaceId={workspaceId} smartEngagementEnabled={masterEnabled} />
 
-      {list.length === 0 ? (
+      {!rules ? (
+        <ReadPending query={ruleList} skeleton={<SkeletonCard lines={3} />} />
+      ) : list.length === 0 ? (
         <Card className="card-elevated overflow-hidden">
           <CardContent className="flex flex-col items-center gap-5 p-10 text-center">
             <div className="relative">
@@ -178,6 +193,11 @@ export function SmartRulesTab({
                         >
                           {t(`widgetPage.smart.statusLabel.${rule.status}` as TranslationKey)}
                         </Badge>
+                        {rule.status === 'active' && rule.unpublished_changes && (
+                          <Badge variant="outline" className="border-warning/40 bg-warning/10 text-[10px] text-warning">
+                            {t('widgetPage.smart.unpublishedChanges')}
+                          </Badge>
+                        )}
                       </div>
                       <p className="mt-1 truncate text-[11px] text-muted-foreground">
                         {t(`widgetPage.smart.trigger.${rule.trigger_config?.type}` as TranslationKey)}
@@ -206,10 +226,10 @@ export function SmartRulesTab({
                           )
                         }
                       />
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDraft({ ...rule })}>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDraft({ ...rule, content_config: withoutEmptyLanguages(rule.content_config) })}>
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => duplicate.mutate(rule)}>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => duplicate.mutate(rule, { onError: actionFailed })}>
                         <Copy className="h-3.5 w-3.5" />
                       </Button>
                       <Button
@@ -218,6 +238,7 @@ export function SmartRulesTab({
                           if (!window.confirm(t('widgetPage.smart.review.removeConfirm'))) return;
                           remove.mutate(rule.id, {
                             onSuccess: () => toast({ description: t('widgetPage.smart.deleted') }),
+                            onError: actionFailed,
                           });
                         }}
                       >

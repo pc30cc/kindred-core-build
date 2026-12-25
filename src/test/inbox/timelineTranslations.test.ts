@@ -43,7 +43,7 @@ function event(event_type: string, payload: Record<string, unknown> = {}): Timel
 const ASSIGNED_METHODS = ['auto', 'round_robin', 'last_agent', 'owner_fallback', 'timeout_reassign', 'take_over', 'manual', 'first_reply'];
 const UNASSIGNED_METHODS = [
   'manual', 'timeout_release', 'transfer_department', 'reopen_release', 'assignee_unavailable',
-  'member_removed', 'member_suspended', 'member_role_changed',
+  'member_removed', 'member_suspended', 'member_role_changed', 'seat_locked',
 ];
 
 const EVENTS: TimelineEvent[] = [
@@ -51,6 +51,7 @@ const EVENTS: TimelineEvent[] = [
   ...['telegram', 'bale', 'whatsapp', 'instagram', 'x', 'platform_support'].map((source) => event('created', { source })),
   event('conversation_started', { source: 'visitor_outreach' }),
   ...['email', 'phone', 'visitor_id', 'prechat', 'token'].map((method) => event('identified', { method })),
+  event('identified', { method: 'visitor_id', is_new_contact: true }),
   event('assigned', { method: 'manual_claim' }),
   // Chat routing's and the Inbox's ways of giving a conversation and taking
   // it away (server/services/chatRouting.ts, conversationAssignment.ts).
@@ -105,6 +106,7 @@ const EVENTS: TimelineEvent[] = [
   event('call_invitation_joined'),
   event('call_invitation_expired'),
   event('call_invitation_cancelled', { reason: 'operator_cancelled' }),
+  event('call_invitation_cancelled', { reason: 'superseded' }),
   event('call_invitation_declined'),
 ];
 
@@ -147,6 +149,8 @@ describe('Activity timeline translations', () => {
 
   it('shows the real values: Persian reason, channel and duration', () => {
     const t = translator(fa as unknown as Record<string, unknown>);
+    expect(describeEvent(event('call_invitation_cancelled', { reason: 'superseded' }), t))
+      .toEqual({ primary: 'دعوت تماس لغو شد', secondary: 'دعوت تازه‌تری جای آن آمد' });
     expect(describeEvent(event('call_cancelled', { channel: 'video', reason: 'operator_cancelled' }), t))
       .toEqual({ primary: 'تماس لغو شد', secondary: 'تصویری · لغو توسط اپراتور' });
     expect(describeEvent(event('identified', { method: 'visitor_id' }), t).secondary).toBe('بازدیدکننده بازگشتی');
@@ -190,5 +194,13 @@ describe('Activity timeline translations', () => {
     const t = translator(en as unknown as Record<string, unknown>);
     expect(describeEvent(event('call_cancelled', { reason: 'some_new_reason' }), t).secondary).toBe('Some new reason');
     expect(describeEvent(event('brand_new_event'), t).primary).toBe('Brand new event');
+  });
+});
+
+describe('a visitor known by their visitor id alone', () => {
+  it('is a returning visitor only when they had a conversation before', () => {
+    const read = (is_new_contact: boolean) => describeEvent(event('identified', { method: 'visitor_id', is_new_contact }), translator(fa as never) as never).secondary;
+    expect(read(true)).toBe('بازدیدکننده جدید');
+    expect(read(false)).toBe('بازدیدکننده بازگشتی');
   });
 });

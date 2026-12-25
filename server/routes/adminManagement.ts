@@ -21,14 +21,19 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
-import { isAiRoutingProtectedKey } from '../../shared/ai/modelRouting.js';
-import { insertAuditLogRows } from '../services/auditLog.js';
+import { changedFieldProblems } from '../../shared/platformFields.js';
+import { PLATFORM_FLAG_KEYS } from '../../shared/platformFlags.js';
+import { AI_MODEL_ROUTING_KEY, isAiRoutingProtectedKey, readStoredRouting } from '../../shared/ai/modelRouting.js';
+import { getSmsProviderInfo } from '../services/sms/index.js';
+import { insertAuditLogRows, markChangeRecorded, recordAdminChange, recordAudit } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { isPlainObject, keepStoredRuntimeSecrets, redactRuntimeConfigValue } from '../lib/secretRedaction.js';
 import { invalidateGlobalAdminCache } from '../lib/globalAdminCache.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 import { parseWorkspaceDomainInput, type DomainInputResult } from '../utils/workspaceDomainInput.js';
 import { invalidateOriginHostCache, invalidateWorkspaceOriginCache } from '../services/widget/public.js';
 import { invalidatePlatformHosts, isPlatformHost, isPlatformWorkspace } from '../services/platformHosts.js';
@@ -36,6 +41,8 @@ import { fixedDomainIds, isWebsiteRegistered, type DomainRowKey } from '../servi
 import { invalidateSignupPolicyCache } from '../services/auth/signupPolicy.js';
 import { invalidateSignupPlanCache } from '../services/billing/signupPlan.js';
 import { isParseableDate } from '../lib/dateInput.js';
+import { readCountedPage } from '../lib/pageParams.js';
+import { ilikeExact, likeLiteral } from '../utils/ilike.js';
 import {
   attachUserDetailFaces, attachUserListFaces, attachWorkspaceDetailFaces, attachWorkspaceListFaces,
 } from '../services/admin/userFaces.js';
@@ -59,12 +66,18 @@ import { takeEmailQuota } from '../services/email/sendQuota.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { PANEL_THEME_IDS, isValidPanelThemeOptions, resolvePanelThemeOptions } from '../../shared/panelThemes.js';
 import {
+  decodeEmailProviderRow,
   isEmailProviderKey,
   readEmailProviderForAdmin,
   writeEmailProviderConfig,
   type EmailProviderKey,
 } from '../services/email/providerConfigStore.js';
+import { dataDriver } from '../db/index.js';
+import { emailProviderReadiness } from '../services/email/providers/index.js';
 
+
+/** The types whose saved platform vendor is `default_<type>_provider` and is read by the server. */
+const SAVED_PROVIDER_TYPES = ['ai', 'billing', 'cdn', 'email', 'realtime', 'storage'] as const;
 
 export const adminManagementRouter = Router();
 
@@ -103,7 +116,7 @@ adminManagementRouter.get('/users', async (req, res) => {
     _actor_user_id: actorId,
     _limit: parsed.data.limit,
     _offset: parsed.data.offset,
-    _search: parsed.data.search,
+    _search: likeLiteral(parsed.data.search),
     _sort: parsed.data.sort,
     _phone_status: parsed.data.phoneStatus,
   });
@@ -122,7 +135,7 @@ adminManagementRouter.get('/users/count', async (req, res) => {
   const sb = getServiceClient(config);
   const { data, error } = await sb.rpc('admin_count_profiles', {
     _actor_user_id: actorId,
-    _search: search,
+    _search: likeLiteral(search),
     _phone_status: phoneStatus,
   });
   if (error) return res.status(500).json({ error: error.message });
@@ -160,8 +173,17 @@ adminManagementRouter.get('/users/:userId/roles', async (req, res) => {
 
 const roleSchema = z.object({ role: z.enum(['admin', 'moderator', 'user']) });
 
+/** A platform role given or taken, for the change trail: who, whom, which. */
+const recordRole = (req: Request, actorId: string, action: 'granted' | 'revoked', userId: string, role: string) =>
+  recordAudit(serverConfigOf(req), getServiceClient(serverConfigOf(req)), {
+    workspace_id: null, user_id: actorId, action: `admin.user_role.${action}`, entity_type: 'user', entity_id: userId,
+    old_value: action === 'revoked' ? { role } : null, new_value: action === 'granted' ? { role } : null,
+    ip_address: req.ip?.slice(0, 64) || null,
+  });
+
 adminManagementRouter.post('/users/:userId/roles', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   const parsed = roleSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const config = serverConfigOf(req);
@@ -171,19 +193,31 @@ adminManagementRouter.post('/users/:userId/roles', async (req, res) => {
     .upsert({ user_id: req.params.userId, role: parsed.data.role }, { onConflict: 'user_id,role' });
   if (error) return res.status(500).json({ error: error.message });
   invalidateGlobalAdminCache(req.params.userId);
+  await recordRole(req, actorId, 'granted', req.params.userId, parsed.data.role);
   return res.json({ success: true });
 });
 
 adminManagementRouter.delete('/users/:userId/roles/:role', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
+  if (!roleSchema.safeParse({ role: req.params.role }).success) return res.status(400).json({ error: 'invalid_role' });
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { error } = await sb
-    .from('user_roles')
-    .delete()
-    .eq('user_id', req.params.userId)
-    .eq('role', req.params.role);
+  // Never one's own admin role, nor the last one: judged in the database, so
+  // two admins who take each other's at the same moment leave one (443b).
+  const { data, error } = await sb.rpc('admin_revoke_role', {
+    _user_id: req.params.userId,
+    _role: req.params.role,
+    _actor_user_id: actorId,
+  });
   if (error) return res.status(500).json({ error: error.message });
+  if (!data?.ok) {
+    const code = String(data?.error ?? 'role_not_removed');
+    return res.status(code === 'forbidden' ? 403 : 409).json({ error: code, code });
+  }
+  await recordRole(req, actorId, 'revoked', req.params.userId, req.params.role);
+  // Their open connections were joined with this role's rights.
+  void disconnectMember(config, req.params.userId);
   return res.json({ success: true });
 });
 
@@ -219,8 +253,8 @@ adminManagementRouter.delete('/users/:userId', async (req, res) => {
 
   if (!data?.ok) {
     if (data?.error === 'user_not_found') return res.status(404).json({ error: 'User not found' });
-    if (data?.error === 'cannot_delete_self') return res.status(400).json({ error: 'Cannot delete your own account' });
-    return res.status(409).json({ error: data?.error ?? 'enqueue_failed' });
+    if (data?.error === 'cannot_delete_self') return res.status(400).json({ error: 'Cannot delete your own account', code: 'cannot_delete_self' });
+    return res.status(409).json({ error: data?.error ?? 'enqueue_failed', code: data?.error ?? 'enqueue_failed' });
   }
 
   if (data.started) {
@@ -232,6 +266,8 @@ adminManagementRouter.delete('/users/:userId', async (req, res) => {
       entity_id: userId,
       new_value: { job_id: data.job?.id },
     });
+  } else {
+    markChangeRecorded(); // when the job under way was asked for
   }
 
   return res.status(202).json({ started: data.started, job: data.job });
@@ -269,6 +305,7 @@ adminManagementRouter.get('/users/:userId/deletion-status', async (req, res) => 
 adminManagementRouter.post('/users/:userId/deletion-retry', async (req, res) => {
   const actorId = await requirePlatformAdmin(req, res);
   if (!actorId) return;
+  if (req.params.userId === actorId) return res.status(400).json({ error: 'Cannot delete your own account', code: 'cannot_delete_self' });
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
 
@@ -331,7 +368,7 @@ adminManagementRouter.get('/workspaces', async (req, res) => {
     _actor_user_id: actorId,
     _limit: parsed.data.limit,
     _offset: parsed.data.offset,
-    _search: parsed.data.search,
+    _search: likeLiteral(parsed.data.search),
     _sort: parsed.data.sort,
     _phone_status: parsed.data.phoneStatus,
   });
@@ -350,7 +387,7 @@ adminManagementRouter.get('/workspaces/count', async (req, res) => {
   const sb = getServiceClient(config);
   const { data, error } = await sb.rpc('admin_count_workspaces', {
     _actor_user_id: actorId,
-    _search: search,
+    _search: likeLiteral(search),
     _phone_status: phoneStatus,
   });
   if (error) return res.status(500).json({ error: error.message });
@@ -415,6 +452,20 @@ adminManagementRouter.delete('/workspaces/:workspaceId', async (req, res) => {
     return res.status(409).json({ error: data?.error ?? 'enqueue_failed', status: data?.status });
   }
 
+  // Without a workspace_id, so the entry outlives the workspace's own log.
+  if (data.started) {
+    await insertAuditLogRows(config, sb, {
+      workspace_id: null,
+      user_id: actorId,
+      action: 'admin.workspace.deletion_requested',
+      entity_type: 'workspace',
+      entity_id: workspaceId,
+      new_value: { job_id: data.job?.id, slug: data.job?.workspace_slug, name: data.job?.workspace_name },
+    });
+  } else {
+    markChangeRecorded(); // when the job under way was asked for
+  }
+
   return res.status(202).json({ started: data.started, job: data.job });
 });
 
@@ -468,11 +519,13 @@ adminManagementRouter.post('/workspaces/:workspaceId/deletion-retry', async (req
 });
 
 // ── Feature flags (platform-wide, workspace_id IS NULL) ────────────────
+// Only the flags the code reads (shared/platformFlags.ts): a switch nothing reads would promise a change.
 adminManagementRouter.get('/feature-flags', async (req, res) => {
   if (!(await requirePlatformAdmin(req, res))) return;
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data, error } = await sb.from('feature_flags').select('*').is('workspace_id', null).order('key');
+  const { data, error } = await sb.from('feature_flags').select('*').is('workspace_id', null)
+    .in('key', [...PLATFORM_FLAG_KEYS]).order('key');
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ flags: data });
 });
@@ -480,12 +533,19 @@ adminManagementRouter.get('/feature-flags', async (req, res) => {
 // ── Audit logs (platform-wide, read-only) ───────────────────────────────
 // Filterable, paginated, and enriched with the actor's identity and the
 // workspace name so the operator never has to read raw UUIDs.
+/** Names of the trail's rows, by commas (a name is letters, digits and `._:-`). */
+const trailNames = z.string().max(8000).optional().default('')
+  .transform((v) => v.split(',').map((name) => name.trim()).filter((name) => /^[\w.:-]{1,120}$/.test(name)));
+
 const auditLogsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
   search: z.string().trim().max(200).optional().default(''),
-  action: z.string().trim().max(120).optional().default(''),
-  entityType: z.string().trim().max(120).optional().default(''),
+  // What the page's own words for a row stand for, beside the text itself.
+  searchActions: trailNames,
+  searchEntityTypes: trailNames,
+  action: trailNames,
+  entityType: trailNames,
   userId: z.string().uuid().optional(),
   workspaceId: z.string().uuid().optional(),
   // Must be parseable (or empty = no bound): the handler calls
@@ -503,20 +563,32 @@ adminManagementRouter.get('/audit-logs', async (req, res) => {
   const sb = getServiceClient(config);
 
   let query = sb.from('audit_logs').select('*', { count: 'exact' });
-  if (q.action) query = query.eq('action', q.action);
-  if (q.entityType) query = query.eq('entity_type', q.entityType);
+  if (q.action.length) query = query.in('action', q.action);
+  if (q.entityType.length) query = query.in('entity_type', q.entityType);
   if (q.userId) query = query.eq('user_id', q.userId);
   if (q.workspaceId) query = query.eq('workspace_id', q.workspaceId);
   if (q.from) query = query.gte('created_at', new Date(q.from).toISOString());
-  if (q.to) query = query.lte('created_at', new Date(q.to).toISOString());
+  if (q.to) {
+    // The end is exclusive. The page sends an instant; a bare day means that
+    // whole day (UTC).
+    const end = new Date(q.to);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(q.to)) end.setUTCDate(end.getUTCDate() + 1);
+    query = query.lt('created_at', end.toISOString());
+  }
   if (q.search) {
-    const s = q.search.replace(/[%,]/g, ' ');
-    query = query.or(`action.ilike.%${s}%,entity_type.ilike.%${s}%,ip_address.ilike.%${s}%`);
+    const s = likeLiteral(q.search.replace(/[,()]/g, ' '));
+    const quoted = (names: string[]) => names.map((name) => `"${name}"`).join(',');
+    const people = await sb.from('profiles').select('id').or(`email.ilike.%${s}%,full_name.ilike.%${s}%`).limit(200);
+    if (people.error) return res.status(500).json({ error: people.error.message });
+    query = query.or([
+      ...['action', 'entity_type', 'ip_address'].map((column) => `${column}.ilike.%${s}%`),
+      ...(people.data?.length ? [`user_id.in.(${people.data.map((p) => p.id).join(',')})`] : []),
+      ...(q.searchActions.length ? [`action.in.(${quoted(q.searchActions)})`] : []),
+      ...(q.searchEntityTypes.length ? [`entity_type.in.(${quoted(q.searchEntityTypes)})`] : []),
+    ].join(','));
   }
 
-  const { data, error, count } = await query
-    .order('created_at', { ascending: false })
-    .range(q.offset, q.offset + q.limit - 1);
+  const { data, error, count } = await readCountedPage(query.order('created_at', { ascending: false }), q.offset, q.limit);
   if (error) return res.status(500).json({ error: error.message });
 
   const logs = data || [];
@@ -569,6 +641,44 @@ adminManagementRouter.get('/provider-configs', async (req, res) => {
     return { ...row, config: value, secretKeysSet };
   });
   return res.json({ configs });
+});
+
+// ── What serves each provider type ───────────────────────────────────────
+// The saved platform choice of every type, by name only: the Providers page
+// and the dashboard say the same thing, and it is what the server uses. SMS
+// has a table of its own, and AI answers with the head of its routing chain.
+adminManagementRouter.get('/provider-states', async (req, res) => {
+  if (!(await requirePlatformAdmin(req, res))) return;
+  const config = serverConfigOf(req);
+  try {
+    const [{ data, error }, sms] = await Promise.all([
+      getServiceClient(config).from('app_runtime_config').select('key, value')
+        .in('key', [...SAVED_PROVIDER_TYPES.map((type) => `default_${type}_provider`), AI_MODEL_ROUTING_KEY]),
+      getSmsProviderInfo(config),
+    ]);
+    if (error) throw new Error(error.message);
+    const rows = new Map(((data ?? []) as Array<{ key: string; value: unknown }>).map((row) => [row.key, row.value]));
+    const saved: Record<string, string> = {};
+    for (const type of SAVED_PROVIDER_TYPES) {
+      const row = rows.get(`default_${type}_provider`) as Record<string, unknown> | null | undefined;
+      // An older realtime row names its vendor at the top (services/realtime/store.ts).
+      const name = row?.provider_name ?? (type === 'realtime' ? row?.vendor : undefined);
+      if (typeof name === 'string' && name && name !== 'disabled') saved[type] = name;
+    }
+    // A mail provider is one only when it can send, its blank fields filled
+    // from the environment as a send fills them, whichever way its row names it.
+    const mail = decodeEmailProviderRow(rows.get('default_email_provider'), config.pluginSecretsMasterKey);
+    if (mail && emailProviderReadiness(mail) === 'configured') saved.email = mail.provider_name;
+    else delete saved.email;
+    const head = readStoredRouting(rows.get(AI_MODEL_ROUTING_KEY) ?? null)?.chain[0];
+    if (head) saved.ai = head.provider;
+    if (sms.configured && sms.enabled) saved.sms = sms.providerName;
+    // Not a choice of the page: the database this server is running on.
+    saved.database = dataDriver() === 'supabase-rest' ? 'supabase' : 'postgres_self_hosted';
+    return res.json({ saved });
+  } catch (err) {
+    return res.status(500).json({ error: err instanceof Error ? err.message : 'provider_states_unavailable' });
+  }
 });
 
 // ── Runtime config (platform-wide, read-only from this surface) ────────
@@ -663,11 +773,12 @@ async function platformTemplateRow(config: ServerConfig, id: string, edition: Ed
 
 /**
  * A template is saved only as the platform may send it: without what would
- * run or load anything once the mail is opened, or hide from its reader
+ * run or load anything once the mail is opened, or hide from its reader,
+ * and with the link or code its mail is for
  * (refusedTemplateContent; the preview shows the same codes in words). True
  * when the save was refused here.
  */
-async function refuseTemplateContent(res: Response, config: ServerConfig, input: { edition: Edition; locale: string; html_body: string }): Promise<boolean> {
+async function refuseTemplateContent(res: Response, config: ServerConfig, input: { edition: Edition; slug: string; locale: string; subject: string; html_body: string }): Promise<boolean> {
   const problems = await refusedTemplateContent(config, input);
   if (!problems.length) return false;
   res.status(422).json({ error: 'template_content_refused', problems });
@@ -688,7 +799,7 @@ adminManagementRouter.post('/email-templates', async (req, res) => {
     if (!respondEditionUnavailable(res, e)) res.status(500).json({ error: 'EDITION_READ_FAILED' });
     return;
   }
-  if (await refuseTemplateContent(res, config, { edition, locale: parsed.data.locale, html_body: parsed.data.html_body })) return;
+  if (await refuseTemplateContent(res, config, { edition, slug: parsed.data.slug, locale: parsed.data.locale, subject: parsed.data.subject, html_body: parsed.data.html_body })) return;
   // One platform row per (edition, slug, locale): a second save of the same
   // template updates it instead of adding a twin.
   const { data: existing } = await sb
@@ -739,7 +850,7 @@ adminManagementRouter.put('/email-templates/:id', async (req, res) => {
   if ('error' in row) return res.status(500).json({ error: row.error });
   if (!parsed.data.is_active && isSentTemplate(row.slug)) return refuseSentTemplateRemoval(res);
   // No such row: the update below finds nothing, and says so.
-  if (row.slug && await refuseTemplateContent(res, config, { edition, locale: row.locale, html_body: parsed.data.html_body })) return;
+  if (row.slug && await refuseTemplateContent(res, config, { edition, slug: row.slug, locale: row.locale, subject: parsed.data.subject, html_body: parsed.data.html_body })) return;
   const { data, error } = await sb
     .from('email_templates')
     .update(parsed.data)
@@ -948,16 +1059,13 @@ function isKnownTimeZone(zone: string): boolean {
 
 const platformSettingsSchema = z.object({
   default_locale: z.string().min(2).max(10).optional(),
-  active_locales: z.array(z.string().min(2).max(10)).min(1).optional(),
+  active_locales: boundedArray(z.string().min(2).max(10), 50, 1).optional(),
   // An IANA zone the runtime knows (Super Admin → Branding → General picks
   // from them); anything else would break the schedules that fall back to it.
   timezone: z.string().min(1).max(100).refine(isKnownTimeZone, 'Unknown time zone').optional(),
   site_mode: z.string().min(1).max(50).optional(),
   region_mode: z.string().min(1).max(50).optional(),
   region_currency: z.string().max(20).nullable().optional(),
-  maintenance_mode: z.boolean().optional(),
-  maintenance_message: z.string().max(2000).nullable().optional(),
-  locale_billing_providers: z.record(z.string()).optional(),
   // Signup verification policy — see server/services/auth/signupPolicy.ts.
   signup_verification_method: z.enum(['link', 'otp']).optional(),
   signup_verification_gate: z.enum(['before', 'after']).optional(),
@@ -969,14 +1077,15 @@ const platformSettingsSchema = z.object({
 
 
 adminManagementRouter.put('/platform-settings', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   const parsed = platformSettingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
   const { data: existing, error: lookupError } = await sb
     .from('platform_settings')
-    .select('id')
+    .select('*')
     .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle();
@@ -996,6 +1105,24 @@ adminManagementRouter.put('/platform-settings', async (req, res) => {
   // International: currency, gateways) — the next money request must see it.
   invalidatePlatformRegionCache();
   publishCacheInvalidation(['platform']);
+  // The plan a new workspace starts on: a trial or the free one.
+  const signupPlan = (row: unknown) => ({ signup_default_plan_mode: (row as Record<string, unknown> | null)?.signup_default_plan_mode });
+  await recordAdminChange(serverConfigOf(req), sb, {
+    actorId,
+    ip: req.ip,
+    action: 'admin.signup_plan.updated',
+    entityType: 'platform_settings',
+    before: signupPlan(existing),
+    after: signupPlan(savedSettings),
+  });
+  await recordAdminChange(serverConfigOf(req), sb, {
+    actorId,
+    ip: req.ip,
+    action: 'admin.platform_settings.updated',
+    entityType: 'platform_settings',
+    before: { ...(existing as object | null), ...signupPlan(null) },
+    after: { ...(savedSettings as object | null), ...signupPlan(null) },
+  });
   return res.json({ success: true, settings: savedSettings });
 });
 
@@ -1018,7 +1145,8 @@ const platformDomainsSchema = z.object({
   // rather than writing a second, competing answer for the same URL.
   public_base_url: z.string().max(2000).nullable().optional(),
   help_center_base_url: z.string().max(2000).nullable().optional(),
-  email_base_url: z.string().max(2000).nullable().optional(),
+  // `email_base_url` is not here either: no mail reads it (their links are the
+  // app address's, services/auth-email.ts). Its column stays.
 });
 
 // Reads of the three rows the Branding page edits. They used to be read
@@ -1055,12 +1183,16 @@ adminManagementRouter.get('/platform-branding-localized', async (req, res) => {
 });
 
 adminManagementRouter.put('/platform-domains', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   const parsed = platformDomainsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
-  const { data: existing } = await sb.from('platform_domains').select('id').limit(1).maybeSingle();
+  const { data: existing, error: readError } = await sb.from('platform_domains').select('*').limit(1).maybeSingle();
+  if (readError) return res.status(500).json({ error: readError.message });
+  const fields = changedFieldProblems(parsed.data, existing as Record<string, unknown> | null);
+  if (fields.length) return res.status(400).json({ error: 'Invalid input', fields });
   const { data, error } = existing
     ? await sb
         .from('platform_domains')
@@ -1071,6 +1203,9 @@ adminManagementRouter.put('/platform-domains', async (req, res) => {
     : await sb.from('platform_domains').insert(payload).select().maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
   invalidatePlatformHosts();
+  await recordAdminChange(serverConfigOf(req), sb, {
+    actorId, ip: req.ip, action: 'admin.platform_domains.updated', entityType: 'platform_domains', before: existing, after: data,
+  });
   return res.json({ domains: data });
 });
 
@@ -1083,6 +1218,11 @@ const platformBrandingSchema = z.object({
   pwa_enabled: z.boolean().optional(),
   pwa_short_name: z.string().max(30).nullable().optional(),
   pwa_background_color: z.string().max(50).nullable().optional(),
+  // "Interface defaults": the values migration 104's CHECKs allow.
+  default_ui_font_size: z.enum(['xs', 'sm', 'md', 'lg', 'xl']).optional(),
+  default_ui_accent: z.enum(['blue', 'emerald', 'violet', 'amber', 'rose', 'slate']).optional(),
+  default_ui_chroma: z.enum(['color', 'mono']).optional(),
+  default_ui_skin: z.enum(['cloud', 'linen', 'graphite']).optional(),
 });
 
 adminManagementRouter.put('/platform-branding', async (req, res) => {
@@ -1091,7 +1231,10 @@ adminManagementRouter.put('/platform-branding', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
-  const { data: existing } = await sb.from('platform_branding').select('id').limit(1).maybeSingle();
+  const { data: existing, error: readError } = await sb.from('platform_branding').select('*').limit(1).maybeSingle();
+  if (readError) return res.status(500).json({ error: readError.message });
+  const fields = changedFieldProblems(parsed.data, existing as Record<string, unknown> | null);
+  if (fields.length) return res.status(400).json({ error: 'Invalid input', fields });
   const { data, error } = existing
     ? await sb
         .from('platform_branding')
@@ -1114,13 +1257,12 @@ const platformBrandingLocalizedSchema = z
     meta_description: z.string().max(2000).nullable().optional(),
     social_share_title: z.string().max(500).nullable().optional(),
     social_share_description: z.string().max(2000).nullable().optional(),
-    browser_title_format: z.string().max(255).nullable().optional(),
-    public_site_title: z.string().max(255).nullable().optional(),
     legal_company_display_name: z.string().max(255).nullable().optional(),
     footer_company_text: z.string().max(1000).nullable().optional(),
-    // widget_display_name, knowledge_base_title and support_label are left
-    // out (stripped from a save): nothing ever drew them, so the Branding
-    // page no longer offers them. Their columns stay.
+    // widget_display_name, knowledge_base_title, support_label,
+    // browser_title_format and public_site_title are left out (stripped from
+    // a save): nothing ever drew them, so the Branding page no longer offers
+    // them. Their columns stay.
   })
   .strip();
 
@@ -1130,19 +1272,12 @@ adminManagementRouter.put('/platform-branding-localized', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
   const payload = { ...parsed.data, updated_at: new Date().toISOString() };
-  const { data: existing } = await sb
+  // One row per language: two first saves of one at once both land.
+  const { data, error } = await sb
     .from('platform_branding_localized')
-    .select('id')
-    .eq('locale', parsed.data.locale)
+    .upsert(payload, { onConflict: 'locale' })
+    .select()
     .maybeSingle();
-  const { data, error } = existing
-    ? await sb
-        .from('platform_branding_localized')
-        .update(payload)
-        .eq('id', (existing as { id: string }).id)
-        .select()
-        .maybeSingle()
-    : await sb.from('platform_branding_localized').insert(payload).select().maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
   // platform_name is the widget's powered-by brand and platform_display_name.
   invalidatePlatformPublicConfig();
@@ -1255,7 +1390,8 @@ adminManagementRouter.put('/panel-theme', async (req, res) => {
 const featureFlagUpdateSchema = z.object({ enabled: z.boolean() });
 
 adminManagementRouter.patch('/feature-flags/:id', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   const parsed = featureFlagUpdateSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
   const sb = getServiceClient(serverConfigOf(req));
@@ -1268,6 +1404,11 @@ adminManagementRouter.patch('/feature-flags/:id', async (req, res) => {
     .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
   if (!data) return res.status(404).json({ error: 'Flag not found' });
+  const flag = data as { id: string; key: string; enabled: boolean };
+  await recordAdminChange(serverConfigOf(req), sb, {
+    actorId, ip: req.ip, action: 'admin.feature_flag.updated', entityType: 'feature_flag', entityId: flag.id,
+    before: null, after: { enabled: flag.enabled }, about: { key: flag.key },
+  });
   return res.json({ flag: data });
 });
 
@@ -1399,7 +1540,7 @@ adminManagementRouter.get('/login-attempts', async (req, res) => {
   const { data, error } = await sb
     .from('login_attempts')
     .select('*')
-    .ilike('email', parsed.data.email)
+    .ilike('email', ilikeExact(parsed.data.email))
     .order('created_at', { ascending: false })
     .limit(parsed.data.limit);
   if (error) return res.status(500).json({ error: error.message });
@@ -1522,7 +1663,8 @@ adminManagementRouter.put('/runtime-config/:key', async (req, res) => {
     .eq('key', req.params.key)
     .maybeSingle();
   if (readError) return res.status(500).json({ error: readError.message });
-  const value = keepStoredRuntimeSecrets((stored as { value?: unknown } | null)?.value ?? null, body.value);
+  const storedValue = (stored as { value?: unknown } | null)?.value ?? null;
+  const value = keepStoredRuntimeSecrets(storedValue, body.value);
   const { error } = await sb
     .from('app_runtime_config')
     .upsert(
@@ -1530,6 +1672,10 @@ adminManagementRouter.put('/runtime-config/:key', async (req, res) => {
       { onConflict: 'key' },
     );
   if (error) return res.status(500).json({ error: error.message });
+  await recordAdminChange(config, sb, {
+    actorId, ip: req.ip, action: 'admin.runtime_config.updated', entityType: 'app_runtime_config',
+    before: storedValue, after: value, about: { key: req.params.key },
+  });
   if (WIDGET_INPUT_RUNTIME_KEYS.has(req.params.key)) publishCacheInvalidation(['all']);
   return res.json({ success: true });
 });

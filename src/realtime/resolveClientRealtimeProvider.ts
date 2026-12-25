@@ -10,14 +10,17 @@
  *      already the single source of truth for vendor selection
  *      (`server/services/realtime/index.ts → resolveRealtimeProvider`).
  *   3. Polling fallback — always returned on failure or when realtime is
- *      disabled. Never throws.
+ *      disabled. Never throws. When the backend could not be asked, or
+ *      refused, the fallback says so (`unsettled`) and is not remembered: the
+ *      next resolve asks again. Who retries, and when, is keepSubscribed's.
  *
  * The resolver returns an instance, never null. Callers can subscribe
  * unconditionally and trust the polling adapter as a safe no-op.
  *
  * Per-workspace memoization keeps a single provider instance alive for
  * the whole tab session, so repeated mounts of the Inbox don't
- * re-negotiate or re-open sockets.
+ * re-negotiate or re-open sockets. An answer whose connection token has run
+ * out, or is about to, is asked for again instead of being handed out.
  */
 
 import type {
@@ -35,7 +38,22 @@ const API_BASE = (RESOLVED_API_BASE as string | undefined) || '';
 
 const SUPPORTED_VENDORS: RealtimeVendor[] = ['centrifugo', 'supabase'];
 
-const cache = new Map<string, Promise<ClientRealtimeProvider>>();
+/** A token with less than this left is not handed to a new subscriber. */
+const TOKEN_MARGIN_MS = 120_000;
+
+interface CachedProvider {
+  promise: Promise<ClientRealtimeProvider>;
+  /** Until when its connection token is good (epoch ms); none: no token. */
+  expiresAt?: number;
+}
+
+const cache = new Map<string, CachedProvider>();
+const renegotiateListeners = new Map<string, Set<() => void>>();
+/**
+ * The transport the server named when this tab last asked, per workspace.
+ * None while it is being asked, and for a workspace with a transport of its own.
+ */
+const negotiated = new Map<string, RealtimeVendor>();
 
 /**
  * Drop the cached provider for a workspace so the next resolve call
@@ -45,6 +63,41 @@ const cache = new Map<string, Promise<ClientRealtimeProvider>>();
 export function invalidateClientRealtimeCache(workspaceId?: string): void {
   if (workspaceId) cache.delete(workspaceId);
   else cache.clear();
+}
+
+/**
+ * The transport the server wants changed (vendor switch, polling forced or
+ * lifted): drop the cached provider and have every live subscriber of the
+ * workspace resolve again (keepSubscribed), not only the next one to mount.
+ */
+export function renegotiateClientRealtime(workspaceId: string): void {
+  invalidateClientRealtimeCache(workspaceId);
+  for (const listener of [...(renegotiateListeners.get(workspaceId) ?? [])]) listener();
+}
+
+/**
+ * The transport the server names now (useEffectivePolicy hears it every 30 s).
+ * Not the one this tab has: a transport saved in Super Admin changes no epoch,
+ * and what is subscribed moves to it, from polling and to polling alike.
+ */
+export function noteServerVendor(workspaceId: string, vendor: RealtimeVendor): void {
+  const held = negotiated.get(workspaceId);
+  if (!held || held === vendor) return;
+  negotiated.delete(workspaceId);
+  renegotiateClientRealtime(workspaceId);
+}
+
+/** Hear renegotiateClientRealtime() for a workspace. Returns the way out. */
+export function onClientRealtimeRenegotiate(workspaceId: string, listener: () => void): () => void {
+  const listeners = renegotiateListeners.get(workspaceId) ?? new Set<() => void>();
+  renegotiateListeners.set(workspaceId, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && renegotiateListeners.get(workspaceId) === listeners) {
+      renegotiateListeners.delete(workspaceId);
+    }
+  };
 }
 
 async function fetchWorkspaceOverride(workspaceId: string): Promise<RealtimeVendor | null> {
@@ -66,7 +119,8 @@ async function fetchWorkspaceOverride(workspaceId: string): Promise<RealtimeVend
   }
 }
 
-async function negotiate(workspaceId: string): Promise<RealtimeNegotiation | null> {
+/** The backend's answer, or why there is none: 'refused' is its 403, all else 'unreachable'. */
+async function negotiate(workspaceId: string): Promise<RealtimeNegotiation | 'unreachable' | 'refused'> {
   try {
     const res = await fetch(`${API_BASE}/api/realtime/operator-connect`, {
       credentials: 'include',
@@ -76,19 +130,20 @@ async function negotiate(workspaceId: string): Promise<RealtimeNegotiation | nul
       // below) — the very first negotiation, never a refresh or reconnect.
       body: JSON.stringify({ workspace_id: workspaceId, intent: 'initial' }),
     });
-    if (!res.ok) return null;
+    if (res.status === 403) return 'refused';
+    if (!res.ok) return 'unreachable';
     return (await res.json()) as RealtimeNegotiation;
   } catch {
-    return null;
+    return 'unreachable';
   }
 }
 
 function buildAdapter(
   vendor: RealtimeVendor,
-  negotiation: RealtimeNegotiation | null,
+  negotiation: RealtimeNegotiation,
 ): ClientRealtimeProvider {
   try {
-    if (vendor === 'centrifugo' && negotiation?.ws_url && negotiation.token) {
+    if (vendor === 'centrifugo' && negotiation.ws_url && negotiation.token) {
       return new CentrifugoClientProvider(negotiation);
     }
     if (vendor === 'supabase') {
@@ -102,10 +157,12 @@ function buildAdapter(
 
 export function resolveClientRealtimeProvider(workspaceId: string): Promise<ClientRealtimeProvider> {
   const cached = cache.get(workspaceId);
-  if (cached) return cached;
+  if (cached && !(cached.expiresAt && Date.now() >= cached.expiresAt - TOKEN_MARGIN_MS)) return cached.promise;
 
-  const promise = (async (): Promise<ClientRealtimeProvider> => {
+  const entry = {} as CachedProvider;
+  entry.promise = (async (): Promise<ClientRealtimeProvider> => {
     rtDebug('resolve', 'start', { workspaceId });
+    negotiated.delete(workspaceId);
 
     // 1. Workspace override (only if the vendor has a day-one adapter).
     const override = await fetchWorkspaceOverride(workspaceId);
@@ -117,23 +174,28 @@ export function resolveClientRealtimeProvider(workspaceId: string): Promise<Clie
     }
     // For centrifugo override we still need the negotiation to get ws_url + token.
     const negotiation = await negotiate(workspaceId);
-    if (negotiation) {
-      rtDebug('resolve', 'global negotiation', {
-        vendor: negotiation.vendor,
-        hasWsUrl: !!negotiation.ws_url,
-        hasToken: !!negotiation.token,
-      });
-    } else {
-      rtWarn('resolve', 'global negotiation failed');
+    if (typeof negotiation === 'string') {
+      // No answer to keep: one failed request must not decide for the whole
+      // tab session.
+      rtWarn('resolve', 'global negotiation failed', { reason: negotiation });
+      if (cache.get(workspaceId) === entry) cache.delete(workspaceId);
+      return new PollingClientProvider(negotiation);
     }
+    rtDebug('resolve', 'global negotiation', {
+      vendor: negotiation.vendor,
+      hasWsUrl: !!negotiation.ws_url,
+      hasToken: !!negotiation.token,
+    });
+    if (negotiation.token) entry.expiresAt = negotiation.expires_at;
+    negotiated.set(workspaceId, negotiation.vendor);
 
-    if (override === 'centrifugo' && negotiation?.ws_url && negotiation.token) {
+    if (override === 'centrifugo' && negotiation.ws_url && negotiation.token) {
       rtDebug('resolve', 'final vendor', { vendor: 'centrifugo', source: 'workspace_override' });
       return new CentrifugoClientProvider(negotiation);
     }
 
     // 2. Global active vendor as reported by the server.
-    if (negotiation && SUPPORTED_VENDORS.includes(negotiation.vendor)) {
+    if (SUPPORTED_VENDORS.includes(negotiation.vendor)) {
       rtDebug('resolve', 'final vendor', { vendor: negotiation.vendor, source: 'global_default' });
       return buildAdapter(negotiation.vendor, negotiation);
     }
@@ -143,13 +205,13 @@ export function resolveClientRealtimeProvider(workspaceId: string): Promise<Clie
     return new PollingClientProvider();
   })();
 
-  cache.set(workspaceId, promise);
-  // If the negotiation fails permanently we still cache the polling result,
-  // which is the desired behavior (no retry storms).
-  return promise;
+  // A settled answer is kept, "polling" included: the server said so.
+  cache.set(workspaceId, entry);
+  return entry.promise;
 }
 
 /** Test/debug only — clears the per-workspace memo. Not used in app code. */
 export function __resetClientRealtimeCache(): void {
   cache.clear();
+  negotiated.clear();
 }

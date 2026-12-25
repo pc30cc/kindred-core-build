@@ -17,6 +17,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 import type { ServerConfig } from '../config.js';
 import { enforceModule, requireModule } from '../middleware/featureGating.js';
@@ -30,12 +31,14 @@ import { resolveGscLimits } from '../services/seo/gscLimits.js';
 import {
   isGscPlatformConfigured,
   startGscOAuth,
-  handleGscOAuthCallback,
+  readGscOAuthState,
+  completeGscOAuth,
   getConnectionInfo as getGscConnectionInfo,
   disconnectGsc,
   listProperties as listGscProperties,
   discoverAvailableSites,
   linkProperty as linkGscProperty,
+  replaceProperty as replaceGscProperty,
   unlinkProperty as unlinkGscProperty,
   setPrimaryProperty as setPrimaryGscProperty,
   querySearchAnalytics,
@@ -101,6 +104,7 @@ import {
   createPerformanceAudit,
   getPerformanceAudit,
   getLatestPerformanceAuditForCrawl,
+  getSitePerformanceAudit,
   listPerformanceResults,
   requestPerformanceAuditCancel,
   PerformanceAuditLimitError,
@@ -120,12 +124,14 @@ function configOf(req: Request): ServerConfig {
 
 // The whole SEO suite is the `seo` module (its parts — backlinks, keywords,
 // rank tracking… — are further modules gated per route below). A plan without
-// it is refused here, as the app hides the section. Only workspace-scoped
-// paths: the GSC OAuth callback carries no workspace id.
+// it is refused here, as the app hides the section, once the caller is known
+// to be a member (the refusal names the plan). Only workspace-scoped paths:
+// the GSC OAuth callback carries no workspace id.
 seoRouter.use('/:workspaceId', async (req, res, next) => {
   const { workspaceId } = req.params;
   if (!isUuid(workspaceId)) return next();
   // The path's workspace, never one named in the body or query.
+  if (!(await authorizeWorkspaceAccess(req, res, workspaceId))) return;
   if (await enforceModule(req, res, workspaceId, 'seo')) next();
 });
 
@@ -157,8 +163,8 @@ seoRouter.get('/:workspaceId/sites/:siteId/latest-crawl', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(siteId)) return res.status(400).json({ error: 'invalid_site_id' });
-  const crawl = await getLatestCrawlForSite(configOf(req), workspaceId, siteId);
-  res.json({ crawl });
+  const { latest, completed } = await getLatestCrawlForSite(configOf(req), workspaceId, siteId);
+  res.json({ crawl: latest, completed });
 });
 
 // ─── GET /:workspaceId/sites/:siteId/crawls — crawl history ───
@@ -195,6 +201,7 @@ seoRouter.post('/:workspaceId/crawls', async (req, res) => {
       return res.status(404).json({ error: err.code });
     }
     if (err instanceof CrawlLimitError) {
+      if (err.reason === 'no_pages_in_plan') return res.status(403).json({ error: err.reason, message: err.message, upgrade_required: true });
       return res.status(429).json({ error: err.reason, retryAfterSeconds: err.retryAfterSeconds, message: err.message });
     }
     res.status(500).json({ error: 'create_crawl_failed', detail: (err as Error)?.message });
@@ -345,8 +352,8 @@ seoRouter.get('/:workspaceId/sites/:siteId/backlink-scans/latest', requireModule
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(siteId)) return res.status(400).json({ error: 'invalid_site_id' });
-  const scan = await getLatestBacklinkScanForSite(configOf(req), workspaceId, siteId);
-  res.json({ scan });
+  const { latest, completed } = await getLatestBacklinkScanForSite(configOf(req), workspaceId, siteId);
+  res.json({ scan: latest, completed });
 });
 
 // ─── GET /:workspaceId/sites/:siteId/backlink-scans — scan history ───
@@ -442,8 +449,8 @@ seoRouter.get('/:workspaceId/sites/:siteId/keyword-runs/latest', requireModule('
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
   if (!isUuid(siteId)) return res.status(400).json({ error: 'invalid_site_id' });
-  const run = await getLatestKeywordResearchRunForSite(configOf(req), workspaceId, siteId);
-  res.json({ run });
+  const { latest, completed } = await getLatestKeywordResearchRunForSite(configOf(req), workspaceId, siteId);
+  res.json({ run: latest, completed });
 });
 
 seoRouter.get('/:workspaceId/sites/:siteId/keyword-runs', requireModule('seo_keywords'), async (req, res) => {
@@ -457,7 +464,7 @@ seoRouter.get('/:workspaceId/sites/:siteId/keyword-runs', requireModule('seo_key
   res.json(result);
 });
 
-const createKeywordRunSchema = z.object({ siteId: z.string().uuid(), seedKeywords: z.array(z.string().min(1).max(200)).min(1).max(1000) });
+const createKeywordRunSchema = z.object({ siteId: z.string().uuid(), seedKeywords: boundedArray(z.string().min(1).max(200), 1000, 1) });
 
 seoRouter.post('/:workspaceId/keyword-runs', requireModule('seo_keywords'), async (req, res) => {
   const { workspaceId } = req.params;
@@ -585,8 +592,13 @@ seoRouter.post('/:workspaceId/tracked-keywords/:keywordId/check', requireModule(
     res.json({ keyword });
   } catch (err) {
     if (err instanceof TrackedKeywordLimitError) {
-      const status = err.reason === 'keyword_not_found' ? 404 : 429;
-      return res.status(status).json({ error: err.reason, retryAfterSeconds: err.retryAfterSeconds, message: err.message });
+      const status = err.reason === 'keyword_not_found' ? 404 : err.reason === 'module_not_available' ? 403 : 429;
+      return res.status(status).json({
+        error: err.reason,
+        retryAfterSeconds: err.retryAfterSeconds,
+        message: err.message,
+        upgrade_required: err.reason === 'module_not_available',
+      });
     }
     const message = err instanceof Error ? err.message : 'rank_check_failed';
     res.status(502).json({ error: 'rank_check_failed', detail: message });
@@ -649,9 +661,12 @@ seoRouter.get('/:workspaceId/crawls/:crawlId/performance-audits/latest', require
   const { workspaceId, crawlId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  if (!(await requireCrawlInWorkspace(req, res, workspaceId, crawlId))) return;
-  const audit = await getLatestPerformanceAuditForCrawl(configOf(req), workspaceId, crawlId);
-  res.json({ audit });
+  const crawl = await requireCrawlInWorkspace(req, res, workspaceId, crawlId);
+  if (!crawl) return;
+  const { latest, completed } = await getLatestPerformanceAuditForCrawl(configOf(req), workspaceId, crawlId);
+  // Its own field: a page that does not know it must not take it for this crawl's.
+  const ofAnotherCrawl = completed ? null : await getSitePerformanceAudit(configOf(req), workspaceId, crawl.website_id);
+  res.json({ audit: latest, completed, ofAnotherCrawl });
 });
 
 seoRouter.post('/:workspaceId/crawls/:crawlId/performance-audits', requireModule('seo_performance'), async (req, res) => {
@@ -710,8 +725,10 @@ seoRouter.get('/:workspaceId/performance-audits/:auditId/results', requireModule
 // (server/services/seo/gsc). The consent-callback route below is the ONLY
 // route in this router that is NOT workspace-scoped in its path — Google
 // requires one fixed, pre-registered redirect_uri, so the workspace travels
-// instead inside the signed, single-use `state` token minted by the
-// /gsc/oauth/start route and verified server-side in handleGscOAuthCallback.
+// instead with the single-use `state` token minted by the /gsc/oauth/start
+// route. It carries no session, so it connects nothing: it sends the browser
+// back to that workspace's page with the code, and the page finishes the
+// connect as the signed-in member who started it (POST /gsc/oauth/complete).
 // ─────────────────────────────────────────────────────────────────────────
 
 const GSC_DIMENSIONS = ['query', 'page', 'device', 'country', 'date', 'searchAppearance'] as const;
@@ -733,6 +750,7 @@ function gscErrorStatus(code: string): number {
     case 'gsc_rate_limited':
       return 429;
     case 'gsc_limit_reached':
+    case 'gsc_property_forbidden':
       return 403;
     case 'gsc_timeout':
     case 'gsc_network_error':
@@ -742,16 +760,18 @@ function gscErrorStatus(code: string): number {
   }
 }
 
+/** The code and its own words; what the vendor answered stays in the log. */
 function sendGscError(res: Response, err: unknown) {
   if (isGscError(err)) {
+    if (err.detail) console.error(`[gsc] ${err.code}: ${err.detail}`);
     return res.status(gscErrorStatus(err.code)).json({
       error: err.code,
       message: err.message,
-      detail: err.detail,
       upgrade_required: err.code === 'gsc_limit_reached',
     });
   }
-  res.status(500).json({ error: 'gsc_unexpected_error', detail: (err as Error)?.message });
+  console.error(`[gsc] unexpected: ${(err as Error)?.message || 'no message'}`);
+  res.status(500).json({ error: 'gsc_unexpected_error' });
 }
 
 
@@ -787,32 +807,56 @@ seoRouter.post('/:workspaceId/gsc/oauth/start', requireModule('seo_gsc_insights'
   }
 });
 
-// NOT workspace-scoped — see file header. Never accepts a client-supplied
-// workspaceId; the only source of truth is the signed `state` row.
+// NOT workspace-scoped, and nobody is signed in here — see the header above.
+// The page it returns to belongs to the workspace the state names, for a
+// failure as well, so a member of several workspaces lands where they started.
 seoRouter.get('/gsc/oauth/callback', async (req, res) => {
   const config = configOf(req);
   const code = typeof req.query.code === 'string' ? req.query.code : '';
   const state = typeof req.query.state === 'string' ? req.query.state : '';
   const appBaseUrl = await resolveAppBaseUrl(config);
 
-  if (!code || !state) {
-    return res.redirect(`${appBaseUrl}/app/seo/gsc-insights/overview?gsc=error&reason=missing_params`);
-  }
-  try {
-    const { workspaceId } = await handleGscOAuthCallback(config, code, state);
-    const sb = getServiceClient(config);
-    const { data: ws } = await sb.from('workspaces').select('slug').eq('id', workspaceId).maybeSingle();
+  const pending = await readGscOAuthState(config, state).catch(() => null);
+  let base = `${appBaseUrl}/app`;
+  if (pending) {
+    const { data: ws } = await getServiceClient(config).from('workspaces').select('slug').eq('id', pending.workspaceId).maybeSingle();
     const slug = (ws as { slug?: string } | null)?.slug;
-    const base = slug ? `${appBaseUrl}/${slug}` : `${appBaseUrl}/app`;
-    return res.redirect(`${base}/seo/gsc-insights/overview?gsc=connected`);
+    if (slug) base = `${appBaseUrl}/${slug}`;
+  }
+  const page = `${base}/seo/gsc-insights/overview`;
+
+  if (!pending?.usable || !code) {
+    // Google comes back with `error` instead of `code` when the consent was
+    // refused (cancelled, or not accepted by the app registration).
+    const refused = typeof req.query.error === 'string' ? req.query.error : '';
+    const reason = !pending?.usable || !refused ? 'gsc_invalid_state'
+      : refused === 'access_denied' ? 'gsc_access_denied'
+        : 'gsc_auth_failed';
+    console.error(`[gsc] oauth callback without a usable code and state: ${reason}${refused ? ` (${refused.replace(/[^a-z0-9_]/gi, '').slice(0, 64)})` : ''}`);
+    return res.redirect(`${page}?gsc=error&reason=${reason}`);
+  }
+  return res.redirect(`${page}?${new URLSearchParams({ gsc_oauth: '1', state, code }).toString()}`);
+});
+
+/**
+ * Finishes a connect from the page: only for the member who started it, in
+ * the workspace it was started for (completeGscOAuth).
+ */
+seoRouter.post('/:workspaceId/gsc/oauth/complete', requireModule('seo_gsc_insights'), async (req, res) => {
+  const { workspaceId } = req.params;
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
+  if (!auth) return;
+  const code = typeof req.body?.code === 'string' ? req.body.code : '';
+  const state = typeof req.body?.state === 'string' ? req.body.state : '';
+  if (!code || !state || code.length > 2048 || state.length > 512) return res.status(400).json({ error: 'gsc_invalid_state' });
+  try {
+    await completeGscOAuth(configOf(req), workspaceId, auth.userId, code, state);
+    res.json({ ok: true });
   } catch (err) {
-    const code2 = isGscError(err) ? err.code : 'gsc_unexpected_error';
-    // The redirect only ever carries the normalized code (never a credential
-    // or raw provider payload — see google.ts's file header), so this is the
-    // ONLY place an operator can see WHY a connection attempt failed instead
-    // of the user's generic, localized "authentication failed" toast.
-    console.error(`[gsc] oauth callback failed: ${code2}${isGscError(err) ? '' : ` (${(err as Error)?.message || 'no message'})`}`);
-    return res.redirect(`${appBaseUrl}/app/seo/gsc-insights/overview?gsc=error&reason=${encodeURIComponent(code2)}`);
+    // The answer carries the normalized code; the log is where an operator
+    // sees why a connection attempt failed.
+    console.error(`[gsc] oauth completion failed: ${isGscError(err) ? err.code : (err as Error)?.message || 'no message'}`);
+    sendGscError(res, err);
   }
 });
 
@@ -859,8 +903,13 @@ seoRouter.post('/:workspaceId/gsc/properties', requireModule('seo_gsc_insights')
   const siteUrl = typeof req.body?.siteUrl === 'string' ? req.body.siteUrl.trim() : '';
   const websiteId = isUuid(req.body?.websiteId) ? req.body.websiteId : null;
   if (!siteUrl) return res.status(400).json({ error: 'invalid_site_url' });
+  // With the id of a linked property, the site takes its place instead of being added.
+  const replaces = req.body?.replacePropertyId;
+  if (replaces !== undefined && !isUuid(replaces)) return res.status(400).json({ error: 'invalid_property_id' });
   try {
-    const property = await linkGscProperty(configOf(req), workspaceId, siteUrl, websiteId);
+    const property = replaces
+      ? await replaceGscProperty(configOf(req), workspaceId, replaces, siteUrl, websiteId)
+      : await linkGscProperty(configOf(req), workspaceId, siteUrl, websiteId);
     res.status(201).json({ property });
   } catch (err) {
     sendGscError(res, err);
@@ -962,8 +1011,8 @@ seoRouter.get('/:workspaceId/explorer/backlink-scans/latest', requireModule('seo
   if (!auth) return;
   const domain = typeof req.query.domain === 'string' ? req.query.domain : '';
   if (!domain) return res.status(400).json({ error: 'missing_domain' });
-  const scan = await getLatestExplorerBacklinkScanForDomain(configOf(req), workspaceId, domain);
-  res.json({ scan });
+  const { latest, completed } = await getLatestExplorerBacklinkScanForDomain(configOf(req), workspaceId, domain);
+  res.json({ scan: latest, completed });
 });
 
 seoRouter.post('/:workspaceId/explorer/backlink-scans', requireModule('seo_site_explorer'), async (req, res) => {
@@ -1056,8 +1105,8 @@ seoRouter.get('/:workspaceId/explorer/keyword-scans/latest', requireModule('seo_
   if (!auth) return;
   const domain = typeof req.query.domain === 'string' ? req.query.domain : '';
   if (!domain) return res.status(400).json({ error: 'missing_domain' });
-  const scan = await getLatestExplorerKeywordScanForDomain(configOf(req), workspaceId, domain);
-  res.json({ scan });
+  const { latest, completed } = await getLatestExplorerKeywordScanForDomain(configOf(req), workspaceId, domain);
+  res.json({ scan: latest, completed });
 });
 
 seoRouter.post('/:workspaceId/explorer/keyword-scans', requireModule('seo_site_explorer'), async (req, res) => {
@@ -1118,8 +1167,8 @@ seoRouter.get('/:workspaceId/explorer/competitor-scans/latest', requireModule('s
   if (!auth) return;
   const domain = typeof req.query.domain === 'string' ? req.query.domain : '';
   if (!domain) return res.status(400).json({ error: 'missing_domain' });
-  const scan = await getLatestExplorerCompetitorScanForDomain(configOf(req), workspaceId, domain);
-  res.json({ scan });
+  const { latest, completed } = await getLatestExplorerCompetitorScanForDomain(configOf(req), workspaceId, domain);
+  res.json({ scan: latest, completed });
 });
 
 seoRouter.post('/:workspaceId/explorer/competitor-scans', requireModule('seo_site_explorer'), async (req, res) => {

@@ -12,7 +12,18 @@ import { pluginsErrorsTr } from './tr/errors';
 
 export { commerceAuthorizeTr } from './tr/stores';
 
+/** The plugins still to come, by the names people know them by (Messenger's is with the texts of the messengers). */
+const upcomingTr = {
+  slack: { name: 'Slack' },
+  discord: { name: 'Discord' },
+  sms: { name: 'SMS' },
+  shopify: { name: 'Shopify' },
+  hubspot: { name: 'HubSpot' },
+  webhooks: { name: 'Webhook’lar' },
+};
+
 export const pluginsTr = {
+  ...upcomingTr,
   ...pluginsShellTr,
   ...pluginsChannelsTr,
   ...pluginsMailTr,

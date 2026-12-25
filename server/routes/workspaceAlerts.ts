@@ -5,9 +5,9 @@
  *
  * Deliberately NOT a notification feed: conversation / team-chat activity is
  * already surfaced by the Inbox tabs. This endpoint only reports *operational*
- * conditions the operator must act on (plan, quota, billing, verification,
- * and — for the workspace's owner and admins — a chat widget template the
- * platform switched off).
+ * conditions the operator must act on: their own verification and — for the
+ * workspace's owner and admins — plan, quota, billing, AI credit and a chat
+ * widget template the platform switched off.
  *
  * No new tables, no realtime, no background jobs — everything is derived from
  * data the app already stores, in a handful of parallel reads.
@@ -20,6 +20,7 @@ import { getWorkspacePlanInfo } from '../middleware/featureGating.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { getPhoneVerificationState } from '../services/phoneVerification/index.js';
 import { renewalDueNotice } from '../services/billing/account/renewalNotice.js';
+import { aiCreditLevel } from '../services/billing/account/aiCreditLevel.js';
 import { BYTES_PER_MB, STORAGE_LIMIT_KEY } from '../../shared/planLimits.js';
 import { getChatTemplateCatalog } from '../services/widget/configSnapshot.js';
 import { isChosenTemplateUnavailable } from '../services/widget/templateCatalog.js';
@@ -54,7 +55,7 @@ const USAGE_MAP: Array<{
   { limitKey: 'max_visitors', column: 'visitors_count' },
   // No AI row: the monthly AI credit is money in the AI wallet (the billing
   // page's AI card), not the legacy `ai_credits_used` counter, which no
-  // metered AI path writes any more.
+  // metered AI path writes any more: aiCreditLevel() below.
   { limitKey: 'max_call_minutes_per_month', column: 'call_minutes_used' },
   { limitKey: STORAGE_LIMIT_KEY, column: 'storage_bytes', scale: (b) => b / BYTES_PER_MB },
 ];
@@ -89,8 +90,8 @@ async function chosenWidgetTemplateUnavailable(config: ServerConfig, workspaceId
 /**
  * Derives the current operational alerts for a workspace.
  * Pure read — no dismissal filtering applied here. `manages`: the caller is
- * the workspace's owner or an admin (or a platform admin), who set up its
- * widget.
+ * the workspace's owner or an admin (or a platform admin), who alone open its
+ * billing page and set up its widget.
  */
 async function deriveAlerts(req: object, workspaceId: string, userId: string, manages = false) {
   const config = serverConfigOf(req);
@@ -115,7 +116,7 @@ async function deriveAlerts(req: object, workspaceId: string, userId: string, ma
     renewalDueNotice(config, workspaceId).catch(() => null),
   ]);
 
-  const alerts: WorkspaceAlert[] = [];
+  let alerts: WorkspaceAlert[] = [];
 
   // ── 1. Account verification ──────────────────────────────
   if (identity && !identity.emailVerifiedAt) {
@@ -206,19 +207,38 @@ async function deriveAlerts(req: object, workspaceId: string, userId: string, ma
 
     const raw = Number(usage[entry.column] || 0);
     const used = entry.scale ? entry.scale(raw) : raw;
-    const pct = Math.round((used / limit) * 100);
+    // "Reached" is the limits' own test (used >= limit); the percent rounds
+    // down, so it reads 100 only then.
+    const reached = used >= limit;
+    const pct = Math.floor((used * 100) / limit);
     if (pct < 80) continue;
 
     alerts.push({
       id: `limit_${entry.limitKey}`,
-      kind: pct >= 100 ? 'limit_reached' : 'limit_near',
-      severity: pct >= 100 ? 'critical' : 'warning',
+      kind: reached ? 'limit_reached' : 'limit_near',
+      severity: reached ? 'critical' : 'warning',
       params: { limit: entry.limitKey, percent: String(Math.min(pct, 999)) },
       action: '/billing',
     });
   }
 
-  // ── 4. The widget's template, switched off by the platform ──
+  // ── 4. AI credit ─────────────────────────────────────────
+  // The AI wallet, not a quota: used up, the assistant answers nobody and
+  // every chat goes to the team (aiCreditLevel.ts).
+  const credit = manages ? await aiCreditLevel(config, workspaceId).catch(() => null) : null;
+  if (credit) {
+    alerts.push({
+      id: 'ai_credit',
+      kind: credit === 'empty' ? 'ai_credit_empty' : 'ai_credit_low',
+      severity: credit === 'empty' ? 'critical' : 'warning',
+      action: '/billing',
+    });
+  }
+
+  // The billing page is the owner's and admins': nobody else is sent there.
+  if (!manages) alerts = alerts.filter((a) => a.action !== '/billing');
+
+  // ── 5. The widget's template, switched off by the platform ──
   // The owner chose it; while the Super Admin keeps it disabled their
   // visitors see the catalog's default. The choice is kept and comes back
   // when it is enabled again, which also clears this alert.
@@ -247,8 +267,8 @@ async function deriveAlerts(req: object, workspaceId: string, userId: string, ma
   return alerts;
 }
 
-/** Owners, admins and platform admins set up the widget (its page is theirs alone). */
-function managesWidget(auth: { isAdmin?: boolean; role?: string | null }): boolean {
+/** Owners, admins and platform admins: the billing and widget pages are theirs alone. */
+function managesWorkspace(auth: { isAdmin?: boolean; role?: string | null }): boolean {
   return auth.isAdmin === true || auth.role === 'owner' || auth.role === 'admin';
 }
 
@@ -262,7 +282,7 @@ workspaceAlertsRouter.get('/:workspaceId', async (req, res) => {
 
   try {
     const [derived, dismissalsRes] = await Promise.all([
-      deriveAlerts(req, workspaceId, auth.userId, managesWidget(auth)),
+      deriveAlerts(req, workspaceId, auth.userId, managesWorkspace(auth)),
       sb
         .from('workspace_alert_dismissals')
         .select('alert_key, signature, dismissed_until')
@@ -316,7 +336,7 @@ workspaceAlertsRouter.post('/:workspaceId/dismiss', async (req, res) => {
   const body = (req.body || {}) as { alertId?: string; all?: boolean };
 
   try {
-    const derived = await deriveAlerts(req, workspaceId, auth.userId, managesWidget(auth));
+    const derived = await deriveAlerts(req, workspaceId, auth.userId, managesWorkspace(auth));
     const targets = body.all
       ? derived.filter((a) => a.dismissible)
       : derived.filter((a) => a.dismissible && a.id === body.alertId);

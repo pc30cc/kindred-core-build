@@ -271,7 +271,7 @@ export const PLUGIN_REGISTRY: readonly PluginDefinition[] = Object.freeze([
     // docs/commerce/ARCHITECTURE.md.
     id: 'woocommerce',
     slug: 'woocommerce',
-    version: '1.2.6',
+    version: '1.2.7',
     category: 'commerce',
     status: 'available',
     capabilities: [
@@ -301,7 +301,7 @@ export const PLUGIN_REGISTRY: readonly PluginDefinition[] = Object.freeze([
     // Yar. See docs/commerce/WHMCS.md.
     id: 'whmcs',
     slug: 'whmcs',
-    version: '1.2.3',
+    version: '1.2.4',
     category: 'commerce',
     status: 'available',
     capabilities: [
@@ -334,7 +334,7 @@ export const PLUGIN_REGISTRY: readonly PluginDefinition[] = Object.freeze([
     // docs/commerce/OPENCART.md.
     id: 'opencart',
     slug: 'opencart',
-    version: '1.1.3',
+    version: '1.1.4',
     category: 'commerce',
     status: 'available',
     capabilities: [

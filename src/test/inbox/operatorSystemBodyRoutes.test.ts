@@ -10,6 +10,10 @@
  *   GET /api/conversations/:id/messages    every system row (?since too)
  *   GET /api/contacts/:id/conversations    last_message_body / last_message_meta
  *
+ * The same three tell which of the customer's files did not come, and why:
+ * `missing_files` beside `attachments`, and for a message that is nothing else
+ * the sentence as its body.
+ *
  * Stored rows are not rewritten; `metadata` keeps its values apart from the
  * English stand-in names ('a colleague'), nulled. The REAL routers run
  * against fakeServiceDb.ts; membership, the plan gates and avatars are
@@ -234,5 +238,82 @@ describe('GET /api/contacts/:id/conversations', () => {
     const row = (res.body.conversations as Json[]).find((c) => c.id === cid)!;
     expect(row.last_message_body).toBe('بازدیدکننده در صف پشتیبانی منتظر است');
     expect(row.last_message_meta).toEqual(QUEUE);
+  });
+});
+
+describe('a message erased at the visitor\'s request', () => {
+  const STORED = '[deleted by user request]';
+  const ERASED = { anonymized: true };
+
+  it("says so in the operator's language in the thread, the list and the contact's page; the stored text stays", async () => {
+    const cid = conversation();
+    message(cid, 'contact', STORED, ERASED);
+    const [thread] = (await get(`/api/conversations/${cid}/messages`)).body.messages as Json[];
+    expect([thread.body, thread.metadata]).toEqual(['این پیام به درخواست بازدیدکننده پاک شده است', ERASED]);
+    const listed = ((await get(`/api/conversations?workspace_id=${WS}&queue=main&scope=all`)).body.conversations as Json[]).find((c) => c.id === cid)!;
+    expect(listed.last_message).toMatchObject({ body: thread.body, erased: true });
+    const [ofContact] = (await get(`/api/contacts/${CONTACT}/conversations`)).body.conversations as Json[];
+    expect(ofContact).toMatchObject({ last_message_body: thread.body, last_message_erased: true });
+    expect(state.db.tables.conversation_messages[0].body).toBe(STORED);
+  });
+
+  it('is not said of any other message', async () => {
+    const cid = conversation();
+    message(cid, 'agent', STORED);
+    message(cid, 'contact', 'سلام');
+    const rows = (await get(`/api/conversations/${cid}/messages`)).body.messages as Json[];
+    expect(rows.map((m) => m.body)).toEqual([STORED, 'سلام']);
+    const listed = ((await get(`/api/conversations?workspace_id=${WS}&queue=main&scope=all`)).body.conversations as Json[]).find((c) => c.id === cid)!;
+    expect(listed.last_message).not.toHaveProperty('erased');
+  });
+});
+
+describe('a customer\'s file that did not come', () => {
+  const REFUSED = { fileId: 'f1', kind: 'document', status: 'failed', fileName: 'report.docx', error: 'mime_type_not_allowed:application/zip' };
+  const TOLD = [{ name: 'report.docx', kind: 'file', reason: 'kind', limit_mb: null }];
+  const SENTENCE = 'فایل «report.docx» نرسید: این نوع فایل پذیرفته نمی‌شود';
+  const file = (cid: string, body: string, ...attachments: Row[]) => message(cid, 'contact', body, { channel: 'telegram', attachments });
+  const thread = async (cid: string) => (await get(`/api/conversations/${cid}/messages`)).body.messages as Json[];
+  const listed = async (cid: string) => ((await get(`/api/conversations?workspace_id=${WS}&queue=main&scope=all`)).body.conversations as Json[])
+    .find((c) => c.id === cid)!.last_message as Json;
+
+  it('is the sentence of a message that is nothing else, in the operator\'s language; the stored row stays empty', async () => {
+    const cid = conversation();
+    file(cid, '', REFUSED);
+    const [row] = await thread(cid);
+    expect(row).toMatchObject({ body: SENTENCE, body_is_notice: true, missing_files: TOLD });
+    // Never a file an app would try to download.
+    expect(row).not.toHaveProperty('attachments');
+    expect(row).not.toHaveProperty('attachment');
+    expect(await listed(cid)).toMatchObject({ body: SENTENCE, body_is_notice: true, missing_files: TOLD, attachment_id: null, attachment_kind: null });
+    const { body } = await get(`/api/contacts/${CONTACT}/conversations`);
+    expect((body.conversations as Json[]).find((c) => c.id === cid)).toMatchObject({ last_message_body: SENTENCE, last_message_missing_files: TOLD });
+    expect(state.db.tables.conversation_messages[0].body).toBe('');
+
+    preferred('tr');
+    __resetOperatorLocaleCache();
+    expect((await thread(cid))[0].body).toBe('Dosya ulaşmadı (“report.docx”): bu tür dosya kabul edilmiyor');
+  });
+
+  it('leaves the customer\'s words, and a message with a file that came or is on its way, as they are', async () => {
+    const cid = conversation();
+    file(cid, 'فاکتور', REFUSED);
+    file(cid, '', { fileId: 'f0', kind: 'photo', status: 'stored', attachmentId: randomUUID() }, REFUSED);
+    file(cid, '', { fileId: 'f2', kind: 'voice', status: 'pending' }, REFUSED);
+    const rows = await thread(cid);
+    expect(rows.map((m) => m.body)).toEqual(['فاکتور', '', '']);
+    for (const row of rows) {
+      expect(row.missing_files).toEqual(TOLD);
+      expect(row).not.toHaveProperty('body_is_notice');
+    }
+    expect(await listed(cid)).toMatchObject({ body: '', attachment_kind: 'audio' });
+  });
+
+  it('a reply the channel did not take is told in the list\'s row, in the kinds the message has', async () => {
+    const cid = conversation();
+    message(cid, 'agent', 'سلام', { channel_delivery: 'failed', channel_delivery_error: 'telegram_403' });
+    expect(await listed(cid)).toMatchObject({ body: 'سلام', delivery_failure: 'blocked' });
+    message(cid, 'agent', 'سلام', { channel_delivery: 'sent' });
+    expect(await listed(cid)).not.toHaveProperty('delivery_failure');
   });
 });

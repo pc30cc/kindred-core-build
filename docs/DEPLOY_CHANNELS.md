@@ -111,10 +111,48 @@ curl -s https://channels.example.com/ready    # {"ready":true,"core":"reachable"
 - A chat reply (Telegram, Bale, WhatsApp, Instagram, X) is sent once: the job
   records the send on its own row before reporting to Core, so a report Core
   does not take is retried without sending again, and a media reply resumes
-  at the file that failed. A 404 naming a row (`unknown_message`,
-  `unknown_operation`) ends the job; only a missing route (`Not found`), 401
-  and 503 requeue it without spending a retry. Calls to Core time out after
-  30 s (`CHANNELS_CORE_CALL_TIMEOUT_MS`; uploads 90 s,
+  at the file that failed. A text longer than one message of its provider
+  (`textLimit` in `shared/channels/botProviders.ts`) goes out in parts, and a
+  retry goes on with the first part that has not gone out. A 404 naming a row
+  (`unknown_message`, `unknown_operation`) ends the job; only a missing route
+  (`Not found`), 401 and 503 requeue it without spending a retry. Calls to
+  Core time out after 30 s (`CHANNELS_CORE_CALL_TIMEOUT_MS`; uploads 90 s,
   `CHANNELS_CORE_UPLOAD_TIMEOUT_MS`).
+- A provider operation (connect, disconnect, repair, profile, file fetch)
+  always ends: one of a kind may be open per integration, so the Worker
+  reports a job that failed for good, and Core closes the operation. If that
+  report is lost too, the next request of the kind closes it
+  (`operation_abandoned`) once its job has been over for a minute. A
+  `409 operation_in_flight` that stays means its job still waits for a Worker.
+- A disconnect marks the channel disconnected at once, then the Worker removes
+  the webhook with the credential and Core destroys the credential. A provider
+  that cannot be reached is asked up to three times; after that the credential
+  goes anyway and the channel shows `webhook_delete_failed` (the provider keeps
+  posting to a channel that refuses it, until that bot is connected again). A
+  connect asked for meanwhile finishes the open disconnect first, whichever job
+  the Worker takes first. A reconnect that fails leaves the channel
+  disconnected.
+- A customer's file whose fetch meets a rate limit, a timeout, a Core that is
+  being replaced or a storage that fails for a moment is fetched again by the
+  next attempts of the same job; files already stored are not. Only a file that
+  cannot be had or is refused (its type, its size, the plan's storage), or one
+  that still fails on the last attempt, is shown as failed. Core stores a file
+  once however often it is sent: its `conversation_attachments` id is derived
+  from the message and the provider's file id.
+- On SIGTERM (every deploy) the Worker finishes the job it is on, hands the
+  rest of its batch back at once without spending an attempt, and exits, within
+  `SHUTDOWN_TIMEOUT_MS` (25 s).
+- Uninstalling a plugin disconnects what it connected: a bot as above, a Gmail
+  or Yahoo mailbox, every store of a commerce plugin.
+- A Gmail or Yahoo mailbox whose grant was taken back shows as disconnected
+  (`gmail_token_revoked`, `yahoo_token_revoked`) until a member connects it
+  again; the Worker stops polling that Yahoo mailbox.
+- Every number or account of a Meta app posts to the app's one callback URL.
+  What is addressed to another one than the connected is left out, with one
+  log line in Core per integration.
+- A WhatsApp receipt (sent, delivered, read, failed) finds its message by the
+  provider's id, through `conversation_messages_channel_message_id_idx`
+  (migration 382, applied before the code). One the database did not take is
+  answered with an error, and Meta sends the body again.
 - Opening the webhook path in a browser returns `404`/`401` — that is correct;
   it only accepts `POST` with Telegram's secret header.

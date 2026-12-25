@@ -12,7 +12,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useTranslation } from '@/i18n';
+import { useI18n } from '@/i18n';
+import type { Locale } from '@/i18n/config';
+import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -20,20 +22,26 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { inAppRedirect } from '@/lib/inAppRedirect';
+import { canonicalPassword } from '@/lib/latinKeyboard';
 import { API_BASE } from '@/lib/apiBase';
+import { toAsciiDigits } from '@/lib/asciiDigits';
 import { toast } from '@/lib/toast';
 import { useAuth } from '@/features/auth/AuthContext';
 import { invitationErrorKey } from '@/features/invitations/errors';
+import { invitationEnd } from '@/features/invitations/expiry';
+import { VerifyEmailStep } from '@/features/invitations/VerifyEmailStep';
 import { formatDateTime } from '@/lib/date';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
-import { Loader2, CheckCircle2, XCircle, ShieldAlert, LogIn, Clock } from 'lucide-react';
+import { Loader2, CheckCircle2, XCircle, ShieldAlert, LogIn, Clock, MailCheck } from 'lucide-react';
 import { WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 
 type Purpose = 'email_claim' | 'manual_handoff';
 
 type FlowState =
   | 'loading'
+  | 'unavailable'
   | 'invalid'
+  | 'open_link_again'
   | 'otp_required'
   | 'ready'
   | 'accepting'
@@ -41,6 +49,7 @@ type FlowState =
   | 'seat_limit_reached'
   | 'entitlement_unavailable'
   | 'wrong_account'
+  | 'email_verification_required'
   | 'session_failed_login_required'
   | 'accepted';
 
@@ -69,6 +78,11 @@ interface PolicyVersion {
   document_url: string | null;
 }
 
+interface Policies {
+  terms: PolicyVersion | null;
+  privacy: PolicyVersion | null;
+}
+
 /** Reads and immediately erases the token from the URL fragment. */
 function consumeFragmentToken(): { token: string | null; purpose: Purpose } {
   const raw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
@@ -84,17 +98,23 @@ function consumeFragmentToken(): { token: string | null; purpose: Purpose } {
 /** The invitation endpoints' JSON bodies; every field is optional. */
 interface InviteApiBody {
   preview?: Preview;
-  policies?: { terms: PolicyVersion | null; privacy: PolicyVersion | null };
+  policies?: Policies;
+  /** The language the invitation was written in (absent from an older backend). */
+  locale?: Locale | null;
   error?: string;
   loginPath?: string;
   session?: string;
+  /** The workspace just joined. */
+  workspace_id?: string | null;
 }
 
 /**
  * Phase 0.4 — no invitation mutation may leave the UI stuck. A rejected fetch,
  * an aborted request, a non-JSON body or a 5xx all resolve to a normal result
- * with `transportUnknown = true`, so the caller can re-enable its button and
- * RETRY WITH THE SAME requestId (the server may already have committed).
+ * with `notYet = true`, so the caller can re-enable its button and RETRY WITH
+ * THE SAME requestId (the server may already have committed). So do the two
+ * refusals that pass by themselves: too many requests, and the same request
+ * still running. None of them says anything about the invitation or the code.
  */
 async function postJson(path: string, body: unknown, timeoutMs = 30_000) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -109,17 +129,24 @@ async function postJson(path: string, body: unknown, timeoutMs = 30_000) {
     });
     let data: InviteApiBody = {};
     try { data = (await res.json()) as InviteApiBody; } catch { data = {}; }
-    return { ok: res.ok, status: res.status, data, transportUnknown: res.status >= 500 } as const;
+    const notYet = res.status >= 500 || res.status === 429 || data?.error === 'IDEMPOTENCY_IN_PROGRESS';
+    return { ok: res.ok, status: res.status, data, notYet } as const;
   } catch {
     // Network rejection / abort / timeout: outcome genuinely unknown.
-    return { ok: false, status: 0, data: {} as InviteApiBody, transportUnknown: true } as const;
+    return { ok: false, status: 0, data: {} as InviteApiBody, notYet: true } as const;
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
+/** The panel, in the workspace just joined (WorkspaceRedirect reads `workspace`). */
+function openJoined(workspaceId?: string | null) {
+  const to = workspaceId ? `/app?workspace=${encodeURIComponent(workspaceId)}` : '/app';
+  setTimeout(() => { window.location.href = to; }, 1200);
+}
+
 export default function InvitePage() {
-  const { t, locale, dir } = useTranslation();
+  const { t, locale, dir, suggestLocale } = useI18n();
   const navigate = useNavigate();
   const { user, isLoading: authLoading, signOut } = useAuth();
   /**
@@ -157,45 +184,73 @@ export default function InvitePage() {
 
   const [state, setState] = useState<FlowState>('loading');
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [policies, setPolicies] = useState<{ terms: PolicyVersion | null; privacy: PolicyVersion | null }>({ terms: null, privacy: null });
+  const [policies, setPolicies] = useState<Policies>({ terms: null, privacy: null });
   const [otpCode, setOtpCode] = useState('');
   const [otpSending, setOtpSending] = useState(false);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [consent, setConsent] = useState(false);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  /** The language `policies` were asked for in. */
+  const policiesLocaleRef = useRef(locale);
 
+  /** The invitation as the server describes it: with the token, or from the context cookie once it was exchanged. */
+  const readInvitation = useCallback(() => {
+    const token = tokenRef.current;
+    return token
+      ? postJson('/api/workspace-invitations/preview', { token, purpose: purposeRef.current, locale })
+      : postJson('/api/workspace-invitations/context-preview', { locale });
+  }, [locale]);
+
+  /**
+   * Exchanges the token for a short-lived HttpOnly context cookie, after
+   * which nothing on this page or in a URL carries the invitation's secret.
+   */
+  const exchangeToken = useCallback(async () => {
+    const answer = await postJson('/api/workspace-invitations/login-context', {
+      requestId: requestIds.get('login_context'),
+      token: tokenRef.current,
+      purpose: purposeRef.current,
+    });
+    // Outcome unknown: the token is kept, and the same action may be retried.
+    if (answer.ok || !answer.notYet) tokenRef.current = null;
+    return answer;
+  }, [requestIds]);
 
   const loadPreview = useCallback(async () => {
-    const token = tokenRef.current;
-    if (!token) {
-      const { ok, data } = await postJson('/api/workspace-invitations/context-preview', { locale });
-      if (!ok || !data?.preview) { setState('invalid'); return; }
+    const show = (data: InviteApiBody) => {
       setPreview(data.preview as Preview);
       setPolicies(data.policies || { terms: null, privacy: null });
+      policiesLocaleRef.current = locale;
+      suggestLocale(data.locale ?? null);
+    };
+    const continueSignedIn = async (otherwise: FlowState = 'invalid') => {
+      const { ok, data, notYet } = await readInvitation();
+      if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : otherwise); return; }
+      show(data);
       setExistingContinuation(true);
       setState(user ? 'ready' : 'account_exists_login_required');
-      return;
-    }
+    };
+    // Reloaded: the link's token left the address on the first visit. That
+    // says nothing about the invitation; its link still opens it.
+    if (!tokenRef.current) { await continueSignedIn('open_link_again'); return; }
 
-    const { ok, data } = await postJson('/api/workspace-invitations/preview', {
-      token,
-      purpose: purposeRef.current,
-      locale,
-    });
-    if (!ok || !data?.preview) { setState('invalid'); return; }
-
-    setPreview(data.preview as Preview);
-    setPolicies(data.policies || { terms: null, privacy: null });
+    const { ok, data, notYet } = await readInvitation();
+    if (!ok || !data?.preview) { setState(notYet ? 'unavailable' : 'invalid'); return; }
+    show(data);
 
     if ((data.preview as Preview).account_exists) {
-      setState('account_exists_login_required');
+      if (!user) { setState('account_exists_login_required'); return; }
+      // Signed in already: there is nothing to go to the sign-in page for.
+      const exchanged = await exchangeToken();
+      if (!exchanged.ok) { setState(exchanged.notYet ? 'unavailable' : 'invalid'); return; }
+      await continueSignedIn();
     } else if ((data.preview as Preview).requires_otp) {
       setState('otp_required');
     } else {
       setState('ready');
     }
-  }, [locale, user]);
+  }, [locale, user, readInvitation, exchangeToken, suggestLocale]);
 
   useEffect(() => {
     if (authLoading || initializedRef.current) return;
@@ -203,10 +258,27 @@ export default function InvitePage() {
     void loadPreview();
   }, [loadPreview, authLoading]);
 
+  // The terms are read in the language of the page: another one, another
+  // document, which the person has not agreed to yet.
+  useEffect(() => {
+    if (!preview || policiesLocaleRef.current === locale) return;
+    policiesLocaleRef.current = locale;
+    let current = true;
+    void readInvitation().then(({ ok, data }) => {
+      if (!current || !ok || !data.policies) return;
+      if (policies.terms?.id === data.policies.terms?.id && policies.privacy?.id === data.policies.privacy?.id) return;
+      setPolicies(data.policies);
+      setConsent(false);
+    });
+    return () => { current = false; };
+  }, [preview, policies, locale, readInvitation]);
+
+  const notYetText = (status: number) => t(status === 429 ? 'invite.otpRateLimited' : 'invite.networkError');
+
   const acceptExisting = async () => {
     if (!policies.terms || !policies.privacy) return;
     setState('accepting');
-    const { ok, data, transportUnknown } = await postJson('/api/workspace-invitations/accept-existing', {
+    const { ok, status, data, notYet } = await postJson('/api/workspace-invitations/accept-existing', {
       requestId: requestIds.get('accept_existing', `${policies.terms.id}|${policies.privacy.id}|${locale}`),
       consent: true,
       termsVersionId: policies.terms.id,
@@ -214,14 +286,15 @@ export default function InvitePage() {
       locale,
     });
     if (!ok) {
-      if (transportUnknown) {
+      if (notYet) {
         setState(user ? 'ready' : 'account_exists_login_required');
-        toast.error(t('invite.networkError'));
+        toast.error(notYetText(status));
         return;
       }
       const code = String(data?.error || 'INVITATION_NOT_FOUND');
       setErrorCode(code);
       if (code === 'WRONG_ACCOUNT') setState('wrong_account');
+      else if (code === 'email_verification_required') setState('email_verification_required');
       else if (code === 'SEAT_LIMIT_REACHED') setState('seat_limit_reached');
       else if (code === 'ENTITLEMENT_UNAVAILABLE') setState('entitlement_unavailable');
       else if (code === 'SESSION_REQUIRED') setState('account_exists_login_required');
@@ -229,7 +302,7 @@ export default function InvitePage() {
       return;
     }
     setState('accepted');
-    setTimeout(() => { window.location.href = '/app'; }, 1200);
+    openJoined(data?.workspace_id);
   };
 
   const requestOtp = async () => {
@@ -241,9 +314,9 @@ export default function InvitePage() {
       requestIds.reset('otp_request');
       otpDeliveredRef.current = false;
     }
-    let ok = false; let status = 0; let transportUnknown = false;
+    let ok = false; let status = 0; let notYet = false;
     try {
-      ({ ok, status, transportUnknown } = await postJson('/api/workspace-invitations/otp/request', {
+      ({ ok, status, notYet } = await postJson('/api/workspace-invitations/otp/request', {
         requestId: requestIds.get('otp_request'),
         token: tokenRef.current,
         purpose: purposeRef.current,
@@ -253,14 +326,8 @@ export default function InvitePage() {
       setOtpSending(false);
     }
     if (!ok) {
-      if (transportUnknown) {
-        // Outcome unknown: keep the SAME requestId so the retry is a replay.
-        toast.error(t('invite.networkError'));
-        return;
-      }
-      toast.error(status === 429
-        ? t('invite.otpRateLimited')
-        : t('invite.otpFailed'));
+      // Outcome unknown: keep the SAME requestId so the retry is a replay.
+      toast.error(notYet ? notYetText(status) : t('invite.otpFailed'));
       return;
     }
     otpDeliveredRef.current = true;
@@ -269,20 +336,14 @@ export default function InvitePage() {
 
   const verifyOtp = async () => {
     if (!tokenRef.current) return;
-    const { ok, status, transportUnknown } = await postJson('/api/workspace-invitations/otp/verify', {
+    const { ok, status, notYet } = await postJson('/api/workspace-invitations/otp/verify', {
       requestId: requestIds.get('otp_verify', `code-rev:${rev('otp_verify')}`),
       token: tokenRef.current,
       purpose: purposeRef.current,
       code: otpCode,
     });
     if (!ok) {
-      if (transportUnknown) {
-        toast.error(t('invite.networkError'));
-        return;
-      }
-      toast.error(status === 429
-        ? t('invite.otpRateLimited')
-        : t('invite.otpInvalid'));
+      toast.error(notYet ? notYetText(status) : t('invite.otpInvalid'));
       return;
     }
     setOtpCode('');
@@ -290,24 +351,18 @@ export default function InvitePage() {
   };
 
   const goToLogin = async () => {
-    if (!tokenRef.current) return;
-    // The token is exchanged for a short-lived HttpOnly context cookie; the
-    // redirect URL below carries no invitation secret at all.
-    const { ok, data, transportUnknown } = await postJson('/api/workspace-invitations/login-context', {
-      requestId: requestIds.get('login_context'),
-      token: tokenRef.current,
-      purpose: purposeRef.current,
-    });
-    if (!ok) {
-      if (transportUnknown) {
-        toast.error(t('invite.networkError'));
-        return; // token kept: the same logical action may be retried
-      }
-      tokenRef.current = null;
-      setState('invalid');
+    if (!tokenRef.current) {
+      // Exchanged already (the page was reloaded, or reached with Back): the
+      // context cookie holds the invitation.
+      navigate('/auth/login?invited=1');
       return;
     }
-    tokenRef.current = null;
+    const { ok, status, data, notYet } = await exchangeToken();
+    if (!ok) {
+      if (notYet) toast.error(notYetText(status));
+      else setState('invalid');
+      return;
+    }
     navigate(inAppRedirect(data?.loginPath ? String(data.loginPath) : null, '/auth/login?invited=1'));
   };
 
@@ -318,13 +373,13 @@ export default function InvitePage() {
       return;
     }
     setState('accepting');
-    const { ok, data, transportUnknown } = await postJson('/api/workspace-invitations/accept-new', {
+    const { ok, status, data, notYet } = await postJson('/api/workspace-invitations/accept-new', {
       requestId: requestIds.get(
         'accept_new',
         // Intent = NON-SECRET revision + consent versions + purpose. Changing
         // the password bumps the revision, so it is a new logical action, and
         // the raw password/token is never retained anywhere.
-        `pw-rev:${rev('accept_new')}|${policies.terms.id}|${policies.privacy.id}|${purposeRef.current}`,
+        `pw-rev:${rev('accept_new')}|${policies.terms.id}|${policies.privacy.id}|${purposeRef.current}|${locale}`,
       ),
       token: tokenRef.current,
       purpose: purposeRef.current,
@@ -335,10 +390,10 @@ export default function InvitePage() {
       locale,
     });
     if (!ok) {
-      if (transportUnknown) {
+      if (notYet) {
         // Unknown outcome: stay retryable and KEEP the same requestId.
         setState('ready');
-        toast.error(t('invite.networkError'));
+        toast.error(notYetText(status));
         return;
       }
       setPassword('');
@@ -361,7 +416,7 @@ export default function InvitePage() {
       return;
     }
     setState('accepted');
-    setTimeout(() => { window.location.href = '/app'; }, 1200);
+    openJoined(data?.workspace_id);
   };
 
   const isRtl = dir === 'rtl';
@@ -370,7 +425,10 @@ export default function InvitePage() {
   const shell = (children: React.ReactNode) => (
     <div className="min-h-screen flex" dir={dir}>
       <div className={`flex-1 flex items-center justify-center bg-background px-6 py-12 ${isRtl ? 'order-2' : 'order-1'}`}>
-        <div className="w-full max-w-xl">{children}</div>
+        <div className="w-full max-w-xl space-y-6">
+          {children}
+          <LanguageSelector />
+        </div>
       </div>
 
       <div
@@ -415,10 +473,32 @@ export default function InvitePage() {
       t('invite.loading'), '');
   }
 
+  if (state === 'unavailable') {
+    // The token is still held here (the address bar no longer has it), so
+    // trying again has to happen on this page.
+    return card(<ShieldAlert className="h-8 w-8 text-muted-foreground" />,
+      t('invite.unavailableTitle'),
+      t('invite.unavailableBody'),
+      <Button className="w-full" onClick={() => { setState('loading'); void loadPreview(); }}>{t('invite.tryAgain')}</Button>);
+  }
+
   if (state === 'invalid') {
     return card(<XCircle className="h-8 w-8 text-destructive" />,
       t('invite.invalidTitle'),
-      t('invite.invalidBody'));
+      t('invite.invalidBody'),
+      // Used already, for one: its person has a panel, or an account to sign in with.
+      <Button className="w-full" onClick={() => navigate(user ? '/app' : '/auth/login')}>
+        {t(user ? 'invite.goToPanel' : 'invite.goToLogin')}
+      </Button>);
+  }
+
+  if (state === 'open_link_again') {
+    return card(<MailCheck className="h-8 w-8 text-primary" />,
+      t('invite.openAgainTitle'),
+      t('invite.openAgainBody'),
+      <Button className="w-full" onClick={() => navigate(user ? '/app' : '/auth/login')}>
+        {t(user ? 'invite.goToPanel' : 'invite.goToLogin')}
+      </Button>);
   }
 
   if (state === 'seat_limit_reached') {
@@ -458,6 +538,16 @@ export default function InvitePage() {
           {t('invite.signOutAndSwitch')}
         </Button>
       </div>);
+  }
+
+  if (state === 'email_verification_required') {
+    return card(<MailCheck className="h-8 w-8 text-primary" />,
+      t('invite.verifyEmailTitle'),
+      t('invite.verifyEmailBody'),
+      <VerifyEmailStep
+        email={user?.email ?? null}
+        onContinue={() => { setErrorCode(null); setState('ready'); }}
+      />);
   }
 
   if (state === 'session_failed_login_required') {
@@ -500,7 +590,7 @@ export default function InvitePage() {
         {preview?.department_names?.length ? (
           <div>{t('invite.departments')}: {preview.department_names.join(t('invite.listSeparator'))}</div>
         ) : null}
-        {preview?.expires_at ? (
+        {preview?.expires_at && invitationEnd(preview.expires_at) ? (
           <div className="flex items-center gap-1">
             <Clock className="h-3.5 w-3.5" />
             {t('invite.expiresAt')}: {formatDateTime(preview.expires_at, undefined, locale)}
@@ -525,7 +615,7 @@ export default function InvitePage() {
             <div className="space-y-2">
               <Label htmlFor="otp">{t('invite.code')}</Label>
               <Input id="otp" inputMode="numeric" maxLength={6} value={otpCode}
-                     onChange={(e) => { bumpRev('otp_verify'); setOtpCode(e.target.value.replace(/\D/g, '')); }} />
+                     onChange={(e) => { bumpRev('otp_verify'); setOtpCode(toAsciiDigits(e.target.value).replace(/\D/g, '')); }} />
             </div>
             <Button className="w-full" disabled={otpCode.length !== 6} onClick={verifyOtp}>
               {t('invite.verify')}
@@ -544,13 +634,14 @@ export default function InvitePage() {
         <CardContent className="space-y-4">
           {!existingContinuation ? <><div className="space-y-2">
             <Label htmlFor="pw">{t('invite.password')}</Label>
-            <Input id="pw" type="password" value={password} autoComplete="new-password"
-                   onChange={(e) => { bumpRev('accept_new'); setPassword(e.target.value); }} />
+            <Input id="pw" type="password" value={password} autoComplete="new-password" aria-describedby="pw-hint"
+                   onChange={(e) => { bumpRev('accept_new'); setPassword(canonicalPassword(e.target.value)); }} />
+            <p id="pw-hint" className="text-xs text-muted-foreground">{t('invite.passwordHint')}</p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="pw2">{t('invite.confirmPassword')}</Label>
             <Input id="pw2" type="password" value={confirm} autoComplete="new-password"
-                   onChange={(e) => { bumpRev('accept_new'); setConfirm(e.target.value); }} />
+                   onChange={(e) => { bumpRev('accept_new'); setConfirm(canonicalPassword(e.target.value)); }} />
           </div></> : null}
 
           <div className="flex items-start gap-2">

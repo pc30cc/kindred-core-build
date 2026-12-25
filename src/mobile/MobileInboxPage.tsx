@@ -33,6 +33,9 @@ import { MobileScreen, MobileNavButton } from './MobileScreen';
 import { SwipeRow } from './ios/SwipeRow';
 import { MobileSearchField } from './MobileSearchField';
 import { MobileSegmented } from './MobileSegmented';
+import { NotDeliveredLine } from '@/components/inbox/ChannelDelivery';
+import { missingFilesText, type MissingFile } from '../../shared/channels/missingFile';
+import type { DeliveryFailureReason } from '../../shared/channels/deliveryFailure';
 
 type MobileFilter = 'open' | 'ai' | 'resolved';
 
@@ -59,7 +62,7 @@ export default function MobileInboxPage() {
 
   const active = QUEUES[filter];
   const queryClient = useQueryClient();
-  const { data: conversations, isLoading } = useConversations(
+  const { data: conversations, isLoading, hasOlder, loadingOlder, loadOlder } = useConversations(
     workspace?.id,
     active.status,
     active.queue,
@@ -138,7 +141,7 @@ export default function MobileInboxPage() {
             const name = contactDisplayName(c.contacts, c.id, displayT, c.visitor_country_name, locale);
             const unread = c.unread_count || 0;
             const last = c.last_message as
-              | { body: string; created_at: string; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null }
+              | { body: string; created_at: string; sender_type: string; sender_id?: string | null; sender_name?: string | null; missing_files?: MissingFile[] | null; delivery_failure?: DeliveryFailureReason | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null; erased?: boolean }
               | null
               | undefined;
             // The desktop list's rule (InboxPage): a system notice is stored
@@ -146,6 +149,9 @@ export default function MobileInboxPage() {
             // language; an attachment-only turn is described; else the body.
             const systemText = last?.system_kind
               ? systemMessageText({ ...(last.system_meta || {}), kind: last.system_kind }, t)
+              : last?.erased ? t('inbox.system.erased') : null;
+            const missingText = !systemText && !last?.body && !last?.attachment_kind && last?.missing_files?.length
+              ? missingFilesText(last.missing_files, displayT, locale)
               : null;
             const attachmentText = !systemText && !last?.body && last?.attachment_kind
               ? attachmentPreviewText(
@@ -202,6 +208,7 @@ export default function MobileInboxPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline gap-2">
                       <span
+                        dir="auto"
                         className={cn(
                           'truncate text-[16px] text-foreground',
                           unread > 0 ? 'font-bold' : 'font-semibold',
@@ -216,6 +223,8 @@ export default function MobileInboxPage() {
 
                     <div className="mt-0.5 flex items-start gap-2">
                       <p
+                        // A person's words in their own direction; the panel's sentences in its.
+                        dir={systemText || missingText || attachmentText ? undefined : 'auto'}
                         className={cn(
                           'line-clamp-2 flex-1 text-[14px] leading-snug',
                           unread > 0 ? 'text-foreground' : 'text-muted-foreground',
@@ -224,7 +233,7 @@ export default function MobileInboxPage() {
                         {last?.sender_type === 'ai' && (
                           <Bot className="me-1 inline h-3.5 w-3.5 -translate-y-px text-primary" />
                         )}
-                        {systemText || attachmentText || (
+                        {systemText || missingText || attachmentText || (
                           <>
                             {last?.sender_type === 'agent' ? '↩ ' : ''}
                             {last?.body || '—'}
@@ -238,6 +247,10 @@ export default function MobileInboxPage() {
                       )}
                     </div>
 
+                    {last?.delivery_failure && (
+                      <NotDeliveredLine reason={last.delivery_failure} t={displayT} dir={dir as 'ltr' | 'rtl'} mark="row-not-delivered" className="text-[12px]" />
+                    )}
+
                     <div className="mt-1.5 flex justify-end">
                       <ChannelBadge channel={channel} t={displayT} clientPlatform={clientPlatform} size="xs" />
                     </div>
@@ -248,6 +261,20 @@ export default function MobileInboxPage() {
             );
           })}
         </ul>
+      )}
+      {/* The list's further pages, also under a search that matches nothing
+          yet: it looks through the rows read so far. */}
+      {hasOlder && (
+        <div className="flex justify-center py-4">
+          <button
+            type="button"
+            className="rounded-full border border-border/60 bg-card px-4 py-1.5 text-[13px] text-muted-foreground active:bg-muted disabled:opacity-60"
+            disabled={loadingOlder}
+            onClick={() => { void loadOlder(); }}
+          >
+            {t('inbox.loadOlderConversations')}
+          </button>
+        </div>
       )}
     </MobileScreen>
   );

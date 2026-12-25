@@ -22,7 +22,7 @@
  * explicit request for a person is acted on at all, and every consumer
  * checks it first (runtimePolicy.decideRuntime, engine/contextStage.ts,
  * engine/runtimeDecisionStage.ts, answerStrategy.decideStrategy,
- * policy.decide). The policy only says HOW while it is on: decideHandoff()
+ * previewTurn.decidePreview). The policy only says HOW while it is on: decideHandoff()
  * runs for a request the runtime decision stage saw, and an assist attempt
  * it grants is not handed off again by decideStrategy (engine/answerStage.ts).
  * A settings write that picks a policy turns the switch on unless the same
@@ -65,10 +65,11 @@ export function resolveMaxAssistAttempts(settings: Partial<AgentSettings>): numb
 
 /** Visitor says some variant of "no, I want a real person / stop the bot". */
 const AI_REJECTION_PATTERNS = [
-  /\b(not|don'?t want).{0,20}\b(bot|robot|ai|machine)\b/i,
+  /\b(not|don['’]?t want).{0,20}\b(bot|robot|ai|machine)\b/i,
   /\b(real|actual|human) (person|being|agent|operator)\b/i,
   /\b(stop|quit).{0,15}\b(bot|ai)\b/i,
-  /(نمی‌?خوام|نمیخوام).{0,20}(ربات|هوش مصنوعی|بات)/,
+  // «نمی‌خوام», «نمی خوام» and «نمیخوام» are one word.
+  /نمی[\u200c\s]?خوا(?:م|یم|هم).{0,20}(ربات|هوش مصنوعی|بات)/,
   /(آدم|انسان|اپراتور) (واقعی|زنده)/,
   /(میگم|گفتم).{0,20}(اپراتور|انسان|پشتیبان)/,
   /(gerçek|canlı) (insan|kişi|temsilci)/i,

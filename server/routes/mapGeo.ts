@@ -18,16 +18,19 @@
  */
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
-import { createHash } from 'node:crypto';
 import type { ServerConfig } from '../config.js';
-import { insertAuditLogRows } from '../services/auditLog.js';
+import { recordAudit } from '../services/auditLog.js';
 import { getServiceClient } from '../supabase.js';
 import { getMapGeoSettings, patchMapGeoSettings, type MapGeoSettings } from '../services/geo/settings.js';
 import { checkMaxmindLocalHealth, lookupMaxmindLocal } from '../services/geo/maxmindLocal.js';
 import { purgeExpiredIpCache } from '../services/geo/ipCache.js';
+import { RAW_IP_RETENTION_MAX_DAYS } from '../services/geo/rawIpRetention.js';
 import { resolveMapTilesConfig } from '../services/maptiles/index.js';
 import { runMaxmindUpdateNow, MIN_INTERVAL_HOURS } from '../services/geo/maxmindUpdater.js';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
+import { hashIp } from '../utils/clientIp.js';
+import { tileAddressProblem, type FieldProblem } from '../../shared/platformFields.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const mapGeoRouter = Router();
 
@@ -74,11 +77,8 @@ const settingsPatchSchema = z.object({
   geo: z.object({
     enabled: z.boolean().optional(),
     default_provider: z.string().optional(),
-    preferred_precision: z.enum(['country', 'region', 'city']).optional(),
     allow_centroid_fallback: z.boolean().optional(),
-    min_accuracy_for_map: z.enum(['country', 'region', 'city']).optional(),
-    store_raw_ip: z.boolean().optional(),
-    raw_ip_retention_days: z.number().int().min(0).max(365).optional(),
+    raw_ip_retention_days: z.number().int().min(0).max(RAW_IP_RETENTION_MAX_DAYS).optional(),
     auto_enrich_on_session_create: z.boolean().optional(),
     cache_ttl_seconds: z.number().int().min(60).optional(),
   }).partial().optional(),
@@ -97,6 +97,7 @@ const settingsPatchSchema = z.object({
   }).partial().optional(),
   tiles: z.object({
     provider: z.string().optional(),
+    // An address no map can draw is refused (tilesProblems); an empty one is "not configured".
     url_template: z.string().optional(),
     attribution: z.string().optional(),
     min_zoom: z.number().int().min(0).max(24).optional(),
@@ -104,13 +105,9 @@ const settingsPatchSchema = z.object({
     subdomains: z.string().optional(),
   }).partial().optional(),
   behavior: z.object({
-    show_only_valid_coords: z.boolean().optional(),
-    ignore_fallback_only: z.boolean().optional(),
-    include_geo_labels: z.boolean().optional(),
-    debug_metadata: z.boolean().optional(),
     default_center_mode: z.enum(['auto', 'fixed']).optional(),
-    default_center_lat: z.number().optional(),
-    default_center_lng: z.number().optional(),
+    default_center_lat: z.number().min(-90).max(90).optional(),
+    default_center_lng: z.number().min(-180).max(180).optional(),
     default_zoom: z.number().int().min(0).max(22).optional(),
   }).partial().optional(),
   display: z.object({
@@ -124,33 +121,48 @@ const settingsPatchSchema = z.object({
   }).partial().optional(),
 }).strict();
 
+/** What is wrong with the tiles of a save; what is left as it is stored is not asked again. */
+function tilesProblems(tiles: { url_template?: string; min_zoom?: number; max_zoom?: number }, stored: MapGeoSettings['tiles']): FieldProblem[] {
+  const next = { ...stored, ...tiles };
+  const address = next.url_template === stored.url_template ? null : tileAddressProblem(next.url_template);
+  const zoomed = next.min_zoom !== stored.min_zoom || next.max_zoom !== stored.max_zoom;
+  return [
+    ...(address ? [{ field: 'tiles.url_template', code: address }] : []),
+    ...(zoomed && next.min_zoom > next.max_zoom ? [{ field: 'tiles.min_zoom', code: 'zoom_order' as const }] : []),
+  ];
+}
+
 mapGeoRouter.put('/settings', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
-    const patch = settingsPatchSchema.parse(req.body);
+    const parsed = settingsPatchSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid settings', fields: refusedFieldsOf(parsed.error) });
+    const patch = parsed.data;
+    const refused = patch.tiles ? tilesProblems(patch.tiles, (await getMapGeoSettings(config)).tiles) : [];
+    if (refused.length) return res.status(400).json({ error: 'Invalid settings', fields: refused });
     // If client sends the redacted marker, drop it so we don't overwrite the real key.
     if (patch.maxmind_update?.license_key === '••••••••') {
       delete patch.maxmind_update.license_key;
     }
-    // The route schema is a deep partial; patchMapGeoSettings deep-merges it.
-    const merged = await patchMapGeoSettings(config, patch as unknown as Partial<MapGeoSettings>);
+    const merged = await patchMapGeoSettings(config, patch);
     // Audit
     const sb = getServiceClient(config);
-    await insertAuditLogRows(config, sb, {
+    await recordAudit(config, sb, {
       action: 'map_geo.settings.update',
       entity_type: 'app_runtime_config',
       entity_id: null,
       user_id: adminIdOf(req),
-      workspace_id: '00000000-0000-0000-0000-000000000000',
+      workspace_id: null,
       new_value: { keys: Object.keys(patch) },
-    }).then(() => {}, () => {});
+    });
     const safe = {
       ...merged,
       maxmind_update: { ...merged.maxmind_update, license_key: merged.maxmind_update.license_key ? '••••••••' : '' },
     };
     res.json({ settings: safe });
   } catch (err) {
-    res.status(400).json({ error: errorMessage(err, 'Invalid settings') });
+    // What was asked for is checked above: what fails here is ours.
+    res.status(500).json({ error: errorMessage(err, 'Failed to save settings') });
   }
 });
 
@@ -224,11 +236,11 @@ mapGeoRouter.post('/test-resolve', async (req, res) => {
       autoReload: settings.maxmind_local.auto_reload,
       fresh: true,
     });
-    if (!result) return res.json({ ok: false, error: 'No data for this IP', ip_hash: createHash('sha256').update(ip).digest('hex').slice(0, 16) });
+    if (!result) return res.json({ ok: false, error: 'No data for this IP', ip_hash: hashIp(ip) });
     res.json({
       ok: true,
       provider: 'maxmind_local',
-      ip_hash: createHash('sha256').update(ip).digest('hex').slice(0, 16) + '…',
+      ip_hash: hashIp(ip),
       ...result,
     });
   } catch (err) {
@@ -241,13 +253,13 @@ mapGeoRouter.post('/maxmind/run-update', async (req, res) => {
   const config: ServerConfig = serverConfigOf(req);
   const settings = await getMapGeoSettings(config);
   const sb = getServiceClient(config);
-  await insertAuditLogRows(config, sb, {
+  await recordAudit(config, sb, {
     action: 'map_geo.maxmind.update_requested',
     entity_type: 'app_runtime_config',
     user_id: adminIdOf(req),
-    workspace_id: '00000000-0000-0000-0000-000000000000',
+    workspace_id: null,
     new_value: { edition_id: settings.maxmind_update.edition_id },
-  }).then(() => {}, () => {});
+  });
 
   // Runs the same code path as the ticker: leased, atomic, validated.
   // Credentials never appear in the response or the audit payload.

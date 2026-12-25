@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 /**
@@ -46,6 +47,15 @@ vi.mock('../../../server/services/realtime/publish.js', () => ({
   publishOperatorEvent: async (_c: any, p: any) => { published.push(p); },
 }));
 
+const transcripts: unknown[] = [];
+vi.mock('../../../server/services/notificationEmail/producers.js', () => ({
+  queueTranscript: async (_c: unknown, a: unknown) => { transcripts.push(a); return 1; },
+}));
+const supportChanges: unknown[] = [];
+vi.mock('../../../server/services/platformSupport/changes.js', () => ({
+  onSupportConversationChanged: async (_c: unknown, a: unknown) => { supportChanges.push(a); },
+}));
+
 const { applyPostSendAction } = await import('../../../server/services/conversationPostSend');
 
 const base = {
@@ -58,6 +68,8 @@ const base = {
 beforeEach(() => {
   events.length = 0;
   published.length = 0;
+  transcripts.length = 0;
+  supportChanges.length = 0;
   rows = { c1: { status: 'open' } };
   messages = { c1: [{ id: 'm1', sender: 'agent', seq: 1 }] };
 });
@@ -85,6 +97,16 @@ describe('applyPostSendAction', () => {
     expect(r).toMatchObject({ changed: true, status: 'resolved', reason: 'resolved_after_reply' });
     expect(rows.c1.status).toBe('resolved');
     expect(events[0].eventType).toBe('resolved');
+    // What a resolve from the Inbox does too.
+    expect(transcripts).toEqual([{ conversationId: 'c1', workspaceId: 'ws1', actorId: 'agent1' }]);
+    expect(supportChanges).toEqual([{ workspaceId: 'ws1', conversationId: 'c1' }]);
+  });
+
+  it('Send & wait sends no transcript, but a support requester sees the state; nothing changed = nothing', async () => {
+    await applyPostSendAction({} as never, { ...base, action: 'wait_for_customer' });
+    await applyPostSendAction({} as never, { ...base, action: 'wait_for_customer' });
+    expect(transcripts).toEqual([]);
+    expect(supportChanges).toHaveLength(1);
   });
 
   it('multiple plain sends keep the thread open', async () => {

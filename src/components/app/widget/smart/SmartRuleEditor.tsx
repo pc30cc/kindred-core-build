@@ -14,19 +14,20 @@ import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { fromLocalInput, toLocalInput } from '@/lib/localDateTime';
 import { cn } from '@/lib/utils';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
+import { weekOrder, weekdayNumber } from '@/lib/weekOrder';
 import {
   SMART_ACTIONS, SMART_CONDITION_FIELDS, SMART_FREQUENCY_MODES, SMART_LIMITS,
   SMART_OPERATORS, SMART_PRESENTATIONS, SMART_TRIGGERS, SMART_VARIABLES,
-  validateSmartRuleForPublish, type SmartRuleDraft,
+  operatorFitsField, operatorForField, validateSmartRuleForPublish, withoutEmptyLanguages, type SmartRuleDraft,
 } from '@/lib/widget/smartRules';
 import { isSafeSmartUrl } from '@/lib/widget/smartEngine';
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, Loader2 } from 'lucide-react';
 
 const STEPS = ['trigger', 'audience', 'message', 'schedule', 'review'] as const;
 type Step = (typeof STEPS)[number];
-
-const NUMERIC_FIELDS = new Set(['session_page_count']);
 
 const FIELD_CHOICES: Partial<Record<string, string[]>> = {
   device: ['desktop', 'mobile', 'tablet'],
@@ -48,16 +49,19 @@ export interface SmartRuleEditorProps {
 export function SmartRuleEditor({
   value, locales, localeLabels, kbArticles, saving, onChange, onCancel, onSave,
 }: SmartRuleEditorProps) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const rtl = dir === 'rtl';
+  const [opened] = useState(value);
+  useUnsavedChanges(!sameInput(value, opened));
   const [step, setStep] = useState<Step>('trigger');
   const [contentLocale, setContentLocale] = useState(value.content_config.default_locale);
 
   useEffect(() => {
-    if (!value.content_config.locales[contentLocale]) {
+    // A language nothing is written in yet stays open; one that is not offered does not.
+    if (!value.content_config.locales[contentLocale] && !locales.includes(contentLocale)) {
       setContentLocale(value.content_config.default_locale);
     }
-  }, [value.content_config, contentLocale]);
+  }, [value.content_config, contentLocale, locales]);
 
   const patch = (next: Partial<SmartRuleDraft>) => onChange({ ...value, ...next });
   const patchIn = <K extends keyof SmartRuleDraft>(key: K, next: Partial<SmartRuleDraft[K]>) =>
@@ -76,9 +80,10 @@ export function SmartRuleEditor({
   const content = value.content_config.locales[contentLocale]
     || { title: '', body: '', cta_label: '' };
   const setContent = (nextPart: Partial<typeof content>) =>
-    patchIn('content_config', {
+    patchIn('content_config', withoutEmptyLanguages({
+      ...value.content_config,
       locales: { ...value.content_config.locales, [contentLocale]: { ...content, ...nextPart } },
-    });
+    }));
 
   const stepIndex = STEPS.indexOf(step);
 
@@ -207,7 +212,10 @@ export function SmartRuleEditor({
                 };
                 return (
                   <div key={index} className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-background/60 p-2">
-                    <Select value={cond.field} onValueChange={(v) => update({ field: v as typeof cond.field, value: '' })}>
+                    <Select value={cond.field} onValueChange={(v) => {
+                      const field = v as typeof cond.field;
+                      update({ field, operator: operatorForField(field, cond.operator), value: '' });
+                    }}>
                       <SelectTrigger className="h-9 w-[190px] text-xs"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {SMART_CONDITION_FIELDS.map((f) => (
@@ -219,7 +227,7 @@ export function SmartRuleEditor({
                       <SelectTrigger className="h-9 w-[150px] text-xs"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         {SMART_OPERATORS
-                          .filter((op) => NUMERIC_FIELDS.has(cond.field) ? true : op !== 'gt' && op !== 'lt')
+                          .filter((op) => operatorFitsField(cond.field, op))
                           .map((op) => (
                             <SelectItem key={op} value={op}>{t(`widgetPage.smart.audience.operators.${op}` as TranslationKey)}</SelectItem>
                           ))}
@@ -299,14 +307,7 @@ export function SmartRuleEditor({
                   <button
                     key={loc}
                     type="button"
-                    onClick={() => {
-                      if (!value.content_config.locales[loc]) {
-                        patchIn('content_config', {
-                          locales: { ...value.content_config.locales, [loc]: { title: '', body: '', cta_label: '' } },
-                        });
-                      }
-                      setContentLocale(loc);
-                    }}
+                    onClick={() => setContentLocale(loc)}
                     className={cn(
                       'rounded-full px-3 py-1 text-xs font-medium transition-colors',
                       contentLocale === loc ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-secondary/70',
@@ -464,7 +465,8 @@ export function SmartRuleEditor({
             <div className="space-y-1.5">
               <Label className="text-xs">{t('widgetPage.smart.schedule.weekdays')}</Label>
               <div className="flex flex-wrap gap-1.5">
-                {[0, 1, 2, 3, 4, 5, 6].map((day) => {
+                {weekOrder(locale).map((name) => {
+                  const day = weekdayNumber(name); // as stored: 0 = Sunday
                   const active = (value.schedule_config.weekdays || []).includes(day);
                   return (
                     <button
@@ -481,7 +483,7 @@ export function SmartRuleEditor({
                         active ? 'bg-primary text-primary-foreground' : 'bg-secondary hover:bg-secondary/70',
                       )}
                     >
-                      {weekdayLabel(day, dir)}
+                      {t(`availabilityPage.dayShort.${name}`)}
                     </button>
                   );
                 })}
@@ -619,28 +621,4 @@ export function SmartRuleEditor({
       </CardContent>
     </Card>
   );
-}
-
-function toLocalInput(iso?: string | null): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (isNaN(date.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function fromLocalInput(value: string): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  return isNaN(date.getTime()) ? null : date.toISOString();
-}
-
-const WEEKDAYS: Record<string, string[]> = {
-  ltr: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-  rtl: ['یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه'],
-};
-
-function weekdayLabel(day: number, dir: string): string {
-  const list = dir === 'rtl' ? WEEKDAYS.rtl : WEEKDAYS.ltr;
-  return list[day] || String(day);
 }

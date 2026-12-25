@@ -5,38 +5,45 @@
  * Never throws. Unknown shapes resolve to actionType="unknown".
  */
 
+import { RUNTIME_ACTION_NAMES } from '../../../../shared/aiWorkflows.js';
+
+/** A step as it was stored: one of several shapes, no field certain. */
+type StoredStep = Record<string, unknown>;
+
 export interface NormalizedWorkflowStep {
   stepIndex: number;
-  raw: any;
+  raw: StoredStep;
   type: string;            // outer wrapper type (action / send_message / assign / ...)
   actionType: string;      // canonical action: send_message | ask_question | handoff | mark_priority | ...
-  payload: Record<string, any>;
+  payload: Record<string, unknown>;
   label: string | null;
 }
 
-function pickPayload(step: any): Record<string, any> {
+function pickPayload(step: StoredStep): Record<string, unknown> {
   if (!step || typeof step !== 'object') return {};
-  // Common nesting locations
-  if (step.action && typeof step.action === 'object' && step.action.payload && typeof step.action.payload === 'object') {
-    return { ...step.action.payload };
+  // The editor keeps a step's fields on the action itself; a nested payload wins over them.
+  if (step.action && typeof step.action === 'object') {
+    const { type: _type, action: _action, payload, ...fields } = step.action as StoredStep;
+    return { ...fields, ...(payload && typeof payload === 'object' ? payload : {}) };
   }
   if (step.action_json && typeof step.action_json === 'object') return { ...step.action_json };
   if (step.payload && typeof step.payload === 'object') return { ...step.payload };
   return {};
 }
 
-function canonicalAction(input: string | undefined | null): string {
+function canonicalAction(input: unknown): string {
   const v = String(input || '').toLowerCase().trim();
   if (!v) return 'unknown';
   // Map known synonyms
-  if (v === 'send_message' || v === 'message' || v === 'reply') return 'send_message';
-  if (v === 'ask_question' || v === 'question' || v === 'ask') return 'ask_question';
+  if (v === 'send_message' || v === 'send_ai_message' || v === 'message' || v === 'reply') return 'send_message';
+  if (v === 'ask_question' || v === 'ask_visitor_question' || v === 'question' || v === 'ask') return 'ask_question';
   if (v === 'handoff' || v === 'handoff_to_operator' || v === 'human_handoff') return 'handoff';
   if (v === 'mark_priority' || v === 'set_priority' || v === 'priority') return 'mark_priority';
   if (v === 'add_internal_note' || v === 'internal_note' || v === 'note') return 'add_internal_note';
   if (v === 'add_tag' || v === 'tag') return 'add_tag';
   if (v === 'assign_team' || v === 'assign-team') return 'assign_team';
   if (v === 'assign_operator' || v === 'assign-operator') return 'assign_operator';
+  if (v === 'assign_main_inbox' || v === 'assign-main-inbox') return 'assign_main_inbox';
   if (v === 'assign') return 'assign'; // generic — resolved using payload below
   if (v === 'internal_tool' || v === 'tool' || v === 'tool_call') return 'internal_tool';
   if (v === 'webhook' || v === 'http' || v === 'http_request' || v === 'external_api') return v === 'http_request' ? 'http_request' : v === 'external_api' ? 'external_api' : 'webhook';
@@ -55,12 +62,12 @@ function canonicalAction(input: string | undefined | null): string {
 /**
  * Resolve the canonical action type from a raw step.
  */
-function resolveActionType(step: any): { type: string; actionType: string } {
+function resolveActionType(step: StoredStep): { type: string; actionType: string } {
   if (!step || typeof step !== 'object') return { type: 'unknown', actionType: 'unknown' };
 
   // Shape 1: { type: "action", action: { type: "handoff", payload } }
   if (step.type === 'action' && step.action && typeof step.action === 'object') {
-    return { type: 'action', actionType: canonicalAction(step.action.type || step.action.action) };
+    return { type: 'action', actionType: canonicalAction((step.action as StoredStep).type || (step.action as StoredStep).action) };
   }
 
   // Shape 3: { action_type, action_json }
@@ -100,14 +107,14 @@ function resolveActionType(step: any): { type: string; actionType: string } {
   return { type: 'unknown', actionType: 'unknown' };
 }
 
-function buildPayload(step: any, actionType: string): Record<string, any> {
+function buildPayload(step: StoredStep, actionType: string): Record<string, unknown> {
   const base = pickPayload(step);
 
   // Hoist common per-shape fields into the payload.
   if (typeof step?.message === 'string') base.message = base.message ?? step.message;
   if (typeof step?.question === 'string') base.message = base.message ?? step.question;
   if (step?.translations && typeof step.translations === 'object') {
-    base.translations = { ...(base.translations || {}), ...step.translations };
+    base.translations = { ...((base.translations || {}) as StoredStep), ...step.translations };
   }
   if (typeof step?.continue_ai === 'boolean' && base.continue_ai === undefined) {
     base.continue_ai = step.continue_ai;
@@ -128,11 +135,27 @@ function buildPayload(step: any, actionType: string): Record<string, any> {
   return base;
 }
 
+/** The steps as they are stored: the editor's names become the runtime's. */
+export function stepsToStore<T>(steps: T[]): T[] {
+  return steps.map((step) => {
+    const action = (step as { action?: { type?: unknown } | null } | null)?.action;
+    const name = action && typeof action === 'object' ? RUNTIME_ACTION_NAMES[String(action.type)] : undefined;
+    return name ? { ...step, action: { ...action, type: name } } : step;
+  });
+}
+
+/** A message or question stored under the editor's name (shared/aiWorkflows.ts). */
+export function awaitsSaving(step: NormalizedWorkflowStep): boolean {
+  const raw = step.raw as { type?: unknown; action_type?: unknown; action?: { type?: unknown } | null } | null;
+  return [raw?.type, raw?.action_type, raw?.action?.type]
+    .some((name) => String(name ?? '').toLowerCase().trim() in RUNTIME_ACTION_NAMES);
+}
+
 export function normalizeWorkflowSteps(stepsJson: unknown): NormalizedWorkflowStep[] {
-  let steps: any[] = [];
+  let steps: StoredStep[] = [];
   if (Array.isArray(stepsJson)) steps = stepsJson;
-  else if (stepsJson && typeof stepsJson === 'object' && Array.isArray((stepsJson as any).steps)) {
-    steps = (stepsJson as any).steps;
+  else if (stepsJson && typeof stepsJson === 'object' && Array.isArray((stepsJson as { steps?: StoredStep[] }).steps)) {
+    steps = (stepsJson as { steps?: StoredStep[] }).steps;
   }
   if (!Array.isArray(steps)) steps = [];
 
@@ -149,7 +172,7 @@ export function normalizeWorkflowSteps(stepsJson: unknown): NormalizedWorkflowSt
 }
 
 export function pickStepMessage(
-  payload: Record<string, any>,
+  payload: Record<string, unknown>,
   responseLanguage: string | undefined,
   inputLanguage?: string | undefined,
 ): string | null {

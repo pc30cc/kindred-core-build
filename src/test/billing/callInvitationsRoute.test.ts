@@ -37,6 +37,7 @@ interface RouteLayer {
 interface Chain {
   select(): Chain;
   eq(): Chain;
+  or(): Promise<{ data: unknown[]; error: null }>;
   maybeSingle(): Promise<{ data: unknown; error: null }>;
 }
 
@@ -64,6 +65,8 @@ const sbMock = {
     const chain: Chain = {
       select: () => chain,
       eq: () => chain,
+      // role_permissions: this workspace set nothing.
+      or: async () => ({ data: [], error: null }),
       maybeSingle: async () => ({ data: memberRow, error: null }),
     };
     return chain;
@@ -105,12 +108,17 @@ vi.mock("../../../server/services/calls/invitations.js", () => ({
   INVITE_TTL_MAX_SECONDS: 300,
 }));
 
-const { concurrency } = vi.hoisted(() => ({
+const { concurrency, minutes } = vi.hoisted(() => ({
   concurrency: { decision: { allowed: true, limit: -1 } as Record<string, unknown> },
+  minutes: { decision: { allowed: true, limit: -1 } as Record<string, unknown> },
 }));
 vi.mock("../../../server/services/calls/concurrencyLimit.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../server/services/calls/concurrencyLimit.js")>()),
   checkPlanConcurrencyCeiling: async () => concurrency.decision,
+}));
+vi.mock("../../../server/services/calls/monthlyMinutesLimit.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../server/services/calls/monthlyMinutesLimit.js")>()),
+  checkPlanMonthlyMinutesCeiling: async () => minutes.decision,
 }));
 
 import { callInvitationsRouter } from "../../../server/routes/callInvitations";
@@ -166,6 +174,7 @@ describe("callInvitations POST / — composed plan+runtime gate", () => {
     state.effective = { ...allEffective };
     state.createCalled = false;
     concurrency.decision = { allowed: true, limit: -1 };
+    minutes.decision = { allowed: true, limit: -1 };
     createInvitationMock.mockReset();
     createInvitationMock.mockImplementation(async () => {
       state.createCalled = true;
@@ -241,6 +250,38 @@ describe("callInvitations POST / — composed plan+runtime gate", () => {
     await handler(req, res, () => {});
     expect(get().statusCode).toBe(429);
     expect(get().jsonBody).toMatchObject({ error: "plan_limit_reached", capability: "max_concurrent_calls", limit: 2, used: 2 });
+    expect(createInvitationMock).not.toHaveBeenCalled();
+  });
+
+  it("an invitation is a new call: with the month's minutes used up it is refused (429), as /api/calls/create refuses", async () => {
+    minutes.decision = { allowed: false, reason: "plan_limit_reached", limit: 100, used: 140, plan: "small" };
+    const handler = getHandler("post", "/");
+    const { req, res, get } = makeReqRes({
+      workspace_id: WS, conversation_id: CONV, channel: "audio",
+    });
+    await handler(req, res, () => {});
+    expect(get().statusCode).toBe(429);
+    expect(get().jsonBody).toMatchObject({
+      error: "plan_limit_reached", capability: "max_call_minutes_per_month", limit: 100, used: 140, upgrade_required: true,
+    });
+    expect(createInvitationMock).not.toHaveBeenCalled();
+  });
+
+  it("a plan or a limit that could not be read is a 503 to try again, never an upgrade", async () => {
+    const handler = getHandler("post", "/");
+    const answer = async () => {
+      const { req, res, get } = makeReqRes({ workspace_id: WS, conversation_id: CONV, channel: "audio" });
+      await handler(req, res, () => {});
+      return [get().statusCode, get().jsonBody?.error];
+    };
+    state.effective = { ...allEffective, voice_enabled: false, unreadable: true };
+    expect(await answer()).toEqual([503, "entitlement_status_unavailable"]);
+    state.effective = { ...allEffective };
+    concurrency.decision = { allowed: false, reason: "usage_unavailable" };
+    expect(await answer()).toEqual([503, "usage_unavailable"]);
+    concurrency.decision = { allowed: true, limit: -1 };
+    minutes.decision = { allowed: false, reason: "usage_unavailable" };
+    expect(await answer()).toEqual([503, "usage_unavailable"]);
     expect(createInvitationMock).not.toHaveBeenCalled();
   });
 

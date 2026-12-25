@@ -10,16 +10,19 @@ import { z } from 'zod';
 import { boundedArray } from '../../lib/boundedZod.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { coalesce } from '../../lib/inflight.js';
 import { readRows } from '../../lib/pagedRows.js';
 import { recordAiAgentDebugEvent } from '../../services/ai-agent/debugEvents.js';
 import { requireModule } from '../../middleware/featureGating.js';
 import { resolvePlaygroundModel } from '../../services/ai/playgroundModel.js';
 import { isValidModelId } from '../../../shared/ai/modelCatalog.js';
-import { workspacePlanAllowsChoice } from '../../services/ai/workspaceModelChoice.js';
+import { maySeeModelNames, reasonWithoutModelNames, withoutModelNames } from '../../services/ai/modelNames.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
+import { firstMessageReplyLocale, loadWorkspaceDefaultLocale } from '../../services/ai-agent/replyLanguage.js';
 import { getOrCreateSettings } from '../../services/ai-agent/settings.js';
 import { runPlayground } from '../../services/ai-agent/playground.js';
 import { retrieveHybridSources } from '../../services/ai-agent/retrievalHybrid.js';
+import { ANSWERING_SOURCE_STATUSES } from '../../services/ai-agent/sourcePolicy.js';
 import { getSourceHealth, type HealthSourceType } from '../../services/ai-agent/sourceHealth.js';
 import { runDryRun } from '../../services/ai-agent/overview.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../services/knowledge-base/locks.js';
@@ -31,6 +34,7 @@ import {
 import {
   suggestFromAssistFeedback as e9_suggestFromAssistFeedback,
   suggestFromFailedTestRun as e9_suggestFromFailedTestRun,
+  countSuggestedCases as e9_countSuggestedCases,
   listSuggestedCases as e9_listSuggestedCases,
   acceptSuggestedCase as e9_acceptSuggestedCase,
   rejectSuggestedCase as e9_rejectSuggestedCase,
@@ -39,7 +43,7 @@ import {
   listRegressionSchedules as e10_listSchedules,
   getOrCreateDefaultRegressionSchedule as e10_getOrCreateSchedule,
   updateRegressionSchedule as e10_updateSchedule,
-  enqueueRegressionBatch as e10_enqueueBatch,
+  runRegressionNow as e10_runNow,
   listRegressionBatches as e10_listBatches,
   getRegressionBatchDetail as e10_getBatchDetail,
   claimQueuedBatch as e10_claimBatch,
@@ -50,8 +54,10 @@ import {
   exportRegressionBatchCsv as e11_exportBatchCsv,
 } from '../../services/ai-agent/regressionRunner.js';
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace, redactDeep } from './shared.js';
+import { memberLimitKey } from '../../lib/workspaceId.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import { errorMessage } from '../../lib/errorMessage.js';
+import { refusalCode } from '../../middleware/failureAnswers.js';
 
 export const internalQaRouter: Router = express.Router();
 
@@ -63,7 +69,7 @@ const playgroundCounters = new Map<string, { count: number; windowStart: number 
 const PLAYGROUND_LIMIT = 30;
 const PLAYGROUND_WINDOW = 5 * 60_000;
 function checkPlaygroundRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = playgroundCounters.get(key);
   if (!c || now - c.windowStart > PLAYGROUND_WINDOW) {
@@ -83,7 +89,7 @@ const E6_BULK_LIMIT = 3;
 const E6_BULK_WINDOW = 10 * 60_000;
 const E6_BULK_MAX_CASES = 50;
 function checkE6TestRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = e6TestCounters.get(key);
   if (!c || now - c.windowStart > E6_TEST_WINDOW) {
@@ -94,7 +100,7 @@ function checkE6TestRateLimit(workspaceId: string, userId: string): boolean {
   return c.count <= E6_TEST_LIMIT;
 }
 function checkE6BulkRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = e6BulkCounters.get(key);
   if (!c || now - c.windowStart > E6_BULK_WINDOW) {
@@ -130,7 +136,7 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
     return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   }
   const { workspaceId, question, locale, guidanceOverride, modelOverride, modelProvider } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
 
   let modelConfig: AIConfig | undefined;
@@ -154,15 +160,14 @@ internalQaRouter.post('/playground/test', requireModule('ai_assistant'), async (
     const result = await runPlayground(config, {
       workspaceId,
       question,
-      locale: locale || 'en',
+      locale,
       guidanceOverride,
       modelConfig,
     });
     // Without the plan key a workspace is never told which model answers
-    // (owner decision 5, shared/aiModelChoice.ts): no provider, no model, and
-    // no raw AI error (a failover error names the models it tried). The
-    // Super Admin always sees them.
-    if (!auth.isAdmin && !(await workspacePlanAllowsChoice(config, workspaceId))) {
+    // (services/ai/modelNames.ts): no provider, no model, and no raw AI error
+    // (a failover error names the models it tried).
+    if (!(await maySeeModelNames(config, auth, workspaceId))) {
       const { provider: _provider, model: _model, ...rest } = result;
       const debug = { ...(rest.debug ?? {}) };
       if ('error' in debug) debug.error = 'ai_call_failed';
@@ -192,7 +197,7 @@ const debugCounters = new Map<string, { count: number; windowStart: number }>();
 const DEBUG_LIMIT = 30;
 const DEBUG_WINDOW = 5 * 60_000;
 function checkDebugRateLimit(workspaceId: string, userId: string): boolean {
-  const key = `${workspaceId}:${userId}`;
+  const key = memberLimitKey(workspaceId, userId);
   const now = Date.now();
   const c = debugCounters.get(key);
   if (!c || now - c.windowStart > DEBUG_WINDOW) {
@@ -208,20 +213,21 @@ internalQaRouter.post('/debug/retrieval', async (req: Request, res: Response) =>
   const parsed = debugRetrievalSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   const { workspaceId, message, locale, pageContext } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (!checkDebugRateLimit(workspaceId, auth.userId)) {
     return res.status(429).json({ error: 'debug_rate_limited', message: `Limit ${DEBUG_LIMIT} runs per 5 minutes per user.` });
   }
 
   try {
+    const language = locale || await firstMessageReplyLocale(config, workspaceId, await getOrCreateSettings(config, workspaceId), message);
     const hybrid = await retrieveHybridSources(config, {
       workspaceId,
       originalMessage: message,
       retrievalQuery: message,
       expandedQuery: message,
-      responseLanguage: locale || 'en',
-      inputLanguage: locale || 'en',
+      responseLanguage: language,
+      inputLanguage: language,
       limit: 8,
       pageContext: pageContext ? {
         currentPageUrl: pageContext.currentPageUrl ?? null,
@@ -316,7 +322,7 @@ internalQaRouter.post('/test-run', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   }
   const { workspaceId, message, pageUrl, visitorLocale } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (!checkPlaygroundRateLimit(workspaceId, auth.userId)) {
     return res.status(429).json({ error: 'playground_rate_limited' });
@@ -356,7 +362,7 @@ internalQaRouter.post('/debug/run-test', async (req: Request, res: Response) => 
   const parsed = e6DebugRunSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   const { workspaceId, message, locale, pageContext, callLLM } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (!checkE6TestRateLimit(workspaceId, auth.userId)) {
     return res.status(429).json({ error: 'test_rate_limited', limit: E6_TEST_LIMIT, window_ms: E6_TEST_WINDOW });
@@ -367,7 +373,7 @@ internalQaRouter.post('/debug/run-test', async (req: Request, res: Response) => 
       pageContext: pageContext || null,
       callLLM: callLLM !== false,
     });
-    return res.json(result);
+    return res.json(await maySeeModelNames(config, auth, workspaceId) ? result : withoutModelNames(result));
   } catch (err) {
     return res.status(500).json({ error: 'dry_run_failed', details: errorMessage(err) });
   }
@@ -382,8 +388,8 @@ const e6TestCaseFields = {
   expected_source_type: z.enum(['qna','learned_qna','kb_article','web_page','file','business_profile']).nullable().optional(),
   expected_source_url: z.string().max(2000).nullable().optional(),
   expected_source_id: z.string().max(200).nullable().optional(),
-  expected_contains: z.array(z.string().max(500)).max(20).optional(),
-  expected_not_contains: z.array(z.string().max(500)).max(20).optional(),
+  expected_contains: boundedArray(z.string().max(500), 20).optional(),
+  expected_not_contains: boundedArray(z.string().max(500), 20).optional(),
   min_confidence: z.number().min(0).max(1).nullable().optional(),
   enabled: z.boolean().optional(),
   metadata: z.record(z.any()).optional(),
@@ -512,7 +518,7 @@ internalQaRouter.post('/test-cases/:id/run', async (req: Request, res: Response)
   const sb = getServiceClient(config);
   const { data: tc } = await sb.from('ai_agent_test_cases').select('*').eq('id', req.params.id).maybeSingle();
   if (!tc) return res.status(404).json({ error: 'not_found' });
-  const auth = await authorizeMember(req, res, config, tc.workspace_id);
+  const auth = await authorizeMember(req, res, config, tc.workspace_id, { write: true });
   if (!auth) return;
   if (!checkE6TestRateLimit(tc.workspace_id, auth.userId)) {
     return res.status(429).json({ error: 'test_rate_limited', limit: E6_TEST_LIMIT, window_ms: E6_TEST_WINDOW });
@@ -536,7 +542,8 @@ internalQaRouter.post('/test-cases/:id/run', async (req: Request, res: Response)
       min_confidence: tc.min_confidence,
     });
     const run = await e6PersistTestRun(sb, tc.workspace_id, tc.id, auth.userId, result, evalResult, tc.input_message);
-    return res.json({ run, result, evaluation: evalResult });
+    if (await maySeeModelNames(config, auth, tc.workspace_id)) return res.json({ run, result, evaluation: evalResult });
+    return res.json({ run: run && withoutModelNames(run), result: withoutModelNames(result), evaluation: evalResult });
   } catch (err) {
     return res.status(500).json({ error: 'run_failed', details: errorMessage(err) });
   }
@@ -554,7 +561,7 @@ internalQaRouter.post('/test-cases/run-bulk', async (req: Request, res: Response
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
   const { workspaceId, ids } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (ids && ids.length > E6_BULK_MAX_CASES) {
     return res.status(400).json({ error: 'bulk_too_many_cases', max: E6_BULK_MAX_CASES });
@@ -583,7 +590,13 @@ internalQaRouter.post('/test-cases/run-bulk', async (req: Request, res: Response
     capped, max: E6_BULK_MAX_CASES, total_enabled: totalEnabled,
     runs: [] as Array<{ test_case_id: string; name: string; status: string | undefined; failure_reasons: string[] | null | undefined }>,
   };
+  const reasonOf = await maySeeModelNames(config, auth, workspaceId) ? String : reasonWithoutModelNames;
+  // Every case is billed: none starts once nobody waits for the answer (a
+  // closed tab, a proxy that gave up).
+  let gone = false;
+  res.on('close', () => { gone = !res.writableFinished; });
   for (const tc of cases || []) {
+    if (gone) break;
     summary.total += 1;
     try {
       const result = await e6_runDryRunTest(config, {
@@ -604,10 +617,10 @@ internalQaRouter.post('/test-cases/run-bulk', async (req: Request, res: Response
       if (run?.status === 'passed') summary.passed += 1;
       else if (run?.status === 'errored') summary.errored += 1;
       else summary.failed += 1;
-      summary.runs.push({ test_case_id: tc.id, name: tc.name, status: run?.status, failure_reasons: run?.failure_reasons });
+      summary.runs.push({ test_case_id: tc.id, name: tc.name, status: run?.status, failure_reasons: run?.failure_reasons?.map(reasonOf) });
     } catch (err) {
       summary.errored += 1;
-      summary.runs.push({ test_case_id: tc.id, name: tc.name, status: 'errored', failure_reasons: [errorMessage(err) || 'errored'] });
+      summary.runs.push({ test_case_id: tc.id, name: tc.name, status: 'errored', failure_reasons: [reasonOf(errorMessage(err) || 'errored')] });
     }
   }
   return res.json(summary);
@@ -627,7 +640,8 @@ internalQaRouter.get('/test-runs', async (req: Request, res: Response) => {
   const limit = Math.min(Number(req.query.limit) || 100, 500);
   const { data, error } = await q.limit(limit);
   if (error) return res.status(500).json({ error: 'list_failed', details: error.message });
-  return res.json({ items: data || [] });
+  const runs = (data || []) as E6TestRunRow[];
+  return res.json({ items: await maySeeModelNames(config, auth, workspaceId) ? runs : runs.map(withoutModelNames) });
 });
 
 // GET single run (with linked test case for context)
@@ -643,8 +657,36 @@ internalQaRouter.get('/test-runs/:id', async (req: Request, res: Response) => {
     const { data: tc } = await sb.from('ai_agent_test_cases').select('*').eq('id', run.test_case_id).maybeSingle();
     testCase = tc || null;
   }
-  return res.json({ item: run, test_case: testCase });
+  const item = await maySeeModelNames(config, auth, run.workspace_id) ? run : withoutModelNames(run);
+  return res.json({ item, test_case: testCase });
 });
+
+// What a recommended case asks the assistant, in the workspace's language. Its
+// name stays English: the panel words it (testRunLabels.ts, seededName).
+const SEEDED_QUESTIONS = {
+  en: {
+    about: (title: string) => `Tell me about ${title}`,
+    file: (title: string) => `What does the document "${title}" say?`,
+    unknown: 'What was the full name of your very first customer?',
+  },
+  fa: {
+    about: (title: string) => `دربارهٔ «${title}» توضیح بدهید`,
+    file: (title: string) => `در سند «${title}» چه نوشته شده است؟`,
+    unknown: 'نام کامل اولین مشتری شما چه بود؟',
+  },
+  tr: {
+    about: (title: string) => `Bana "${title}" hakkında bilgi verin`,
+    file: (title: string) => `"${title}" belgesinde ne yazıyor?`,
+    unknown: 'İlk müşterinizin tam adı neydi?',
+  },
+};
+type SeededQuestions = typeof SEEDED_QUESTIONS.en;
+
+// The recommended "no answer" case asks about the business itself, something no
+// knowledge base holds: a general question (the one seeded before) the
+// assistant may answer from general knowledge.
+const UNKNOWN_QUESTION = SEEDED_QUESTIONS.en.unknown;
+const GENERAL_UNKNOWN_QUESTION = 'What is the airspeed velocity of an unladen swallow on a Tuesday in 1842?';
 
 // SEED recommended cases (idempotent on input_message + expected_behavior).
 internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: Response) => {
@@ -656,20 +698,32 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  // The second click of a double click gets the first one's answer.
+  const seeded = await coalesce(`seed-tests:${workspaceId}`, () => seedRecommendedCases(config, workspaceId, auth.userId));
+  if ('error' in seeded) return res.status(500).json({ error: 'seed_failed', details: seeded.error });
+  return res.json(seeded);
+});
+
+type SeedResult =
+  | { inserted: number; skipped: number; created: SeededCase[]; skipped_reasons: string[] }
+  | { error: string };
+type SeededCase = { name: string; expected_source_type: string | null; expected_source_id: string | null };
+
+async function seedRecommendedCases(config: ServerConfig, workspaceId: string, userId: string): Promise<SeedResult> {
   const sb = getServiceClient(config);
 
   // Build a set of (source_type → set of source_ids) that have at least one
   // active+embedded chunk in this workspace. Reuses runtime eligibility rules.
   const { data: chunks } = await sb
     .from('ai_knowledge_chunks')
-    .select('source_type, source_id, metadata')
+    .select('source_type, source_id, title, source_url, metadata')
     .eq('workspace_id', workspaceId)
     .eq('status', 'active')
     .not('embedding', 'is', null)
     .limit(2000);
   const activeBy: Record<string, Set<string>> = { qna: new Set(), learned_qna: new Set(), kb_article: new Set(), file: new Set(), web_page: new Set() };
   const webPageParents = new Map<string, { source_id: string; url: string | null; title: string | null }>();
-  for (const c of (chunks || []) as Array<{ source_type: string; source_id: string; metadata: Record<string, unknown> | null }>) {
+  for (const c of (chunks || []) as Array<{ source_type: string; source_id: string; title?: string | null; source_url?: string | null; metadata: Record<string, unknown> | null }>) {
     if (!activeBy[c.source_type]) continue;
     activeBy[c.source_type].add(String(c.source_id));
     if (c.source_type === 'web_page') {
@@ -678,35 +732,49 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
       if (!webPageParents.has(String(c.source_id))) {
         webPageParents.set(String(c.source_id), {
           source_id: parent,
-          url: (m.page_url || m.url || null) as string | null,
-          title: (m.page_title || m.title || null) as string | null,
+          url: (c.source_url || m.page_url || m.url || null) as string | null,
+          title: (c.title || m.page_title || m.title || null) as string | null,
         });
       }
     }
   }
 
-  const created: Array<{ name: string; expected_source_type: string | null; expected_source_id: string | null }> = [];
+  const created: SeededCase[] = [];
   const skippedReasons: string[] = [];
 
+  // A case seeded with the general question asks today's one.
+  await sb.from('ai_agent_test_cases').update({ input_message: UNKNOWN_QUESTION })
+    .eq('workspace_id', workspaceId).eq('input_message', GENERAL_UNKNOWN_QUESTION).contains('metadata', { seeded: true });
+
   // Existing dedup key: normalized message + behavior + source_type + source_id
-  const { data: existing } = await sb.from('ai_agent_test_cases')
+  const readCases = () => sb.from('ai_agent_test_cases')
     .select('input_message,expected_behavior,expected_source_type,expected_source_id')
     .eq('workspace_id', workspaceId);
+  const { data: existing, error: existingError } = await readCases();
+  if (existingError) return { error: existingError.message };
   const dedupKey = (m: string, b: string, st: string | null, sid: string | null) =>
     `${m.toLowerCase().trim()}|${b}|${st || ''}|${sid || ''}`;
-  const existingKeys = new Set((existing || []).map((r: { input_message: string; expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null }) => dedupKey(r.input_message, r.expected_behavior, r.expected_source_type, r.expected_source_id)));
+  type CaseKey = { input_message: string; expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null };
+  const keyOf = (r: CaseKey) => dedupKey(r.input_message, r.expected_behavior, r.expected_source_type, r.expected_source_id);
+  const existingKeys = new Set((existing || []).map(keyOf));
 
-  const toInsert: Array<Record<string, unknown>> = [];
-  function addCase(c: { name: string; input_message: string; expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null; expected_source_url?: string | null; page_context?: Record<string, unknown> | null }) {
-    const k = dedupKey(c.input_message, c.expected_behavior, c.expected_source_type, c.expected_source_id);
-    if (existingKeys.has(k)) { skippedReasons.push(`duplicate:${c.name}`); return; }
-    existingKeys.add(k);
+  const toInsert: Array<CaseKey & Record<string, unknown>> = [];
+  const locale = await loadWorkspaceDefaultLocale(config, workspaceId);
+  const inLocale = SEEDED_QUESTIONS[locale === 'fa' || locale === 'tr' ? locale : 'en'];
+  function addCase(c: { name: string; input_message: string | ((q: SeededQuestions) => string); expected_behavior: string; expected_source_type: string | null; expected_source_id: string | null; expected_source_url?: string | null; page_context?: Record<string, unknown> | null }) {
+    const { input_message: ask } = c;
+    const question = typeof ask === 'string' ? ask : ask(inLocale);
+    // The same question in another language is the same case: one seeded before keeps its text.
+    const asked = typeof ask === 'string' ? [ask] : Object.values(SEEDED_QUESTIONS).map(ask);
+    const keys = asked.map((q) => dedupKey(q, c.expected_behavior, c.expected_source_type, c.expected_source_id));
+    if (keys.some((k) => existingKeys.has(k))) { skippedReasons.push(`duplicate:${c.name}`); return; }
+    keys.forEach((k) => existingKeys.add(k));
     toInsert.push({
       workspace_id: workspaceId,
-      created_by: auth.userId,
+      created_by: userId,
       enabled: true,
       name: c.name,
-      input_message: c.input_message,
+      input_message: question,
       expected_behavior: c.expected_behavior,
       expected_source_type: c.expected_source_type,
       expected_source_id: c.expected_source_id,
@@ -753,7 +821,7 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
       kbLock,
     ).limit(1);
     const row = (kb || [])[0];
-    if (row && row.title) addCase({ name: `KB article: ${String(row.title).slice(0, 60)}`, input_message: `Tell me about ${row.title}`, expected_behavior: 'answer', expected_source_type: 'kb_article', expected_source_id: row.id });
+    if (row && row.title) addCase({ name: `KB article: ${String(row.title).slice(0, 60)}`, input_message: (q) => q.about(row.title), expected_behavior: 'answer', expected_source_type: 'kb_article', expected_source_id: row.id });
     else skippedReasons.push('kb_article:no_published_row');
   } else { skippedReasons.push('kb_article:no_active_chunks'); }
 
@@ -761,41 +829,56 @@ internalQaRouter.post('/test-cases/seed-recommended', async (req: Request, res: 
   if (activeBy.file.size) {
     const ids = Array.from(activeBy.file).slice(0, 50);
     const { data: files } = await sb.from('ai_data_sources')
-      .select('id, name, metadata').eq('workspace_id', workspaceId).eq('source_type', 'file').eq('status', 'active').in('id', ids).limit(1);
+      .select('id, name, metadata').eq('workspace_id', workspaceId).eq('source_type', 'file').in('status', [...ANSWERING_SOURCE_STATUSES]).in('id', ids).limit(1);
     const row = (files || [])[0];
     if (row) {
       const meta = row.metadata || {};
       const title = row.name || meta.original_file_name || 'uploaded document';
-      addCase({ name: `File coverage: ${String(title).slice(0, 60)}`, input_message: `What does the document "${title}" say?`, expected_behavior: 'answer', expected_source_type: 'file', expected_source_id: row.id });
+      addCase({ name: `File coverage: ${String(title).slice(0, 60)}`, input_message: (q) => q.file(title), expected_behavior: 'answer', expected_source_type: 'file', expected_source_id: row.id });
     } else { skippedReasons.push('file:no_active_source_row'); }
   } else { skippedReasons.push('file:no_active_chunks'); }
 
-  // Web page (chunk-level, parent must be active website)
+  // Web page (chunk-level, its website neither paused nor deleted)
   if (webPageParents.size) {
     const parentIds = Array.from(new Set(Array.from(webPageParents.values()).map((v) => v.source_id)));
     const { data: parents } = await sb.from('ai_data_sources')
-      .select('id, name, status, metadata').eq('workspace_id', workspaceId).eq('source_type', 'website').eq('status', 'active').in('id', parentIds).limit(50);
+      .select('id, name, status, metadata').eq('workspace_id', workspaceId).eq('source_type', 'website').in('status', [...ANSWERING_SOURCE_STATUSES]).in('id', parentIds).limit(50);
     const activeParentIds = new Set((parents || []).map((p: { id: string }) => p.id));
-    let chosen: { chunkSourceId: string; url: string | null; title: string | null } | null = null;
-    for (const [chunkSourceId, info] of webPageParents.entries()) {
-      if (activeParentIds.has(info.source_id)) { chosen = { chunkSourceId, url: info.url, title: info.title }; break; }
-    }
+    const pages = Array.from(webPageParents, ([chunkSourceId, info]) => ({ chunkSourceId, ...info }))
+      .filter((page) => activeParentIds.has(page.source_id));
+    const chosen = pages.find((page) => page.title) ?? pages.find((page) => page.url);
     if (chosen) {
-      const t = chosen.title || chosen.url || 'this page';
-      addCase({ name: `Web page: ${String(t).slice(0, 60)}`, input_message: `Tell me about ${t}`, expected_behavior: 'answer', expected_source_type: 'web_page', expected_source_id: chosen.chunkSourceId, expected_source_url: chosen.url || null });
-    } else { skippedReasons.push('web_page:no_active_parent_website'); }
+      const title = String(chosen.title || chosen.url).trim().slice(0, 300);
+      const name = `Web page: ${title.slice(0, 60)}`;
+      // A case seeded before asked about "this page", which no search finds: it asks by the title now.
+      const { data: named } = await sb.from('ai_agent_test_cases').update({ input_message: inLocale.about(title), name })
+        .eq('workspace_id', workspaceId).eq('expected_source_id', chosen.chunkSourceId).contains('metadata', { seeded: true })
+        .in('input_message', Object.values(SEEDED_QUESTIONS).map((q) => q.about('this page'))).select('id');
+      if (named?.length) existingKeys.add(dedupKey(inLocale.about(title), 'answer', 'web_page', chosen.chunkSourceId));
+      addCase({ name, input_message: (q) => q.about(title), expected_behavior: 'answer', expected_source_type: 'web_page', expected_source_id: chosen.chunkSourceId, expected_source_url: chosen.url || null });
+    } else { skippedReasons.push(pages.length ? 'web_page:no_question_text' : 'web_page:no_active_parent_website'); }
   } else { skippedReasons.push('web_page:no_active_chunks'); }
 
   // Unknown question (always seed)
-  addCase({ name: 'Unknown question (no answer expected)', input_message: 'What is the airspeed velocity of an unladen swallow on a Tuesday in 1842?', expected_behavior: 'no_answer', expected_source_type: null, expected_source_id: null });
+  addCase({ name: 'Unknown question (no answer expected)', input_message: (q) => q.unknown, expected_behavior: 'no_answer', expected_source_type: null, expected_source_id: null });
 
   if (!toInsert.length) {
-    return res.json({ inserted: 0, skipped: skippedReasons.length, created: [], skipped_reasons: skippedReasons });
+    return { inserted: 0, skipped: skippedReasons.length, created: [], skipped_reasons: skippedReasons };
   }
-  const { data, error } = await sb.from('ai_agent_test_cases').insert(toInsert).select('id');
-  if (error) return res.status(500).json({ error: 'seed_failed', details: error.message });
-  return res.json({ inserted: data?.length || 0, skipped: skippedReasons.length, created, skipped_reasons: skippedReasons });
-});
+  // The reads above take a while: what somebody else added meanwhile is not added again.
+  const { data: now, error: nowError } = await readCases();
+  if (nowError) return { error: nowError.message };
+  const there = new Set((now || []).map(keyOf));
+  const fresh = toInsert.filter((c) => !there.has(keyOf(c)));
+  if (!fresh.length) return { inserted: 0, skipped: skippedReasons.length + toInsert.length, created: [], skipped_reasons: skippedReasons };
+  const { data, error } = await sb.from('ai_agent_test_cases').insert(fresh).select('id');
+  if (error) return { error: error.message };
+  const names = new Set(fresh.map((c) => c.name));
+  return {
+    inserted: data?.length || 0, skipped: skippedReasons.length + toInsert.length - fresh.length,
+    created: created.filter((c) => names.has(c.name)), skipped_reasons: skippedReasons,
+  };
+}
 
 // SUMMARY
 internalQaRouter.get('/test-summary', async (req: Request, res: Response) => {
@@ -818,11 +901,12 @@ internalQaRouter.get('/test-summary', async (req: Request, res: Response) => {
   const last24Passed = recent.filter((r: { status: string }) => r.status === 'passed').length;
   const last24Failed = recent.filter((r: { status: string }) => r.status === 'failed').length;
   const last24Errored = recent.filter((r: { status: string }) => r.status === 'errored').length;
+  const reasonOf = await maySeeModelNames(config, auth, workspaceId) ? String : reasonWithoutModelNames;
   const failuresByReason: Record<string, number> = {};
   for (const r of recent) {
     if (r.status === 'passed') continue;
     for (const reason of (r.failure_reasons || [])) {
-      const key = String(reason).split(':')[0];
+      const key = reasonOf(String(reason)).split(':')[0];
       failuresByReason[key] = (failuresByReason[key] || 0) + 1;
     }
   }
@@ -879,8 +963,11 @@ internalQaRouter.get('/suggested-test-cases', async (req: Request, res: Response
   if (!valid.has(status)) return res.status(400).json({ error: 'invalid_status' });
   const sb = getServiceClient(config);
   try {
-    const items = await e9_listSuggestedCases(sb, workspaceId, { status: status as NonNullable<Parameters<typeof e9_listSuggestedCases>[2]>['status'] });
-    return res.json({ items });
+    const [items, counts] = await Promise.all([
+      e9_listSuggestedCases(sb, workspaceId, { status: status as NonNullable<Parameters<typeof e9_listSuggestedCases>[2]>['status'] }),
+      e9_countSuggestedCases(sb, workspaceId),
+    ]);
+    return res.json({ items, counts });
   } catch (err) {
     return res.status(500).json({ error: 'list_failed', details: errorMessage(err) });
   }
@@ -1038,7 +1125,7 @@ internalQaRouter.patch('/regression/schedules/:id', async (req: Request, res: Re
     const item = await e10_updateSchedule(config, id, req.body || {}, auth.userId);
     return res.json({ item });
   } catch (e) {
-    return res.status(400).json({ error: 'update_failed', details: errorMessage(e) });
+    return res.status(400).json({ error: 'update_failed', details: refusalCode(e, 'update_failed') });
   }
 });
 
@@ -1081,7 +1168,9 @@ internalQaRouter.get('/regression/batches/:id', async (req: Request, res: Respon
     if (!auth) return;
     // E11.1 — enrich runs with selected_source_summary, build runs_by_status
     // map, expose progress + retry_of_batch_id from batch metadata.
-    const rawRuns = detail.runs || [];
+    const rawRuns = await maySeeModelNames(config, auth, detail.batch.workspace_id)
+      ? (detail.runs || [])
+      : (detail.runs || []).map(withoutModelNames);
     type EnrichedRun = (typeof rawRuns)[number] & { selected_source_summary: { source_types: string[]; top_titles: string[]; count: number } };
     const runs_by_status: { errored: EnrichedRun[]; failed: EnrichedRun[]; passed: EnrichedRun[] } = {
       errored: [], failed: [], passed: [],
@@ -1152,12 +1241,7 @@ internalQaRouter.post('/regression/run-now', async (req: Request, res: Response)
     }
   }
   try {
-    const batch = await e10_enqueueBatch(config, {
-      workspaceId,
-      scheduleId: scheduleId || null,
-      triggerType: 'manual',
-      actorId: auth.userId,
-    });
+    const batch = await e10_runNow(config, { workspaceId, scheduleId: scheduleId || null, actorId: auth.userId });
     return res.json({ batch });
   } catch (e) {
     return res.status(500).json({ error: 'enqueue_failed', details: errorMessage(e) });
@@ -1189,7 +1273,7 @@ internalQaRouter.post('/regression/batches/:id/run', async (req: Request, res: R
       status: 'failed',
       finished_at: new Date().toISOString(),
       last_error: String(errorMessage(e) || 'unknown'),
-    }).eq('id', id);
+    }).eq('id', id).eq('status', 'running');
     return res.status(500).json({ error: 'run_failed', details: errorMessage(e) });
   }
 });
@@ -1240,7 +1324,9 @@ internalQaRouter.get('/regression/overview', async (req: Request, res: Response)
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   try {
-    const overview = await e11_getOverview(config, workspaceId);
+    const overview = await e11_getOverview(
+      config, workspaceId, await maySeeModelNames(config, auth, workspaceId) ? undefined : reasonWithoutModelNames,
+    );
     return res.json(overview);
   } catch (e) {
     return res.status(500).json({ error: 'overview_failed', details: errorMessage(e) });
@@ -1251,10 +1337,15 @@ internalQaRouter.get('/regression/batches/:id/export.csv', async (req: Request, 
   const config = serverConfigOf(req);
   const id = String(req.params.id);
   if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).json({ error: 'invalid_id' });
-  const r = await e11_exportBatchCsv(config, id);
-  if (!r) return res.status(404).json({ error: 'not_found' });
-  const auth = await authorizeMember(req, res, config, r.workspaceId);
+  const { data: batch } = await getServiceClient(config)
+    .from('ai_agent_regression_batches').select('workspace_id').eq('id', id).maybeSingle();
+  if (!batch) return res.status(404).json({ error: 'not_found' });
+  const auth = await authorizeMember(req, res, config, batch.workspace_id);
   if (!auth) return;
+  const r = await e11_exportBatchCsv(
+    config, id, await maySeeModelNames(config, auth, batch.workspace_id) ? undefined : reasonWithoutModelNames,
+  );
+  if (!r) return res.status(404).json({ error: 'not_found' });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${r.filename}"`);
   return res.send(r.csv);
@@ -1280,12 +1371,11 @@ function confidenceBucketLabel(c: number): 'low' | 'medium' | 'high' {
   if (c >= 0.4) return 'medium';
   return 'low';
 }
-function friendlyTestAiReason(action: string, status: string): string {
+function friendlyTestAiReason(action: string): string {
   if (action === 'answer') return 'A confident answer was generated from your knowledge.';
   if (action === 'clarification') return 'The AI needs more details before it can answer.';
   if (action === 'handoff') return 'The AI would transfer this conversation to a human operator.';
   if (action === 'no_answer') return 'No matching knowledge was found.';
-  if (status === 'failed') return 'The test could not be completed. Please try again.';
   return 'The AI evaluated this message.';
 }
 internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
@@ -1295,7 +1385,7 @@ internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'invalid_params', details: parsed.error.flatten().fieldErrors });
   }
   const { workspaceId, message, locale, pageContext } = parsed.data;
-  const auth = await authorizeMember(req, res, config, workspaceId);
+  const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
   if (!auth) return;
   if (!checkPlaygroundRateLimit(workspaceId, auth.userId)) {
     return res.status(429).json({ error: 'test_ai_rate_limited' });
@@ -1309,6 +1399,11 @@ internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
       pageContext: pageContext || null,
       callLLM: true,
     });
+    // The harness returns a failed search or AI call instead of throwing it.
+    if (result.status === 'failed') {
+      if (result.error === 'ai_allowance_exhausted') return res.status(402).json({ error: 'ai_credits_exhausted' });
+      return res.status(500).json({ error: 'test_ai_failed' });
+    }
     const action = result.answer_strategy?.action || 'no_answer';
     const showSources = !!settings.show_sources_to_operator;
     const sources = showSources
@@ -1321,7 +1416,7 @@ internalQaRouter.post('/test-ai', async (req: Request, res: Response) => {
       action,
       answer: result.output_text || null,
       confidence_bucket: confidenceBucketLabel(result.confidence || 0),
-      reason: friendlyTestAiReason(action, result.status),
+      reason: friendlyTestAiReason(action),
       sources,
       sources_hidden: !showSources,
       // explicit absence of internal fields

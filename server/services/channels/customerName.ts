@@ -18,6 +18,11 @@ export function messengerName(name: string | null, username: string | null): str
   return name || (username ? `@${username}` : null);
 }
 
+/** Whether the contact has no name of its own: none at all, or only the messenger's number for them. */
+export function isBareName(name: string | null | undefined, userId: unknown): boolean {
+  return !realContactName(name) || comparable(String(name)) === comparable(String(userId ?? ''));
+}
+
 /**
  * Whether `next`, the messenger's name for the contact now, takes the place
  * of the one the contact has: yes for a contact without a name, and for one
@@ -27,7 +32,7 @@ export function messengerName(name: string | null, username: string | null): str
 export function mayTakeMessengerName(contact: NamedByMessenger, next: string | null, userId: string | null): boolean {
   if (!next || next === contact.name) return false;
   const current = realContactName(contact.name);
-  if (!current) return true;
+  if (!current || isBareName(contact.name, userId)) return true;
   if (next === userId || (next.startsWith('@') && !current.startsWith('@'))) return false;
 
   const said = contact.metadata ?? {};

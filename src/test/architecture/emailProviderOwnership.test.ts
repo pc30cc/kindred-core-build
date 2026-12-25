@@ -120,29 +120,29 @@ describe('the email provider resolves from platform config only', () => {
 });
 
 // ───────────────────────────────────────────────────────────────────────────
-// 1 (route half) + 8. Workspaces keep AI and webhook; email is refused.
+// 1 (route half) + 8. A workspace provider row is never email.
 // ───────────────────────────────────────────────────────────────────────────
 
-describe('workspace provider settings still cover everything except email', () => {
+describe('workspace provider settings never cover email', () => {
   const route = stripTs(read('server/routes/workspaceIntegrations.ts'));
 
-  it('the upsert schema accepts ai and webhook, not email', () => {
+  it('the upsert schema accepts ai only: not email, and not webhook, which nothing sends', () => {
     const m = route.match(/provider_type:\s*z\.enum\(\[([^\]]*)\]\)/);
     expect(m, 'provider_type enum not found').toBeTruthy();
     const values = m![1].split(',').map((s) => s.trim().replace(/['"]/g, '')).filter(Boolean);
-    expect(values.sort()).toEqual(['ai', 'webhook']);
+    expect(values.sort()).toEqual(['ai']);
   });
 
   it('the workspace Providers screen no longer offers an email card', () => {
     const page = read('src/pages/app/settings/ProvidersPage.tsx');
     expect(page).not.toContain('EmailProviderCard');
     expect(stripTs(page)).not.toMatch(/provider_type:\s*'email'/);
-    // and still offers the one a workspace does own. The AI card went too
-    // (2026-12-16, docs/operations/AI_MODELS.md "Workspace model choice"):
-    // it wrote a row the AI resolver never read; the model is chosen on the
-    // AI section's Behavior page when the plan allows it.
+    // The AI card went too (2026-12-16, docs/operations/AI_MODELS.md
+    // "Workspace model choice"): it wrote a row the AI resolver never read;
+    // the model is chosen on the AI section's Behavior page when the plan
+    // allows it. The webhook card likewise: nothing sends to its address.
     expect(page).not.toContain('AIProviderCard');
-    expect(page).toContain('WebhookCard');
+    expect(page).not.toContain('WebhookCard');
   });
 });
 
@@ -869,6 +869,7 @@ describe('no mail without a template', () => {
     'server/services/visitorTranscript.ts': { calls: 1, slugs: ['visitor_conversation_transcript'] },
     'server/services/visitorReplyEmail.ts': { calls: 1, slugs: ['visitor_reply_notice'] },
     'server/services/ai/healthAlerts.ts': { calls: 1, slugs: ['ai_model_alert'] },
+    'server/services/billing/account/cardTransferMail.ts': { calls: 1, slugs: ['card_transfer_waiting'] },
     'server/services/widget/offlineNotice.ts': { calls: 3, slugs: ['offline_message_received', 'offline_messages_summary'] },
     'server/services/notificationEmail/dispatcher.ts': {
       calls: 1,
@@ -880,6 +881,7 @@ describe('no mail without a template', () => {
         'billing_renewal_reminder', 'billing_renewed', 'billing_expired', 'billing_plan_changed', 'billing_change_scheduled',
         'billing_payment_receipt', 'billing_plan_activated', 'billing_trial_ending', 'billing_trial_ended', 'billing_card_renewed',
         'billing_card_payment_failed', 'billing_card_removed', 'billing_locked_data_deletion', 'billing_ai_pack_purchased',
+        'billing_transfer_rejected',
       ],
     },
     'server/services/email/outbox.ts': { calls: 2, slugs: [], resendsQueued: true },
@@ -1032,7 +1034,7 @@ describe('no mail without a template', () => {
       expect(props.has('templateSlug')).toBe(true);
     }
     // The template given wins over any stored row, and is filled and laid out as one.
-    expect(stripTs(read(SERVICE))).toMatch(/const tpl = input\.template\s*\?/);
+    expect(stripTs(read(SERVICE))).toMatch(/const row = input\.template\s*\?[\s\S]{0,240}?const tpl = row === 'unreadable' \? null : row;/);
   });
 
   it('every template a sender names has its rows in fa, en and tr, for both editions', () => {
@@ -1041,7 +1043,7 @@ describe('no mail without a template', () => {
     expect(sql).toMatch(/CROSS JOIN \(VALUES \('iran'\), \('international'\)\) AS e\(edition\)/);
     const rows = new Set([...sql.matchAll(/\('([a-z_]+)', '(fa|en|tr)', '[0-9a-f]{32}',/g)].map((m) => `${m[1]}/${m[2]}`));
     // A template added after 291 brings its rows in its own migration, the same way (for both editions).
-    for (const file of ['307b_ai_model_alert_email_template.sql', '310_visitor_reply_email.sql']) {
+    for (const file of ['307b_ai_model_alert_email_template.sql', '310_visitor_reply_email.sql', '440_card_transfer_mails.sql']) {
       const later = read(`database/migrations/${file}`);
       expect(later, file).toMatch(/CROSS JOIN \(VALUES \('iran'\), \('international'\)\) AS e\(edition\)/);
       for (const m of later.matchAll(/^\s*\('([a-z_]+)', '(fa|en|tr)',$/gm)) rows.add(`${m[1]}/${m[2]}`);

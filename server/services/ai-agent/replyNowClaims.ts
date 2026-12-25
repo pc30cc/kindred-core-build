@@ -15,7 +15,8 @@
  *                  └─ 'failed' / expired 'running' → conditional re-claim,
  *                     single winner via UPDATE ... RETURNING
  *   complete() → status='completed' + memoized result (bounded by expires_at)
- *   fail()     → status='failed' (retryable; never silently deleted)
+ *   fail()     → status='failed' (retryable; never silently deleted), with
+ *                the refusal, for a duplicate that is waiting for the outcome
  *
  * No database transaction is held open across the AI provider call.
  */
@@ -49,7 +50,7 @@ export function buildClaimKey(scope: ClaimScope): string {
   ].join(':');
 }
 
-function isExpired(row: any, now: number): boolean {
+function isExpired(row: { expires_at?: string | null } | null, now: number): boolean {
   const exp = row?.expires_at ? new Date(row.expires_at).getTime() : 0;
   return !exp || exp <= now;
 }
@@ -84,14 +85,14 @@ export async function claimReplyNow<T = unknown>(
     .eq('claim_key', key)
     .maybeSingle();
 
-  if (existing && (existing as any).status === 'completed' && !isExpired(existing, now)) {
-    return { state: 'duplicate_completed', result: ((existing as any).result ?? null) as T };
+  if (existing && existing.status === 'completed' && !isExpired(existing, now)) {
+    return { state: 'duplicate_completed', result: (existing.result ?? null) as T };
   }
 
   const retryable =
     !existing ||
-    (existing as any).status === 'failed' ||
-    ((existing as any).status === 'running' && isExpired(existing, now));
+    existing.status === 'failed' ||
+    (existing.status === 'running' && isExpired(existing, now));
 
   if (retryable) {
     // Exactly one retrying caller may take over an abandoned/failed claim.
@@ -105,7 +106,7 @@ export async function claimReplyNow<T = unknown>(
 
     // Expired 'running' takeover (status is still 'running', so the guard
     // above cannot match): scope the update by the stale claim timestamp.
-    if ((existing as any)?.status === 'running') {
+    if (existing?.status === 'running') {
       const { data: takeover } = await sb
         .from('ai_agent_reply_now_claims')
         .update({ status: 'running', claimed_at: nowIso, expires_at: expiresIso, result: null, updated_at: nowIso })
@@ -130,29 +131,33 @@ export async function completeReplyNowClaim(
       .from('ai_agent_reply_now_claims')
       .update({
         status: 'completed',
-        result: (result ?? null) as any,
+        result: result ?? null,
         expires_at: new Date(Date.now() + CLAIM_TTL_MS).toISOString(),
         updated_at: new Date().toISOString(),
       })
       .eq('claim_key', buildClaimKey(scope));
-  } catch (err: any) {
-    console.warn('[ai-agent.replyNow] claim complete failed:', err?.message || err);
+  } catch (err: unknown) {
+    console.warn('[ai-agent.replyNow] claim complete failed:', (err as Error)?.message || err);
   }
 }
 
-export async function failReplyNowClaim(config: ServerConfig, scope: ClaimScope): Promise<void> {
+export async function failReplyNowClaim(
+  config: ServerConfig,
+  scope: ClaimScope,
+  refusal: unknown = null,
+): Promise<void> {
   try {
     const sb = getServiceClient(config);
     await sb
       .from('ai_agent_reply_now_claims')
-      .update({ status: 'failed', result: null, updated_at: new Date().toISOString() })
+      .update({ status: 'failed', result: refusal, updated_at: new Date().toISOString() })
       .eq('claim_key', buildClaimKey(scope));
-  } catch (err: any) {
-    console.warn('[ai-agent.replyNow] claim fail failed:', err?.message || err);
+  } catch (err: unknown) {
+    console.warn('[ai-agent.replyNow] claim fail failed:', (err as Error)?.message || err);
   }
 }
 
-/** Reads a completed result, used while polling a claim owned by a peer. */
+/** Reads a finished turn's result, used while polling a claim owned by a peer. */
 export async function readReplyNowClaim<T = unknown>(
   config: ServerConfig,
   scope: ClaimScope,
@@ -164,7 +169,7 @@ export async function readReplyNowClaim<T = unknown>(
       .select('status,result')
       .eq('claim_key', buildClaimKey(scope))
       .maybeSingle();
-    return { status: ((data as any)?.status as string) || null, result: (((data as any)?.result) ?? null) as T };
+    return { status: (data?.status as string) || null, result: (data?.result ?? null) as T };
   } catch {
     return { status: null, result: null };
   }

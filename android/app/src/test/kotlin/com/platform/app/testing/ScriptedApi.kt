@@ -305,11 +305,40 @@ open class ScriptedApi(base: ServerApi = SampleApi()) : ServerApi by base {
         return connectAnswer
     }
 
-    override suspend fun realtimeInboxSubscribe(workspaceId: String): RealtimeSubscribe = inboxAnswer
+    /** How often the inbox channel was asked for, and what asking throws (a 403 for a role without an Inbox). */
+    var inboxAsks = 0
+    var failInbox: Throwable? = null
+
+    override suspend fun realtimeInboxSubscribe(workspaceId: String): RealtimeSubscribe {
+        inboxAsks++
+        failInbox?.let { throw it }
+        return inboxAnswer
+    }
 
     override suspend fun realtimePresenceSubscribe(workspaceId: String): RealtimeSubscribe = presenceAnswer
 
-    override suspend fun realtimeUserSubscribe(workspaceId: String): RealtimeSubscribe = userAnswer
+    /** Every beat and leave, in order: `ws-1 touched`, `ws-1 idle`, `ws-1 left`. */
+    val activity = mutableListOf<String>()
+    val activitySources = mutableListOf<String>()
+    var failBeats: Throwable? = null
+
+    override suspend fun operatorHeartbeat(workspaceId: String, sourceId: String, interacted: Boolean) {
+        activity += "$workspaceId ${if (interacted) "touched" else "idle"}"
+        activitySources += sourceId
+        failBeats?.let { throw it }
+    }
+
+    override suspend fun operatorLeave(workspaceId: String, sourceId: String) {
+        activity += "$workspaceId left"
+        activitySources += sourceId
+    }
+
+    var failUser: Throwable? = null
+
+    override suspend fun realtimeUserSubscribe(workspaceId: String): RealtimeSubscribe {
+        failUser?.let { throw it }
+        return userAnswer
+    }
 
     // MARK: - Push devices
 

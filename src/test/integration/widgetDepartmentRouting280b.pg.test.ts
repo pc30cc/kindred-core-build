@@ -10,6 +10,7 @@
  *      team's least busy one; the department stays on the conversation and
  *      on the message. An id that is not one of this workspace's chat
  *      departments is dropped: the team's distribution, no department kept.
+ *      A message left while away (POST /offline-messages) is routed the same.
  *   Q  in the manual queue the visitor's place (GET /api/widget/queue,
  *      chat_queue_status) counts their own department's queue only, at
  *      entry (queue_entry_position), after a claim and after a hand-back
@@ -245,6 +246,23 @@ suite('the visitor\'s department, from the picker to an operator and a place in 
     expect(await until(() => assignee(cid), (v) => !!v)).toBe(ali);
     expect((await meta(cid)).department_id).toBeUndefined();
     await q(`UPDATE public.workspace_departments SET chat_enabled = true WHERE id = $1`, [support]);
+  });
+
+  it('P3 a message left while away (the form, the away thread) goes to the picked department\'s operator too', async () => {
+    for (const id of [ali, bahar, cyrus]) state.presence.set(id, 'active');
+    // Cyrus (Sales) is the busiest; Ali, in no department, has nothing.
+    await conversation({ assigned: cyrus });
+    await conversation({ assigned: cyrus });
+    for (const extra of [{ email: 'visitor@example.com' }, { client_message_id: `local_${randomUUID().slice(0, 12)}` }]) {
+      resetRateLimits();
+      state.visitor = `visitor-${randomUUID().slice(0, 8)}`;
+      const left = await request(app).post('/api/widget/offline-messages')
+        .send({ workspace_id: ws, message: 'لطفاً تماس بگیرید', locale: 'fa', department_id: sales, ...extra });
+      expect(left.status).toBe(200);
+      const cid = String(left.body.conversation_id);
+      expect(await until(() => assignee(cid), (v) => !!v)).toBe(cyrus);
+      expect((await meta(cid)).department_id).toBe(sales);
+    }
   });
 
   it('Q1 in the manual queue the visitor\'s place counts their own department\'s queue', async () => {

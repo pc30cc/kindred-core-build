@@ -7,9 +7,10 @@
  * uses, so the two never differ. What is said here about a plugin is the
  * catalogue's own answer and leads to that plugin's page.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Check, Code2, Copy, ExternalLink, Puzzle } from 'lucide-react';
+import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
 import { PluginLogo } from '@/components/plugins/PluginLogo';
 import { Button } from '@/components/ui/button';
 import {
@@ -103,18 +104,20 @@ export default function SettingsIntegrationsPage() {
   const { t } = useTranslation();
   const workspace = useCurrentWorkspace();
   const { edition } = useEdition();
-  const { data: platformWidget } = useWidgetPlatformPublicSettings();
+  const platformQuery = useWidgetPlatformPublicSettings();
+  const platformWidget = platformQuery.data;
   const catalog = usePluginCatalog(workspace?.id);
   const [installing, setInstalling] = useState<Platform | null>(null);
 
+  const urls = useMemo(() => resolveWidgetUrls(platformWidget, window.location.origin), [platformWidget]);
   const snippet = useMemo(
-    () => buildWidgetEmbedSnippet(resolveWidgetUrls(platformWidget, window.location.origin), {
+    () => buildWidgetEmbedSnippet(urls, {
       variant: 'window',
       workspaceId: workspace?.id,
       headerComment: platformWidget?.embed_header_comment,
       footerComment: platformWidget?.embed_footer_comment,
     }),
-    [platformWidget, workspace?.id],
+    [urls, workspace?.id, platformWidget?.embed_header_comment, platformWidget?.embed_footer_comment],
   );
 
   /** What has a page to open: a plugin that is only announced is on the Plugins page alone. */
@@ -176,7 +179,8 @@ export default function SettingsIntegrationsPage() {
             <InstallGuide
               platform={installing}
               plugin={plugins.find((plugin) => plugin.id === installing.id)}
-              snippet={snippet}
+              // The code is offered once the platform's address is known.
+              snippet={<EmbedCodeReady urls={urls} query={platformQuery}><Snippet code={snippet} /></EmbedCodeReady>}
               onLeave={() => setInstalling(null)}
             />
           )}
@@ -237,7 +241,7 @@ function PluginTiles({ plugins, loaded, failed, onRetry }: {
 function InstallGuide({ platform, plugin, snippet, onLeave }: {
   platform: Platform;
   plugin: PluginCatalogItem | undefined;
-  snippet: string;
+  snippet: ReactNode;
   onLeave: () => void;
 }) {
   const { t } = useTranslation();
@@ -286,7 +290,7 @@ function InstallGuide({ platform, plugin, snippet, onLeave }: {
         ))}
       </ol>
 
-      <Snippet code={snippet} />
+      {snippet}
 
       {platform.docsUrl && (
         <a

@@ -3,11 +3,13 @@
  * (for the launcher styles that draw them) who.
  *
  * GET /api/call-widget/bootstrap sends it as `presence`:
- *   - `any_available` always: true when an operator-roled member's call
- *     center status is `available`, the rule routing and the ring use
- *     (push/callRing.ts `availableAgents`). The widget's header dot and
+ *   - `any_available` always: true when the call center status of a member
+ *     who can answer (operators.ts) is `available`, the rule routing and the
+ *     ring use (push/callRing.ts `availableAgents`). The widget's header dot and
  *     text and its launcher's dot follow it; whether calls can be placed
- *     does not (`isOnline()` is the channel switches, as before);
+ *     does not (`isOnline()` is the channel switches, as before). False too
+ *     while the month's call minutes are used up (monthMinutes.ts): no call
+ *     would be taken, so the widget goes straight to its callback;
  *   - `operators` only for `card` and `operator_face`
  *     (shared/callLauncherStyles.ts `callLauncherNeedsPresence`): at most 3
  *     available operators in the chat team's order (the order they joined the
@@ -30,9 +32,12 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { onInvalidate } from '../../lib/cacheBus.js';
 import { canonicalWorkspaceId } from '../../lib/workspaceId.js';
+import { answeringOperators } from './operators.js';
+import { usedUpCallMinutes } from './monthMinutes.js';
 import { createStorageUrlResolver, hydrateUserAvatars } from '../storage/urlResolver.js';
 import { widgetTeamMembers } from '../../../shared/widgetTeam.js';
 import { launcherInitial } from '../../../shared/launcherStyles.js';
+import { visitorDisplayName } from '../../../shared/systemMessages.js';
 
 /** An operator as the call widget draws them: their photo, else the person silhouette (never a letter). */
 export interface PublicCallOperator {
@@ -46,8 +51,6 @@ export interface PublicCallPresence {
   operators: PublicCallOperator[];
 }
 
-/** Who answers calls: the call centre's own list (callRing.ts, routing.ts). */
-const OPERATOR_ROLES = new Set(['owner', 'admin', 'team_lead', 'agent', 'support_agent']);
 /** The launchers draw three at most (card: three faces; operator_face: the first). */
 export const PUBLIC_CALL_OPERATORS_MAX = 3;
 
@@ -100,17 +103,17 @@ onInvalidate('user', (userId, { resync }) => {
 
 /**
  * An operator's name as a visitor may see it: their profile's own name,
- * trimmed, or null, never anything from their e-mail. A name with nothing
- * that shows (only marks, spaces or control characters) is no name, as the
- * chat's team stack reads it (shared/widgetTeam.ts): the widget then says
- * "operator". Also the call status endpoint's `operator_name`.
+ * trimmed, or null, never anything from their e-mail. An e-mail address typed
+ * as the name (shared/systemMessages.ts visitorDisplayName) and a name with
+ * nothing that shows (only marks, spaces or control characters) are no name,
+ * as the chat's team stack reads it (shared/widgetTeam.ts): the widget then
+ * says "operator". Also the call status endpoint's `operator_name`.
  */
 export function operatorOwnName(fullName: unknown): string | null {
-  const name = typeof fullName === 'string' ? fullName.trim() : '';
+  const name = visitorDisplayName(fullName);
   return name && launcherInitial([name]) ? name : null;
 }
 
-type MemberRow = { user_id: string | null; role: string | null; created_at?: string | null };
 type PresenceRow = { user_id: string | null; status: string | null };
 type ProfileRow = { id: string; full_name: string | null; avatar_storage_key?: string | null };
 
@@ -120,19 +123,13 @@ async function loadPresence(
   withOperators: boolean,
 ): Promise<{ value: PublicCallPresence; userIds: string[] }> {
   const sb = getServiceClient(config);
-  const { data: members, error: membersError } = await sb
-    .from('workspace_members')
-    .select('user_id, role, created_at')
-    .eq('workspace_id', workspaceId);
-  if (membersError) throw membersError;
-  const operators = ((members || []) as MemberRow[])
-    .filter((m) => !!m.user_id && OPERATOR_ROLES.has(String(m.role ?? '')));
+  const operators = await answeringOperators(config, workspaceId);
   if (!operators.length) return { value: { any_available: false, operators: [] }, userIds: [] };
   const { data: presence, error: presenceError } = await sb
     .from('call_center_agent_presence')
     .select('user_id, status')
     .eq('workspace_id', workspaceId)
-    .in('user_id', operators.map((m) => m.user_id as string));
+    .in('user_id', operators.map((m) => m.user_id));
   if (presenceError) throw presenceError;
   const available = new Set(
     ((presence || []) as PresenceRow[])
@@ -140,6 +137,9 @@ async function loadPresence(
       .map((p) => String(p.user_id)),
   );
   const availableMembers = operators.filter((m) => available.has(String(m.user_id)));
+  if (availableMembers.length && await usedUpCallMinutes(config, workspaceId)) {
+    return { value: { any_available: false, operators: [] }, userIds: [] };
+  }
   if (!withOperators || !availableMembers.length) {
     return { value: { any_available: availableMembers.length > 0, operators: [] }, userIds: [] };
   }

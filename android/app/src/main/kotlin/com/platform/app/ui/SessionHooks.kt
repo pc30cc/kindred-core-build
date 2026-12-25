@@ -18,6 +18,15 @@ interface SessionHooks {
 
     fun workspaceSelected(user: User, workspace: Workspace, all: List<Workspace>) {}
 
+    /**
+     * The server lists no workspace for the operator any more: they stay
+     * signed in, and nothing is asked or heard for the one they were in.
+     */
+    fun workspaceLeft() {}
+
+    /** The operator's own photo, as the server has just given it; null without one. */
+    fun avatarChanged(url: String?) {}
+
     fun languageChanged(language: Language) {}
 
     /**

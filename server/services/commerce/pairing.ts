@@ -15,7 +15,7 @@ import { checkOutboundUrl } from '../../../shared/net/hostGuard.js';
 import { CommerceError } from '../../../shared/commerce/types.js';
 import { resolvePluginAvailability } from '../plugins/availability.js';
 import { installPlugin, setInstallationStatus } from '../plugins/state.js';
-import { deleteCatalogueCopy, deleteConnection, deleteSyncJobs, dropStoreData, resetSyncCursor } from './connectionData.js';
+import { deleteCatalogueCopy, deleteInstallation, deleteSyncJobs, dropStoreData, resetSyncCursor } from './connectionData.js';
 import { writeConnectionState } from './connectionState.js';
 import { hasInstallationSecret, readInstallationSecret, revokeInstallationSecrets, storeInstallationSecret } from './credentials.js';
 import { getProviderDescriptor, isKnownProvider, type ProviderDescriptor } from './connectors/registry.js';
@@ -53,10 +53,11 @@ function sha256Base64Url(input: string): string {
 }
 
 /**
- * A billing system such as WHMCS is often installed under a path
- * (https://example.com/billing). The origin alone cannot address its API, so
- * the base URL is captured too — but it must live on the very origin being
- * paired, carry no query/fragment/credentials, and use a plain path.
+ * A shop or a billing system is often installed under a path
+ * (https://example.com/shop, https://example.com/billing). The origin alone
+ * cannot address its API, so the base URL is captured too — but it must live
+ * on the very origin being paired, carry no query/fragment/credentials, and
+ * use a plain path.
  */
 export function normalizeStoreBaseUrl(storeOrigin: string, storeBaseUrl: string | null | undefined): string {
   const origin = new URL(storeOrigin).origin;
@@ -87,7 +88,7 @@ export async function registerPairingRequest(
     redirectUri: string;
     storeOrigin: string;
     provider?: string;
-    /** Path-addressed providers: WHMCS System URL, OpenCart store base URL. */
+    /** WHMCS System URL, OpenCart store base URL, WooCommerce shop address (plugin 1.2.7+). */
     storeBaseUrl?: string | null;
     /** OpenCart: which store of the installation, and its version. */
     externalStoreId?: string | null;
@@ -119,10 +120,9 @@ export async function registerPairingRequest(
   const ssrf = await checkOutboundUrl(input.storeOrigin);
   if (ssrf.ok === false) throw new PairingError('unsafe_origin', `store_origin rejected: ${ssrf.reason}`);
 
-  // Only a provider that is addressed by path (WHMCS) records a base URL. The
-  // WooCommerce insert stays byte-for-byte what it was, so a database that
-  // has not run the WHMCS migration yet keeps pairing stores unchanged.
-  const normalizedBase = provider === 'woocommerce' ? null : normalizeStoreBaseUrl(origin.origin, input.storeBaseUrl);
+  // A WooCommerce plugin older than 1.2.7 names no address: its shop is known
+  // by its origin, as before.
+  const normalizedBase = provider === 'woocommerce' && !input.storeBaseUrl ? null : normalizeStoreBaseUrl(origin.origin, input.storeBaseUrl);
   // OpenCart builds `<base>index.php?route=…` URLs, so its base keeps the
   // trailing slash.
   const baseUrl = provider === 'opencart' && normalizedBase ? `${normalizedBase}/` : normalizedBase;
@@ -191,14 +191,14 @@ export async function getPairingRequest(config: ServerConfig, state: string): Pr
 
 /**
  * The store a request is for: `store_id` of the connection it will make.
- * The approved origin itself is stable, unique per site, and needs no
- * identifier from the plugin. A provider without a catalogue index (WHMCS,
- * OpenCart) uses its base URL instead, which is still on — and re-checked
- * against — that origin; for OpenCart that keeps two stores of one install on
- * one host apart, with the numeric OpenCart store id alongside.
+ * the base URL the store named, which is on — and re-checked against — the
+ * approved origin, or that origin itself: stable, unique per site, and no
+ * plugin-side identifier is generated. It keeps two shops in two folders of
+ * one host apart, as it does two OpenCart stores of one install (with the
+ * numeric OpenCart store id alongside).
  */
-function claimedStoreId(descriptor: ProviderDescriptor, request: { requested_origin: string; requested_base_url?: string | null }): string {
-  return String(descriptor.usesCatalogIndex ? request.requested_origin : request.requested_base_url || request.requested_origin);
+function claimedStoreId(request: { requested_origin: string; requested_base_url?: string | null }): string {
+  return String(request.requested_base_url || request.requested_origin);
 }
 
 /**
@@ -228,7 +228,7 @@ async function pairingTargetOf(
 ): Promise<PairingTarget> {
   const descriptor = getProviderDescriptor(String(request.provider_type ?? 'woocommerce'));
   if (!descriptor) throw new PairingError('invalid_provider', 'unknown provider');
-  const storeId = claimedStoreId(descriptor, request);
+  const storeId = claimedStoreId(request);
   const [availability, { data, error }] = await Promise.all([
     resolvePluginAvailability(config, workspaceId, descriptor.pluginId),
     getServiceClient(config)
@@ -275,7 +275,7 @@ export async function approvePairingRequest(
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('commerce_pairing_requests')
-    .select('state, redirect_uri, expires_at, consumed_at, provider_type, requested_origin, requested_base_url')
+    .select('id, redirect_uri, expires_at, consumed_at, provider_type, requested_origin, requested_base_url')
     .eq('state', input.state)
     .maybeSingle();
   if (error) throw new Error(`pairing lookup failed: ${error.message}`);
@@ -307,7 +307,7 @@ export async function approvePairingRequest(
     userId: input.userId,
     action: 'commerce.pairing.approved',
     entityType: 'commerce_pairing',
-    entityId: input.state,
+    entityId: data.id,
   });
 
   const redirect = new URL(data.redirect_uri);
@@ -339,7 +339,9 @@ export interface ExchangeResult {
  * A claim counts once it is PROVEN: a signed handshake with the store
  * succeeded (`last_success_at`), which only a store holding that
  * installation's secret can answer (the plugins check the signature on
- * /health). When a pairing reaches the exchange:
+ * /health). The proof is of that one pairing: the exchange starts every
+ * connection without it, a store paired again included. When a pairing
+ * reaches the exchange:
  *   - another workspace's proven claim on the store refuses it, as a clear
  *     `store_already_connected` instead of the 500;
  *   - another workspace's unproven claim is revoked (and its secret), so the
@@ -458,7 +460,7 @@ export async function exchangePairingCode(
   // The store this pairing claims, checked before the code is consumed: a
   // store another workspace holds and has proven is refused here, and a claim
   // nobody ever proved is lifted.
-  const storeId = claimedStoreId(descriptor, data);
+  const storeId = claimedStoreId(data);
   await clearUnprovenStoreClaims(config, {
     providerType: descriptor.providerType,
     storeId,
@@ -477,13 +479,9 @@ export async function exchangePairingCode(
   if (consumeError) throw new Error(`pairing consume failed: ${consumeError.message}`);
   if (!consumed) throw new PairingError('already_used', 'authorization code already used');
 
-  const installation = await installPlugin(config, data.workspace_id, descriptor.pluginId, data.authorized_by, installationKeyOf(descriptor, storeId));
-  // The connection this installation already has, working or not. It is only
-  // kept for the same store, and its next sync starts afresh: a job waiting
-  // for its next try would keep that sync from being queued, and a run that
-  // was cut off may have left its place in the middle of the catalogue. What
-  // a disconnect could not delete goes now, before the store is a live one
-  // again (sync.ts, pruneLeftProducts). Another store starts on a row of its own.
+  const install = () => installPlugin(config, data.workspace_id, descriptor.pluginId, data.authorized_by, installationKeyOf(descriptor, storeId));
+  let installation = await install();
+  // The connection this installation already has, working or not.
   const { data: previous, error: previousError } = await sb
     .from('commerce_connections')
     .select('id, store_id, revoked_at')
@@ -492,9 +490,24 @@ export async function exchangePairingCode(
     .maybeSingle();
   if (previousError) throw new Error(`commerce connection read failed: ${previousError.message}`);
   const sameStore = previous?.store_id === storeId;
-  const before = { workspaceId: data.workspace_id, connectionId: previous?.id };
-  if (previous && !sameStore) await deleteConnection(config, before);
+  if (previous && !sameStore) {
+    // An installation is of one store. When the workspace pairs another one,
+    // the former store's installation ends here with everything that belongs
+    // to it (connectionData.ts). Product and customer numbers are small and
+    // mean something else in the next shop. The contacts name a customer by
+    // installation id and number, so the next store needs an id of its own;
+    // and a sync or a handshake still busy with the former store has nothing
+    // left to write to. The record of the assistant's calls stays.
+    await deleteInstallation(config, { workspaceId: data.workspace_id, installationId: installation.id });
+    installation = await install();
+  }
   if (sameStore) {
+    // Kept with its connection, and its next sync starts afresh: a job waiting
+    // for its next try would keep that sync from being queued, and a run that
+    // was cut off may have left its place in the middle of the catalogue. What
+    // a disconnect could not delete goes now, before the store is a live one
+    // again (sync.ts, pruneLeftProducts).
+    const before = { workspaceId: data.workspace_id, connectionId: previous.id };
     await deleteSyncJobs(config, before);
     await (previous.revoked_at ? deleteCatalogueCopy : resetSyncCursor)(config, before);
   }
@@ -517,13 +530,16 @@ export async function exchangePairingCode(
         protocol_version: protocolVersion,
         capabilities: [],
         health: 'reconnecting',
-        last_error_code: null,
-        last_error_at: null,
         // A new key: whatever was proven with the last one says nothing about this one.
         rotated_at: new Date().toISOString(),
-        last_success_at: null,
         catalog_ready: false,
         revoked_at: null,
+        // Nothing has been heard from the store under this credential yet:
+        // the handshake that follows proves it (clearUnprovenStoreClaims).
+        last_seen_at: null,
+        last_success_at: null,
+        last_error_code: null,
+        last_error_at: null,
         ...(descriptor.providerType === 'opencart' ? { external_store_id: data.external_store_id, platform_version: data.platform_version ?? null } : {}),
         ...(sameStore ? {} : firstPermissionsOf(descriptor, data.permissions)),
       },
@@ -706,7 +722,9 @@ async function checkStore(
       capabilities: handshake.capabilities,
       protocol_version: handshake.protocolVersion,
       last_seen_at: now,
-      last_success_at: now,
+      // An answer in no protocol of ours does not show that the store holds
+      // this installation's secret (clearUnprovenStoreClaims).
+      ...(check.health === 'protocol_mismatch' ? {} : { last_success_at: now }),
       ...(handshake.storeName !== undefined ? { store_name: handshake.storeName } : {}),
       ...providerFields,
       ...stateFields(check, now),
@@ -770,7 +788,7 @@ async function checkOpenCartStore(config: ServerConfig, connection: CheckedConne
       capabilities: handshake.capabilities,
       protocol_version: handshake.protocolVersion,
       last_seen_at: now,
-      last_success_at: now,
+      ...(check.health === 'protocol_mismatch' ? {} : { last_success_at: now }),
       last_health_check_at: now,
       ...stateFields(check, now),
     });

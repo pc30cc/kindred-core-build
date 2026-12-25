@@ -12,6 +12,8 @@ import { UserCheck, Trash2, Lock, Apple, AtSign, Building2, Clock, CircleDashed 
 import { useTranslation } from '@/i18n';
 import { useEdition } from '@/hooks/useEdition';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import {
   SettingsSection, FieldGrid, TextField, TextAreaField, SwitchField,
 } from '@/components/admin/settings/SettingsFields';
@@ -20,6 +22,7 @@ import {
   type MobileAppSettings,
 } from '@/hooks/useMobileApp';
 import { appReviewAccountFallback } from './nativeBuild';
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 /**
  * The account Apple signs in with (migration 248): whether it may sign in,
@@ -57,7 +60,24 @@ function AppReviewAccountSection() {
     });
   };
 
-  const seededAt = status?.seeded_at
+  // Whether the account exists is only said from an answer.
+  if (!status) {
+    return (
+      <SettingsSection
+        icon={Apple}
+        heading={t('admin.mobileApp.reviewAccount.heading')}
+        caption={t('admin.mobileApp.reviewAccount.caption')}
+      >
+        {account.isError ? (
+          <LoadFailed message={t('admin.mobileApp.common.loadFailed')} onRetry={() => { void account.refetch(); }} />
+        ) : (
+          <Skeleton className="h-24 w-full" />
+        )}
+      </SettingsSection>
+    );
+  }
+
+  const seededAt = status.seeded_at
     ? t('admin.mobileApp.reviewAccount.seededAt', {
         when: new Date(status.seeded_at).toLocaleString(locale),
       })
@@ -73,7 +93,7 @@ function AppReviewAccountSection() {
         <SwitchField
           label={t('admin.mobileApp.reviewAccount.enabled')}
           hint={t('admin.mobileApp.reviewAccount.enabledHint')}
-          checked={status?.enabled === true}
+          checked={status.enabled === true}
           disabled={toggle.isPending}
           onChange={(enabled) => {
             setMessage(null);
@@ -93,7 +113,7 @@ function AppReviewAccountSection() {
           <AtSign className="h-3.5 w-3.5 shrink-0" />
           <bdi dir="ltr" className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">{status?.email ?? appReviewAccountFallback(edition)}</bdi>
         </p>
-        {status?.workspace_name && (
+        {status.workspace_name && (
           <p className="flex min-w-0 items-center gap-2">
             <Building2 className="h-3.5 w-3.5 shrink-0" />
             <span className="min-w-0">{t('admin.mobileApp.reviewAccount.workspace')}: <span className="text-foreground">{status.workspace_name}</span></span>
@@ -115,7 +135,7 @@ function AppReviewAccountSection() {
       />
 
       <div className="space-y-1">
-        <Button onClick={runSeed} disabled={seed.isPending || account.isLoading}>
+        <Button onClick={runSeed} disabled={seed.isPending}>
           {exists ? t('admin.mobileApp.reviewAccount.refresh') : t('admin.mobileApp.reviewAccount.seed')}
         </Button>
         <p className="text-xs text-muted-foreground">{t('admin.mobileApp.reviewAccount.refreshHint')}</p>
@@ -134,6 +154,7 @@ export function MobileReviewTab({
   set: (patch: Partial<MobileAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(mobileProblems(draft));
 
   return (
     <div className="space-y-4">
@@ -225,6 +246,7 @@ export function MobileReviewTab({
           value={draft.account_deletion_url ?? ''}
           dir="ltr"
           onChange={(value) => set({ account_deletion_url: value || null })}
+          invalid={words('account_deletion_url')}
         />
       </SettingsSection>
     </div>

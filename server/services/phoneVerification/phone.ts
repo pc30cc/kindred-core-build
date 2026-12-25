@@ -5,6 +5,7 @@
  * Iranian; the country table below is the extension point — adding an entry is
  * enough to support a new country.
  */
+import type { Edition } from '../../../shared/edition.js';
 
 /**
  * Country table — adding an entry is enough to support a new country.
@@ -26,6 +27,19 @@ export type SupportedCountry = keyof typeof COUNTRY_TABLE;
 
 export function isSupportedCountry(value: unknown): value is SupportedCountry {
   return typeof value === 'string' && (SUPPORTED_COUNTRIES as readonly string[]).includes(value);
+}
+
+/**
+ * The country of an E.164 number, by its calling code; null for one outside
+ * the table. The database keeps the same rule beside a stored number
+ * (`phone_country_code`, migration 317b, with ANY_E164_COUNTRY for null).
+ */
+export function countryOfE164(e164: string | null | undefined): SupportedCountry | null {
+  if (!e164) return null;
+  const known = [...SUPPORTED_COUNTRIES]
+    .sort((a, b) => COUNTRY_TABLE[b].dial.length - COUNTRY_TABLE[a].dial.length)
+    .find((c) => e164.startsWith(`+${COUNTRY_TABLE[c].dial}`));
+  return known ?? null;
 }
 
 const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
@@ -101,12 +115,63 @@ export function normalizeInternationalPhone(input: unknown): InternationalNormal
   let raw = toAsciiDigits(input).trim().replace(/[\s\-().]/g, '');
   if (raw.startsWith('00')) raw = `+${raw.slice(2)}`;
   if (!/^\+[1-9]\d{6,14}$/.test(raw)) return { ok: false, reason: 'phone_invalid' };
-  const digits = raw.slice(1);
-  const known = [...SUPPORTED_COUNTRIES]
-    .sort((a, b) => COUNTRY_TABLE[b].dial.length - COUNTRY_TABLE[a].dial.length)
-    .find((c) => digits.startsWith(COUNTRY_TABLE[c].dial));
+  const known = countryOfE164(raw);
   if (known) return normalizePhoneToE164(raw, known);
   return { ok: true, e164: raw, country: ANY_E164_COUNTRY };
+}
+
+/**
+ * A number typed for someone else (Super Admin, a shop's guest), by the
+ * platform's edition. International: a whole number (`+` or `00` first) is
+ * any country's; one without its country code is read only in the `country`
+ * that was named with it, never guessed. Everywhere else: `country`'s own rule.
+ */
+export function normalizePhoneForEdition(
+  input: unknown,
+  edition: Edition | null,
+  country: unknown,
+): InternationalNormalizeResult {
+  const whole = typeof input === 'string' && /^\s*(\+|00)/.test(toAsciiDigits(input));
+  if (edition === 'international' && (whole || !isSupportedCountry(country))) return normalizeInternationalPhone(input);
+  return normalizePhoneToE164(input, country);
+}
+
+/**
+ * A person's own number, typed without naming its country (Settings →
+ * Account), by the rules their verification uses: International takes the
+ * whole number (`+` or `00` first); everywhere else one without a country
+ * code is Iranian, and a whole one is read in its own country.
+ */
+export function normalizeOwnPhone(input: unknown, edition: Edition | null): InternationalNormalizeResult {
+  const typed = typeof input === 'string' ? toAsciiDigits(input).trim().replace(/[\s\-().]/g, '').replace(/^00/, '+') : '';
+  return normalizePhoneForEdition(input, edition, edition === 'international' ? undefined : countryOfE164(typed) ?? 'IR');
+}
+
+/** An Iranian fixed line with its area code: `02188887777`, `982188887777`, `+98 21 …`. */
+const IRAN_FIXED_LINE = /^(?:0|\+?98)([1-8]\d{9})$/;
+
+/**
+ * The number of a contact the team types or imports (digits, `+` or `00` in
+ * front), whole: `00…` is `+…`, and in the Iranian edition a mobile number or
+ * a fixed line without its country code is Iranian. Unlike the numbers a code
+ * is sent to, one that fits none of these is no error: it stays as it is.
+ */
+export function wholeContactPhone(number: string, edition: Edition | null): string {
+  const whole = number.replace(/^00(?=[1-9]\d{6,14}$)/, '+');
+  if (edition !== 'iran' || /^\+(?!98)/.test(whole)) return whole;
+  const mobile = normalizePhoneToE164(whole, 'IR');
+  if (mobile.ok === true) return mobile.e164;
+  const fixed = IRAN_FIXED_LINE.exec(whole);
+  return fixed ? `+98${fixed[1]}` : whole;
+}
+
+/** What `wholeContactPhone` reads as this number, itself first: how a contact stored before may hold it. */
+export function contactPhoneSpellings(number: string, edition: Edition | null): string[] {
+  if (!number.startsWith('+')) return [number];
+  const spellings = [number, `00${number.slice(1)}`];
+  const national = edition === 'iran' && number.startsWith('+98') ? number.slice(3) : '';
+  if (national) spellings.push(`98${national}`, `0${national}`, national);
+  return spellings.filter((s) => wholeContactPhone(s, edition) === number);
 }
 
 /** `+989121234567` → `+98912*****67`. Used everywhere a phone is displayed. */

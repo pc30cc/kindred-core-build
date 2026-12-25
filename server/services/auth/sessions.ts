@@ -29,6 +29,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readSessionToken } from '../../lib/sessionTransport.js';
 import { coalesce } from '../../lib/inflight.js';
+import { disconnectMember } from '../realtime/memberConnections.js';
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const SESSION_COOKIE_NAME = 'gs_session';
@@ -38,7 +39,7 @@ export const SESSION_COOKIE_NAME = 'gs_session';
  * this project's documented reverse-proxy deployment topology
  * (SELF_HOST_GUIDE.md routes `/api/*` to the backend under the SAME
  * domain as the frontend — same-site by construction) and local dev
- * (Vite :5173 / Express :3001 are different ports but the same "site" —
+ * (Vite :8080 / Express :3001 are different ports but the same "site" —
  * both `localhost` — so Lax cookies flow between them once the frontend
  * sends `credentials: 'include'`/`'same-origin'`).
  *
@@ -73,7 +74,7 @@ function isLocalhostUrl(value: string | undefined): boolean {
  * Secure BY DEFAULT. The session cookie is the account credential, so it is
  * only ever sent without `Secure` when the process is explicitly local:
  *   - NODE_ENV is `development` or `test`, or
- *   - APP_BASE_URL is a plain-http loopback URL (http://localhost:5173).
+ *   - APP_BASE_URL is a plain-http loopback URL (http://localhost:8080).
  *
  * This used to be `NODE_ENV === 'production'`, and the production server
  * image never set NODE_ENV — so every real deployment issued a non-Secure
@@ -104,9 +105,17 @@ function cookieOptions(maxAgeMs?: number) {
   };
 }
 
-/** Sets the session cookie. Never call with a raw token you didn't just mint via createSession. */
+/**
+ * Sets the session cookie of someone signed in as themselves. Never call with
+ * a raw token you didn't just mint via createSession.
+ *
+ * A Super Admin session parked beside an earlier session of this browser
+ * ("Login as user", below) goes with that session: whoever signs in now is
+ * nobody's impersonation and cannot be sent "back" to it.
+ */
 export function setSessionCookie(res: CookieResponse, token: string, expiresAt: Date): void {
   res.cookie(SESSION_COOKIE_NAME, token, cookieOptions(expiresAt.getTime() - Date.now()));
+  clearImpersonatorCookie(res);
 }
 
 /** Clears the session cookie client-side (logout). Does NOT revoke the session row — call revokeSession first. */
@@ -123,8 +132,14 @@ export function clearSessionCookie(res: CookieResponse): void {
  */
 export const IMPERSONATOR_COOKIE_NAME = 'gs_impersonator';
 
-export function setImpersonatorCookie(res: CookieResponse, token: string, expiresAt: Date): void {
-  res.cookie(IMPERSONATOR_COOKIE_NAME, token, cookieOptions(expiresAt.getTime() - Date.now()));
+/** The two cookies of "Login as user", together: the user's session and, parked, the admin's own. */
+export function setImpersonationCookies(
+  res: CookieResponse,
+  user: { token: string; expiresAt: Date },
+  admin: { token: string; expiresAt: Date },
+): void {
+  res.cookie(SESSION_COOKIE_NAME, user.token, cookieOptions(user.expiresAt.getTime() - Date.now()));
+  res.cookie(IMPERSONATOR_COOKIE_NAME, admin.token, cookieOptions(admin.expiresAt.getTime() - Date.now()));
 }
 
 export function clearImpersonatorCookie(res: CookieResponse): void {
@@ -164,7 +179,6 @@ export type RevokeReason =
   | 'password_reset'
   | 'password_changed'
   | 'account_disabled'
-  | 'account_deleted'
   | 'admin_action';
 
 function hashToken(token: string): string {
@@ -213,6 +227,8 @@ export interface CreateSessionInput {
   clientType?: SessionClientType;
   /** Web sessions only: a lifetime shorter than the default 30 days (impersonation). */
   ttlMs?: number;
+  /** "Login as user": the Super Admin session this one is made through, and ends with (migration 413c). */
+  impersonatorSessionId?: string;
 }
 
 export interface CreatedSession {
@@ -276,6 +292,15 @@ export async function createSession(config: ServerConfig, input: CreateSessionIn
   let data: { id: string } | null = null;
   let error: { message?: string; code?: string } | null = null;
 
+  if (input.impersonatorSessionId) {
+    // Never without the link: a database that cannot keep it makes no such
+    // session, and says nothing about the columns below.
+    const res = await sb.from('auth_sessions')
+      .insert({ ...extendedRow, impersonator_session_id: input.impersonatorSessionId }).select('id').single();
+    if (res.error || !res.data) throw new Error(`Failed to create session: ${res.error?.message ?? 'unknown error'}`);
+    return { token, sessionId: (res.data as { id: string }).id, expiresAt, clientType };
+  }
+
   if (mobileColumnsAvailable !== false) {
     const res = await sb.from('auth_sessions').insert(extendedRow).select('id').single();
     data = (res.data as { id: string } | null) ?? null;
@@ -319,10 +344,11 @@ export interface ValidatedSession {
 /**
  * Pure read: looks up the session by token hash, returns null for
  * anything other than "exists, not revoked, not expired". Never throws for
- * a missing/invalid token — callers treat null as "not authenticated". A
- * read that fails is null too, unless `throwOnReadError` asks for an error
- * (a caller that must fail closed, e.g. the onboarding route's check for a
- * Super Admin signed in as someone).
+ * a missing/invalid token — callers treat null as "not authenticated".
+ *
+ * A read that FAILS throws: it says nothing about the session, and every
+ * app drops its stored session on a 401. Callers answer it with a 5xx
+ * (requireUser: 503) and leave the cookies alone.
  *
  * Mobile sessions are additionally bounded by `absolute_expires_at`: even
  * a session whose sliding idle window is still open dies at its absolute
@@ -332,7 +358,6 @@ export interface ValidatedSession {
 export async function validateSessionToken(
   config: ServerConfig,
   token: string | null | undefined,
-  opts: { throwOnReadError?: boolean } = {},
 ): Promise<ValidatedSession | null> {
   if (!token || typeof token !== 'string') return null;
   const sb = getServiceClient(config);
@@ -361,11 +386,11 @@ export async function validateSessionToken(
     res = await read(BASE);
   }
 
-  if (res.error && opts.throwOnReadError) {
+  if (res.error) {
     throw new Error(`auth_sessions read failed: ${(res.error as { message?: string }).message ?? 'unknown error'}`);
   }
   const data = res.data as unknown as Record<string, unknown> | null;
-  if (res.error || !data) return null;
+  if (!data) return null;
 
   const now = Date.now();
   if (new Date(data.expires_at as string).getTime() < now) return null;
@@ -507,10 +532,9 @@ export async function resolveRequestSession(
  * genuine database failure on the write itself MUST surface: this is a
  * security-critical mutation (callers like POST /api/auth/logout decide
  * whether the browser may be told "you're safely logged out" based on
- * this succeeding), so — unlike validateSessionToken's deliberate "errors
- * mean not-authenticated" contract — an `{ error }` here is never silently
- * swallowed. PostgREST/Supabase database failures are returned as
- * `{ error }`, not thrown, so this must be checked explicitly.
+ * this succeeding), so an `{ error }` here is never silently swallowed.
+ * PostgREST/Supabase database failures are returned as `{ error }`, not
+ * thrown, so this must be checked explicitly.
  */
 export async function revokeSession(config: ServerConfig, sessionId: string, reason: RevokeReason): Promise<void> {
   const sb = getServiceClient(config);
@@ -546,6 +570,7 @@ export async function revokeAllSessions(
   if (error) {
     throw new Error(`Failed to revoke sessions: ${error.message}`);
   }
+  if (data?.length) void disconnectMember(config, userId);
   return data?.length ?? 0;
 }
 

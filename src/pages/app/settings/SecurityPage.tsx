@@ -8,7 +8,7 @@
  */
 
 import { useMemo, useState } from 'react';
-import { useTranslation, useI18n } from '@/i18n';
+import { useTranslation, useI18n, type TranslationKey } from '@/i18n';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   fetchSecuritySessions,
@@ -33,7 +33,6 @@ import {
 } from '@/components/ui/alert-dialog';
 import { toast } from '@/hooks/use-toast';
 import {
-  CheckCircle2,
   Loader2,
   Monitor,
   RefreshCw,
@@ -43,13 +42,14 @@ import {
   Tablet,
   X,
 } from 'lucide-react';
-import { ShieldAlert, ShieldCheck, LogIn, Clock, Globe2, KeyRound } from 'lucide-react';
+import { ShieldAlert, ShieldCheck, LogIn, Clock, Globe2, KeyRound, type LucideIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 
-function deviceLabel(device: string, t: (k: any) => any): string {
-  if (device === 'Mobile') return t('security.deviceMobile' as any) as string;
-  if (device === 'Tablet') return t('security.deviceTablet' as any) as string;
-  return t('security.deviceDesktop' as any) as string;
+function deviceLabel(device: string, t: (k: TranslationKey) => string): string {
+  if (device === 'Mobile') return t('security.deviceMobile');
+  if (device === 'Tablet') return t('security.deviceTablet');
+  return t('security.deviceDesktop');
 }
 
 function deviceIcon(device: string) {
@@ -125,7 +125,7 @@ function StatTile({
   value,
   tone = 'default',
 }: {
-  icon: any;
+  icon: LucideIcon;
   label: string;
   value: string;
   tone?: 'default' | 'success' | 'danger';
@@ -205,10 +205,10 @@ export default function SettingsSecurityPage() {
     mutationFn: revokeSecuritySession,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['account', 'security', 'sessions'] });
-      toast({ title: t('security.revokeSuccess' as any) });
+      toast({ title: t('security.revokeSuccess') });
     },
-    onError: (err: any) => {
-      toast({ title: t('security.revokeError' as any), description: err?.message, variant: 'destructive' });
+    onError: (err: unknown) => {
+      toast({ title: t('security.revokeError'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
@@ -216,10 +216,10 @@ export default function SettingsSecurityPage() {
     mutationFn: revokeAllOtherSessions,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['account', 'security', 'sessions'] });
-      toast({ title: t('security.revokeSuccess' as any) });
+      toast({ title: t('security.revokeSuccess') });
     },
-    onError: (err: any) => {
-      toast({ title: t('security.revokeError' as any), description: err?.message, variant: 'destructive' });
+    onError: (err: unknown) => {
+      toast({ title: t('security.revokeError'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
@@ -248,20 +248,16 @@ export default function SettingsSecurityPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            {t('security.title' as any)}
+            {t('security.title')}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t('security.subtitle' as any)}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-foreground">
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-          {t('security.autoSaved' as any)}
+          <p className="mt-1 text-sm text-muted-foreground">{t('security.subtitle')}</p>
         </div>
       </div>
 
       {hasError && (
         <div className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
           <ShieldAlert className="h-4 w-4 shrink-0" />
-          {t('security.loadError' as any)}
+          {t('security.loadError')}
         </div>
       )}
 
@@ -270,35 +266,35 @@ export default function SettingsSecurityPage() {
         <StatTile
           icon={ShieldCheck}
           tone="success"
-          label={t('security.overviewSessions' as any) as string}
+          label={t('security.overviewSessions')}
           value={sessionsQ.isLoading ? '…' : formatNumber(sessions.length, locale)}
         />
         <StatTile
           icon={Globe2}
-          label={t('security.overviewOther' as any) as string}
+          label={t('security.overviewOther')}
           value={sessionsQ.isLoading ? '…' : formatNumber(otherCount, locale)}
         />
         <StatTile
           icon={LogIn}
-          label={t('security.overviewLastLogin' as any) as string}
+          label={t('security.overviewLastLogin')}
           value={historyQ.isLoading ? '…' : formatRelative(stats.lastSuccess, locale)}
         />
         <StatTile
           icon={KeyRound}
           tone={stats.failed24 > 0 ? 'danger' : 'default'}
-          label={t('security.overviewFailed' as any) as string}
+          label={t('security.overviewFailed')}
           value={historyQ.isLoading ? '…' : formatNumber(stats.failed24, locale)}
         />
       </div>
 
       {/* Active sessions */}
       <Card className="overflow-hidden border-border/60 shadow-sm">
-        <div className="flex items-center justify-between gap-4 border-b border-border/60 px-6 py-4">
+        <div className="flex flex-col items-start gap-3 border-b border-border/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div>
-            <h2 className="text-base font-semibold text-foreground">{t('security.activeSessions' as any)}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t('security.activeSessionsHelper' as any)}</p>
+            <h2 className="text-base font-semibold text-foreground">{t('security.activeSessions')}</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t('security.activeSessionsHelper')}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="ghost"
               size="sm"
@@ -307,7 +303,7 @@ export default function SettingsSecurityPage() {
               className="text-muted-foreground"
             >
               <RefreshCw className={cn('me-1.5 h-3.5 w-3.5', sessionsQ.isFetching && 'animate-spin')} />
-              {t('security.refresh' as any)}
+              {t('security.refresh')}
             </Button>
             {otherCount > 0 && (
               <Button
@@ -317,7 +313,7 @@ export default function SettingsSecurityPage() {
                 disabled={revokeAll.isPending}
               >
                 <ShieldX className="me-1.5 h-3.5 w-3.5" />
-                {t('security.revokeAll' as any)}
+                {t('security.revokeAll')}
               </Button>
             )}
           </div>
@@ -330,17 +326,17 @@ export default function SettingsSecurityPage() {
         ) : sessions.length === 0 ? (
           <div className="flex h-32 flex-col items-center justify-center gap-2 text-center">
             <Shield className="h-6 w-6 text-muted-foreground/60" />
-            <p className="text-sm text-muted-foreground">{t('security.noSessions' as any)}</p>
+            <p className="text-sm text-muted-foreground">{t('security.noSessions')}</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border/60 bg-muted/30 text-xs uppercase tracking-wide text-muted-foreground">
-                  <th className="px-6 py-3 text-start font-medium">{t('security.sessionDevice' as any)}</th>
-                  <th className="px-6 py-3 text-start font-medium">{t('security.sessionLocation' as any)}</th>
-                  <th className="px-6 py-3 text-start font-medium">{t('security.sessionLastActive' as any)}</th>
-                  <th className="px-6 py-3 text-end font-medium">{t('security.sessionActions' as any)}</th>
+                  <th className="px-6 py-3 text-start font-medium">{t('security.sessionDevice')}</th>
+                  <th className="px-6 py-3 text-start font-medium">{t('security.sessionLocation')}</th>
+                  <th className="px-6 py-3 text-start font-medium">{t('security.sessionLastActive')}</th>
+                  <th className="px-6 py-3 text-end font-medium">{t('security.sessionActions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
@@ -358,11 +354,11 @@ export default function SettingsSecurityPage() {
                               <span className="font-medium text-foreground">
                                 {s.browser && s.browser !== 'Unknown'
                                   ? s.browser
-                                  : (t('security.unknownBrowser' as any) as string)}{' '}
+                                  : t('security.unknownBrowser')}{' '}
                                 <span className="text-muted-foreground">
                                   ({s.os && s.os !== 'Unknown'
                                     ? s.os
-                                    : (t('security.unknownOs' as any) as string)})
+                                    : t('security.unknownOs')})
                                 </span>
                               </span>
                               <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
@@ -370,15 +366,15 @@ export default function SettingsSecurityPage() {
                               </span>
                               {s.is_current && (
                                 <Badge variant="secondary" className="border-emerald-500/30 bg-emerald-500/10 text-[10px] font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
-                                  {t('security.thisDevice' as any)}
+                                  {t('security.thisDevice')}
                                 </Badge>
                               )}
                             </div>
                             <p className="mt-0.5 text-xs text-muted-foreground">
-                              {t('security.signedInAt' as any)}: {formatDate(s.created_at, locale)}
+                              {t('security.signedInAt')}: {formatDate(s.created_at, locale)}
                               {' · '}
-                              {t('security.expiresAt' as any)}:{' '}
-                              {s.not_after ? formatDate(s.not_after, locale) : (t('security.neverExpires' as any) as string)}
+                              {t('security.expiresAt')}:{' '}
+                              {s.not_after ? formatDate(s.not_after, locale) : t('security.neverExpires')}
                             </p>
                           </div>
                         </div>
@@ -389,7 +385,7 @@ export default function SettingsSecurityPage() {
                           countryCode={s.country_code}
                           city={s.city}
                           ip={s.ip}
-                          unknownLabel={t('security.unknownLocation' as any)}
+                          unknownLabel={t('security.unknownLocation')}
                           locale={locale}
                         />
                       </td>
@@ -411,7 +407,7 @@ export default function SettingsSecurityPage() {
                             className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                           >
                             <X className="me-1 h-3.5 w-3.5" />
-                            {t('security.revoke' as any)}
+                            {t('security.revoke')}
                           </Button>
                         )}
                       </td>
@@ -426,10 +422,10 @@ export default function SettingsSecurityPage() {
 
       {/* Recent login history */}
       <Card className="overflow-hidden border-border/60 shadow-sm">
-        <div className="flex items-center justify-between gap-4 border-b border-border/60 px-6 py-4">
+        <div className="flex flex-col items-start gap-3 border-b border-border/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div>
-            <h2 className="text-base font-semibold text-foreground">{t('security.loginHistory' as any)}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t('security.loginHistoryHelper' as any)}</p>
+            <h2 className="text-base font-semibold text-foreground">{t('security.loginHistory')}</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t('security.loginHistoryHelper')}</p>
           </div>
           <Button
             variant="ghost"
@@ -439,7 +435,7 @@ export default function SettingsSecurityPage() {
             className="text-muted-foreground"
           >
             <RefreshCw className={cn('me-1.5 h-3.5 w-3.5', historyQ.isFetching && 'animate-spin')} />
-            {t('security.refresh' as any)}
+            {t('security.refresh')}
           </Button>
         </div>
 
@@ -449,16 +445,16 @@ export default function SettingsSecurityPage() {
           </div>
         ) : history.length === 0 ? (
           <div className="flex h-32 items-center justify-center text-sm text-muted-foreground">
-            {t('security.noHistory' as any)}
+            {t('security.noHistory')}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border/60 bg-muted/30 text-xs uppercase tracking-wide text-muted-foreground">
-                  <th className="px-6 py-3 text-start font-medium">{t('security.historyDate' as any)}</th>
-                  <th className="px-6 py-3 text-start font-medium">{t('security.historyLocation' as any)}</th>
-                  <th className="px-6 py-3 text-end font-medium">{t('security.historyState' as any)}</th>
+                  <th className="px-6 py-3 text-start font-medium">{t('security.historyDate')}</th>
+                  <th className="px-6 py-3 text-start font-medium">{t('security.historyLocation')}</th>
+                  <th className="px-6 py-3 text-end font-medium">{t('security.historyState')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
@@ -471,18 +467,18 @@ export default function SettingsSecurityPage() {
                         countryCode={h.country_code}
                         city={h.city}
                         ip={h.ip}
-                        unknownLabel={t('security.unknownLocation' as any)}
+                        unknownLabel={t('security.unknownLocation')}
                         locale={locale}
                       />
                     </td>
                     <td className="px-6 py-4 text-end">
                       {h.success ? (
                         <Badge variant="secondary" className="border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
-                          {t('security.stateAuthorized' as any)}
+                          {t('security.stateAuthorized')}
                         </Badge>
                       ) : (
                         <Badge variant="secondary" className="border-destructive/30 bg-destructive/10 text-destructive">
-                          {t('security.stateFailed' as any)}
+                          {t('security.stateFailed')}
                         </Badge>
                       )}
                     </td>
@@ -498,8 +494,8 @@ export default function SettingsSecurityPage() {
       <div className="flex items-start gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
         <Shield className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
         <div>
-          <p className="text-sm font-medium text-foreground">{t('security.tipTitle' as any)}</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{t('security.tipBody' as any)}</p>
+          <p className="text-sm font-medium text-foreground">{t('security.tipTitle')}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{t('security.tipBody')}</p>
         </div>
       </div>
 
@@ -507,11 +503,11 @@ export default function SettingsSecurityPage() {
       <AlertDialog open={!!revokeTarget} onOpenChange={(o) => !o && setRevokeTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('security.revoke' as any)}</AlertDialogTitle>
-            <AlertDialogDescription>{t('security.revokeConfirm' as any)}</AlertDialogDescription>
+            <AlertDialogTitle>{t('security.revoke')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('security.revokeConfirm')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel' as any)}</AlertDialogCancel>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 if (revokeTarget) revokeOne.mutate(revokeTarget.id);
@@ -519,7 +515,7 @@ export default function SettingsSecurityPage() {
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {t('security.revoke' as any)}
+              {t('security.revoke')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -529,11 +525,11 @@ export default function SettingsSecurityPage() {
       <AlertDialog open={revokeAllOpen} onOpenChange={setRevokeAllOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('security.revokeAll' as any)}</AlertDialogTitle>
-            <AlertDialogDescription>{t('security.revokeAllConfirm' as any)}</AlertDialogDescription>
+            <AlertDialogTitle>{t('security.revokeAll')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('security.revokeAllConfirm')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t('common.cancel' as any)}</AlertDialogCancel>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 revokeAll.mutate();
@@ -541,7 +537,7 @@ export default function SettingsSecurityPage() {
               }}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {t('security.revokeAll' as any)}
+              {t('security.revokeAll')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

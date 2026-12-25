@@ -8,11 +8,17 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import type { CommerceProduct, CommerceVariant, Money, ProductSearchFilters } from '../../../shared/commerce/types.js';
+import { kbFold } from '../knowledge-base/widgetSuggest.js';
 
 function moneyMinor(m: Money | null): number | null {
   if (!m) return null;
   const n = Number(m.amountMinor);
   return Number.isFinite(n) ? n : null;
+}
+
+/** A failed write, with the database's own code: the sync tells a product it refuses from a database it cannot reach. */
+function indexWriteError(what: 'product' | 'variant', error: { message: string; code?: string }): Error {
+  return Object.assign(new Error(`${what} index upsert failed: ${error.message}`), { code: error.code });
 }
 
 export async function upsertProductInIndex(
@@ -45,7 +51,7 @@ export async function upsertProductInIndex(
     p_is_downloadable: product.isDownloadable,
     p_entity_version: product.updatedAt,
   });
-  if (error) throw new Error(`product index upsert failed: ${error.message}`);
+  if (error) throw indexWriteError('product', error);
   const row = Array.isArray(data) ? data[0] : data;
   const productId = row?.product_id ?? null;
 
@@ -81,7 +87,7 @@ export async function upsertVariantInIndex(
     p_image_url: variant.imageUrl,
     p_entity_version: variant.updatedAt,
   });
-  if (error) throw new Error(`variant index upsert failed: ${error.message}`);
+  if (error) throw indexWriteError('variant', error);
 }
 
 export async function tombstoneProductInIndex(
@@ -97,6 +103,33 @@ export async function tombstoneProductInIndex(
     p_entity_version: occurredAtIso,
   });
   if (error) throw new Error(`product tombstone failed: ${error.message}`);
+}
+
+/**
+ * Drops the recorded deletions of products the store lists, when they were
+ * recorded before that list was read: the store's own later word is that it
+ * sells them. The version a deletion carries is when it was noticed (a full
+ * sync's sweep writes its own time), which can be later than the product's
+ * last edit, so without this commerce_upsert_product would refuse a product
+ * the store lists until somebody edits it there. A deletion recorded after
+ * `listedAtIso` stays: the list may predate it.
+ */
+export async function takeBackDeletedProducts(
+  config: ServerConfig,
+  connectionId: string,
+  externalIds: string[],
+  listedAtIso: string,
+): Promise<void> {
+  if (!externalIds.length) return;
+  const sb = getServiceClient(config);
+  const { error } = await sb
+    .from('commerce_deleted_entities')
+    .delete()
+    .eq('connection_id', connectionId)
+    .eq('kind', 'product')
+    .in('external_id', externalIds)
+    .lt('deleted_at', listedAtIso);
+  if (error) throw new Error(`product deletions clear failed: ${error.message}`);
 }
 
 export async function tombstoneVariantInIndex(
@@ -145,9 +178,6 @@ export interface IndexedProductRow {
  * present in the row. Left in, one filler word is enough to match nothing:
  * "هدفون" finds two products, "هدفون & خوب" finds none.
  */
-/** Row window for category aggregation — bounded so a big catalogue cannot turn it into a scan. */
-const CATEGORY_SCAN_ROWS = 500;
-
 const QUESTION_WORDS = new Set([
   // Persian fillers, pronouns, particles and question words.
   'یه', 'یک', 'این', 'اون', 'آن', 'رو', 'را', 'از', 'با', 'به', 'در', 'که', 'تا', 'و', 'یا',
@@ -173,9 +203,9 @@ const QUESTION_WORDS = new Set([
   // Turkish equivalents (additive; used by every connector's term builder).
   'var', 'mı', 'mi', 'mu', 'mü', 'ne', 'kaç', 'fiyat', 'fiyatı', 'ürün', 'ürünü', 'bir', 've', 'ile', 'için',
   'bu', 'şu', 'lütfen', 'merhaba', 'istiyorum', 'arıyorum', 'stokta', 'mevcut', 'en', 'iyi', 'ucuz', 'altında',
-]);
+].map(kbFold)); // compared folded, so «قيمت» (Arabic yeh) is one too
 
-const isContentWord = (word: string) => !QUESTION_WORDS.has(word.replace(/\u200c/g, '').toLowerCase());
+const isContentWord = (word: string) => !QUESTION_WORDS.has(kbFold(word));
 
 /**
  * Whether a question names anything to look for. «این چنده؟», "how much is
@@ -201,18 +231,48 @@ function wordsOf(text: string): string[] {
     .filter(Boolean);
 }
 
-/**
- * The shopper's free text reduced to the words worth searching for.
- * Exported so the tokenisation is testable without a database.
- */
-export function buildSearchTerms(text: string | null | undefined): string[] {
+/** The words of a shopper's text worth searching for, as typed: at most eight. */
+function searchWords(text: string | null | undefined): string[] {
   if (!text || !text.trim()) return [];
-  const ZWNJ = '\u200c';
   const all = wordsOf(text);
   // Keep the content words. If the question was nothing BUT question words we
   // fall back to all of them rather than matching the whole catalogue.
   const content = all.filter(isContentWord);
-  const kept = (content.length ? content : all).slice(0, 8);
+  return (content.length ? content : all).slice(0, 8);
+}
+
+const withoutJoiner = (word: string) => word.replace(/\u200c/g, '');
+
+/**
+ * Persian compounds are written with a space as often as without one, and
+ * `to_tsvector` splits on the space — so «پاور بانک» is two tokens that
+ * appear in no row, while the catalogue holds the single token «پاوربانک».
+ * Measured against the live index: `to_tsquery('simple','پاور | بانک')`
+ * matched 0 rows, `'پاوربانک'` matched 1. The shopper asked «پاور بانک
+ * دارید ؟» and was told the stock could not be verified.
+ *
+ * So each adjacent pair is also searched joined. Pairs only, and only over
+ * the words already kept, so the query stays bounded; the ranking then
+ * decides which row actually wins. The reverse direction — a shopper
+ * typing «پاوربانک» when the store wrote «پاور بانک» — cannot be done this
+ * way, since splitting a compound needs a dictionary we do not have.
+ */
+function joinedPairs(words: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i + 1 < words.length; i += 1) {
+    const joined = withoutJoiner(words[i] + words[i + 1]);
+    if (joined !== words[i] && joined !== words[i + 1] && !out.includes(joined)) out.push(joined);
+  }
+  return out;
+}
+
+/**
+ * The shopper's free text reduced to the terms worth searching for: its
+ * words, each also without its joiner, and the neighbours written as one.
+ * Exported so the tokenisation is testable without a database.
+ */
+export function buildSearchTerms(text: string | null | undefined): string[] {
+  const kept = searchWords(text);
 
   // Shoppers type both spellings, and so do store owners, so search for
   // both: whichever side used the joiner, the other still matches.
@@ -220,26 +280,54 @@ export function buildSearchTerms(text: string | null | undefined): string[] {
   const push = (term: string) => { if (term && !out.includes(term)) out.push(term); };
   for (const t of kept) {
     push(t);
-    push(t.replace(new RegExp(ZWNJ, 'g'), ''));
+    push(withoutJoiner(t));
   }
-
-  // Persian compounds are written with a space as often as without one, and
-  // `to_tsvector` splits on the space — so «پاور بانک» is two tokens that
-  // appear in no row, while the catalogue holds the single token «پاوربانک».
-  // Measured against the live index: `to_tsquery('simple','پاور | بانک')`
-  // matched 0 rows, `'پاوربانک'` matched 1. The shopper asked «پاور بانک
-  // دارید ؟» and was told the stock could not be verified.
-  //
-  // So each adjacent pair is also searched joined. Pairs only, and only over
-  // the terms already kept, so the query stays bounded; the re-rank below
-  // then decides which row actually wins. The reverse direction — a shopper
-  // typing «پاوربانک» when the store wrote «پاور بانک» — cannot be done this
-  // way, since splitting a compound needs a dictionary we do not have.
-  for (let i = 0; i + 1 < kept.length; i += 1) {
-    const joined = (kept[i] + kept[i + 1]).replace(new RegExp(ZWNJ, 'g'), '');
-    if (joined !== kept[i] && joined !== kept[i + 1]) push(joined);
-  }
+  for (const joined of joinedPairs(kept)) push(joined);
   return out;
+}
+
+/** The database does not have the called function yet (its migration is still to come). */
+function isMissingFunction(error: { code?: string }): boolean {
+  return error.code === '42883' || error.code === 'PGRST202';
+}
+
+const PRODUCT_COLUMNS =
+  'id, external_id, product_type, sku, title, short_description, canonical_url, image_url, currency, regular_price_minor, sale_price_minor, effective_price_minor, stock_state, stock_quantity, categories, tags, attributes, is_virtual, is_downloadable, updated_at';
+
+/** Rows read before ranking, whatever the caller's limit (the database's own cap: commerce_search_products). */
+const SEARCH_WINDOW = 60;
+
+/**
+ * The products holding any of the shopper's words, those holding the most of
+ * them first: the database ranks every match of the shop
+ * (public.commerce_search_products, migration 378b), folded on both sides, so
+ * neither a crowd of products sharing one word nor the keyboard either side
+ * typed on hides the one that was named. Null when the database cannot rank
+ * (before 378b): the caller then runs the plain query.
+ */
+async function rankedCandidates(
+  config: ServerConfig,
+  connectionId: string,
+  filters: ProductSearchFilters,
+): Promise<IndexedProductRow[] | null> {
+  const words = searchWords(filters.text);
+  const { data, error } = await getServiceClient(config)
+    .rpc('commerce_search_products', {
+      p_connection_id: connectionId,
+      p_words: words,
+      p_compounds: joinedPairs(words),
+      p_min_price_minor: filters.minPrice ? Number(filters.minPrice.amountMinor) : null,
+      p_max_price_minor: filters.maxPrice ? Number(filters.maxPrice.amountMinor) : null,
+      p_in_stock_only: !!filters.inStockOnly,
+      p_category_slug: filters.categorySlug || null,
+      p_limit: SEARCH_WINDOW,
+    })
+    .select(PRODUCT_COLUMNS);
+  if (error) {
+    if (isMissingFunction(error)) return null;
+    throw new Error(`product search failed: ${error.message}`);
+  }
+  return (data ?? []) as IndexedProductRow[];
 }
 
 /**
@@ -247,14 +335,16 @@ export function buildSearchTerms(text: string | null | undefined): string[] {
  * NEVER inferred semantically. Free text uses the tsvector column. See
  * docs/commerce/ARCHITECTURE.md §23.
  *
- * Free text is matched with OR and then re-ranked here by how many of the
- * shopper's terms a row actually contains. It used to AND every token of the
+ * Free text is matched with OR and ranked by how many of the shopper's
+ * words a row actually contains: first in the database, over every match of
+ * the shop (rankedCandidates), then here over that bounded window, where a
+ * word inside a longer one counts too. It used to AND every token of the
  * question together, which meant a real shopper sentence — "یه هدفون خوب
  * معرفی کن" — matched nothing at all even against a fully populated index,
- * because no product contains the words "یه" or "معرفی". Ranking in this
- * process rather than with ts_rank keeps the query a plain PostgREST filter;
- * the candidate window is bounded so the extra rows never grow with the
- * catalogue.
+ * because no product contains the words "یه" or "معرفی".
+ *
+ * `totalMatched` counts the shop's rows without a text; with one, at most the
+ * window that was ranked.
  */
 export async function searchIndexedProducts(
   config: ServerConfig,
@@ -263,55 +353,57 @@ export async function searchIndexedProducts(
 ): Promise<{ rows: IndexedProductRow[]; totalMatched: number }> {
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(filters.limit ?? 8, 1), 20);
-
-  let query = sb
-    .from('commerce_products')
-    .select(
-      'id, external_id, product_type, sku, title, short_description, canonical_url, image_url, currency, regular_price_minor, sale_price_minor, effective_price_minor, stock_state, stock_quantity, categories, tags, attributes, is_virtual, is_downloadable, updated_at',
-      { count: 'exact' },
-    )
-    .eq('connection_id', connectionId);
-
   const terms = buildSearchTerms(filters.text);
+  const candidates = terms.length ? await rankedCandidates(config, connectionId, filters) : null;
+  if (candidates) return { rows: rankByTerms(candidates, terms, limit), totalMatched: candidates.length };
+
+  let query = sb.from('commerce_products').select(PRODUCT_COLUMNS, { count: 'exact' }).eq('connection_id', connectionId);
   if (terms.length) {
     // `to_tsquery` syntax (no `type`), so `|` is the OR operator; the terms
     // are already stripped to letters and digits, so nothing here can inject
     // query syntax.
-    query = query.textSearch('search_text', terms.join(' | '), { config: 'simple' });
+    query = query.textSearch('search_text', [...new Set([...terms, ...terms.map(kbFold)])].filter(Boolean).join(' | '), { config: 'simple' });
   }
   if (filters.minPrice) query = query.gte('effective_price_minor', Number(filters.minPrice.amountMinor));
   if (filters.maxPrice) query = query.lte('effective_price_minor', Number(filters.maxPrice.amountMinor));
   if (filters.inStockOnly) query = query.eq('stock_state', 'in_stock');
-  if (filters.categorySlug) query = query.contains('categories', [{ slug: filters.categorySlug }]);
+  if (filters.categorySlug) query = query.contains('categories', JSON.stringify([{ slug: filters.categorySlug }]));
 
   // Over-fetch only when there is something to re-rank; a bounded window so
   // a large catalogue cannot turn this into a full scan.
-  const candidateLimit = terms.length ? Math.min(limit * 4, 60) : limit;
-  query = query.order('updated_at', { ascending: false }).limit(candidateLimit);
+  query = query.order('updated_at', { ascending: false }).limit(terms.length ? SEARCH_WINDOW : limit);
 
   const { data, error, count } = await query;
   if (error) throw new Error(`product search failed: ${error.message}`);
   const rows = (data ?? []) as IndexedProductRow[];
 
   if (!terms.length) return { rows, totalMatched: count ?? rows.length };
+  return { rows: rankByTerms(rows, terms, limit), totalMatched: count ?? rows.length };
+}
 
-  // Compare with the joiner folded away on both sides, so the two spellings
-  // of one word do not score as two separate hits.
-  const fold = (v: string) => v.replace(/\u200c/g, '').toLowerCase();
-  const lowered = [...new Set(terms.map(fold))].filter(Boolean);
+/** The rows holding the most of the terms, folded on both sides, at most `limit`. */
+function rankByTerms(rows: IndexedProductRow[], terms: string[], limit: number): IndexedProductRow[] {
+  // Folded on both sides, so the spellings of one word do not score as
+  // separate hits.
+  const folded = [...new Set(terms.map(kbFold))].filter(Boolean);
   const score = (r: IndexedProductRow) => {
-    const hay = fold(`${r.title ?? ''} ${r.short_description ?? ''} ${r.sku ?? ''}`);
-    return lowered.reduce((acc, t) => acc + (hay.includes(t) ? 1 : 0), 0);
+    const hay = kbFold(`${r.title ?? ''} ${r.short_description ?? ''} ${r.sku ?? ''}`);
+    return folded.reduce((acc, t) => acc + (hay.includes(t) ? 1 : 0), 0);
   };
-  const ranked = rows
+  return rows
     .map((r, i) => ({ r, s: score(r), i }))
-    // Most of the shopper's words first; the query's own updated_at ordering
-    // breaks ties, so the comparison stays stable.
+    // Most of the shopper's words first; the query's own ordering breaks
+    // ties, so the comparison stays stable.
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .slice(0, limit)
     .map((x) => x.r);
+}
 
-  return { rows: ranked, totalMatched: count ?? ranked.length };
+export interface IndexedCategory {
+  name: string;
+  slug: string | null;
+  /** Products of the shop in it; null when only a part of them was counted. */
+  productCount: number | null;
 }
 
 /**
@@ -322,15 +414,32 @@ export async function searchIndexedProducts(
  * model's own idea of what the business sells — which for this store was a
  * list of AI website products that do not exist in its catalogue.
  *
- * Aggregated here rather than in SQL because `categories` is a jsonb array on
- * each product row and there is no category table to join; the row window is
- * bounded so this never grows into a scan of a large catalogue.
+ * Counted by the database over every product of the shop
+ * (public.commerce_category_counts, migration 378d): the assistant gives the
+ * numbers as facts.
  */
 export async function listIndexedCategories(
   config: ServerConfig,
   connectionId: string,
   limit = 12,
-): Promise<Array<{ name: string; slug: string | null; productCount: number }>> {
+): Promise<IndexedCategory[]> {
+  const { data, error } = await getServiceClient(config)
+    .rpc('commerce_category_counts', { p_connection_id: connectionId, p_limit: limit });
+  if (error && !isMissingFunction(error)) throw new Error(`category read failed: ${error.message}`);
+  if (error || !Array.isArray(data)) return categoriesOfWindow(config, connectionId, limit);
+  return (data as Array<{ name: string; slug: string | null; product_count: number }>)
+    .map((row) => ({ name: row.name, slug: row.slug, productCount: row.product_count }));
+}
+
+/** Row window of the category count without its function. */
+const CATEGORY_SCAN_ROWS = 500;
+
+/**
+ * The same from a bounded window of rows, for a database without the function
+ * (before 378d). A shop larger than the window gets its categories without
+ * their numbers.
+ */
+async function categoriesOfWindow(config: ServerConfig, connectionId: string, limit: number): Promise<IndexedCategory[]> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('commerce_products')
@@ -338,9 +447,10 @@ export async function listIndexedCategories(
     .eq('connection_id', connectionId)
     .limit(CATEGORY_SCAN_ROWS);
   if (error) throw new Error(`category read failed: ${error.message}`);
+  const rows = (data ?? []) as Array<{ categories: unknown }>;
 
   const counts = new Map<string, { name: string; slug: string | null; productCount: number }>();
-  for (const row of (data ?? []) as Array<{ categories: unknown }>) {
+  for (const row of rows) {
     if (!Array.isArray(row.categories)) continue;
     for (const raw of row.categories) {
       if (!raw || typeof raw !== 'object') continue;
@@ -354,7 +464,8 @@ export async function listIndexedCategories(
       else counts.set(key, { name, slug, productCount: 1 });
     }
   }
-  return [...counts.values()].sort((a, b) => b.productCount - a.productCount || a.name.localeCompare(b.name)).slice(0, limit);
+  const listed = [...counts.values()].sort((a, b) => b.productCount - a.productCount || a.name.localeCompare(b.name)).slice(0, limit);
+  return rows.length < CATEGORY_SCAN_ROWS ? listed : listed.map((c) => ({ ...c, productCount: null }));
 }
 
 export async function getIndexedProductsByIds(
@@ -365,9 +476,7 @@ export async function getIndexedProductsByIds(
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('commerce_products')
-    .select(
-      'id, external_id, product_type, sku, title, short_description, canonical_url, image_url, currency, regular_price_minor, sale_price_minor, effective_price_minor, stock_state, stock_quantity, categories, tags, attributes, is_virtual, is_downloadable, updated_at',
-    )
+    .select(PRODUCT_COLUMNS)
     .eq('connection_id', connectionId)
     .in('external_id', externalIds.slice(0, 20));
   if (error) throw new Error(`product lookup failed: ${error.message}`);

@@ -1,7 +1,8 @@
 // @vitest-environment node
 /**
  * Deleting an account ends its colleague calls (DELETE /api/account →
- * endTeamCallsOfMember, server/services/calls/teamCallLifecycle.ts).
+ * takeMemberOutOfCalls → endTeamCallsOfMember,
+ * server/services/calls/teamCallLifecycle.ts).
  *
  * A member who deletes their account while a colleague call is ringing,
  * connecting or active must not leave the colleague's phones ringing to the
@@ -10,7 +11,7 @@
  * decline, an answered call completed — with its effects (realtime, the rung
  * phones stopped). Other members' calls and calls already over are left
  * alone. In the route, it runs only once the password and owner checks have
- * passed, and before the sessions are revoked.
+ * passed, and before the account is deleted (services/userDeletion/ownAccount.ts).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -133,16 +134,20 @@ describe('deleting an account ends its colleague calls', () => {
     expect(outcome('rung')).toBe('completed');
   });
 
-  it('runs in DELETE /api/account after the password and owner checks, before the sessions go', () => {
+  it('runs in DELETE /api/account after the password and owner checks, before the account goes', () => {
     const route = readFileSync(join(process.cwd(), 'server/routes/account.ts'), 'utf8');
     const handler = route.slice(route.indexOf("accountRouter.delete('/'"));
     const password = handler.indexOf("'Password is incorrect'");
     const owner = handler.indexOf("'owns_workspaces'");
-    const end = handler.indexOf('endTeamCallsOfMember(config, user.id)');
-    const revoke = handler.indexOf("revokeAllSessions(config, user.id, 'account_deleted')");
     expect(password).toBeGreaterThan(-1);
     expect(owner).toBeGreaterThan(password);
-    expect(end).toBeGreaterThan(owner);
-    expect(revoke).toBeGreaterThan(end);
+    expect(handler.indexOf('deleteOwnAccount(config, user.id)')).toBeGreaterThan(owner);
+
+    const service = readFileSync(join(process.cwd(), 'server/services/userDeletion/ownAccount.ts'), 'utf8');
+    const deletion = service.slice(service.indexOf('export async function deleteOwnAccount('));
+    // Their colleague calls, and their part of the visitors' (memberCalls.ts).
+    const end = deletion.indexOf('await takeMemberOutOfCalls(config, userId, null)');
+    expect(end).toBeGreaterThan(-1);
+    expect(deletion.indexOf("rpc('delete_own_account'")).toBeGreaterThan(end);
   });
 });

@@ -3313,13 +3313,6 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "audit_logs_user_id_profiles_fkey"
-            columns: ["user_id"]
-            isOneToOne: false
-            referencedRelation: "profiles"
-            referencedColumns: ["id"]
-          },
-          {
             foreignKeyName: "audit_logs_workspace_id_fkey"
             columns: ["workspace_id"]
             isOneToOne: false
@@ -5950,11 +5943,14 @@ export type Database = {
           created_by: string | null
           date_range_end: string | null
           date_range_start: string | null
+          file_sha256: string | null
           filename: string
           format: string
           id: string
           matched_bot_lines: number
           total_lines: number
+          truncated: boolean
+          unparsed_lines: number
           workspace_id: string
         }
         Insert: {
@@ -5962,11 +5958,14 @@ export type Database = {
           created_by?: string | null
           date_range_end?: string | null
           date_range_start?: string | null
+          file_sha256?: string | null
           filename: string
           format: string
           id?: string
           matched_bot_lines?: number
           total_lines?: number
+          truncated?: boolean
+          unparsed_lines?: number
           workspace_id: string
         }
         Update: {
@@ -5974,11 +5973,14 @@ export type Database = {
           created_by?: string | null
           date_range_end?: string | null
           date_range_start?: string | null
+          file_sha256?: string | null
           filename?: string
           format?: string
           id?: string
           matched_bot_lines?: number
           total_lines?: number
+          truncated?: boolean
+          unparsed_lines?: number
           workspace_id?: string
         }
         Relationships: [
@@ -6811,6 +6813,7 @@ export type Database = {
           sla_breached: boolean
           state: Database["public"]["Enums"]["call_queue_state"]
           updated_at: string
+          visitor_seen_at: string | null
           visitor_session_id: string | null
           workspace_id: string
         }
@@ -6844,6 +6847,7 @@ export type Database = {
           sla_breached?: boolean
           state?: Database["public"]["Enums"]["call_queue_state"]
           updated_at?: string
+          visitor_seen_at?: string | null
           visitor_session_id?: string | null
           workspace_id: string
         }
@@ -6877,6 +6881,7 @@ export type Database = {
           sla_breached?: boolean
           state?: Database["public"]["Enums"]["call_queue_state"]
           updated_at?: string
+          visitor_seen_at?: string | null
           visitor_session_id?: string | null
           workspace_id?: string
         }
@@ -7240,7 +7245,7 @@ export type Database = {
         Row: {
           body: string
           created_at: string
-          created_by: string
+          created_by: string | null
           id: string
           is_active: boolean
           last_used_at: string | null
@@ -7254,7 +7259,7 @@ export type Database = {
         Insert: {
           body: string
           created_at?: string
-          created_by: string
+          created_by?: string | null
           id?: string
           is_active?: boolean
           last_used_at?: string | null
@@ -7268,7 +7273,7 @@ export type Database = {
         Update: {
           body?: string
           created_at?: string
-          created_by?: string
+          created_by?: string | null
           id?: string
           is_active?: boolean
           last_used_at?: string | null
@@ -9077,7 +9082,7 @@ export type Database = {
           id: string
           message_id: string
           size_bytes: number | null
-          storage_key: string
+          storage_key: string | null
           workspace_id: string
         }
         Insert: {
@@ -9088,7 +9093,7 @@ export type Database = {
           id?: string
           message_id: string
           size_bytes?: number | null
-          storage_key: string
+          storage_key?: string | null
           workspace_id: string
         }
         Update: {
@@ -9099,7 +9104,7 @@ export type Database = {
           id?: string
           message_id?: string
           size_bytes?: number | null
-          storage_key?: string
+          storage_key?: string | null
           workspace_id?: string
         }
         Relationships: [
@@ -12795,9 +12800,13 @@ export type Database = {
         Row: {
           changed: boolean
           crawl_id: string
+          depth: number | null
+          discovered_via: string | null
           effective_observation_id: string | null
+          incoming_internal_links_count: number | null
           observation_id: string | null
           observed_at: string
+          response_time_ms: number | null
           site_id: string
           state: string
           status_code: number | null
@@ -12807,9 +12816,13 @@ export type Database = {
         Insert: {
           changed?: boolean
           crawl_id: string
+          depth?: number | null
+          discovered_via?: string | null
           effective_observation_id?: string | null
+          incoming_internal_links_count?: number | null
           observation_id?: string | null
           observed_at?: string
+          response_time_ms?: number | null
           site_id: string
           state?: string
           status_code?: number | null
@@ -12819,9 +12832,13 @@ export type Database = {
         Update: {
           changed?: boolean
           crawl_id?: string
+          depth?: number | null
+          discovered_via?: string | null
           effective_observation_id?: string | null
+          incoming_internal_links_count?: number | null
           observation_id?: string | null
           observed_at?: string
+          response_time_ms?: number | null
           site_id?: string
           state?: string
           status_code?: number | null
@@ -12899,6 +12916,7 @@ export type Database = {
           sitemap_summary: Json | null
           started_at: string | null
           status: string
+          truncated_by: string | null
           updated_at: string
           user_agent: string
           website_id: string
@@ -12929,6 +12947,7 @@ export type Database = {
           sitemap_summary?: Json | null
           started_at?: string | null
           status?: string
+          truncated_by?: string | null
           updated_at?: string
           user_agent: string
           website_id: string
@@ -12959,6 +12978,7 @@ export type Database = {
           sitemap_summary?: Json | null
           started_at?: string | null
           status?: string
+          truncated_by?: string | null
           updated_at?: string
           user_agent?: string
           website_id?: string
@@ -17873,7 +17893,7 @@ export type Database = {
           acceptance_method: string
           accepted_at: string
           id: string
-          invitation_id: string
+          invitation_id: string | null
           ip: string | null
           locale: string | null
           privacy_content_hash: string
@@ -17888,7 +17908,7 @@ export type Database = {
           acceptance_method: string
           accepted_at?: string
           id?: string
-          invitation_id: string
+          invitation_id?: string | null
           ip?: string | null
           locale?: string | null
           privacy_content_hash: string
@@ -17903,7 +17923,7 @@ export type Database = {
           acceptance_method?: string
           accepted_at?: string
           id?: string
-          invitation_id?: string
+          invitation_id?: string | null
           ip?: string | null
           locale?: string | null
           privacy_content_hash?: string

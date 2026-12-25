@@ -62,9 +62,25 @@ final class PushController {
     private var voipToken: String?
     private var isSignedIn = false
     private var workspaceID: String?
-    /// The permission the server was last told about, so a change made in
-    /// iOS Settings is reported once rather than on every return to the app.
-    private var reportedPermission: String?
+    /// What the server knows about this phone once a registration landed.
+    private struct Registration: Equatable {
+        var deviceToken: String?
+        var voipToken: String?
+        var permission: String
+        var workspaceID: String?
+    }
+    /// The last registration that landed. While it is not what the phone
+    /// would say now — a request failed, a token rotated, the permission
+    /// changed in iOS Settings — the server is told again, and once it is,
+    /// a return to the app asks for nothing.
+    private var landed: Registration?
+    /// The registration on its way to the server.
+    private var inFlight: Registration?
+    /// The next try after a failed one, and how long it waits.
+    private var retry: Task<Void, Never>?
+    private var failures = 0
+    private let retryDelay: TimeInterval
+    private static let longestRetryDelay: TimeInterval = 900
 
     /// The workspace on screen has the mobile app off in its plan, and the
     /// app is drawn faded under the lock card (`AppState.isAppLocked`,
@@ -82,33 +98,34 @@ final class PushController {
         didSet {
             guard appLocked else { return }
             pendingOpen = nil
+            unsentReplies = []
             if !oldValue { applyBadge(0) }
         }
     }
 
     private let api: any WebyarAPI
 
-    init(api: any WebyarAPI = Backend.current) {
+    init(
+        api: any WebyarAPI = Backend.current,
+        retryDelay: TimeInterval = 30,
+        identity: PushDeviceID = .keychain
+    ) {
         self.api = api
+        self.retryDelay = retryDelay
+        self.identity = identity
     }
 
     // MARK: - Identity of this install
 
-    private static let deviceIDKey = "push.deviceId"
+    @ObservationIgnored private var identity: PushDeviceID
 
-    /// A stable id for this installation.
+    /// A stable id for this phone (`PushDeviceID`).
     ///
-    /// Generated once and kept in `UserDefaults`, rather than read from
-    /// `identifierForVendor`. It is the same thing for the server's purposes
-    /// — one row per install, surviving token rotation — and it is not a
-    /// device identifier, so there is nothing to declare and nothing that
-    /// follows the operator to another app.
-    var deviceID: String {
-        if let existing = UserDefaults.standard.string(forKey: Self.deviceIDKey) { return existing }
-        let fresh = UUID().uuidString
-        UserDefaults.standard.set(fresh, forKey: Self.deviceIDKey)
-        return fresh
-    }
+    /// Generated once and kept, rather than read from `identifierForVendor`.
+    /// It is the same thing for the server's purposes — one row per phone,
+    /// surviving token rotation — and it says nothing about the hardware and
+    /// follows the operator to no other app.
+    var deviceID: String { identity.value() }
 
     /// What the device row is labelled with in the operator's session list.
     ///
@@ -132,6 +149,17 @@ final class PushController {
     /// screens that depend on the answer: the operator can change it in iOS
     /// Settings at any time and iOS never tells the app.
     func refreshAuthorization() async {
+        await readAuthorization()
+        // Turned off (or back on) in iOS Settings since the server last
+        // heard: it says so on the device row, which is what the platform's
+        // delivery status reads — a phone that silently stopped showing
+        // banners is otherwise indistinguishable from one that gets them.
+        // And a registration that never landed is sent again: until it does,
+        // this phone gets no banner and no ring.
+        await registerIfNeeded()
+    }
+
+    private func readAuthorization() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         authorization = settings.authorizationStatus
         // Permission granted outside the app — in iOS Settings — leaves us
@@ -139,15 +167,6 @@ final class PushController {
         // re-enabled app gets back on the air.
         if isAllowed && deviceToken == nil {
             UIApplication.shared.registerForRemoteNotifications()
-        }
-        // Turned off (or back on) in iOS Settings since the server last
-        // heard: it says so on the device row, which is what the platform's
-        // delivery status reads — a phone that silently stopped showing
-        // banners is otherwise indistinguishable from one that gets them.
-        // `reportedPermission` is set by any registration that landed, the
-        // VoIP-only one included: the row exists either way.
-        if let reported = reportedPermission, reported != permissionString {
-            await pushToServer()
         }
     }
 
@@ -229,35 +248,76 @@ final class PushController {
         // ends — `signOut()` and `sessionEnded()`.
         guard signedIn else { return }
         VoIPPushes.shared.listen(true)
-        await refreshAuthorization()
+        landed = nil
+        failures = 0
+        await readAuthorization()
         await pushToServer()
     }
 
-    private func pushToServer() async {
+    /// What the server should know about this phone now, or nil while there
+    /// is nobody signed in or no address to give.
+    private var currentRegistration: Registration? {
         // Not gated on permission: a token that exists was issued while it
         // was granted, and a revocation since is exactly what the row should
         // now say. Either address is enough for a row; each goes when it is
         // known, and one that is not yet is left as the server has it.
-        guard isSignedIn, deviceToken != nil || voipToken != nil else { return }
-        let permission = permissionString
-        let alertToken = deviceToken
+        guard isSignedIn, deviceToken != nil || voipToken != nil else { return nil }
+        return Registration(
+            deviceToken: deviceToken, voipToken: voipToken, permission: permissionString, workspaceID: workspaceID
+        )
+    }
+
+    private func registerIfNeeded() async {
+        guard let current = currentRegistration, current != landed, current != inFlight else { return }
+        await pushToServer()
+    }
+
+    private func pushToServer() async {
+        guard let registration = currentRegistration else { return }
+        retry?.cancel()
+        retry = nil
+        inFlight = registration
+        defer { if inFlight == registration { inFlight = nil } }
         do {
             let result = try await api.registerPushDevice(
-                token: alertToken,
-                voipToken: voipToken,
+                token: registration.deviceToken,
+                voipToken: registration.voipToken,
                 deviceID: deviceID,
                 deviceName: deviceName,
                 appVersion: appVersion,
-                permission: permission,
-                workspaceID: workspaceID
+                permission: registration.permission,
+                workspaceID: registration.workspaceID
             )
-            isRegistered = alertToken != nil
-            reportedPermission = permission
+            isRegistered = registration.deviceToken != nil
+            landed = registration
+            failures = 0
             platformCanSend = result.pushEnabled
             lastFailure = nil
         } catch {
+            // Overtaken: another registration landed for this phone, or there
+            // is something newer to say (or nobody to say it for), which is
+            // its own request's to report.
+            guard registration == currentRegistration, registration != landed else { return }
             isRegistered = false
             lastFailure = String(describing: error)
+            // A void session has nothing to register for; the next sign-in does.
+            if (error as? APIError) != .unauthorized { retryLater() }
+        }
+    }
+
+    /// Tries again on its own after a failure, later each time, for an
+    /// operator who stays in the app; one who leaves it is registered on the
+    /// next return (`refreshAuthorization`).
+    private func retryLater() {
+        let delay = min(retryDelay * pow(2, Double(min(failures, 10))), Self.longestRetryDelay)
+        failures += 1
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            // From here it is a request like any other, not the pending retry.
+            self.retry = nil
+            await self.registerIfNeeded()
         }
     }
 
@@ -310,8 +370,12 @@ final class PushController {
         isSignedIn = false
         isRegistered = false
         platformCanSend = nil
-        reportedPermission = nil
+        landed = nil
+        retry?.cancel()
+        retry = nil
+        failures = 0
         pendingOpen = nil
+        unsentReplies = []
         viewing = nil
         viewingColleague = nil
         viewingEmailThread = nil
@@ -327,6 +391,35 @@ final class PushController {
     /// while the app is still launching, before there is a navigation stack
     /// to push onto.
     var pendingOpen: PushTarget?
+
+    /// Replies typed on a banner that did not go, until their threads take
+    /// them (`takesUnsentReplies`). Never another account's: they go with the
+    /// session.
+    private(set) var unsentReplies: [UnsentReply] = []
+
+    /// Handed to the thread they were typed for, once, oldest first.
+    func takeUnsentReplies(for target: PushTarget) -> [UnsentReply] {
+        let mine = unsentReplies.filter { $0.target == target }
+        if !mine.isEmpty { unsentReplies.removeAll { $0.target == target } }
+        return mine
+    }
+
+    /// The key of the reply whose thread could not be opened (`couldNotOpen`).
+    private var unopened: String?
+
+    /// A reply that did not go and whose thread, which would say so, could not
+    /// be opened: said over the tabs instead (`saysUnopenedReply`). Gone once
+    /// its thread takes it, with the session, or when the operator has read it.
+    var unopenedReply: UnsentReply? { unsentReplies.first { $0.clientID == unopened } }
+
+    /// `target` was taken and there is nothing to open for it: it could not be
+    /// read just now, or it is no longer the operator's.
+    func couldNotOpen(_ target: PushTarget) {
+        unopened = unsentReplies.last { $0.target == target }?.clientID
+    }
+
+    /// The operator has been told. The words stay for their thread.
+    func dismissUnopenedReply() { unopened = nil }
 
     /// The conversation currently on screen, if any.
     ///
@@ -451,6 +544,10 @@ final class PushController {
                 pendingOpen = target
                 return
             }
+            // A resumed app can replay the same action, and the server dedupes
+            // on this — so it has to be the same key on the replay: derived
+            // from the notification and the words, not made up fresh each time.
+            let clientID = Self.replyKey(notification: response.notificationID, body: typed)
             do {
                 switch target {
                 case .conversation(let workspaceID, let conversationID):
@@ -458,20 +555,16 @@ final class PushController {
                         body: typed,
                         conversationID: conversationID,
                         workspaceID: workspaceID,
-                        // A resumed app can replay the same action, and the
-                        // server dedupes on this — so it has to be the same
-                        // key on the replay: derived from the notification
-                        // and the words, not made up fresh each time.
-                        clientMessageID: Self.replyKey(
-                            notification: response.notificationID, body: typed
-                        ),
+                        clientMessageID: clientID,
                         attachmentID: nil
                     )
                 case .colleague(let workspaceID, let peerID):
                     // To the colleague who wrote, in team chat — never to a
                     // customer.
                     try await api.sendTeamMessage(
-                        workspaceID: workspaceID, recipientID: peerID, body: typed, attachmentID: nil
+                        workspaceID: workspaceID, recipientID: peerID, body: typed,
+                        clientMessageID: clientID,
+                        attachmentID: nil
                     )
                 case .email, .support:
                     // No reply from a banner for mail: it needs the thread.
@@ -480,7 +573,13 @@ final class PushController {
                     pendingOpen = target
                 }
             } catch {
-                // Open the thread rather than swallowing what they typed.
+                // Open the thread, with what they typed back in its composer:
+                // it exists nowhere else.
+                if !unsentReplies.contains(where: { $0.clientID == clientID }) {
+                    unsentReplies.append(UnsentReply(
+                        target: target, body: typed, clientID: clientID, error: error as? APIError ?? .transport
+                    ))
+                }
                 pendingOpen = target
             }
 

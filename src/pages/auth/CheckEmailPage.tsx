@@ -4,25 +4,47 @@ import { useTranslation } from '@/i18n';
 import { Mail, FolderSearch, Clock, MousePointerClick, Home, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
+import { useAuth } from '@/features/auth/AuthContext';
+import { resendErrorText, resendWaitText } from '@/features/auth/resendVerification';
+import { resendMyVerificationEmail } from '@/lib/api';
 import { resendVerificationEmail } from '@/lib/auth-email-api';
 import { withRedirect } from '@/lib/inAppRedirect';
 import { toast } from '@/lib/toast';
+
+/** The server mails one link a minute (server/services/auth/linkQuota.ts). */
+const RESEND_WAIT_MS = 60_000;
 
 export default function CheckEmailPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const email = searchParams.get('email') || '';
   const { t, locale, dir } = useTranslation();
+  const { user } = useAuth();
   const [resending, setResending] = useState(false);
+  const [askedAt, setAskedAt] = useState(0);
 
   const handleResend = async () => {
     if (!email) return;
+    // The account's own session hears what became of the mail.
+    const own = user?.email?.toLowerCase() === email.trim().toLowerCase();
+    const wait = askedAt + RESEND_WAIT_MS - Date.now();
+    if (!own && wait > 0) {
+      toast.warning(resendWaitText(t, Math.ceil(wait / 1000)));
+      return;
+    }
     setResending(true);
     try {
-      await resendVerificationEmail(email, locale);
-      toast.success(t('auth.verificationResent') || 'Verification email resent!');
-    } catch {
-      toast.error(t('auth.error'));
+      if (own) {
+        const result = await resendMyVerificationEmail(locale);
+        toast.success(t(result.already_verified ? 'auth.emailAlreadyVerified' : 'auth.verificationResent'));
+      } else {
+        // Without it the server says the same for every address, so this does too.
+        await resendVerificationEmail(email, locale);
+        setAskedAt(Date.now());
+        toast.success(t('auth.resendAsked'));
+      }
+    } catch (err) {
+      toast.error(resendErrorText(err, t));
     }
     setResending(false);
   };

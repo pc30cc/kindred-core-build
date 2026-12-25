@@ -234,6 +234,18 @@ commerceConnectionsRouter.post('/:workspaceId/commerce/connections/:connectionId
   }
 });
 
+/**
+ * A connection's key is made while the store pairs and lives on both sides;
+ * nothing delivers another one to a paired store. A new key therefore means
+ * disconnecting the store and pairing it again, and this route, which older
+ * open panels still offer, changes nothing and says so.
+ */
+commerceConnectionsRouter.post('/:workspaceId/commerce/connections/:connectionId/rotate', async (req, res) => {
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
+  if (!auth) return;
+  res.status(409).json({ error: 'repair_required' });
+});
+
 type ConnectedStore = InstallationStatus & { provider_type: string; last_health_check_at: string | null };
 
 /** The working store a request is about. Null: there is none here, or it is switched off, and the request has been answered. */
@@ -266,7 +278,7 @@ const MANUAL_CHECK_MIN_INTERVAL_MS = 60_000;
 
 commerceConnectionsRouter.post('/:workspaceId/commerce/connections/:connectionId/test', testLimiter, async (req, res) => {
   const { workspaceId, connectionId } = req.params;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { write: true });
   if (!auth) return;
   const store = await connectedStore(req, res);
   if (!store) return;

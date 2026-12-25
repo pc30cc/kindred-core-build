@@ -7,6 +7,8 @@ import type { pluginsChannelsEn } from '../en/channels';
 
 export const pluginsChannelsTr: typeof pluginsChannelsEn = {
   messenger: {
+    /** Meta's Messenger, still to come. */
+    name: 'Messenger',
     loadFailed: 'Bu bölüm yüklenemedi.',
     connect: {
       submit: 'Bağla',

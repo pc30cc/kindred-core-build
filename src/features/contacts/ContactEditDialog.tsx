@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Building2, Loader2, Mail, Phone, Save, StickyNote, Tag, User as UserIcon, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -9,7 +9,9 @@ import {
 } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useI18n } from '@/i18n';
+import { typedTags, wholeTags } from '@/lib/typedTags';
 import type { Contact } from '@/types/models';
+import { phoneRefused } from './utils';
 
 export type ContactEditValues = {
   name: string;
@@ -23,8 +25,8 @@ export type ContactEditValues = {
 };
 
 function FieldShell({
-  icon: Icon, label, hint, children,
-}: { icon: React.ElementType; label: string; hint?: string; children: React.ReactNode }) {
+  icon: Icon, label, hint, error, children,
+}: { icon: React.ElementType; label: string; hint?: string; error?: string | null; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
       <label className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -32,9 +34,22 @@ function FieldShell({
         {label}
       </label>
       {children}
+      {error ? <p role="alert" className="text-[11px] text-destructive">{error}</p> : null}
       {hint ? <p className="text-[11px] text-muted-foreground">{hint}</p> : null}
     </div>
   );
+}
+
+function valuesOf(contact: Contact | null | undefined): Required<ContactEditValues> {
+  const meta = (contact?.metadata ?? {}) as Record<string, unknown>;
+  return {
+    name: contact?.name ?? '',
+    company: String(meta.company ?? meta.org ?? meta.organization ?? ''),
+    email: contact?.email ?? '',
+    phone: contact?.phone ?? '',
+    tags: contact?.tags ?? [],
+    notes: (contact as { notes?: string | null } | null | undefined)?.notes ?? '',
+  };
 }
 
 export function ContactEditDialog({
@@ -51,38 +66,44 @@ export function ContactEditDialog({
   allowNotes?: boolean;
 }) {
   const { t, dir } = useI18n();
-  const [values, setValues] = useState<Required<ContactEditValues>>({
-    name: '', company: '', email: '', phone: '', tags: [], notes: '',
-  });
+  // Only what was changed here is held: the contact is read again while the
+  // dialog is open, and a field nobody touched follows it (the save sends
+  // every field), while a typed one stays.
+  const saved = useMemo(() => valuesOf(contact), [contact]);
+  const [draft, setDraft] = useState<Partial<Required<ContactEditValues>>>({});
+  const values = { ...saved, ...draft };
   const [tagDraft, setTagDraft] = useState('');
+  // A phone the server would refuse is said once the save was pressed.
+  const [pressed, setPressed] = useState(false);
+  const badPhone = phoneRefused(values.phone, saved.phone);
 
   useEffect(() => {
-    if (!open || !contact) return;
-    const meta = (contact.metadata ?? {}) as Record<string, unknown>;
-    setValues({
-      name: contact.name ?? '',
-      company: String(meta.company ?? meta.org ?? meta.organization ?? ''),
-      email: contact.email ?? '',
-      phone: contact.phone ?? '',
-      tags: contact.tags ?? [],
-      notes: (contact as { notes?: string | null }).notes ?? '',
-    });
+    if (!open) return;
+    setDraft({});
     setTagDraft('');
-  }, [open, contact]);
+    setPressed(false);
+  }, [open, contact?.id]);
 
   const set = <K extends keyof ContactEditValues>(k: K, v: Required<ContactEditValues>[K]) =>
-    setValues((p) => ({ ...p, [k]: v }));
+    setDraft((p) => ({ ...p, [k]: v }));
 
-  const commitTags = (raw: string) => {
-    const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
-    if (!parts.length) return;
-    setValues((p) => ({ ...p, tags: Array.from(new Set([...p.tags, ...parts])).slice(0, 64) }));
+  const addTags = (parts: string[]) => {
+    if (parts.length) setDraft((p) => ({ ...p, tags: Array.from(new Set([...(p.tags ?? saved.tags), ...parts])).slice(0, 64) }));
+  };
+  const commitTags = () => {
+    addTags(typedTags(tagDraft));
     setTagDraft('');
+  };
+  // A comma ends the tag before it, from any keyboard (a phone's names no key).
+  const typeTags = (text: string) => {
+    const { tags, rest } = wholeTags(text);
+    addTags(tags);
+    setTagDraft(rest);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent dir={dir} className="max-w-2xl p-0 gap-0 overflow-hidden">
+      <DialogContent dir={dir} className="max-w-2xl p-0 gap-0">
         <DialogHeader className="px-6 pt-6 pb-4 border-b border-border text-start">
           <DialogTitle className="text-start text-base">{t('contacts.editTitle')}</DialogTitle>
           <DialogDescription className="text-start">{t('contacts.editDesc')}</DialogDescription>
@@ -108,8 +129,8 @@ export function ContactEditDialog({
                 <FieldShell icon={Mail} label={t('contacts.email')}>
                   <Input type="email" dir="ltr" value={values.email} onChange={(e) => set('email', e.target.value)} />
                 </FieldShell>
-                <FieldShell icon={Phone} label={t('contacts.phone')}>
-                  <Input dir="ltr" value={values.phone} onChange={(e) => set('phone', e.target.value)} />
+                <FieldShell icon={Phone} label={t('contacts.phone')} error={pressed && badPhone ? t('contacts.phoneInvalid') : null}>
+                  <Input dir="ltr" value={values.phone} aria-invalid={(pressed && badPhone) || undefined} onChange={(e) => set('phone', e.target.value)} />
                 </FieldShell>
               </div>
             </section>
@@ -122,14 +143,14 @@ export function ContactEditDialog({
               <FieldShell icon={Tag} label={t('contacts.tags')} hint={t('contacts.tagsHint')}>
                 <Input
                   value={tagDraft}
-                  onChange={(e) => setTagDraft(e.target.value)}
+                  onChange={(e) => typeTags(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ',') {
+                    if (e.key === 'Enter') {
                       e.preventDefault();
-                      commitTags(tagDraft);
+                      commitTags();
                     }
                   }}
-                  onBlur={() => commitTags(tagDraft)}
+                  onBlur={commitTags}
                   placeholder={t('contacts.tagsPlaceholder')}
                 />
               </FieldShell>
@@ -166,14 +187,18 @@ export function ContactEditDialog({
 
         <DialogFooter className="px-6 py-4 border-t border-border gap-2 sm:justify-start">
           <Button
-            onClick={() => onSave({
-              name: values.name,
-              company: values.company,
-              email: values.email,
-              phone: values.phone,
-              ...(allowTags ? { tags: values.tags } : {}),
-              ...(allowNotes ? { notes: values.notes } : {}),
-            })}
+            onClick={() => {
+              setPressed(badPhone);
+              if (badPhone) return;
+              void onSave({
+                name: values.name,
+                company: values.company,
+                email: values.email,
+                phone: values.phone,
+                ...(allowTags ? { tags: values.tags } : {}),
+                ...(allowNotes ? { notes: values.notes } : {}),
+              });
+            }}
             disabled={saving}
             className="gap-1.5"
           >

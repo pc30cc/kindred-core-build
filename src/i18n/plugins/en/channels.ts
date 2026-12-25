@@ -5,6 +5,8 @@
  */
 export const pluginsChannelsEn = {
   messenger: {
+    /** Meta's Messenger, still to come. */
+    name: 'Messenger',
     loadFailed: 'This section could not be loaded.',
     connect: {
       submit: 'Connect',

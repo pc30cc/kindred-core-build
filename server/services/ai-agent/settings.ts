@@ -170,7 +170,7 @@ function defaults(workspaceId: string): Omit<AgentSettings, 'id' | 'created_at' 
     fallback_message: DEFAULT_AI_FALLBACK_MESSAGE,
     handoff_keywords: DEFAULT_HANDOFF_KEYWORDS,
     max_replies_per_conversation: 3,
-    max_replies_per_hour: 20,
+    max_replies_per_hour: 200,
     allowed_locales: ['en','tr','fa'],
     show_sources_to_operator: true,
     show_sources_to_visitor: false,
@@ -212,19 +212,26 @@ export async function getOrCreateSettings(
   workspaceId: string,
 ): Promise<AgentSettings> {
   const sb = getServiceClient(config);
-  const { data: existing } = await sb
+  const read = () => sb
     .from('ai_agent_settings')
     .select('*')
     .eq('workspace_id', workspaceId)
     .maybeSingle();
-
+  const { data: existing, error: readError } = await read();
   if (existing) return existing as AgentSettings;
+  // Not read is not "none yet".
+  if (readError) throw new Error(`ai_agent_settings read failed: ${readError.message}`);
 
   const { data: created, error } = await sb
     .from('ai_agent_settings')
     .insert(defaults(workspaceId))
     .select('*')
     .single();
+  if (error?.code === '23505') {
+    // Another first request of this workspace made the row in between.
+    const { data: theirs } = await read();
+    if (theirs) return theirs as AgentSettings;
+  }
   if (error) throw new Error(`ai_agent_settings init failed: ${error.message}`);
   publishCacheInvalidation([`widget:${workspaceId}`]);
   return created as AgentSettings;
@@ -294,7 +301,7 @@ export function mergeInstructions(next: unknown, stored: unknown): unknown {
  * says whether a request for a person is acted on at all, and every consumer
  * reads it (runtimePolicy.decideRuntime, engine/contextStage.ts,
  * engine/runtimeDecisionStage.ts, answerStrategy.decideStrategy,
- * policy.decide); handoff_policy says how (handoffPolicy.ts). Each of the
+ * previewTurn.decidePreview); handoff_policy says how (handoffPolicy.ts). Each of the
  * three policies acts on the request (at once, or after one assist attempt),
  * so a write that picks a policy and says nothing about the switch turns the
  * switch on: otherwise a workspace whose switch was off would keep ignoring

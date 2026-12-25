@@ -33,7 +33,9 @@ public sealed partial class ColleaguesPage : Page
 
     /// <summary>The message the next send answers (the reply bar above the composer).</summary>
     private TeamMessageItem? _replyTo;
-    private readonly List<TeamMessageItem> _outbox = [];
+
+    /// <summary>The page on show, if any: a send that outlives its page reports to the one on screen by then.</summary>
+    private static ColleaguesPage? _onScreen;
     private Poller? _listPoller;
     private Poller? _threadPoller;
     private string? _peer;
@@ -53,6 +55,7 @@ public sealed partial class ColleaguesPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
+        _onScreen = this;
         var s = Host.Strings;
         HeaderText.Text = s["colleagues"];
         Search.PlaceholderText = s["colleaguesSearch"];
@@ -81,12 +84,13 @@ public sealed partial class ColleaguesPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        if (_onScreen == this) _onScreen = null;
         Host.InboxChanged -= OnRealtime;
         Host.PlanChanged -= ApplyPlan;
         if (Host.Presence is { } presence) presence.Changed -= ShowPresence;
         _listPoller?.Dispose();
         _threadPoller?.Dispose();
-        if (_recorder is not null) _ = StopRecordingAsync(keep: false);
+        _ = StopRecordingAsync(keep: false);
     }
 
     /// <summary>
@@ -101,8 +105,10 @@ public sealed partial class ColleaguesPage : Page
         EmojiButton.Visibility = Visibility.Visible;
     }
 
+    /// <summary>Team chat moved: a colleague wrote, or read what was sent.</summary>
     private void OnRealtime(Core.Realtime.InboxEvent e)
     {
+        if (!e.IsPersonal) return;
         _listPoller?.Kick();
         _threadPoller?.Kick();
     }
@@ -175,7 +181,7 @@ public sealed partial class ColleaguesPage : Page
         PeerAvatar.DisplayName = item.Name;
         PeerAvatar.ImageUrl = item.AvatarUrl;
         PeerName.Text = item.Name;
-        PeerRole.Text = RoleLabel(item.Role);
+        PeerRole.Text = Display.RoleLabel(item.Role, Host.Strings);
         RoleChip.Visibility = PeerRole.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         PeerEmail.Text = item.Email is { Length: > 0 } mail ? "· " + mail : string.Empty;
         MailButton.Visibility = item.Email is { Length: > 0 } ? Visibility.Visible : Visibility.Collapsed;
@@ -184,10 +190,15 @@ public sealed partial class ColleaguesPage : Page
         Thread.Visibility = Visibility.Visible;
         Error.IsOpen = false;
         _messages.Clear();
-        _outbox.Clear();
+        // What was written to this colleague and is not sent yet, at once; the thread follows.
+        foreach (var own in UnsentHere()) _messages.Add(own);
+        ThreadEmpty.Visibility = Visibility.Collapsed;
         ClearPendingFile();
         ClearReply();
-        if (_recorder is not null) _ = StopRecordingAsync(keep: false);
+        // What was typed to the colleague before stays theirs; this one's own comes back.
+        Composer.Text = OpenChat is { } chat ? Unsent.TeamDrafts.Of(chat) : string.Empty;
+        Composer.SelectionStart = Composer.Text.Length;
+        _ = StopRecordingAsync(keep: false);
         _threadPoller?.Dispose();
         var peer = item.Id;
         _threadPoller = new Poller("team-thread", ct => LoadThreadAsync(peer, ct), () => TimeSpan.FromSeconds(5));
@@ -215,19 +226,6 @@ public sealed partial class ColleaguesPage : Page
         });
     }
 
-    private static string RoleLabel(string? role)
-    {
-        var s = Host.Strings;
-        return role switch
-        {
-            "owner" => s["roleOwner"],
-            "admin" => s["roleAdmin"],
-            "agent" or "operator" => s["roleAgent"],
-            null or "" => string.Empty,
-            _ => role,
-        };
-    }
-
     private async void OnMail(object sender, RoutedEventArgs e)
     {
         if (_peer is { } p && _all.TryGetValue(p, out var item) && item.Email is { Length: > 0 } mail)
@@ -253,13 +251,14 @@ public sealed partial class ColleaguesPage : Page
             if (w.ReplyToId is { } rid && byId.TryGetValue(rid, out var target)) w.SetQuote(target, s);
         }
         // Messages still on their way stay at the end until the server has them.
-        foreach (var local in _outbox) wanted.Add(local);
+        wanted.AddRange(UnsentHere());
 
         var i = 0;
         for (; i < wanted.Count && i < _messages.Count && _messages[i].Id == wanted[i].Id; i++)
         {
             _messages[i].AvatarVisibility = wanted[i].AvatarVisibility;
             _messages[i].MetaVisibility = wanted[i].MetaVisibility;
+            _messages[i].Meta = wanted[i].Meta; // "seen" comes after the message is on screen
         }
         while (_messages.Count > i) _messages.RemoveAt(_messages.Count - 1);
         for (; i < wanted.Count; i++)
@@ -321,7 +320,11 @@ public sealed partial class ColleaguesPage : Page
     private void OnComposerFocus(object sender, RoutedEventArgs e) =>
         ComposerCard.BorderBrush = Palette.Resource(Composer.FocusState != FocusState.Unfocused ? "ComposerFocusBrush" : "ComposerBorderBrush");
 
-    private void OnComposerChanged(object sender, TextChangedEventArgs e) => UpdateSendEnabled();
+    private void OnComposerChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdateSendEnabled();
+        if (OpenChat is { } chat) Unsent.TeamDrafts.Keep(chat, Composer.Text);
+    }
 
     private void UpdateSendEnabled() => SendButton.IsEnabled = Composer.Text.Trim().Length > 0 || _pendingFile is not null;
 
@@ -345,6 +348,7 @@ public sealed partial class ColleaguesPage : Page
 
     private async void OnAttach(object sender, RoutedEventArgs e)
     {
+        var chat = _peer;
         try
         {
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
@@ -362,6 +366,7 @@ public sealed partial class ColleaguesPage : Page
             var buffer = await Windows.Storage.FileIO.ReadBufferAsync(file);
             var data = new byte[buffer.Length];
             using (var reader = Windows.Storage.Streams.DataReader.FromBuffer(buffer)) reader.ReadBytes(data);
+            if (chat != _peer) return; // another chat was opened meanwhile: the file is not for it
             await SetPendingAsync(file.Name, Mime.ForUpload(file.Name, file.ContentType), data);
             Composer.Focus(FocusState.Programmatic);
         }
@@ -419,42 +424,79 @@ public sealed partial class ColleaguesPage : Page
 
     private async void OnSend(object sender, RoutedEventArgs e)
     {
-        var body = Composer.Text.Trim();
+        var body = TypedText.Clean(Composer.Text);
         var file = _pendingFile;
         if ((body.Length == 0 && file is null) || _peer is not { } peer || Host.Workspace is not { } ws) return;
         var s = Host.Strings;
         Composer.Text = string.Empty;
+        Unsent.TeamDrafts.Keep(Unsent.TeamChat(ws.Id, peer), string.Empty);
         ClearPendingFile();
         var replyTo = _replyTo;
         ClearReply();
         var local = file is { } f ? new AttachmentItem(f.Name, f.Mime, f.Data, s) : null;
         var item = new TeamMessageItem(body, local, s, replyTo);
         if (local is not null) _ = local.LoadPreviewAsync();
-        _outbox.Add(item);
         _messages.Add(item);
         ThreadEmpty.Visibility = Visibility.Collapsed;
+        var send = new OutgoingMessage(ws.Id, PeerName.Text, file);
+        Unsent.Team.Add(Unsent.TeamChat(ws.Id, peer), item, send);
+        await SendAsync(peer, item, send);
+    }
+
+    /// <summary>The open chat's messages the server does not have yet.</summary>
+    private IReadOnlyList<TeamMessageItem> UnsentHere() => OpenChat is { } chat ? Unsent.Team.For(chat) : [];
+
+    private string? OpenChat => _peer is { } peer && Host.Workspace is { } ws ? Unsent.TeamChat(ws.Id, peer) : null;
+
+    /// <summary>
+    /// Sends one message to the colleague it was written to. It may end after
+    /// another colleague was opened, or the page left: one that failed waits
+    /// in its own chat with its Retry, and never moves to the composer of
+    /// whoever is open by then.
+    /// </summary>
+    private static async Task SendAsync(string peer, TeamMessageItem item, OutgoingMessage send)
+    {
+        var chat = Unsent.TeamChat(send.WorkspaceId, peer);
         try
         {
+            item.ShowSending(Host.Strings);
             string? attachmentId = null;
-            if (file is { } up)
+            if (send.File is { } up)
             {
-                attachmentId = await Host.Api.UploadAttachmentAsync(ws.Id, null, up.Name, up.Mime, up.Data);
-                if (local is not null) AttachmentItem.Alias(local.Id, attachmentId);
+                attachmentId = await Host.Api.UploadAttachmentAsync(send.WorkspaceId, null, up.Name, up.Mime, up.Data);
+                if (item.Attachments.FirstOrDefault() is { } local) AttachmentItem.Alias(local.Id, attachmentId, send.WorkspaceId);
             }
-            await Host.Api.SendTeamMessageAsync(ws.Id, peer, body, attachmentId, item.ReplyToId);
-            _outbox.Remove(item);
-            _threadPoller?.Kick();
-            _listPoller?.Kick();
+            await Host.Api.SendTeamMessageAsync(send.WorkspaceId, peer, item.Body, attachmentId, item.ReplyToId);
+            Unsent.Team.Remove(chat, item);
+            _onScreen?._threadPoller?.Kick();
+            _onScreen?._listPoller?.Kick();
         }
         catch (Exception ex)
         {
             Log.Error("team send", ex);
-            _outbox.Remove(item);
-            _messages.Remove(item);
-            Composer.Text = body;
-            if (file is { } back) await SetPendingAsync(back.Name, back.Mime, back.Data);
-            ShowError($"{s["sendFailed"]} — {ErrorText.For(ex, s)}");
+            if (!Unsent.Team.TryGet(chat, item, out _)) return; // signed out meanwhile
+            var s = Host.Strings;
+            item.ShowFailed(s);
+            if (_onScreen is not { } page) Unsent.Notify(send, ex, "page", "colleagues");
+            else page.ShowError(page.OpenChat == chat ? $"{s["supportNotSent"]} — {ErrorText.For(ex, s)}" : Unsent.Notice(send, ex, s));
         }
+    }
+
+    private void OnRetryClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not TeamMessageItem { Failed: true } item || _peer is not { } peer) return;
+        if (OpenChat is not { } chat || !Unsent.Team.TryGet(chat, item, out var send)) return;
+        Error.IsOpen = false;
+        _ = SendAsync(peer, item, send);
+    }
+
+    private void OnDiscardClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not TeamMessageItem { Failed: true } item || OpenChat is not { } chat) return;
+        Error.IsOpen = false;
+        foreach (var a in item.Attachments) AttachmentItem.Forget(a.Id);
+        Unsent.Team.Remove(chat, item);
+        _messages.Remove(item);
     }
 
     // Reply and copy, under every bubble
@@ -538,12 +580,12 @@ public sealed partial class ColleaguesPage : Page
 
     // ── Voice notes ──
 
-    private VoiceRecorder? _recorder;
+    private readonly RecorderSlot<VoiceRecorder> _recorder = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _recordTimer;
 
     private async void OnMic(object sender, RoutedEventArgs e)
     {
-        if (_recorder is { IsRecording: true }) await StopRecordingAsync(keep: true);
+        if (_recorder.Running is not null) await StopRecordingAsync(keep: true);
         else await StartRecordingAsync();
     }
 
@@ -552,16 +594,14 @@ public sealed partial class ColleaguesPage : Page
     private async Task StartRecordingAsync()
     {
         var s = Host.Strings;
-        _recorder = new VoiceRecorder();
         try
         {
-            await _recorder.StartAsync();
+            // Pressed again while the microphone opens, or the chat left by the time it has: nothing records.
+            if (!await _recorder.StartAsync(new VoiceRecorder())) return;
         }
         catch (Exception ex)
         {
             Log.Error("team voice record", ex);
-            await _recorder.DisposeAsync();
-            _recorder = null;
             Error.Severity = InfoBarSeverity.Error;
             Error.Message = ex is UnauthorizedAccessException || (uint)ex.HResult == 0x80070005 ? s["micBlocked"] : s["micFailed"];
             var open = new Button { Content = s["openWindowsSettings"] };
@@ -577,8 +617,8 @@ public sealed partial class ColleaguesPage : Page
 
     private async Task StopRecordingAsync(bool keep)
     {
-        if (_recorder is not { } recorder) return;
-        _recorder = null;
+        if (_recorder.Release() is not { } recorder) return;
+        var chat = _peer;
         _recordTimer?.Stop();
         ShowRecording(false);
         try
@@ -591,6 +631,7 @@ public sealed partial class ColleaguesPage : Page
             var length = DateTimeOffset.Now - recorder.StartedAt;
             var data = await recorder.StopAsync();
             if (length < TimeSpan.FromSeconds(1) || data.Length < 1024) return;
+            if (chat != _peer) return; // another chat was opened meanwhile: the note is not for it
             await SetPendingAsync($"voice-note-{DateTime.Now:yyyyMMdd-HHmmss}.m4a", "audio/mp4", data);
         }
         catch (Exception ex)
@@ -623,7 +664,7 @@ public sealed partial class ColleaguesPage : Page
         t.Interval = TimeSpan.FromMilliseconds(500);
         t.Tick += (_, _) =>
         {
-            if (_recorder is not { IsRecording: true } r) return;
+            if (_recorder.Running is not { } r) return;
             var e = DateTimeOffset.Now - r.StartedAt;
             RecordTime.Text = $"{(int)e.TotalMinutes}:{e.Seconds:00}";
             RecordDot.Opacity = RecordDot.Opacity > 0.5 ? 0.25 : 1;

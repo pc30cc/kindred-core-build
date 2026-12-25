@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { api, ApiError, newClientMessageId } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import type { CallChannel, Conversation, ConversationNote, ConversationPriority, ConversationStatus, Message, VisitorProfile, WorkspaceMember } from '@/api/types'
 import { usePoll } from '@/hooks/usePoll'
 import { INBOX_EVENT } from '@/features/notifications/realtime'
 import { pollInterval } from '@/features/notifications/pollBudget'
-import { useApp } from '@/store/app'
+import { currentUser, useApp } from '@/store/app'
 import { translate } from '@/i18n'
 import { contactName } from '@/lib/format'
+import { toastSendFailure } from '@/lib/outgoing'
 import { useInbox } from '@/features/inbox/inboxStore'
 
 export type LoadState<T> = { kind: 'loading' } | { kind: 'loaded'; value: T } | { kind: 'failed'; error: ApiError }
@@ -17,18 +18,22 @@ export function useTranscript(conversation: Conversation) {
   const [state, setState] = useState<LoadState<Message[]>>({ kind: 'loading' })
   const [visitor, setVisitor] = useState<VisitorProfile | null>(useInbox.getState().visitors[conversation.id] ?? null)
   const [sending, setSending] = useState(false)
-  const lastSeenCount = useRef(0)
+  /** The visitor's newest message already marked seen. */
+  const lastSeen = useRef<string | undefined>(undefined)
 
   const load = useCallback(
     async (quiet = false) => {
       try {
         const messages = await api.messages(conversation.id)
         setState({ kind: 'loaded', value: messages })
-        const incoming = messages.filter((m) => m.sender_type === 'contact').length
+        const incoming = messages.findLast((m) => m.sender_type === 'contact')?.id
         // Reading marks the thread seen — but only while the window is actually being looked at.
-        if (incoming !== lastSeenCount.current && document.hasFocus()) {
-          lastSeenCount.current = incoming
-          void api.markSeen(conversation.id).catch(() => undefined)
+        if (incoming && incoming !== lastSeen.current && document.hasFocus()) {
+          lastSeen.current = incoming
+          void api.markSeen(conversation.id).catch(() => {
+            // Not taken: the next read marks it again.
+            if (lastSeen.current === incoming) lastSeen.current = undefined
+          })
           useInbox.getState().patchLocal(conversation.id, { unread_count: 0 })
         }
       } catch (e) {
@@ -39,7 +44,7 @@ export function useTranscript(conversation: Conversation) {
   )
 
   useEffect(() => {
-    lastSeenCount.current = -1
+    lastSeen.current = undefined
     setState({ kind: 'loading' })
     void load()
     if (!visitor) {
@@ -55,9 +60,8 @@ export function useTranscript(conversation: Conversation) {
 
   /** Returns false when the text should go back into the composer. */
   const send = useCallback(
-    async (body: string, attachment?: { name: string; mime: string; data: Uint8Array }) => {
+    async (body: string, attachment: { name: string; mime: string; data: Uint8Array } | null, clientMessageId: string) => {
       setSending(true)
-      const clientMessageId = newClientMessageId()
       // An optimistic bubble, replaced by the server's own copy on the next reload.
       const optimistic: Message = {
         id: `local-${clientMessageId}`,
@@ -83,16 +87,14 @@ export function useTranscript(conversation: Conversation) {
         }
         await api.sendMessage({ conversationId: conversation.id, workspaceId: conversation.workspace_id, body, attachmentId, clientMessageId })
         await load(true)
+        const me = currentUser(useApp.getState())
         useInbox.getState().patchLocal(conversation.id, {
-          last_message: { body, created_at: new Date().toISOString(), sender_type: 'agent', attachment_kind: attachment ? attachment.mime.split('/')[0] : null },
+          last_message: { body, created_at: new Date().toISOString(), sender_type: 'agent', sender_id: me?.id, sender_name: me?.fullName, attachment_kind: attachment ? attachment.mime.split('/')[0] : null },
         })
         return true
       } catch (e) {
         setState((s) => (s.kind === 'loaded' ? { kind: 'loaded', value: s.value.filter((m) => m.id !== optimistic.id) } : s))
-        const language = useApp.getState().language
-        if (e instanceof ApiError && e.status === 415) toast.error(translate(language, 'fileTypeNotAllowed'))
-        else if (e instanceof ApiError && e.status === 413) toast.error(translate(language, 'fileTooLarge'))
-        else toast.error(translate(language, 'offlineTitle'), { description: translate(language, 'offlineBody') })
+        toastSendFailure(e, useApp.getState().language)
         return false
       } finally {
         setSending(false)

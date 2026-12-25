@@ -11,9 +11,10 @@
  *                   keeps the next customer of the same browser apart from
  *                   this one.
  *
- * The row itself goes only when another store takes its place, and everything
- * above goes with it (ON DELETE CASCADE): a product id, a customer number or
- * a sync's position means something else in another shop.
+ * The row itself goes only when another store takes its place: then the whole
+ * installation is deleted, and everything above goes with it (ON DELETE
+ * CASCADE), for a product id, a customer number or a sync's position means
+ * something else in another shop.
  *
  * `connectionId` is always one the caller read in this workspace.
  */
@@ -74,6 +75,11 @@ export async function dropStoreData(config: ServerConfig, store: StoreRef): Prom
   }
 }
 
-export async function deleteConnection(config: ServerConfig, { workspaceId, connectionId }: StoreRef): Promise<void> {
-  check('connection removal', await getServiceClient(config).from('commerce_connections').delete().eq('workspace_id', workspaceId).eq('id', connectionId));
+/** The whole installation of a store that another one takes the place of, its connection included. */
+export async function deleteInstallation(config: ServerConfig, { workspaceId, installationId }: { workspaceId: string; installationId: string }): Promise<void> {
+  check('former store removal', await getServiceClient(config)
+    .from('workspace_plugin_installations')
+    .delete()
+    .eq('workspace_id', workspaceId)
+    .eq('id', installationId));
 }

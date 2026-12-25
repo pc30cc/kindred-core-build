@@ -15,11 +15,11 @@
  * component under either platform.
  *
  * Editing model: one draft held here, sections mutate it through `set`, and a
- * single sticky bar saves. A tab switch never loses an unsaved edit, and the
- * server's normalized row replaces the draft on success so what is shown is
- * always what was stored.
+ * single sticky bar saves what was changed (useSettingsDraft). Neither a tab
+ * switch nor a newer row read behind the page loses an unsaved edit, and after
+ * a save the server's normalized values are what is shown.
  */
-import { useEffect, useMemo, useState, type SVGProps } from 'react';
+import { useState, type SVGProps } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Smartphone, Fingerprint, Hammer, ToggleRight, ShieldCheck, ClipboardCheck,
@@ -29,7 +29,9 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatusPill } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { toast } from '@/hooks/use-toast';
+import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   useMobileAppSettings,
@@ -53,6 +55,10 @@ import { AndroidReleaseTab } from '@/components/admin/mobile/android/AndroidRele
 import { AndroidInAppTab } from '@/components/admin/mobile/android/AndroidInAppTab';
 import { IosInAppTab } from '@/components/admin/mobile/IosInAppTab';
 import { cn } from '@/lib/utils';
+import { blockingProblems, mobileProblems, type AppProblem } from '@/components/admin/settings/appProblems';
+import { SaveProblem } from '@/components/admin/settings/SaveProblem';
+import { refusalText } from '@/lib/refusedFields';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 type Platform = 'ios' | 'android';
 
@@ -98,7 +104,7 @@ const PLATFORMS = [
 
 export default function MobileAppPage() {
   const { t } = useTranslation();
-  const { data, isLoading, error } = useMobileAppSettings();
+  const { data, isLoading, error, refetch } = useMobileAppSettings();
   const save = useSaveMobileAppSettings();
 
   // The platform rides in the URL, so a link can open the Android side.
@@ -117,38 +123,36 @@ export default function MobileAppPage() {
       { replace: true },
     );
   };
-  const [draft, setDraft] = useState<MobileAppSettings | null>(null);
 
-  // The saved row is authoritative: adopt it on load and after every save, so
-  // a value the server normalized (trimmed, defaulted) is what stays on screen.
-  useEffect(() => {
-    if (data?.settings) setDraft(data.settings);
-  }, [data?.settings]);
+  // `checklist` is owned by the acknowledge endpoint and `updated_at` by the database.
+  const { draft, set, changes, dirty, adoptSaved, discard } = useSettingsDraft<MobileAppSettings>(data?.settings, ['checklist', 'updated_at']);
+  useUnsavedChanges(dirty);
 
-  const dirty = useMemo(() => {
-    if (!draft || !data?.settings) return false;
-    return JSON.stringify(draft) !== JSON.stringify(data.settings);
-  }, [draft, data?.settings]);
+  const showProblem = (problem: AppProblem) => {
+    if (problem.platform && problem.platform !== platform) choosePlatform(problem.platform);
+    setTab(problem.tab);
+  };
 
-  const set = (patch: Partial<MobileAppSettings>) =>
-    setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
+  // Only what a save would send holds it back.
+  const problems = draft ? mobileProblems(draft, Boolean(data?.environment.androidRelease)) : [];
+  const blocking = blockingProblems(problems, changes);
 
   const onSave = async () => {
-    if (!draft) return;
-    // `checklist` is owned by the acknowledge endpoint and `updated_at` by the
-    // database — sending either back would fight them.
-    const { checklist, updated_at, ...payload } = draft;
+    if (!draft || blocking.length > 0) return;
     try {
-      await save.mutateAsync(payload);
+      const answer = await save.mutateAsync(changes);
+      adoptSaved(draft, answer.settings);
       toast({ title: t('admin.mobileApp.common.saved') });
     } catch (e) {
       toast({
         title: t('admin.mobileApp.common.saveFailed'),
-        description: e instanceof Error ? e.message : undefined,
+        description: refusalText(e, t, '', Object.fromEntries(problems.map((one) => [one.field, t(one.label)]))),
         variant: 'destructive',
       });
     }
   };
+
+  if (error && !data) return <LoadFailed message={t('admin.mobileApp.common.loadFailed')} onRetry={() => { void refetch(); }} />;
 
   if (isLoading || !draft || !data) {
     return (
@@ -303,15 +307,22 @@ export default function MobileAppPage() {
       {dirty && (
         <div className="sticky bottom-0 z-30 -mx-3 -mb-6 border-t border-border/70 bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_16px_-8px_rgb(0_0_0/0.15)] backdrop-blur-xl sm:-mx-6 sm:px-6 lg:-mx-8 lg:-mb-8 lg:px-8">
           <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
-              <span className="h-2 w-2 shrink-0 rounded-full bg-warning" aria-hidden />
-              {t('admin.mobileApp.common.unsaved')}
-            </p>
+            {blocking.length > 0 ? (
+              <SaveProblem
+                problems={blocking}
+                onShow={tab === blocking[0].tab && (!blocking[0].platform || blocking[0].platform === platform) ? undefined : () => showProblem(blocking[0])}
+              />
+            ) : (
+              <p className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-warning" aria-hidden />
+                {t('admin.mobileApp.common.unsaved')}
+              </p>
+            )}
             <div className="ms-auto flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setDraft(data.settings)}>
+              <Button variant="ghost" size="sm" onClick={discard}>
                 {t('admin.mobileApp.common.discard')}
               </Button>
-              <Button size="sm" onClick={onSave} disabled={save.isPending}>
+              <Button size="sm" onClick={onSave} disabled={save.isPending || blocking.length > 0}>
                 {save.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
                 {t('admin.mobileApp.common.save')}
               </Button>

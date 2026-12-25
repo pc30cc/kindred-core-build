@@ -124,6 +124,7 @@ function account(overrides: Record<string, unknown> = {}) {
 let settingsAnswer: unknown = SETTINGS;
 const requests: string[] = [];
 let accountAnswer: unknown = account();
+let accountStatus = 200;
 let accountsAnswer: unknown = { edition: 'iran', currencies: ['IRR'], total: 0, page: 1, pageSize: 20, items: [] };
 
 function json(body: unknown, status = 200) {
@@ -142,6 +143,7 @@ beforeEach(() => {
   requests.length = 0;
   settingsAnswer = SETTINGS;
   accountAnswer = account();
+  accountStatus = 200;
   plansData.list = [PLAN];
   updatePlan.mockReset().mockResolvedValue({});
   createPlan.mockReset().mockResolvedValue({});
@@ -152,7 +154,7 @@ beforeEach(() => {
     requests.push(url);
     if (url.includes('/api/admin/simple-billing/settings')) return json(settingsAnswer);
     if (/\/api\/admin\/simple-billing\/accounts\?/.test(url)) return json(accountsAnswer);
-    if (url.includes(`/api/admin/simple-billing/accounts/${WS_ID}`)) return json(accountAnswer);
+    if (url.includes(`/api/admin/simple-billing/accounts/${WS_ID}`)) return json(accountAnswer, accountStatus);
     return json({ error: 'NOT_FOUND' }, 404);
   }));
 });
@@ -168,7 +170,7 @@ function Where() {
 
 function renderAt(ui: React.ReactElement, path = '/') {
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, retryDelay: 1 } } })}>
       <I18nProvider initialLocale="en" initialTranslations={en}>
         <MemoryRouter initialEntries={[path]}>
           <Routes>
@@ -319,6 +321,31 @@ describe('plan form: retention days and monthly AI credit', () => {
     expect(body.ai_allowance).toEqual({ IRR: 8_000_000, USD: 500 });
   });
 
+  it.each([
+    // Typed and put back: the stored amount, not 3.85 dollars of today.
+    [['5', '3.85'], 5_000_000],
+    [[], 5_000_000],
+    [['5'], 6_500_000],
+  ])('international with a published rate: the credit is typed in dollars and moves only when it was edited (%j)', async (typed, stored) => {
+    localStorage.setItem('wy-edition', 'international');
+    settingsAnswer = { ...SETTINGS, edition: 'international', vat_currencies: ['USD', 'TRY'], ai_currencies: ['USD', 'TRY'], ai_packs: { USD: [], TRY: [] }, ai_usd_rate: { rate: 1_300_000, since: '2026-12-01T00:00:00Z' } };
+    plansData.list = [{ ...PLAN, ai_allowance: { IRR: 5_000_000 } }];
+    renderAt(<AdminPlansPage />, '/admin/plans');
+    // The plan's card.
+    await waitFor(() => expect(document.body.textContent).toContain('$3.85'));
+    const edit = [...document.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="dialog"]')].find((b) => !b.textContent?.trim());
+    fireEvent.click(edit!);
+    const dialog = await screen.findByRole('dialog');
+    section(dialog, en.admin.plans.form.sections.limits);
+    const field = await within(dialog).findByLabelText<HTMLInputElement>(/\(USD\)$/);
+    expect(field.value).toBe('3.85');
+    for (const value of typed) fireEvent.change(field, { target: { value } });
+    save(dialog);
+    await waitFor(() => expect(updatePlan).toHaveBeenCalledTimes(1));
+    expect(updatePlan.mock.calls[0][0].ai_allowance).toEqual({ IRR: stored });
+    expect(updatePlan.mock.calls[0][0].limits.included_ai_allowance_irr).toBe(stored);
+  });
+
   it("lists the server's 400 issues under the form", async () => {
     updatePlan.mockRejectedValue(
       Object.assign(new Error('INVALID_REQUEST'), {
@@ -390,6 +417,17 @@ describe('WorkspaceBillingSummary', () => {
     const card = screen.getByTestId('workspace-billing-summary');
     expect(card.textContent).toContain(en.admin.simpleBilling.detail.dueUnprocessed);
     expect(card.textContent).toContain('visa ••••4242');
+  });
+
+  it('calls a workspace unknown only when the server says so; any other failure can be read again', async () => {
+    accountStatus = 500;
+    renderAt(<WorkspaceBillingSummary workspaceId={WS_ID} />);
+    expect(await screen.findByText(en.admin.simpleBilling.common.loadFailed)).toBeTruthy();
+    expect(screen.queryByText(en.admin.simpleBilling.detail.notFound)).toBeNull();
+    accountStatus = 404;
+    fireEvent.click(screen.getByRole('button', { name: en.admin.simpleBilling.common.retry }));
+    expect(await screen.findByText(en.admin.simpleBilling.detail.notFound)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: en.admin.simpleBilling.common.retry })).toBeNull();
   });
 });
 

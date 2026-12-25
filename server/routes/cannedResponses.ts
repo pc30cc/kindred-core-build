@@ -5,7 +5,7 @@
  * No widget exposure, no realtime push, no envelope changes.
  *
  * ─── ROUTES ────────────────────────────────────────────────────────
- *   GET    /api/canned-responses?workspace_id=&locale=&q=&limit=
+ *   GET    /api/canned-responses?workspace_id=&locale=&q=&limit=&include_inactive=
  *   POST   /api/canned-responses
  *   PATCH  /api/canned-responses/:id
  *   DELETE /api/canned-responses/:id?workspace_id=<uuid>
@@ -22,6 +22,7 @@
  *   Create : any workspace member (created_by forced to caller)
  *   Edit   : author OR workspace owner/admin
  *   Delete : author OR workspace owner/admin
+ *   A read-only role (shared/readOnlyRole.ts) views only.
  *
  * ─── IMMUTABLE FIELDS ON EDIT ──────────────────────────────────────
  *   workspace_id, created_by, usage_count, last_used_at
@@ -34,6 +35,9 @@
  *   - locale="op"       → operator-locale-first, then other locales as fallback
  *   - q="<text>"        → matches against shortcut/title/body (ilike)
  *   - limit=1..50       → default 25
+ *   - include_inactive=true → the settings page's list: replies switched off
+ *     are listed too (they are switched on again there), and `limit` goes up
+ *     to 500, so every reply can be managed. Default: active only.
  * Ranking:
  *   1. exact shortcut match (case-insensitive)
  *   2. shortcut prefix match
@@ -44,13 +48,15 @@
  * locales for a given match tier.
  */
 
-import { Router, type Response } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 
 export const cannedResponsesRouter = Router();
+
+type ConfiguredRequest = Request & { serverConfig?: ServerConfig };
 
 // ─── Validation ────────────────────────────────────────────────────
 const LOCALES = ['en', 'fa', 'tr'] as const;
@@ -100,12 +106,13 @@ const trackUseSchema = z.object({ workspace_id: z.string().uuid() });
 
 // ─── Auth helper — delegates to the central first-party session helper ──
 async function authorizeMember(
-  req: any,
-  res: any,
+  req: Request,
+  res: Response,
   _config: ServerConfig,
   workspaceId: string,
+  opts: { write?: boolean } = {},
 ): Promise<{ userId: string } | null> {
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, opts);
   if (!auth) return null;
   return { userId: auth.userId };
 }
@@ -127,6 +134,15 @@ async function isAdminOrOwner(
 // from changing match scope; PostgREST passes patterns through verbatim).
 function escapeLike(input: string): string {
   return input.replace(/[\\%_]/g, (m) => '\\' + m);
+}
+
+/**
+ * The text anywhere in a column, as an `.or()` filter value: quoted, so a
+ * comma, a parenthesis or a quote the operator typed is text and not filter
+ * syntax.
+ */
+function containsPattern(input: string): string {
+  return `"*${escapeLike(input).replace(/[\\"]/g, (m) => '\\' + m)}*"`;
 }
 
 // Rank tier for a row given the search query (lower = better).
@@ -172,17 +188,18 @@ const SELECT_COLS =
 
 // ═══════════════════════════════════════════════════════════════════
 // GET /api/canned-responses
-// Query: workspace_id (req), locale (req), q?, limit?
+// Query: workspace_id (req), locale (req), q?, limit?, include_inactive?
 // Operator-locale rows are returned first; remaining locales follow as
 // fallback so the picker can show them with a language badge.
 // ═══════════════════════════════════════════════════════════════════
 cannedResponsesRouter.get('/', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = (req as ConfiguredRequest).serverConfig;
     const workspaceId = String(req.query.workspace_id || '');
     const locale = String(req.query.locale || '');
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const limit = Math.min(Math.max(parseInt(String(req.query.limit || '25'), 10) || 25, 1), 50);
+    const forSettings = req.query.include_inactive === 'true';
+    const limit = Math.min(Math.max(parseInt(String(req.query.limit || '25'), 10) || 25, 1), forSettings ? 500 : 50);
 
     if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
     const localeCheck = localeSchema.safeParse(locale);
@@ -195,15 +212,12 @@ cannedResponsesRouter.get('/', async (req, res) => {
     let query = sb
       .from('canned_responses')
       .select(SELECT_COLS)
-      .eq('workspace_id', workspaceId)
-      .eq('is_active', true);
+      .eq('workspace_id', workspaceId);
+    if (!forSettings) query = query.eq('is_active', true);
 
     if (q) {
-      const safe = escapeLike(q);
-      // PostgREST `or` filter — quote values to allow commas/spaces safely.
-      query = query.or(
-        `shortcut.ilike.*${safe}*,title.ilike.*${safe}*,body.ilike.*${safe}*`,
-      );
+      const pattern = containsPattern(q);
+      query = query.or(`shortcut.ilike.${pattern},title.ilike.${pattern},body.ilike.${pattern}`);
     }
 
     // Pull a generous slice; we re-rank in app code so we can interleave
@@ -222,7 +236,7 @@ cannedResponsesRouter.get('/', async (req, res) => {
     const rows = (data ?? []).map((r) => ({
       ...r,
       __isOperatorLocale: r.locale === locale,
-      __tier: q ? matchTier(r as any, q) : 0,
+      __tier: q ? matchTier(r, q) : 0,
     }));
 
     rows.sort((a, b) => {
@@ -239,9 +253,9 @@ cannedResponsesRouter.get('/', async (req, res) => {
 
     const trimmed = rows.slice(0, limit).map(({ __isOperatorLocale, __tier, ...rest }) => rest);
     return res.json({ ok: true, items: trimmed, locale });
-  } catch (err: any) {
+  } catch (err) {
     console.error('[canned-responses GET] error:', err);
-    return res.status(500).json({ error: err?.message || 'Internal error' });
+    return res.status(500).json({ error: (err as Error)?.message || 'Internal error' });
   }
 });
 
@@ -252,14 +266,14 @@ cannedResponsesRouter.get('/', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════
 cannedResponsesRouter.post('/', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = (req as ConfiguredRequest).serverConfig;
     const parsed = createSchema.safeParse(req.body);
     if (!parsed.success) {
       return res
         .status(400)
         .json({ error: 'Invalid payload', details: parsed.error.flatten().fieldErrors });
     }
-    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
 
     const sb = getServiceClient(config);
@@ -281,7 +295,7 @@ cannedResponsesRouter.post('/', async (req, res) => {
       if (isMissingTable(error)) return respondNotInstalled(res);
       // Unique violation → 409 with stable code so the client can show a
       // friendly "shortcut already used" message.
-      if ((error as any).code === '23505') {
+      if (error.code === '23505') {
         return res
           .status(409)
           .json({ error: 'Shortcut already exists for this locale', code: 'duplicate_shortcut' });
@@ -289,9 +303,9 @@ cannedResponsesRouter.post('/', async (req, res) => {
       return res.status(500).json({ error: error.message });
     }
     return res.json({ ok: true, item: inserted });
-  } catch (err: any) {
+  } catch (err) {
     console.error('[canned-responses POST] error:', err);
-    return res.status(500).json({ error: err?.message || 'Internal error' });
+    return res.status(500).json({ error: (err as Error)?.message || 'Internal error' });
   }
 });
 
@@ -304,7 +318,7 @@ cannedResponsesRouter.post('/', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════
 cannedResponsesRouter.patch('/:id', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = (req as ConfiguredRequest).serverConfig;
     const id = req.params.id;
     const parsed = updateSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -312,7 +326,7 @@ cannedResponsesRouter.patch('/:id', async (req, res) => {
         .status(400)
         .json({ error: 'Invalid payload', details: parsed.error.flatten().fieldErrors });
     }
-    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
 
     const sb = getServiceClient(config);
@@ -350,7 +364,7 @@ cannedResponsesRouter.patch('/:id', async (req, res) => {
       .single();
     if (error) {
       if (isMissingTable(error)) return respondNotInstalled(res);
-      if ((error as any).code === '23505') {
+      if (error.code === '23505') {
         return res
           .status(409)
           .json({ error: 'Shortcut already exists for this locale', code: 'duplicate_shortcut' });
@@ -358,9 +372,9 @@ cannedResponsesRouter.patch('/:id', async (req, res) => {
       return res.status(500).json({ error: error.message });
     }
     return res.json({ ok: true, item: updated });
-  } catch (err: any) {
+  } catch (err) {
     console.error('[canned-responses PATCH] error:', err);
-    return res.status(500).json({ error: err?.message || 'Internal error' });
+    return res.status(500).json({ error: (err as Error)?.message || 'Internal error' });
   }
 });
 
@@ -370,11 +384,11 @@ cannedResponsesRouter.patch('/:id', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════
 cannedResponsesRouter.delete('/:id', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = (req as ConfiguredRequest).serverConfig;
     const id = req.params.id;
     const workspaceId = String(req.query.workspace_id || '');
     if (!workspaceId) return res.status(400).json({ error: 'workspace_id required' });
-    const auth = await authorizeMember(req, res, config, workspaceId);
+    const auth = await authorizeMember(req, res, config, workspaceId, { write: true });
     if (!auth) return;
 
     const sb = getServiceClient(config);
@@ -398,9 +412,9 @@ cannedResponsesRouter.delete('/:id', async (req, res) => {
       return res.status(500).json({ error: error.message });
     }
     return res.json({ ok: true });
-  } catch (err: any) {
+  } catch (err) {
     console.error('[canned-responses DELETE] error:', err);
-    return res.status(500).json({ error: err?.message || 'Internal error' });
+    return res.status(500).json({ error: (err as Error)?.message || 'Internal error' });
   }
 });
 
@@ -408,16 +422,16 @@ cannedResponsesRouter.delete('/:id', async (req, res) => {
 // POST /api/canned-responses/:id/track-use
 // Body: { workspace_id }
 // The ONLY route that mutates usage_count / last_used_at. Any workspace
-// member may track a use. We do an atomic UPDATE ... SET usage_count =
+// member but a read-only one may track a use. We do an atomic UPDATE ... SET usage_count =
 // usage_count + 1 to avoid lost-update races.
 // ═══════════════════════════════════════════════════════════════════
 cannedResponsesRouter.post('/:id/track-use', async (req, res) => {
   try {
-    const config: ServerConfig = (req as any).serverConfig;
+    const config: ServerConfig = (req as ConfiguredRequest).serverConfig;
     const id = req.params.id;
     const parsed = trackUseSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Invalid payload' });
-    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
 
     const sb = getServiceClient(config);
@@ -447,8 +461,8 @@ cannedResponsesRouter.post('/:id/track-use', async (req, res) => {
     }
 
     return res.json({ ok: true, usage_count: nextCount, last_used_at: nowIso });
-  } catch (err: any) {
+  } catch (err) {
     console.error('[canned-responses track-use] error:', err);
-    return res.status(500).json({ error: err?.message || 'Internal error' });
+    return res.status(500).json({ error: (err as Error)?.message || 'Internal error' });
   }
 });

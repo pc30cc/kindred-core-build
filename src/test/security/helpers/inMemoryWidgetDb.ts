@@ -3,10 +3,13 @@
  * the calls the widget identity paths make (contacts, visitor_sessions,
  * conversations, conversation_messages, contact_verifications, ...), plus the
  * two RPCs they rely on with their real SQL semantics:
- *   - merge_visitor_into_contact (migration 20260418170914)
- *   - ensure_active_conversation (simplified: thread key → session → contact)
- * It also enforces the workspace email/phone unique indexes on contacts so an
- * "adopt the other contact on conflict" bug is observable.
+ *   - merge_visitor_into_contact (migration 415)
+ *   - ensure_active_conversation (simplified: thread key → session → the contact's
+ *     widget conversations)
+ *   - contact_identifier_holders (migration 321)
+ * It also enforces the workspace email/phone unique indexes on contacts, on
+ * the normalized values as they do, so an "adopt the other contact on
+ * conflict" bug is observable.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -63,12 +66,17 @@ function str(v: unknown): string {
   return v == null ? '' : String(v);
 }
 
+/** A contact's e-mail or phone as its unique index compares it (migration 239). */
+function indexed(col: 'email' | 'phone', v: unknown): string {
+  return col === 'email' ? str(v).trim().toLowerCase() : str(v).replace(/[^0-9+]/g, '');
+}
+
 function uniqueViolation(table: string, rows: Row[], candidate: Row, selfId: unknown): Result['error'] {
   if (table !== 'contacts') return null;
   for (const col of ['email', 'phone'] as const) {
-    const v = candidate[col];
-    if (v == null || v === '') continue;
-    const clash = rows.find((r) => r.id !== selfId && r.workspace_id === candidate.workspace_id && r[col] === v);
+    const v = indexed(col, candidate[col]);
+    if (!v) continue;
+    const clash = rows.find((r) => r.id !== selfId && r.workspace_id === candidate.workspace_id && indexed(col, r[col]) === v);
     if (clash) {
       return { code: '23505', message: `duplicate key value violates unique constraint "contacts_workspace_${col}_unique_not_blank"` };
     }
@@ -87,7 +95,7 @@ export function createInMemoryWidgetDb(): InMemoryWidgetDb {
 
   function builder(table: string): QueryBuilder {
     const preds: Pred[] = [];
-    let orderBy: { col: string; asc: boolean } | null = null;
+    const orders: Array<{ col: string; asc: boolean }> = [];
     let limitN: number | null = null;
     let mode: 'select' | 'insert' | 'update' | 'delete' = 'select';
     let payload: Row[] = [];
@@ -121,13 +129,14 @@ export function createInMemoryWidgetDb(): InMemoryWidgetDb {
         return { data: null, error: null };
       }
       let rows = t(table).filter((r) => preds.every((p) => p(r)));
-      if (orderBy) {
-        const { col, asc } = orderBy;
+      if (orders.length) {
         rows = [...rows].sort((a, b) => {
-          const x = str(a[col]);
-          const y = str(b[col]);
-          if (x === y) return 0;
-          return (x < y ? -1 : 1) * (asc ? 1 : -1);
+          for (const { col, asc } of orders) {
+            const x = str(a[col]);
+            const y = str(b[col]);
+            if (x !== y) return (x < y ? -1 : 1) * (asc ? 1 : -1);
+          }
+          return 0;
         });
       }
       if (limitN != null) rows = rows.slice(0, limitN);
@@ -173,7 +182,7 @@ export function createInMemoryWidgetDb(): InMemoryWidgetDb {
         preds.push((r) => terms.some((p) => p(r)));
         return b;
       },
-      order: (col, opts) => { orderBy = { col, asc: opts?.ascending !== false }; return b; },
+      order: (col, opts) => { orders.push({ col, asc: opts?.ascending !== false }); return b; },
       limit: (n) => { limitN = n; return b; },
       range: () => b,
       insert: (rows) => { mode = 'insert'; payload = Array.isArray(rows) ? rows : [rows]; return b; },
@@ -203,8 +212,7 @@ export function createInMemoryWidgetDb(): InMemoryWidgetDb {
       const sessionIds = new Set(sessions.map((s) => s.id));
       let merged = 0;
       for (const c of t('conversations')) {
-        if (c.workspace_id === args._workspace_id && sessionIds.has(c.visitor_session_id)
-          && (c.contact_id == null || c.contact_id === args._contact_id)) {
+        if (c.workspace_id === args._workspace_id && sessionIds.has(c.visitor_session_id) && c.contact_id == null) {
           c.contact_id = args._contact_id;
           merged++;
         }
@@ -212,12 +220,22 @@ export function createInMemoryWidgetDb(): InMemoryWidgetDb {
       t('identity_merges').push({ ...args, conversations_merged: merged });
       return { data: { success: true, contact_id: args._contact_id, conversations_merged: merged }, error: null };
     }
+    if (fn === 'contact_identifier_holders') {
+      const out: Row[] = [];
+      for (const col of ['email', 'phone'] as const) {
+        const v = indexed(col, args[`p_${col}`]);
+        const row = v ? t('contacts').find((r) => r.workspace_id === args.p_workspace_id && indexed(col, r[col]) === v) : undefined;
+        if (row) out.push({ ...row, matched: col });
+      }
+      return { data: out, error: null };
+    }
     if (fn === 'ensure_active_conversation') {
       const live = (c: Row) => c.workspace_id === args.p_workspace_id && c.status !== 'closed';
       const meta = (c: Row) => (c.metadata as Row | undefined) ?? {};
+      const widgets = (c: Row) => ['', 'widget'].includes(String(meta(c).channel ?? '').trim().toLowerCase());
       const found = (args.p_match_thread_key && t('conversations').find((c) => live(c) && meta(c).channel_thread_key === args.p_match_thread_key))
         || (args.p_match_session_id && t('conversations').find((c) => live(c) && c.visitor_session_id === args.p_match_session_id))
-        || (args.p_match_contact_id && t('conversations').find((c) => live(c) && c.contact_id === args.p_match_contact_id));
+        || (args.p_match_contact_id && t('conversations').find((c) => live(c) && widgets(c) && c.contact_id === args.p_match_contact_id));
       if (found) return { data: [{ id: found.id, created: false }], error: null };
       const now = new Date().toISOString();
       const row: Row = {

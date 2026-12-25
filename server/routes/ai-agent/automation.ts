@@ -5,19 +5,26 @@
  * router split). Route paths, middleware order, auth, validation, rate
  * limits and response shapes are unchanged from the original file.
  */
-import express, { type Request, type Response, type Router } from 'express';
+import express, { type NextFunction, type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../../lib/boundedZod.js';
 import { getServiceClient } from '../../supabase.js';
 import { detectTopics } from '../../services/ai-agent/topics/detector.js';
-import { DEFAULT_TOPICS } from '../../services/ai-agent/topics/defaults.js';
+import { defaultTopics } from '../../services/ai-agent/topics/defaults.js';
+import { loadWorkspaceDefaultLocale } from '../../services/ai-agent/replyLanguage.js';
+import { lowerCaseText } from '../../lib/lowerCase.js';
+import { cutText } from '../../../shared/cutText.js';
+import { getPlatformAllowedLocales } from '../../services/platformRegion.js';
 import { serverConfigOf } from '../../lib/workspaceAuth.js';
 import type { TopicRecord } from '../../services/ai-agent/topics/types.js';
 import {
   validateWorkflow, previewWorkflow, type WorkflowDraft, type PreviewInput,
   ALLOWED_TRIGGERS, ALLOWED_CONDITION_TYPES, ALLOWED_ACTION_TYPES,
 } from '../../services/ai-agent/workflows/validate.js';
+import { pickTranslated } from '../../services/ai-agent/runtime/triggerRuntime.js';
+import { stepsToStore } from '../../services/ai-agent/runtime/workflowSteps.js';
 import { DEFAULT_INTERNAL_TOOLS } from '../../services/ai-agent/overview.js';
+import { isEmptyOrPublicToolAddress, isPublicToolAddress } from '../../services/ai-agent/toolAddress.js';
 import { authorizeMember, isOwnerOrAdmin, requireWorkspace } from './shared.js';
 
 export const automationRouter: Router = express.Router();
@@ -102,11 +109,13 @@ automationRouter.patch('/guidance/:id', async (req: Request, res: Response) => {
   return res.json({ item: data });
 });
 
-automationRouter.delete('/guidance/:id', async (req: Request, res: Response) => {
+automationRouter.delete('/guidance/:id', async (req: Request, res: Response, next: NextFunction) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
   const { data: existing } = await sb.from('ai_agent_guidance_rules').select('workspace_id').eq('id', req.params.id).maybeSingle();
-  if (!existing) return res.status(404).json({ error: 'not_found' });
+  // No rule has this id: it is an operator's instruction for one conversation
+  // (humanGuidance.ts, mounted after this router), which answers, its 404 too.
+  if (!existing) return next();
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
@@ -231,8 +240,8 @@ const topicCreateSchema = z.object({
   name: z.string().min(1).max(120),
   description: z.string().max(1000).nullable().optional(),
   slug: z.string().min(1).max(120).optional(),
-  keywords: z.array(z.string().max(120)).max(200).optional(),
-  examples: z.array(z.string().max(500)).max(100).optional(),
+  keywords: boundedArray(z.string().max(120), 200).optional(),
+  examples: boundedArray(z.string().max(500), 100).optional(),
   language: z.string().max(8).nullable().optional(),
   confidence_threshold: z.number().min(0).max(1).optional(),
   action: z.enum(['label_only','route','trigger_workflow','suggest_reply','decline']).optional(),
@@ -240,8 +249,49 @@ const topicCreateSchema = z.object({
   enabled: z.boolean().optional(),
 });
 
+/** A topic's slug from its name, in the name's own letters (a Persian name has no Latin ones). */
 function slugify(s: string): string {
-  return s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 120) || 'topic';
+  const words = lowerCaseText(s).normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}]+/gu, '-');
+  return cutText(words, 100).replace(/^-+|-+$/g, '') || 'topic';
+}
+
+/** uq_ai_topics_workspace_slug: a workspace has one topic per slug. */
+const SLUG_TAKEN = '23505';
+const MAX_SLUG_TRIES = 20;
+
+/**
+ * Adds a topic. A slug the caller chose is used or refused (`taken`); one made
+ * from the name gets the next free number when another topic has it.
+ */
+async function insertTopic(
+  sb: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+  // The parsed body: the schema requires the name, its inferred type does not say so.
+  row: Partial<z.infer<typeof topicCreateSchema>>,
+) {
+  const insert = (slug: string) => sb
+    .from('ai_agent_topics')
+    .insert({ workspace_id: workspaceId, ...row, slug })
+    .select('*').single();
+  if (row.slug) {
+    const { data, error } = await insert(row.slug);
+    return { data, error, taken: error?.code === SLUG_TAKEN };
+  }
+  const { data: others, error: readError } = await sb.from('ai_agent_topics').select('slug').eq('workspace_id', workspaceId);
+  if (readError) return { data: null, error: readError, taken: false };
+  const used = new Set((others || []).map((r: { slug: string }) => r.slug));
+  const base = slugify(row.name ?? '');
+  for (let tries = 1; ; tries += 1) {
+    let slug = base;
+    for (let n = 2; used.has(slug); n += 1) slug = `${base}-${n}`;
+    const { data, error } = await insert(slug);
+    // Another request took it since the read: the next one.
+    if (error?.code === SLUG_TAKEN && tries < MAX_SLUG_TRIES) {
+      used.add(slug);
+      continue;
+    }
+    return { data, error, taken: error?.code === SLUG_TAKEN };
+  }
 }
 
 automationRouter.post('/topics', async (req: Request, res: Response) => {
@@ -252,12 +302,9 @@ automationRouter.post('/topics', async (req: Request, res: Response) => {
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   const sb = getServiceClient(config);
-  const slug = parsed.data.slug || slugify(parsed.data.name);
   const { workspaceId, ...rest } = parsed.data;
-  const { data, error } = await sb
-    .from('ai_agent_topics')
-    .insert({ workspace_id: workspaceId, ...rest, slug })
-    .select('*').single();
+  const { data, error, taken } = await insertTopic(sb, workspaceId, rest);
+  if (taken) return res.status(409).json({ error: 'topic_slug_taken' });
   if (error) return res.status(500).json({ error: error.message });
   return res.status(201).json({ item: data });
 });
@@ -274,6 +321,7 @@ automationRouter.patch('/topics/:id', async (req: Request, res: Response) => {
   const parsed = topicPatchSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
   const { data, error } = await sb.from('ai_agent_topics').update(parsed.data).eq('id', req.params.id).select('*').single();
+  if (error?.code === SLUG_TAKEN) return res.status(409).json({ error: 'topic_slug_taken' });
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ item: data });
 });
@@ -301,7 +349,7 @@ automationRouter.post('/topics/seed-defaults', async (req: Request, res: Respons
   const sb = getServiceClient(config);
   const { data: existing } = await sb.from('ai_agent_topics').select('slug').eq('workspace_id', workspaceId);
   const have = new Set((existing || []).map((r: { slug: string }) => r.slug));
-  const toInsert = DEFAULT_TOPICS.filter((t) => !have.has(t.slug)).map((t) => ({
+  const toInsert = defaultTopics(await loadWorkspaceDefaultLocale(config, workspaceId)).filter((t) => !have.has(t.slug)).map((t) => ({
     workspace_id: workspaceId,
     name: t.name,
     description: t.description,
@@ -314,8 +362,14 @@ automationRouter.post('/topics/seed-defaults', async (req: Request, res: Respons
     system: true,
   }));
   if (toInsert.length === 0) return res.json({ ok: true, created: 0 });
-  const { data, error } = await sb.from('ai_agent_topics').insert(toInsert).select('*');
-  if (error) return res.status(500).json({ error: error.message });
+  // Seeded twice at once: a topic the other request added stays as it is.
+  const { data, error } = await sb.from('ai_agent_topics')
+    .upsert(toInsert, { onConflict: 'workspace_id,slug', ignoreDuplicates: true })
+    .select('id');
+  if (error) {
+    console.error('[ai-agent] default topics seed failed:', error.message);
+    return res.status(500).json({ error: 'topics_seed_failed' });
+  }
   return res.json({ ok: true, created: data?.length ?? 0 });
 });
 
@@ -336,7 +390,7 @@ automationRouter.post('/topics/test', async (req: Request, res: Response) => {
     .select('*')
     .eq('workspace_id', parsed.data.workspaceId)
     .eq('enabled', true);
-  const result = detectTopics(parsed.data.text, (topics || []) as TopicRecord[]);
+  const result = detectTopics(parsed.data.text, (topics || []) as TopicRecord[], await getPlatformAllowedLocales(config));
   if (parsed.data.language) result.language = parsed.data.language;
   return res.json(result);
 });
@@ -363,7 +417,7 @@ const workflowCreateSchema = z.object({
   name: z.string().min(1).max(160),
   description: z.string().max(2000).nullable().optional(),
   trigger_json: z.record(z.any()).optional(),
-  steps_json: z.array(z.record(z.any())).optional(),
+  steps_json: boundedArray(z.record(z.any()), 200).optional(),
   enabled: z.boolean().optional(),
   status: z.enum(['draft','active','paused','archived']).optional(),
 });
@@ -377,11 +431,17 @@ automationRouter.post('/workflows', async (req: Request, res: Response) => {
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   const sb = getServiceClient(config);
   const { workspaceId, ...rest } = parsed.data;
+  // One that starts switched on is held to what enabling asks.
+  if (rest.enabled === true || rest.status === 'active') {
+    const v = validateWorkflow(rest as WorkflowDraft);
+    if (!v.valid) return res.status(400).json({ error: 'workflow_invalid', errors: v.errors });
+  }
   const { data, error } = await sb.from('ai_agent_workflows').insert({
     workspace_id: workspaceId,
     status: 'draft',
     enabled: false,
     ...rest,
+    ...(rest.steps_json ? { steps_json: stepsToStore(rest.steps_json) } : {}),
   }).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
   return res.status(201).json({ item: data });
@@ -411,7 +471,12 @@ automationRouter.patch('/workflows/:id', async (req: Request, res: Response) => 
     if (!v.valid) return res.status(400).json({ error: 'workflow_invalid', errors: v.errors });
   }
 
-  const { data, error } = await sb.from('ai_agent_workflows').update(parsed.data).eq('id', req.params.id).select('*').single();
+  // Saved or switched on: from here on its steps carry the runtime's names.
+  const steps = parsed.data.steps_json ?? (wantsEnable && Array.isArray(existing.steps_json) ? existing.steps_json : null);
+  const { data, error } = await sb.from('ai_agent_workflows').update({
+    ...parsed.data,
+    ...(steps ? { steps_json: stepsToStore(steps) } : {}),
+  }).eq('id', req.params.id).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ item: data });
 });
@@ -534,6 +599,10 @@ export function classifyMessageTriggerRuntimeCapability(
   return { eventRuntimeEnabled, actionRuntimeEnabled, runtimeExecutionEnabled, note };
 }
 
+/** A "send message" rule with no text sends nothing (runtime/triggerRuntime.ts). */
+const lacksItsMessage = (actionType: unknown, action: unknown): boolean =>
+  actionType === 'send_message' && !pickTranslated(action as Parameters<typeof pickTranslated>[0], undefined)?.trim();
+
 automationRouter.get('/message-triggers', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const workspaceId = requireWorkspace(req);
@@ -573,6 +642,7 @@ automationRouter.post('/message-triggers', async (req: Request, res: Response) =
   const auth = await authorizeMember(req, res, config, parsed.data.workspaceId);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (lacksItsMessage(parsed.data.action_type, parsed.data.action_json)) return res.status(400).json({ error: 'message_required' });
   const sb = getServiceClient(config);
   const { workspaceId, ...rest } = parsed.data;
   const { data, error } = await sb.from('ai_agent_message_triggers').insert({
@@ -586,14 +656,20 @@ const messageTriggerPatchSchema = messageTriggerCreateSchema.partial().omit({ wo
 automationRouter.patch('/message-triggers/:id', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
   const sb = getServiceClient(config);
-  const { data: existing } = await sb.from('ai_agent_message_triggers').select('workspace_id').eq('id', req.params.id).maybeSingle();
+  const { data: existing } = await sb.from('ai_agent_message_triggers').select('workspace_id, action_type, action_json').eq('id', req.params.id).maybeSingle();
   if (!existing) return res.status(404).json({ error: 'not_found' });
   const auth = await authorizeMember(req, res, config, existing.workspace_id);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
   const parsed = messageTriggerPatchSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
-  const { data, error } = await sb.from('ai_agent_message_triggers').update(parsed.data).eq('id', req.params.id).select('*').single();
+  const patch = parsed.data;
+  // An older rule without a text can still be renamed or turned off.
+  if ((patch.enabled === true || patch.action_type !== undefined || patch.action_json !== undefined)
+    && lacksItsMessage(patch.action_type ?? existing.action_type, patch.action_json ?? existing.action_json)) {
+    return res.status(400).json({ error: 'message_required' });
+  }
+  const { data, error } = await sb.from('ai_agent_message_triggers').update(patch).eq('id', req.params.id).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
   return res.json({ item: data });
 });
@@ -628,10 +704,12 @@ automationRouter.post('/message-triggers/:id/test', async (req: Request, res: Re
   const { eventRuntimeEnabled, actionRuntimeEnabled, runtimeExecutionEnabled, note } =
     classifyMessageTriggerRuntimeCapability(trig.event_type, trig.action_type);
 
+  const noMessage = lacksItsMessage(trig.action_type, trig.action_json);
+
   return res.json({
     ok: true,
     dryRun: true,
-    runtimeExecutionEnabled,
+    runtimeExecutionEnabled: runtimeExecutionEnabled && !noMessage,
     eventRuntimeEnabled,
     actionRuntimeEnabled,
     planned: {
@@ -640,7 +718,7 @@ automationRouter.post('/message-triggers/:id/test', async (req: Request, res: Re
       action_json: trig.action_json,
       delay_seconds: trig.delay_seconds,
     },
-    note,
+    note: noMessage ? 'This rule has no message to send, so the runtime skips it.' : note,
   });
 });
 
@@ -685,9 +763,17 @@ automationRouter.post('/tools', async (req: Request, res: Response) => {
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (!(await isEmptyOrPublicToolAddress(row.config_json.url))) return res.status(400).json({ error: 'address_not_public' });
   // High-risk tools cannot be enabled at creation time
   const safeRow = { ...row, enabled: row.risk_level === 'high' ? false : !!row.enabled };
   const sb = getServiceClient(config);
+  // A ready tool is known by its name: the workspace has each once.
+  if (row.tool_type === 'internal') {
+    const { data: held, error: heldError } = await sb.from('ai_agent_tools').select('*')
+      .eq('workspace_id', workspaceId).eq('tool_type', 'internal').eq('name', row.name).limit(1);
+    if (heldError) return res.status(500).json({ error: heldError.message });
+    if (held?.length) return res.json({ item: held[0], existed: true });
+  }
   const { data, error } = await sb.from('ai_agent_tools').insert({ workspace_id: workspaceId, ...safeRow }).select('*').single();
   if (error) return res.status(500).json({ error: error.message });
   return res.status(201).json({ item: data });
@@ -704,6 +790,7 @@ automationRouter.patch('/tools/:id', async (req: Request, res: Response) => {
   const allowed = ['name','description','tool_type','provider','server_id','config_json','enabled','permissions_json','risk_level'];
   const patch: Record<string, unknown> = {};
   for (const k of allowed) if (k in req.body) patch[k] = (req.body as Record<string, unknown>)[k];
+  if (!(await isEmptyOrPublicToolAddress((patch.config_json as { url?: unknown } | null | undefined)?.url))) return res.status(400).json({ error: 'address_not_public' });
   // Explicit confirmation required to enable a high-risk tool
   const finalRisk = (patch.risk_level as string | undefined) ?? existing.risk_level;
   if (patch.enabled === true && finalRisk === 'high' && req.body?.confirm_high_risk !== true) {
@@ -769,6 +856,7 @@ automationRouter.post('/tool-servers', async (req: Request, res: Response) => {
   const auth = await authorizeMember(req, res, config, workspaceId);
   if (!auth) return;
   if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) return res.status(403).json({ error: 'owner_or_admin_required' });
+  if (!(await isEmptyOrPublicToolAddress(row.endpoint_url))) return res.status(400).json({ error: 'address_not_public' });
   // Enforce: status cannot be 'enabled' until platform admin enables MCP runtime
   const safeRow = { ...row, status: row.status === 'enabled' && process.env.AI_AGENT_MCP_TEST_ENABLED !== '1' ? 'disabled' : row.status };
   const sb = getServiceClient(config);
@@ -788,6 +876,7 @@ automationRouter.patch('/tool-servers/:id', async (req: Request, res: Response) 
   const allowed = ['name','server_type','endpoint_url','status','auth_type','encrypted_config','allowed_tools','permissions_json'];
   const patch: Record<string, unknown> = {};
   for (const k of allowed) if (k in req.body) patch[k] = (req.body as Record<string, unknown>)[k];
+  if (!(await isEmptyOrPublicToolAddress(patch.endpoint_url))) return res.status(400).json({ error: 'address_not_public' });
   if (patch.status === 'enabled' && process.env.AI_AGENT_MCP_TEST_ENABLED !== '1') {
     patch.status = 'disabled';
   }
@@ -809,7 +898,7 @@ automationRouter.delete('/tool-servers/:id', async (req: Request, res: Response)
   return res.json({ ok: true });
 });
 
-// Safe test: validate URL/config shape only; never execute external tools
+// Safe test: validate the address and the config's shape only; never execute external tools
 // unless AI_AGENT_MCP_TEST_ENABLED=1.
 automationRouter.post('/tool-servers/:id/test', async (req: Request, res: Response) => {
   const config = serverConfigOf(req);
@@ -823,9 +912,8 @@ automationRouter.post('/tool-servers/:id/test', async (req: Request, res: Respon
   const validations: Array<{ key: string; ok: boolean; message?: string }> = [];
   validations.push({ key: 'name', ok: !!srv.name });
   if (srv.server_type !== 'internal') {
-    let urlOk = false;
-    try { if (srv.endpoint_url) { new URL(srv.endpoint_url); urlOk = true; } } catch { /* */ }
-    validations.push({ key: 'endpoint_url', ok: urlOk, message: urlOk ? undefined : 'A valid endpoint URL is required.' });
+    const urlOk = await isPublicToolAddress(srv.endpoint_url);
+    validations.push({ key: 'endpoint_url', ok: urlOk, message: urlOk ? undefined : 'A public https address is required.' });
   }
   if (srv.auth_type && srv.auth_type !== 'none') {
     validations.push({ key: 'auth_config', ok: !!srv.encrypted_config, message: srv.encrypted_config ? undefined : 'Auth config is required for the selected auth type.' });

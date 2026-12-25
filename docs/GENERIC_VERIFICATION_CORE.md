@@ -1,12 +1,36 @@
 # Generic Verification Core v1
 
-**Status: implemented and dormant.** No signup, password-reset, phone-verification,
-login-step-up, email-change, phone-change, sensitive-action, or other flow calls
-into this subsystem yet. It ships disabled-by-default at **two independent
-layers** — the TypeScript purpose registry AND the database's own
-`gv_is_purpose_enabled` function (see §Dormancy) — so its presence changes no
-existing user-visible behavior, and a bug in either layer alone cannot enable
-a purpose.
+**Status: two purposes are live**, `signup_email` (the sign-up code,
+`server/services/auth/emailOtp.ts`) and `commerce_order_lookup` (guest orders,
+`server/services/commerce/guestVerification.ts`). No password-reset,
+phone-verification, login-step-up, email-change, phone-change or
+sensitive-action flow calls into this subsystem yet. Those purposes ship
+disabled at **two independent layers** — the TypeScript purpose registry AND
+the database's own `gv_is_purpose_enabled` function (see §Dormancy) — so a bug
+in either layer alone cannot enable a purpose.
+
+**Super Admin → Verification & OTP** decides what a live purpose does. Its
+switch stops sending and resending (`/api/auth-email/otp` answers 503
+`otp_unavailable` for sign-up; a code already sent can still be entered), and the saved numbers
+replace the shipped policy's, within the platform maximums. "Reset" switches
+the purpose off too. A settings row nobody has saved (revision 1) says
+nothing; migration 411c switched `signup_email` on, which is what was live.
+`default_locale` is stored and not applied: a code goes out in the person's
+own language. `commerce_order_lookup` has no settings row and keeps its
+policy.
+
+**Asked again too soon.** Within the waiting time a new sign-up code is not
+made. `/api/auth-email/otp/start` then answers the signed-in person's own
+code that is already in the mailbox (`findLiveVerificationChallenge`, with
+`alreadySent: true` and its countdown), so a second device can enter it. That
+only reads: nothing is mailed and no count changes, and a used, replaced,
+locked or expired code is never answered (429 `too_many_requests`, as before).
+
+**How long rows stay.** The backend deletes challenges, with their proofs,
+attempts and deliveries, seven days after they expire, and expired replay
+rows, once a day (`server/services/expiredRowsCleanup.ts`). When an account is
+deleted, its address and id leave these tables in the same transaction (the
+trigger `profiles_forget_verifications`, 411c).
 
 ## Why this exists
 

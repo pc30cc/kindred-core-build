@@ -54,8 +54,8 @@ import { getServiceClient } from '../../supabase.js';
 import {
   getCentrifugoDriver,
   loadRealtimeConfig,
-  resolveRealtimeProvider,
 } from '../realtime/index.js';
+import { resolveActiveTransport } from '../realtime/activeTransport.js';
 
 import { buildOperatorPresenceChannelName } from '../realtime/types.js';
 
@@ -124,6 +124,16 @@ interface FallbackEntry {
   expiresAt: number;
 }
 
+/** A row of the shared circuit-breaker table. */
+interface FallbackRow {
+  scope: string;
+  reason: string | null;
+  roster: unknown;
+  roster_complete: boolean;
+  handoff_until: string;
+  expires_at: string;
+}
+
 interface RealtimeSnapshot {
   users: Set<string>;
   at: number;
@@ -160,7 +170,7 @@ async function loadFallbackState(
         .select('scope, reason, roster, roster_complete, handoff_until, expires_at')
         .gte('expires_at', new Date(now).toISOString());
       const next = new Map<string, FallbackEntry>();
-      for (const row of (data || []) as Array<Record<string, any>>) {
+      for (const row of (data || []) as FallbackRow[]) {
         next.set(String(row.scope), {
           scope: String(row.scope),
           reason: row.reason ?? null,
@@ -284,7 +294,7 @@ async function resolvePresenceState(
       cfg.vendor === 'centrifugo' &&
       cfg.centrifugo?.presence_enabled === true;
 
-    const resolved = await resolveRealtimeProvider(config);
+    const resolved = await resolveActiveTransport(config);
     const realtimeUsable =
       resolved.effective_vendor === 'centrifugo' &&
       resolved.capabilities.supportsPresence &&

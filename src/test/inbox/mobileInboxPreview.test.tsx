@@ -8,7 +8,7 @@
  * @vitest-environment jsdom
  */
 import { describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import fa from '@/i18n/locales/fa';
@@ -16,7 +16,8 @@ import fa from '@/i18n/locales/fa';
 const DICT = fa as unknown as Record<string, Record<string, string>>;
 function t(key: string, params?: Record<string, string | number>) {
   const dot = key.indexOf('.');
-  let v = DICT[key.slice(0, dot)]?.[key.slice(dot + 1)] ?? key;
+  const held = key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], DICT);
+  let v = DICT[key.slice(0, dot)]?.[key.slice(dot + 1)] ?? (typeof held === 'string' ? held : key);
   for (const [p, val] of Object.entries(params || {})) v = v.split(`{{${p}}}`).join(String(val));
   return v;
 }
@@ -26,9 +27,9 @@ vi.mock('@/hooks/useWorkspace', () => ({ useCurrentWorkspace: () => ({ id: 'ws-1
 vi.mock('@/hooks/useInboxListRealtime', () => ({ useInboxListRealtime: () => undefined }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
 
-const rows = vi.hoisted(() => ({ list: [] as unknown[] }));
+const rows = vi.hoisted(() => ({ list: [] as unknown[], hasOlder: false, loadOlder: vi.fn() }));
 vi.mock('@/hooks/useConversations', () => ({
-  useConversations: () => ({ data: rows.list, isLoading: false }),
+  useConversations: () => ({ data: rows.list, isLoading: false, hasOlder: rows.hasOlder, loadingOlder: false, loadOlder: rows.loadOlder }),
   useUpdateConversation: () => ({ mutate: () => undefined }),
 }));
 
@@ -71,6 +72,11 @@ describe('the mobile inbox list preview', () => {
     expect(closed).toBe('Sara گفتگو را بست');
   });
 
+  it("says in the app language that the visitor's message was erased", () => {
+    rows.list = [conversation('c1', { sender_type: 'contact', body: "Deleted at the visitor's request", erased: true })];
+    expect(previews()).toEqual([fa.inbox['system.erased']]);
+  });
+
   it('keeps the stored body for a kind it cannot write', () => {
     rows.list = [conversation('c1', { sender_type: 'system', body: 'Something new', system_kind: 'something_new', system_meta: {} })];
     expect(previews()).toEqual(['Something new']);
@@ -84,8 +90,42 @@ describe('the mobile inbox list preview', () => {
     expect(previews()).toEqual(['Mina یک تصویر ارسال کرد', 'شما یک فایل ارسال کردید']);
   });
 
+  it('says which file did not come instead of a dash', () => {
+    rows.list = [conversation('c1', {
+      sender_type: 'contact', body: '', attachment_kind: null, missing_files: [{ name: 'report.docx', kind: 'file', reason: 'kind', limit_mb: null }],
+    })];
+    expect(previews()).toEqual(['فایل «report.docx» نرسید: این نوع فایل پذیرفته نمی‌شود']);
+  });
+
+  it('says that the last reply was not delivered', () => {
+    rows.list = [
+      conversation('c1', { sender_type: 'agent', sender_id: 'me', body: 'سلام', delivery_failure: 'blocked' }),
+      conversation('c2', { sender_type: 'agent', sender_id: 'me', body: 'سلام' }),
+    ];
+    expect(previews()).toEqual(['↩ سلام', '↩ سلام']);
+    expect([...document.querySelectorAll('[data-inbox="row-not-delivered"]')].map((line) => line.textContent?.trim()))
+      .toEqual(['تحویل نشد: مشتری این کانال را مسدود کرده است']);
+  });
+
   it('still shows a reply body with its marker', () => {
     rows.list = [conversation('c1', { sender_type: 'agent', sender_id: 'me', body: 'سلام' })];
     expect(previews()).toEqual(['↩ سلام']);
+  });
+});
+
+describe('the mobile inbox list past its first page', () => {
+  it('offers the next page while there is one, also when nothing read so far is shown', () => {
+    const more = (hasOlder: boolean, list: unknown[]) => {
+      Object.assign(rows, { hasOlder, list });
+      previews();
+      return screen.queryByRole('button', { name: fa.inbox.loadOlderConversations });
+    };
+    const one = [conversation('c1', { sender_type: 'contact', body: 'سلام' })];
+    expect(more(false, one)).toBeNull();
+    cleanup();
+    expect(more(true, [])).not.toBeNull();
+    cleanup();
+    fireEvent.click(more(true, one)!);
+    expect(rows.loadOlder).toHaveBeenCalledTimes(1);
   });
 });

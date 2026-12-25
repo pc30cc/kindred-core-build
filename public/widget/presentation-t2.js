@@ -370,9 +370,16 @@
       var v = t(key);
       return (v && v !== key) ? v : fallback;
     }
+    /** Away with "show only the offline message": no line promises an answer. */
+    function noticeOnly() {
+      var av = config.availability || {};
+      return (av.offlineMode || av.offline_mode) === 'show_offline_message';
+    }
     /** This design's own copy, `{name}` placeholders filled with plain text. */
     function L(key, vars) {
-      var s = D[key] != null ? D[key] : (DICT.en[key] || '');
+      if (key === 'away' && noticeOnly()) key = 'off';
+      // The owner's own word first (Core's `config.words`).
+      var s = (config.words || {})[key] || D[key] || DICT.en[key] || '';
       for (var k in vars || {}) {
         if (Object.prototype.hasOwnProperty.call(vars, k)) s = s.split('{' + k + '}').join(String(vars[k]));
       }
@@ -456,7 +463,7 @@
       return barHtml(backButtonHtml(back || 'home') + '<h2 class="ttl">' + esc(title) + '</h2>');
     }
     function whoHtml(avatar, name, status) {
-      return '<span class="who">' + avatar + '<span class="wt"><span class="nm">' + esc(name) + '</span>' +
+      return '<span class="who">' + avatar + '<span class="wt"><span class="nm" dir="auto">' + esc(name) + '</span>' +
         (status || '') + '</span></span>';
     }
 
@@ -501,7 +508,7 @@
      */
     function replyTimeText(online) {
       if (typeof config.replyTimeText === 'string') return config.replyTimeText.trim();
-      return online === false ? tf('homeReplySlow', '') : tf('homeReplyFast', '');
+      return online === false ? noticeOnly() ? '' : tf('homeReplySlow', '') : tf('homeReplyFast', '');
     }
     function nextOpen() {
       var iso = config.availability && config.availability.next_open_at;
@@ -559,7 +566,7 @@
 
     function chipHtml(attr, value, icon, label) {
       return '<button type="button" class="chip" ' + attr + '="' + esc(value) + '">' +
-        ico(topicIcon(icon), 16, 1.8) + '<span>' + esc(label) + '</span></button>';
+        ico(topicIcon(icon), 16, 1.8) + '<span dir="auto">' + esc(label) + '</span></button>';
     }
     /** The workspace's topics (templateOptions.topics), as chips. */
     function topicChipsHtml() {
@@ -613,7 +620,7 @@
       var chipsHtml = visible.map(function (q) {
         var text = (q && q.question) ? String(q.question) : '';
         return text ? '<button type="button" class="chip" data-qna-question="' + esc(text) + '">' +
-          ico('chat', 16, 1.8) + '<span>' + esc(text) + '</span></button>' : '';
+          ico('chat', 16, 1.8) + '<span dir="auto">' + esc(text) + '</span></button>' : '';
       }).join('');
       var moreHtml = (!qnaState.expanded && remaining > 0)
         ? '<button type="button" class="chip" data-qna-more aria-label="' + esc(t('qnaMore')) + '">' +
@@ -691,7 +698,7 @@
       return '<div class="msg-att msg-att-file">' +
         '<div class="msg-att-icon" aria-hidden="true">' + (ext ? esc(ext) : ico('doc', 18, 1.7)) + '</div>' +
         '<div class="msg-att-meta">' +
-          '<div class="msg-att-name" title="' + name + '">' + name + '</div>' +
+          '<div class="msg-att-name" dir="auto" title="' + name + '">' + name + '</div>' +
           '<div class="msg-att-sub">' + esc(humanSize(att.size_bytes)) + '</div>' +
         '</div>' +
         '<a class="msg-att-action" href="#" data-att-download="' + id + '" data-att-download-name="' + name +
@@ -778,7 +785,7 @@
           : waitMinutes > 1 ? String(t('ciWaitMinutes')).replace('{m}', digits(waitMinutes)) : '';
         bodyBlock = '<div class="ci-body"><div>' + esc(t(video ? 'ciBodyVideo' : 'ciBodyAudio')) + '</div>' +
           (waitLine ? '<div class="ci-wait">' + esc(waitLine) + '</div>' : '') + '</div>';
-        statusBlock = '<div class="ci-meta" aria-live="polite">' +
+        statusBlock = '<div class="ci-meta">' +
           '<span class="ci-pulse" aria-hidden="true"></span>' + esc(fmtInvitationRemaining(meta.expires_at)) + '</div>';
         actionBlock = '<div class="ci-actions">' +
           '<button type="button" class="ci-btn ci-btn-primary" data-ci-action="join" data-ci-id="' + inviteId +
@@ -1010,7 +1017,7 @@
         // The AI's sparkle, read as the word for the AI (owner, 2026-10-23).
         var aiMetaHtml = (isAi && isLast)
           ? '<span class="msg-ai-badge" role="img" aria-label="' + esc(tf('wyAiShort', 'AI')) + '">' + ico('ai', 13, 1.7) + '</span>' +
-            (m.senderName ? '<span class="msg-sender">' + esc(m.senderName) + '</span>' : '')
+            (m.senderName ? '<span class="msg-sender" dir="auto">' + esc(m.senderName) + '</span>' : '')
           : '';
         var timeStr = failed ? '' : formatMsgTime(m.time);
         var metaHtml = isLast && (timeStr || statusHtml || aiMetaHtml)
@@ -1033,7 +1040,7 @@
           ? '<span class="msg-text"' + (isRevealing ? ' data-typing-id="' + esc(m.__id) + '"' : '') + '>' +
               (isRevealing ? esc(displayText) : escLinked(displayText)) + '</span>'
           : '';
-        var quoted = quoteText ? '<span class="msg-quote">' + esc(String(quoteText)) + '</span>' : '';
+        var quoted = quoteText ? '<span class="msg-quote" dir="' + (m.replyTo && m.replyTo.dir || 'auto') + '">' + esc(String(quoteText)) + '</span>' : '';
         var hasText = !!(m.body && String(m.body).trim().length > 0);
         // Reactions (`view.react`, the extras'): the badge under the bubble,
         // the visitor's heart among a team message's actions.
@@ -1148,7 +1155,7 @@
     function teamHeaderHtml(online) {
       var stack = online ? stackHtml(28) : '';
       return whoHtml(stack || storeAvatarHtml(40, online ? '' : 'off'), workspaceName,
-        '<span class="st">' + esc(online ? replyTimeText(true) : L('away')) + '</span>');
+        '<span class="st"><b>' + esc(online ? replyTimeText(true) : L('away')) + '</b></span>');
     }
 
     /**
@@ -1240,7 +1247,7 @@
       vm = vm || {};
       var online = vm.online !== false;
       var op = vm.operator && vm.operator.name ? vm.operator : null;
-      var avatar = op ? avatarHtml(op.name, op.avatar, 40, { pr: op.online ? 'on' : (online ? '' : 'off') })
+      var avatar = op ? avatarHtml(op.name, op.avatar, 40, { pr: op.online && online ? 'on' : (online ? '' : 'off') })
         : storeAvatarHtml(40, online ? '' : 'off');
       // Someone answering: the workspace on top, their name under it. The
       // line's words in a box of their own (a long name ends in an ellipsis,
@@ -1251,7 +1258,7 @@
       var line = vm.past ? [sub, vm.when && digits(vm.when)].filter(Boolean).join(' · ')
         : sub || (vm.typing ? L('typing') : !online ? L('away') : on ? L('online') : replyTimeText(true));
       var st = line ? '<span class="st' + (vm.typing ? ' typ' : online ? '' : ' off') + '">' + (on ? '<i class="ondot"></i>' : '') +
-        '<b>' + esc(line) + '</b>' + (vm.typing ? '<i></i><i></i><i></i>' : '') + '</span>' : '';
+        '<b' + (sub && !vm.past ? ' dir="auto"' : '') + '>' + esc(line) + '</b>' + (vm.typing ? '<i></i><i></i><i></i>' : '') + '</span>' : '';
       // The menu (`vm.menu`) only once Core's late module drew it a list.
       return backButtonHtml(vm.back) + whoHtml(avatar, name, st) + (vm.menu ? chatMenuHtml(vm.menu) : '') +
         '<span class="cs" aria-hidden="true"></span>' +
@@ -1297,7 +1304,8 @@
               '<div class="input-wrap" data-input-wrap>' +
                 // The emoji grid opens inside the box, above the text.
                 '<div class="emoji-picker" data-emoji-picker hidden></div>' +
-                (attachCfg.enabled
+                // Voice notes say here what failed, so they draw it too.
+                (attachCfg.enabled || voice
                   ? '<div class="att-preview" data-attach-preview hidden>' +
                       '<div class="att-preview-thumb" data-attach-thumb>' +
                         '<img class="att-preview-img" data-attach-thumb-img alt="" hidden />' +
@@ -1417,21 +1425,21 @@
     function conversationRowHtml(c) {
       var unread = Number(c.unreadCount) || 0;
       var preview = c.preview || tf('wyNoPreview', '…');
-      if (c.lastFromVisitor && c.preview) preview = tf('you', 'You') + ': ' + preview;
       return '<button type="button" class="conv-row ci" data-conversation-open="' + esc(c.id) + '">' +
         convAvatarHtml(c, 44) +
         '<span class="tx">' +
-          '<span class="l1"><span class="nm">' + esc(c.operatorName || c.title || workspaceName) + '</span>' +
+          '<span class="l1"><span class="nm" dir="auto">' + esc(c.operatorName || c.title || workspaceName) + '</span>' +
             (c.timeLabel ? '<time>' + esc(digits(c.timeLabel)) + '</time>' : '') + '</span>' +
-          '<span class="l2' + (unread ? ' u' : '') + '"><em>' + esc(preview) + '</em>' + unreadBadgeHtml(unread) + '</span>' +
+          '<span class="l2' + (unread ? ' u' : '') + '">' + (c.lastFromVisitor && c.preview ? '<i>' + esc(tf('you', 'You')) + ': </i>' : '') +
+            '<em dir="' + (c.previewDir || 'auto') + '">' + esc(preview) + '</em>' + unreadBadgeHtml(unread) + '</span>' +
         '</span>' +
       '</button>';
     }
 
-    function rowHtml(attr, lead, title, sub, tail, unread) {
+    function rowHtml(attr, lead, title, sub, tail, unread, dir) {
       return '<button type="button" class="r" ' + attr + '>' + lead +
         '<span class="tx"><span class="t1">' + esc(title) + '</span>' +
-          (sub ? '<span class="t2x' + (unread ? ' u' : '') + '">' + esc(sub) + '</span>' : '') + '</span>' +
+          (sub ? '<span class="t2x' + (unread ? ' u' : '') + (dir ? '" dir="' + dir : '') + '">' + esc(sub) + '</span>' : '') + '</span>' +
         (tail || ico('fwd', 18, 2, 'ch dirf')) +
       '</button>';
     }
@@ -1461,7 +1469,7 @@
         '<div class="aur" aria-hidden="true"><i></i><i></i></div>' + markSvg('mk', MARK) +
         '<div class="top cas" style="--i:0">' + logo + '<span class="sp"></span><span class="cs" aria-hidden="true"></span></div>' +
         '<p class="hi cas" style="--i:1">' + esc(name ? L('hiBack', { name: name }) : tf('homeGreeting', 'Hello 👋')) + '</p>' +
-        '<h2 class="hq cas" style="--i:2">' + L(online ? 'q' : 'qAway').split('\n').map(esc).join('<br>') + '</h2>' +
+        '<h2 class="hq cas" style="--i:2">' + L(online || vm.notice ? 'q' : 'qAway').split('\n').map(esc).join('<br>') + '</h2>' +
         '<div class="pres cas' + (online ? '' : ' off') + '" style="--i:3">' + stackHtml(28) +
           '<span><i class="dot"></i>' + esc(online ? L('on') + (rt ? L('sep') + rt : '') : awayLine()) + '</span>' +
         '</div>' +
@@ -1470,7 +1478,7 @@
       // The one elevated thing: a question that starts a conversation
       // (feature `homeAsk`), with the workspace's examples rotating in its
       // placeholder and its topics as chips; away, a note instead.
-      var ask = '';
+      var ask = vm.notice ? '<div class="ask cas" style="--i:4"><p class="note">' + ico('chat', 16, 1.8) + esc(vm.notice) + '</p></div>' : '';
       if (vm.chatEnabled) {
         // One or two examples rotate after the prompt (two or three slots).
         var ph = online
@@ -1513,7 +1521,7 @@
             latest.operatorName ? L('cont', { name: latest.operatorName }) : tf('wyContinueLast', 'Continue last conversation'),
             latest.preview || '',
             '<span class="end">' + (latest.timeLabel ? '<span>' + esc(digits(latest.timeLabel)) + '</span>' : '') + unreadBadgeHtml(unread) + '</span>',
-            unread > 0));
+            unread > 0, latest.previewDir));
         }
         if (!convs.length && vm.conversationsError) {
           rows.push(rowHtml('data-home-action="conversations-retry"', tileHtml('chat'), L('convs'),
@@ -1597,8 +1605,8 @@
       if (Array.isArray(a.matches)) query = a.matches.join(' ');
       return '<button type="button" class="kb-article" data-kb-action="open" data-kb-slug="' + esc(a.slug) + '">' +
         '<span class="it" aria-hidden="true">' + ico('book', 18, 1.7) + '</span>' +
-        '<span class="tx"><span class="tt">' + markedHtml(a.title, query) + '</span>' +
-          (ex ? '<small>' + markedHtml(ex, query) + '</small>' : '') +
+        '<span class="tx"><span class="tt" dir="auto">' + markedHtml(a.title, query) + '</span>' +
+          (ex ? '<small dir="auto">' + markedHtml(ex, query) + '</small>' : '') +
         '</span>' +
       '</button>';
     }
@@ -1651,7 +1659,7 @@
       return '<p class="sec">' + esc(L('topicsT')) + '</p><div class="cats">' + cats.map(function (c) {
         return '<button type="button" class="cat" data-kb-category="' + esc(c.id) + '">' +
           '<span class="it" aria-hidden="true">' + ico(topicIcon(c.icon), 18, 1.7) + '</span>' +
-          '<span class="tx"><b>' + esc(c.name) + '</b><small>' + esc(L('arts', { n: fmtNum(c.count || 0) })) + '</small></span>' +
+          '<span class="tx"><b dir="auto">' + esc(c.name) + '</b><small>' + esc(L('arts', { n: fmtNum(c.count || 0) })) + '</small></span>' +
         '</button>';
       }).join('') + '</div>';
     }
@@ -1700,7 +1708,7 @@
       // Its author (feature `kbAuthor`): the silhouette and the name, as 03·08 draws them.
       var by = String(a.author || '').trim();
       return '<div class="art wy-scroll">' +
-          '<h1>' + esc(a.title || '') + '</h1>' +
+          '<h1 dir="auto">' + esc(a.title || '') + '</h1>' +
           (mins || by ? '<div class="am">' + (by ? '<span>' + avatarHtml(by, null, 24) + esc(by) + '</span>' : '') +
             (mins ? '<span>' + ico('clock', 15, 1.8) + esc(L('read', { n: fmtNum(mins) })) + '</span>' : '') + '</div>' : '') +
           '<div class="kb-article-body">' + (a.contentHtml || '') + '</div>' +
@@ -1715,7 +1723,7 @@
       var a = vm.article || {};
       if (state === 'article') {
         return viewOpen('wy-view-kb kb-root kb-article-root', !!vm.rtl) +
-          barHtml(backButtonHtml('back') + '<h2 class="ttl">' + esc(a.categoryTitle || a.title || '') + '</h2>',
+          barHtml(backButtonHtml('back') + '<h2 class="ttl" dir="auto">' + esc(a.categoryTitle || a.title || '') + '</h2>',
             '<i class="prog" data-kb-progress aria-hidden="true"></i>') +
           kbArticleHtml(vm) + footerHtml() +
         '</div>';
@@ -1729,7 +1737,7 @@
       // Search as you type (feature `kbSearch`): Core repaints only
       // [data-kb-results], so the field keeps its text, focus and caret.
       return viewOpen('wy-view-kb kb-root', !!vm.rtl) +
-        barHtml(backButtonHtml('back') + '<h2 class="ttl">' + esc(inCat ? vm.category.name : tf('help', 'Help center')) + '</h2>') +
+        barHtml(backButtonHtml('back') + '<h2 class="ttl" dir="auto">' + esc(inCat ? vm.category.name : tf('help', 'Help center')) + '</h2>') +
         kbSearchBarHtml(vm) +
         '<div class="wy-scroll kb-scroll" data-kb-results>' + inner + '</div>' +
         footerHtml() +
@@ -1991,6 +1999,11 @@
       smartSurfaceHtml: smartSurfaceHtml,
       // Generic contract extensions (template-agnostic surfaces).
       conversationListHtml: conversationListHtml,
+      // A page of Core's own (the department picker): the shop's name, the way back home.
+      pageHtml: function (inner) {
+        return viewOpen('wy-view-page', lang === 'fa') + titleBarHtml(workspaceName) +
+          '<div class="wy-scroll">' + inner + '</div>' + footerHtml() + '</div>';
+      },
       conversationRowHtml: conversationRowHtml,
       // Knowledge Base surfaces
       kbHtml: kbHtml,
@@ -2035,7 +2048,7 @@
     var lang = String(c.locale || 'fa').toLowerCase().split('-')[0];
     var fa = lang === 'fa';
     var loads = (fa ? [400, 500, 600] : [500]).map(function (w) {
-      return document.fonts.load(w + (fa ? ' 16px IRANSans' : /-intl$/.test(c.templateId) ? ' 16px Figtree' : ' 16px InterWY'),
+      return document.fonts.load(w + (fa ? ' 16px IRANSansWY' : /-intl$/.test(c.templateId) ? ' 16px FigtreeWY' : ' 16px InterWY'),
         fa ? 'سلام دنیا' : lang === 'tr' ? 'Aaş' : 'Aa').catch(function () { return []; });
     });
     return Promise.race([

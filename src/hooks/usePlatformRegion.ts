@@ -95,6 +95,8 @@ export function usePanelLanguages(): PanelLanguagesInfo {
   // The language picked in this session (I18nProvider keeps it even when
   // the browser could not store it); a stand-in context may not carry it.
   const sessionChoice: Locale | null = i18n.chosenLocale ?? null;
+  // The language of the invitation the person came with, if any.
+  const suggested: Locale | null = i18n.suggestedLocale ?? null;
 
   const panel = useMemo(
     () =>
@@ -119,13 +121,15 @@ export function usePanelLanguages(): PanelLanguagesInfo {
     // A language the panel does not offer (or no longer does) gives way to
     // the default, and a kept choice of it is forgotten. A browser where
     // nobody picked one follows the default, so changing it in Super Admin
-    // reaches everyone who did not choose otherwise.
-    if (!panel.locales.includes(locale) || (!chosen && locale !== panel.defaultLocale)) {
-      setLocale(panel.defaultLocale, { remember: false });
+    // reaches everyone who did not choose otherwise. Someone invited in a
+    // language the panel offers reads that one in the default's place.
+    const opensIn = suggested && panel.locales.includes(suggested) ? suggested : panel.defaultLocale;
+    if (!panel.locales.includes(locale) || (!chosen && locale !== opensIn)) {
+      setLocale(opensIn, { remember: false });
     } else if (chosen && !panel.locales.includes(chosen)) {
       setLocale(locale, { remember: false });
     }
-  }, [data, panel, locale, setLocale, sessionChoice]);
+  }, [data, panel, locale, setLocale, sessionChoice, suggested]);
 
   return { ...panel, ready: !!data };
 }

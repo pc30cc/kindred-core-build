@@ -33,7 +33,9 @@ struct InboxList: View {
                     .arrowKeyPicking(list.map(\.id), selected: model.selectedId, proxy: proxy, select: { model.select($0, fromKeyboard: true) })
                 }
 
-                if model.loading && list.isEmpty {
+                if !app.plan.canUseInbox {
+                    EmptyState(systemImage: "tray", title: s["inboxNoAccessTitle"], message: s["inboxNoAccessBody"])
+                } else if model.loading && list.isEmpty {
                     ProgressView().controlSize(.regular)
                 } else if list.isEmpty {
                     EmptyState(systemImage: "tray", title: s["inboxEmptyTitle"], message: s["inboxEmptyBody"])
@@ -106,7 +108,7 @@ struct ConversationRow: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    Text(Display.preview(c.lastMessage, s))
+                    Text(Display.preview(c.lastMessage, me: app.user?.id, visitor: c.contacts?.name, s))
                         .appFont(12.5)
                         .foregroundStyle(unread > 0 ? Palette.text : Palette.text2)
                         .lineLimit(1)

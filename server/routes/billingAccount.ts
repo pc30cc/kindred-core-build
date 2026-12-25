@@ -28,9 +28,13 @@
 //   DELETE /api/billing/account/:ws/card                  remove the saved card
 //
 // Every GET is read-only. Every money-moving POST needs MANAGE permission on
-// the workspace. Amounts come from the server, never from the browser alone:
-// the top-up amount the customer typed is validated, its VAT computed here,
-// and the gateway's own confirmation is compared with the stored payment.
+// the workspace, and so do the account's money and papers: the history, a
+// receipt, a payment. Another member reads the plan (GET :ws, plans, quote)
+// without the balance, a prepayment or the billing profile.
+//
+// Amounts come from the server, never from the browser alone: the top-up
+// amount the customer typed is validated, its VAT computed here, and the
+// gateway's own confirmation is compared with the stored payment.
 //
 // The saved card (Multi Region only, services/billing/account/card.ts): a
 // Paddle subscription that renews the plan. While it is live it pays every
@@ -43,6 +47,7 @@ import crypto from 'node:crypto';
 import express, { Router } from 'express';
 import { gatewayReturnsByPost } from '../services/billing/providerBinding.js';
 import { z } from 'zod';
+import { boundedRecord } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { getServiceClient } from '../supabase.js';
 import { logBillingEvent } from '../services/billing/index.js';
@@ -81,6 +86,7 @@ import {
   scheduleChange,
   setAutoRenew,
   upgradePlan,
+  type PlanQuote,
 } from '../services/billing/account/plans.js';
 import {
   assertCardAllowsPlanChange,
@@ -95,6 +101,7 @@ import {
   type CardView,
 } from '../services/billing/account/card.js';
 import { aiPackNeed } from '../services/billing/account/aiPacks.js';
+import { checkoutDescription } from '../services/billing/account/checkoutDescription.js';
 import {
   chooseAccountCurrency,
   currencyChoiceFor,
@@ -153,6 +160,17 @@ async function customerEmailOf(cfg: ReturnType<typeof serverConfigOf>, userId: s
 
 /** The card part of the account view: what a member who cannot manage billing (and Iran) sees. */
 const NO_CARD = { card: null as CardView | null, card_available: false, card_providers: [] as string[] };
+
+/**
+ * The money and the billing profile (company, national id, address) of the
+ * account view, for a member who cannot manage billing: none of it.
+ */
+const NO_ACCOUNT_MONEY = { balance_minor: 0, next_period_prepaid_minor: null, billing_profile: {} };
+
+/** A quote for a member who cannot manage billing: the prices, not what the balance or a prepayment holds. */
+function quoteWithoutBalance(quote: PlanQuote): PlanQuote {
+  return { ...quote, balance_minor: 0, shortfall_minor: Math.max(quote.amount_minor - quote.returned_minor, 0), prepaid_minor: null };
+}
 
 /**
  * The saved card and whether one can be saved, for the billing page (the
@@ -246,6 +264,7 @@ billingAccountRouter.get('/account/:workspaceId', async (req, res) => {
     res.json({
       ...view,
       ...planState,
+      ...(canManage(auth) ? {} : NO_ACCOUNT_MONEY),
       can_manage: canManage(auth),
       gateways: gateways.map((g) => ({
         provider_name: g.provider_name,
@@ -376,7 +395,7 @@ billingAccountRouter.get('/account/:workspaceId/card-transfers/:id/receipt', asy
 });
 
 billingAccountRouter.get('/account/:workspaceId/ledger', async (req, res) => {
-  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   try {
     const result = await listLedger(serverConfigOf(req), req.params.workspaceId, {
@@ -390,7 +409,7 @@ billingAccountRouter.get('/account/:workspaceId/ledger', async (req, res) => {
 });
 
 billingAccountRouter.get('/account/:workspaceId/receipts/:ledgerId', async (req, res) => {
-  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   try {
     const receipt = await getReceipt(serverConfigOf(req), req.params.workspaceId, req.params.ledgerId);
@@ -402,7 +421,7 @@ billingAccountRouter.get('/account/:workspaceId/receipts/:ledgerId', async (req,
 });
 
 billingAccountRouter.get('/account/:workspaceId/payments/:paymentId', async (req, res) => {
-  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   try {
     const payment = await readAccountPayment(serverConfigOf(req), req.params.paymentId);
@@ -416,7 +435,8 @@ billingAccountRouter.get('/account/:workspaceId/payments/:paymentId', async (req
       net_minor: payment.net_minor,
       tax_minor: payment.tax_minor,
       ledger_id: payment.ledger_id,
-      failure_reason: payment.failure_reason,
+      // A gateway's own words stay with the platform, as at the checkout below.
+      failure_reason: auth.isAdmin ? payment.failure_reason : payment.failure_reason?.replace(/^checkout_failed:.*$/s, 'checkout_failed') ?? null,
       purpose_result: payment.purpose_result,
     });
   } catch (e) {
@@ -426,7 +446,7 @@ billingAccountRouter.get('/account/:workspaceId/payments/:paymentId', async (req
 
 // ─── Billing profile ──────────────────────────────────────────────────────
 
-const profileSchema = z.object({ profile: z.record(z.string(), z.string().max(300)) });
+const profileSchema = z.object({ profile: boundedRecord(z.string().max(300), 100) });
 
 billingAccountRouter.put('/account/:workspaceId/profile', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
@@ -516,7 +536,8 @@ async function startAccountCheckout(
     callbackUrl: string;
     purpose: 'topup' | 'plan' | 'renewal' | 'upgrade' | 'ai_pack';
     purposeDetail?: Record<string, unknown>;
-    description: string;
+    /** What the payer reads on the gateway's page; the brand and the purpose when left out. */
+    description?: string;
     cardSetup?: { purpose: 'plan' | 'renewal'; planId: string; interval: 'monthly' | 'yearly' };
   },
 ) {
@@ -598,9 +619,8 @@ async function startAccountCheckout(
         // Card gateways carry it in their signed custom metadata; the webhook
         // settles exactly this payment (billing.ts webhook route).
         intentId: payment.id,
-        ...(cardGateway
-          ? { description: input.description, customerEmail: await customerEmailOf(cfg, auth.userId) }
-          : {}),
+        description: input.description ?? await checkoutDescription(cfg, workspaceId, input.purpose),
+        ...(cardGateway ? { customerEmail: await customerEmailOf(cfg, auth.userId) } : {}),
         // A card setup: the price recurs (Paddle then creates the subscription),
         // carrying what each renewal is for; an earlier card's Paddle customer
         // is reused.
@@ -618,10 +638,14 @@ async function startAccountCheckout(
       const message = (providerError instanceof Error ? providerError.message : String(providerError || '')).trim().slice(0, 300) || 'checkout failed';
       console.warn(`[billing-account] provider=${resolved.provider.name} refused: ${message}`);
       await failAccountPayment(cfg, payment.id, 'failed', `checkout_failed: ${message}`).catch(() => undefined);
+      // The gateway's own words are for whoever runs the platform: the log,
+      // the payment's failure_reason (Super Admin → Finance) and a platform
+      // admin at this checkout. A customer reads the panel's plain sentence.
+      const said = auth.isAdmin ? message : '';
       return res.status(UPSTREAM_FAILURE_STATUS).json({
         error: 'CHECKOUT_PROVIDER_ERROR',
-        message,
-        details: { provider: resolved.provider.name, providerMessage: message },
+        message: said || 'checkout failed',
+        details: { provider: resolved.provider.name, providerMessage: said },
       });
     }
 
@@ -685,7 +709,6 @@ billingAccountRouter.post('/account/:workspaceId/topup', async (req, res) => {
       providerName: parsed.data.providerName,
       callbackUrl: parsed.data.callbackUrl,
       purpose: 'topup',
-      description: 'Account credit',
     });
   } catch (e) {
     fail(res, e);
@@ -721,7 +744,7 @@ billingAccountRouter.get('/account/:workspaceId/quote', async (req, res) => {
     });
     // Other members' names and e-mails are for the workspace's managers.
     if (quote.lock_report) quote.lock_report = reportForViewer(quote.lock_report, canManage(auth));
-    res.json(quote);
+    res.json(canManage(auth) ? quote : quoteWithoutBalance(quote));
   } catch (e) {
     fail(res, e);
   }
@@ -964,7 +987,6 @@ billingAccountRouter.post('/account/:workspaceId/checkout', async (req, res) => 
         callbackUrl: parsed.data.callbackUrl,
         purpose: 'ai_pack',
         purposeDetail: pack.detail,
-        description: 'AI credit',
       });
     }
     const need = await amountNeededFor(cfg, req.params.workspaceId, {
@@ -1024,7 +1046,6 @@ billingAccountRouter.post('/account/:workspaceId/checkout', async (req, res) => 
       callbackUrl: parsed.data.callbackUrl,
       purpose: parsed.data.purpose,
       purposeDetail: need.detail,
-      description: parsed.data.purpose === 'renewal' ? 'Plan renewal' : parsed.data.purpose === 'upgrade' ? 'Plan upgrade' : 'Plan',
     });
   } catch (e) {
     fail(res, e);
@@ -1105,7 +1126,8 @@ billingAccountRouter.post('/account/:workspaceId/card/update', async (req, res) 
 /**
  * Remove the saved card: cancelled at Paddle first, then here (auto-renew
  * goes off). The plan runs to the end of its period; a next period already
- * paid stays paid.
+ * paid stays paid. 409 CARD_RENEWAL_IN_PROGRESS while a renewal Paddle
+ * charged is not recorded yet.
  */
 billingAccountRouter.delete('/account/:workspaceId/card', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });

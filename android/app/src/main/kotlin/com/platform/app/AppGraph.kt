@@ -44,6 +44,7 @@ import com.platform.app.core.push.PushRouter
 import com.platform.app.core.push.PushSession
 import com.platform.app.core.push.StoredPushState
 import com.platform.app.core.realtime.KtorRealtimeTransport
+import com.platform.app.core.realtime.OperatorActivity
 import com.platform.app.core.realtime.RealtimeClient
 import com.platform.app.core.realtime.RealtimeCoordinator
 import com.platform.app.core.storage.Preferences
@@ -54,6 +55,7 @@ import com.platform.app.core.sync.MessageRepository
 import com.platform.app.core.sync.OutgoingSender
 import com.platform.app.core.sync.SyncCoordinator
 import com.platform.app.core.sync.SyncGraph
+import com.platform.app.core.sync.UnsentStore
 import com.platform.app.i18n.Language
 import com.platform.app.ui.SessionHooks
 import com.platform.app.ui.components.AttachmentCache
@@ -118,6 +120,9 @@ class AppGraph(private val app: Application) {
         diag = diag,
     )
 
+    /** Files and team messages that could not be sent, for their threads to offer again. */
+    val unsent = UnsentStore()
+
     private val retention = CacheRetention(cache, diag = diag)
 
     val media = AttachmentDiskCache(
@@ -160,6 +165,8 @@ class AppGraph(private val app: Application) {
 
     // MARK: - Realtime and push
 
+    val activity = OperatorActivity(api, appScope, diag)
+
     private val realtime = RealtimeCoordinator(
         clientFactory = { sink ->
             RealtimeClient(api, KtorRealtimeTransport(), sink, diag = diag, appVersion = BuildConfig.VERSION_NAME)
@@ -167,6 +174,7 @@ class AppGraph(private val app: Application) {
         sync = sync,
         appScope = appScope,
         diag = diag,
+        activity = activity,
     )
 
     /** Whose this phone's push registration is — the one thing a cold-started ring can check. */
@@ -318,6 +326,13 @@ class AppGraph(private val app: Application) {
             appScope.launch { push.bind(PushSession(user.id, workspace.id), reason = "workspace") }
         }
 
+        override fun workspaceLeft() {
+            session.workspaceIds = emptySet()
+            session.workspaceId = null
+            realtime.setWorkspace(null)
+            sync.leaveInbox()
+        }
+
         override fun appLockChanged(locked: Boolean) {
             // The plan has the mobile app off for the workspace on screen:
             // its socket closes and its sync stands still until the plan says
@@ -332,6 +347,10 @@ class AppGraph(private val app: Application) {
 
         override fun mobileAppLocksChanged(workspaceIds: Set<String>) {
             session.lockedWorkspaces = workspaceIds
+        }
+
+        override fun avatarChanged(url: String?) {
+            session.avatarUrl = url
         }
 
         override fun languageChanged(language: Language) {
@@ -350,6 +369,10 @@ class AppGraph(private val app: Application) {
         }
 
         override suspend fun beforeSignOut(user: User) {
+            // A call still on goes on in its small window while the rest of
+            // the app is used, this included. Ended while the session can
+            // still say so to the server.
+            activeCalls.endAll()
             push.beforeSignOut()
         }
 
@@ -358,6 +381,9 @@ class AppGraph(private val app: Application) {
         }
 
         override suspend fun signedOut(accountId: String?) {
+            // First: a send still on its way is no longer this phone's to
+            // keep, nor to make under the next session.
+            unsent.clear()
             session.workspaceId = null
             session.appLocked = false
             session.lockedWorkspaces = null
@@ -399,10 +425,6 @@ class AppGraph(private val app: Application) {
         }
     }
 
-    fun setAvatar(url: String?) {
-        session.avatarUrl = url
-    }
-
     // MARK: - Lifecycle
 
     private var started = false
@@ -421,6 +443,7 @@ class AppGraph(private val app: Application) {
             override fun onStop(owner: LifecycleOwner) = setForeground(false)
         })
         watchNetwork()
+        appScope.launch { activeCalls.keepOneMicrophone() }
         CacheMaintenanceWorker.schedule(app)
     }
 

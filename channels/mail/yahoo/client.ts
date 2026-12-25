@@ -26,11 +26,12 @@
  * interactive OAuth consent flow here). Re-verify on first live test.
  */
 
-import { ImapFlow } from 'imapflow';
+import { ImapFlow, type FetchMessageObject, type MessageAddressObject, type MessageEnvelopeObject } from 'imapflow';
 import { simpleParser, type ParsedMail, type AddressObject } from 'mailparser';
 import nodemailer from 'nodemailer';
 import { YahooError } from '../../../server/services/channels/yahoo/types.js';
 import { SMTP_TIMEOUTS } from '../../../server/services/email/providers/smtp.js';
+import { cutText } from '../../../shared/cutText.js';
 
 export const YAHOO_TIMEOUT_MS = 20_000;
 export const YAHOO_AUTH_URL = 'https://api.login.yahoo.com/oauth2/request_auth';
@@ -69,6 +70,9 @@ export function buildYahooAuthUrl(config: YahooOAuthConfig, state: string): stri
   return `${YAHOO_AUTH_URL}?${params.toString()}`;
 }
 
+/** The token endpoint's own words for a grant that is over (RFC 6749 §5.2, sent with a 400; and Yahoo's). */
+const GRANT_REFUSED = /^(invalid_grant|invalid_refresh_token)$/i;
+
 async function requestJson(
   url: string,
   init: RequestInit,
@@ -87,7 +91,7 @@ async function requestJson(
       const description = typeof body?.error_description === 'string' ? body.error_description : '';
       const detail = `Yahoo ${res.status} @ ${url.replace(/\?.*$/, '')} — ${[reason, description].filter(Boolean).join(': ') || '(no error detail)'}`;
       console.error(`[yahoo] ${url.replace(/\?.*$/, '')} returned ${res.status}: ${reason || description}`);
-      if (reason === 'invalid_grant') throw new YahooError('yahoo_token_revoked', undefined, detail);
+      if (GRANT_REFUSED.test(reason)) throw new YahooError('yahoo_token_revoked', undefined, detail);
       throw new YahooError(res.status === 400 ? 'yahoo_provider_error' : 'yahoo_auth_failed', undefined, detail);
     }
     if (!res.ok) {
@@ -95,7 +99,12 @@ async function requestJson(
       try { bodyText = (await res.text()).slice(0, 300); } catch { /* ignore */ }
       const endpoint = url.replace(/\?.*$/, '');
       console.error(`[yahoo] ${endpoint} returned ${res.status}: ${bodyText || '(empty body)'}`);
-      throw new YahooError('yahoo_provider_error', undefined, `Yahoo ${res.status} @ ${endpoint} — ${bodyText || '(empty body)'}`);
+      const reason = /"error"\s*:\s*"([^"]*)"/.exec(bodyText)?.[1] ?? '';
+      throw new YahooError(
+        GRANT_REFUSED.test(reason) ? 'yahoo_token_revoked' : 'yahoo_provider_error',
+        undefined,
+        `Yahoo ${res.status} @ ${endpoint} — ${bodyText || '(empty body)'}`,
+      );
     }
     try {
       return await res.json();
@@ -204,15 +213,33 @@ export interface YahooParsedMessage {
   references: string[];
   subject: string | null;
   fromAddress: string | null;
+  /** Where the mail asks to be answered; empty without a Reply-To. */
+  replyToAddresses: string[];
   toAddresses: string[];
   ccAddresses: string[];
   bccAddresses: string[];
   textBody: string | null;
   htmlBody: string | null;
   snippet: string | null;
+  /**
+   * When the mail arrived: the server's own time for it (INTERNALDATE), as
+   * the Gmail inbox does. The Date header is the sender's clock, right or
+   * wrong, and is used only when the server gives no time.
+   */
   date: string | null;
   attachments: YahooAttachmentRef[];
+  /** The parser refused the mail (its header is past any sane size, say): only who sent it and when is known. */
+  unreadable?: boolean;
 }
+
+/** Some mailers leave NULs in a text (UTF-16 declared as something else): they say nothing, and no database keeps them. */
+const withoutNul = (value: string | undefined): string => (value ?? '').split('\u0000').join('');
+
+/** A message id a mail names. `<>` is none: every mail that says it would be the same message of the same thread. */
+const namedId = (value: string | undefined): string | null => {
+  const id = withoutNul(value);
+  return /[^<>\s]/.test(id) ? id : null;
+};
 
 function flattenAddresses(addr: AddressObject | AddressObject[] | undefined): string[] {
   if (!addr) return [];
@@ -220,36 +247,67 @@ function flattenAddresses(addr: AddressObject | AddressObject[] | undefined): st
   const emails: string[] = [];
   for (const obj of objects) {
     for (const entry of obj.value || []) {
-      if (entry.address) emails.push(entry.address);
+      const address = withoutNul(entry.address);
+      if (address) emails.push(address);
     }
   }
   return emails;
 }
 
-function toYahooParsedMessage(uid: number, parsed: ParsedMail): YahooParsedMessage {
+function toIsoDate(value: Date | string | null | undefined): string | null {
+  const ms = value ? new Date(value).getTime() : NaN;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
+export function toYahooParsedMessage(uid: number, parsed: ParsedMail, receivedAt?: Date | string): YahooParsedMessage {
   const referencesRaw = parsed.references;
-  const references = Array.isArray(referencesRaw) ? referencesRaw : referencesRaw ? [referencesRaw] : [];
+  const text = withoutNul(parsed.text) || null;
+  const references = (Array.isArray(referencesRaw) ? referencesRaw : [referencesRaw]).map(namedId).filter((id): id is string => !!id);
   return {
     uid,
-    messageIdHeader: parsed.messageId || null,
-    inReplyTo: Array.isArray(parsed.inReplyTo) ? parsed.inReplyTo[0] || null : parsed.inReplyTo || null,
+    messageIdHeader: namedId(parsed.messageId),
+    inReplyTo: namedId(Array.isArray(parsed.inReplyTo) ? parsed.inReplyTo[0] : parsed.inReplyTo),
     references,
-    subject: parsed.subject || null,
+    subject: withoutNul(parsed.subject) || null,
     fromAddress: flattenAddresses(parsed.from)[0] || null,
+    replyToAddresses: flattenAddresses(parsed.replyTo),
     toAddresses: flattenAddresses(parsed.to),
     ccAddresses: flattenAddresses(parsed.cc),
     bccAddresses: flattenAddresses(parsed.bcc),
-    textBody: parsed.text || null,
-    htmlBody: typeof parsed.html === 'string' ? parsed.html : null,
-    snippet: (parsed.text || '').slice(0, 200) || null,
-    date: parsed.date ? parsed.date.toISOString() : null,
+    textBody: text,
+    htmlBody: typeof parsed.html === 'string' ? withoutNul(parsed.html) : null,
+    snippet: cutText(text ?? '', 200) || null,
+    date: toIsoDate(receivedAt) ?? toIsoDate(parsed.date),
     attachments: (parsed.attachments || []).map((att) => ({
       filename: att.filename || 'attachment',
       contentType: att.contentType || 'application/octet-stream',
       sizeBytes: att.size ?? att.content?.byteLength ?? 0,
-      contentId: att.cid || att.contentId || null,
+      contentId: withoutNul(att.cid || att.contentId) || null,
       content: att.content,
     })),
+  };
+}
+
+/** What is known of a mail without its content: the server's envelope of it. */
+function unreadableMessage(uid: number, envelope: MessageEnvelopeObject | undefined, receivedAt?: Date | string): YahooParsedMessage {
+  const addresses = (list: MessageAddressObject[] | undefined) => (list ?? []).map((a) => withoutNul(a.address)).filter(Boolean);
+  return {
+    uid,
+    messageIdHeader: namedId(envelope?.messageId),
+    inReplyTo: namedId(envelope?.inReplyTo),
+    references: [],
+    subject: withoutNul(envelope?.subject) || null,
+    fromAddress: addresses(envelope?.from)[0] || null,
+    replyToAddresses: addresses(envelope?.replyTo),
+    toAddresses: addresses(envelope?.to),
+    ccAddresses: [],
+    bccAddresses: [],
+    textBody: null,
+    htmlBody: null,
+    snippet: null,
+    date: toIsoDate(receivedAt),
+    attachments: [],
+    unreadable: true,
   };
 }
 
@@ -290,36 +348,132 @@ export function findYahooSpamFolder(folders: Array<{ path: string; name?: string
 /** The new messages of one folder, past a UID watermark. */
 export interface YahooFolderPoll {
   messages: YahooParsedMessage[];
+  /** The last UID read or passed over: the next poll goes on after it. */
   lastUid: number | null;
+  /** Newer mail is still waiting in the folder. */
+  more: boolean;
+  /** The numbering `lastUid` belongs to (UIDVALIDITY); null when the folder was not opened. Goes with the checkpoint. */
+  uidValidity: number | null;
+}
+
+/** Where a folder's last poll stopped, and the numbering it was read under (null when never recorded). */
+export interface YahooFolderCheckpoint {
+  sinceUid?: number | null;
+  uidValidity?: number | null;
 }
 
 /**
- * Fetches messages newer than `sinceUid` (or, with no checkpoint yet, the
- * most recent `maxMessages`) from the INBOX. Returns the highest UID seen so
- * the caller can persist it as the next poll's checkpoint — IMAP UIDs are
- * assigned in strictly increasing order within a mailbox (RFC 3501), so a
- * simple watermark is sufficient (no UID ever reused while the mailbox's
- * UIDVALIDITY stays the same, which this adapter does not currently track —
- * a UIDVALIDITY change is rare, and the worst case is a handful of
- * messages re-synced, harmless given the idempotent upsert on
- * (thread_id, external_message_id)).
- *
- * With `spam`, the spam folder is read too, past its own watermark
- * (`spam.sinceUid`): Yahoo files some customer replies there, and they would
- * never reach the Email Inbox. Only replies (an In-Reply-To header) are
- * returned from it, at most `maxMessages` a poll; Core keeps only those that
- * answer one of the mailbox's threads. A spam folder that cannot be read
- * costs the inbox nothing: `spam` comes back null and the next poll tries
- * again from the same watermark.
+ * Mail one folder's poll holds in memory at most, in bytes on the server. The
+ * worker is one process for every workspace's channels, and a poll keeps what
+ * it read until it is stored. A single mail above this is read alone.
  */
+export const YAHOO_POLL_MAX_BYTES = 40 * 1024 * 1024;
+
+/** Spam headers looked at in one poll, for the few that are replies. */
+const SPAM_HEADS_PER_POLL = 250;
+
+/**
+ * ImapFlow answers a read on a connection that has closed with nothing, just
+ * as it does for a mail that is gone. Only the second may be passed over.
+ */
+function assertConnected(client: ImapFlow): void {
+  if (!client.mailbox) throw new Error('Connection not available');
+}
+
+/**
+ * Reads the folder's new mail into `result`, oldest first, at most
+ * `maxMessages` and `YAHOO_POLL_MAX_BYTES` a poll. `lastUid` moves with every
+ * mail read, one that cannot be parsed included, so whatever a poll leaves
+ * waiting is the next poll's, and a failure half-way keeps what came before it.
+ *
+ * A UID means something only within one UIDVALIDITY (RFC 3501): when the
+ * folder's is no longer the checkpoint's, the server has numbered it anew and
+ * it is read as if for the first time. Mail read before is known to Core by
+ * its Message-ID.
+ */
+async function readNewMail(
+  client: ImapFlow,
+  result: YahooFolderPoll,
+  knownValidity: number | null | undefined,
+  maxMessages: number,
+  repliesOnly: boolean,
+): Promise<void> {
+  const validity = client.mailbox ? Number(client.mailbox.uidValidity) : 0;
+  if (validity > 0) {
+    result.uidValidity = validity;
+    if (knownValidity && knownValidity !== validity) result.lastUid = null;
+  }
+  const uids = (await newUids(client, result.lastUid, maxMessages)).sort((a, b) => a - b);
+  const batch = uids.slice(0, repliesOnly ? SPAM_HEADS_PER_POLL : maxMessages);
+  if (!batch.length) return;
+  // Size, arrival time and envelope first: what is read next is decided
+  // before any of it is downloaded, and spam that answers nothing never is.
+  const heads = new Map<number, FetchMessageObject>();
+  const query = { uid: true, size: true, internalDate: true, envelope: repliesOnly };
+  for (const head of await client.fetchAll(batch.join(','), query, { uid: true })) heads.set(head.uid, head);
+  assertConnected(client);
+
+  result.more = true;
+  let bytes = 0;
+  for (const uid of batch) {
+    const head = heads.get(uid);
+    // No head: deleted since the search.
+    if (head && (!repliesOnly || head.envelope?.inReplyTo)) {
+      const size = head.size ?? 0;
+      if (result.messages.length >= maxMessages) return;
+      if (result.messages.length && bytes + size > YAHOO_POLL_MAX_BYTES) return;
+      const message = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
+      const source = message ? message.source : undefined;
+      if (source) {
+        // The parser reads bytes already here: what it refuses is this mail
+        // (a header block past its limit), never the connection.
+        const parsed = await simpleParser(source).catch(() => null);
+        if (parsed) {
+          result.messages.push(toYahooParsedMessage(uid, parsed, head.internalDate));
+        } else {
+          // It would be refused again by every poll: the folder goes on past it.
+          const envelope = head.envelope ?? (await client.fetchOne(String(uid), { envelope: true, uid: true }, { uid: true }) || undefined)?.envelope;
+          result.messages.push(unreadableMessage(uid, envelope, head.internalDate));
+        }
+        bytes += size || source.byteLength;
+      } else {
+        assertConnected(client);
+      }
+    }
+    result.lastUid = uid;
+  }
+  result.more = uids.length > batch.length;
+}
+
 /** Also read by tests. */
 export const YAHOO_IMAP_TIMEOUTS = { connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 60_000 } as const;
 
+/**
+ * Fetches messages newer than `sinceUid` (or, with no checkpoint yet, the
+ * most recent `maxMessages`) from the INBOX, oldest first and at most
+ * `maxMessages` a poll. Returns the last UID read so the caller can persist
+ * it as the next poll's checkpoint, and `more` when newer mail is still
+ * waiting (the caller then polls again soon). IMAP UIDs are assigned in
+ * strictly increasing order within a folder and never reused while its
+ * UIDVALIDITY stays the same (RFC 3501), so the last UID and the
+ * `uidValidity` it was read under are the whole checkpoint: the caller keeps
+ * the two together and passes both back.
+ *
+ * With `spam`, the spam folder is read too, past its own checkpoint: Yahoo
+ * files some customer replies there, and they would never reach the Email
+ * Inbox. Only replies (an In-Reply-To header) are returned from it, at most
+ * `maxMessages` a poll; Core keeps only those that answer one of the
+ * mailbox's threads. A spam folder that cannot be read costs the inbox
+ * nothing: `spam` comes back null and the next poll tries again from the same
+ * checkpoint.
+ *
+ * A connection lost half-way returns what was read before it, to be stored.
+ */
 export async function pollYahooInbox(
   emailAddress: string,
   accessToken: string,
-  opts: { sinceUid?: number | null; maxMessages?: number; spam?: { sinceUid: number | null } } = {},
-): Promise<{ messages: YahooParsedMessage[]; lastUid: number | null; spam: YahooFolderPoll | null }> {
+  opts: YahooFolderCheckpoint & { maxMessages?: number; spam?: YahooFolderCheckpoint } = {},
+): Promise<YahooFolderPoll & { spam: YahooFolderPoll | null }> {
   const client = new ImapFlow({
     host: YAHOO_IMAP_HOST,
     port: YAHOO_IMAP_PORT,
@@ -332,33 +486,27 @@ export async function pollYahooInbox(
     ...YAHOO_IMAP_TIMEOUTS,
   });
 
+  // A connection that breaks rejects the read under way, and the client emits
+  // `error` as well: with no listener that ends the process, and with it
+  // every workspace's channels. The event says why, the rejection does not.
+  let lost: Error | null = null;
+  client.on('error', (err: Error) => { lost ??= err; });
+
   const maxMessages = opts.maxMessages ?? 25;
-  const messages: YahooParsedMessage[] = [];
-  let lastUid: number | null = opts.sinceUid ?? null;
+  const inbox: YahooFolderPoll = { messages: [], lastUid: opts.sinceUid ?? null, more: false, uidValidity: null };
   let spam: YahooFolderPoll | null = null;
 
   try {
     await client.connect();
     const lock = await client.getMailboxLock('INBOX');
     try {
-      // Oldest first and no more than `maxMessages`: after a long break (the
-      // mailbox was switched off, the worker was down) the backlog comes in
-      // over several polls, each from where the last one stopped.
-      const uids = (await newUids(client, opts.sinceUid, maxMessages)).sort((a, b) => a - b);
-      for (const uid of uids.slice(0, maxMessages)) {
-        if (lastUid === null || uid > lastUid) lastUid = uid;
-        const message = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
-        const source = message ? (message as { source?: Buffer }).source : undefined;
-        if (!source) continue;
-        const parsed = await parsedMail(uid, source);
-        if (parsed) messages.push(parsed);
-      }
+      await readNewMail(client, inbox, opts.uidValidity, maxMessages, false);
     } finally {
       lock.release();
     }
     if (opts.spam) {
       try {
-        spam = await pollSpamFolder(client, opts.spam.sinceUid, maxMessages);
+        spam = await pollSpamFolder(client, opts.spam, maxMessages);
       } catch (err) {
         console.error('[yahoo] spam folder poll failed:', (err as Error)?.message || err);
       }
@@ -366,43 +514,21 @@ export async function pollYahooInbox(
     await client.logout();
   } catch (err) {
     try { await client.close(); } catch { /* best-effort */ }
-    throw classifyImapError(err);
+    const reason = classifyImapError(lost ?? err);
+    if (!inbox.messages.length && !spam?.messages.length) throw reason;
+    console.error('[yahoo] inbox poll ended early:', reason.detail);
   }
 
-  return { messages, lastUid, spam };
+  return { ...inbox, spam };
 }
 
-/** Null for a mail the parser breaks on: thrown, it would hold back every mail behind it, at each poll. */
-async function parsedMail(uid: number, source: Buffer): Promise<YahooParsedMessage | null> {
-  try {
-    return toYahooParsedMessage(uid, await simpleParser(source));
-  } catch (err) {
-    console.error(`[yahoo] mail ${uid} could not be read and is left out:`, (err as Error)?.message || err);
-    return null;
-  }
-}
-
-async function pollSpamFolder(client: ImapFlow, sinceUid: number | null, maxMessages: number): Promise<YahooFolderPoll | null> {
+async function pollSpamFolder(client: ImapFlow, since: YahooFolderCheckpoint, maxMessages: number): Promise<YahooFolderPoll | null> {
   const path = findYahooSpamFolder(await client.list());
   if (!path) return null;
-  const result: YahooFolderPoll = { messages: [], lastUid: sinceUid };
+  const result: YahooFolderPoll = { messages: [], lastUid: since.sinceUid ?? null, more: false, uidValidity: null };
   const lock = await client.getMailboxLock(path);
   try {
-    // A flood of spam since the last poll: only the newest few are read, and
-    // the watermark moves past the rest.
-    const uids = (await newUids(client, sinceUid, maxMessages)).sort((a, b) => a - b);
-    for (const uid of uids) if (result.lastUid === null || uid > result.lastUid) result.lastUid = uid;
-    for (const uid of uids.slice(-maxMessages)) {
-      // The envelope first: spam that answers nothing is never downloaded.
-      const head = await client.fetchOne(String(uid), { envelope: true, uid: true }, { uid: true });
-      const inReplyTo = head ? (head as { envelope?: { inReplyTo?: string } }).envelope?.inReplyTo : undefined;
-      if (!inReplyTo) continue;
-      const message = await client.fetchOne(String(uid), { source: true, uid: true }, { uid: true });
-      const source = message ? (message as { source?: Buffer }).source : undefined;
-      if (!source) continue;
-      const parsed = await parsedMail(uid, source);
-      if (parsed) result.messages.push(parsed);
-    }
+    await readNewMail(client, result, since.uidValidity, maxMessages, true);
   } finally {
     lock.release();
   }

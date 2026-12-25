@@ -119,7 +119,7 @@
 /* ─── Typography: IRANSans for Persian, InterWY for Latin ──────────── */
 .shell,
 .shell * {
-  font-family: 'IRANSans', 'InterWY', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'IRANSansWY', 'InterWY', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 .shell[dir='ltr'],
 .shell[dir='ltr'] *,
@@ -127,7 +127,7 @@
 .panel[dir='ltr'] *,
 .smart-nudge[dir='ltr'],
 .smart-nudge[dir='ltr'] * {
-  font-family: 'InterWY', 'IRANSans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'InterWY', 'IRANSansWY', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 .sr-only {
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -142,6 +142,9 @@
   z-index: 2147483000;
   width: 400px;
   height: 720px;
+  /* In vh first: a browser that does not know dvh drops the line, and the
+     panel's header would stand above a short window. */
+  max-height: calc(100vh - 118px);
   max-height: calc(100dvh - 118px);
   max-width: calc(100vw - 24px);
   display: flex;
@@ -286,6 +289,7 @@
 /* Its words in a box of their own: a long name ends in an ellipsis (the
    line's anonymous text cannot), and the typing dots after it stay. */
 .st b { min-width: 0; overflow: hidden; font-weight: inherit; text-overflow: ellipsis; }
+.st > b:only-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.25; }
 .st.typ { color: var(--a-ink); }
 .st.typ i { flex: none; width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: t2-wave 1.2s ease-in-out infinite; }
 .st.typ i:nth-of-type(2), .typing-dots i:nth-child(2) { animation-delay: .15s; }
@@ -527,6 +531,8 @@
 .chip:active { transform: scale(.95); }
 .note { display: flex; align-items: center; gap: 8px; margin: 12px 4px 2px; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
 .note svg { flex: none; color: var(--ink-4); }
+/* Alone in the box: the offline message, in the ask field's place. */
+.note:first-child { margin: 4px; font-size: 13.5px; line-height: 1.7; }
 
 /* Quiet rows. */
 .list { position: relative; margin: 16px 14px 0; padding: 4px; border-radius: 22px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
@@ -695,7 +701,7 @@ a.wy-powered:hover { color: var(--ink-2); }
 .operator .msg-line + .msg-line > * { border-top-left-radius: 6px; }
 .msg-row.visitor:not(.is-last) + .msg-row.visitor .msg,
 .visitor .msg-line + .msg-line > * { border-top-right-radius: 6px; }
-.msg-text, .msg-quote { unicode-bidi: plaintext; text-align: start; }
+.msg-text { unicode-bidi: plaintext; text-align: start; }
 .msg-text { white-space: pre-wrap; }
 .msg, .msg-text, .msg-quote, .kb-article-body { -webkit-user-select: text; user-select: text; }
 .msg-actions, .msg-meta, .msg-avatar { -webkit-user-select: none; user-select: none; }
@@ -834,7 +840,7 @@ a.wy-powered:hover { color: var(--ink-2); }
   color: #D33A43;
 }
 .msg-att-meta { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.msg-att-name { overflow: hidden; font-size: 13px; font-weight: 600; line-height: 1.5; white-space: nowrap; text-overflow: ellipsis; unicode-bidi: plaintext; }
+.msg-att-name { overflow: hidden; font-size: 13px; font-weight: 600; line-height: 1.5; white-space: nowrap; text-overflow: ellipsis; }
 .msg-att-sub { font-size: 11.5px; color: var(--ink-3); }
 .visitor .msg-att-sub { color: inherit; }
 .msg-att-action { position: relative; display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 50%; background: #fff; color: var(--a-ink); box-shadow: 0 0 0 1px var(--line); }
@@ -875,6 +881,8 @@ a.wy-powered:hover { color: var(--ink-2); }
 /* ─── Composer: a white box, the text on top, tools below ───────────── */
 .composer-zone { position: relative; z-index: 2; flex: none; }
 .input-bar { position: relative; display: flex; padding: 6px 12px 0; }
+/* No credit line under it (a plan that hides it): its own room to the edge. */
+.cmp:not(:has(.wy-footer)) { padding-bottom: 10px; }
 /* Core shows the bar with an inline display:flex; the box fills it. */
 .input-wrap {
   display: flex;
@@ -913,7 +921,7 @@ a.wy-powered:hover { color: var(--ink-2); }
   min-width: 0;
   height: 26px;
   min-height: 26px;
-  max-height: 15rem;
+  max-height: 240px;
   padding: 0 10px;
   border: 0;
   outline: none;
@@ -1212,7 +1220,8 @@ button.lnk2:not(:disabled):hover { color: var(--ink-2); }
 .l1 time { flex: none; margin-inline-start: auto; font-size: 11.5px; font-weight: 500; color: var(--ink-3); }
 .l2 { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.55; color: var(--ink-3); }
 .l2 em { flex: 1; min-width: 0; overflow: hidden; font-style: normal; white-space: nowrap; text-overflow: ellipsis; }
-.l2.u em { color: var(--ink); font-weight: 600; }
+.l2 i { font-style: normal; margin-inline-end: -8px; white-space: pre; }
+.l2.u :is(i, em) { color: var(--ink); font-weight: 600; }
 .pill { display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--a-2); font-size: 11px; font-weight: 700; line-height: 1; color: var(--a-ink); white-space: nowrap; }
 .pill.done { background: var(--paper-2); color: var(--ink-3); }
 
@@ -1271,8 +1280,10 @@ mark { padding: 0 1px; border-radius: 3px; background: var(--a22); color: inheri
 .kb-article-body h1, .kb-article-body h2, .kb-article-body h3, .kb-article-body h4 { margin: 4px 0 10px; font-size: 16px; font-weight: 700; line-height: 1.5; color: var(--ink); }
 .kb-article-body strong, .kb-article-body b { color: var(--ink); }
 .kb-article-body ul { padding-inline-start: 20px; }
-.kb-article-body ol { display: flex; flex-direction: column; gap: 10px; padding: 0; list-style: none; counter-reset: t2; }
-.kb-article-body ol > li { position: relative; min-height: 24px; padding-inline-start: 34px; font-size: 14px; line-height: 1.75; counter-increment: t2; }
+.kb-article-body ol { display: flex; flex-direction: column; gap: 10px; padding: 0; list-style: none; counter-reset: t2 var(--wy-ol, 0); }
+/* `--wy-ol` is Core's, on a list that does not start at 1; a list inside a step has its own. */
+.kb-article-body ol > li { position: relative; min-height: 24px; padding-inline-start: 34px; font-size: 14px; line-height: 1.75; counter-increment: t2; --wy-ol: initial; }
+.kb-article-body ol[reversed] > li { counter-increment: t2 -1; }
 .kb-article-body ol > li::before {
   content: counter(t2);
   position: absolute;
@@ -1313,6 +1324,10 @@ mark { padding: 0 1px; border-radius: 3px; background: var(--a22); color: inheri
   mask: url("data:image/svg+xml,%3Csvg xmlns='http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M12 11v5M12 8h.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .kb-article-body img { max-width: 100%; height: auto; border-radius: 12px; }
+/* Wider than the panel: each scrolls in its own box (the panel's scroller hides
+   what is past its edge). */
+.kb-article-body pre { max-width: 100%; overflow-x: auto; direction: ltr; }
+.kb-article-body table { display: block; max-width: 100%; overflow-x: auto; overflow-wrap: normal; }
 .fb { display: flex; align-items: center; gap: 8px; flex: none; margin: 0 14px; padding: 12px 8px; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .fb .sp { flex: 1; }
 .face { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 12px; background: var(--paper); color: var(--ink-3); transition: transform .3s var(--bounce), background-color .18s ease, color .18s ease; }
@@ -1452,6 +1467,8 @@ mark { padding: 0 1px; border-radius: 3px; background: var(--a22); color: inheri
 .gs-call-host.is-mini .gs-call-voice-stage { padding: 10px; gap: 4px; }
 .gs-call-host.is-mini .gs-call-voice-orb { width: 44px; height: 44px; margin-bottom: 0; }
 .gs-call-host.is-mini .gs-call-voice-orb svg { width: 18px; height: 18px; }
+.gs-call-host.is-mini .gs-call-stage-orb { width: 32px; height: 32px; }
+.gs-call-host.is-mini .gs-call-stage-msg { display: none; }
 .gs-call-host.is-mini .gs-call-voice-timer { font-size: 12px; }
 .gs-call-host.is-mini .gs-call-stage,
 .gs-call-host.is-mini .gs-call-voice-stage { cursor: zoom-in; }
@@ -1684,7 +1701,7 @@ mark { padding: 0 1px; border-radius: 3px; background: var(--a22); color: inheri
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
   .shell.gs-mobile-open .panel.visible { transform: none; }
-  .shell:not(.gs-mobile-open) .panel { width: calc(100vw - 24px); max-width: calc(100vw - 24px); height: calc(100dvh - 120px); }
+  .shell:not(.gs-mobile-open) .panel { width: calc(100vw - 24px); max-width: calc(100vw - 24px); height: calc(100vh - 120px); height: calc(100dvh - 120px); }
   /* The hero reaches the top edge; the bars sit below the status bar. */
   .shell.gs-mobile-open .panel[data-view='home'] { padding-top: 0; }
   .shell.gs-mobile-open .hero { padding-top: calc(18px + env(safe-area-inset-top, 0px)); }

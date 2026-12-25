@@ -7,8 +7,8 @@
  * business hours reuses the widget availability resolver.
  */
 import type { ServerConfig } from '../../../config.js';
-import { getServiceClient } from '../../../supabase.js';
 import { executeRuntimeActions, type ExecutorContext } from '../runtime/actionExecutor.js';
+import { addConversationTag } from '../runtime/conversationTags.js';
 import { getOperatorAvailability } from '../availability.js';
 import { MAX_TAGS_PER_CONVERSATION } from './catalog.js';
 
@@ -45,16 +45,10 @@ export function createRealActionRunner(ctx: ExecutorContext & { locale?: string 
             : { ok: false, reason: 'priority_update_failed' };
         }
         if (name === 'add_tag') {
-          const sb = getServiceClient(ctx.config);
-          const tag = String(args.tag);
-          const { data: row } = await sb.from('conversations').select('tags')
-            .eq('id', ctx.conversationId).eq('workspace_id', ctx.workspaceId).maybeSingle();
-          const current: string[] = Array.isArray((row as any)?.tags) ? (row as any).tags : [];
-          if (current.includes(tag)) return { ok: true, reason: 'tag_already_present' };
-          if (current.length >= MAX_TAGS_PER_CONVERSATION) return { ok: false, reason: 'tag_limit_reached' };
-          const { error } = await sb.from('conversations').update({ tags: [...current, tag] })
-            .eq('id', ctx.conversationId).eq('workspace_id', ctx.workspaceId);
-          return error ? { ok: false, reason: 'add_tag_failed' } : { ok: true, reason: 'tag_added' };
+          return await addConversationTag(ctx.config, {
+            workspaceId: ctx.workspaceId, conversationId: ctx.conversationId,
+            tag: String(args.tag), max: MAX_TAGS_PER_CONVERSATION,
+          });
         }
         if (name === 'add_internal_note') {
           // Repository evidence: conversation_notes.author_id is NOT NULL and
@@ -70,8 +64,8 @@ export function createRealActionRunner(ctx: ExecutorContext & { locale?: string 
           return { ok: true, reason: 'search_kb_marker' };
         }
         return { ok: false, reason: 'no_executor' };
-      } catch (err: any) {
-        console.warn('[ai-agent.actions] runner failed:', err?.message || err);
+      } catch (err: unknown) {
+        console.warn('[ai-agent.actions] runner failed:', (err as Error)?.message || err);
         return { ok: false, reason: 'execution_error' };
       }
     },

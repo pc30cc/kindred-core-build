@@ -22,7 +22,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { boot, flush, resetWindow, type BootOptions } from './coreFeaturesHarness';
+import { boot, click, flush, resetWindow, typeInto, type BootOptions } from './coreFeaturesHarness';
 
 const runtime = readFileSync(resolve(process.cwd(), 'public/widget/runtime.js'), 'utf8');
 
@@ -127,6 +127,40 @@ describe('default, the team away at load', () => {
     expect(h.lastCall('contactFallbackHtml')![3]).toMatchObject({ status: 'offline', label: 'تیم در دسترس نیست', offlineMode: 'capture_message' });
   });
 
+  it.each(['default', 't1', 't2'] as const)('%s, details asked first: the leave-a-message form at once, no pre-chat before or after it', async (renderer) => {
+    const h = await chat({
+      renderer,
+      config: { availability: AWAY },
+      identity: { identity_state: 'anonymous', contact: null, prechat: { ask_name: true, ask_email: true, require_email: true, timing: 'after_handoff' } },
+      api: (u) => (u.endsWith('/api/widget/offline-messages') ? { body: { ok: true, captured: true, conversation_id: 'c-off', transitioning: false } } : undefined),
+    });
+    expect(h.q('[data-fb="message"]')).not.toBeNull();
+    typeInto(h.q<HTMLInputElement>('[data-fb="name"]')!, 'علی');
+    typeInto(h.q<HTMLInputElement>('[data-fb="email"]')!, 'ali@example.com');
+    typeInto(h.q<HTMLTextAreaElement>('[data-fb="message"]')!, 'سلام');
+    click(h.q('[data-fb-submit]'));
+    await flush(30);
+    expect(h.posts.filter((p) => p.url.endsWith('/api/widget/offline-messages'))).toHaveLength(1);
+    expect(h.q('[data-chat-messages]')!.textContent).toContain('سلام');
+    expect(h.q('[data-prechat-submit], [data-prechat], [data-prechat-step]')).toBeNull();
+    expect(h.calls.some((c) => /prechat/i.test(c.surface))).toBe(false);
+  });
+
+  it('a conversation under way keeps its own flow: the pre-chat of a handoff, away or not', async () => {
+    const h = boot({
+      renderer: 'default',
+      config: { availability: AWAY },
+      identity: { identity_state: 'anonymous', contact: null, prechat: { ask_name: true, ask_email: true, timing: 'after_handoff' } },
+      conversations: [{ id: 'c1' }],
+      history: { c1: [{ id: 'm1', role: 'visitor', sender_type: 'contact', text: 'سلام', time: new Date().toISOString(), conversation_id: 'c1' }] },
+    });
+    await flush(20);
+    h.runtime.__test.openConversation('c1');
+    await flush(30);
+    expect(drewForm(h)).toBe(false);
+    expect(h.q('[data-prechat-submit]')).not.toBeNull();
+  });
+
   it('show_offline_message: the owner\'s offline message alone, no form and no composer', async () => {
     const h = await chat({ config: { availability: { ...AWAY, offline_mode: 'show_offline_message', labels: {}, offline_message: 'ساعت ۹ صبح برمی‌گردیم.' } } });
     expect(drewForm(h)).toBe(false);
@@ -182,6 +216,83 @@ describe('default, the team away at load', () => {
     const h = await chat({ config: { availability: { state: 'online', offline_mode: 'capture_message' } } });
     expect(drewForm(h)).toBe(false);
     expect(composer(h).disabled).toBe(false);
+  });
+
+  // Nobody of the team is connected, but no hours say it is closed: the state
+  // stays online, and the header must not promise minutes above "nobody is online".
+  it.each(['default', 't1', 't2'] as const)('%s, the thread says nobody is online: the header is the away one until a person joins', async (renderer) => {
+    const at = (i: number) => new Date(Date.now() - (10 - i) * 1000).toISOString();
+    const row = (id: string, i: number, sender: string, metadata: Record<string, unknown>) => ({ id, role: sender === 'system' ? 'system' : 'agent', sender_type: sender, text: 'x', time: at(i), conversation_id: 'c1', metadata });
+    const status = async (last: Record<string, unknown>[]) => {
+      resetWindow();
+      const h = boot({
+        renderer,
+        config: { availability: { state: 'online', offline_mode: 'capture_message' } },
+        conversations: [{ id: 'c1' }],
+        history: { c1: [{ id: 'm1', role: 'visitor', sender_type: 'contact', text: 'سلام', time: at(0), conversation_id: 'c1' }, ...last] },
+      });
+      await flush(20);
+      h.runtime.__test.openConversation('c1');
+      await flush(40);
+      return /status-(\w+)/.exec(h.q('[data-presence]')?.className || '')?.[1];
+    };
+    const nobody = row('m2', 1, 'system', { kind: 'routing_no_agent_available', reason: 'nobody_online' });
+    const queue = row('m2', 1, 'system', { kind: 'routing_in_queue', reason: 'nobody_online' });
+    const ai = row('m3', 2, 'ai', { source: 'ai_agent' });
+    expect(await status([])).toBe('online');
+    expect(await status([nobody])).toBe('offline');
+    expect(await status([queue, ai])).toBe('offline');
+    // The AI's own "our team isn't online", before routing writes a row.
+    expect(await status([row('m3', 2, 'ai', { source: 'ai_agent', reason: 'nobody_online' })])).toBe('offline');
+    expect(await status([row('m2', 1, 'system', { kind: 'routing_in_queue', reason: 'all_busy' })])).toBe('online');
+    expect(await status([row('m2', 1, 'system', { kind: 'routing_in_queue' })])).toBe('online');
+    expect(await status([nobody, row('m4', 3, 'system', { kind: 'routing_agent_joined', agent_name: 'Sara' })])).toBe('online');
+    expect(await status([nobody, row('m4', 3, 'agent', {})])).toBe('online');
+  });
+
+  // "Show only the offline message": nothing offers a conversation or says an answer comes.
+  const NOTICE = { ...AWAY, offline_mode: 'show_offline_message', offline_message: 'امروز تعطیل هستیم.' };
+  const DOORS = '[data-home-action="chat"], [data-home-ask], [data-kb-action="switch-chat"], [data-home-action="track-order"]';
+  const PROMISE = /پاسخ(?!\u200cها)|پیام خود را|پیام بگذارید|شروع گفتگو/;
+  it.each(['default', 't1', 't2'] as const)('%s, show_offline_message: the home, the help and the chat say the message, no button and no promise', async (renderer) => {
+    const h = boot({ renderer, config: { availability: NOTICE, commerce: { trackOrder: true } }, kb: { articles: [] } });
+    await flush(30);
+    expect(h.q('.home-root')!.textContent).toContain('امروز تعطیل هستیم.');
+    expect(h.q('.home-root')!.textContent).not.toMatch(PROMISE);
+    expect(h.q(DOORS)).toBeNull();
+    h.runtime.setTab('help');
+    await flush(30);
+    expect(h.lastCall('kbHtml')).toBeTruthy();
+    expect(h.q(DOORS)).toBeNull();
+    h.runtime.setTab('chat');
+    await flush(30);
+    expect(h.q('[data-chat-messages]')!.textContent).toContain('امروز تعطیل هستیم.');
+    // Both lines are in the markup of `default` and t1; the stylesheet shows the away one.
+    h.panel.querySelectorAll('.wy-head-sub:not(.wy-sub-off), .wel .on').forEach((el) => el.remove());
+    expect(h.q('[data-chat-header]')!.textContent).not.toMatch(PROMISE);
+    expect(h.q('[data-chat-messages]')!.textContent).not.toMatch(PROMISE);
+    expect(inputBar(h).style.display).toBe('none');
+  });
+
+  it.each(['default', 't1', 't2'] as const)('%s, show_offline_message: a conversation under way, or the AI answering, keeps its entry', async (renderer) => {
+    const going = boot({ renderer, config: { availability: NOTICE }, conversations: [{ id: 'c1', status: 'open' }] });
+    await flush(30);
+    going.runtime.setTab('home');
+    await flush(10);
+    expect(going.q('[data-conversation-open="c1"]')).not.toBeNull();
+    resetWindow();
+    const ai = boot({ renderer, config: { availability: NOTICE, aiAgent: { suppressGreeting: true } } });
+    await flush(30);
+    expect(ai.q('[data-home-action="chat"]')).not.toBeNull();
+  });
+
+  it('show_offline_message, the list of conversations did not come: the way in stays, there may be one to go on with', async () => {
+    const h = boot({ renderer: 't2', config: { availability: NOTICE }, api: (u) => (u.includes('/api/widget/conversations') ? { status: 503 } : undefined) });
+    await flush(30);
+    h.runtime.setTab('home');
+    await flush(10);
+    expect(h.q('[data-home-action="conversations-retry"]')).not.toBeNull();
+    expect(h.q('[data-home-action="chat"]')).not.toBeNull();
   });
 
   // The label lives in the chat frame, which Core builds detached and

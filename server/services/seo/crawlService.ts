@@ -4,22 +4,22 @@
  * only ever carries `{ siteId }` in its payload — everything else the SEO
  * worker needs lives in the `seo_crawls` row this module creates.
  */
-import { cooldownRetryAfterSeconds } from './cooldown.js';
 import type { ServerConfig } from '../../config.js';
+import { keyPage } from '../../lib/pagedRows.js';
 import { getServiceClient } from '../../supabase.js';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { readEveryRow } from './everyRow.js';
+import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
 import { getCrawlPages, getCrawlLinks } from './canonicalRepository.js';
-import {
-  resolveSeoLimits,
-  countActiveWorkspaceCrawls,
-  countActiveSiteCrawls,
-  getMostRecentCrawlStart,
-} from './limits.js';
+import { resolveSeoLimits } from './limits.js';
+import { startSeoRun } from './startRun.js';
+import { readLatestRuns, type LatestRuns } from './latestRun.js';
+import { SEO_RULES } from './rules/checks.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 export const SEO_CRAWLER_USER_AGENT = process.env.SEO_CRAWLER_USER_AGENT || 'KindredSeoBot/1.0 (+self-hosted)';
 
-export type CrawlLimitReason = 'workspace_concurrency_limit' | 'site_concurrency_limit' | 'frequency_limit';
+export type CrawlLimitReason = 'workspace_concurrency_limit' | 'site_concurrency_limit' | 'frequency_limit' | 'no_pages_in_plan';
 
 export class CrawlLimitError extends Error {
   reason: CrawlLimitReason;
@@ -52,6 +52,8 @@ export interface SeoCrawlRow {
   score_breakdown: unknown;
   robots_summary: unknown;
   sitemap_summary: unknown;
+  /** The limit that left a part of the site unseen, null when none did (`TruncationReason`). */
+  truncated_by: string | null;
   cancel_requested: boolean;
   error_message: string | null;
   error_category: string | null;
@@ -74,39 +76,11 @@ export async function createCrawl(
 ): Promise<SeoCrawlRow> {
   const site = await resolveWorkspaceSite(config, args.workspaceId, args.siteId);
   const { limits } = await resolveSeoLimits(config, args.workspaceId);
+  if (limits.seo_max_pages_per_crawl === 0) throw new CrawlLimitError('no_pages_in_plan', 'The plan includes no audit pages');
 
-  const [workspaceActive, siteActive] = await Promise.all([
-    countActiveWorkspaceCrawls(config, args.workspaceId),
-    countActiveSiteCrawls(config, site.id),
-  ]);
-  if (workspaceActive >= limits.seo_workspace_concurrent_jobs) {
-    throw new CrawlLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent SEO crawl limit');
-  }
-  if (siteActive >= limits.seo_site_concurrent_jobs) {
-    throw new CrawlLimitError('site_concurrency_limit', 'This site already has a crawl in progress');
-  }
-  const crawlWait = cooldownRetryAfterSeconds(
-    await getMostRecentCrawlStart(config, site.id),
-    limits.seo_crawl_frequency_hours,
-  );
-  if (crawlWait > 0) {
-    throw new CrawlLimitError('frequency_limit', 'This site was audited too recently', crawlWait);
-  }
-
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_crawl',
-    subjectType: 'seo_site',
-    subjectId: site.id,
-    createdBy: args.userId,
-    payload: { siteId: site.id },
-  });
-
-  const sb = getServiceClient(config);
-  const { data, error } = await sb
-    .from('seo_crawls')
-    .insert({
-      job_id: job.id,
+  const started = await startSeoRun<SeoCrawlRow>(config, {
+    kind: 'seo_crawl',
+    run: {
       workspace_id: args.workspaceId,
       website_id: site.id,
       canonical_url: site.canonicalUrl,
@@ -114,11 +88,22 @@ export async function createCrawl(
       respect_robots: true,
       limits,
       created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_crawl_failed: ${error?.message}`);
-  return data as SeoCrawlRow;
+    },
+    host: site.canonicalHost,
+    maxWorkspace: limits.seo_workspace_concurrent_jobs,
+    maxSite: limits.seo_site_concurrent_jobs,
+    cooldownHours: limits.seo_crawl_frequency_hours,
+  });
+  switch (started.verdict) {
+    case 'started':
+      return started.run;
+    case 'workspace_concurrency_limit':
+      throw new CrawlLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent SEO crawl limit');
+    case 'site_concurrency_limit':
+      throw new CrawlLimitError('site_concurrency_limit', 'This site already has a crawl in progress');
+    default:
+      throw new CrawlLimitError('frequency_limit', 'This site was audited too recently', started.retryAfterSeconds);
+  }
 }
 
 export async function getCrawl(config: ServerConfig, workspaceId: string, crawlId: string): Promise<SeoCrawlRow | null> {
@@ -132,17 +117,8 @@ export async function getCrawl(config: ServerConfig, workspaceId: string, crawlI
   return (data as SeoCrawlRow | null) ?? null;
 }
 
-export async function getLatestCrawlForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<SeoCrawlRow | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_crawls')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoCrawlRow | null) ?? null;
+export function getLatestCrawlForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<LatestRuns<SeoCrawlRow>> {
+  return readLatestRuns<SeoCrawlRow>(config, 'seo_crawls', { workspace_id: workspaceId, website_id: siteId });
 }
 
 export async function listCrawlsForSite(
@@ -154,13 +130,12 @@ export async function listCrawlsForSite(
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
   const offset = Math.max(opts.offset ?? 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_crawls')
     .select('*', { count: 'exact' })
     .eq('workspace_id', workspaceId)
     .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }), offset, limit);
   if (error) throw new Error(`list_crawls_failed: ${error.message}`);
   return { crawls: (data || []) as SeoCrawlRow[], total: count || 0 };
 }
@@ -174,7 +149,7 @@ export async function requestCrawlCancel(config: ServerConfig, workspaceId: stri
   await requestJobCancel(config, crawl.job_id);
   await cancelQueuedJob(config, crawl.job_id);
   const job = await getJob(config, crawl.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb
       .from('seo_crawls')
       .update({ status: 'cancelled', finished_at: new Date().toISOString() })
@@ -204,8 +179,11 @@ export async function listCrawlPages(config: ServerConfig, workspaceId: string, 
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
   const offset = Math.max(filters.offset ?? 0, 0);
 
+  // Only an address that answered with something of its own can be indexed.
+  const answered = (status: unknown) => typeof status === 'number' && status >= 200 && status < 300;
   let rows = (await getCrawlPages(config, crawlId)).map((entry) => ({
     ...entry.page,
+    is_indexable: entry.page.is_indexable !== false && answered(entry.page.http_status),
     id: entry.legacyPageId,
     url_id: entry.urlId,
     url: entry.url,
@@ -216,12 +194,14 @@ export async function listCrawlPages(config: ServerConfig, workspaceId: string, 
     const base = { '2xx': 200, '3xx': 300, '4xx': 400, '5xx': 500 }[filters.httpStatusClass];
     rows = rows.filter((r) => typeof r.http_status === 'number' && (r.http_status as number) >= base && (r.http_status as number) < base + 100);
   }
-  if (typeof filters.indexable === 'boolean') rows = rows.filter((r) => (r.is_indexable !== false) === filters.indexable);
+  if (typeof filters.indexable === 'boolean') rows = rows.filter((r) => r.is_indexable === filters.indexable);
   if (filters.search) {
     const needle = filters.search.toLowerCase();
     rows = rows.filter((r) => String(r.url || '').toLowerCase().includes(needle));
   }
-  rows.sort((a, b) => ((a.depth as number) ?? 0) - ((b.depth as number) ?? 0));
+  // Nearest to the start page first; pages no link leads to (no depth) last.
+  const depthOf = (row: Record<string, unknown>) => (row.depth as number | null | undefined) ?? Number.MAX_SAFE_INTEGER;
+  rows.sort((a, b) => depthOf(a) - depthOf(b));
 
   return { pages: rows.slice(offset, offset + limit), total: rows.length };
 }
@@ -234,22 +214,28 @@ export interface IssueListFilters {
   offset?: number;
 }
 
+const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
+
 export async function listCrawlIssues(config: ServerConfig, workspaceId: string, crawlId: string, filters: IssueListFilters = {}) {
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(filters.limit ?? 50, 1), 200);
   const offset = Math.max(filters.offset ?? 0, 0);
-  let query = sb
-    .from('seo_issues')
-    .select('*', { count: 'exact' })
-    .eq('workspace_id', workspaceId)
-    .eq('crawl_id', crawlId);
-  if (filters.severity) query = query.eq('severity', filters.severity);
-  if (filters.category) query = query.eq('category', filters.category);
-  if (filters.status) query = query.eq('status', filters.status);
-
-  const { data, count, error } = await query.order('severity', { ascending: true }).order('affected_count', { ascending: false }).range(offset, offset + limit - 1);
-  if (error) throw new Error(`list_issues_failed: ${error.message}`);
-  return { issues: data || [], total: count || 0 };
+  type Issue = Record<string, unknown> & { id: string; severity: string; affected_count: number };
+  // One row per kind of issue, some thirty at most, and a severity is a word:
+  // the order is made here.
+  const issues = await readEveryRow<Issue>('seo_issues', 'id', (after, size) => {
+    let query = sb
+      .from('seo_issues')
+      .select('*')
+      .eq('workspace_id', workspaceId)
+      .eq('crawl_id', crawlId);
+    if (filters.severity) query = query.eq('severity', filters.severity);
+    if (filters.category) query = query.eq('category', filters.category);
+    if (filters.status) query = query.eq('status', filters.status);
+    return keyPage(query, 'id', after, size);
+  });
+  issues.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || b.affected_count - a.affected_count);
+  return { issues: issues.slice(offset, offset + limit), total: issues.length, checks_total: SEO_RULES.length };
 }
 
 export async function getIssueAffectedUrls(config: ServerConfig, workspaceId: string, crawlId: string, issueId: string, opts: { limit?: number; offset?: number } = {}) {
@@ -258,11 +244,13 @@ export async function getIssueAffectedUrls(config: ServerConfig, workspaceId: st
   const offset = Math.max(opts.offset ?? 0, 0);
   const { data: issue } = await sb.from('seo_issues').select('id').eq('id', issueId).eq('crawl_id', crawlId).eq('workspace_id', workspaceId).maybeSingle();
   if (!issue) return { urls: [], total: 0 };
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_issue_pages')
     .select('url, page_id', { count: 'exact' })
     .eq('issue_id', issueId)
-    .range(offset, offset + limit - 1);
+    // One order for every page of the list: none repeats a row or skips one.
+    .order('url')
+    .order('id'), offset, limit);
   if (error) throw new Error(`list_issue_pages_failed: ${error.message}`);
   return { urls: data || [], total: count || 0 };
 }

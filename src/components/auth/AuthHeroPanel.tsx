@@ -35,18 +35,18 @@ interface Props {
 }
 
 const CHIPS = [
-  { icon: MessageSquare, label: 'Live Chat', fa: 'چت زنده' },
-  { icon: Bot, label: 'AI Agent', fa: 'دستیار هوشمند' },
-  { icon: Phone, label: 'Call Center', fa: 'مرکز تماس' },
-  { icon: BarChart3, label: 'Analytics', fa: 'تحلیل و آمار' },
-  { icon: Zap, label: 'Automation', fa: 'خودکارسازی' },
-  { icon: Sparkles, label: 'Smart Inbox', fa: 'صندوق هوشمند' },
+  { icon: MessageSquare, label: 'Live Chat', tr: 'Canlı Sohbet', fa: 'چت زنده' },
+  { icon: Bot, label: 'AI Agent', tr: 'AI Asistanı', fa: 'دستیار هوشمند' },
+  { icon: Phone, label: 'Call Center', tr: 'Çağrı Merkezi', fa: 'مرکز تماس' },
+  { icon: BarChart3, label: 'Analytics', tr: 'Analitik', fa: 'تحلیل و آمار' },
+  { icon: Zap, label: 'Automation', tr: 'Otomasyon', fa: 'خودکارسازی' },
+  { icon: Sparkles, label: 'Smart Inbox', tr: 'Akıllı Gelen Kutusu', fa: 'صندوق هوشمند' },
 ];
 
 
 /** Light aurora showcase panel for auth screens — same language as the WebYar landing hero. */
 export function AuthHeroPanel({ title, subtitle, className }: Props) {
-  const { locale } = useTranslation();
+  const { t, locale } = useTranslation();
   const isFa = locale === 'fa';
   // The International edition shows its own caller in the phone: the same
   // AI-generated woman and room as the Iranian edition's clip, without a
@@ -78,7 +78,7 @@ export function AuthHeroPanel({ title, subtitle, className }: Props) {
                 key={international ? 'intl' : 'iran'}
                 src={international ? '/auth-media/caller-woman-respok.mp4' : '/auth-media/caller-woman.mp4'}
                 poster={international ? callerWomanIntl : callerWoman}
-                title="Video call"
+                title={t('teamCall.callVideo')}
                 className="absolute inset-0 h-full w-full object-cover object-top"
               />
               <div className="absolute inset-0 bg-gradient-to-b from-background/40 via-transparent to-background/70" />
@@ -87,7 +87,7 @@ export function AuthHeroPanel({ title, subtitle, className }: Props) {
                 <div dir="ltr" className="mt-1.5 text-[10px] text-foreground/80">02:14</div>
               </div>
               <div className="absolute bottom-20 end-3 h-20 w-14 overflow-hidden rounded-xl border-2 border-foreground/30 shadow-lg">
-                <LoopVideo src="/auth-media/operator-man.mp4" poster={operatorMan} title="Operator" className="h-full w-full object-cover" />
+                <LoopVideo src="/auth-media/operator-man.mp4" poster={operatorMan} title={t('inbox.operator')} className="h-full w-full object-cover" />
               </div>
               <div className="absolute inset-x-0 bottom-6 flex justify-center gap-2.5">
                 {[MicOff, Camera, Video].map((I, i) => (
@@ -117,11 +117,11 @@ export function AuthHeroPanel({ title, subtitle, className }: Props) {
 
 
         <div dir="ltr" className="relative mt-10 w-full max-w-lg overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_15%,black_85%,transparent)]">
-          <div className="animate-marquee flex w-max gap-2" style={{ animationDirection: 'reverse' }}>
-            {[...CHIPS, ...CHIPS].map(({ icon: Icon, label, fa }, i) => (
+          <div className="animate-marquee flex w-max gap-2 pe-2">
+            {[...CHIPS, ...CHIPS].map(({ icon: Icon, label, tr, fa }, i) => (
               <span key={i} className="glass inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium text-foreground/80">
                 <Icon className="h-3.5 w-3.5 text-primary" />
-                {isFa ? fa : label}
+                {isFa ? fa : locale === 'tr' ? tr : label}
               </span>
             ))}
           </div>

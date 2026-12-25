@@ -61,7 +61,7 @@ describe('the visitor side, started with a host', () => {
   const doms: JSDOM[] = [];
   afterEach(() => { while (doms.length) doms.pop()!.window.close(); });
 
-  function page(opts: { tracking?: boolean; engine?: unknown } = {}) {
+  function page(opts: { tracking?: boolean; engine?: unknown; ai?: boolean; aiConfig?: Dict } = {}) {
     const dom = new JSDOM('<!doctype html><title>Shoes</title><body></body>', { url: 'https://shop.example/shoes', runScripts: 'outside-only' });
     doms.push(dom);
     const win = dom.window as unknown as SmartWin;
@@ -90,8 +90,13 @@ describe('the visitor side, started with a host', () => {
       injectPresentationFonts: () => {}, onOpenIntent: () => {}, isPhoneViewport: () => false,
       preloadRuntimeForSmart: () => {}, triggerOpen: () => {}, onHistoryChange: () => {},
     };
-    const config = { smart: { rules: [{ id: 'r1', version: 1, presentation_config: { mode: 'launcher_nudge', dismissible: true } }] } };
-    return { win, shell, posts, warn, start: () => win.__gs_smart_start(host, config) };
+    const config = {
+      smart: {
+        rules: [{ id: 'r1', version: 1, presentation_config: { mode: 'launcher_nudge', dismissible: true } }],
+        ...(opts.ai ? { aiProactive: { enabled: true, mode: 'active', ...opts.aiConfig } } : {}),
+      },
+    };
+    return { win, shell, posts, warn, host, start: () => win.__gs_smart_start(host, config) };
   }
 
   it('reads the loader\'s state through the host: time on the page from the loader\'s start, a returning visitor, offline', () => {
@@ -126,6 +131,96 @@ describe('the visitor side, started with a host', () => {
     expect(shown).toBeTruthy();
     expect(shown!.init.headers['X-Widget-Token']).toBe('tok-1');
     expect(JSON.parse(shown!.init.body)).toMatchObject({ workspace_id: 'ws-1', rule_id: 'r1', event_type: 'shown' });
+  });
+
+  it('the bubble\'s button is readable before the panel\'s runtime is there: a light brand colour gets dark ink, any other white', () => {
+    const matched = {
+      evaluateSmartRule: () => ({ outcome: 'matched', reasons: [] }),
+      resolveSmartContent: () => ({ title: '', body: 'Hi', cta_label: 'Chat' }),
+      renderSmartTemplate: (s: string) => s,
+      isSafeSmartUrl: () => true,
+    };
+    const inkFor = (accent: string, already = '') => {
+      const p = page({ engine: matched });
+      p.shell.style.setProperty('--gs-primary', accent);
+      if (already) p.shell.style.setProperty('--gs-on-primary', already);
+      p.start();
+      expect(p.shell.querySelector('.smart-nudge .smart-cta')!.textContent).toBe('Chat');
+      return p.shell.style.getPropertyValue('--gs-on-primary');
+    };
+    for (const light of ['#F5C518', '#fc0', ' #FFFFFF ']) expect(inkFor(light), light).toBe('#1c2024');
+    // White is the sheet's own fallback, as every other colour always had.
+    for (const other of ['#3B82F6', '#0B7D6C', '#C2185B', 'red', '']) expect(inkFor(other), other).toBe('');
+    // What the runtime put there (Util.readableAccent) stays.
+    expect(inkFor('#F5C518', '#ffffff')).toBe('#ffffff');
+    // The same tokens as the panel's stylesheet, so the bubble looks the same after it lands.
+    expect(CLIENT).toContain('font-size:12.5px;color:var(--gs-on-primary,#fff);margin-top:4px;');
+    expect(CLIENT).toContain('"background:var(--gs-primary-aa,var(--gs-primary,#3b82f6));');
+    // And the same rule as the runtime's: its threshold and its ink.
+    const rule = /readableAccent: function \(hex\) \{([\s\S]*?)\n {4}\},/.exec(read('public/widget/runtime.js'))![1];
+    expect(rule).toContain("if (lum(rgb) > 0.3) return { bg: '#' + h.toLowerCase(), ink: '#1c2024' };");
+  });
+
+  it('a page that hides the launcher shows no bubble: one on screen goes, the next waits for the launcher', () => {
+    vi.useFakeTimers();
+    try {
+      let hidden = true;
+      const { start, shell, posts, host, win } = page({
+        engine: {
+          evaluateSmartRule: () => ({ outcome: 'matched', reasons: [] }),
+          resolveSmartContent: () => ({ title: '', body: 'کمک می‌خواهید؟', cta_label: '' }),
+          renderSmartTemplate: (s: string) => s,
+          isSafeSmartUrl: () => true,
+        },
+      });
+      // The page's own timers, driven from here.
+      const loop: Array<() => void> = [];
+      Object.assign(win, { setInterval: (fn: () => void) => loop.push(fn), setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout });
+      host.hidden = () => hidden;
+      const up = () => shell.querySelectorAll('.smart-nudge:not(.leaving)').length;
+      start();
+      loop[0]();
+      expect(up()).toBe(0);
+      expect(posts).toHaveLength(0);
+      hidden = false;
+      loop[0]();
+      expect(up()).toBe(1);
+      // The loader says it the moment the page does.
+      hidden = true;
+      (host.onHide as () => void)();
+      expect(up()).toBe(0);
+      vi.advanceTimersByTime(1000);
+      loop[0]();
+      expect(shell.children).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['the workspace\'s own limits, when the server sends them', { maxPerSession: 2, cooldownSeconds: 120, stopAfterDismiss: true }, { maxPerSession: 2, cooldownSeconds: 120, stopAfterDismiss: true }],
+    ['a limit of none, and "stop after a dismissal" off', { maxPerSession: 0, cooldownSeconds: 0, stopAfterDismiss: false }, { maxPerSession: 0, cooldownSeconds: 0, stopAfterDismiss: false }],
+    ['an older server sends none: loose ones, the server decides', {}, { maxPerSession: 5, cooldownSeconds: 30, stopAfterDismiss: false }],
+  ])('before asking for an AI nudge the page checks %s', (_name, sent, used) => {
+    const seen: Array<{ config: Dict; freq: Dict }> = [];
+    const { win, start } = page({
+      ai: true,
+      aiConfig: sent,
+      engine: {
+        evaluateSmartRule: () => ({ outcome: 'not_matched', reasons: [] }),
+        evaluateAiProactiveEligibility: (config: Dict, _ctx: Dict, _journey: Dict, freq: Dict) => {
+          seen.push({ config, freq });
+          return { eligible: false, reasons: [] };
+        },
+      },
+    });
+    win.sessionStorage.setItem('gs:smart:v1:ws-1:session', JSON.stringify({
+      pages: 1, journey: [], aiFreq: { shownInSession: 1, lastShownAt: 1, dismissedTopics: ['shoe-size-help'], lastTopic: 'shoe-size-help' },
+    }));
+    start();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0].freq.dismissedTopics).toEqual(['shoe-size-help']);
+    expect(seen[0].config).toMatchObject(used);
   });
 
   it('stores its session state only while the page tracks (consent)', () => {

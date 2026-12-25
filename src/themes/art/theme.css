@@ -332,7 +332,8 @@
 }
 
 /* UserMenu (classic): only the avatar in the bar; its panel as an Art menu.
-   Keyed to its markup: button > [avatar wrapper, name block, chevron]. */
+   Keyed to its markup: button > [avatar wrapper, name block, chevron], and
+   panel > [the list that scrolls, the sign-out's row] > entries. */
 :root[data-panel-family="art"] [data-shell="account"] > div > button {
   border-radius: 9999px;
   padding: 0.125rem;
@@ -368,31 +369,32 @@
   box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.07), 0 18px 40px -16px hsl(var(--art-shadow) / 0.28), 0 2px 6px -2px hsl(var(--art-shadow) / 0.08);
 }
 
-:root[data-panel-family="art"] [data-shell="account"] > div > div > a,
-:root[data-panel-family="art"] [data-shell="account"] > div > div > button {
+:root[data-panel-family="art"] [data-shell="account"] > div > div > div > a,
+:root[data-panel-family="art"] [data-shell="account"] > div > div > div > button {
   min-height: 2.5rem;
   border-radius: 0.625rem;
   padding-block: 0.5rem;
   padding-inline: 0.75rem;
 }
 
-:root[data-panel-family="art"] [data-shell="account"] > div > div > a:hover,
-:root[data-panel-family="art"] [data-shell="account"] > div > div > button:hover {
+:root[data-panel-family="art"] [data-shell="account"] > div > div > div > a:hover,
+:root[data-panel-family="art"] [data-shell="account"] > div > div > div > button:hover {
   background-color: hsl(var(--muted));
 }
 
-:root[data-panel-family="art"] [data-shell="account"] > div > div > a > svg,
-:root[data-panel-family="art"] [data-shell="account"] > div > div > button > svg {
+:root[data-panel-family="art"] [data-shell="account"] > div > div > div > a > svg,
+:root[data-panel-family="art"] [data-shell="account"] > div > div > div > button > svg {
   width: 1.125rem;
   height: 1.125rem;
 }
 
 :root[data-panel-family="art"] [data-shell="account"] > div > div > div.border-t,
-:root[data-panel-family="art"] [data-shell="account"] > div > div > div.border-b {
+:root[data-panel-family="art"] [data-shell="account"] > div > div > div > div.border-t,
+:root[data-panel-family="art"] [data-shell="account"] > div > div > div > div.border-b {
   border-color: hsl(var(--foreground) / 0.07);
 }
 
-:root[data-panel-family="art"] [data-shell="account"] > div > div > div.border-b {
+:root[data-panel-family="art"] [data-shell="account"] > div > div > div > div.border-b {
   margin-bottom: 0.25rem;
   padding-inline: 0.75rem;
 }

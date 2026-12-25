@@ -26,7 +26,10 @@ import { getServiceClient } from '../supabase.js';
 import { isRoutableChatRole } from '../../shared/chatRoles.js';
 import { isSeatLocked } from '../lib/workspaceAuth.js';
 import { supervisesInbox } from '../lib/inboxAccess.js';
+import { isAccountBlocked } from './auth/blockedAccounts.js';
+import { mustDb } from '../utils/mustDb.js';
 import { recordAuditAndEvent } from './conversationEvents.js';
+import { patchConversationMetadata } from './conversationMetadata.js';
 import { publishOperatorEvent } from './realtime/publish.js';
 import { notifyAssignment } from './push/index.js';
 import { markHumanTakeover } from './ai-agent/handoffState.js';
@@ -54,10 +57,10 @@ export type TargetCheck =
 
 /**
  * Whether a conversation may be given to `target` by hand: a member of the
- * workspace, not suspended, seat not paused, and — unless the caller takes
- * it themselves (their own Inbox role already let them in) — a member who
- * receives chats. Read fresh, not from routing's 30 s cache: a ban applies
- * at once.
+ * workspace, not suspended (a blocked account reads as suspended), seat not
+ * paused, and — unless the caller takes it themselves (their own Inbox role
+ * already let them in) — a member who receives chats. Read fresh, not from
+ * routing's 30 s cache: a ban applies at once.
  */
 export async function checkAssignmentTarget(
   config: ServerConfig,
@@ -74,7 +77,7 @@ export async function checkAssignmentTarget(
   if (error) return { ok: false, status: 500, body: { error: 'Authorization check failed' } };
   const member = data as { role?: string | null; suspended_at?: string | null } | null;
   if (!member) return { ok: false, status: 400, body: { error: 'invalid_target', reason: 'not_a_member' } };
-  if (member.suspended_at) return { ok: false, status: 400, body: { error: 'invalid_target', reason: 'suspended' } };
+  if (member.suspended_at || await isAccountBlocked(config, target)) return { ok: false, status: 400, body: { error: 'invalid_target', reason: 'suspended' } };
   if (target !== actorId && !isRoutableChatRole(member.role)) {
     return { ok: false, status: 400, body: { error: 'invalid_target', reason: 'not_a_chat_operator' } };
   }
@@ -136,6 +139,10 @@ export async function compareAndAssign(
  * routing run in the background, in that order, so the Inbox reads "X
  * unassigned" first; the visitor reads the next operator's "joined" when
  * that operator first writes. Never throws.
+ *
+ * Given to a person, a department transfer's "this department only" is over
+ * (docs/operations/CHAT_ROUTING.md, "By hand"), whichever route gave it: when
+ * this returns, that is written.
  */
 export async function announceManualAssignment(
   config: ServerConfig,
@@ -153,6 +160,7 @@ export async function announceManualAssignment(
     stamp?: string | null;
   },
 ): Promise<void> {
+  if (a.to) await endDepartmentOnly(config, a.workspaceId, a.conversationId);
   const method = a.method || 'manual';
   void recordAuditAndEvent(config, {
     workspaceId: a.workspaceId,
@@ -201,6 +209,21 @@ export async function announceManualAssignment(
       }
     }
   })();
+}
+
+/** Drops `routing_department_only` where it is set, or may be (a failed read). Best-effort. */
+async function endDepartmentOnly(config: ServerConfig, workspaceId: string, conversationId: string): Promise<void> {
+  try {
+    const { data, error } = await getServiceClient(config)
+      .from('conversations')
+      .select('metadata')
+      .eq('id', conversationId)
+      .eq('workspace_id', workspaceId)
+      .maybeSingle();
+    const metadata = (data as { metadata?: Record<string, unknown> | null } | null)?.metadata;
+    if (!error && metadata?.routing_department_only !== true) return;
+    await patchConversationMetadata(config, conversationId, { routing_department_only: null }, workspaceId);
+  } catch { /* the assignment itself landed */ }
 }
 
 /**
@@ -300,7 +323,7 @@ export function publishAssigneeChange(
  * over). Otherwise the operator has it (on the timeline, method take_over,
  * and in the inboxes) and the AI stops (human takeover). `assignToMe` false:
  * the AI stops, whoever holds it. The caller has checked that the actor may
- * use the Inbox.
+ * use the Inbox. Throws when taking it could not be written: the AI goes on.
  */
 export async function takeOverConversation(
   config: ServerConfig,
@@ -318,15 +341,18 @@ export async function takeOverConversation(
     let holder: string | null = a.assignedTo;
     let took = false;
     if (!holder) {
-      const { data: taken } = await sb.from('conversations')
+      const taken = await mustDb(await sb.from('conversations')
         .update({ assigned_to: a.actorId })
         .eq('id', a.conversationId)
         .eq('workspace_id', a.workspaceId)
         .is('assigned_to', null)
-        .select('id');
+        .select('id'), 'conversations.take_over');
       took = Array.isArray(taken) && taken.length > 0;
       if (!took) {
-        const { data: now } = await sb.from('conversations').select('assigned_to').eq('id', a.conversationId).maybeSingle();
+        const now = await mustDb(
+          await sb.from('conversations').select('assigned_to').eq('id', a.conversationId).eq('workspace_id', a.workspaceId).maybeSingle(),
+          'conversations.take_over_holder',
+        );
         holder = (now as { assigned_to?: string | null } | null)?.assigned_to ?? null;
       }
     }

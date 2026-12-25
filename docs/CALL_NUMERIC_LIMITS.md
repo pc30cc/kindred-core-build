@@ -446,6 +446,21 @@ meaning unchanged.
 | Widget platform knob | `platform_call_center_settings.max_concurrent_calls_per_workspace` (admin) | **Widget-only** (`entry_source = 'call_widget'`) | `state IN ('active','ringing','connecting')` (excludes `pending`) | `POST /api/widget/calls/request` only | `429 { error: 'limit_reached', kind: 'concurrent' }` (unchanged) |
 | Plan key | `billing_plans.limits.max_concurrent_calls` + `workspace_limit_overrides` | **Workspace-wide** (all `entry_source` values) | `state IN ('pending','ringing','connecting','active')` via `idx_call_sessions_state_active` | `POST /api/calls/create` (operator) AND `POST /api/widget/calls/request` (visitor) | `429 { error: 'plan_limit_reached', capability: 'max_concurrent_calls', limit, used, plan, upgrade_required: true }` (at-or-over) / `403 { error: 'plan_forbidden', … }` (key missing on plan) |
 
+The platform's three other limits of the same card (Super Admin → Call
+Center) are ceilings of each workspace over whatever its plan allows, and
+answer like the widget knob:
+
+- `max_monthly_call_minutes_per_workspace`: `call_minutes_used` of the UTC
+  month, at the widget's call request, `429 { error: 'limit_reached', kind:
+  'minutes' }`;
+- `max_callback_requests_per_month`: the workspace's `callback_requests` of
+  the UTC month, at the callback request of either widget, `429 { error:
+  'limit_reached', kind: 'callbacks' }`;
+- `max_recording_storage_mb`: the stored recordings' size, when a
+  call-center recording starts, with the plan's
+  `max_call_recording_storage_mb`: the smaller counts
+  (`recording_storage_limit_reached`).
+
 **Independence:** the two knobs are intentionally NOT composed via
 `min(plan, admin)`. They count different row sets and exist for
 different reasons. Both checks run independently at the create
@@ -502,8 +517,10 @@ each scoped to its own knob, each documented above.
   upgrade_required: true }`.
 - Plan ceiling denial (plan missing key — should not happen post-seed):
   `403 { error: 'plan_forbidden', capability: 'max_concurrent_calls', … }`.
-- Plan ceiling denial (count failed): `403 { error: 'usage_unavailable',
-  capability: 'max_concurrent_calls', … }` — fail-closed.
+- Plan ceiling denial (the plan or the count could not be read):
+  `503 { error: 'usage_unavailable', capability: 'max_concurrent_calls',
+  retryable: true, … }` — fail-closed, and never `upgrade_required`
+  (403 until 2026-12-23).
 - Both fired in the same request: the first ceiling to deny wins
   (widget knob is checked first at the visitor widget boundary, so
   its `limit_reached` shape takes precedence there).
@@ -820,16 +837,18 @@ Unchanged from the prior audit: blocked on missing janitor / retention worker ar
 - Never written by `endSession` / `room_finished` / hangup paths — a call that never connected stays non-billable, by design.
 - Trigger `tg_call_sessions_bill_minutes` remains the sole monthly-usage writer.
 
-**Enforcement boundaries (only these two):**
+**Enforcement boundaries (every route that starts a new call):**
 - `POST /api/calls/create` (operator) — `checkPlanMonthlyMinutesCeiling` after concurrency check, before provider/DB insert.
+- `POST /api/call-invitations` (operator, since 2026-12) — same helper, after the concurrency check: it is how every app and the panel start a chat call, so an invitation is a new call.
+- `POST /api/team-calls` (colleague calls) — same helper, answered as `422 limit_reached` (docs/operations/TEAM_CALLS.md).
 - `POST /api/widget/calls/request` (visitor) — same helper, same ordering relative to the widget knob + plan concurrency.
-- No other route gained a minutes gate. Queue/invite/accept paths are intentionally out of scope (continuity over deny-mid-flight).
+- The rest keep going (continuity over deny-mid-flight): queue and accept paths, a new invite to a call in progress, and the visitor's join of an invitation already sent (it lives ten minutes at most), so a call can pass the cap only by those already under way.
 
 **Denial contract:**
 ```
 HTTP 429 { error: 'plan_limit_reached', capability: 'max_call_minutes_per_month', limit, used, plan, upgrade_required: true }
 HTTP 403 { error: 'plan_forbidden',     capability: 'max_call_minutes_per_month', plan, upgrade_required: true }
-HTTP 403 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', ... }   // fail-closed
+HTTP 503 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', retryable: true, ... }   // fail-closed: plan or count unreadable
 ```
 
 **Near-threshold behavior:** gate is `used >= limit` at create time. In-flight calls that settle after their own create-gate may push the total slightly past the cap; the next create attempt is then denied. No mid-call termination.

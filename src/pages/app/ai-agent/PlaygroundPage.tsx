@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useAiAgentSettings } from '@/hooks/useAiAgent';
+import { useAiCreditUsedUp } from '@/hooks/useWorkspaceAlerts';
 import { aiAgentApi, type PlaygroundResult, type TestRunResult } from '@/lib/ai-agent-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { contentLocaleFor } from '@/lib/region';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
@@ -26,16 +28,35 @@ const ACTION: Record<string, TranslationKey> = {
   no_answer: 'aiAgent.playground.action.no_answer',
   blocked: 'aiAgent.playground.action.blocked',
 };
+const BLOCKED: Record<string, TranslationKey> = {
+  no_credits: 'aiAgent.playground.blocked.no_credits',
+  no_ai_provider: 'aiAgent.playground.blocked.no_ai_provider',
+  model_failed: 'aiAgent.playground.blocked.model_failed',
+};
 const REASON: Record<string, TranslationKey> = {
   human_request: 'aiAgent.playground.reason.human_request',
   no_kb_match: 'aiAgent.playground.reason.no_kb_match',
   no_sources: 'aiAgent.playground.reason.no_sources',
   low_confidence: 'aiAgent.playground.reason.low_confidence',
   routing_handoff: 'aiAgent.playground.reason.routing_handoff',
+  // The answer strategy's own reasons (server/services/ai-agent/answerStrategy.ts).
+  conflicting_sources: 'aiAgent.adv.testRun.reason.conflicting_sources',
+  exact_qna_match: 'aiAgent.adv.testRun.reason.exact_qna_match',
+  strong_kb_match: 'aiAgent.adv.testRun.reason.strong_kb_match',
+  medium_kb_match: 'aiAgent.adv.testRun.reason.medium_kb_match',
+  weak_evidence_only: 'aiAgent.adv.testRun.reason.weak_evidence_only',
+  no_verified_info_silent: 'aiAgent.adv.testRun.reason.no_verified_info_silent',
+  insufficient_verified_info_requires_human: 'aiAgent.adv.testRun.reason.insufficient_verified_info_requires_human',
+  owner_policy_low_confidence: 'aiAgent.adv.testRun.reason.owner_policy_low_confidence',
+  no_verified_evidence: 'aiAgent.adv.testRun.reason.no_verified_evidence',
 };
 const KIND: Record<string, TranslationKey> = {
   qna: 'aiAgent.playground.kind.qna',
   kb_article: 'aiAgent.playground.kind.kb_article',
+  learned_qna: 'aiAgent.codes.sourceType.learned_qna',
+  web_page: 'aiAgent.codes.sourceType.web_page',
+  file: 'aiAgent.codes.sourceType.file',
+  business_profile: 'aiAgent.adv.testRun.sourceTypeBusinessProfile',
 };
 const LANGUAGE: Record<string, TranslationKey> = {
   en: 'aiAgent.playground.lang.en',
@@ -67,10 +88,10 @@ function codeLabel(t: Translate, map: Record<string, TranslationKey>, code: stri
   return key ? t(key) : code;
 }
 
-/** A failed test's message: the server's code, in words when it is a known one. */
+/** A failed test's message: a known code in its own words, anything else as every page says it. */
 function failureText(t: Translate, e: unknown): string {
-  const message = (e as { message?: string } | null)?.message;
-  return (message && codeLabel(t, ERROR, message)) || t('aiAgent.playground.failed');
+  const known = keyFor(ERROR, (e as { message?: string } | null)?.message);
+  return known ? t(known) : readableError(e, t('aiAgent.playground.failed'));
 }
 
 const percent = (value: number) => (value * 100).toFixed(0);
@@ -87,6 +108,7 @@ export default function PlaygroundPage() {
   const replyLocale = contentLocaleFor(uiLocale, allowedLocales);
   const { data: settingsData } = useAiAgentSettings(workspace?.id);
   const settings = settingsData?.settings;
+  const creditUsedUp = useAiCreditUsedUp(workspace?.id);
   const [question, setQuestion] = useState('');
   const [guidance, setGuidance] = useState<'conservative' | 'balanced' | 'creative' | 'auto'>('auto');
   const [model, setModel] = useState<string>('auto');
@@ -168,6 +190,12 @@ export default function PlaygroundPage() {
           <p>{t('aiAgent.playground.disabled')}</p>
         </div>
       )}
+      {creditUsedUp && (
+        <div data-playground-no-credit="" className="flex items-start gap-2.5 rounded-md bg-warning/10 border border-warning/30 px-4 py-3 text-sm">
+          <AlertTriangle className="h-4 w-4 text-warning mt-0.5 shrink-0" />
+          <p>{t('aiAgent.overview.statusNoCreditHint')}</p>
+        </div>
+      )}
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
         <TabsList>
@@ -230,6 +258,11 @@ export default function PlaygroundPage() {
                 {!result && <p className="text-sm text-muted-foreground">{t('aiAgent.playground.result.empty')}</p>}
                 {result && (
                   <>
+                    {result.action === 'blocked' && keyFor(BLOCKED, result.blockedReason) && (
+                      <p className="text-sm text-destructive" data-playground-blocked={result.blockedReason}>
+                        {t(keyFor(BLOCKED, result.blockedReason)!)}
+                      </p>
+                    )}
                     <div className="rounded-xl bg-background border p-4">
                       <div className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
                         <Bot className="h-3.5 w-3.5" /> {settings?.agent_name || t('aiAgent.playground.result.assistant')}
@@ -258,7 +291,7 @@ export default function PlaygroundPage() {
                           {result.retrievedArticles.map((a) => (
                             <div key={a.id} className="flex items-center justify-between gap-2 text-xs rounded-md border px-2.5 py-1.5">
                               <span className="truncate">{a.title}</span>
-                              <Badge variant="secondary" className="shrink-0 text-[10px]">{t('aiAgent.playground.format.scoreBullet', { label: codeLabel(t, KIND, a.kind), value: percent(a.score) })}</Badge>
+                              <Badge variant="secondary" className="shrink-0 text-[10px]">{t('aiAgent.playground.format.scoreBullet', { label: codeLabel(t, KIND, a.sourceType ?? a.kind), value: percent(a.score) })}</Badge>
                             </div>
                           ))}
                         </div>
@@ -314,7 +347,7 @@ export default function PlaygroundPage() {
                           {dryResult.selectedSources.map((s) => (
                             <div key={s.id} className="flex items-center justify-between text-xs rounded-md border px-2 py-1">
                               <span className="truncate">{s.title}</span>
-                              <Badge variant="outline" className="text-[10px]">{t('aiAgent.playground.format.scoreDot', { label: codeLabel(t, KIND, s.kind), value: percent(s.score) })}</Badge>
+                              <Badge variant="outline" className="text-[10px]">{t('aiAgent.playground.format.scoreDot', { label: codeLabel(t, KIND, s.sourceType ?? s.kind), value: percent(s.score) })}</Badge>
                             </div>
                           ))}
                         </div>

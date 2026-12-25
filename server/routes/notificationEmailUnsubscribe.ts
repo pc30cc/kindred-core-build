@@ -28,7 +28,7 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { resolveWorkspaceAppUrl } from '../services/auth-email.js';
-import { operatorLocaleFrom, type OperatorLocale } from '../services/operatorLocale.js';
+import { operatorLocaleOf, PERSON_LOCALE_COLUMNS, type OperatorLocale, type PersonLocaleRow } from '../services/operatorLocale.js';
 import { escapeHtml, unsubscribeText, verifyUnsubscribeToken } from '../services/notificationEmail/unsubscribe.js';
 import type { EmailPreferenceType } from '../services/notificationEmail/types.js';
 
@@ -48,12 +48,12 @@ notificationEmailUnsubscribeRouter.use(rateLimit({
 
 /** The person's language for the page, else the platform's. */
 async function pageLocale(config: ServerConfig, userId: string | null): Promise<OperatorLocale> {
-  let preferred: unknown = null;
+  let profile: PersonLocaleRow | null = null;
   if (userId) {
-    const { data } = await getServiceClient(config).from('profiles').select('preferred_locale').eq('id', userId).maybeSingle();
-    preferred = (data as { preferred_locale?: unknown } | null)?.preferred_locale ?? null;
+    const { data } = await getServiceClient(config).from('profiles').select(PERSON_LOCALE_COLUMNS).eq('id', userId).maybeSingle();
+    profile = data as PersonLocaleRow | null;
   }
-  return operatorLocaleFrom(config, preferred);
+  return operatorLocaleOf(config, profile);
 }
 
 /** A whole page, in `locale`: one message, and a button or a link. */

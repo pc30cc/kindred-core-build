@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * POST /api/account/change-password must revoke every OTHER active
  * first-party session for the caller while leaving their own current
@@ -94,6 +95,7 @@ vi.mock('../../../server/services/auth/sessions.js', () => ({
 }));
 
 const { accountRouter } = await import('../../../server/routes/account.js');
+const { checkBruteForce, recordLoginAttempt } = await import('../../../server/middleware/security.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -197,6 +199,18 @@ describe('POST /api/account/change-password — session revocation', () => {
     const other = db.auth_sessions.find((s) => s.id === OTHER_SESSION_ID);
     expect(other!.revoked_at).not.toBeNull();
     expect(other!.revoke_reason).toBe('password_changed');
+  });
+
+  it('after a successful change: another device that was locked for wrong passwords signs in at once', async () => {
+    const email = db.profiles.find((p) => p.id === USER_A)!.email as string;
+    const device = { ip: '185.41.1.1', headers: {} } as unknown as express.Request;
+    for (let i = 0; i < 5; i++) recordLoginAttempt(device, email, false);
+    const change = (currentPassword: string) => call('/api/account/change-password', 'current-token', { currentPassword, newPassword: 'BrandNewPassword1' });
+
+    expect((await change('TotallyWrongPassword1')).status).toBe(400);
+    expect((await checkBruteForce(device, email)).blocked).toBe(true);
+    expect((await change(CURRENT_PASSWORD)).status).toBe(200);
+    expect((await checkBruteForce(device, email)).blocked).toBe(false);
   });
 
   it('another user\'s sessions are completely untouched', async () => {

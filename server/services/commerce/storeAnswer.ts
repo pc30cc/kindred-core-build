@@ -46,7 +46,7 @@ export function failedCheck(err: unknown): StoreCheck {
   const code = err instanceof CommerceError ? err.code : 'commerce_live_unavailable';
   // The site is there and our address on it is not: the plugin is switched off or was removed.
   const noSuchAddress = code === 'product_not_found' || code === 'resource_not_found'
-    || (code === 'commerce_invalid_response' && err instanceof StoreAnswerError && err.status === 404);
+    || (err instanceof StoreAnswerError && err.status === 404 && (err.said === null || code === 'commerce_invalid_response'));
   if (noSuchAddress) return { health: 'offline', error: 'store_plugin_inactive' };
   if (isForeignAnswer(err)) return { health: 'offline', error: 'commerce_invalid_response' };
   // Refused outright: the key is wrong, which waiting does not repair.

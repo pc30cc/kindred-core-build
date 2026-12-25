@@ -50,7 +50,7 @@ describe('a reply that did not reach the customer', () => {
   it.each(['en', 'fa', 'tr'] as const)('says it, and why, in %s', (locale) => {
     const { errors, telegram } = TRANSLATIONS[locale].plugins;
     const line = show(failed('telegram_403'), { locale });
-    expect(line?.textContent).toContain(TRANSLATIONS[locale].inbox.notDelivered);
+    expect(line?.textContent).toContain(TRANSLATIONS[locale].inbox.notDeliveredLine);
     expect(line?.textContent).toContain(named(errors.provider_refused.title, telegram.name));
     expect(line?.textContent).toContain(named(errors.provider_refused.body, telegram.name));
     expect(line?.textContent).not.toMatch(/telegram_403|\{\{/);
@@ -96,7 +96,7 @@ describe('a reply that did not reach the customer', () => {
 
   it('a reason nobody has words for is left out, never shown as a code', () => {
     for (const code of [undefined, 'whatsapp_failed', 'something_new']) {
-      expect(show(failed(code))?.textContent).toBe(TRANSLATIONS.en.inbox.notDelivered);
+      expect(show(failed(code))?.textContent).toBe(TRANSLATIONS.en.inbox.notDeliveredLine);
       cleanup();
     }
   });
@@ -120,13 +120,13 @@ describe('a reply that did not reach the customer', () => {
 
   it('inside a run of replies only the line is shown, and pressing it opens the reason', () => {
     const line = show(failed('telegram_403'), { showReason: false });
-    expect(line?.textContent).toBe(TRANSLATIONS.en.inbox.notDelivered);
-    const button = screen.getByRole('button', { name: TRANSLATIONS.en.inbox.notDelivered, expanded: false });
+    expect(line?.textContent).toBe(TRANSLATIONS.en.inbox.notDeliveredLine);
+    const button = screen.getByRole('button', { name: TRANSLATIONS.en.inbox.notDeliveredLine, expanded: false });
     fireEvent.click(button);
     const { errors, telegram } = TRANSLATIONS.en.plugins;
     expect(line?.textContent).toContain(named(errors.provider_refused.body, telegram.name));
     fireEvent.click(button);
-    expect(line?.textContent).toBe(TRANSLATIONS.en.inbox.notDelivered);
+    expect(line?.textContent).toBe(TRANSLATIONS.en.inbox.notDeliveredLine);
     expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 });

@@ -21,6 +21,7 @@
  *    below, not one brittle absolute final-score assertion).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ServerConfig } from '../../../server/config.js';
 import { makeFakeSupabase } from './helpers/engineFixtures.js';
 import { makeChunkRow, makeDataSourceRow, makeRetrievalTables } from './helpers/retrievalFixtures.js';
 
@@ -30,10 +31,10 @@ vi.mock('../../../server/services/ai/index.js', () => ({ resolveAIConfig: async 
 
 const { retrieveHybridSources } = await import('../../../server/services/ai-agent/retrievalHybrid.js');
 
-const CONFIG = { supabaseUrl: 'x', supabaseAnonKey: 'y', supabaseServiceRoleKey: 'z' } as any;
+const CONFIG = { supabaseUrl: 'x', supabaseAnonKey: 'y', supabaseServiceRoleKey: 'z' } as ServerConfig;
 const WS = 'ws-1';
 
-function seedPricingPage(overrides: Record<string, any> = {}) {
+function seedPricingPage(overrides: Record<string, unknown> = {}) {
   return makeFakeSupabase(makeRetrievalTables({
     ai_knowledge_chunks: [
       makeChunkRow({
@@ -52,7 +53,9 @@ function seedPricingPage(overrides: Record<string, any> = {}) {
   }));
 }
 
-function q(currentPageUrl: string | null, overrides: Record<string, any> = {}) {
+type HybridInput = Parameters<typeof retrieveHybridSources>[1];
+
+function q(currentPageUrl: string | null, overrides: Partial<HybridInput> = {}) {
   return {
     workspaceId: WS,
     originalMessage: 'what is on this page',
@@ -108,6 +111,19 @@ describe('C13 — different host', () => {
     expect(r.pageContextDebug?.same_path_match).toBe(false);
     expect(r.pageContextDebug?.same_host_match).toBe(false);
     expect(r.pageContextDebug?.page_url_boost_applied).toBe(false);
+  });
+});
+
+describe('what the page adds to the score', () => {
+  it.each([
+    ['https://example.com/pricing', 0.55], ['https://example.com/pricing?ref=x', 0.44], ['https://example.com/features', 0.1925],
+    ['https://another-site.example/pricing', 0], [null, 0],
+  ])('is told beside it: %s', async (url, share) => {
+    const question = { originalMessage: 'pricing information', retrievalQuery: 'pricing information' };
+    const [page] = (await retrieveHybridSources(CONFIG, q(url, question))).sources;
+    const [plain] = (await retrieveHybridSources(CONFIG, q(null, question))).sources;
+    expect(page.page_share).toBeCloseTo(share, 4);
+    expect(page.final_score - page.page_share!).toBeCloseTo(plain.final_score, 3);
   });
 });
 
@@ -192,7 +208,7 @@ describe('C13 — relative ranking (page boost dominates, not an exact float)', 
 describe('C13 — exposed ranking weight constants (pinned, not to be silently retuned)', () => {
   it('retrieval_debug.ranking_weights matches the current implementation exactly', async () => {
     const r = await retrieveHybridSources(CONFIG, q('https://example.com/pricing'));
-    expect((r.retrievalDebug as any).ranking_weights).toEqual({
+    expect(r.retrievalDebug.ranking_weights).toEqual({
       keyword_weight: 0.32,
       vector_weight: 0.40,
       source_priority_weight: 0.10,

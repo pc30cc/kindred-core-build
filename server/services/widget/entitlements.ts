@@ -17,6 +17,7 @@
 import type { ServerConfig } from '../../config.js';
 import { checkEntitlementFromDB } from '../../middleware/featureGating.js';
 import { getServiceClient } from '../../supabase.js';
+import { normalizeDomain } from '../../utils/domain.js';
 import { CAPABILITY_REGISTRY } from '../billing/capabilityRegistry.js';
 
 /** Widget setting column → capability key. Modules are reused, not cloned. */
@@ -34,6 +35,27 @@ export const WIDGET_SETTING_CAPABILITY: Record<string, string> = {
   show_team_avatars: 'widget_team_avatars',
   show_logo: 'widget_workspace_logo',
 };
+
+/**
+ * Widget → Behaviour's settings (WidgetPage's Behaviour tab). Without
+ * `widget_behavior` they stay in force as stored and take no change; each
+ * switch also has its own capability above. `inactivity_close_hours` is not
+ * one of them: every plan has it.
+ */
+const WIDGET_BEHAVIOR_COLUMNS = [
+  'chat_enabled',
+  'kb_enabled',
+  'visitor_tracking_enabled',
+  'attachments_enabled',
+  'voice_notes_enabled',
+  'emoji_enabled',
+  'store_raw_ip',
+  'assignment_mode',
+  'last_agent_routing_enabled',
+  'last_agent_window_days',
+  'default_max_concurrent_chats',
+  'first_response_timeout_minutes',
+] as const;
 
 /**
  * Appearance fields the workspace may only author when the plan allows it.
@@ -59,6 +81,13 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   // the Super Admin's option defaults.
   widget_template_id: { capability: 'widget_appearance', reset: null },
   widget_template_options: { capability: 'widget_appearance', reset: {} },
+  // The rest of the Appearance editor without a capability of its own: what a
+  // workspace that chose nothing has (the brand's colour, the workspace's
+  // name, the visitor's language, else `locale`).
+  primary_color: { capability: 'widget_appearance', reset: null },
+  position: { capability: 'widget_appearance', reset: 'bottom-right' },
+  brand_name: { capability: 'widget_appearance', reset: null },
+  widget_language: { capability: 'widget_appearance', reset: 'auto' },
 };
 
 const MODULE_KEYS = new Set(['chat', 'knowledge_base', 'visitor_tracking']);
@@ -249,8 +278,9 @@ export function applyWidgetEntitlementsToSettings<T extends Record<string, unkno
     if (ent.features[capability] === false) out[column] = false;
   }
   // Appearance fields the plan does not allow authoring fall back to default.
+  // Only a plan that was read says so: a failed read leaves the stored look.
   for (const [column, def] of Object.entries(WIDGET_CUSTOMIZATION_CAPABILITY)) {
-    if (!(column in out)) continue;
+    if (!(column in out) || ent.degraded) continue;
     if (ent.features[def.capability] === false) out[column] = def.reset;
   }
   if (ent.features.widget_business_hours === false && out.business_hours) {
@@ -282,13 +312,22 @@ export interface PatchGuardResult {
   denied: string[];
 }
 
+/** Does the list name a site the stored one does not (a host and its `www.` are one, as the matcher reads them)? */
+function addsDomain(list: unknown[], stored: unknown): boolean {
+  const before = new Set((Array.isArray(stored) ? stored : []).map((d) => normalizeDomain(String(d))));
+  return list.some((d) => !before.has(normalizeDomain(String(d))));
+}
+
 /**
  * Reject a settings patch that turns ON a behaviour the plan denies, or that
- * grows the embed allowlist past the plan's cap.
+ * grows the embed allowlist past the plan's cap. `storedDomains` is the
+ * allowlist as it is now: a list above the cap (the plan was changed) may be
+ * shortened or resent, so a site can always be taken off it.
  */
 export function guardWidgetSettingsPatch(
   patch: Record<string, unknown>,
   ent: WidgetEntitlements,
+  storedDomains: unknown = null,
 ): PatchGuardResult {
   const denied: string[] = [];
 
@@ -302,9 +341,12 @@ export function guardWidgetSettingsPatch(
     if (ent.features[def.capability] !== false) continue;
     const value = patch[column];
     const isDefault = value === def.reset || value === null || value === '' || value === undefined || isEmptyObject(value);
-    if (!isDefault) denied.push(def.capability);
+    if (!isDefault && !denied.includes(def.capability)) denied.push(def.capability);
   }
 
+  if (ent.features.widget_behavior === false && WIDGET_BEHAVIOR_COLUMNS.some((column) => column in patch)) {
+    denied.push('widget_behavior');
+  }
 
   if ('assignment_mode' in patch
       && patch.assignment_mode !== 'manual'
@@ -328,7 +370,7 @@ export function guardWidgetSettingsPatch(
     const list = Array.isArray(patch.allowed_domains) ? patch.allowed_domains : null;
     if (ent.features.widget_domain_allowlist === false && (list?.length || patch.allow_subdomains === true)) {
       denied.push('widget_domain_allowlist');
-    } else if (list && ent.maxDomains >= 0 && list.length > ent.maxDomains) {
+    } else if (list && ent.maxDomains >= 0 && list.length > ent.maxDomains && addsDomain(list, storedDomains)) {
       denied.push('max_widget_domains');
     }
   }

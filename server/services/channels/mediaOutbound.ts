@@ -1,10 +1,13 @@
 /**
  * Operator → channel media delivery.
  *
- * The DB trigger queues the text of a reply, never its file. A message has
- * one delivery job, so the send route keeps the trigger away from a reply
- * with a file (`channel_delivery_skip` at the insert) and this module makes
- * that one job on the request path, the text as the file's caption:
+ * The DB trigger enqueues text replies (and a pre-built
+ * `metadata.attachments` array). An operator reply that names a file
+ * (`metadata.attachment_id`), with a caption or without one, is this module's
+ * alone (migration 324): the message has ONE delivery job, the file with the
+ * text as its caption.
+ *
+ * On the request path:
  *   1. resolve the channel routing metadata of the conversation,
  *   2. mint a short-lived, signed, PUBLIC download URL for the attachment
  *      (providers fetch media by URL — they cannot present our session
@@ -98,6 +101,16 @@ async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInp
   const chatId = metadata.channel_chat_id as string | undefined;
   if (!integrationId || !chatId) return 'not_a_channel_conversation';
 
+  // First: a repeated request must not call a file that is on its way unable to leave.
+  const { data: existing } = await sb
+    .from('channel_jobs')
+    .select('id')
+    .in('job_type', [botJobType(provider, 'outbound_message'), botJobType(provider, 'outbound_media')])
+    .filter('payload->>message_id', 'eq', input.messageId)
+    .limit(1)
+    .maybeSingle();
+  if (existing) return 'already_enqueued';
+
   const { data: att, error: attachmentError } = await sb
     .from('conversation_attachments')
     .select('id, workspace_id, message_id, mime_type, file_name')
@@ -119,15 +132,6 @@ async function enqueueOutboundMedia(config: ServerConfig, input: OutboundFileInp
   // own internal base if the absolute host becomes unreachable later.
   const path = `/api/conversation-attachments/${att.id}/public?exp=${exp}&sig=${sig}`;
   const url = `${apiBase.replace(/\/+$/, '')}${path}`;
-
-  const { data: existing } = await sb
-    .from('channel_jobs')
-    .select('id')
-    .in('job_type', [botJobType(provider, 'outbound_message'), botJobType(provider, 'outbound_media')])
-    .filter('payload->>message_id', 'eq', input.messageId)
-    .limit(1)
-    .maybeSingle();
-  if (existing) return 'already_enqueued';
 
   try {
     await enqueueChannelJob(sb, {

@@ -24,6 +24,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import {
+  findLiveVerificationChallenge,
   requestVerificationChallenge,
   resendVerificationChallenge,
   verifyVerificationChallenge,
@@ -33,14 +34,18 @@ import {
   VerificationIdempotencyConflictError,
 } from '../verification/service.js';
 import { hasVerificationPepper } from '../verification/crypto.js';
-import type { VerificationLocale } from '../verification/types.js';
+import {
+  VerificationPurposeDisabledError,
+  VerificationScopeMismatchError,
+  type VerificationLocale,
+} from '../verification/types.js';
 
 const PURPOSE = 'signup_email' as const;
 const CHANNEL = 'email' as const;
 
 export class EmailOtpUnavailableError extends Error {
   constructor() {
-    super('Email OTP is not available — GENERIC_VERIFICATION_PEPPER is not configured on this deployment');
+    super('Email OTP is not available — GENERIC_VERIFICATION_PEPPER is not configured on this deployment, or sign-up codes are switched off');
     this.name = 'EmailOtpUnavailableError';
   }
 }
@@ -52,11 +57,22 @@ export class EmailOtpRateLimitedError extends Error {
   }
 }
 
+/** The code named for a resend was replaced by a newer one, used or revoked. */
+export class EmailOtpChallengeGoneError extends Error {
+  constructor() {
+    super('This verification code was replaced or used — request a new one');
+    this.name = 'EmailOtpChallengeGoneError';
+  }
+}
+
 export interface EmailOtpChallenge {
   handle: string;
   expiresAt: string;
   resendAvailableAt: string;
+  codeLength: number;
   delivered: boolean;
+  /** The code was mailed by an earlier request; this one mailed nothing. */
+  alreadySent?: true;
 }
 
 function toLocale(value: string | null | undefined): VerificationLocale | undefined {
@@ -76,10 +92,17 @@ function mapCoreError(err: unknown): never {
   ) {
     throw new EmailOtpRateLimitedError();
   }
+  // Switched off in Super Admin → Verification & OTP.
+  if (err instanceof VerificationPurposeDisabledError) throw new EmailOtpUnavailableError();
   throw err;
 }
 
-/** Issue (or re-issue) a signup email OTP for the CALLER's own identity. */
+/**
+ * Issue (or re-issue) a signup email OTP for the CALLER's own identity. Asked
+ * again too soon (a second device, a browser that kept nothing), it answers
+ * the code already in the caller's mailbox, with its countdown; nothing is
+ * sent and no limit moves. With no such code it stays refused.
+ */
 export async function startEmailVerificationOtp(
   config: ServerConfig,
   input: {
@@ -106,9 +129,25 @@ export async function startEmailVerificationOtp(
       handle: result.handle,
       expiresAt: result.expiresAt,
       resendAvailableAt: result.resendAvailableAt,
+      codeLength: result.codeLength,
       delivered: result.deliveryOutcome === 'provider_accepted',
     };
   } catch (err) {
+    if (err instanceof VerificationRateLimitedError) {
+      const live = await findLiveVerificationChallenge(config, {
+        purpose: PURPOSE, channel: CHANNEL, destination: input.email, subjectRef: input.userId, authenticatedUserId: input.userId,
+      });
+      if (live) {
+        return {
+          handle: live.handle,
+          expiresAt: live.expiresAt,
+          resendAvailableAt: live.resendAvailableAt,
+          codeLength: live.codeLength,
+          delivered: live.deliveryOutcome === 'provider_accepted',
+          alreadySent: true,
+        };
+      }
+    }
     return mapCoreError(err);
   }
 }
@@ -140,9 +179,11 @@ export async function resendEmailVerificationOtp(
       handle: result.handle,
       expiresAt: result.expiresAt,
       resendAvailableAt: result.resendAvailableAt,
+      codeLength: result.codeLength,
       delivered: result.deliveryOutcome === 'provider_accepted',
     };
   } catch (err) {
+    if (err instanceof VerificationScopeMismatchError) throw new EmailOtpChallengeGoneError();
     return mapCoreError(err);
   }
 }

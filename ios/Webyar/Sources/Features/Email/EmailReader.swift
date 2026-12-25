@@ -120,7 +120,7 @@ enum EmailReader {
             body(&out, latest, language: language, scope: scopeOf(messages.count - 1))
         } else {
             out += "<div class=\"w-b\" dir=\"auto\"><pre class=\"w-t\">"
-                + escape(EmailBody.plainText(from: snippet ?? ""))
+                + escape(EmailBody.withoutEntities(snippet ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
                 + "</pre></div>"
         }
 
@@ -181,14 +181,29 @@ enum EmailReader {
     /// The class that confines message `index`'s own stylesheet (`MailCss`).
     private static func scopeOf(_ index: Int) -> String { "m\(index)" }
 
+    /// The box a mail's own HTML stands in.
+    ///
+    /// An `<object>` with nothing to load draws what is inside it, and to the
+    /// browser's parser it is a wall: no end tag inside one closes anything
+    /// outside it, however the tags before it were nested. `MailHtml` never
+    /// lets a mail write an `<object>` of its own and closes every table, so
+    /// the only thing that ends the box is `boxClose`.
+    ///
+    /// It carries no class of the mail's, so no rule of the mail's stylesheet
+    /// names it: what the mail says about its own page (`body{position:fixed}`)
+    /// stays inside.
+    private static let boxOpen = "<object class=\"w-c\" role=\"group\">"
+    private static let boxClose = "</object>"
+
     private static func body(_ out: inout String, _ m: EmailMessageView, language: Language, scope: String) {
-        out += "<div class=\"w-b \(scope)\" dir=\"auto\">"
         let html = m.htmlBody.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        if html != nil { out += boxOpen }
+        out += "<div class=\"w-b \(scope)\" dir=\"auto\">"
         if let html {
             out += sanitize(html, attachments: m.attachments ?? [], scope: scope)
         } else {
             let text = m.textBody.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-                ?? EmailBody.plainText(from: m.snippet ?? "")
+                ?? EmailBody.withoutEntities(m.snippet ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let split = EmailBody.splitQuoted(text)
             out += "<pre class=\"w-t\">" + escape(split.fresh) + "</pre>"
             if let quoted = split.quoted {
@@ -199,6 +214,7 @@ enum EmailReader {
             }
         }
         out += "</div>"
+        if html != nil { out += boxClose }
         // Inline pictures are part of the body, not files to open.
         let files = (m.attachments ?? []).filter { !isInline($0, html: html) }
         if !files.isEmpty {
@@ -254,12 +270,14 @@ enum EmailReader {
         return "\(Format.dayHeader(at, locale: language.locale)) · \(Format.bubbleTime(at, locale: language.locale))"
     }
 
-    /// The first words, on one line. Gmail's snippets arrive HTML-escaped ("We&#39;re").
+    /// The first words, on one line. A snippet and a text body are plain text:
+    /// "Sara <sara@x.com> wrote" keeps its address. An older server sends
+    /// Gmail's snippets HTML-escaped ("We&#39;re").
     private static func snippetOf(_ m: EmailMessageView) -> String {
-        let raw = [m.snippet, m.textBody].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let raw = [m.snippet.map(EmailBody.withoutEntities), m.textBody].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             ?? m.htmlBody.map(EmailBody.plainText(from:))
             ?? ""
-        let flat = EmailBody.plainText(from: raw)
+        let flat = raw
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
         return String(flat.prefix(200))
@@ -276,39 +294,6 @@ enum EmailReader {
 
     // MARK: - The mail's own HTML
 
-    private static func regex(_ pattern: String, _ options: NSRegularExpression.Options = []) -> NSRegularExpression {
-        try! NSRegularExpression(pattern: pattern, options: options)
-    }
-
-    private static let dropWithContent = regex(
-        "<(script|iframe|frameset|frame|object|applet|noembed|textarea|select|template|title)\\b[^>]*>.*?</\\1\\s*>",
-        [.caseInsensitive, .dotMatchesLineSeparators]
-    )
-    private static let dropTag = regex(
-        "</?(script|iframe|frameset|frame|object|applet|embed|meta|base|link|form|input|button|textarea|select|option|html|head|body|title|xmp|plaintext)\\b[^>]*>",
-        .caseInsensitive
-    )
-    private static let doctype = regex("<!doctype[^>]*>", .caseInsensitive)
-    private static let eventAttribute = regex("\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)", .caseInsensitive)
-    private static let scriptURL = regex(
-        "(href|src|action|formaction|xlink:href)\\s*=\\s*([\"']?)\\s*(javascript|vbscript|data:text/html)[^\"'\\s>]*\\2",
-        .caseInsensitive
-    )
-    private static let cidSource = regex("(src\\s*=\\s*)([\"']?)cid:([^\"'\\s>]+)\\2", .caseInsensitive)
-    private static let styleBlock = regex("(<style\\b[^>]*>)(.*?)(</style\\s*>)", [.caseInsensitive, .dotMatchesLineSeparators])
-    private static let styleOpen = regex("<style\\b", .caseInsensitive)
-    /// A start tag with its attributes (quoted values may hold `>`).
-    private static let startTag = regex("<([a-zA-Z][a-zA-Z0-9]*)(\\s(?:[^<>\"']|\"[^\"]*\"|'[^']*')*)?>")
-    private static let widthAttribute = regex(
-        "(\\s)width\\s*=\\s*([\"']?)\\s*(\\d+(?:\\.\\d+)?)\\s*(?:px)?\\s*\\2(?=[\\s/]|$)",
-        .caseInsensitive
-    )
-    private static let styleAttribute = regex("(\\sstyle\\s*=\\s*)(\"[^\"]*\"|'[^']*')", .caseInsensitive)
-    private static let fixedWidth = regex(
-        "(^|;)\\s*(min-width|width)\\s*:\\s*(\\d+(?:\\.\\d+)?)px\\s*(!\\s*important)?\\s*(?=;|$)",
-        .caseInsensitive
-    )
-
     /// The mail's HTML with everything that is not drawing taken out, and its
     /// stylesheet held inside the mail's own box (`scope`, see `MailCss`).
     ///
@@ -316,117 +301,37 @@ enum EmailReader {
     /// first: it keeps a mail from bringing a form, a frame onto some other
     /// page, or a `<meta refresh>` that would navigate on its own. Styles and
     /// pictures stay — they are what makes a mail look like itself.
-    ///
-    /// A mail cut off mid-way does not take the rest of the page with it: an
-    /// unclosed `<style>` would read everything after it as CSS, and an
-    /// unclosed comment would hide it, so the first is cut and the second
-    /// closed.
     static func sanitize(_ html: String, attachments: [EmailAttachmentView], scope: String = "m0") -> String {
-        var out = dropWithContent.replace(in: html) { _ in "" }
-        // A style element's text ends at its first `</style`, for the web
-        // view as for this; scoping only rearranges what is inside, so it can
-        // never make one either.
-        out = styleBlock.replace(in: out) { match in "<style>" + MailCss.scope(match[2], scope: scope) + "</style>" }
-        // Every closed one was just rewritten; a `<style` with no end after it
-        // can only be the last, and the mail is cut there.
-        let ns = out as NSString
-        if let lastOpen = styleOpen.matches(in: out, range: NSRange(location: 0, length: ns.length)).last {
-            let after = NSRange(location: lastOpen.range.location, length: ns.length - lastOpen.range.location)
-            if ns.range(of: "</style>", options: .caseInsensitive, range: after).location == NSNotFound {
-                out = ns.substring(to: lastOpen.range.location)
-            }
-        }
-        if let open = out.range(of: "<!--", options: .backwards) {
-            let close = out.range(of: "-->", options: .backwards)
-            if close == nil || close!.lowerBound < open.lowerBound { out += "-->" }
-        }
-        out = fluid(out)
-        out = doctype.replace(in: out) { _ in "" }
-        out = dropTag.replace(in: out) { _ in "" }
-        out = eventAttribute.replace(in: out) { _ in "" }
-        out = scriptURL.replace(in: out) { match in "\(match[1])=\"#\"" }
         // Inline pictures: `cid:<content id>` → the app's own URL for that part.
-        var byCid: [String: String] = [:]
+        var inline: [String: String] = [:]
         for attachment in attachments {
-            if let cid = contentID(attachment) { byCid[cid.lowercased()] = attachment.id }
+            if let cid = contentID(attachment) { inline[cid.lowercased()] = inlineURL(attachment.id) }
         }
-        if !byCid.isEmpty {
-            out = cidSource.replace(in: out) { match in
-                guard let id = byCid[match[3].lowercased()] else { return match[0] }
-                return "\(match[1])\"\(inlineURL(id))\""
-            }
-        }
-        return out
-    }
-
-    /// Elements whose fixed width is a desktop column's, not something drawn at a size (pictures keep theirs).
-    private static let fluidElements: Set<String> = [
-        "table", "tbody", "thead", "tfoot", "tr", "td", "th", "col", "colgroup", "div", "p", "span", "center", "a",
-        "font", "section", "article", "header", "footer", "main", "nav", "aside", "blockquote", "ul", "ol", "li",
-        "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "figure", "address", "pre",
-    ]
-    private static let cells: Set<String> = ["td", "th", "col", "colgroup"]
-
-    /// A table this wide is a page column: it becomes the phone's.
-    static let widePixels = 300.0
-    /// A box this wide has a desktop width; narrower is a spacer or an icon.
-    private static let boxPixels = 100.0
-
-    /// A mail's desktop widths let go of, so it reflows to the phone.
-    ///
-    /// A 600-pixel mail is fixed widths all the way down: the wrapper table,
-    /// each column's cell, the boxes inside them. `max-width` cannot undo them
-    /// — a table is never narrower than its fixed-width contents — so they are
-    /// rewritten where they stand: a wide table becomes the column's full
-    /// width, a cell's width is left to the table, and a box of a hundred
-    /// pixels or more takes the width it is given. `min-width` goes. Pictures,
-    /// and the small fixed things (spacers, icons), keep their sizes.
-    private static func fluid(_ html: String) -> String {
-        startTag.replace(in: html) { tag in
-            let name = tag[1].lowercased()
-            let attributes = tag[2]
-            guard fluidElements.contains(name), !attributes.isEmpty else { return tag[0] }
-            var rewritten = widthAttribute.replace(in: attributes) { width in
-                let px = Double(width[3]) ?? 0
-                if name == "table", px >= widePixels { return "\(width[1])width=\"100%\"" }
-                if name == "table" || cells.contains(name) || px >= boxPixels { return width[1] }
-                return width[0]
-            }
-            rewritten = styleAttribute.replace(in: rewritten) { style in
-                let quoted = style[2]
-                guard let quote = quoted.first, quoted.count >= 2 else { return style[0] }
-                let inner = String(quoted.dropFirst().dropLast())
-                let declarations = fixedWidth.replace(in: inner) { d in
-                    let separator = d[1]
-                    let px = Double(d[3]) ?? 0
-                    if d[2].lowercased() == "min-width" { return separator }
-                    if name == "table", px >= widePixels { return "\(separator)width:100%" }
-                    if name == "table" || cells.contains(name) || px >= boxPixels { return "\(separator)width:auto" }
-                    return d[0]
-                }
-                return "\(style[1])\(quote)\(declarations)\(quote)"
-            }
-            return "<\(tag[1])\(rewritten)>"
-        }
+        return MailHtml.clean(html, scope: scope, inline: inline)
     }
 
     static func escape(_ text: String) -> String {
         var out = ""
         out.reserveCapacity(text.count + 16)
-        for c in text {
+        // By scalar, not by character: some letters join the `<` after them
+        // into one character, which would then pass as it is.
+        for c in text.unicodeScalars {
             switch c {
             case "&": out += "&amp;"
             case "<": out += "&lt;"
             case ">": out += "&gt;"
             case "\"": out += "&quot;"
             case "'": out += "&#39;"
-            default: out.append(c)
+            default: out.unicodeScalars.append(c)
             }
         }
         return out
     }
 
     private static let person = "M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-4.4 0-8 2.5-8 5.5V21h16v-1.5c0-3-3.6-5.5-8-5.5z"
+
+    /// The faces the page's own lines are drawn in. A mail may not bring one under these names (`MailCss`).
+    static let faces = "Vazirmatn,-apple-system,'SF Pro Text',Tahoma,sans-serif"
 
     /// The reader's stylesheet — the Android and Windows readers' own. Every
     /// class is the reader's own (`w-…`) and no rule names a bare element, so
@@ -435,7 +340,7 @@ enum EmailReader {
     /// cover who sent it.
     private static let css = [
         "html,body{background:#ffffff}",
-        "body{margin:0;padding:14px 16px 24px;font-family:Vazirmatn,-apple-system,'SF Pro Text',Tahoma,sans-serif;font-size:15px;line-height:1.6;color:#1f2633;-webkit-text-size-adjust:100%;overflow-wrap:break-word}",
+        "body{margin:0;padding:14px 16px 24px;font-family:\(faces);font-size:15px;line-height:1.6;color:#1f2633;-webkit-text-size-adjust:100%;overflow-wrap:break-word}",
         "a{color:#2f6ae0}",
         ".w-s{font-size:19px;line-height:1.4;font-weight:700;color:#0f1729;margin:2px 0 4px;overflow-wrap:anywhere}",
         ".w-s,.w-cnt,.w-hd{position:relative;z-index:1;background:#ffffff}",
@@ -484,7 +389,11 @@ enum EmailReader {
     /// width, and a long word or link breaking rather than overflowing.
     /// `:not(#w):not(#w)` lifts these above anything a mail's own stylesheet
     /// says. What is still wider scrolls sideways inside the mail's own box.
+    ///
+    /// The box around it (`.w-c`) clips and is where a mail's positioned
+    /// elements end, so whatever a mail places stays inside the mail.
     private static let fit = [
+        ".w-c{display:block;width:100%;position:relative;z-index:0;transform:translateZ(0);overflow:hidden}",
         ".w-b{position:relative;z-index:0;transform:translateZ(0);overflow-wrap:anywhere;overflow-x:auto;overflow-y:hidden}",
         ".w-b:not(#w):not(#w),.w-b:not(#w):not(#w) *{max-width:100%!important;min-width:0!important;box-sizing:border-box!important}",
         ".w-b:not(#w):not(#w) img{height:auto!important}",
@@ -506,189 +415,16 @@ enum MailHue {
     }
 }
 
-/// A mail's own stylesheet, confined to the mail.
-///
-/// A mail's `<style>` was written for a page of its own: `body{min-width:600px}`,
-/// `table{width:600px}`, `h1{font-size:32px}`. Dropped into the reader as they
-/// are, those rules reach the whole page. Here every selector is put under the
-/// mail's own box (`.m0 table`), and what was aimed at the page itself
-/// (`html`, `body`, `:root`) is aimed at that box instead, the way web mail
-/// clients have always embedded mail. `@media` and `@supports` blocks are kept
-/// and scoped in turn; `@font-face`, `@keyframes` and `@page` are kept as they
-/// are; `@import` and any other at-rule are dropped. The Android app's
-/// `MailCss`, rule for rule.
-enum MailCss {
-    /// At-rules whose blocks hold more rules, which are scoped in turn.
-    private static let grouping: Set<String> = ["media", "supports", "container", "layer", "document", "-moz-document"]
-
-    /// At-rules kept as written: their blocks are descriptors, not selectors.
-    private static let verbatim: Set<String> = [
-        "font-face", "keyframes", "-webkit-keyframes", "-moz-keyframes", "page",
-        "font-feature-values", "counter-style", "property",
-    ]
-
-    private static let comment = try! NSRegularExpression(pattern: "/\\*.*?\\*/", options: .dotMatchesLineSeparators)
-    private static let cdoCdc = try! NSRegularExpression(pattern: "<!--|-->")
-    private static let root = try! NSRegularExpression(
-        pattern: "^(?:html|:root)(?=$|[\\s>+~.#\\[:])[^\\s>+~]*\\s*(?:>\\s*)?", options: .caseInsensitive
-    )
-    private static let body = try! NSRegularExpression(pattern: "^body(?=$|[\\s>+~.#\\[:])[^\\s>+~]*", options: .caseInsensitive)
-    private static let fixedWidth = try! NSRegularExpression(
-        pattern: "(^|[;\\s])(min-width|width)\\s*:\\s*(\\d+(?:\\.\\d+)?)px(\\s*!\\s*important)?", options: .caseInsensitive
-    )
-
-    /// A rule's declarations with a desktop column's width let go of.
-    private static func fluid(_ declarations: String) -> String {
-        fixedWidth.replace(in: declarations) { d in
-            if d[2].lowercased() == "min-width" { return d[1] }
-            if (Double(d[3]) ?? 0) >= EmailReader.widePixels { return "\(d[1])width:100%\(d[4])" }
-            return d[0]
-        }
-    }
-
-    /// `css` with every rule applying inside `.scope` only.
-    static func scope(_ css: String, scope: String) -> String {
-        let text = Array(cdoCdc.replace(in: comment.replace(in: css) { _ in " " }) { _ in " " })
-        var out = ""
-        rules(text, 0, text.count, ".\(scope)", &out)
-        return out
-    }
-
-    private static func rules(_ css: [Character], _ from: Int, _ to: Int, _ scope: String, _ out: inout String) {
-        var i = from
-        while i < to {
-            let c = css[i]
-            if c.isWhitespace || c == ";" || c == "}" {
-                i += 1
-                continue
-            }
-            guard let stop = find(css, i, to) else { return }
-            let prelude = String(css[i..<stop]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if css[stop] == ";" {
-                // A statement: @import, @charset, @namespace — none kept.
-                i = stop + 1
-                continue
-            }
-            let close = matching(css, stop, to)
-            if prelude.hasPrefix("@") {
-                let name = String(prelude.dropFirst().prefix { $0.isLetter || $0.isNumber || $0 == "-" }).lowercased()
-                if grouping.contains(name) {
-                    out += prelude + "{"
-                    rules(css, stop + 1, close, scope, &out)
-                    out += "}"
-                } else if verbatim.contains(name) {
-                    out += prelude + "{" + String(css[(stop + 1)..<close]) + "}"
-                }
-            } else if !prelude.isEmpty {
-                out += selectors(prelude, scope: scope) + "{" + fluid(String(css[(stop + 1)..<close])) + "}"
-            }
-            i = close + 1
-        }
-    }
-
-    /// Every selector of a list, scoped.
-    static func selectors(_ list: String, scope: String) -> String {
-        split(Array(list)).map { one($0.trimmingCharacters(in: .whitespacesAndNewlines), scope: scope) }.joined(separator: ",")
-    }
-
-    private static func one(_ selector: String, scope: String) -> String {
-        let rest = root.replace(in: selector, firstOnly: true) { _ in "" }
-        if rest.isEmpty { return scope }
-        let ns = rest as NSString
-        guard let match = body.firstMatch(in: rest, range: NSRange(location: 0, length: ns.length)) else {
-            return "\(scope) \(rest)"
-        }
-        return scope + ns.substring(from: match.range.location + match.range.length)
-    }
-
-    /// The next `{` or `;` at the top level from `from`: not inside a string, brackets or parentheses.
-    private static func find(_ css: [Character], _ from: Int, _ to: Int) -> Int? {
-        var depth = 0
-        var i = from
-        while i < to {
-            let c = css[i]
-            switch c {
-            case "\"", "'": i = skipString(css, i, to, c)
-            case "(", "[": depth += 1
-            case ")", "]": if depth > 0 { depth -= 1 }
-            case "{", ";": if depth == 0 { return i }
-            default: break
-            }
-            i += 1
-        }
-        return nil
-    }
-
-    /// The `}` that closes the block opened at `open`; `to` when the sheet ends first.
-    private static func matching(_ css: [Character], _ open: Int, _ to: Int) -> Int {
-        var depth = 0
-        var i = open
-        while i < to {
-            let c = css[i]
-            switch c {
-            case "\"", "'": i = skipString(css, i, to, c)
-            case "{": depth += 1
-            case "}":
-                depth -= 1
-                if depth == 0 { return i }
-            default: break
-            }
-            i += 1
-        }
-        return to
-    }
-
-    /// The index of the quote that ends the string starting at `start`.
-    private static func skipString(_ css: [Character], _ start: Int, _ to: Int, _ quote: Character) -> Int {
-        var i = start + 1
-        while i < to {
-            let c = css[i]
-            if c == "\\" {
-                i += 1
-            } else if c == quote || c == "\n" {
-                return i
-            }
-            i += 1
-        }
-        return to - 1
-    }
-
-    /// A selector list split on its top-level commas.
-    private static func split(_ list: [Character]) -> [String] {
-        var parts: [String] = []
-        var depth = 0
-        var start = 0
-        var i = 0
-        while i < list.count {
-            let c = list[i]
-            switch c {
-            case "\"", "'": i = skipString(list, i, list.count, c)
-            case "(", "[": depth += 1
-            case ")", "]": if depth > 0 { depth -= 1 }
-            case ",":
-                if depth == 0 {
-                    parts.append(String(list[start..<i]))
-                    start = i + 1
-                }
-            default: break
-            }
-            i += 1
-        }
-        parts.append(String(list[start...]))
-        return parts.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    }
-}
-
 extension NSRegularExpression {
-    /// Every match (or the first) replaced by what `transform` makes of its
+    /// Every match replaced by what `transform` makes of its
     /// groups — `groups[0]` the whole match, an absent group the empty string.
-    func replace(in text: String, firstOnly: Bool = false, _ transform: ([String]) -> String) -> String {
+    func replace(in text: String, _ transform: ([String]) -> String) -> String {
         let ns = text as NSString
         let matches = self.matches(in: text, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return text }
         var out = ""
         var last = 0
-        for match in firstOnly ? Array(matches.prefix(1)) : matches {
+        for match in matches {
             out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
             let groups = (0..<match.numberOfRanges).map { index -> String in
                 let range = match.range(at: index)

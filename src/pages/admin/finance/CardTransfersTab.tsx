@@ -7,8 +7,9 @@
  * same booking as a gateway payment, with a numbered receipt and its mail —
  * or reject with a reason the workspace sees.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ExternalLink, Loader2, X } from 'lucide-react';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -60,14 +61,20 @@ function SettingsCard() {
   const errorText = useErrorText();
   const [form, setForm] = useState<CardTransferSettings>(EMPTY_CARD_TRANSFER);
   const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  // The whole account is stored on every save: the form opens only on what was read.
+  const read = useCallback(() => {
+    setFailed(false);
     adminSimpleBillingApi.getCardTransferSettings()
-      .then((r) => setForm(r.settings))
-      .catch(() => undefined)
-      .finally(() => setLoaded(true));
+      .then((r) => {
+        setForm(r.settings);
+        setLoaded(true);
+      })
+      .catch(() => setFailed(true));
   }, []);
+  useEffect(read, [read]);
 
   const card = normalizeCardNumber(form.card_number);
   const iban = normalizeIban(form.iban);
@@ -89,6 +96,10 @@ function SettingsCard() {
       setSaving(false);
     }
   };
+
+  if (failed) {
+    return <LoadFailed onRetry={read} />;
+  }
 
   return (
     <Card>
@@ -112,23 +123,23 @@ function SettingsCard() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="ct-holder">{t(`${K}.holder` as never)}</Label>
-                <Input id="ct-holder" value={form.holder_name} maxLength={80} disabled={!loaded}
+                <Input id="ct-holder" value={form.holder_name} maxLength={80} disabled={!loaded || saving}
                   onChange={(e) => setForm((f) => ({ ...f, holder_name: e.target.value }))} data-testid="ct-admin-holder" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ct-bank">{t(`${K}.bank` as never)}</Label>
-                <Input id="ct-bank" value={form.bank} maxLength={40} disabled={!loaded}
+                <Input id="ct-bank" value={form.bank} maxLength={40} disabled={!loaded || saving}
                   onChange={(e) => setForm((f) => ({ ...f, bank: e.target.value }))} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ct-card">{t(`${K}.cardNumber` as never)}</Label>
-                <Input id="ct-card" dir="ltr" inputMode="numeric" value={form.card_number} disabled={!loaded}
+                <Input id="ct-card" dir="ltr" inputMode="numeric" value={form.card_number} disabled={!loaded || saving}
                   aria-invalid={Boolean(form.card_number) && !card}
                   onChange={(e) => setForm((f) => ({ ...f, card_number: e.target.value }))} data-testid="ct-admin-card" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="ct-iban">{t(`${K}.iban` as never)}</Label>
-                <Input id="ct-iban" dir="ltr" value={form.iban} placeholder="IR…" disabled={!loaded}
+                <Input id="ct-iban" dir="ltr" value={form.iban} placeholder="IR…" disabled={!loaded || saving}
                   aria-invalid={Boolean(form.iban) && !iban}
                   onChange={(e) => setForm((f) => ({ ...f, iban: e.target.value }))} data-testid="ct-admin-iban" />
               </div>
@@ -157,20 +168,28 @@ function SettingsCard() {
 function ReceiptDialog({ item, onClose }: { item: AdminCardTransfer | null; onClose: () => void }) {
   const { t } = useTranslation();
   const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // The picture shown is the open request's own: an answer that comes after
+  // the dialog moved on is dropped.
   useEffect(() => {
+    setUrl(null);
+    setFailed(false);
     if (!item) return;
+    let current = true;
     let objectUrl: string | null = null;
     adminSimpleBillingApi.cardTransferReceipt(item.id)
       .then((blob) => {
+        if (!current) return;
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
       })
-      .catch(() => setUrl(null));
+      .catch(() => { if (current) setFailed(true); });
     return () => {
+      current = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
-      setUrl(null);
     };
-  }, [item]);
+  }, [item, attempt]);
   return (
     <Dialog open={Boolean(item)} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-2xl">
@@ -178,7 +197,9 @@ function ReceiptDialog({ item, onClose }: { item: AdminCardTransfer | null; onCl
           <DialogTitle>{t(`${K}.receiptTitle` as never)}</DialogTitle>
         </DialogHeader>
         <div className="flex min-h-[320px] items-center justify-center overflow-hidden rounded-lg bg-muted">
-          {!url ? (
+          {failed ? (
+            <LoadFailed onRetry={() => setAttempt((n) => n + 1)} />
+          ) : !url ? (
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden />
           ) : item?.receipt_mime === 'application/pdf' ? (
             <iframe title="receipt" src={url} className="h-[70vh] w-full" />
@@ -216,7 +237,13 @@ function ApproveDialog({ item, onClose, onDone }: { item: AdminCardTransfer | nu
     setBusy(true);
     try {
       const r = await adminSimpleBillingApi.approveCardTransfer(item.id, netMinor !== item.net_minor ? netMinor : undefined);
-      toast.success(t(`${K}.approved` as never, { receipt: r.receipt_number ?? '—' }));
+      // Another admin was first: nothing was credited now, and their amount stands.
+      if (r.replayed) {
+        toast.info(t(`${K}.${r.net_minor ? 'alreadyApproved' : 'alreadyApprovedPlain'}` as never, {
+          amount: r.net_minor ? money(r.net_minor, locale, item.currency) : '',
+          receipt: r.receipt_number ?? '—',
+        }));
+      } else toast.success(t(`${K}.approved` as never, { receipt: r.receipt_number ?? '—' }));
       onDone();
     } catch (e) {
       toast.error(errorText(e));
@@ -308,7 +335,8 @@ function RejectDialog({ item, onClose, onDone }: { item: AdminCardTransfer | nul
   );
 }
 
-function Queue() {
+/** `onPending` hears how many wait at every read, for the count on the page's tab. */
+function Queue({ onPending }: { onPending?: (count: number) => void }) {
   const { t, locale } = useTranslation();
   const [filter, setFilter] = useState<Filter>('pending');
   const [items, setItems] = useState<AdminCardTransfer[] | null>(null);
@@ -317,20 +345,30 @@ function Queue() {
   const [approving, setApproving] = useState<AdminCardTransfer | null>(null);
   const [rejecting, setRejecting] = useState<AdminCardTransfer | null>(null);
 
+  const [failed, setFailed] = useState(false);
+  // Only the latest read counts: an earlier filter's answer may come after it.
+  const latest = useRef(0);
+
   const load = useCallback(async () => {
+    const mine = ++latest.current;
     try {
       const r = await adminSimpleBillingApi.listCardTransfers(filter);
+      if (mine !== latest.current) return;
       setItems(r.items);
       setPending(r.pending);
+      onPending?.(r.pending);
+      setFailed(false);
     } catch {
-      setItems([]);
+      if (mine === latest.current) setFailed(true);
     }
-  }, [filter]);
+  }, [filter, onPending]);
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     setItems(null);
+    setFailed(false);
     void load();
   }, [load]);
+  useEffect(reload, [reload]);
 
   const done = () => {
     setApproving(null);
@@ -358,7 +396,9 @@ function Queue() {
         </div>
       </CardHeader>
       <CardContent>
-        {items === null ? (
+        {failed ? (
+          <LoadFailed onRetry={reload} />
+        ) : items === null ? (
           <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden /></div>
         ) : rows.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">{t(`${K}.empty` as never)}</p>
@@ -427,7 +467,7 @@ function Queue() {
   );
 }
 
-export default function CardTransfersTab() {
+export default function CardTransfersTab({ onPending }: { onPending?: (count: number) => void }) {
   const { t } = useTranslation();
   const { isIran } = useEdition();
   if (!isIran) {
@@ -436,7 +476,7 @@ export default function CardTransfersTab() {
   return (
     <div className="space-y-6">
       <SettingsCard />
-      <Queue />
+      <Queue onPending={onPending} />
     </div>
   );
 }

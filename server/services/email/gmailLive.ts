@@ -74,6 +74,8 @@ export interface LiveMessageView {
   externalMessageId: string;
   direction: 'inbound' | 'outbound';
   fromAddress: string;
+  /** Where the mail asks to be answered (Reply-To); empty when it names nowhere else. */
+  replyToAddresses: Array<{ email: string }>;
   toAddresses: Array<{ email: string }>;
   ccAddresses: Array<{ email: string }>;
   bccAddresses: Array<{ email: string }>;
@@ -242,28 +244,38 @@ function shownIn(folder: EmailFolder): (m: ParsedGmailMessage) => boolean {
   }
 }
 
-function visibleMessages(raw: Record<string, unknown>, folder: EmailFolder = 'inbox'): ParsedGmailMessage[] {
-  const rawMessages = (Array.isArray(raw.messages) ? raw.messages : []) as Record<string, unknown>[];
-  return rawMessages.map(parseGmailMessage).filter(shownIn(folder));
+/**
+ * A thread's messages in a folder. With no folder named it is the inbox's
+ * messages, or, when the thread has none there (all of it is in Spam or
+ * Trash), those it has where it is: a reply does not say which folder its
+ * thread was opened from, and older apps open their composer without it.
+ */
+function visibleMessages(raw: Record<string, unknown>, folder?: EmailFolder): ParsedGmailMessage[] {
+  const messages = ((Array.isArray(raw.messages) ? raw.messages : []) as Record<string, unknown>[]).map(parseGmailMessage);
+  const shown = messages.filter(shownIn(folder ?? 'inbox'));
+  return shown.length || folder ? shown : messages.filter((m) => !m.labelIds.includes('DRAFT'));
 }
 
 /**
  * Whom a row names. Most folders show who wrote to us: the latest message not
- * sent from this mailbox, falling back to the first sender for threads we
- * started. Sent and Drafts show whom the mail is to, as mail clients do there.
+ * sent from this mailbox. A thread nobody answered shows whom our last mail
+ * was to (the apps also answer such a thread there), as Sent and Drafts always
+ * do, like mail clients.
  */
-function rowPeople(messages: ParsedGmailMessage[], folder: EmailFolder): string[] {
+function rowPeople(messages: ParsedGmailMessage[], folder: EmailFolder | undefined): string[] {
   if (folder === 'sent' || folder === 'drafts') {
     const own = folder === 'sent' ? 'SENT' : 'DRAFT';
     const mine = [...messages].reverse().find((m) => m.labelIds.includes(own)) ?? messages[messages.length - 1];
     return mine.toAddresses;
   }
   const lastInbound = [...messages].reverse().find((m) => !m.labelIds.includes('SENT'));
-  const sender = lastInbound?.fromAddress || messages[0].fromAddress;
-  return sender ? [sender] : [];
+  if (lastInbound?.fromAddress) return [lastInbound.fromAddress];
+  const written = lastInbound ? undefined : [...messages].reverse().find((m) => m.toAddresses.length);
+  if (written) return written.toAddresses;
+  return messages[0].fromAddress ? [messages[0].fromAddress] : [];
 }
 
-function summarize(raw: Record<string, unknown>, fallbackSnippet: string | null, folder: EmailFolder = 'inbox'): LiveThreadSummary | null {
+function summarize(raw: Record<string, unknown>, fallbackSnippet: string | null, folder?: EmailFolder): LiveThreadSummary | null {
   const messages = visibleMessages(raw, folder);
   if (!messages.length) return null;
   const first = messages[0];
@@ -415,6 +427,7 @@ function messageView(workspaceId: string, m: ParsedGmailMessage): LiveMessageVie
     externalMessageId: m.messageIdHeader || `gmail-${m.id}`,
     direction: m.labelIds.includes('SENT') || m.labelIds.includes('DRAFT') ? 'outbound' : 'inbound',
     fromAddress: m.fromAddress || '',
+    replyToAddresses: m.replyToAddresses.map((email) => ({ email })),
     toAddresses: m.toAddresses.map((email) => ({ email })),
     ccAddresses: m.ccAddresses.map((email) => ({ email })),
     bccAddresses: m.bccAddresses.map((email) => ({ email })),
@@ -449,10 +462,10 @@ export async function getGmailThread(
   integration: ChannelIntegration,
   threadId: string,
   /** The folder it was opened from: Spam and Trash show the messages that are there, Drafts its draft. */
-  folder: EmailFolder = 'inbox',
+  folder?: EmailFolder,
 ): Promise<{ thread: LiveThreadSummary; messages: LiveMessageView[] }> {
   if (!GMAIL_ID.test(threadId)) throw new GmailLiveError('email_thread_not_found');
-  return singleFlight(`thread:${integration.id}:${folder}:${threadId}`, () => withGmail(config, integration, async (ga, accessToken) => {
+  return singleFlight(`thread:${integration.id}:${folder ?? ''}:${threadId}`, () => withGmail(config, integration, async (ga, accessToken) => {
     const raw = await ga.getThreadRaw(accessToken, threadId, 'full');
     const thread = summarize(raw, null, folder);
     if (!thread) throw new GmailLiveError('email_thread_not_found');
@@ -548,23 +561,51 @@ export interface GmailSendInput {
 // already taken the mail; a large one is the likely case. Such a send is not
 // a definite failure: its entry stays, marked `uncertain`, and a retry first
 // asks Gmail for the copy carrying this send's Message-ID, sending again only
-// when there is none. The Message-ID is derived from the request id and the
-// mail itself, so even a retry this process cannot see (another backend, or
-// after a deploy) goes out with the same Message-ID, which a recipient's mail
-// service treats as the same message.
+// when there is none. It stays uncertain until a retry gets an answer it can
+// return: whatever a later attempt fails on, the one after it asks again.
+// The Message-ID is derived from the request id and the mail itself, so even a
+// retry this process cannot see (another backend, or after a deploy) goes out
+// with the same Message-ID, which a recipient's mail service treats as the
+// same message.
 const SEND_REPLAY_MS = 10 * 60 * 1000;
 type ReplayEntry = { at: number; result: Promise<{ messageId: string; threadId: string }>; uncertain: boolean };
 const recentSends = new Map<string, ReplayEntry>();
 
 /** What one send attempt learnt about its own outcome. */
 interface SendProgress {
-  /** The mail was handed to Gmail and no answer came back (our timeout, a dropped connection). */
+  /** The mail was handed to Gmail, by this attempt or one before it, and may have gone out. */
   outcomeUnknown: boolean;
+}
+
+/**
+ * A failed send Gmail may have taken all the same: no answer came back (our
+ * timeout, a dropped connection), it could not be read, or it was a server
+ * error. A 4xx is a refusal.
+ */
+function mayHaveBeenSent(err: unknown): boolean {
+  if (!(err instanceof GmailError)) return false;
+  if (err.code === 'gmail_timeout' || err.code === 'gmail_network_error') return true;
+  return err.code === 'gmail_provider_error' && !/^Gmail 4\d\d\b/.test(err.detail || '');
 }
 
 function stableMessageId(replayKey: string, fromEmail: string): string {
   const domain = fromEmail.split('@')[1] || 'localhost';
   return `<${createHash('sha256').update(`gmail-send:${replayKey}`).digest('hex').slice(0, 40)}@${domain}>`;
+}
+
+/**
+ * What a mail says, to whom and with which files. A retry has the same one; an
+ * edited or different mail sent under a reused request id has another, and is
+ * sent for real. Both mailboxes' sends tell the two apart by it.
+ */
+export function mailFingerprint(
+  mail: { threadId: string | null; to: string[]; cc?: string[]; bcc?: string[]; subject: string; textBody: string; htmlBody?: string | null },
+  files: Array<{ filename: string; contentType: string; sizeBytes: number }>,
+): string {
+  return createHash('sha256').update(JSON.stringify([
+    mail.threadId, mail.to, mail.cc ?? [], mail.bcc ?? [], mail.subject, mail.textBody, mail.htmlBody ?? null,
+    files.map((f) => [f.filename, f.contentType, f.sizeBytes]),
+  ])).digest('hex');
 }
 
 export async function sendGmail(
@@ -575,21 +616,14 @@ export async function sendGmail(
 ): Promise<{ messageId: string; threadId: string }> {
   const now = Date.now();
   for (const [key, entry] of recentSends) if (now - entry.at > SEND_REPLAY_MS) recentSends.delete(key);
-  // Only an identical retry is a replay: an edited or different email under a
-  // reused id is sent for real.
-  const fingerprint = input.clientRequestId
-    ? createHash('sha256').update(JSON.stringify([
-        input.threadId, input.to, input.cc ?? [], input.bcc ?? [], input.subject, input.textBody, input.htmlBody ?? null,
-        (input.attachments ?? []).map((a) => [a.filename, a.contentType, a.bytes.byteLength]),
-      ])).digest('hex')
-    : null;
-  const replayKey = input.clientRequestId ? `${integration.id}:${input.clientRequestId}:${fingerprint}` : null;
+  const files = (input.attachments ?? []).map((a) => ({ filename: a.filename, contentType: a.contentType, sizeBytes: a.bytes.byteLength }));
+  const replayKey = input.clientRequestId ? `${integration.id}:${input.clientRequestId}:${mailFingerprint(input, files)}` : null;
   const previous = replayKey ? recentSends.get(replayKey) : undefined;
   if (previous && !previous.uncertain) return previous.result;
   if (!replayKey) return sendGmailOnce(config, integration, input, subjectForReply, { outcomeUnknown: false });
 
   const messageIdHeader = integration.external_account_id ? stableMessageId(replayKey, integration.external_account_id) : undefined;
-  const progress: SendProgress = { outcomeUnknown: false };
+  const progress: SendProgress = { outcomeUnknown: previous?.uncertain ?? false };
   const result = (async () => {
     if (previous?.uncertain && messageIdHeader) {
       const found = await withGmail(config, integration, (ga, accessToken) => ga.findMessageByRfc822Id(accessToken, messageIdHeader));
@@ -649,10 +683,9 @@ async function sendGmailOnce(
       const sent = await ga.sendMessage(accessToken, outbound, input.threadId);
       return { messageId: sent.gmailId, threadId: sent.threadId };
     } catch (err) {
-      // No answer is not a refusal: Google may have taken it.
-      if (err instanceof GmailError && (err.code === 'gmail_timeout' || err.code === 'gmail_network_error')) {
+      if (mayHaveBeenSent(err)) {
         progress.outcomeUnknown = true;
-        throw new GmailLiveError('send_outcome_unknown', err.message);
+        throw new GmailLiveError('send_outcome_unknown', (err as Error).message);
       }
       throw err;
     }

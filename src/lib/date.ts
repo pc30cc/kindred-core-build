@@ -98,7 +98,8 @@ export function getAppDateLocale(): AppDateLocale {
 
 /** Map an app locale (or raw BCP47 tag) to a calendar-correct BCP47 tag. */
 export function resolveDateLocale(locale?: string | string[] | null): string | string[] | undefined {
-  if (locale == null) return bcp47(activeLocale);
+  // An empty list names no locale either (`toLocaleString([], …)`).
+  if (locale == null || (Array.isArray(locale) && locale.length === 0)) return bcp47(activeLocale);
   if (Array.isArray(locale)) return locale.map((l) => resolveDateLocale(l) as string);
   if (locale === 'fa' || locale.startsWith('fa-') || locale.startsWith('fa_')) {
     // Iran: Jalali (an explicit persian-calendar tag is kept as given).
@@ -173,6 +174,11 @@ export function formatTime(
   const d = toDate(value);
   if (!d) return '—';
   return fmt(d, options ?? { hour: '2-digit', minute: '2-digit' }, locale);
+}
+
+/** A moment in a list of any age: the time alone today, the day with it otherwise. */
+export function formatTimeOrDay(value: Date | string | number | null | undefined, now: Date | number = Date.now()): string {
+  return formatDate(value) === formatDate(now) ? formatTime(value) : formatDateTime(value);
 }
 
 /**
@@ -297,10 +303,17 @@ export function installLocalizedDateDefaults() {
   const DATE_DEFAULTS: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'numeric', day: 'numeric' };
   const TIME_DEFAULTS: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: 'numeric', second: 'numeric' };
 
+  // A call that names no part gets the method's own ones, whatever else it
+  // asks for (a zone, a 24-hour clock), as the language's methods do.
+  const DATE_PARTS = ['weekday', 'year', 'month', 'day'];
+  const TIME_PARTS = ['dayPeriod', 'hour', 'minute', 'second', 'fractionalSecondDigits'];
+
   const patch = (
     method: 'toLocaleDateString' | 'toLocaleTimeString' | 'toLocaleString',
+    parts: string[],
     defaults: Intl.DateTimeFormatOptions,
   ) => {
+    const named = [...parts, 'dateStyle', 'timeStyle'] as Array<keyof Intl.DateTimeFormatOptions>;
     const original = Date.prototype[method];
     Date.prototype[method] = function (
       this: Date,
@@ -309,14 +322,15 @@ export function installLocalizedDateDefaults() {
     ) {
       if (Number.isNaN(this.getTime())) return original.call(this, locales, options);
       try {
-        return new Intl.DateTimeFormat(locales, options ?? defaults).format(this);
+        const asked = named.some((part) => options?.[part] !== undefined) ? options : { ...options, ...defaults };
+        return new Intl.DateTimeFormat(locales, asked).format(this);
       } catch {
         return original.call(this, locales, options);
       }
     };
   };
 
-  patch('toLocaleDateString', DATE_DEFAULTS);
-  patch('toLocaleTimeString', TIME_DEFAULTS);
-  patch('toLocaleString', { ...DATE_DEFAULTS, ...TIME_DEFAULTS });
+  patch('toLocaleDateString', DATE_PARTS, DATE_DEFAULTS);
+  patch('toLocaleTimeString', TIME_PARTS, TIME_DEFAULTS);
+  patch('toLocaleString', [...DATE_PARTS, ...TIME_PARTS], { ...DATE_DEFAULTS, ...TIME_DEFAULTS });
 }

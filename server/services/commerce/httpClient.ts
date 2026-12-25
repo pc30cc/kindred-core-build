@@ -11,7 +11,11 @@ import { StoreAnswerError } from './storeAnswer.js';
 const CONNECT_TIMEOUT_MS = 4_000;
 const TOTAL_TIMEOUT_MS = 8_000;
 const MAX_RESPONSE_BYTES = 512 * 1024;
+/** The ceilings of a `bulk` request. */
+const BULK_TIMEOUT_MS = 30_000;
+const BULK_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_RETRIES = 1; // idempotent GET-shaped reads only
+const RETRY_PAUSE_MS = 250;
 
 export interface CommerceHttpRequest {
   url: string;
@@ -22,13 +26,21 @@ export interface CommerceHttpRequest {
   /** Only GET-shaped reads may be retried — never a mutating call. */
   retryable?: boolean;
   /**
-   * Per-request wall-clock budget. Defaults to TOTAL_TIMEOUT_MS; a caller
-   * working inside a turn deadline (the WHMCS connector) passes what is left
-   * of it, so one slow origin can never outlive the turn.
+   * Wall-clock budget of the call, a second try included. Without it each try
+   * has TOTAL_TIMEOUT_MS; a caller working inside a turn deadline (every
+   * connector) passes what is left of it, so one slow origin can never outlive
+   * the turn.
    */
   timeoutMs?: number;
   /** Response size cap. Defaults to MAX_RESPONSE_BYTES. */
   maxResponseBytes?: number;
+  /**
+   * A read of the background sync, which nobody waits for: a page of the
+   * catalogue export carries fifty products with all their variants, more than
+   * the answer to a visitor's question may bring or take. Raises both limits
+   * to the BULK_* ceilings; without it no caller can pass the ordinary ones.
+   */
+  bulk?: boolean;
 }
 
 export interface CommerceHttpResponse {
@@ -49,8 +61,10 @@ async function fetchOnce(req: CommerceHttpRequest): Promise<CommerceHttpResponse
   }
 
   const controller = new AbortController();
-  const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? TOTAL_TIMEOUT_MS, TOTAL_TIMEOUT_MS));
-  const maxBytes = Math.max(1, Math.min(req.maxResponseBytes ?? MAX_RESPONSE_BYTES, MAX_RESPONSE_BYTES));
+  const timeoutCeiling = req.bulk ? BULK_TIMEOUT_MS : TOTAL_TIMEOUT_MS;
+  const bytesCeiling = req.bulk ? BULK_MAX_RESPONSE_BYTES : MAX_RESPONSE_BYTES;
+  const timeoutMs = Math.max(1, Math.min(req.timeoutMs ?? timeoutCeiling, timeoutCeiling));
+  const maxBytes = Math.max(1, Math.min(req.maxResponseBytes ?? bytesCeiling, bytesCeiling));
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(req.url, {
@@ -110,16 +124,18 @@ export async function commerceHttpRequest(req: CommerceHttpRequest): Promise<Com
   // deadline-bounded retry for its idempotent signed POST reads, because a
   // retried POST must carry a FRESH nonce and signature, which only it can mint.
   const attempts = req.retryable && req.method === 'GET' ? MAX_RETRIES + 1 : 1;
+  const deadline = req.timeoutMs === undefined ? Infinity : Date.now() + req.timeoutMs;
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      return await fetchOnce(req);
+      return await fetchOnce(i === 0 ? req : { ...req, timeoutMs: deadline - Date.now() });
     } catch (err) {
       lastErr = err;
-      // Only retry a genuinely retryable transport failure, never a 4xx-shaped
-      // application error (those already threw as commerce_invalid_response).
-      if (i < attempts - 1 && err instanceof CommerceError && err.code === 'commerce_live_unavailable') {
-        await new Promise((r) => setTimeout(r, 250));
+      // Only retry a genuinely retryable transport failure, never an answer,
+      // whatever it was: a 4xx-shaped application error or an error page.
+      const timeLeft = deadline - Date.now() > RETRY_PAUSE_MS;
+      if (i < attempts - 1 && timeLeft && err instanceof CommerceError && !(err instanceof StoreAnswerError) && err.code === 'commerce_live_unavailable') {
+        await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
         continue;
       }
       throw err;

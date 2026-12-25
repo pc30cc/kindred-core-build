@@ -1,10 +1,11 @@
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { DirectionProvider } from '@radix-ui/react-direction';
 import { isNativePlatform } from '@/lib/native';
 
 import type { Locale, Direction } from './config';
 import { DEFAULT_LOCALE, LOCALE_CONFIG, DEFAULT_FALLBACK_CHAINS, LOCALE_CHOICE_KEY, LOCALE_STORAGE_KEY, getChosenLocale } from './config';
 import en, { type TranslationKeys } from './locales/en';
+import { setMessagesNow } from './messagesNow';
 import { loadFontsForLocale } from '@/lib/fonts';
 import { installPersianDigits, uninstallPersianDigits } from '@/lib/persian-digits';
 import { installLocalizedDateDefaults, setAppDateLocale } from '@/lib/date';
@@ -69,6 +70,14 @@ interface I18nContextValue {
    * session is the browser's (getChosenLocale).
    */
   chosenLocale: Locale | null;
+  /**
+   * The language someone wrote to this person in (their invitation's): while
+   * they have picked none themselves, the page opens in it instead of the
+   * platform's default, if the panel offers it (usePanelLanguages). For this
+   * page's lifetime; it is not a pick and is never stored.
+   */
+  suggestedLocale: Locale | null;
+  suggestLocale: (locale: Locale | null) => void;
   t: (key: TranslationKey, params?: Record<string, string | number>) => string;
   isLoading: boolean;
 }
@@ -78,6 +87,8 @@ const i18nFallbackContext: I18nContextValue = {
   dir: LOCALE_CONFIG[DEFAULT_LOCALE].dir,
   setLocale: () => {},
   chosenLocale: null,
+  suggestedLocale: null,
+  suggestLocale: () => {},
   t: (key) => key,
   isLoading: false,
 };
@@ -141,11 +152,19 @@ interface I18nProviderProps {
 }
 
 export function I18nProvider({ children, initialLocale: initialLocaleProp, initialTranslations }: I18nProviderProps) {
-  const initialLocale = initialLocaleProp ?? getStoredLocale();
-  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const [initialLocale] = useState<Locale>(() => initialLocaleProp ?? getStoredLocale());
+  // The language on screen and its words, changed together: a switch keeps
+  // the page (a call, a half-written reply, an unsaved form) in the language
+  // it has until the new one's words are here.
+  const [{ locale, translations }, setShown] = useState<{ locale: Locale; translations: TranslationKeys }>(
+    () => ({ locale: initialLocale, translations: initialTranslations ?? en }),
+  );
   const [chosenLocale, setChosenLocale] = useState<Locale | null>(null);
-  const [translations, setTranslations] = useState<TranslationKeys>(initialTranslations ?? en);
+  const [suggestedLocale, suggestLocale] = useState<Locale | null>(null);
   const [fallbackTranslations] = useState<TranslationKeys>(en);
+  // Before the page's own effects run: one of them may already show a toast.
+  useLayoutEffect(() => setMessagesNow(translations), [translations]);
+  // Only until the first words are here, never for a switch.
   const [isLoading, setIsLoading] = useState(!initialTranslations && initialLocale !== 'en');
 
   const dir = LOCALE_CONFIG[locale].dir;
@@ -173,19 +192,25 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
   // (two switches in a row, the slower chunk last) is dropped, never shown
   // with the newer language's direction.
   const requestedLocale = useRef(initialLocale);
+  const onItsWay = useRef(false);
 
   const loadLocale = useCallback(async (newLocale: Locale) => {
+    // Every reader of the panel's languages asks for the same switch.
+    if (onItsWay.current && requestedLocale.current === newLocale) return;
     requestedLocale.current = newLocale;
-    setIsLoading(true);
+    onItsWay.current = true;
     const messages = await loadLocaleMessages(newLocale);
     if (requestedLocale.current !== newLocale) return;
-    setTranslations(messages);
+    onItsWay.current = false;
+    // Before the render that shows it: dates are written while it runs.
+    setAppDateLocale(newLocale);
+    setShown({ locale: newLocale, translations: messages });
     setIsLoading(false);
   }, []);
 
   const setLocale = useCallback((newLocale: Locale, options?: SetLocaleOptions) => {
     const remember = options?.remember !== false;
-    setLocaleState(newLocale);
+    void loadLocale(newLocale);
     // In memory too: a pick the browser cannot store (storage full or
     // blocked) still holds for this session.
     setChosenLocale(remember ? newLocale : null);
@@ -198,18 +223,13 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
     } catch {
       /* storage unavailable: the switch still applies to this page */
     }
-  }, []);
+  }, [loadLocale]);
 
+  // The first language, when the page did not come with its words.
   useEffect(() => {
-    if (initialTranslations && locale === initialLocale) {
-      requestedLocale.current = locale;
-      setTranslations(initialTranslations);
-      setIsLoading(false);
-      return;
-    }
-
-    void loadLocale(locale);
-  }, [initialLocale, initialTranslations, loadLocale, locale]);
+    if (isLoading) void loadLocale(requestedLocale.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
+  }, []);
 
   // The platform's brand in text (src/lib/brand.ts): the Iranian edition's
   // fixed WebYar strings, or the International platform's own name. A change
@@ -217,7 +237,14 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
   const brandVersion = useBrandVersion();
 
   const t = useCallback((key: TranslationKey, params?: Record<string, string | number>): string => {
-    let value = getNestedValue(translations as unknown as Record<string, unknown>, key);
+    let value: string = key;
+    // One of something has its own words where the language gives it some (`<key>_one`).
+    if (params && Number(params.count) === 1) {
+      const one = `${key}_one`;
+      const own = getNestedValue(translations as unknown as Record<string, unknown>, one);
+      if (own !== one) value = own;
+    }
+    if (value === key) value = getNestedValue(translations as unknown as Record<string, unknown>, key);
     if (value === key) {
       value = getNestedValue(fallbackTranslations as unknown as Record<string, unknown>, key);
     }
@@ -232,13 +259,13 @@ export function I18nProvider({ children, initialLocale: initialLocaleProp, initi
     // eslint-disable-next-line react-hooks/exhaustive-deps -- brandVersion invalidates the brand tokens
   }, [translations, fallbackTranslations, locale, brandVersion]);
 
-  // Block rendering until translations are loaded to prevent flash
+  // Nothing is drawn before the first words are here, to prevent a flash
   if (isLoading) {
     return null;
   }
 
   return (
-    <I18nContext.Provider value={{ locale, dir, setLocale, chosenLocale, t, isLoading }}>
+    <I18nContext.Provider value={{ locale, dir, setLocale, chosenLocale, suggestedLocale, suggestLocale, t, isLoading }}>
       <DirectionProvider dir={dir}>{children}</DirectionProvider>
     </I18nContext.Provider>
   );

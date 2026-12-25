@@ -21,7 +21,7 @@ import type { ServerConfig } from '../../config.js';
 import type { Edition } from '../../../shared/edition.js';
 import { NATIVE_APP_BRANDS, pointsAtWebyar } from '../../../shared/nativeAppBrands.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
-import { editionSettingsRow } from '../editionSettings.js';
+import { EDITION_SETTINGS_RETRY_MS, editionSettingsRow } from '../editionSettings.js';
 
 export type DesktopUpdateChannel = 'stable' | 'beta';
 
@@ -101,15 +101,20 @@ export async function loadDesktopAppSettings(config: ServerConfig): Promise<Desk
 
   // While the edition cannot be told, neither can its row: the defaults.
   let value = desktopAppDefaults(edition);
+  let ts = now;
   if (edition) {
     try {
       const { data, error } = await editionSettingsRow(config, 'desktop_app_settings', edition);
-      if (!error && data) value = desktopSettingsForEdition(normalize(data as Record<string, unknown>), edition);
+      if (error) throw new Error(error.message);
+      if (data) value = desktopSettingsForEdition(normalize(data as Record<string, unknown>), edition);
     } catch {
-      // A deployment that has not applied migration 207 yet still boots.
+      // The row last read stays in force, and is read again soon. With none
+      // read (a deployment without migration 207 yet) it is the defaults.
+      if (cache && cache.edition === edition) value = cache.value;
+      ts = now - CACHE_TTL_MS + EDITION_SETTINGS_RETRY_MS;
     }
   }
-  cache = { edition, value, ts: now };
+  cache = { edition, value, ts };
   return value;
 }
 
@@ -136,8 +141,9 @@ export function desktopInsertDefaults(edition: Edition): Partial<DesktopAppSetti
  * unknown one) gets them untouched. In the International edition the RESPOK
  * app is served nothing of WebYar's: a feed that still points at WebYar (a
  * database cloned from WebYar's, or the default) becomes RESPOK's, and a
- * download link or release notes naming WebYar are dropped. Saving the
- * Super Admin page then stores the clean values.
+ * download link or release notes naming WebYar are dropped. The row itself
+ * keeps its value until that field is saved: the Super Admin page sends only
+ * what was changed.
  */
 export function desktopSettingsForEdition(s: DesktopAppSettings, edition: Edition | null): DesktopAppSettings {
   if (edition !== 'international') return s;

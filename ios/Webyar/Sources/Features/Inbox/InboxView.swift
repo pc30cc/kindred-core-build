@@ -125,7 +125,11 @@ struct InboxView: View {
             // inbox is the tab on screen, then kept current by the operator's
             // own team channel, with a slow poll underneath.
             .task(id: "\(workspaceID ?? "-")|\(appState.colleaguesVisible)|\(isSelectedTab)") {
-                guard appState.colleaguesVisible, isSelectedTab else { return }
+                guard appState.colleaguesVisible, isSelectedTab else {
+                    // Left the last workspace: its colleagues go as well.
+                    if workspaceID == nil { await colleagues.load(workspaceID: nil, appState: appState) }
+                    return
+                }
                 await colleagues.load(workspaceID: workspaceID, appState: appState)
                 await colleagues.listen(workspaceID: workspaceID)
             }
@@ -136,7 +140,7 @@ struct InboxView: View {
             .task(id: "\(workspaceID ?? "-")|\(appState.emailInboxVisible)") {
                 email.language = language
                 email.onUnauthorized = { [appState] in await appState.handleUnauthorized() }
-                guard appState.emailInboxVisible else { return }
+                guard appState.emailInboxVisible || workspaceID == nil else { return }
                 await email.track(workspaceID)
             }
             .task(id: "\(workspaceID ?? "-")|\(appState.emailInboxVisible)|\(scenePhase == .active)") {
@@ -199,7 +203,7 @@ struct InboxView: View {
     /// Changes when a notification asks for somewhere, and when the list it
     /// would have to be found in has settled.
     private var pendingOpenKey: String {
-        "\(push.pendingOpen?.key ?? "-")|\(content.isSettled)|\(appState.workspaces.count)|\(appState.planResolved)"
+        "\(push.pendingOpen?.key ?? "-")|\(content.isSettled)|\(appState.workspaces.map(\.id))|\(appState.workspacesConfirmed)|\(appState.planResolved)"
     }
 
     /// What the list can show for the workspace on screen — never another's.
@@ -215,7 +219,12 @@ struct InboxView: View {
     /// phone, and only then is that one conversation asked for — never every
     /// queue in turn. If the server no longer shows it to this operator, the
     /// inbox is still the right place to be left, which beats a dead end or a
-    /// blank screen.
+    /// blank screen. `couldNotOpen` then has a reply that did not go said there.
+    ///
+    /// The target is taken only once its screen is known. Taking it changes
+    /// `pendingOpenKey`, and SwiftUI then cancels the very task this runs in:
+    /// a lookup still waiting for the server would come back empty, and the
+    /// tap would open nothing.
     private func openPendingTarget() async {
         // A support reply opens in Settings (`MainTabView`), whatever
         // workspace is open: never a reason to switch one here.
@@ -223,20 +232,25 @@ struct InboxView: View {
 
         if appState.selectedWorkspace?.id != target.workspaceID {
             // A tap that launched the app arrives before the workspace list
-            // does. An empty list is "not known yet", not "not yours": wait
-            // for it — the key counts the workspaces, so this runs again the
-            // moment they land.
-            guard !appState.workspaces.isEmpty else { return }
-            guard let workspace = appState.workspaces.first(where: { $0.id == target.workspaceID }) else {
-                // The list is in and this workspace is not on it — the
-                // operator was removed from it since. The inbox is where
-                // they are left.
-                _ = push.takePendingOpen()
+            // does. An empty list, or this phone's saved copy of it, is "not
+            // known yet", not "not yours": wait for the server's — the key
+            // names the workspaces, so this runs again the moment they land.
+            if let workspace = appState.workspaces.first(where: { $0.id == target.workspaceID }) {
+                appState.select(workspace)
+                // The list reloads on the workspace change; nothing to push at
+                // yet. The key includes whether it has settled, so this runs again.
                 return
             }
-            appState.select(workspace)
-            // The list reloads on the workspace change; nothing to push at
-            // yet. The key includes whether it has settled, so this runs again.
+            guard appState.workspacesConfirmed else { return }
+            // Not on the list as last read: the operator joined it since, or
+            // was removed from it. Asked once, in a task of its own: the list
+            // landing changes the key, which ends this run, and the read
+            // still has the plan to bring.
+            await Task { await appState.loadWorkspaces() }.value
+            guard !appState.workspaces.contains(where: { $0.id == target.workspaceID }) else { return }
+            // Not theirs, or not to be learned now. The inbox is where they
+            // are left.
+            if take(target) { push.couldNotOpen(target) }
             return
         }
 
@@ -256,38 +270,45 @@ struct InboxView: View {
         case .conversation, .support:
             break
         }
-        _ = push.takePendingOpen()
 
         switch target {
         case .conversation(_, let conversationID):
-            // The banner was about the thread already on screen.
-            guard push.viewing != conversationID else { return }
             let found: Conversation?
             if let listed = model.conversation(id: conversationID) {
                 found = listed
             } else {
                 found = await SyncCoordinator.shared.conversation(id: conversationID, workspaceID: workspaceID)
             }
-            guard let conversation = found, conversation.workspaceId == appState.selectedWorkspace?.id else { return }
+            // The banner was about the thread already on screen: nothing to open.
+            guard take(target), push.viewing != conversationID else { return }
+            guard let conversation = found, conversation.workspaceId == appState.selectedWorkspace?.id else {
+                push.couldNotOpen(target)
+                return
+            }
             path.append(conversation)
 
         case .colleague(_, let peerID):
-            guard appState.colleaguesVisible, push.viewingColleague != peerID else { return }
             let found: Colleague?
-            if let known = colleagues.state.value?.first(where: { $0.userId == peerID }) {
+            if !appState.colleaguesVisible {
+                found = nil
+            } else if let known = colleagues.state.value?.first(where: { $0.userId == peerID }) {
                 found = known
             } else {
                 found = try? await Backend.current.colleagues(workspaceID: workspaceID)
                     .colleagues.first { $0.userId == peerID }
             }
-            guard let colleague = found, appState.selectedWorkspace?.id == workspaceID else { return }
+            guard take(target), push.viewingColleague != peerID else { return }
+            guard let colleague = found, appState.selectedWorkspace?.id == workspaceID else {
+                push.couldNotOpen(target)
+                return
+            }
             path.append(colleague)
 
         case .email(_, let threadID, let provider):
             // The thread reads itself: the mailbox under it, so Back lands
             // there, and the thread over it — both the mailbox the
             // notification names, where the thread is to be found.
-            guard appState.emailInboxVisible, push.viewingEmailThread != threadID else { return }
+            guard take(target), appState.emailInboxVisible, push.viewingEmailThread != threadID else { return }
             path.append(provider.map(InboxRoute.emailMailbox) ?? InboxRoute.email)
             path.append(InboxRoute.emailThread(EmailThreadRef(id: threadID, provider: provider)))
 
@@ -295,6 +316,16 @@ struct InboxView: View {
             // Never reached: taken by `MainTabView` before the inbox looks.
             break
         }
+    }
+
+    /// Takes the target this run was about, for the screen that opens right
+    /// after. False when the run was cancelled or a newer tap replaced the
+    /// target while it was being looked for: it is then left for the run that
+    /// follows.
+    private func take(_ target: PushTarget) -> Bool {
+        guard !Task.isCancelled, push.pendingOpen == target else { return false }
+        _ = push.takePendingOpen()
+        return true
     }
 
     /// Any change to this reloads the list: switching filter, switching
@@ -775,6 +806,28 @@ struct ConversationRow: View {
         )
     }
 
+    /// "You" is the signed-in operator alone; a colleague's file is named as
+    /// theirs, as the web panel's list names it.
+    private var sentByMe: Bool {
+        guard let last = conversation.lastMessage, last.senderType == "agent",
+              let sender = last.senderID, let currentUserID else { return false }
+        return sender == currentUserID
+    }
+
+    /// Who wrote the last message. The server names its own team only: a
+    /// visitor's name is the contact's.
+    private var senderName: String? {
+        switch conversation.lastMessage?.senderType {
+        case "agent":
+            let name = (conversation.lastMessage?.senderName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? Str.teamCallColleague(language) : name
+        case "ai", "bot":
+            return Str.aiReply(language)
+        default:
+            return conversation.contact?.name
+        }
+    }
+
     /// The one line under the name.
     ///
     /// Three things can be there, in this order. A system notice is rebuilt
@@ -793,8 +846,8 @@ struct ConversationRow: View {
            Format.preview(last?.body).isEmpty {
             return SystemMessage.attachmentPreview(
                 kind: kind,
-                isMe: last?.senderType == "agent",
-                name: last?.senderName ?? conversation.contact?.name,
+                isMe: sentByMe,
+                name: senderName,
                 language: language
             )
         }

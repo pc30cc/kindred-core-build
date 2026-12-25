@@ -4,11 +4,11 @@
  * mirroring usePrivacyJobs.ts's polling pattern, and stops automatically once
  * the crawl reaches a terminal state.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import {
-  listSeoSites, getSeoLimits, getLatestCrawl, listCrawlHistory, startCrawl, getCrawl,
+  listSeoSites, getSeoLimits, getLatestCrawl, listCrawlHistory, startCrawl,
   cancelCrawl, listCrawlPages, listCrawlIssues, listIssueAffectedUrls, listCrawlLinks,
-  listCrawlSitemaps, compareCrawl, TERMINAL_SEO_STATUSES, type SeoCrawl,
+  listCrawlSitemaps, compareCrawl, SeoApiError, TERMINAL_SEO_STATUSES, type SeoCrawl,
   getBacklinksLimits, getLatestBacklinkScan, listBacklinkScanHistory, startBacklinkScan,
   getBacklinkScan, cancelBacklinkScan, listBacklinks, type SeoBacklinkScan,
   getKeywordsLimits, getLatestKeywordRun, listKeywordRunHistory, startKeywordRun,
@@ -16,8 +16,8 @@ import {
   getRankTrackingLimits, listTrackedKeywords, addTrackedKeyword, removeTrackedKeyword, listRankChecks, checkTrackedKeywordNow,
   getRankTrackingOverview, getRankTrackingLandscape, getRankTrackingCompetitors,
   getPerformanceLimits, getLatestPerformanceAudit, startPerformanceAudit, listPerformanceResults,
-  type SeoPerformanceAudit,
-  getGscLimits, getGscConnection, startGscOAuth, disconnectGsc, listGscProperties,
+  type SeoPerformanceAudit, type SeoTrackedKeyword,
+  getGscLimits, getGscConnection, startGscOAuth, completeGscOAuth, disconnectGsc, listGscProperties,
   listGscAvailableSites, linkGscProperty, unlinkGscProperty, setPrimaryGscProperty,
   queryGscSearchAnalytics, type SeoGscDimension,
   getExplorerLimits, getExplorerHistory,
@@ -57,24 +57,16 @@ export function useLatestCrawl(workspaceId?: string, siteId?: string) {
   });
 }
 
-export function useCrawl(workspaceId?: string, crawlId?: string) {
-  return useQuery({
-    queryKey: ['seo-crawl', workspaceId, crawlId],
-    queryFn: () => getCrawl(workspaceId!, crawlId!),
-    enabled: !!workspaceId && !!crawlId,
-    refetchInterval: (q) => {
-      const data = q.state.data as { crawl: SeoCrawl } | undefined;
-      if (!data?.crawl) return 4000;
-      return TERMINAL_SEO_STATUSES.has(data.crawl.status) ? false : 4000;
-    },
-  });
-}
-
 export function useCrawlHistory(workspaceId?: string, siteId?: string, limit = 20, offset = 0) {
   return useQuery({
     queryKey: ['seo-crawl-history', workspaceId, siteId, limit, offset],
     queryFn: () => listCrawlHistory(workspaceId!, siteId!, { limit, offset }),
     enabled: !!workspaceId && !!siteId,
+    // The page stays on the list while a crawl runs: its row is read until it ends.
+    refetchInterval: (q) => {
+      const data = q.state.data as { crawls: SeoCrawl[] } | undefined;
+      return data?.crawls.some((c) => !TERMINAL_SEO_STATUSES.has(c.status)) ? 4000 : false;
+    },
   });
 }
 
@@ -93,9 +85,9 @@ export function useCancelCrawl(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (crawlId: string) => cancelCrawl(workspaceId, crawlId),
-    onSuccess: (_data, crawlId) => {
-      qc.invalidateQueries({ queryKey: ['seo-crawl', workspaceId, crawlId] });
+    onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['seo-latest-crawl', workspaceId] });
+      qc.invalidateQueries({ queryKey: ['seo-crawl-history', workspaceId] });
     },
   });
 }
@@ -116,17 +108,20 @@ export function useCrawlIssues(workspaceId?: string, crawlId?: string, filters: 
   });
 }
 
-export function useIssueAffectedUrls(
-  workspaceId?: string,
-  crawlId?: string,
-  issueId?: string,
-  opts: { limit?: number; offset?: number } = {},
-) {
-  return useQuery({
-    queryKey: ['seo-issue-pages', workspaceId, crawlId, issueId, opts],
-    queryFn: () => listIssueAffectedUrls(workspaceId!, crawlId!, issueId!, opts),
+/** Rows the server returns per read of an issue's addresses, at most. */
+const AFFECTED_URLS_PAGE = 200;
+
+/** The addresses an issue concerns, page after page. */
+export function useIssueAffectedUrls(workspaceId?: string, crawlId?: string, issueId?: string) {
+  return useInfiniteQuery({
+    queryKey: ['seo-issue-pages', workspaceId, crawlId, issueId],
+    queryFn: ({ pageParam }) => listIssueAffectedUrls(workspaceId!, crawlId!, issueId!, { limit: AFFECTED_URLS_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const read = pages.reduce((n, p) => n + p.urls.length, 0);
+      return last.urls.length > 0 && read < last.total ? read : undefined;
+    },
     enabled: !!workspaceId && !!crawlId && !!issueId,
-    placeholderData: (prev) => prev,
   });
 }
 
@@ -288,10 +283,23 @@ export function useRankTrackingLimits(workspaceId?: string) {
   });
 }
 
+/** Rows the server returns per read of the watchlist, at most. */
+const TRACKED_KEYWORDS_PAGE = 500;
+
+/** The whole watchlist: its count, its figures and its "remove" cover every keyword the plan counts. */
+async function readAllTrackedKeywords(workspaceId: string, siteId: string) {
+  const byId = new Map<string, SeoTrackedKeyword>();
+  for (let offset = 0; ; offset += TRACKED_KEYWORDS_PAGE) {
+    const page = await listTrackedKeywords(workspaceId, siteId, { limit: TRACKED_KEYWORDS_PAGE, offset });
+    for (const row of page.keywords) byId.set(row.id, row);
+    if (page.keywords.length < TRACKED_KEYWORDS_PAGE) return { keywords: [...byId.values()], total: byId.size };
+  }
+}
+
 export function useTrackedKeywords(workspaceId?: string, siteId?: string) {
   return useQuery({
     queryKey: ['seo-tracked-keywords', workspaceId, siteId],
-    queryFn: () => listTrackedKeywords(workspaceId!, siteId!),
+    queryFn: () => readAllTrackedKeywords(workspaceId!, siteId!),
     enabled: !!workspaceId && !!siteId,
   });
 }
@@ -403,6 +411,27 @@ export function usePerformanceResults(workspaceId?: string, auditId?: string) {
 
 // ─── SEO GSC Insights ─────────────────────────────────────────────────────
 
+/** Google (or our record) no longer takes the connection the page was drawn with. */
+const CONNECTION_REFUSED = new Set(['gsc_token_revoked', 'gsc_auth_failed', 'gsc_not_connected']);
+
+/**
+ * Has the page read the connection again after a refusal of the connection
+ * itself, so that it offers to connect anew. The linked properties stay.
+ */
+function rereadGscConnection(qc: QueryClient, workspaceId: string | undefined, err: unknown) {
+  if (err instanceof SeoApiError && CONNECTION_REFUSED.has(err.code)) {
+    void qc.invalidateQueries({ queryKey: ['seo-gsc-connection', workspaceId] });
+  }
+}
+
+function useGscRead(workspaceId: string | undefined) {
+  const qc = useQueryClient();
+  return <T,>(read: () => Promise<T>) => () => read().catch((err: unknown): never => {
+    rereadGscConnection(qc, workspaceId, err);
+    throw err;
+  });
+}
+
 export function useGscLimits(workspaceId?: string) {
   return useQuery({
     queryKey: ['seo-gsc-limits', workspaceId],
@@ -422,6 +451,18 @@ export function useGscConnection(workspaceId?: string) {
 export function useStartGscOAuth(workspaceId: string) {
   return useMutation({
     mutationFn: () => startGscOAuth(workspaceId),
+  });
+}
+
+export function useCompleteGscOAuth(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ state, code }: { state: string; code: string }) => completeGscOAuth(workspaceId, state, code),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['seo-gsc-available-sites', workspaceId] });
+      qc.invalidateQueries({ queryKey: ['seo-gsc-properties', workspaceId] });
+      return qc.invalidateQueries({ queryKey: ['seo-gsc-connection', workspaceId] });
+    },
   });
 }
 
@@ -445,9 +486,10 @@ export function useGscProperties(workspaceId?: string) {
 }
 
 export function useGscAvailableSites(workspaceId?: string, enabled = true) {
+  const gscRead = useGscRead(workspaceId);
   return useQuery({
     queryKey: ['seo-gsc-available-sites', workspaceId],
-    queryFn: () => listGscAvailableSites(workspaceId!),
+    queryFn: gscRead(() => listGscAvailableSites(workspaceId!)),
     enabled: !!workspaceId && enabled,
   });
 }
@@ -455,10 +497,11 @@ export function useGscAvailableSites(workspaceId?: string, enabled = true) {
 export function useLinkGscProperty(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ siteUrl, websiteId }: { siteUrl: string; websiteId?: string }) => linkGscProperty(workspaceId, siteUrl, websiteId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['seo-gsc-properties', workspaceId] });
-    },
+    mutationFn: ({ siteUrl, websiteId, replacePropertyId }: { siteUrl: string; websiteId?: string; replacePropertyId?: string }) =>
+      linkGscProperty(workspaceId, siteUrl, websiteId, replacePropertyId),
+    // Awaited: whoever linked it can show it at once.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['seo-gsc-properties', workspaceId] }),
+    onError: (err) => rereadGscConnection(qc, workspaceId, err),
   });
 }
 
@@ -617,9 +660,10 @@ export function useGscSearchAnalytics(
   propertyId: string | undefined,
   params: { startDate: string; endDate: string; dimensions: SeoGscDimension[]; rowLimit?: number },
 ) {
+  const gscRead = useGscRead(workspaceId);
   return useQuery({
     queryKey: ['seo-gsc-search-analytics', workspaceId, propertyId, params.startDate, params.endDate, params.dimensions.join(','), params.rowLimit],
-    queryFn: () => queryGscSearchAnalytics(workspaceId!, propertyId!, params),
+    queryFn: gscRead(() => queryGscSearchAnalytics(workspaceId!, propertyId!, params)),
     enabled: !!workspaceId && !!propertyId,
   });
 }

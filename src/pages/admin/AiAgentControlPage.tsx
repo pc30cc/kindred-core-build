@@ -7,7 +7,7 @@
  * endpoints is enforced by the advanced-tools guard in
  * server/routes/ai-agent/index.ts (Super Admin only).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Loader2, Save, Power, ShieldAlert, Sparkles, Wrench, Rocket, Bot, ToggleRight, Building2, AlertTriangle, BarChart3, ArrowUpRight } from 'lucide-react';
@@ -15,12 +15,13 @@ import { AdminPageHeader, AdminPanel, StatTile as FigureTile, StatusPill } from 
 import { Card } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
-import { Input } from '@/components/ui/input';
+import { NumberInput } from '@/components/admin/settings/NumberInput';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { aiAgentApi, type PlatformAiAgentSettings } from '@/lib/ai-agent-api';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { useTranslation } from '@/i18n';
 import { useEdition } from '@/hooks/useEdition';
 import { formatToman } from '@/lib/money';
@@ -66,21 +67,21 @@ export default function AiAgentControlPage() {
     staleTime: 30_000,
   });
 
-  useEffect(() => {
-    setDraft({});
-  }, [data?.settings.id, data?.settings.updated_at]);
-
   const merged: PlatformAiAgentSettings | null = useMemo(() => {
     if (!data?.settings) return null;
     return { ...data.settings, ...draft } as PlatformAiAgentSettings;
   }, [data?.settings, draft]);
+  useUnsavedChanges(!!data?.settings
+    && (Object.keys(draft) as (keyof PlatformAiAgentSettings)[]).some((k) => !sameInput(draft[k], data.settings[k])));
 
   const update = useMutation({
     mutationFn: (patch: Patch) => aiAgentApi.updatePlatformSettings(patch),
-    onSuccess: () => {
+    onSuccess: (saved, sent) => {
+      qc.setQueryData(['admin-ai-agent-platform-settings'], { settings: saved.settings });
       qc.invalidateQueries({ queryKey: ['admin-ai-agent-platform-settings'] });
       qc.invalidateQueries({ queryKey: ['ai-agent-capabilities'] });
-      setDraft({});
+      // Only what was sent is saved: a change made meanwhile waits for its own save.
+      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k, v]) => v !== sent[k as keyof Patch])) as Patch);
       toast({ title: t('admin.aiAgentControl.saved'), description: t('admin.aiAgentControl.savedDescription') });
     },
     onError: (e: unknown) => {
@@ -204,13 +205,11 @@ export default function AiAgentControlPage() {
         </div>
         <div className="mt-4 space-y-1.5">
           <Label className="text-sm font-medium">{t('admin.aiAgentControl.customer.maxNavItems')}</Label>
-          <Input
+          <NumberInput
             className="sm:w-40"
-            type="number"
-            min={1}
-            max={20}
+            min={1} max={20}
             value={merged.max_customer_visible_nav_items}
-            onChange={(e) => set('max_customer_visible_nav_items', Math.max(1, Math.min(20, parseInt(e.target.value) || 1)))}
+            onNumber={(n) => set('max_customer_visible_nav_items', n)}
           />
         </div>
       </AdminPanel>
@@ -262,42 +261,50 @@ export default function AiAgentControlPage() {
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <NumberField label={t('admin.aiAgentControl.proactive.maxPerSessionCeiling')}>
-            <Input
-              type="number" min={0} max={20}
+            <NumberInput
+              min={0} max={20}
               value={merged.ai_proactive_max_per_session_ceiling}
-              onChange={(e) => set('ai_proactive_max_per_session_ceiling', Math.max(0, Math.min(20, parseInt(e.target.value) || 0)))}
+              onNumber={(n) => set('ai_proactive_max_per_session_ceiling', n)}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
           </NumberField>
           <NumberField label={t('admin.aiAgentControl.proactive.minCooldownCeiling')}>
-            <Input
-              type="number" min={0}
+            <NumberInput
+              min={0}
               value={merged.ai_proactive_min_cooldown_seconds_ceiling}
-              onChange={(e) => set('ai_proactive_min_cooldown_seconds_ceiling', Math.max(0, parseInt(e.target.value) || 0))}
+              onNumber={(n) => set('ai_proactive_min_cooldown_seconds_ceiling', n)}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
           </NumberField>
           <NumberField label={t('admin.aiAgentControl.proactive.maxEvalsPerSessionCeiling')}>
-            <Input
-              type="number" min={0}
+            <NumberInput
+              min={0}
               value={merged.ai_proactive_max_evaluations_per_session_ceiling}
-              onChange={(e) => set('ai_proactive_max_evaluations_per_session_ceiling', Math.max(0, parseInt(e.target.value) || 0))}
+              onNumber={(n) => set('ai_proactive_max_evaluations_per_session_ceiling', n)}
+              disabled={!merged.ai_proactive_nudge_enabled}
+            />
+          </NumberField>
+          <NumberField label={t('admin.aiAgentControl.proactive.maxEvalsPerDayCeiling')}>
+            <NumberInput
+              min={0}
+              value={merged.ai_proactive_max_evaluations_per_day_ceiling}
+              onNumber={(n) => set('ai_proactive_max_evaluations_per_day_ceiling', n)}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
           </NumberField>
           <NumberField label={t('admin.aiAgentControl.proactive.maxMessageLength')}>
-            <Input
-              type="number" min={40} max={600}
+            <NumberInput
+              min={40} max={600}
               value={merged.ai_proactive_max_message_length}
-              onChange={(e) => set('ai_proactive_max_message_length', Math.max(40, Math.min(600, parseInt(e.target.value) || 40)))}
+              onNumber={(n) => set('ai_proactive_max_message_length', n)}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
           </NumberField>
           <NumberField label={t('admin.aiAgentControl.proactive.minConfidenceFloor')}>
-            <Input
-              type="number" min={0} max={1} step={0.05}
+            <NumberInput
+              min={0} max={1} step={0.05}
               value={merged.ai_proactive_min_confidence_floor}
-              onChange={(e) => set('ai_proactive_min_confidence_floor', Math.max(0, Math.min(1, parseFloat(e.target.value) || 0)))}
+              onNumber={(n) => set('ai_proactive_min_confidence_floor', n)}
               disabled={!merged.ai_proactive_nudge_enabled}
             />
           </NumberField>
@@ -315,7 +322,9 @@ export default function AiAgentControlPage() {
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.charge')} value={edition.isIran
                     // Stored Rial, read as Toman; one decimal so a few Rial do not read as 0.
                     ? formatToman(proactiveStats.aiUsage.chargeIrr, locale, { maximumFractionDigits: 1 })
-                    : edition.formatAmount(proactiveStats.aiUsage.chargeIrr, 'IRR')} />
+                    : typeof proactiveStats.aiUsage.chargeUsd === 'number'
+                      ? `$${proactiveStats.aiUsage.chargeUsd.toFixed(2)}`
+                      : edition.formatAmount(proactiveStats.aiUsage.chargeIrr, 'IRR')} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.evaluated24h')} value={proactiveStats.last24h.evaluated} />
                 <StatTile label={t('admin.aiAgentControl.proactive.stats.suppressed24h')} value={proactiveStats.last24h.suppressed} />
               </div>

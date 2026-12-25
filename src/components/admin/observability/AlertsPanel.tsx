@@ -19,6 +19,9 @@ import {
   type AlertRule,
 } from '@/lib/admin-alerts-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
+import { refusalText } from '@/lib/refusedFields';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
 
@@ -46,9 +49,17 @@ function RuleRow({ rule }: { rule: AlertRule }) {
     onError: (err: Error) => {
       toast({
         title: t('admin.observability.alerts.updateFailed' as TranslationKey),
-        description: err.message,
+        description: refusalText(err, t, t('settings.errors.generic'), {
+          warn_threshold: t('admin.observability.alerts.warnThreshold' as TranslationKey),
+          critical_threshold: t('admin.observability.alerts.criticalThreshold' as TranslationKey),
+          window_seconds: t('admin.observability.alerts.windowSeconds' as TranslationKey),
+        }),
         variant: 'destructive',
       });
+      // What was not saved does not stay in the fields.
+      setWarn(String(rule.warn_threshold));
+      setCritical(String(rule.critical_threshold));
+      setWindowSec(String(rule.window_seconds));
     },
   });
 
@@ -89,6 +100,8 @@ function RuleRow({ rule }: { rule: AlertRule }) {
             value={warn}
             onChange={(e) => setWarn(e.target.value)}
             onBlur={() => {
+              // An emptied field is not a threshold of zero: it goes back to the saved one.
+              if (!warn.trim()) { setWarn(String(rule.warn_threshold)); return; }
               const n = Number(warn);
               if (Number.isFinite(n) && n !== rule.warn_threshold) {
                 mut.mutate({ warn_threshold: n });
@@ -106,6 +119,7 @@ function RuleRow({ rule }: { rule: AlertRule }) {
             value={critical}
             onChange={(e) => setCritical(e.target.value)}
             onBlur={() => {
+              if (!critical.trim()) { setCritical(String(rule.critical_threshold)); return; }
               const n = Number(critical);
               if (Number.isFinite(n) && n !== rule.critical_threshold) {
                 mut.mutate({ critical_threshold: n });
@@ -124,6 +138,7 @@ function RuleRow({ rule }: { rule: AlertRule }) {
             value={windowSec}
             onChange={(e) => setWindowSec(e.target.value)}
             onBlur={() => {
+              if (!windowSec.trim()) { setWindowSec(String(rule.window_seconds)); return; }
               const n = parseInt(windowSec, 10);
               if (Number.isFinite(n) && n !== rule.window_seconds) {
                 mut.mutate({ window_seconds: n });
@@ -163,23 +178,32 @@ function WebhookConfigCard() {
     onError: (err: Error) =>
       toast({
         title: t('admin.observability.alerts.saveFailed' as TranslationKey),
-        description: err.message,
+        description: refusalText(err, t, t('settings.errors.generic'), {
+          webhook_url: t('admin.observability.alerts.webhookUrl' as TranslationKey),
+          webhook_secret: t('admin.observability.alerts.signingSecret' as TranslationKey),
+        }),
         variant: 'destructive',
       }),
   });
 
   const toggleMut = useMutation({
-    mutationFn: (enabled: boolean) =>
-      updateAlertWebhookConfig({
-        alerting_enabled: enabled,
-        webhook_url: cfgQ.data?.webhook_url ?? null,
-      }),
+    // Only the switch: the saved address is not this control's to send.
+    mutationFn: (enabled: boolean) => updateAlertWebhookConfig({ alerting_enabled: enabled }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-alert-webhook'] }),
+    onError: (err: Error) =>
+      toast({
+        title: t('admin.observability.alerts.saveFailed' as TranslationKey),
+        description: err.message,
+        variant: 'destructive',
+      }),
   });
 
   return (
-    <AdminPanel icon={Webhook} title={t('admin.observability.alerts.webhookTitle' as TranslationKey)} action={<><Switch checked={cfgQ.data?.alerting_enabled !== false} onCheckedChange={(v) => toggleMut.mutate(v)} /></>}>
+    <AdminPanel icon={Webhook} title={t('admin.observability.alerts.webhookTitle' as TranslationKey)} action={<><Switch checked={!!cfgQ.data && cfgQ.data.alerting_enabled !== false} disabled={!cfgQ.data || toggleMut.isPending} onCheckedChange={(v) => toggleMut.mutate(v)} /></>}>
       <div className="space-y-3">
+        {cfgQ.isError && !cfgQ.data && (
+          <p role="alert" className="text-xs text-destructive">{t('admin.observability.metrics.loadFailed' as TranslationKey)}</p>
+        )}
         <p className="text-xs text-muted-foreground">
           {t('admin.observability.alerts.webhookDescriptionBefore' as TranslationKey)}{' '}
           <code className="font-mono">X-Alert-Signature</code>{' '}
@@ -210,7 +234,7 @@ function WebhookConfigCard() {
         <div className="flex justify-end">
           <Button
             size="sm"
-            disabled={saveMut.isPending}
+            disabled={!cfgQ.data || saveMut.isPending}
             onClick={() =>
               saveMut.mutate({
                 webhook_url: url.trim() === '' ? null : url.trim(),
@@ -276,8 +300,11 @@ export default function AlertsPanel() {
       <div className="grid gap-4 md:grid-cols-2">
         <AdminPanel icon={ListChecks} title={t('admin.observability.alerts.rules' as TranslationKey)}>
           <div className="space-y-3">
-            {rulesQ.isLoading && (
-              <p className="text-muted-foreground text-sm">{t('admin.observability.alerts.loadingRules' as TranslationKey)}</p>
+            {!rulesQ.data && (
+              <ReadPending
+                query={rulesQ}
+                skeleton={<p className="text-muted-foreground text-sm">{t('admin.observability.alerts.loadingRules' as TranslationKey)}</p>}
+              />
             )}
             {(rulesQ.data?.rules || []).map((r) => (
               <RuleRow key={r.id} rule={r} />
@@ -323,7 +350,12 @@ export default function AlertsPanel() {
                   </TableCell>
                 </TableRow>
               ))}
-              {!eventsQ.isLoading && (eventsQ.data?.events.length ?? 0) === 0 && (
+              {!eventsQ.data && (
+                <TableRow>
+                  <TableCell colSpan={7}><ReadPending query={pollState(eventsQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /></TableCell>
+                </TableRow>
+              )}
+              {eventsQ.data?.events.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={7} className="text-center text-muted-foreground text-sm">
                     {t('admin.observability.alerts.noEvents' as TranslationKey)}

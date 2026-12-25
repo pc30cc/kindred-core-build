@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { usePlanAccess } from '@/hooks/useEntitlements';
@@ -21,13 +21,16 @@ import {
   ExternalLink, Trash2, Save, Loader2, User as UserIcon, Activity,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation } from './utils';
+import { isPlanLockedError } from '@/lib/contacts-api';
+import { contactSaveError, getDisplayName, timeAgo, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier, phoneRefused } from './utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { useVisitorNetwork } from '@/hooks/useVisitorNetwork';
+import { ReadPending } from '@/components/common/ReadPending';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { formatDateTime } from '@/lib/date';
+import { typedTags } from '@/lib/typedTags';
 import { CONVERSATION_STATUS_BADGE, conversationStatusLabel, normalizeConversationStatus } from '@/lib/conversationStatus';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 
@@ -50,13 +53,17 @@ function conversationTitle(conv: { subject?: string | null } | null | undefined,
   return subject;
 }
 
+/** A contact's tags as the form's one line. */
+const tagsText = (tags: string[] | null | undefined) => (tags ?? []).join(', ');
+
 export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
   const navigate = useNavigate();
   const { t, dir, locale } = useTranslation();
   const params = useParams();
   const wsSlug = params.wsSlug ?? params.slug;
-  const { data: contact, isLoading } = useContact(contactId ?? undefined);
-  const { data: conversations } = useContactConversations(contactId ?? undefined);
+  const { data: contact, isLoading, error, refetch } = useContact(contactId ?? undefined);
+  const chatList = useContactConversations(contactId ?? undefined);
+  const conversations = chatList.data;
   // Live session-based city (same canonical source Inbox reads) — see the
   // identical note in ContactDetailPage.tsx. Scoped by the contact's own
   // workspace_id rather than useCurrentWorkspace() since that's already on
@@ -76,6 +83,14 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', phone: '', notes: '', tags: '' });
+  const [pressed, setPressed] = useState(false);
+
+  // The form belongs to the contact it was opened for. The Inbox keeps one
+  // drawer mounted for every contact, so closing it or showing another
+  // contact ends the edit.
+  useEffect(() => {
+    setEditing(false);
+  }, [contactId, open]);
 
   const startEdit = () => {
     if (!contact) return;
@@ -84,13 +99,19 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
       email: contact.email ?? '',
       phone: contact.phone ?? '',
       notes: contactNotes ?? '',
-      tags: (contact.tags ?? []).join(', '),
+      tags: tagsText(contact.tags),
     });
+    setPressed(false);
     setEditing(true);
   };
 
+  // A phone the server would refuse is said once the save was pressed.
+  const badPhone = phoneRefused(form.phone, contact?.phone);
+
   const handleSave = async () => {
     if (!contact) return;
+    setPressed(badPhone);
+    if (badPhone) return;
     try {
       const patch: Parameters<typeof updateMutation.mutateAsync>[0] & { notes?: string | null } = {
         id: contact.id,
@@ -98,13 +119,13 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
         email: form.email || null,
         phone: form.phone || null,
         ...(canNotes ? { notes: form.notes || null } : {}),
-        ...(canTags ? { tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : [] } : {}),
+        ...(canTags ? { tags: form.tags === tagsText(contact.tags) ? contact.tags ?? [] : typedTags(form.tags) } : {}),
       };
       await updateMutation.mutateAsync(patch);
       toast({ title: t('contacts.toastUpdated') });
       setEditing(false);
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 
@@ -115,24 +136,31 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
       toast({ title: t('contacts.toastDeleted') });
       onOpenChange(false);
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 
   const location = contact ? getLocalizedLocation(contact, locale, networkProfile?.geo ?? null) : { label: null, flag: null };
   const company = contact ? getCompanyFromMetadata(contact) : null;
+  const otherEmail = contact ? getUnconfirmedIdentifier(contact, 'email') : null;
+  const otherPhone = contact ? getUnconfirmedIdentifier(contact, 'phone') : null;
   const displayName = contact ? getDisplayName(contact, t, networkProfile?.geo, locale) : '';
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side={dir === 'rtl' ? 'left' : 'right'} dir={dir} className="w-full sm:max-w-md p-0 flex flex-col">
+        {/* The panel has its name before the contact is read, and when it is not. */}
+        {(isLoading || !contact) && <SheetTitle className="sr-only">{t('contacts.profileDetails')}</SheetTitle>}
         {isLoading ? (
           <div className="flex-1 flex items-center justify-center">
             <Loader2 className="w-6 h-6 animate-spin text-primary" />
           </div>
         ) : !contact ? (
-          <div className="flex-1 flex items-center justify-center text-muted-foreground">
-            {t('contacts.notFound')}
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground">
+            {t(isPlanLockedError(error) ? 'contacts.locked.error' : error ? 'contacts.loadFailed' : 'contacts.notFound')}
+            {error && !isPlanLockedError(error) && (
+              <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>
+            )}
           </div>
         ) : (
           <>
@@ -151,7 +179,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                 <div className="flex-1 min-w-0">
                   <SheetTitle className="text-base text-start">{displayName}</SheetTitle>
                   {contact.email && (
-                    <p className="text-xs text-muted-foreground truncate text-start" data-latin-digits="">{contact.email}</p>
+                    <p dir="ltr" className="text-xs text-muted-foreground truncate rtl:text-right" data-latin-digits="">{contact.email}</p>
                   )}
                   <div className="flex flex-wrap gap-1 mt-2">
                     {resolveChannelKey(contactMetadata) !== 'widget' && (
@@ -217,7 +245,8 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                       </div>
                       <div className="space-y-1.5">
                         <Label className="text-xs">{t('contacts.phone')}</Label>
-                        <Input value={form.phone} onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))} className="h-9" />
+                        <Input value={form.phone} aria-invalid={(pressed && badPhone) || undefined} onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))} className="h-9" />
+                        {pressed && badPhone && <p role="alert" className="text-[11px] text-destructive">{t('contacts.phoneInvalid')}</p>}
                       </div>
                       {canTags && (
                         <div className="space-y-1.5">
@@ -241,7 +270,9 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                   ) : (
                     <div className="space-y-3">
                       <InfoRow icon={Mail} label={t('contacts.email')} value={contact.email} latin />
+                      {otherEmail && <InfoRow icon={Mail} label={t('contacts.emailUnconfirmed')} value={otherEmail} latin />}
                       <InfoRow icon={Phone} label={t('contacts.phone')} value={contact.phone} latin />
+                      {otherPhone && <InfoRow icon={Phone} label={t('contacts.phoneUnconfirmed')} value={otherPhone} latin />}
                       <InfoRow icon={Building2} label={t('contacts.company')} value={company} latin />
                       <InfoRow icon={MapPin} label={t('contacts.location')} value={location.label} />
                       <InfoRow icon={Calendar} label={t('contacts.createdAt')} value={contact.created_at ? formatDateTime(contact.created_at, undefined, locale) : null} />
@@ -294,7 +325,9 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                 </TabsContent>
 
                 <TabsContent value="conversations" className="p-5 space-y-2 mt-0 text-start">
-                  {!conversations?.length ? (
+                  {!conversations ? (
+                    <ReadPending query={chatList} skeleton={<div className="flex justify-center py-12"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>} />
+                  ) : !conversations.length ? (
                     <div className="text-center py-12 text-sm text-muted-foreground">
                       <MessageSquare className="w-10 h-10 mx-auto mb-2 text-muted-foreground/30" />
                       {t('contacts.noConversations')}
@@ -306,7 +339,7 @@ export function ContactDrawer({ contactId, open, onOpenChange }: Props) {
                         className="p-3 rounded-lg border border-border hover:bg-accent/40 cursor-pointer transition-colors"
                         onClick={() => {
                           onOpenChange(false);
-                          navigate(`/${wsSlug}/inbox`);
+                          navigate(`/${wsSlug}/inbox?c=${conv.id}`);
                         }}
                       >
                         <div className="flex items-start justify-between gap-2">

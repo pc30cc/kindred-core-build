@@ -41,6 +41,14 @@ export function isCentrifugoApiResponse(value: unknown): value is CentrifugoApiR
   return typeof value === 'object' && value !== null;
 }
 
+/** One channel's reply inside a batch, in the shapes Centrifugo's versions give it. */
+interface PresenceStats { num_clients?: unknown }
+interface PresenceStatsReply {
+  error?: unknown;
+  presence_stats?: PresenceStats;
+  result?: PresenceStats & { presence_stats?: PresenceStats };
+}
+
 /** One node as described by Centrifugo's `info` reply. */
 export interface CentrifugoNodeInfo {
   /** Stable node name (CENTRIFUGO_NAME / CENTRIFUGO_NODE_NAME). */
@@ -79,6 +87,13 @@ export function normalizeCentrifugoNodeInfo(raw: unknown): CentrifugoNodeInfo[] 
  */
 const CENTRIFUGO_JWT_ISSUER = 'lovable-realtime';
 const CENTRIFUGO_JWT_AUDIENCE = 'centrifugo';
+
+export interface CentrifugoCommandResult {
+  ok: boolean;
+  error?: string;
+  /** This node did not answer, or answered 5xx: another node of the cluster may. */
+  nodeDown?: boolean;
+}
 
 export class CentrifugoDriver {
   constructor(private readonly cfg: CentrifugoConfig) {}
@@ -183,8 +198,8 @@ export class CentrifugoDriver {
         return { status: 'healthy', message: 'Centrifugo info OK' };
       }
       return { status: 'degraded', message: 'Unexpected response shape' };
-    } catch (err: any) {
-      return { status: 'down', message: err?.message || 'Connection failed' };
+    } catch (err) {
+      return { status: 'down', message: (err as Error)?.message || 'Connection failed' };
     }
   }
 
@@ -284,8 +299,8 @@ export class CentrifugoDriver {
         num_nodes: nodes.length || undefined,
         node_name_matched: wanted ? !!self : undefined,
       };
-    } catch (err: any) {
-      return { status: 'down', message: err?.message || 'Connection failed', nodes: [] };
+    } catch (err) {
+      return { status: 'down', message: (err as Error)?.message || 'Connection failed', nodes: [] };
     }
   }
 
@@ -360,7 +375,7 @@ export class CentrifugoDriver {
       const out = new Map<string, number>();
       replies.forEach((reply, i) => {
         if (!reply || typeof reply !== 'object') return;
-        const r = reply as Record<string, any>;
+        const r = reply as PresenceStatsReply;
         if (r.error) return; // per-channel error → unknown, not offline
         const stats = r.presence_stats ?? r.result?.presence_stats ?? r.result;
         const n = stats && typeof stats.num_clients === 'number' ? stats.num_clients : undefined;
@@ -412,9 +427,16 @@ export class CentrifugoDriver {
   }
 
   /** Server-to-server publish (used by backend to broadcast new messages, optional). */
+  publish(channel: string, data: Record<string, unknown>): Promise<CentrifugoCommandResult> {
+    return this.command('publish', { channel, data });
+  }
 
+  /** Closes every connection of `user` on the whole cluster; `disconnect.code` tells the client whether to come back. */
+  disconnect(user: string, disconnect: { code: number; reason: string }): Promise<CentrifugoCommandResult> {
+    return this.command('disconnect', { user, disconnect });
+  }
 
-  async publish(channel: string, data: Record<string, unknown>): Promise<{ ok: boolean; error?: string }> {
+  private async command(method: string, params: Record<string, unknown>): Promise<CentrifugoCommandResult> {
     if (!this.cfg.api_url || !this.cfg.api_key) {
       return { ok: false, error: 'Centrifugo API not configured' };
     }
@@ -427,11 +449,11 @@ export class CentrifugoDriver {
           'Content-Type': 'application/json',
           'X-API-Key': this.cfg.api_key,
         },
-        body: JSON.stringify({ method: 'publish', params: { channel, data } }),
+        body: JSON.stringify({ method, params }),
         signal: ctrl.signal,
       });
       clearTimeout(timeout);
-      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}`, nodeDown: res.status >= 500 };
       const json: unknown = await res.json().catch(() => null);
       if (isCentrifugoApiResponse(json) && !!json.error) {
         const err = json.error;
@@ -441,8 +463,8 @@ export class CentrifugoDriver {
         return { ok: false, error: String(message ?? err) };
       }
       return { ok: true };
-    } catch (err: any) {
-      return { ok: false, error: err?.message || 'Publish failed' };
+    } catch (err) {
+      return { ok: false, error: (err as Error)?.message || `${method} failed`, nodeDown: true };
     }
   }
 }

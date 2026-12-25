@@ -16,12 +16,17 @@
  * of the two, if either, is connected for this workspace) and `composeReply`
  * (which job type/payload shape to enqueue) branch on `integration.provider`.
  *
+ * A stored thread belongs to one mailbox (`email_threads.integration_id`), and
+ * every read and write below names it: a workspace may hold rows of a mailbox
+ * that is no longer connected (another Yahoo address, Gmail from before it went
+ * live), and they are never shown or answered as this one's.
+ *
  * GMAIL IS THE EXCEPTION: a connected Gmail mailbox is read live from Gmail
  * and nothing of its content is stored here (./gmailLive.ts,
  * docs/EMAIL_INBOX_ARCHITECTURE.md). Every exported function below routes a
  * Gmail workspace there first; the table-backed path serves Yahoo only.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { isProviderStopped } from '../billing/planStops.js';
@@ -29,6 +34,7 @@ import { getInstallation } from '../plugins/state.js';
 import { getIntegrationForInstallation, type ChannelIntegration } from '../channels/integrations.js';
 import { enqueueChannelJob } from '../channels/jobs.js';
 import { uploadFile, getFileUrl, downloadFile } from '../storage/index.js';
+import { cleanFileName } from '../attachmentFileName.js';
 import { assertSafeStorageKey, emailAttachmentKey, workspaceRoot } from '../storage/keys.js';
 import { mailboxSenderName } from './mailboxSender.js';
 import { GMAIL_PLUGIN_ID } from '../channels/gmail/oauth.js';
@@ -41,11 +47,14 @@ import {
   setGmailThreadRead,
   setGmailThreadStarred,
   listGmailChanges,
+  mailFingerprint,
   sendGmail,
   countGmailUnreadThreads,
   listGmailFolders,
 } from './gmailLive.js';
 import { TABLE_FOLDERS, type EmailFolder, type MailFolderSummary, type SystemFolder } from './folders.js';
+import { cutText } from '../../../shared/cutText.js';
+import { operatorLocale, type OperatorLocale } from '../operatorLocale.js';
 
 /** A mailbox provider the inbox can serve; `?provider=` on every `/api/email-inbox` route. */
 export type EmailProvider = 'gmail' | 'yahoo';
@@ -86,6 +95,8 @@ export interface EmailAttachmentView {
    * buckets, and survives a provider or CDN change without anything stored.
    */
   downloadPath: string;
+  /** The mail had this file and it could not be stored: `filename` says so, and there is nothing to download. */
+  missing?: boolean;
 }
 
 interface EmailThreadRow {
@@ -111,15 +122,41 @@ interface EmailAttachmentRow {
   filename: string;
   content_type: string | null;
   size_bytes: number | null;
-  storage_key: string;
+  /** Null since migration 414 for a file of the mail that could not be stored. */
+  storage_key: string | null;
   content_id: string | null;
 }
+
+/** `delivery_error` of a received mail whose content could not be stored: the row stands for it. */
+export const CONTENT_NOT_STORED = 'content_not_stored';
+
+/**
+ * What the thread says where something of a received mail is missing. The
+ * server writes it, in the reader's language, because every app prints a
+ * message's text and a file's name as they come.
+ */
+const MISSING_TEXT: Record<OperatorLocale, { mail: string; file: (name: string) => string }> = {
+  fa: {
+    mail: 'این ایمیل ذخیره نشد. برای خواندن آن صندوق یاهو میل را باز کنید.',
+    file: (name) => `${name} (ذخیره نشد)`,
+  },
+  en: {
+    mail: 'This email could not be saved here. Open the Yahoo mailbox to read it.',
+    file: (name) => `${name} (not saved)`,
+  },
+  tr: {
+    mail: 'Bu e-posta buraya kaydedilemedi. Okumak için Yahoo posta kutusunu açın.',
+    file: (name) => `${name} (kaydedilemedi)`,
+  },
+};
 
 interface EmailMessageRow {
   id: string;
   external_message_id: string;
   direction: 'inbound' | 'outbound';
   from_address: string;
+  /** Since migration 383; absent before it. */
+  reply_to_addresses?: unknown;
   to_addresses: unknown;
   cc_addresses: unknown;
   bcc_addresses: unknown;
@@ -137,6 +174,8 @@ export interface EmailMessageView {
   externalMessageId: string;
   direction: 'inbound' | 'outbound';
   fromAddress: string;
+  /** Where the mail asks to be answered (Reply-To); empty when it names nowhere else. */
+  replyToAddresses: unknown;
   toAddresses: unknown;
   ccAddresses: unknown;
   bccAddresses: unknown;
@@ -213,16 +252,17 @@ export async function listThreads(
   workspaceId: string,
   opts: { limit?: number; before?: string | null; pageToken?: string | null; unreadOnly?: boolean; starredOnly?: boolean; search?: string; folder?: EmailFolder } = {},
   provider?: EmailProvider,
-): Promise<{ threads: EmailThreadSummary[]; nextBefore: string | null; nextPageToken?: string | null; historyId?: string | null; syncing: boolean }> {
+): Promise<{ threads: EmailThreadSummary[]; nextBefore: string | null; nextPageToken?: string | null; historyId?: string | null; syncing: boolean; connected?: false }> {
   let integration: ChannelIntegration;
   try {
     integration = await resolveConnectedIntegration(config, workspaceId, provider);
   } catch (err) {
     // No mailbox at all: an empty inbox, for the Mac and Windows apps, which
-    // name none and take an error here for a failure. Who asks for one
-    // mailbox is told that it is not open (any more), not that it is empty.
+    // name none and take an error here for a failure (`connected: false` tells
+    // it from a mailbox without mail). Who asks for one mailbox is told that it
+    // is not open (any more), not that it is empty.
     if (!provider && err instanceof EmailInboxError && err.code === 'email_not_connected') {
-      return { threads: [], nextBefore: null, syncing: false };
+      return { threads: [], nextBefore: null, syncing: false, connected: false };
     }
     throw err;
   }
@@ -265,12 +305,10 @@ export async function listThreads(
     .from('email_threads')
     .select('id, provider, subject, participants, last_message_at, is_read, is_starred, labels')
     .eq('workspace_id', workspaceId)
+    .eq('integration_id', integration.id)
     .order('last_message_at', { ascending: false, nullsFirst: false })
     .limit(limit + 1);
 
-  // A client that picked this mailbox sees its threads only (as its unread
-  // count in listMailboxes does), never rows of another mailbox.
-  if (provider) query = query.eq('integration_id', integration.id);
   if (opts.before) query = query.lt('last_message_at', opts.before);
   if (sentThreadIds) query = query.in('id', sentThreadIds);
   if (opts.unreadOnly) query = query.eq('is_read', false);
@@ -316,11 +354,13 @@ async function resolveAttachmentUrls(
   config: ServerConfig,
   workspaceId: string,
   attachments: EmailAttachmentRow[],
+  missing: (typeof MISSING_TEXT)[OperatorLocale],
 ): Promise<EmailAttachmentView[]> {
   return Promise.all(
     attachments.map(async (a) => ({
       id: a.id,
-      filename: a.filename,
+      filename: a.storage_key ? a.filename : missing.file(a.filename),
+      ...(a.storage_key ? {} : { missing: true }),
       contentType: a.content_type,
       sizeBytes: a.size_bytes,
       contentId: a.content_id,
@@ -328,15 +368,34 @@ async function resolveAttachmentUrls(
       // workspace/<id>/attachments/email/ migration may still carry the old
       // key shape until backfilled — the storage service recognizes that
       // legacy shape automatically (see server/services/storage/keys.ts).
-      url: await getFileUrl(config, workspaceId, a.storage_key).catch(() => null),
+      url: a.storage_key ? await getFileUrl(config, workspaceId, a.storage_key).catch(() => null) : null,
       downloadPath: `/api/email-inbox/${encodeURIComponent(workspaceId)}/attachments/${encodeURIComponent(a.id)}/file`,
     })),
   );
 }
 
+/** Whether a stored message is in one of this mailbox's threads. */
+async function isMailboxMessage(
+  sb: ReturnType<typeof getServiceClient>,
+  mailbox: ChannelIntegration,
+  messageId: string,
+): Promise<boolean> {
+  const { data: message, error } = await sb.from('email_messages').select('thread_id').eq('id', messageId).maybeSingle();
+  if (error) throw new EmailInboxError('email_provider_error', error.message);
+  if (!message) return false;
+  const { data: thread, error: threadError } = await sb
+    .from('email_threads')
+    .select('id')
+    .eq('id', (message as { thread_id: string }).thread_id)
+    .eq('integration_id', mailbox.id)
+    .maybeSingle();
+  if (threadError) throw new EmailInboxError('email_provider_error', threadError.message);
+  return !!thread;
+}
+
 /**
  * One mailbox attachment's bytes, for the signed-in download route: looked up
- * by id within the workspace, read by key from the current provider.
+ * by id within the mailbox, read by key from the current provider.
  */
 export async function getAttachmentFile(
   config: ServerConfig,
@@ -344,10 +403,10 @@ export async function getAttachmentFile(
   attachmentId: string,
   provider?: EmailProvider,
 ): Promise<{ data: Buffer; filename: string; contentType: string } | null> {
-  const gmail = await liveGmail(config, workspaceId, provider);
-  if (gmail) {
+  const mailbox = await resolveConnectedIntegration(config, workspaceId, provider);
+  if (mailbox.provider === 'gmail') {
     try {
-      return await getGmailAttachment(config, gmail, attachmentId);
+      return await getGmailAttachment(config, mailbox, attachmentId);
     } catch (err) {
       rethrowLive(err);
     }
@@ -355,12 +414,12 @@ export async function getAttachmentFile(
   const sb = getServiceClient(config);
   const { data: row } = await sb
     .from('email_attachments')
-    .select('id, filename, content_type, storage_key')
+    .select('id, message_id, filename, content_type, storage_key')
     .eq('id', attachmentId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
-  const found = row as Pick<EmailAttachmentRow, 'id' | 'filename' | 'content_type' | 'storage_key'> | null;
-  if (!found?.storage_key) return null;
+  const found = row as Pick<EmailAttachmentRow, 'id' | 'message_id' | 'filename' | 'content_type' | 'storage_key'> | null;
+  if (!found?.storage_key || !(await isMailboxMessage(sb, mailbox, found.message_id))) return null;
   // Only this workspace's own pre-migration keys need the legacy allowance;
   // every other key is held to the workspace's scope.
   const file = await downloadFile(config, workspaceId, found.storage_key, {
@@ -381,11 +440,13 @@ export async function getThread(
   provider?: EmailProvider,
   /** The folder it was opened from (Gmail): Spam, Trash and Drafts show their own messages. */
   folder?: EmailFolder,
+  /** Whose language the server's own words in the thread are in. */
+  readerId?: string | null,
 ): Promise<{ thread: EmailThreadSummary; messages: EmailMessageView[] }> {
-  const gmail = await liveGmail(config, workspaceId, provider);
-  if (gmail) {
+  const mailbox = await resolveConnectedIntegration(config, workspaceId, provider);
+  if (mailbox.provider === 'gmail') {
     try {
-      return await getGmailThread(config, workspaceId, gmail, threadId, folder);
+      return await getGmailThread(config, workspaceId, mailbox, threadId, folder);
     } catch (err) {
       rethrowLive(err);
     }
@@ -396,13 +457,15 @@ export async function getThread(
     .select('id, provider, subject, participants, last_message_at, is_read, is_starred, labels')
     .eq('id', threadId)
     .eq('workspace_id', workspaceId)
+    .eq('integration_id', mailbox.id)
     .maybeSingle();
   if (threadError) throw new EmailInboxError('email_provider_error', threadError.message);
   if (!thread) throw new EmailInboxError('email_thread_not_found');
 
   const { data: messages, error: messagesError } = await sb
     .from('email_messages')
-    .select('id, external_message_id, direction, from_address, to_addresses, cc_addresses, bcc_addresses, text_body, html_body, snippet, is_read, delivery_status, delivery_error, sent_at')
+    // Every column, so a database without 383's reply_to_addresses still answers.
+    .select('*')
     .eq('thread_id', threadId)
     .order('sent_at', { ascending: true });
   if (messagesError) throw new EmailInboxError('email_provider_error', messagesError.message);
@@ -422,23 +485,27 @@ export async function getThread(
     }
   }
 
+  const incomplete = messageRows.some((m) => m.delivery_error === CONTENT_NOT_STORED)
+    || [...attachmentsByMessage.values()].flat().some((a) => !a.storage_key);
+  const missing = MISSING_TEXT[incomplete ? await operatorLocale(config, readerId) : 'en'];
   const views: EmailMessageView[] = await Promise.all(
     messageRows.map(async (m) => ({
       id: m.id,
       externalMessageId: m.external_message_id,
       direction: m.direction,
       fromAddress: m.from_address,
+      replyToAddresses: m.reply_to_addresses ?? [],
       toAddresses: m.to_addresses,
       ccAddresses: m.cc_addresses,
       bccAddresses: m.bcc_addresses,
-      textBody: m.text_body,
+      textBody: m.delivery_error === CONTENT_NOT_STORED ? missing.mail : m.text_body,
       htmlBody: m.html_body,
       snippet: m.snippet,
       isRead: m.is_read,
       deliveryStatus: m.delivery_status,
-      deliveryError: m.delivery_error,
+      deliveryError: m.delivery_error === CONTENT_NOT_STORED ? null : m.delivery_error,
       sentAt: m.sent_at,
-      attachments: await resolveAttachmentUrls(config, workspaceId, attachmentsByMessage.get(m.id) ?? []),
+      attachments: await resolveAttachmentUrls(config, workspaceId, attachmentsByMessage.get(m.id) ?? [], missing),
     })),
   );
 
@@ -459,31 +526,33 @@ export async function getThread(
 }
 
 export async function setThreadRead(config: ServerConfig, workspaceId: string, threadId: string, isRead: boolean, provider?: EmailProvider): Promise<void> {
-  const gmail = await liveGmail(config, workspaceId, provider);
-  if (gmail) {
+  const mailbox = await resolveConnectedIntegration(config, workspaceId, provider);
+  if (mailbox.provider === 'gmail') {
     try {
-      return await setGmailThreadRead(config, gmail, threadId, isRead);
+      return await setGmailThreadRead(config, mailbox, threadId, isRead);
     } catch (err) {
       rethrowLive(err);
     }
   }
   const sb = getServiceClient(config);
-  const { error } = await sb
+  const { data: marked, error } = await sb
     .from('email_threads')
     .update({ is_read: isRead })
     .eq('id', threadId)
-    .eq('workspace_id', workspaceId);
+    .eq('workspace_id', workspaceId)
+    .eq('integration_id', mailbox.id)
+    .select('id');
   if (error) throw new EmailInboxError('email_provider_error', error.message);
-  if (isRead) {
+  if (isRead && marked?.length) {
     await sb.from('email_messages').update({ is_read: true }).eq('thread_id', threadId).eq('workspace_id', workspaceId);
   }
 }
 
 export async function setThreadStarred(config: ServerConfig, workspaceId: string, threadId: string, starred: boolean, provider?: EmailProvider): Promise<void> {
-  const gmail = await liveGmail(config, workspaceId, provider);
-  if (gmail) {
+  const mailbox = await resolveConnectedIntegration(config, workspaceId, provider);
+  if (mailbox.provider === 'gmail') {
     try {
-      return await setGmailThreadStarred(config, gmail, threadId, starred);
+      return await setGmailThreadStarred(config, mailbox, threadId, starred);
     } catch (err) {
       rethrowLive(err);
     }
@@ -493,7 +562,8 @@ export async function setThreadStarred(config: ServerConfig, workspaceId: string
     .from('email_threads')
     .update({ is_starred: starred })
     .eq('id', threadId)
-    .eq('workspace_id', workspaceId);
+    .eq('workspace_id', workspaceId)
+    .eq('integration_id', mailbox.id);
   if (error) throw new EmailInboxError('email_provider_error', error.message);
 }
 
@@ -628,6 +698,11 @@ export interface StagedAttachment {
   sizeBytes: number;
 }
 
+/** What a file sent with a mail is called: its own name, in any language (its storage key is ASCII, keys.ts). */
+export function composeAttachmentName(filename: string): string {
+  return [...cleanFileName(filename)].slice(0, 150).join('') || 'attachment';
+}
+
 export async function stageComposeAttachment(
   config: ServerConfig,
   workspaceId: string,
@@ -635,11 +710,11 @@ export async function stageComposeAttachment(
   contentType: string,
   bytes: Buffer,
 ): Promise<StagedAttachment> {
-  const safeName = filename.replace(/[^\w.-]+/g, '_').slice(0, 150) || 'attachment';
-  const fileKey = emailAttachmentKey({ workspaceId, fileName: safeName });
-  const result = await uploadFile(config, { workspaceId, fileKey, data: bytes, contentType });
+  const name = composeAttachmentName(filename);
+  const fileKey = emailAttachmentKey({ workspaceId, fileName: name });
+  const result = await uploadFile(config, { workspaceId, fileKey, data: bytes, contentType, anyFileType: true });
   if (!result.success || !result.fileKey) throw new EmailInboxError('email_attachment_upload_failed', result.error);
-  return { storageKey: result.fileKey, filename: safeName, contentType, sizeBytes: bytes.byteLength };
+  return { storageKey: result.fileKey, filename: name, contentType, sizeBytes: bytes.byteLength };
 }
 
 /** A key stageComposeAttachment (or inbound ingest) writes for this workspace. */
@@ -664,16 +739,18 @@ export function isOwnLegacyEmailAttachmentKey(workspaceId: string, key: string):
 
 /**
  * The files a reply names must be ones this workspace staged, or files of the
- * same conversation being sent on again. The key comes from the client, and
- * it decides what the Worker reads from storage and mails out, and what the
- * download route serves: any other key would let a member mail or download
- * a file they were never given.
+ * same conversation or of the same request (a new mail changed since its first
+ * try) being sent on again. The key comes from the client, and it decides what
+ * the Worker reads from storage and mails out, and what the download route
+ * serves: any other key would let a member mail or download a file they were
+ * never given.
  */
 async function assertComposeAttachments(
   sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
   threadId: string | null,
   attachments: StagedAttachment[],
+  requestKey: string | null,
 ): Promise<void> {
   if (!attachments.length) return;
   if (attachments.some((a) => !isComposeAttachmentKey(workspaceId, a.storageKey))) {
@@ -688,13 +765,15 @@ async function assertComposeAttachments(
   if (error) throw new EmailInboxError('email_provider_error', error.message);
   const messageIds = Array.from(new Set(((known ?? []) as Array<{ message_id: string }>).map((r) => r.message_id)));
   if (!messageIds.length) return;
-  if (!threadId) throw new EmailInboxError('invalid_attachment');
+  if (!threadId && !requestKey) throw new EmailInboxError('invalid_attachment');
   const { data: messages, error: messagesError } = await sb
     .from('email_messages')
-    .select('thread_id')
+    .select(requestKey ? 'thread_id, client_request_id' : 'thread_id')
     .in('id', messageIds);
   if (messagesError) throw new EmailInboxError('email_provider_error', messagesError.message);
-  if (((messages ?? []) as Array<{ thread_id: string }>).some((m) => m.thread_id !== threadId)) {
+  const sameRequest = requestKey ? requestKey.slice(0, requestKey.indexOf(':') + 1) : null;
+  const carriers = (messages ?? []) as unknown as Array<{ thread_id: string; client_request_id?: string | null }>;
+  if (carriers.some((m) => m.thread_id !== threadId && !(sameRequest && m.client_request_id?.startsWith(sameRequest)))) {
     throw new EmailInboxError('invalid_attachment');
   }
 }
@@ -713,7 +792,8 @@ export interface ComposeReplyInput {
   /**
    * Client-chosen key for this reply (the web keeps one per reply across
    * retries): a retry after a timeout or an error returns the reply already
-   * queued instead of queueing it again.
+   * queued instead of queueing it again. A reply changed in between is a new
+   * one, whatever its key.
    */
   clientRequestId?: string | null;
 }
@@ -726,8 +806,10 @@ export function sanitizeEmailSubject(subject: string): string {
   return String(subject ?? '').replace(/[\r\n\0]+/g, ' ');
 }
 
+/** The answer's subject. A mail without a subject is answered without one. */
 export function subjectWithReplyPrefix(subject: string): string {
   const clean = sanitizeEmailSubject(subject);
+  if (!clean.trim()) return '';
   return /^re:/i.test(clean.trim()) ? clean : `Re: ${clean}`;
 }
 
@@ -748,17 +830,29 @@ function isMissingRequestIdColumn(error: { code?: string; message?: string } | n
   return !!error && error.code !== '23505' && /client_request_id/.test(error.message ?? '');
 }
 
-/** The reply this client request already queued; `undefined` when the database cannot tell (no 289f yet). */
+/**
+ * How a reply is kept in `client_request_id`: the app's request id with what
+ * the mail says (`<request id>:<fingerprint>`; a request id has no colon). A
+ * retry finds its reply by it, and a reply changed since the first try is a
+ * mail of its own. Replies queued before this carry the bare request id.
+ */
+function replyKey(clientRequestId: string, integration: ChannelIntegration, input: ComposeReplyInput): string {
+  const said = mailFingerprint(input, input.attachments ?? []);
+  return `${clientRequestId}:${createHash('sha256').update(`${integration.id}:${said}`).digest('hex').slice(0, 40)}`;
+}
+
+/** The reply already queued under this key; `undefined` when the database cannot tell (no 289f yet). */
 async function messageForRequest(
   sb: ReturnType<typeof getServiceClient>,
   workspaceId: string,
-  clientRequestId: string,
+  key: string,
 ): Promise<{ id: string } | null | undefined> {
   const { data, error } = await sb
     .from('email_messages')
     .select('id')
     .eq('workspace_id', workspaceId)
-    .eq('client_request_id', clientRequestId)
+    .in('client_request_id', [key, key.split(':')[0]])
+    .limit(1)
     .maybeSingle();
   if (isMissingRequestIdColumn(error)) return undefined;
   if (error) throw new EmailInboxError('email_provider_error', error.message);
@@ -778,11 +872,11 @@ export async function composeReply(
   if (!fromEmail) throw new EmailInboxError('email_not_connected');
 
   const sb = getServiceClient(config);
-  let clientRequestId = input.clientRequestId || null;
-  if (clientRequestId) {
-    const earlier = await messageForRequest(sb, workspaceId, clientRequestId);
+  let requestKey = input.clientRequestId ? replyKey(input.clientRequestId, integration, input) : null;
+  if (requestKey) {
+    const earlier = await messageForRequest(sb, workspaceId, requestKey);
     if (earlier) return { messageId: earlier.id };
-    if (earlier === undefined) clientRequestId = null;
+    if (earlier === undefined) requestKey = null;
   }
 
   let threadId = input.threadId;
@@ -797,6 +891,7 @@ export async function composeReply(
       .select('id, external_thread_id, subject')
       .eq('id', threadId)
       .eq('workspace_id', workspaceId)
+      .eq('integration_id', integration.id)
       .maybeSingle();
     if (!thread) throw new EmailInboxError('email_thread_not_found');
     externalThreadId = thread.external_thread_id;
@@ -815,7 +910,7 @@ export async function composeReply(
     }
   }
 
-  await assertComposeAttachments(sb, workspaceId, threadId, input.attachments ?? []);
+  await assertComposeAttachments(sb, workspaceId, threadId, input.attachments ?? [], requestKey);
 
   const messageId = generateEmailMessageId(fromEmail);
   const sentAt = new Date().toISOString();
@@ -851,7 +946,8 @@ export async function composeReply(
           integration_id: integration.id,
           provider: integration.provider,
           external_thread_id: isGmail ? `pending-${messageId}` : messageId,
-          subject,
+          // Null when there is none, as a received mail's is kept.
+          subject: subject.trim() ? subject : null,
           participants: input.to.map((email) => ({ email })),
           last_message_at: sentAt,
           is_read: true,
@@ -880,18 +976,18 @@ export async function composeReply(
         bcc_addresses: (input.bcc ?? []).map((email) => ({ email })),
         text_body: input.textBody,
         html_body: input.htmlBody ?? null,
-        snippet: input.textBody.slice(0, 200),
+        snippet: cutText(input.textBody, 200),
         is_read: true,
         sent_by: userId,
         sent_at: sentAt,
         delivery_status: 'queued',
-        ...(clientRequestId ? { client_request_id: clientRequestId } : {}),
+        ...(requestKey ? { client_request_id: requestKey } : {}),
       })
       .select('id')
       .single();
-    if (messageError?.code === '23505' && clientRequestId) {
+    if (messageError?.code === '23505' && requestKey) {
       // The same request, in flight twice at once: the other one queued it.
-      const earlier = await messageForRequest(sb, workspaceId, clientRequestId);
+      const earlier = await messageForRequest(sb, workspaceId, requestKey);
       if (earlier) {
         await undo();
         return { messageId: earlier.id };

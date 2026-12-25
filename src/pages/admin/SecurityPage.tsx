@@ -4,7 +4,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill, type TileTone } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { cn } from '@/lib/utils';
+import { pollState } from '@/lib/queryRetry';
 import {
   Shield, AlertTriangle, Ban, Activity, Eye, Lock,
   CheckCircle, XCircle, Clock, TrendingUp, ShieldCheck,
@@ -18,6 +20,8 @@ import {
   useUnblockIP,
   useResolveSecurityEvent,
 } from '@/hooks/useSecurity';
+import { toast } from '@/lib/toast';
+import { toAsciiDigits } from '@/lib/asciiDigits';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
 const severityTone: Record<string, 'info' | 'warning' | 'danger'> = {
@@ -29,9 +33,14 @@ const severityTone: Record<string, 'info' | 'warning' | 'danger'> = {
 
 export default function AdminSecurityPage() {
   const { t } = useTranslation();
-  const { data: stats, isLoading: statsLoading } = useSecurityStats();
-  const { data: events, isLoading: eventsLoading } = useSecurityEvents(200);
-  const { data: blockedIPs } = useBlockedIPs();
+  const statsRead = useSecurityStats();
+  const eventsRead = useSecurityEvents(200);
+  const { data: stats } = statsRead;
+  const { data: events, refetch: readEvents } = eventsRead;
+  // Both are read again every 30 s: a failure stands until a read succeeds.
+  const statsFailed = pollState(statsRead).isError;
+  const eventsFailed = pollState(eventsRead).isError;
+  const { data: blockedIPs, isError: blockedFailed, refetch: readBlocked } = useBlockedIPs();
   const blockIP = useBlockIP();
   const unblockIP = useUnblockIP();
   const resolveEvent = useResolveSecurityEvent();
@@ -46,10 +55,24 @@ export default function AdminSecurityPage() {
   };
 
   const handleBlockIP = () => {
-    if (!blockIPInput.trim() || !blockReason.trim()) return;
-    blockIP.mutate({ ip: blockIPInput.trim(), reason: blockReason.trim() });
-    setBlockIPInput('');
-    setBlockReason('');
+    if (!blockIPInput.trim() || !blockReason.trim()) {
+      toast.error(t('admin.security.blocklist.bothNeeded'));
+      return;
+    }
+    blockIP.mutate({ ip: toAsciiDigits(blockIPInput).trim(), reason: blockReason.trim() }, {
+      onSuccess: () => {
+        setBlockIPInput('');
+        setBlockReason('');
+      },
+      onError: (err) => {
+        toast.error(t(
+          err.message === 'invalid_ip' ? 'admin.security.blocklist.invalidIp'
+            : err.message === 'ip_already_blocked' ? 'admin.security.blocklist.alreadyBlocked'
+              : err.message === 'cannot_block_own_ip' ? 'admin.security.blocklist.ownIp'
+                : 'admin.security.blocklist.blockFailed',
+        ));
+      },
+    });
   };
 
   const configGroups: Array<{ icon: typeof Lock; tone: TileTone; title: string; rows: Array<[string, string, boolean?]>; wide?: boolean }> = [
@@ -66,22 +89,13 @@ export default function AdminSecurityPage() {
       [t('admin.security.config.maxFailures'), t('admin.security.config.fivePerIdentity')],
       [t('admin.security.config.lockoutBase'), t('admin.security.config.fiveMinutes')],
       [t('admin.security.config.lockoutScaling'), t('admin.security.config.progressive')],
-      [t('admin.security.config.captchaTrigger'), t('admin.security.config.afterThree')],
-      [t('admin.security.config.ipBlocking'), t('admin.security.config.afterAbuse')],
     ] },
-    { icon: ShieldCheck, tone: 'success', title: t('admin.security.config.captchaProtection'), rows: [
-      [t('admin.security.config.provider'), t('admin.security.config.turnstile')],
-      [t('admin.security.config.fallback'), 'Google reCAPTCHA', true],
-      [t('admin.security.config.enforcedOn'), t('admin.security.config.signupLogin')],
-      [t('admin.security.config.verification'), t('admin.security.config.serverSide')],
-      [t('admin.security.config.configSource'), 'app_runtime_config.captcha_provider', true],
-    ] },
-    { icon: Activity, tone: 'warning', title: t('admin.security.config.abuseDetection'), rows: [
+    { icon: Activity, tone: 'warning', title: t('admin.security.config.abuseDetection'), wide: true, rows: [
       [t('admin.security.config.detection'), t('admin.security.config.detectionLimit')],
       [t('admin.common.action'), t('admin.security.config.logFlag')],
-      [t('admin.security.config.emailAbuse'), t('admin.security.config.emailAbuseLimit')],
+      [t('admin.security.config.emailAbuse'), t('admin.security.config.emailLimit')],
       [t('admin.security.config.widgetAbuse'), t('admin.security.config.widgetLimit')],
-      [t('admin.security.config.ipBlocking'), t('admin.security.config.manualAutomatic')],
+      [t('admin.security.config.ipBlocking'), t('admin.security.config.manualOnly')],
       [t('admin.security.config.cacheTtl'), t('admin.security.config.cacheValue')],
     ] },
     { icon: TrendingUp, tone: 'sky', title: t('admin.security.config.architecture'), wide: true, rows: [
@@ -115,15 +129,15 @@ export default function AdminSecurityPage() {
         icon={Shield}
         title={t('admin.security.title')}
         description={t('admin.security.subtitle')}
-        actions={<StatusPill tone="success" icon={Activity}>{t('admin.security.liveMonitoring')}</StatusPill>}
+        // Said only while the readings do arrive.
+        actions={eventsFailed || statsFailed ? undefined : <StatusPill tone="success" icon={Activity}>{t('admin.security.liveMonitoring')}</StatusPill>}
       />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <StatTile icon={XCircle} tone="danger" label={t('admin.security.stats.failedLogins')} value={stats?.failed_logins_24h ?? '—'} loading={statsLoading} />
-        <StatTile icon={Clock} tone="warning" label={t('admin.security.stats.rateLimited')} value={stats?.rate_limited_24h ?? '—'} loading={statsLoading} />
-        <StatTile icon={Shield} tone="violet" label={t('admin.security.stats.captchaFailed')} value={stats?.captcha_failed_24h ?? '—'} loading={statsLoading} />
-        <StatTile icon={Ban} tone="sky" label={t('admin.security.stats.blockedIps')} value={stats?.blocked_ips ?? '—'} loading={statsLoading} />
-        <StatTile icon={AlertTriangle} tone="info" className="col-span-2 md:col-span-1" label={t('admin.security.stats.unresolved')} value={stats?.unresolved_events ?? '—'} loading={statsLoading} />
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatTile icon={XCircle} tone="danger" label={t('admin.security.stats.failedLogins')} value={stats?.failed_logins_24h ?? '—'} loading={!stats && !statsFailed} />
+        <StatTile icon={Clock} tone="warning" label={t('admin.security.stats.rateLimited')} value={stats?.rate_limited_24h ?? '—'} loading={!stats && !statsFailed} />
+        <StatTile icon={Ban} tone="sky" label={t('admin.security.stats.blockedIps')} value={stats?.blocked_ips ?? '—'} loading={!stats && !statsFailed} />
+        <StatTile icon={AlertTriangle} tone="info" label={t('admin.security.stats.unresolved')} value={stats?.unresolved_events ?? '—'} loading={!stats && !statsFailed} />
       </div>
 
       {stats && (stats.brute_force_24h > 0 || stats.abuse_detected_24h > 0 || stats.critical_events_24h > 0) && (
@@ -143,12 +157,13 @@ export default function AdminSecurityPage() {
       <Tabs defaultValue="events" className="space-y-4">
         <AdminTabsList>
           <AdminTabsTrigger value="events"><Activity className="h-4 w-4" />{t('admin.security.tabs.events')}</AdminTabsTrigger>
-          <AdminTabsTrigger value="blocked"><Ban className="h-4 w-4" />{t('admin.security.tabs.blocked', { count: blockedIPs?.length || 0 })}</AdminTabsTrigger>
+          <AdminTabsTrigger value="blocked"><Ban className="h-4 w-4" />{blockedIPs ? t('admin.security.tabs.blocked', { count: blockedIPs.length }) : t('admin.security.stats.blockedIps')}</AdminTabsTrigger>
           <AdminTabsTrigger value="config"><Lock className="h-4 w-4" />{t('admin.security.tabs.config')}</AdminTabsTrigger>
         </AdminTabsList>
 
         <TabsContent value="events" className="mt-0">
           <AdminPanel flush icon={Activity} title={t('admin.security.tabs.events')} description={t('adminPages.securityVerify.eventsHint')}>
+            {eventsFailed && !events ? <div className="p-4"><LoadFailed onRetry={() => void readEvents()} /></div> : (
             <Table className="admin-table-cards">
               <TableHeader>
                 <TableRow>
@@ -163,10 +178,10 @@ export default function AdminSecurityPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {eventsLoading && (
+                {!events && (
                   <TableRow><TableCell colSpan={8} className="py-8 text-center text-muted-foreground">{t('admin.common.loading')}</TableCell></TableRow>
                 )}
-                {!eventsLoading && (!events || events.length === 0) && (
+                {events?.length === 0 && (
                   <TableRow><TableCell colSpan={8} className="py-10 text-center text-muted-foreground">
                     <Shield className="mx-auto mb-2 h-8 w-8 opacity-50" />
                     {t('admin.security.emptyEvents')}
@@ -196,7 +211,7 @@ export default function AdminSecurityPage() {
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => resolveEvent.mutate(ev.id)}
+                          onClick={() => resolveEvent.mutate(ev.id, { onError: () => toast.error(t('admin.security.resolveFailed')) })}
                           disabled={resolveEvent.isPending}
                           className="whitespace-nowrap"
                         >
@@ -209,6 +224,7 @@ export default function AdminSecurityPage() {
                 ))}
               </TableBody>
             </Table>
+            )}
           </AdminPanel>
         </TabsContent>
 
@@ -241,6 +257,7 @@ export default function AdminSecurityPage() {
               </Button>
             </div>
 
+            {blockedFailed && !blockedIPs ? <div className="p-4"><LoadFailed onRetry={() => void readBlocked()} /></div> : (
             <Table className="admin-table-cards">
               <TableHeader>
                 <TableRow>
@@ -252,7 +269,10 @@ export default function AdminSecurityPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {(!blockedIPs || blockedIPs.length === 0) && (
+                {!blockedIPs && (
+                  <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground">{t('admin.common.loading')}</TableCell></TableRow>
+                )}
+                {blockedIPs?.length === 0 && (
                   <TableRow><TableCell colSpan={5} className="py-10 text-center text-muted-foreground">
                     <ShieldCheck className="mx-auto mb-2 h-8 w-8 opacity-50" />
                     {t('admin.security.blocklist.empty')}
@@ -271,7 +291,7 @@ export default function AdminSecurityPage() {
                         : <StatusPill tone="danger">{t('admin.security.blocklist.permanent')}</StatusPill>}
                     </TableCell>
                     <TableCell className="text-end">
-                      <Button size="sm" variant="outline" className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => unblockIP.mutate(ip.id)}>
+                      <Button size="sm" variant="outline" className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => unblockIP.mutate(ip.id, { onError: () => toast.error(t('admin.security.blocklist.unblockFailed')) })}>
                         {t('admin.security.blocklist.unblock')}
                       </Button>
                     </TableCell>
@@ -279,6 +299,7 @@ export default function AdminSecurityPage() {
                 ))}
               </TableBody>
             </Table>
+            )}
           </AdminPanel>
         </TabsContent>
 

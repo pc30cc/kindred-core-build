@@ -1,11 +1,13 @@
 /**
  * Phase 6C — Admin-visible snapshot of what handshake clients are receiving.
- * Read-only. Polls the operator handshake every 15s.
+ * Read-only, every 15s, from the platform's own endpoint: it needs no workspace,
+ * and a policy that could not be read is said to be unknown, never shown as the
+ * built-in default.
  */
 import { AdminPanel } from '@/components/admin/AdminUi';
 import { Badge } from '@/components/ui/badge';
-import { useActiveWorkspace } from '@/hooks/useWorkspace';
-import { useEffectivePolicy } from '@/hooks/useEffectivePolicy';
+import { useQuery } from '@tanstack/react-query';
+import { realtimeControlApi } from '@/lib/realtime-control-api';
 import { Activity, Lock } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
@@ -19,19 +21,28 @@ function bool(v: boolean, on = 'on', off = 'off') {
 
 export default function EffectivePolicyPanel() {
   const { t } = useTranslation();
-  const { workspace } = useActiveWorkspace();
-  const policy = useEffectivePolicy(workspace?.id);
+  const { data: policy, isLoading, isError } = useQuery({
+    queryKey: ['admin-realtime-effective-policy'],
+    queryFn: () => realtimeControlApi.effective(),
+    refetchInterval: 15_000,
+  });
   return (
     <AdminPanel
       icon={Activity}
       title={t('admin.system.policy.title' as TranslationKey)}
       description={<>{t('admin.system.policy.description' as TranslationKey)} <span className="font-mono">failover_epoch</span>.</>}
-      action={policy.provider_locked ? (
+      action={policy?.provider_locked ? (
         <Badge variant="outline" className="gap-1">
           <Lock className="h-3 w-3" /> {t('admin.system.policy.locked' as TranslationKey)}
         </Badge>
       ) : undefined}
     >
+      {isLoading && <p className="text-sm text-muted-foreground">{t('admin.common.loading' as TranslationKey)}</p>}
+      {/* Also over the last values read: they are not known to be current any more. */}
+      {isError && (
+        <p role="alert" className="mb-3 text-sm text-destructive">{t('admin.observability.realtimeControl.loadFailed' as TranslationKey)}</p>
+      )}
+      {policy && (
       <div className="space-y-4">
         <dl className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
           <div className="min-w-0 rounded-lg border bg-muted/30 px-3 py-2">
@@ -68,6 +79,7 @@ export default function EffectivePolicyPanel() {
           </span>
         </div>
       </div>
+      )}
     </AdminPanel>
   );
 }

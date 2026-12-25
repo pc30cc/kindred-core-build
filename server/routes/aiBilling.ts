@@ -2,20 +2,24 @@
  * AI Usage Billing API.
  *
  *  /api/ai-billing/workspaces/:workspaceId/history — workspace-facing, final
- *      numbers only. Provider cost, FX and the margin multiplier are NEVER
- *      exposed. (The balance, its packs and the monthly credit are the simple
- *      billing's: /api/billing/account/:workspaceId/ai. Billing v2's summary
- *      and Rial top-up routes were removed in phase 7.)
+ *      numbers only. Provider cost, FX, the margin multiplier and the reason
+ *      an admin gave for a credit or a refund are NEVER exposed. (The
+ *      balance, its packs and the monthly credit are the simple billing's:
+ *      /api/billing/account/:workspaceId/ai. Billing v2's summary and Rial
+ *      top-up routes were removed in phase 7.)
  *  /api/ai-billing/admin/*                    — platform super admin only,
  *      every mutation audited, gated by router-level middleware.
  */
 
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
-import { readRowsByKey, keyPage } from '../lib/pagedRows.js';
+import { readForRecord, recordAdminChange } from '../services/auditLog.js';
+import { readRows, readRowsByKey, keyPage } from '../lib/pagedRows.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
+import * as D from '../services/ai-billing/decimal.js';
 import * as ledger from '../services/ai-billing/ledger.js';
 import { billingCycleId } from '../services/ai-billing/runContext.js';
 import { getBillingMode, setBillingMode } from '../services/ai-billing/mode.js';
@@ -25,8 +29,11 @@ import { getBillingDegradation } from '../services/ai-billing/degrade.js';
 import { getAiBillingRecoveryStatus } from '../services/ai-billing/recoveryTicker.js';
 import { editionErrorResponse, getPlatformEdition } from '../services/billing/edition.js';
 import { isCurrencyAllowedInEdition } from '../../shared/edition.js';
+import { openPriceOf } from '../services/ai/catalog.js';
+import { modelKindOf } from '../../shared/ai/modelCatalog.js';
 import { AI_MODEL_ROUTING_KEY, readStoredRouting } from '../../shared/ai/modelRouting.js';
 import { planAiAllowance } from '../../shared/planLimits.js';
+import { readCountedPage } from '../lib/pageParams.js';
 
 export const aiBillingRouter = Router();
 
@@ -53,6 +60,59 @@ function adminIdOf(req: object): string | undefined {
   return (req as AdminRequestContext).adminId;
 }
 
+/** A change of the AI billing (its mode, the rate, the multiplier, a model's price), for the change trail on Finance. */
+function recordAiBillingChange(
+  req: Request,
+  action: string,
+  change: { before: unknown; after: unknown; about?: Record<string, unknown>; workspaceId?: string | null },
+): Promise<void> {
+  return recordAdminChange(cfg(req), getServiceClient(cfg(req)), {
+    actorId: adminIdOf(req),
+    ip: req.ip,
+    action: `admin.ai_billing.${action}`,
+    entityType: 'ai_billing',
+    ...change,
+  });
+}
+
+/** A stored NUMERIC as a record shows it: 2, not "2.000000". */
+const plainNumber = (value: unknown) => (value === null || value === undefined ? undefined : Number(value));
+
+/**
+ * A typed amount, rate or multiplier as its column stores it: a positive
+ * number of at most `integerDigits` digits before the point. Null for anything
+ * else, a number that would be stored as 0 included.
+ */
+function positiveDecimal(value: string | number, integerDigits: number, store: (value: D.Dec) => string): string | null {
+  let stored: string;
+  try {
+    stored = store(D.fromString(value));
+  } catch {
+    return null; // not a number
+  }
+  return D.fromString(stored) > 0n && stored.split('.')[0].length <= integerDigits ? stored : null;
+}
+
+/** A typed unit price: a number from 0 up (a component may be free), never an empty field. */
+function unitPrice(value: string | number): string | null {
+  return String(value).trim() && Number(value) === 0 ? '0' : positiveDecimal(value, 12, D.toString);
+}
+
+/** An amount of credit: NUMERIC(24,6), like every amount of the wallet. */
+const positiveAmount = (value: string | number) => positiveDecimal(value, 18, D.toStoredIrr);
+
+/** A body that does not read: the code, and which fields it is about. */
+function invalidInput(res: Response, error: z.ZodError) {
+  return res.status(400).json({ error: 'invalid_input', fields: error.flatten().fieldErrors });
+}
+
+/**
+ * A read that failed is an error, never an empty list or a zero: the pages
+ * keep what they showed, and nobody publishes a second rate for one that is there.
+ */
+const anyFailed = (reads: ReadonlyArray<{ error: unknown }>): boolean => reads.some((read) => read.error);
+const readsFailed = (res: Response) => res.status(500).json({ error: 'billing_rows_read_failed' });
+
 /** The current UTC calendar month, the cycle the admin health counts read. */
 function cycleStart(): string {
   const d = new Date();
@@ -66,19 +126,20 @@ function cycleEnd(): string {
 
 // ═══════════════════ Workspace surface ═══════════════════
 
+/** The AI credit's history: for who manages billing, like the account's (routes/billingAccount.ts). */
 aiBillingRouter.get('/workspaces/:workspaceId/history', async (req, res) => {
   const config = cfg(req);
-  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 200);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
-  const { data, count } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('workspace_ai_ledger')
-    .select('id, entry_type, amount, billing_cycle_id, reason, created_at, run_id', { count: 'exact' })
+    .select('id, entry_type, amount, billing_cycle_id, created_at, run_id', { count: 'exact' })
     .eq('workspace_id', req.params.workspaceId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }), offset, limit);
+  if (error) return res.status(500).json({ error: 'history_unavailable' });
   res.json({ entries: data || [], total: count ?? 0, limit, offset });
 });
 
@@ -130,21 +191,23 @@ aiBillingRouter.get('/admin/overview', async (req, res) => {
   const margin = totals.customerChargeIrr - totals.internalCostIrr;
   const marginPct = totals.customerChargeIrr > 0 ? (margin / totals.customerChargeIrr) * 100 : 0;
 
-  const { count: runs } = await sb.from('ai_runs').select('id', { count: 'exact', head: true });
-  const { count: unresolved } = await sb
-    .from('ai_runs')
-    .select('id', { count: 'exact', head: true })
-    .eq('billing_quality', 'UNRESOLVED');
+  const counts = await Promise.all([
+    sb.from('ai_runs').select('id', { count: 'exact', head: true }),
+    sb.from('ai_runs').select('id', { count: 'exact', head: true }).eq('billing_quality', 'UNRESOLVED'),
+  ]);
+  if (anyFailed(counts)) return readsFailed(res);
+  const [{ count: runs }, { count: unresolved }] = counts;
 
   // ALL-TIME provider spend in USD — what AI has actually cost us since day one.
   // Paged so the total stays exact as settlement volume grows.
   let providerCostUsdAllTime = 0;
   for (let from = 0; ; from += 1000) {
-    const { data: page } = await sb
+    const { data: page, error: pageError } = await sb
       .from('ai_run_settlements')
       .select('provider_cost_usd')
       .order('id', { ascending: true })
       .range(from, from + 999);
+    if (pageError) return readsFailed(res);
     if (!page || page.length === 0) break;
     for (const r of page as Pick<SettlementCostRow, 'provider_cost_usd'>[]) providerCostUsdAllTime += Number(r.provider_cost_usd) || 0;
     if (page.length < 1000) break;
@@ -166,7 +229,7 @@ aiBillingRouter.get('/admin/overview', async (req, res) => {
 
 aiBillingRouter.get('/admin/pricing', async (req, res) => {
   const sb = getServiceClient(cfg(req));
-  const [cards, fx, policies] = await Promise.all([
+  const reads = await Promise.all([
     sb
       .from('ai_rate_cards')
       .select('id, provider, model_key, currency, version, effective_from, effective_to, ai_rate_card_components(component_type, unit, unit_amount, per_units)')
@@ -176,6 +239,8 @@ aiBillingRouter.get('/admin/pricing', async (req, res) => {
     sb.from('ai_exchange_rates').select('*').order('effective_from', { ascending: false }).limit(200),
     sb.from('ai_sell_policies').select('*').order('effective_from', { ascending: false }).limit(200),
   ]);
+  if (anyFailed(reads)) return readsFailed(res);
+  const [cards, fx, policies] = reads;
   res.json({ rateCards: cards.data || [], exchangeRates: fx.data || [], sellPolicies: policies.data || [] });
 });
 
@@ -213,15 +278,11 @@ interface AiModelRow {
   selectable?: boolean | null;
 }
 
-interface UsageEventPathRow {
+/** ai_billing_used_models() (migration 381b): each pair that ran, once. */
+interface UsedModelRow {
   provider: string | null;
-  requested_model: string | null;
-  actual_model: string | null;
-}
-
-interface UsageLogPathRow {
-  provider_name: string | null;
   model: string | null;
+  source: string;
 }
 
 interface PlanAllowanceRow {
@@ -229,6 +290,17 @@ interface PlanAllowanceRow {
   name: string;
   limits: Record<string, unknown> | null;
   ai_allowance: Record<string, unknown> | null;
+}
+
+/**
+ * Whether a rate card holds every component its model is billed on: an
+ * embedding model's one, a chat model's input and output (the rule of the
+ * models screen, server/services/ai/catalog.ts isPriced). Usage a card has no
+ * component for is recorded at zero.
+ */
+function pricesItsModel(provider: string, model: string, components: Array<{ component_type?: string }>): boolean {
+  const needed = modelKindOf(provider, model) === 'embedding' ? ['EMBEDDING_TOKENS'] : ['INPUT_TOKENS', 'OUTPUT_TOKENS'];
+  return needed.every((type) => components.some((c) => c.component_type === type));
 }
 
 /**
@@ -246,7 +318,7 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
   const activeFilter = <Q extends EffectiveDatedQuery<Q>>(qb: Q): Q =>
     qb.lte('effective_from', nowIso).or(`effective_to.is.null,effective_to.gt.${nowIso}`);
 
-  const [cards, fx, policies, models, routingRow, seenUsage, seenLogs, plans] = await Promise.all([
+  const reads = await Promise.all([
     activeFilter(
       sb
         .from('ai_rate_cards')
@@ -254,17 +326,21 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
     ),
     activeFilter(sb.from('ai_exchange_rates').select('id, from_currency, to_currency, rate, version, effective_from, effective_to')),
     activeFilter(sb.from('ai_sell_policies').select('id, scope, workspace_id, multiplier, overage_policy, version, effective_from, effective_to')),
-    sb.from('ai_models').select('*'),
+    readRows<AiModelRow>((a, b) => sb.from('ai_models').select('*').order('provider').order('model_key').range(a, b)),
     sb.from('app_runtime_config').select('value').eq('key', AI_MODEL_ROUTING_KEY).maybeSingle(),
-    // priced by the model that actually ran (runContext: actualModel, else
-    // requestedModel) — ai_usage_events has no `model` column
-    sb.from('ai_usage_events').select('provider, requested_model, actual_model').limit(5000),
-    sb.from('ai_usage_logs').select('provider_name, model').limit(5000),
+    // Every model that ran, whatever the number of usage rows, named as it is
+    // priced (runContext: actualModel, else requestedModel).
+    sb.rpc('ai_billing_used_models'),
     sb.from('billing_plans').select('id, name, limits, ai_allowance'),
   ]);
+  // "Everything is priced" is only said of what was read in full.
+  if (anyFailed(reads)) return readsFailed(res);
+  const [cards, fx, policies, models, routingRow, used, plans] = reads;
 
   const cardRows = (cards.data || []) as RateCardRow[];
-  const priced = new Set(cardRows.map((c) => `${c.provider}/${c.model_key}`));
+  const priced = new Set(cardRows
+    .filter((c) => pricesItsModel(c.provider, c.model_key, c.ai_rate_card_components || []))
+    .map((c) => `${c.provider}/${c.model_key}`));
   // Every billable path runtime has actually taken, plus the configured catalog.
   const runtimePaths = new Map<string, { provider: string; model: string; source: string }>();
   const add = (provider: string | null, model: string | null, source: string) => {
@@ -281,12 +357,11 @@ aiBillingRouter.get('/admin/pricing/coverage', async (req, res) => {
   // A catalog row the Super Admin has not enabled (an imported suggestion, a
   // synced id) is not a path any call can take: since 307 only `selectable`
   // rows count. Before 307 every row counts, as before.
-  for (const m of (models.data || []) as AiModelRow[]) {
+  for (const m of models.data) {
     if (m.selectable === false) continue;
     add(m.provider ?? m.provider_name, m.model ?? m.model_key ?? m.name, 'catalog');
   }
-  for (const u of (seenUsage.data || []) as UsageEventPathRow[]) add(u.provider, u.actual_model || u.requested_model, 'usage_event');
-  for (const l of (seenLogs.data || []) as UsageLogPathRow[]) add(l.provider_name, l.model, 'legacy_log');
+  for (const u of (used.data || []) as UsedModelRow[]) add(u.provider, u.model, u.source);
 
   const paths = [...runtimePaths.values()].map((p) => ({
     ...p,
@@ -333,32 +408,53 @@ const rateCardSchema = z.object({
   modelKey: z.string().min(1).max(160),
   currency: z.string().min(3).max(8).default('USD'),
   notes: z.string().max(500).optional(),
-  components: z
-    .array(
-      z.object({
-        component_type: z.string().min(1).max(60),
-        unit: z.string().min(1).max(20).default('TOKEN'),
-        unit_amount: z.union([z.string(), z.number()]),
-        per_units: z.union([z.string(), z.number()]).default(1_000_000),
-      }),
-    )
-    .min(1),
+  components: boundedArray(
+    z.object({
+      component_type: z.string().min(1).max(60),
+      unit: z.string().min(1).max(20).default('TOKEN'),
+      unit_amount: z.union([z.string(), z.number()]),
+      per_units: z.union([z.string(), z.number()]).default(1_000_000),
+    }),
+    100,
+    1,
+  ),
 });
 
 aiBillingRouter.post('/admin/pricing/rate-cards', async (req, res) => {
   const parsed = rateCardSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
+  const components: Array<Record<string, string>> = [];
+  for (const c of parsed.data.components) {
+    const unit_amount = unitPrice(c.unit_amount);
+    const per_units = positiveDecimal(c.per_units, 18, D.toStoredIrr);
+    if (!unit_amount || !per_units) return res.status(400).json({ error: 'invalid_price' });
+    components.push({ ...c, unit_amount, per_units });
+  }
+  if (!pricesItsModel(parsed.data.provider, parsed.data.modelKey, parsed.data.components)) {
+    return res.status(400).json({ error: 'invalid_input', fields: { components: ['a price is missing for this kind of model'] } });
+  }
   const sb = getServiceClient(cfg(req));
+  // USD per 1M tokens, as Providers -> AI records the same change.
+  const priceForRecord = () => readForRecord(async () => {
+    const price = await openPriceOf(cfg(req), parsed.data.provider, parsed.data.modelKey);
+    return price && { input: price.input, output: price.output, cached_input: price.cachedInput, embedding: price.embedding };
+  });
+  const before = await priceForRecord();
   const { data, error } = await sb.rpc('ai_publish_rate_card', {
     p_provider: parsed.data.provider,
     p_model_key: parsed.data.modelKey,
     p_currency: parsed.data.currency,
-    p_components: parsed.data.components.map((c) => ({ ...c, unit_amount: String(c.unit_amount), per_units: String(c.per_units) })),
+    p_components: components,
     p_actor: adminIdOf(req),
     p_notes: parsed.data.notes ?? null,
   });
   if (error) return res.status(500).json({ error: error.message });
   resetRateCache();
+  await recordAiBillingChange(req, 'price_published', {
+    before,
+    after: await priceForRecord(),
+    about: { provider: parsed.data.provider, model: parsed.data.modelKey },
+  });
   res.json({ id: data });
 });
 
@@ -432,10 +528,14 @@ aiBillingRouter.post('/admin/pricing/exchange-rates', async (req, res) => {
     rate: z.union([z.string(), z.number()]),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
+  const rate = positiveDecimal(parsed.data.rate, 12, D.toString); // NUMERIC(24,12)
+  if (!rate) return res.status(400).json({ error: 'invalid_rate' });
   try {
     const edition = await getPlatformEdition(cfg(req));
-    if (!isCurrencyAllowedInEdition(parsed.data.from, edition) || !isCurrencyAllowedInEdition(parsed.data.to, edition)) {
+    // USD→IRR is the scale of the AI credit itself (the wallet's unit) in both editions; no price is in it.
+    const walletScale = parsed.data.from === 'USD' && parsed.data.to === 'IRR';
+    if (!walletScale && (!isCurrencyAllowedInEdition(parsed.data.from, edition) || !isCurrencyAllowedInEdition(parsed.data.to, edition))) {
       return res.status(400).json({ error: 'CURRENCY_NOT_AVAILABLE_IN_EDITION' });
     }
   } catch (e) {
@@ -443,14 +543,21 @@ aiBillingRouter.post('/admin/pricing/exchange-rates', async (req, res) => {
     return res.status(answer?.status ?? 500).json(answer?.body ?? { error: 'edition_read_failed' });
   }
   const sb = getServiceClient(cfg(req));
+  const open = await readForRecord(() => sb.from('ai_exchange_rates').select('rate')
+    .eq('from_currency', parsed.data.from).eq('to_currency', parsed.data.to).is('effective_to', null).maybeSingle());
   const { data, error } = await sb.rpc('ai_publish_exchange_rate', {
     p_from: parsed.data.from,
     p_to: parsed.data.to,
-    p_rate: String(parsed.data.rate),
+    p_rate: rate,
     p_actor: adminIdOf(req),
   });
   if (error) return res.status(500).json({ error: error.message });
   resetRateCache();
+  await recordAiBillingChange(req, 'exchange_rate_changed', {
+    before: { rate: plainNumber(open?.data?.rate) },
+    after: { rate: plainNumber(rate) },
+    about: { from: parsed.data.from, to: parsed.data.to },
+  });
   res.json({ id: data });
 });
 
@@ -462,20 +569,32 @@ aiBillingRouter.post('/admin/pricing/sell-policies', async (req, res) => {
     overagePolicy: z.enum(['CAP_AND_ABSORB', 'HALT_BILLABLE_EXECUTION']).default('CAP_AND_ABSORB'),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
   if (parsed.data.scope === 'WORKSPACE' && !parsed.data.workspaceId) {
     return res.status(400).json({ error: 'workspaceId required for workspace scope' });
   }
+  const multiplier = positiveDecimal(parsed.data.multiplier, 6, D.toStoredIrr); // NUMERIC(12,6)
+  if (!multiplier) return res.status(400).json({ error: 'invalid_multiplier' });
   const sb = getServiceClient(cfg(req));
+  const workspaceId = parsed.data.scope === 'WORKSPACE' ? parsed.data.workspaceId ?? null : null;
+  const open = await readForRecord(() => {
+    const policies = sb.from('ai_sell_policies').select('multiplier, overage_policy').eq('scope', parsed.data.scope).is('effective_to', null);
+    return (workspaceId ? policies.eq('workspace_id', workspaceId) : policies).maybeSingle();
+  });
   const { data, error } = await sb.rpc('ai_publish_sell_policy', {
     p_scope: parsed.data.scope,
-    p_workspace_id: parsed.data.scope === 'WORKSPACE' ? parsed.data.workspaceId : null,
-    p_multiplier: String(parsed.data.multiplier),
+    p_workspace_id: workspaceId,
+    p_multiplier: multiplier,
     p_overage_policy: parsed.data.overagePolicy,
     p_actor: adminIdOf(req),
   });
   if (error) return res.status(500).json({ error: error.message });
   resetRateCache();
+  await recordAiBillingChange(req, 'multiplier_changed', {
+    workspaceId,
+    before: { multiplier: plainNumber(open?.data?.multiplier), overage_policy: open?.data?.overage_policy },
+    after: { multiplier: plainNumber(multiplier), overage_policy: parsed.data.overagePolicy },
+  });
   res.json({ id: data });
 });
 
@@ -495,7 +614,8 @@ aiBillingRouter.get('/admin/runs', async (req, res) => {
     .limit(limit);
   if (typeof req.query.workspaceId === 'string') q = q.eq('workspace_id', req.query.workspaceId);
   if (typeof req.query.quality === 'string') q = q.eq('billing_quality', req.query.quality);
-  const { data } = await q;
+  const { data, error } = await q;
+  if (error) return readsFailed(res);
   const rows = data || [];
   const wsIds = Array.from(new Set(rows.map((r: AiRunListRow) => r.workspace_id).filter(Boolean)));
   let nameById = new Map<string, string>();
@@ -509,12 +629,14 @@ aiBillingRouter.get('/admin/runs', async (req, res) => {
 
 aiBillingRouter.get('/admin/runs/:runId', async (req, res) => {
   const sb = getServiceClient(cfg(req));
-  const [run, steps, events, settlement] = await Promise.all([
+  const reads = await Promise.all([
     sb.from('ai_runs').select('*').eq('id', req.params.runId).maybeSingle(),
     sb.from('ai_run_steps').select('*').eq('run_id', req.params.runId).order('step_seq'),
     sb.from('ai_usage_events').select('*').eq('run_id', req.params.runId).order('created_at'),
     sb.from('ai_run_settlements').select('*').eq('run_id', req.params.runId).maybeSingle(),
   ]);
+  if (anyFailed(reads)) return readsFailed(res);
+  const [run, steps, events, settlement] = reads;
   if (!run.data) return res.status(404).json({ error: 'not_found' });
   res.json({ run: run.data, steps: steps.data || [], events: events.data || [], settlement: settlement.data || null });
 });
@@ -539,7 +661,7 @@ interface WalletRow {
 
 aiBillingRouter.get('/admin/health', async (req, res) => {
   const sb = getServiceClient(cfg(req));
-  const [conflicts, unresolved, staleRes, alerts] = await Promise.all([
+  const lists = await Promise.all([
     sb.from('ai_usage_event_conflicts').select('*').eq('resolved', false).order('created_at', { ascending: false }).limit(100),
     sb
       .from('ai_runs')
@@ -550,31 +672,27 @@ aiBillingRouter.get('/admin/health', async (req, res) => {
     sb.from('workspace_ai_reservations').select('id, workspace_id, amount, expires_at').eq('state', 'ACTIVE').lt('expires_at', new Date().toISOString()).limit(100),
     sb.from('ai_billing_audit_log').select('*').eq('action', 'idempotency_conflict').order('created_at', { ascending: false }).limit(50),
   ]);
+  if (anyFailed(lists)) return readsFailed(res);
+  const [conflicts, unresolved, staleRes, alerts] = lists;
   // METER_ONLY validation metrics — coverage/quality of the current cycle.
   // ai_runs has no billing_cycle_id column (asking for it failed every count,
   // so these read 0): a run's cycle is the UTC month it began in
   // (billingCycleId at beginRun), so the cycle's runs are those created in it.
   const cycle = billingCycleId();
   const inCycle = <Q extends CreatedAtRangeQuery<Q>>(qb: Q): Q => qb.gte('created_at', cycleStart()).lt('created_at', cycleEnd());
-  const [{ count: runsTotal }, { count: runsEstimated }, { count: runsUnresolved }, { count: settledTotal }] =
-    await Promise.all([
-      inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })),
-      inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })).eq('billing_quality', 'ESTIMATED'),
-      inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })).eq('billing_quality', 'UNRESOLVED'),
-      sb.from('ai_run_settlements').select('run_id', { count: 'exact', head: true }).eq('billing_cycle_id', cycle),
-    ]);
+  const cycleCounts = await Promise.all([
+    inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })),
+    inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })).eq('billing_quality', 'ESTIMATED'),
+    inCycle(sb.from('ai_runs').select('id', { count: 'exact', head: true })).eq('billing_quality', 'UNRESOLVED'),
+    sb.from('ai_run_settlements').select('run_id', { count: 'exact', head: true }).eq('billing_cycle_id', cycle),
+  ]);
+  if (anyFailed(cycleCounts)) return readsFailed(res);
+  const [{ count: runsTotal }, { count: runsEstimated }, { count: runsUnresolved }, { count: settledTotal }] = cycleCounts;
 
   // Live-meter validation checklist — the numbers an operator compares before
   // any ENFORCED decision. All monetary values are IRR (displayed as Toman).
   const nowIso = new Date().toISOString();
-  const [
-    { count: orphanUsage },
-    { count: settlementPending },
-    { count: staleReservationCount },
-    { count: openConflicts },
-    settlements,
-    wallets,
-  ] = await Promise.all([
+  const checks = await Promise.all([
     sb.from('ai_usage_events').select('id', { count: 'exact', head: true }).is('run_id', null),
     sb.from('ai_runs').select('id', { count: 'exact', head: true }).in('status', ['USAGE_RECORDED', 'SETTLEMENT_PENDING']),
     sb.from('workspace_ai_reservations').select('id', { count: 'exact', head: true }).eq('state', 'ACTIVE').lt('expires_at', nowIso),
@@ -590,12 +708,20 @@ aiBillingRouter.get('/admin/health', async (req, res) => {
   const { data: lots, error: lotsError } = await readRowsByKey<WalletLotRow & { id: string }>('id', (after, size) => keyPage(sb
     .from('workspace_ai_balance_lots')
     .select('id, workspace_id, remaining_amount, reserved_amount')
-    .eq('state', 'ACTIVE'), 'id', after, size));
+    // The lots a wallet is made of (ai_wallet_project): an expiring one still
+    // holds what a run has reserved on it.
+    .in('state', ['ACTIVE', 'EXPIRING']), 'id', after, size));
   // Totals and the drift check on a partial set would be wrong numbers (a
   // missing lot reads as a wallet mismatch): refuse rather than guess.
-  if (settlements.error || wallets.error || lotsError) {
-    return res.status(500).json({ error: 'billing_rows_read_failed' });
-  }
+  if (lotsError || anyFailed(checks)) return readsFailed(res);
+  const [
+    { count: orphanUsage },
+    { count: settlementPending },
+    { count: staleReservationCount },
+    { count: openConflicts },
+    settlements,
+    wallets,
+  ] = checks;
   const sum = (rows: SettlementCostRow[], key: keyof SettlementCostRow) => rows.reduce((a, r) => a + Number(r?.[key] ?? 0), 0);
   const settlementRows = settlements.data || [];
   // Wallet projection vs. lot truth — any nonzero drift needs ai_reconcile_wallet.
@@ -654,12 +780,23 @@ aiBillingRouter.post('/admin/mode', async (req, res) => {
   const schema = z.object({ mode: z.enum(['METER_ONLY', 'ENFORCED']) });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_mode' });
-  await setBillingMode(cfg(req), parsed.data.mode);
   const sb = getServiceClient(cfg(req));
+  // The stored one, not this process's copy of it.
+  const stored = await readForRecord(() => sb.from('app_runtime_config').select('value').eq('key', 'ai_billing_mode').maybeSingle());
+  try {
+    await setBillingMode(cfg(req), parsed.data.mode);
+  } catch (err) {
+    const e = err as ThrownErrorShape;
+    return res.status(e?.httpStatus || 500).json({ error: e?.code || 'billing_internal_error' });
+  }
   await sb.from('ai_billing_audit_log').insert({
     actor_id: adminIdOf(req),
     action: 'set_billing_mode',
     details: { mode: parsed.data.mode },
+  });
+  await recordAiBillingChange(req, 'mode_changed', {
+    before: { mode: (stored?.data?.value as { mode?: unknown } | null | undefined)?.mode },
+    after: { mode: parsed.data.mode },
   });
   res.json({ mode: parsed.data.mode });
 });
@@ -672,20 +809,23 @@ aiBillingRouter.post('/admin/workspaces/:workspaceId/credit', async (req, res) =
     commandKey: z.string().min(6).max(120),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
+  // Credit is only given here: there is no taking it back with a minus sign.
+  const amount = positiveAmount(parsed.data.amount);
+  if (!amount) return res.status(400).json({ error: 'invalid_amount' });
   const workspaceId = req.params.workspaceId;
   try {
     const id =
       parsed.data.kind === 'PURCHASE'
         ? await ledger.purchaseCredit(cfg(req), {
             workspaceId,
-            amount: String(parsed.data.amount),
+            amount,
             commandKey: parsed.data.commandKey,
             reason: parsed.data.reason,
           })
         : await ledger.adjustBalance(cfg(req), {
             workspaceId,
-            amount: String(parsed.data.amount),
+            amount,
             reason: parsed.data.reason,
             commandKey: parsed.data.commandKey,
             actorId: adminIdOf(req),
@@ -704,11 +844,14 @@ aiBillingRouter.post('/admin/runs/:runId/refund', async (req, res) => {
     commandKey: z.string().min(6).max(120),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten().fieldErrors });
+  if (!parsed.success) return invalidInput(res, parsed.error);
+  const amount = positiveAmount(parsed.data.amount);
+  if (!amount) return res.status(400).json({ error: 'invalid_amount' });
   try {
+    // Never more than the run charged: ai_refund_run gives back what is left of it.
     const result = await ledger.refundRun(cfg(req), {
       runId: req.params.runId,
-      amount: String(parsed.data.amount),
+      amount,
       reason: parsed.data.reason,
       commandKey: parsed.data.commandKey,
       actorId: adminIdOf(req),

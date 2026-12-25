@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * AI Agent route audit + selective gating phase.
  *
@@ -27,6 +28,12 @@ vi.mock("@supabase/supabase-js", () => ({
       return { data: null, error: null };
     },
   }),
+}));
+
+// The caller is a member: requireModule asks that first
+// (src/test/security/moduleGateCaller.test.ts).
+vi.mock("../../../server/lib/workspaceAuth.js", () => ({
+  authorizeWorkspaceAccess: async () => ({ userId: "member", isAdmin: false, role: "owner" }),
 }));
 
 import { requireModule, clearEntitlementCache } from "../../../server/middleware/featureGating";

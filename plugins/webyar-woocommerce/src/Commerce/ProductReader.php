@@ -17,6 +17,55 @@ final class ProductReader {
 	private const MAX_VARIANTS      = 50;
 	private const SHORT_DESC_LENGTH = 500;
 
+	/** Private wc_get_products() query var: only products is_public() says yes to (query_public_only()). */
+	public const PUBLIC_ONLY = 'webyar_public_only';
+
+	/** Unix time of the last change that moved every price at once (tax settings, rates, currency). */
+	public const PRICES_SINCE_OPTION = 'webyar_wc_prices_since';
+
+	/** What a round price was shown as when the rates were last looked at (look_at_tax_rates()). */
+	private const TAXES_SHOWN_OPTION = 'webyar_wc_taxes_shown';
+
+	/**
+	 * May this product be told to a visitor? Only what the shop itself shows
+	 * everyone: published, listed in the catalogue and open without a
+	 * password; for a variation, an enabled one of such a product. Everything
+	 * that leaves the shop about a product asks this first.
+	 */
+	public static function is_public( \WC_Product $product ): bool {
+		if ( 'publish' !== $product->get_status() ) {
+			return false;
+		}
+		if ( $product->is_type( 'variation' ) ) {
+			$parent = wc_get_product( $product->get_parent_id() );
+			return $parent instanceof \WC_Product && ! $parent->is_type( 'variation' ) && self::is_public( $parent );
+		}
+		return 'hidden' !== $product->get_catalog_visibility() && '' === (string) $product->get_post_password();
+	}
+
+	/**
+	 * is_public() as a condition of the query itself, so that a page or a limit
+	 * counts only products that may leave the shop: a page of the export that
+	 * is cut from the hidden ones as well can come out empty with more to
+	 * follow. Hooked beside ProductController's price range.
+	 *
+	 * @param array<string,mixed> $wp_query_args
+	 * @param array<string,mixed> $query_vars
+	 * @return array<string,mixed>
+	 */
+	public static function query_public_only( array $wp_query_args, array $query_vars ): array {
+		if ( empty( $query_vars[ self::PUBLIC_ONLY ] ) ) {
+			return $wp_query_args;
+		}
+		$listed = array( 'relation' => 'OR' ); // hidden is both of these at once
+		foreach ( array( 'exclude-from-catalog', 'exclude-from-search' ) as $term ) {
+			$listed[] = array( 'taxonomy' => 'product_visibility', 'field' => 'slug', 'terms' => array( $term ), 'operator' => 'NOT IN' );
+		}
+		$wp_query_args['has_password'] = false;
+		$wp_query_args['tax_query'][]  = $listed; // phpcs:ignore
+		return $wp_query_args;
+	}
+
 	public static function to_canonical( \WC_Product $product ): array {
 		$currency = get_woocommerce_currency();
 
@@ -29,9 +78,9 @@ final class ProductReader {
 			'canonicalUrl'      => get_permalink( $product->get_id() ) ?: null,
 			'imageUrl'          => self::image_url( $product ),
 			'currency'          => $currency,
-			'regularPrice'      => self::money( $product->get_regular_price(), $currency ),
-			'salePrice'         => $product->is_on_sale() ? self::money( $product->get_sale_price(), $currency ) : null,
-			'effectivePrice'    => self::money( $product->get_price(), $currency ),
+			'regularPrice'      => self::money( self::display_price( $product, $product->get_regular_price() ), $currency ),
+			'salePrice'         => $product->is_on_sale() ? self::money( self::display_price( $product, $product->get_sale_price() ), $currency ) : null,
+			'effectivePrice'    => self::money( self::display_price( $product, $product->get_price() ), $currency ),
 			'stockState'        => self::stock_state( $product ),
 			'stockQuantity'     => $product->managing_stock() ? $product->get_stock_quantity() : null,
 			'categories'        => self::taxonomy_terms( $product->get_id(), 'product_cat' ),
@@ -47,7 +96,8 @@ final class ProductReader {
 			$variation_ids = $product->get_children();
 			foreach ( array_slice( $variation_ids, 0, self::MAX_VARIANTS ) as $variation_id ) {
 				$variation = wc_get_product( $variation_id );
-				if ( $variation instanceof \WC_Product_Variation ) {
+				// A variation switched off in the product is not for sale.
+				if ( $variation instanceof \WC_Product_Variation && 'publish' === $variation->get_status() ) {
 					$data['variants'][] = self::variant_to_canonical( $variation, $currency );
 				}
 			}
@@ -77,14 +127,120 @@ final class ProductReader {
 			'externalId'     => (string) $variation->get_id(),
 			'sku'            => $variation->get_sku() ?: null,
 			'attributes'     => $attributes,
-			'regularPrice'   => self::money( $variation->get_regular_price(), $currency ),
-			'salePrice'      => $variation->is_on_sale() ? self::money( $variation->get_sale_price(), $currency ) : null,
-			'effectivePrice' => self::money( $variation->get_price(), $currency ),
+			'regularPrice'   => self::money( self::display_price( $variation, $variation->get_regular_price() ), $currency ),
+			'salePrice'      => $variation->is_on_sale() ? self::money( self::display_price( $variation, $variation->get_sale_price() ), $currency ) : null,
+			'effectivePrice' => self::money( self::display_price( $variation, $variation->get_price() ), $currency ),
 			'stockState'     => self::stock_state( $variation ),
 			'stockQuantity'  => $variation->managing_stock() ? $variation->get_stock_quantity() : null,
 			'imageUrl'       => self::image_url( $variation ),
 			'updatedAt'      => self::updated_at( $variation ),
 		);
+	}
+
+	/**
+	 * A stored price as the product page shows it: with or without tax, by
+	 * the shop's own display setting. Read for a visitor of the shop's own
+	 * country who is nobody in particular: this runs inside shoppers'
+	 * requests too, and what one of them would pay is not the shop's price.
+	 *
+	 * @param mixed $stored
+	 * @return mixed the price as a decimal string; no price stays as it is
+	 */
+	public static function display_price( \WC_Product $product, $stored ) {
+		if ( '' === $stored || null === $stored || ! $product->is_taxable() ) {
+			return $stored;
+		}
+		$shopper        = WC()->customer;
+		WC()->customer = null;
+		add_filter( 'woocommerce_get_tax_location', array( __CLASS__, 'locate_in_own_country' ) );
+		try {
+			$shown = wc_get_price_to_display( $product, array( 'price' => $stored ) );
+			return wc_format_decimal( $shown, wc_get_price_decimals(), true );
+		} catch ( \Throwable $e ) {
+			// Another plugin's tax rule that needs a shopper: never at the cost
+			// of the save or the checkout this runs in.
+			return $stored;
+		} finally {
+			remove_filter( 'woocommerce_get_tax_location', array( __CLASS__, 'locate_in_own_country' ) );
+			WC()->customer = $shopper;
+		}
+	}
+
+	/**
+	 * A shop that locates each visitor has no tax location without one. Every
+	 * other setting already names it (or, on purpose, none).
+	 *
+	 * @param mixed $location
+	 * @return mixed
+	 */
+	public static function locate_in_own_country( $location ) {
+		$located = in_array( get_option( 'woocommerce_default_customer_address' ), array( 'geolocation', 'geolocation_ajax' ), true );
+		if ( ! empty( $location ) || ! $located ) {
+			return $location;
+		}
+		$shop = WC()->countries;
+		return array( $shop->get_base_country(), $shop->get_base_state(), $shop->get_base_postcode(), $shop->get_base_city() );
+	}
+
+	/**
+	 * Registered once from Plugin::boot(): the settings that change every price
+	 * without touching a product. The tax rates do too: look_at_tax_rates().
+	 */
+	public static function register_price_hooks(): void {
+		$settings = array( 'calc_taxes', 'prices_include_tax', 'tax_display_shop', 'tax_based_on', 'default_country', 'default_customer_address', 'currency', 'price_num_decimals' );
+		foreach ( $settings as $setting ) {
+			add_action( 'update_option_woocommerce_' . $setting, array( __CLASS__, 'all_prices_changed' ), 10, 0 );
+		}
+	}
+
+	public static function all_prices_changed(): void {
+		update_option( self::PRICES_SINCE_OPTION, time(), false );
+	}
+
+	/**
+	 * Did a tax rate change what the product pages show? Asked at the start
+	 * of each export and not when a rate is written: a tax service writes one
+	 * for the address of every shopper, during the checkout, and hardly any of
+	 * them is the shop's own. So a price, large enough for the smallest change
+	 * of a rate to show, is read once per tax class as the pages show it.
+	 */
+	public static function look_at_tax_rates(): void {
+		$shown = array();
+		try {
+			foreach ( array_merge( array( '' ), \WC_Tax::get_tax_class_slugs() ) as $tax_class ) {
+				$probe = new \WC_Product();
+				$probe->set_tax_class( $tax_class );
+				$shown[] = $tax_class . '=' . self::display_price( $probe, '1000000000' );
+			}
+		} catch ( \Throwable $e ) {
+			// Another plugin's tax rule that needs a product of the shop: never
+			// at the cost of the export.
+			return;
+		}
+		$shown = implode( '|', $shown );
+		$known = get_option( self::TAXES_SHOWN_OPTION, null );
+		if ( $shown === $known ) {
+			return;
+		}
+		if ( null !== $known ) {
+			self::all_prices_changed();
+		}
+		update_option( self::TAXES_SHOWN_OPTION, $shown, false );
+	}
+
+	/**
+	 * When every price last changed at once. A product's modified date does
+	 * not move with it, so the export and the version of what is sent count
+	 * from here. Builds before 1.2.7 sent prices without the display setting:
+	 * a shop with taxes starts at its first read by this one.
+	 */
+	public static function prices_since(): int {
+		$since = get_option( self::PRICES_SINCE_OPTION, null );
+		if ( null === $since ) {
+			$since = wc_tax_enabled() ? time() : 0;
+			update_option( self::PRICES_SINCE_OPTION, $since, false );
+		}
+		return (int) $since;
 	}
 
 	private static function map_type( \WC_Product $product ): string {
@@ -176,8 +332,10 @@ final class ProductReader {
 		return array_slice( $result, 0, 20 );
 	}
 
-	private static function updated_at( \WC_Product $product ): string {
-		$date = $product->get_date_modified();
-		return $date ? $date->getTimestamp() === 0 ? gmdate( 'c' ) : gmdate( 'c', $date->getTimestamp() ) : gmdate( 'c' );
+	/** The version of what is told about a product: its last edit, or the later moment every price changed. */
+	public static function updated_at( \WC_Product $product ): string {
+		$date     = $product->get_date_modified();
+		$modified = $date ? $date->getTimestamp() : 0;
+		return gmdate( 'c', $modified ? max( $modified, self::prices_since() ) : time() );
 	}
 }

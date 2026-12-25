@@ -11,9 +11,12 @@ import {
 } from '@/lib/admin-perf-api';
 import { Activity, Cpu, Gauge, MemoryStick } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
+import { isolateLtr } from '@/lib/bidi';
 
 function formatBytes(n: number): string {
-  if (!n || n <= 0) return '0 B';
+  if (!n || n <= 0) return isolateLtr('0 B');
   const units = ['B', 'KB', 'MB', 'GB'];
   let i = 0;
   let v = n;
@@ -21,7 +24,7 @@ function formatBytes(n: number): string {
     v /= 1024;
     i += 1;
   }
-  return `${v.toFixed(1)} ${units[i]}`;
+  return isolateLtr(`${v.toFixed(1)} ${units[i]}`);
 }
 
 function latencyTone(ms: number): string {
@@ -67,13 +70,8 @@ export default function PerformancePanel() {
       </div>
 
       <AdminPanel icon={Gauge} tone="sky" title={t('admin.observability.performance.endpointLatency' as TranslationKey, { range })}>
-          {summaryQ.isLoading && (
-            <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>
-          )}
-          {summaryQ.error && (
-            <p className="text-destructive text-sm">{t('admin.observability.metrics.loadFailed' as TranslationKey)}</p>
-          )}
-          {!summaryQ.isLoading && rows.length === 0 && (
+          {!summaryQ.data && <ReadPending query={pollState(summaryQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
+          {summaryQ.data && rows.length === 0 && (
             <p className="text-muted-foreground text-sm">
               {t('admin.observability.performance.empty' as TranslationKey)}
             </p>
@@ -126,10 +124,8 @@ export default function PerformancePanel() {
               </AdminPanel>
 
       <AdminPanel icon={Cpu} tone="violet" title={t('admin.observability.performance.processMetrics' as TranslationKey)}>
-          {processQ.isLoading && (
-            <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>
-          )}
-          {!processQ.isLoading && !latest && (
+          {!processQ.data && <ReadPending query={pollState(processQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
+          {processQ.data && !latest && (
             <p className="text-muted-foreground text-sm">
               {t('admin.observability.performance.noSamples' as TranslationKey)}
             </p>

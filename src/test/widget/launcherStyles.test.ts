@@ -58,7 +58,15 @@ const FAB_CSS = read('public/widget/runtime-fab.css');
 const SMART_CSS = (vm.runInNewContext(/var SMART_CSS = (\[[\s\S]*?\])\.join\(""\);/.exec(read('src/lib/widget/smartClient.js'))![1]) as string[]).join('');
 const SMART_REDUCED = /@media\(prefers-reduced-motion:reduce\)\{([\s\S]*)\}$/.exec(SMART_CSS)![1];
 const SMART_MAIN = SMART_CSS.slice(0, SMART_CSS.indexOf('@media(prefers-reduced-motion:reduce){'));
-const withoutSmart = (css: string | null) => (css == null ? css : css.replace(SMART_MAIN, '').replace(SMART_REDUCED, ''));
+/**
+ * The bubble as the starting commit had it: before its button took the
+ * readable accent and its ink, and its texts their own direction.
+ */
+const SMART_MAIN_THEN = SMART_MAIN.replace('.smart-nudge .smart-title,.smart-nudge .smart-body,.smart-nudge .smart-cta{unicode-bidi:plaintext;}', '')
+  .replace('color:var(--gs-on-primary,#fff);', 'color:#fff;').replace('var(--gs-primary-aa,var(--gs-primary,#3b82f6))', 'var(--gs-primary,#3b82f6)');
+const withoutSmart = (css: string | null) => (css == null ? css : css.replace(SMART_MAIN_THEN, '').replace(SMART_REDUCED, ''));
+/** The host element's rule: no box, so a flex or grid <body> cannot hold the shell. */
+const HOST_RULE = ':host{all:initial;display:contents;}';
 /** The phone shell's rules, behind `max-width: 640px` in the starting commit. */
 const PHONE_SHELL = '.shell.gs-mobile-open{top:0;left:0;right:0;bottom:auto;width:100vw;height:var(--gs-vvh,100dvh);}'
   + '.shell.gs-mobile-open .launcher,.shell.gs-mobile-open .fab-label,.shell.gs-mobile-open .smart-nudge{display:none!important;}';
@@ -186,9 +194,17 @@ describe('without a style, the launcher is the starting commit\'s, byte for byte
     // to the open panel (V-27), a rule about the bubble, not the launcher.
     // And the bubble's own rules are no longer the loader's: they come with
     // Smart Engagement (smartClient.js), on a page that has active rules.
-    expect(after.styles.map((s) => s!.replace('.launcher.lk-kit.square{border-radius:18px;}', '')
+    // And the host element has no box of its own: a rule about the page
+    // around the widget (e2e/widgetHostLayout.spec.ts), not the launcher.
+    // And the badge's Persian face goes by the widgets' own family name first,
+    // and the text card's corner is in px (0.9rem at 16px), whatever the page's <html> font size;
+    // each of its lines reads by its own first letter.
+    expect(after.styles.map((s) => s!.replace(HOST_RULE, ':host{all:initial;contain:layout style;}').replace('.launcher.lk-kit.square{border-radius:18px;}', '')
       .replace('.launcher.open~.smart-nudge{display:none!important;}', '')
-      .replace(PHONE_SHELL, `@media(max-width:640px){${PHONE_SHELL}}`))).toEqual(before.styles.map(withoutSmart));
+      .replace(PHONE_SHELL, `@media(max-width:640px){${PHONE_SHELL}}`)
+      .replace('24px IRANSansWY,IRANSans,', '24px IRANSans,')
+      .replace('.gs-fab-label span{unicode-bidi:plaintext;}', '')
+      .replace('border-radius:14.4px;', 'border-radius:.9rem;'))).toEqual(before.styles.map(withoutSmart));
     expect(after.links).toBe(0);
   }, 20_000);
 
@@ -366,12 +382,29 @@ describe('runtime-fab.css', () => {
     expect(LOADER_SRC).toMatch(/\.launcher\.lk-kit\.lk-kit-brand\{[^}]*--lk-kit-dot:#18AD94;/);
   });
 
+  it('while the team is away the agent\'s face loses its dot, and the pill keeps its text', () => {
+    // On a round launcher ::after is the dot, on the pill it is the text.
+    const hidden = [...FAB_CSS.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{\s*display: none;\s*\}/g)]
+      .flatMap((m) => m[1].split(',')).map((s) => s.trim()).filter((s) => s.endsWith('::after')).map((s) => s.slice(0, -'::after'.length));
+    const afterHidden = (cls: string) => {
+      const el = document.createElement('button');
+      el.className = cls;
+      return hidden.some((s) => el.matches(s));
+    };
+    expect(afterHidden('launcher fx fx-avatar fx-circle fx-off')).toBe(true);
+    expect(afterHidden('launcher fx fx-avatar fx-square fx-off')).toBe(true);
+    expect(afterHidden('launcher fx fx-avatar fx-circle')).toBe(false);
+    for (const icon of STYLED_FAB_ICONS.concat('chat')) {
+      expect(afterHidden(`launcher fx fx-${icon} fx-pill fx-off`), icon).toBe(false);
+      expect(afterHidden(`launcher fx fx-${icon} fx-pill fx-off open`), icon).toBe(true);
+    }
+  });
+
   it('moves nothing of its own, keeps a focus ring, sets RTL by the launcher\'s dir, and guards the masks', () => {
     expect(FAB_CSS.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/animation|transition|@keyframes/);
     expect(FAB_CSS).toMatch(/\.launcher\.fx:not\(\.rpk-kit\):focus-visible \{\s+outline: 2px solid/);
     expect(FAB_CSS).toContain(".launcher.fx-pill[dir='rtl'] { padding: 0 6px 0 20px; }");
     expect(FAB_CSS).toContain('@supports ((-webkit-mask: none) or (mask: none))');
-    expect(FAB_CSS).toContain('.launcher.fx-avatar.fx-off::after { display: none; }');
     // Its own text attributes only, never markup; and the face is no letter (owner, 2026-10-24).
     expect(FAB_CSS).toContain('content: attr(data-fx)');
     expect(FAB_CSS).not.toContain('data-fi');

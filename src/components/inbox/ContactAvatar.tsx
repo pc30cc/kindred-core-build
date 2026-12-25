@@ -8,7 +8,9 @@
  * - All colors use semantic tokens; gradients are HSL within the
  *   project's allowed range (matches the blue-leaning palette).
  */
+import { useState } from 'react';
 import { cn } from '@/lib/utils';
+import { nameInitials } from '@/lib/nameInitials';
 import { OsIcon } from '@/components/visitors/OsIcon';
 import { ImageWithSkeleton } from '@/components/common/ImageWithSkeleton';
 import { personTone } from './personTone';
@@ -70,16 +72,6 @@ function gradientFor(seed: string): string {
   return `linear-gradient(135deg, ${a}, ${b})`;
 }
 
-function initialsOf(name?: string | null, email?: string | null): string {
-  const src = (name || email || '').trim();
-  if (!src) return '?';
-  const parts = src.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  // Single token: use first character (and second character if available).
-  if (parts[0].length >= 2) return (parts[0][0] + parts[0][1]).toUpperCase();
-  return parts[0][0].toUpperCase();
-}
-
 export type AvatarPresence = 'online' | 'idle' | 'offline' | 'none';
 
 export interface ContactAvatarProps {
@@ -125,10 +117,13 @@ export function ContactAvatar({
   ringClassName,
 }: ContactAvatarProps) {
   const sz = SIZE_PX[size];
+  // A photo that cannot be loaded: this contact shows as one without a photo.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const photo = avatarUrl && avatarUrl !== failedUrl ? avatarUrl : null;
   const seed = (name || email || '').toLowerCase();
-  const initials = initialsOf(name, email);
-  const osKind = avatarUrl ? null : osKindOf(os, device);
-  const bg = avatarUrl ? undefined : osKind ? OS_GRADIENT[osKind] : gradientFor(seed);
+  const initials = nameInitials(name || email || '') || '?';
+  const osKind = photo ? null : osKindOf(os, device);
+  const bg = photo ? undefined : osKind ? OS_GRADIENT[osKind] : gradientFor(seed);
   const glyphPx = Math.round(sz.px * 0.5);
   const flag = flagOf(countryCode);
 
@@ -142,8 +137,8 @@ export function ContactAvatar({
         // a categorical slot, so a theme can repaint the disc without the
         // inline gradient.
         data-slot="contact-avatar"
-        data-variant={avatarUrl ? 'image' : osKind ? 'os' : 'initials'}
-        data-avatar-tone={avatarUrl || osKind ? undefined : personTone(email, name)}
+        data-variant={photo ? 'image' : osKind ? 'os' : 'initials'}
+        data-avatar-tone={photo || osKind ? undefined : personTone(email, name)}
         className={cn(
           sz.box,
           'rounded-full overflow-hidden flex items-center justify-center font-semibold text-white select-none',
@@ -160,9 +155,10 @@ export function ContactAvatar({
         }}
         aria-hidden="true"
       >
-        {avatarUrl ? (
+        {photo ? (
           <ImageWithSkeleton
-            src={avatarUrl}
+            src={photo}
+            onFail={() => setFailedUrl(photo)}
             className="w-full h-full object-cover"
             loading="lazy"
             referrerPolicy="no-referrer"

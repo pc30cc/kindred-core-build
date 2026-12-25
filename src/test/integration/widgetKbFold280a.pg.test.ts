@@ -19,6 +19,8 @@
  *     F4  the help center's search page folds the same way;
  *     F5  a database without 280a (no kb_search_folded) answers with the
  *         plain ILIKE, as before, never an error;
+ *     F6  the panel's Q&A list, which no function folds, finds what the
+ *         fold finds by a pattern on the text as it stands (kbFoldPattern);
  *   V-29 (kb.ts)
  *     C1  /categories lists the first 50 articles, every category with the
  *         count of ALL its published articles, and the total;
@@ -46,6 +48,11 @@ const who = vi.hoisted(() => ({ workspaceId: '' }));
 vi.mock('../../../server/services/widget/public.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/services/widget/public.js')>()),
   resolveWorkspaceIdFromOrigin: async () => who.workspaceId,
+}));
+
+vi.mock('../../../server/routes/ai-agent/shared.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/routes/ai-agent/shared.js')>()),
+  authorizeMember: async () => ({ userId: 'member', isAdmin: false, role: 'agent' }),
 }));
 
 type Row = Record<string, unknown>;
@@ -113,6 +120,7 @@ suite('the widget help center: every article, whatever the keyboard (real Postgr
     app.use((req, _res, next) => { (req as unknown as { serverConfig: unknown }).serverConfig = config; next(); });
     app.use('/api/widget/kb', widgetKbRouter);
     app.get('/api/widget/kb-suggest', handleKbSuggest);
+    app.use('/ai', (await import('../../../server/routes/ai-agent/knowledge.js')).knowledgeRouter);
     app.use('/', publicKbRouter);
   }, 600_000);
 
@@ -136,6 +144,22 @@ suite('the widget help center: every article, whatever the keyboard (real Postgr
   };
 
   describe('V-30: one fold on both sides', () => {
+    it('F6 the Q&A list folds what is typed and what is stored', async () => {
+      const texts: Record<string, string> = {
+        fee: 'هزینهٔ ارسال چقدر است؟ برای پیگیری می‌توانید با ۲۱۵ تماس بگیرید', return: 'İade koşulları: ÇOK kolay (30 gün) [a^b] "x\\y"', arabic: 'كتاب الشحن ٣٠ يوم',
+      };
+      for (const [question, answer] of Object.entries(texts)) {
+        await q(`INSERT INTO public.ai_agent_qna (workspace_id, question, answer, locale) VALUES ($1, $2, $3, 'fa')`, [ws, question, answer]);
+      }
+      for (const typed of ['پيگيري', 'هزینه ارسال', 'میتوانید', 'می\u200cتوانید', '215', '٢١٥', 'iade', 'İADE', 'çok KOLAY', '(30 GÜN) [a^b] "x\\y"', 'کتاب', '۳۰', 'x*', '.*', '%', 'هزینه‌ها']) {
+        const res = await request(app).get('/ai/qna').query({ workspaceId: ws, q: typed });
+        const folded = Object.keys(texts).filter((key) => kbFold(texts[key]).includes(kbFold(typed)));
+        expect([typed, res.status, (res.body.items as Row[]).map((r) => r.question).sort()]).toEqual([typed, 200, folded.sort()]);
+      }
+      const long = await request(app).get('/ai/qna').query({ workspaceId: ws, q: 'ی'.repeat(200) });
+      expect([long.status, long.body.items]).toEqual([200, []]);
+    });
+
     it('F1 the database folds exactly as the server does', async () => {
       const fixtures = [
         'پيگيري سفارش', 'كد تخفيف', 'می‌خواهم', 'میخواهم', '۱۴۰۵', '١٤٠٥', 'خانۀ', 'خانهٔ', 'مـــرجوعی', 'سَلامٌ',
@@ -212,9 +236,12 @@ suite('the widget help center: every article, whatever the keyboard (real Postgr
       } finally {
         await applyMigrationSql(chain.db, readFileSync(FILE_280A, 'utf8'));
       }
-      // Back with 280a (the file is re-runnable).
-      expect(slugs((await words('شرایط مرجوعی')).body.results)).toEqual(['arabic-typed']);
-    });
+      // Back with 280a (the file is re-runnable). The data layer looks for a
+      // function it does not know at most once a second (SchemaCache).
+      await vi.waitFor(async () => {
+        expect(slugs((await words('شرایط مرجوعی')).body.results)).toEqual(['arabic-typed']);
+      }, { timeout: 4_000, interval: 200 });
+    }, 30_000);
   });
 
   describe('V-29: every category with its count, every article page by page', () => {

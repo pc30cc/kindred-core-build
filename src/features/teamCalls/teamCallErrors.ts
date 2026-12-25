@@ -36,6 +36,8 @@ export function teamCallErrorKey(err: unknown): TranslationKey {
         return 'teamCall.errors.planUnavailable';
       case 'provider_not_ready':
         return 'teamCall.errors.providerNotReady';
+      case 'provider_unreachable':
+        return 'teamCall.errors.providerUnreachable';
       case 'network':
         return 'teamCall.errors.network';
       case 'not_connected':

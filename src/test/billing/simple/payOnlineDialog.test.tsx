@@ -49,11 +49,11 @@ const PLAN: Request = {
   fullPriceMinor: 2900, title: 'Buy Pro',
 };
 
-function open(request: Request, props: { cardAvailable?: boolean; cardProviders?: string[]; vatPercent?: number | null; onStale?: () => void } = {}) {
+function open(request: Request, props: { cardAvailable?: boolean; cardProviders?: string[]; vatPercent?: number | null; onStale?: () => void; onOpenChange?: (open: boolean) => void } = {}) {
   return render(
     <PayOnlineDialog
       request={request}
-      onOpenChange={() => undefined}
+      onOpenChange={props.onOpenChange ?? (() => undefined)}
       onCurrencyChanged={props.onStale}
       workspaceId="ws-1"
       slug="acme"
@@ -215,6 +215,36 @@ describe('PayOnlineDialog for an AI credit pack', () => {
       expect(screen.getByRole('alert')).toBeInTheDocument();
     },
   );
+
+  it.each(['QUOTE_CHANGED', 'BALANCE_SUFFICIENT', 'ALREADY_RENEWED', 'NO_PAID_PLAN', 'RENEWAL_TO_FREE', 'PLAN_PRICE_UNAVAILABLE'])(
+    'a renewal refused because the page is stale (%s) reloads it, and the dialog with the old figures closes',
+    async (code) => {
+      const { AccountApiError } = await import('@/lib/accountBillingApi');
+      const { toast } = await import('@/lib/toast');
+      vi.mocked(toast.error).mockClear();
+      api.checkout.mockRejectedValue(new AccountApiError(code, 409, null));
+      const onStale = vi.fn();
+      const onOpenChange = vi.fn();
+      open({ purpose: 'renewal', priceMinor: 2900, balanceMinor: 1000, expectedNetMinor: 2900, title: 'Renew Pro' }, { onStale, onOpenChange });
+      fireEvent.click(screen.getByText('billing.account.topup.pay'));
+      await waitFor(() => expect(onStale).toHaveBeenCalledTimes(1));
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+      // Said outside the dialog, which is gone.
+      expect(toast.error).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('a renewal the gateway refused stays open to be tried again', async () => {
+    const { AccountApiError } = await import('@/lib/accountBillingApi');
+    api.checkout.mockRejectedValue(new AccountApiError('CHECKOUT_PROVIDER_ERROR', 502, null));
+    const onStale = vi.fn();
+    const onOpenChange = vi.fn();
+    open({ purpose: 'renewal', priceMinor: 2900, balanceMinor: 1000, expectedNetMinor: 2900, title: 'Renew Pro' }, { onStale, onOpenChange });
+    fireEvent.click(screen.getByText('billing.account.topup.pay'));
+    await screen.findByRole('alert');
+    expect(onStale).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
 
   it('the same refusals of a plan payment do not reload the page (as before)', async () => {
     const { AccountApiError } = await import('@/lib/accountBillingApi');

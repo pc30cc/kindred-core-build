@@ -27,6 +27,8 @@ import {
 import { Hash, X, Plus, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConversationAssignee } from '@/components/inbox/ConversationAssignee';
+import { tagLabel } from '@/lib/conversationTags';
+import { typedTags } from '@/lib/typedTags';
 
 type Status = 'open' | 'pending' | 'resolved' | 'closed';
 type Priority = 'low' | 'normal' | 'high' | 'urgent';
@@ -44,6 +46,8 @@ interface Props {
   viewerId?: string | null;
   viewerRole?: string | null;
   tags: string[];
+  /** Who has it is about to be changed here. */
+  onAssign?: () => void;
   onMutate: (vars: {
     status?: Status;
     priority?: Priority;
@@ -67,15 +71,14 @@ const priorityColor: Record<string, string> = {
 
 export function ConversationActionPanel({
   conversationId, workspaceId, status, priority, assignedTo, departmentId, departmentName,
-  viewerId, viewerRole, tags, onMutate, isPending, t, dir, locale,
+  viewerId, viewerRole, tags, onAssign, onMutate, isPending, t, dir, locale,
 }: Props) {
   const [tagInput, setTagInput] = useState('');
 
   const addTag = () => {
-    const v = tagInput.trim().toLowerCase();
-    if (!v) return;
-    if (tags.includes(v)) { setTagInput(''); return; }
-    onMutate({ tags: [...tags, v] });
+    const typed = typedTags(tagInput.toLowerCase());
+    const fresh = typed.filter((tag) => !tags.includes(tag));
+    if (fresh.length) onMutate({ tags: [...tags, ...fresh] });
     setTagInput('');
   };
 
@@ -136,6 +139,7 @@ export function ConversationActionPanel({
         <ConversationAssignee
           workspaceId={workspaceId}
           conversationId={conversationId}
+          onChange={onAssign}
           assignedTo={assignedTo}
           departmentId={departmentId ?? null}
           departmentName={departmentName ?? null}
@@ -161,7 +165,7 @@ export function ConversationActionPanel({
                 className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md bg-secondary text-foreground border border-border/40"
               >
                 <Hash className="w-2.5 h-2.5 text-primary/60" />
-                {tag}
+                {tagLabel(tag, t)}
                 <button
                   type="button"
                   onClick={() => removeTag(tag)}

@@ -6,9 +6,11 @@
  */
 import { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Link } from 'react-router-dom';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useTranslation } from '@/i18n';
+import { formatDate } from '@/lib/date';
 import { aiAgentApi, type OperatorAssistAnalytics } from '@/lib/ai-agent-api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -28,6 +30,9 @@ import { ArtChartLegend } from '@/themes/art/charts/ArtChartLegend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 
 type Range = '7d' | '30d' | '90d';
+
+/** A day of the trend (YYYY-MM-DD) as the panel writes dates; noon, so no clock moves it. */
+const dayText = (day: string) => formatDate(`${day}T12:00:00`);
 
 function pct(n: number) { return `${Math.round(n * 100)}%`; }
 
@@ -93,6 +98,7 @@ export default function OperatorAssistAnalyticsPage() {
     website: t('aiAgent.codes.sourceType.website'),
   };
 
+  const { run: suggestOnce } = useOneAtATime();
   const suggestMut = useMutation({
     mutationFn: (feedbackId: string) => aiAgentApi.suggestTestCaseFromFeedback(feedbackId),
     onSuccess: () => toast({
@@ -174,7 +180,7 @@ export default function OperatorAssistAnalyticsPage() {
             />
           </div>
 
-          <div className="grid md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <SummaryCard label={t('aiAgent.assistAnalytics.summary.positive')} value={a.summary.positive} />
             <SummaryCard label={t('aiAgent.assistAnalytics.summary.neutral')} value={a.summary.neutral} />
             <SummaryCard label={t('aiAgent.assistAnalytics.summary.negative')} value={a.summary.negative} tone={a.summary.negative > 0 ? 'warn' : 'default'} />
@@ -230,9 +236,9 @@ export default function OperatorAssistAnalyticsPage() {
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={a.by_day}>
                     <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                    <XAxis dataKey="day" tick={{ fontSize: 11 }} />
+                    <XAxis dataKey="day" tick={{ fontSize: 11 }} tickFormatter={dayText} />
                     <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                    <Tooltip />
+                    <Tooltip labelFormatter={dayText} />
                     <Legend wrapperStyle={{ fontSize: 11 }} />
                     <Line type="monotone" dataKey="suggestions" name={t('aiAgent.assistAnalytics.dailyTrend.seriesSuggestions')} stroke="hsl(var(--primary))" strokeWidth={2} dot={false} />
                     <Line type="monotone" dataKey="positive" name={t('aiAgent.assistAnalytics.summary.positive')} stroke="hsl(var(--success, 142 71% 45%))" strokeWidth={2} dot={false} />
@@ -244,7 +250,7 @@ export default function OperatorAssistAnalyticsPage() {
           </Card>
           )}
 
-          <div className="grid md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <Card>
               <CardHeader><CardTitle className="text-sm">{t('aiAgent.assistAnalytics.byReason.title')}</CardTitle></CardHeader>
               <CardContent>
@@ -375,7 +381,7 @@ export default function OperatorAssistAnalyticsPage() {
                                 variant="outline"
                                 className="h-7 text-xs"
                                 disabled={suggestMut.isPending}
-                                onClick={() => suggestMut.mutate(r.feedback_id!)}
+                                onClick={() => void suggestOnce(() => suggestMut.mutateAsync(r.feedback_id!)).catch(() => {})}
                               >
                                 {t('aiAgent.assistAnalytics.worstRuns.createSuggestedTest')}
                               </Button>

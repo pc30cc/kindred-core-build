@@ -49,11 +49,13 @@
 
 import { Router } from 'express';
 import { z } from 'zod';
+import { cutText } from '../../shared/cutText.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { recordConversationEvent } from '../services/conversationEvents.js';
 import { publishOperatorEvent } from '../services/realtime/publish.js';
 import { notifyInboundMessage } from '../services/push/index.js';
+import { membersNamedInNote } from '../services/noteMentions.js';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
 import { authorizeInboxAccess } from '../lib/inboxAccess.js';
 import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
@@ -218,7 +220,7 @@ conversationNotesRouter.post('/:id/notes', async (req, res) => {
       actorId: auth.userId,
       payload: {
         note_id: inserted.id,
-        preview: parsed.data.body.slice(0, 140),
+        preview: cutText(parsed.data.body, 140),
       },
       skipRealtimeEcho: true,
     });
@@ -236,8 +238,13 @@ conversationNotesRouter.post('/:id/notes', async (req, res) => {
     });
 
     // On the phones of those the conversation's messages reach — its
-    // assignee, or everyone following an unassigned one — never the author's.
-    void notifyInboundMessage(config, {
+    // assignee, or everyone following an unassigned one — and of the
+    // colleagues the note names (noteMentions.ts), never the author's.
+    void membersNamedInNote(config, {
+      workspaceId: parsed.data.workspace_id,
+      authorId: auth.userId,
+      text: parsed.data.body,
+    }).then((mentionedUserIds) => notifyInboundMessage(config, {
       workspaceId: parsed.data.workspace_id,
       conversationId,
       messageId: inserted.id,
@@ -245,7 +252,8 @@ conversationNotesRouter.post('/:id/notes', async (req, res) => {
       senderName: profile?.full_name || null,
       eventType: 'internal_note',
       actorId: auth.userId,
-    });
+      mentionedUserIds,
+    }));
 
     return res.json({ ok: true, note: { ...inserted, author: profile ?? null } });
   } catch (err) {
@@ -379,6 +387,7 @@ conversationNotesRouter.delete('/:id/notes/:noteId', async (req, res) => {
 
 // ═══════════════════════════════════════════════════════════════════
 // GET /api/conversations/:id/timeline?workspace_id=<uuid>&limit=<n>
+// The newest `limit` events (200 unless asked, 500 at most), oldest first.
 // Reads from conversation_events directly. Hydrates actor profiles for
 // 'agent' rows so the UI can render avatars/names without an extra fetch.
 // Visitors and system actors render with localized labels client-side.
@@ -401,9 +410,12 @@ conversationNotesRouter.get('/:id/timeline', async (req, res) => {
       .from('conversation_events')
       .select('id, conversation_id, workspace_id, event_type, actor_type, actor_id, payload, created_at')
       .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .limit(limit);
     if (error) return res.status(500).json({ error: error.message });
+    // The newest `limit` events, in the order they happened.
+    events?.reverse();
 
     // Collect every actor_id we may want to render — both event actors
     // AND any uuid that appears in payload.from / payload.to for

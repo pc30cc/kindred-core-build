@@ -19,7 +19,7 @@
  */
 
 import { createHmac, randomBytes } from 'node:crypto';
-import { transportFailure } from '../apiError.js';
+import { isAnsweredNo, transportFailure } from '../apiError.js';
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
 import { sendInOrder, splitText, type OnPart, type ReplyMessage } from '../replyParts.js';
 import { isNewerXEvent, xEventIdAt, type XDmEvent } from '../../../shared/channels/xDmEvent.js';
@@ -45,6 +45,16 @@ function credentialOf(raw: string): XCredential {
   } catch (err) {
     throw new TelegramApiError((err as Error).message, 400, null, null, false);
   }
+}
+
+/**
+ * The account a credential names itself: an OAuth 1.0a user token starts with
+ * the id of the user it was issued for (`<user id>-<secret part>`). Null for a
+ * token of the sign-in page, which says nothing of the kind.
+ */
+export function xAccountId(credential: BotCredential): string | null {
+  const stored = parseXCredential(typeof credential === 'string' ? credential : credential.token);
+  return stored.kind === 'oauth1' ? /^(\d+)-/.exec(stored.accessToken)?.[1] ?? null : null;
 }
 
 // ── OAuth 1.0a signing (pure, exported for tests) ───────────────────────
@@ -98,7 +108,7 @@ export function buildOAuth1Header(
 
 /** X's error body (RFC 7807), and one entry of `errors`, as far as they are read here. */
 type XProblem = { type?: unknown; title?: unknown; detail?: unknown; message?: unknown; retry_after?: unknown };
-type XAnswer<D> = { data?: D; meta?: { next_token?: unknown }; includes?: XIncludes; errors?: XProblem[] };
+type XAnswer<D> = { data?: D; meta?: { next_token?: unknown; result_count?: unknown }; includes?: XIncludes; errors?: XProblem[] };
 
 type XUserRaw = { id?: unknown; name?: string; username?: string };
 type XVariantRaw = { bit_rate?: unknown; content_type?: unknown; url?: unknown };
@@ -197,7 +207,7 @@ async function requestOnce<D>(cred: XCredential, request: XRequest): Promise<XAn
   }
   // `errors` beside an answer are about parts of it (a sender who is gone, a
   // file that cannot be shown): the rest is good.
-  if (!response.ok || !body || (body.errors && body.data === undefined && !body.meta)) {
+  if (!response.ok || !body || (body.errors && body.data === undefined && !body.meta?.result_count)) {
     throw failureOf(request.path, response, body, raw, cred);
   }
   return body;
@@ -513,13 +523,16 @@ export async function setMyCommands(): Promise<void> {
   /* not applicable */
 }
 
-/** Contact avatar: the address of the user's own picture. */
+/** Contact avatar: the address of the user's own picture; null for a user X does not show. A lookup that failed is thrown. */
 export async function getUserProfilePhotoFileId(credential: BotCredential, userId: string | number): Promise<string | null> {
   const { data } = await callX<{ profile_image_url?: unknown }>(credential, {
     method: 'GET',
     path: `users/${percentEncode(String(userId))}`,
     query: { 'user.fields': 'profile_image_url' },
-  }).catch(() => ({ data: undefined }));
+  }).catch((err: unknown) => {
+    if (isAnsweredNo(err)) return { data: undefined };
+    throw err;
+  });
   const url = data?.profile_image_url ? String(data.profile_image_url) : '';
   return /^https:\/\//i.test(url) ? url : null;
 }

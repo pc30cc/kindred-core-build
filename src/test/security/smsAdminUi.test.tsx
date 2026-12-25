@@ -59,20 +59,33 @@ beforeEach(() => {
 });
 
 describe('AdminSmsProviderCard', () => {
+  it('a saved key takes the test of the former one away, in the panel\'s language', async () => {
+    render(<I18nProvider initialLocale="fa" initialTranslations={fa}><AdminSmsProviderCard /></I18nProvider>);
+    const w = fa.adminProviders.smsCard;
+    await click(await screen.findByRole('button', { name: w.test }));
+    expect(await screen.findByTestId('sms-test-result')).toBeInTheDocument();
+    await click(screen.getByRole('button', { name: w.configure }));
+    setValue(screen.getByLabelText(w.apiKey), 'dummy-key');
+    await click(screen.getByRole('button', { name: w.save }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: w.saved }));
+    expect(screen.queryByTestId('sms-test-result')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Provider|Vendor|Credential|Configure/);
+  });
+
   it('shows a saved-credential indicator and never renders a key value', async () => {
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByTestId('sms-credential-saved')).toBeInTheDocument());
     expect(document.body.textContent).not.toMatch(/apiKey|api_key/i);
   });
 
   it('lists unimplemented vendors as coming soon', async () => {
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByTestId('sms-vendor-soon-twilio')).toBeInTheDocument());
     expect(screen.queryByTestId('sms-vendor-soon-kavenegar')).toBeNull();
   });
 
   it('keeps the stored credential when the key field is left blank', async () => {
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
     await click(screen.getByText('Configure'));
     await click(screen.getByText('Save'));
@@ -81,7 +94,7 @@ describe('AdminSmsProviderCard', () => {
   });
 
   it('blocks a save with an invalid verification template', async () => {
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
     await click(screen.getByText('Configure'));
     setValue(screen.getByLabelText('OTP / Verification Template'), 'verify login');
@@ -92,7 +105,7 @@ describe('AdminSmsProviderCard', () => {
 
   it('requires a key on first configuration', async () => {
     api.get.mockResolvedValue(EMPTY);
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
     await click(screen.getByText('Configure'));
     setValue(screen.getByLabelText('OTP / Verification Template'), 'verifyLogin');
@@ -101,7 +114,7 @@ describe('AdminSmsProviderCard', () => {
   });
 
   it('renders a successful connection test with balance only', async () => {
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Test Connection')).toBeInTheDocument());
     await click(screen.getByText('Test Connection'));
     await waitFor(() => expect(screen.getByTestId('sms-test-result')).toBeInTheDocument());
@@ -118,7 +131,7 @@ describe('AdminSmsProviderCard', () => {
         <AdminSmsProviderCard />
       </I18nProvider>,
     );
-    await click(await screen.findByText('Test Connection'));
+    await click(await screen.findByText(translations.adminProviders.smsCard.test));
     await waitFor(() => expect(screen.getByTestId('sms-test-balance')).toBeInTheDocument());
     expect(screen.getByTestId('sms-test-balance').textContent).toBe(text);
     expect(screen.getByTestId('sms-test-result').textContent).not.toMatch(/IRR|ریال|Rial/);
@@ -136,9 +149,18 @@ describe('AdminSmsProviderCard', () => {
     expect(screen.getByTestId('sms-test-balance').textContent).toBe('Balance: 5,000');
   });
 
+  it('a test refused for its number per minute is said in a sentence', async () => {
+    api.test.mockRejectedValue(Object.assign(new Error('too_many_test_requests'), { status: 429 }));
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
+    await waitFor(() => expect(screen.getByText('Test Connection')).toBeInTheDocument());
+    await click(screen.getByText('Test Connection'));
+    await waitFor(() => expect(screen.getByTestId('sms-test-result').textContent).toContain('Wait a minute and try again.'));
+    expect(screen.queryByText(/too_many_test_requests/)).toBeNull();
+  });
+
   it('renders a normalized failure message', async () => {
     api.test.mockResolvedValue({ success: false, provider: 'kavenegar', error: 'SMS authentication failed' });
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Test Connection')).toBeInTheDocument());
     await click(screen.getByText('Test Connection'));
     await waitFor(() =>
@@ -148,7 +170,7 @@ describe('AdminSmsProviderCard', () => {
 
   it('disables the test button until a provider is configured', async () => {
     api.get.mockResolvedValue(EMPTY);
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Test Connection')).toBeDisabled());
   });
 });
@@ -163,14 +185,14 @@ const SMSIR_CONFIGURED = {
 describe('AdminSmsProviderCard — SMS.ir', () => {
   it('renders the SMS.ir summary fields', async () => {
     api.get.mockResolvedValue(SMSIR_CONFIGURED);
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByTestId('sms-line-number')).toHaveTextContent('30007732'));
     expect(screen.getByText('100000')).toBeInTheDocument();
   });
 
   it('requires a new API key when switching vendors', async () => {
     api.get.mockResolvedValue({ ...SMSIR_CONFIGURED, providerName: 'kavenegar', lineNumber: null, verifyTemplateId: null, verifyParameterName: null, verifyTemplate: 'verifyLogin' });
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
     await click(screen.getByText('Configure'));
     await click(screen.getByTestId('sms-vendor-select-smsir'));
@@ -185,7 +207,7 @@ describe('AdminSmsProviderCard — SMS.ir', () => {
   it('saves an SMS.ir configuration with a fresh key', async () => {
     api.get.mockResolvedValue(EMPTY);
     api.save.mockResolvedValue(SMSIR_CONFIGURED);
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
     await click(screen.getByText('Configure'));
     await click(screen.getByTestId('sms-vendor-select-smsir'));
@@ -202,7 +224,7 @@ describe('AdminSmsProviderCard — SMS.ir', () => {
 
   it('rejects a non-numeric line number before calling the API', async () => {
     api.get.mockResolvedValue(EMPTY);
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
     await click(screen.getByText('Configure'));
     await click(screen.getByTestId('sms-vendor-select-smsir'));
@@ -214,7 +236,7 @@ describe('AdminSmsProviderCard — SMS.ir', () => {
 
   it('no longer lists SMS.ir as coming soon', async () => {
     api.get.mockResolvedValue(EMPTY);
-    render(<AdminSmsProviderCard />);
+    render(<I18nProvider initialLocale="en" initialTranslations={en}><AdminSmsProviderCard /></I18nProvider>);
     await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
     expect(screen.queryByTestId('sms-vendor-soon-smsir')).toBeNull();
   });

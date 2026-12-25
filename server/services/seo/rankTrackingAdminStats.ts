@@ -5,6 +5,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { getSeoPlatformUsage } from './platformUsage.js';
 
 export interface RankTrackingPlatformStats {
   totalTrackedKeywords: number;
@@ -17,19 +18,17 @@ export async function getRankTrackingPlatformStats(config: ServerConfig): Promis
   const sb = getServiceClient(config);
   const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
 
-  const [total, active, workspaceRows, checksRecent] = await Promise.all([
+  const [total, active, usage, checksRecent] = await Promise.all([
     sb.from('seo_tracked_keywords').select('id', { count: 'exact', head: true }),
     sb.from('seo_tracked_keywords').select('id', { count: 'exact', head: true }).eq('is_active', true),
-    sb.from('seo_tracked_keywords').select('workspace_id'),
+    getSeoPlatformUsage(config, 'rank_tracking'),
     sb.from('seo_rank_checks').select('id', { count: 'exact', head: true }).gte('checked_at', since),
   ]);
-
-  const uniqueWorkspaces = new Set((workspaceRows.data || []).map((r: { workspace_id: string }) => r.workspace_id));
 
   return {
     totalTrackedKeywords: total.count || 0,
     activeTrackedKeywords: active.count || 0,
-    workspacesUsed: uniqueWorkspaces.size,
+    workspacesUsed: usage.workspaces,
     checksLast24h: checksRecent.count || 0,
   };
 }
@@ -44,6 +43,12 @@ export interface RecentRankCheckRow {
   checked_at: string;
 }
 
+/** The row as it is read, its keyword and workspace embedded. */
+type RankCheckRead = Omit<RecentRankCheckRow, 'workspace_name' | 'keyword'> & {
+  tracked_keyword: { keyword: string } | null;
+  workspaces: { name: string } | null;
+};
+
 export async function listRecentRankChecksAcrossWorkspaces(config: ServerConfig, limit = 20): Promise<RecentRankCheckRow[]> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
@@ -52,7 +57,7 @@ export async function listRecentRankChecksAcrossWorkspaces(config: ServerConfig,
     .order('checked_at', { ascending: false })
     .limit(Math.min(Math.max(limit, 1), 100));
   if (error) throw new Error(`list_recent_rank_checks_failed: ${error.message}`);
-  return ((data || []) as any[]).map((row) => ({
+  return ((data || []) as unknown as RankCheckRead[]).map((row) => ({
     id: row.id,
     workspace_id: row.workspace_id,
     workspace_name: row.workspaces?.name ?? null,

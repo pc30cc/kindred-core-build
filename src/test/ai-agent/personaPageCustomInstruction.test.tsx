@@ -36,6 +36,7 @@ vi.mock('@/hooks/usePlatformRegion', async () => {
 });
 // The AI model card has its own tests (aiModelChoiceCard.test.tsx) and its own query.
 vi.mock('@/pages/app/ai-agent/persona/ModelChoiceSection', () => ({ ModelChoiceSection: () => null }));
+vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => false }));
 vi.mock('@/hooks/useAiAgent', async () => {
   const React = await import('react');
   const h = await import('./helpers/personaPage');
@@ -159,6 +160,18 @@ describe('C2 — the key is sent only when the owner typed a new instruction', (
     // Saved, and the server retired the legacy text: the field is empty under the note.
     await waitFor(() => expect(screen.getByText(SAVED_NOTE)).toBeInTheDocument());
     expect(customField().value).toBe('');
+  });
+
+  it('an older text, shown in the field, is cleared by emptying it', async () => {
+    resetStore(serverSettings(false, { custom_instructions: 'Legacy free text' }));
+    await renderPage();
+    expect(customField().value).toBe('Legacy free text');
+    fireEvent.change(customField(), { target: { value: '' } });
+    expect(await save()).toEqual({ instructions: { custom_system_instruction: '' } });
+    // The server retired the older text: it does not come back.
+    await waitFor(() => expect(saveButton()).toBeDisabled());
+    expect(customField().value).toBe('');
+    expect(screen.queryByText(SAVED_NOTE)).toBeNull();
   });
 });
 

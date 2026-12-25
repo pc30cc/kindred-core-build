@@ -12,6 +12,9 @@ import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 
 const API_BASE = RESOLVED_API_BASE || '';
 
+/** The most ids one batch request takes. */
+export const NETWORK_BATCH_MAX = 500;
+
 export interface VisitorNetworkProfile {
   visitor_session_id: string;
   visitor_id: string | null;
@@ -81,11 +84,24 @@ export async function fetchVisitorNetworkForConversations(
     headers: { 'Content-Type': 'application/json' },
     // Batched on purpose: one request per page of conversations, never one
     // per row. The server applies the IP privacy/entitlement policy.
-    body: JSON.stringify({ workspace_id: workspaceId, conversation_ids: ids.slice(0, 500) }),
+    body: JSON.stringify({ workspace_id: workspaceId, conversation_ids: ids.slice(0, NETWORK_BATCH_MAX) }),
   });
   if (!res.ok) return {};
   const body = await res.json();
   return (body?.by_conversation as Record<string, VisitorNetworkProfile>) ?? {};
+}
+
+/**
+ * A list's rows change with every search and every new visitor, and each set
+ * of rows is its own request: until it answers, the profiles the same
+ * workspace's list already had stay (`isPlaceholderData`), so its cells do
+ * not go blank.
+ */
+function profilesSoFar(workspaceId: string | undefined) {
+  return (
+    previous: Record<string, VisitorNetworkProfile> | undefined,
+    query: { queryKey: readonly unknown[] } | undefined,
+  ) => (query?.queryKey[2] === workspaceId ? previous : undefined);
 }
 
 /**
@@ -102,6 +118,7 @@ export function useVisitorNetworkBatchBySession(
   return useQuery<Record<string, VisitorNetworkProfile>>({
     queryKey: ['visitor-network', 'batch', workspaceId, ids.join(',')],
     enabled: !!workspaceId && ids.length > 0,
+    placeholderData: profilesSoFar(workspaceId),
     staleTime: 60_000,
     retry: false,
     queryFn: async () => {
@@ -109,7 +126,7 @@ export function useVisitorNetworkBatchBySession(
         credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspace_id: workspaceId, session_ids: ids.slice(0, 500) }),
+        body: JSON.stringify({ workspace_id: workspaceId, session_ids: ids.slice(0, NETWORK_BATCH_MAX) }),
       });
       if (!res.ok) return {};
       const body = await res.json();
@@ -132,6 +149,7 @@ export function useVisitorNetworkBatchByContact(
   return useQuery<Record<string, VisitorNetworkProfile>>({
     queryKey: ['visitor-network', 'batch-contact', workspaceId, ids.join(',')],
     enabled: !!workspaceId && ids.length > 0,
+    placeholderData: profilesSoFar(workspaceId),
     staleTime: 60_000,
     retry: false,
     queryFn: async () => {
@@ -139,7 +157,7 @@ export function useVisitorNetworkBatchByContact(
         credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ workspace_id: workspaceId, contact_ids: ids.slice(0, 500) }),
+        body: JSON.stringify({ workspace_id: workspaceId, contact_ids: ids.slice(0, NETWORK_BATCH_MAX) }),
       });
       if (!res.ok) return {};
       const body = await res.json();
@@ -155,4 +173,33 @@ export function flagEmoji(code: string | null | undefined): string {
   const base = 'A'.charCodeAt(0);
   const cc = code.toUpperCase();
   return String.fromCodePoint(A + cc.charCodeAt(0) - base) + String.fromCodePoint(A + cc.charCodeAt(1) - base);
+}
+
+interface NetworkRow {
+  id: string;
+  locked_by_retention?: boolean;
+  visitor_network?: VisitorNetworkProfile | null;
+  visitor_os?: string | null;
+  visitor_device?: string | null;
+  visitor_country_code?: string | null;
+  visitor_country_name?: string | null;
+}
+
+/** Puts the visitor's network profile on conversation rows (in place), in one request. */
+export async function addVisitorNetwork(workspaceId: string, rows: NetworkRow[]): Promise<void> {
+  // A chat locked by the plan's retention shows nothing about its visitor.
+  const ids = rows.filter((c) => !c.locked_by_retention).map((c) => c.id).filter(Boolean);
+  try {
+    const netByConv = await fetchVisitorNetworkForConversations(workspaceId, ids);
+    for (const c of rows) {
+      const p = netByConv[c.id] ?? null;
+      c.visitor_network = p;
+      c.visitor_os = p?.device.os ?? null;
+      c.visitor_device = p?.device.device ?? null;
+      c.visitor_country_code = p?.geo.country_code ?? null;
+      c.visitor_country_name = p?.geo.country ?? null;
+    }
+  } catch {
+    // Enrichment is decorative for the list — never block the inbox.
+  }
 }

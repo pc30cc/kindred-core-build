@@ -18,9 +18,9 @@ import {
   SettingsSection, FieldGrid, TextField, TextAreaField, SelectField, CodeBlock,
 } from '@/components/admin/settings/SettingsFields';
 import type { MobileAppSettings, ShippedAndroidRelease } from '@/hooks/useMobileApp';
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 const LOCALES = ['en', 'fa', 'tr'] as const;
-const VERSION = /^\d+(\.\d+){0,3}([-+][0-9A-Za-z.]+)?$/;
 
 function toInt(value: string, fallback: number): number {
   const parsed = Number.parseInt(value, 10);
@@ -38,6 +38,7 @@ export function AndroidReleaseTab({
   shipped?: ShippedAndroidRelease | null;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(mobileProblems(draft, Boolean(shipped)));
   const { edition } = useEdition();
   const notes = draft.android_release_notes ?? {};
   const command = androidReleaseCommands(draft, edition);
@@ -57,7 +58,7 @@ export function AndroidReleaseTab({
             value={shipped ? shipped.versionName : draft.android_version_name}
             dir="ltr"
             disabled={Boolean(shipped)}
-            invalid={!shipped && !VERSION.test(draft.android_version_name)}
+            invalid={words('android_version_name')}
             onChange={(android_version_name) => set({ android_version_name })}
           />
           <TextField
@@ -75,7 +76,7 @@ export function AndroidReleaseTab({
             value={String(draft.android_min_sdk)}
             type="number"
             dir="ltr"
-            invalid={draft.android_min_sdk > draft.android_target_sdk}
+            invalid={words('android_min_sdk')}
             onChange={(value) => set({ android_min_sdk: toInt(value, 24) })}
           />
           <TextField
@@ -84,6 +85,7 @@ export function AndroidReleaseTab({
             value={String(draft.android_target_sdk)}
             type="number"
             dir="ltr"
+            invalid={words('android_target_sdk')}
             onChange={(value) => set({ android_target_sdk: toInt(value, 37) })}
           />
           <SelectField
@@ -122,6 +124,7 @@ export function AndroidReleaseTab({
             value={notes[locale] ?? ''}
             rows={4}
             counter={500}
+            invalid={words(`android_release_notes.${locale}`)}
             dir={locale === 'fa' ? 'rtl' : 'ltr'}
             onChange={(value) => set({ android_release_notes: { ...notes, [locale]: value } })}
           />

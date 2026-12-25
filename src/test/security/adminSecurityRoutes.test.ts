@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Admin security dashboard routes (security_events / ip_blocklist /
  * admin_security_stats) — proves the whole surface requires a real
@@ -62,6 +63,10 @@ vi.mock('../../../server/supabase.js', () => ({
           },
         }),
         insert: (row: Record<string, unknown>) => {
+          // ip_blocklist_ip_address_key: one row per address.
+          if (db.ips.some((r) => (r as unknown as Record<string, unknown>).ip_address === row.ip_address)) {
+            return Promise.resolve({ error: { code: '23505', message: 'duplicate key value' } });
+          }
           db.ips.push({ id: `ip-${db.ips.length + 1}`, created_at: new Date().toISOString(), ...row } as IpRow);
           return Promise.resolve({ error: null });
         },
@@ -210,6 +215,43 @@ describe('admin security dashboard — authorization', () => {
     const resolve = await call('POST', '/api/admin/security/events/e1/resolve', { cookieToken: ADMIN_TOKEN });
     expect(resolve.status).toBe(200);
     expect(db.events[0].resolved).toBe(true);
+  });
+
+  it('stores the blocked address as the server compares it, whatever its spelling', async () => {
+    const spellings: Array<[string, string]> = [
+      ['2A01:04F8:0:0::1', '2a01:4f8::1'],
+      ['::ffff:185.1.2.3', '185.1.2.3'],
+      [' 9.9.9.9 ', '9.9.9.9'],
+    ];
+    for (const [typed, stored] of spellings) {
+      db.ips.length = 0;
+      const r = await call('POST', '/api/admin/security/blocked-ips', { cookieToken: ADMIN_TOKEN, body: { ip: typed, reason: 'abuse' } });
+      expect(r.status).toBe(200);
+      expect(db.ips.map((row) => row.ip_address)).toEqual([stored]);
+    }
+  });
+
+  it('refuses what is not one address (a range blocks nobody), and stores nothing', async () => {
+    for (const ip of ['1.2.3.0/24', '2a01:4f8::/32', '1.2.3', '1.2.3.*', 'shop.example.com', ' ']) {
+      const r = await call('POST', '/api/admin/security/blocked-ips', { cookieToken: ADMIN_TOKEN, body: { ip, reason: 'abuse' } });
+      expect(r).toEqual({ status: 400, json: { error: 'invalid_ip' } });
+    }
+    expect(db.ips).toHaveLength(0);
+  });
+
+  it('the address the request comes from is never blocked, in any spelling', async () => {
+    for (const ip of ['127.0.0.1', '::ffff:127.0.0.1', '::ffff:7f00:1']) {
+      const r = await call('POST', '/api/admin/security/blocked-ips', { cookieToken: ADMIN_TOKEN, body: { ip, reason: 'abuse' } });
+      expect(r).toEqual({ status: 409, json: { error: 'cannot_block_own_ip' } });
+    }
+    expect(db.ips).toHaveLength(0);
+  });
+
+  it('an address that is on the list already is a 409 that says so', async () => {
+    const block = () => call('POST', '/api/admin/security/blocked-ips', { cookieToken: ADMIN_TOKEN, body: { ip: '9.9.9.9', reason: 'abuse' } });
+    expect((await block()).status).toBe(200);
+    expect(await block()).toEqual({ status: 409, json: { error: 'ip_already_blocked' } });
+    expect(db.ips).toHaveLength(1);
   });
 
   it('rejects a non-admin block/resolve write even with a well-formed body', async () => {

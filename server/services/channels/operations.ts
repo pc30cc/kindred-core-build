@@ -15,6 +15,14 @@
  *  - Operations are durable and idempotent: a crashed worker re-claims the
  *    job, and a duplicate completion is ignored (status is only advanced
  *    from pending/running).
+ *  - Every operation ends. One of a kind may be open per integration (a
+ *    contact's photo: per contact; a message's files: any number, 401), so an
+ *    open one that nothing can finish would refuse all later ones: the worker
+ *    reports a job that failed for good, an operation whose job could not be
+ *    queued is closed at once, and one whose job is over or gone makes way
+ *    for the next request
+ *    (releaseAbandonedOperation), or is settled by the timer of
+ *    operationFailure.ts.
  */
 
 import type { ServerConfig } from '../../config.js';
@@ -62,24 +70,32 @@ export class InFlightOperationError extends Error {
   }
 }
 
-/**
- * Kinds that run side by side on one account. The database keeps one open
- * operation of a kind per integration, so that a double click is not two
- * connects; but an album is several messages at once, each with a file of its
- * own to fetch, and every picture after the first was refused; and so was the
- * photo (on Instagram the name too) of whoever wrote while another customer's
- * was being fetched. Such a row names its account in the request, not in the
- * column that rule is on.
- */
-const SIDE_BY_SIDE: ReadonlySet<ProviderOperationKind> =
-  new Set<ProviderOperationKind>(['media_fetch', 'avatar_fetch']);
+type ProviderOperationRequest = {
+  provider: string;
+  operation: ProviderOperationKind;
+  workspaceId: string;
+  integrationId: string | null;
+  installationId: string | null;
+  request?: Record<string, unknown>;
+  requestedBy?: string | null;
+  maxAttempts?: number;
+  /**
+   * What the job needs beside the operation (a staged credential). It is
+   * written once the operation is ours and before any worker can claim the
+   * job, so a request that is refused never touches the open one's.
+   */
+  staging?: { stage: () => Promise<void>; discard: () => Promise<void> };
+};
 
-/** An open operation this old with no job behind it was never going to finish. */
+/**
+ * How long an open operation without a live job is left alone: its request may
+ * still be queueing the job, or the worker's last report may be on its way.
+ */
 const ABANDONED_AFTER_MS = 30_000;
 
-/** The row with its account, wherever the row keeps it (SIDE_BY_SIDE). */
+/** The row with its account; a file's or a photo's from December 2026 names it in the request. */
 function withAccount(operation: ProviderOperation): ProviderOperation {
-  if (operation.integration_id || !SIDE_BY_SIDE.has(operation.operation)) return operation;
+  if (operation.integration_id) return operation;
   const account = operation.request.integration_id;
   return { ...operation, integration_id: typeof account === 'string' ? account : null };
 }
@@ -94,39 +110,43 @@ export async function isOperationAbandoned(
   config: ServerConfig,
   operation: Pick<ProviderOperation, 'id' | 'integration_id' | 'created_at'>,
 ): Promise<boolean> {
-  if (Date.now() - new Date(operation.created_at).getTime() < ABANDONED_AFTER_MS) return false;
+  if (Date.now() - Date.parse(operation.created_at) < ABANDONED_AFTER_MS) return false;
   const jobs = getServiceClient(config)
     .from('channel_jobs')
-    .select('status')
+    .select('status, updated_at')
     .eq('job_type', 'provider_operation')
-    .filter('payload->>operation_id', 'eq', operation.id)
-    .in('status', ['pending', 'running']);
+    .filter('payload->>operation_id', 'eq', operation.id);
   const { data, error } = await (operation.integration_id
     ? jobs.eq('integration_id', operation.integration_id)
-    : jobs.is('integration_id', null)
-  ).limit(1);
-  return !error && !(data ?? []).length;
+    : jobs.is('integration_id', null));
+  if (error) return false;
+  // One whose job still waits or runs keeps its place, however old it is; of
+  // one that has just ended, the worker's last report may be on its way.
+  return ((data ?? []) as Array<{ status: string; updated_at?: string }>).every((job) =>
+    job.status !== 'pending' && job.status !== 'running' &&
+    !(Date.now() - Date.parse(job.updated_at ?? '') < ABANDONED_AFTER_MS));
 }
 
 /** Frees the slot of this kind when its open operation was abandoned. True when it is free. */
 async function releaseAbandonedOperation(
   config: ServerConfig,
   integrationId: string,
-  operation: ProviderOperationKind,
+  { operation, request }: Pick<ProviderOperationRequest, 'operation' | 'request'>,
 ): Promise<boolean> {
-  const { data, error } = await getServiceClient(config)
+  let inTheWay = getServiceClient(config)
     .from('channel_provider_operations')
     .select('id, integration_id, created_at')
     .eq('integration_id', integrationId)
     .eq('operation', operation)
-    .in('status', ['pending', 'running'])
-    .limit(1)
-    .maybeSingle();
+    .in('status', ['pending', 'running']);
+  // Several photo lookups may be open; the one in the way is this contact's.
+  if (operation === 'avatar_fetch') inTheWay = inTheWay.eq('request->>contact_id', String(request?.contact_id ?? ''));
+  const { data, error } = await inTheWay.limit(1).maybeSingle();
   if (error) return false;
   const open = data as Pick<ProviderOperation, 'id' | 'integration_id' | 'created_at'> | null;
   if (!open) return true;
   if (!(await isOperationAbandoned(config, open))) return false;
-  await completeOperation(config, open.id, { status: 'failed', errorCode: 'operation_abandoned' });
+  await completeOperation(config, open.id, { status: 'failed', errorCode: 'operation_abandoned', errorMessage: 'its job ended without a report' });
   return true;
 }
 
@@ -156,19 +176,9 @@ export async function listAbandonedOperations(
  */
 export async function requestProviderOperation(
   config: ServerConfig,
-  input: {
-    provider: string;
-    operation: ProviderOperationKind;
-    workspaceId: string;
-    integrationId: string | null;
-    installationId: string | null;
-    request?: Record<string, unknown>;
-    requestedBy?: string | null;
-    maxAttempts?: number;
-  },
+  input: ProviderOperationRequest,
 ): Promise<ProviderOperation> {
   const sb = getServiceClient(config);
-  const sideBySide = SIDE_BY_SIDE.has(input.operation);
 
   const insert = () => sb
     .from('channel_provider_operations')
@@ -176,12 +186,9 @@ export async function requestProviderOperation(
       provider: input.provider,
       operation: input.operation,
       workspace_id: input.workspaceId,
-      integration_id: sideBySide ? null : input.integrationId,
+      integration_id: input.integrationId,
       installation_id: input.installationId,
-      request: assertCredentialFree({
-        ...input.request,
-        ...(sideBySide ? { integration_id: input.integrationId } : {}),
-      }),
+      request: assertCredentialFree(input.request ?? {}),
       requested_by: input.requestedBy ?? null,
     })
     .select('*')
@@ -190,29 +197,44 @@ export async function requestProviderOperation(
   let { data, error } = await insert();
   if (
     error && (error as { code?: string }).code === '23505' && input.integrationId &&
-    (await releaseAbandonedOperation(config, input.integrationId, input.operation).catch(() => false))
+    (await releaseAbandonedOperation(config, input.integrationId, input).catch(() => false))
   ) {
     ({ data, error } = await insert());
   }
 
   if (error) {
-    // The partial unique index guarantees a single in-flight operation of a
+    // A partial unique index guarantees a single in-flight operation of a
     // kind per integration — a double click is a no-op, never a double
     // provider mutation.
     if ((error as { code?: string }).code === '23505') throw new InFlightOperationError(input.operation);
     throw new Error(`provider operation create failed: ${error.message}`);
   }
 
-  const operation = data as ProviderOperation;
+  const operation = withAccount(data as ProviderOperation);
 
-  await enqueueChannelJob(sb, {
-    provider: input.provider,
-    jobType: 'provider_operation',
-    workspaceId: input.workspaceId,
-    integrationId: input.integrationId,
-    payload: { operation_id: operation.id, operation: input.operation },
-    maxAttempts: input.maxAttempts ?? 5,
-  });
+  try {
+    await input.staging?.stage();
+    await enqueueChannelJob(sb, {
+      provider: input.provider,
+      jobType: 'provider_operation',
+      workspaceId: input.workspaceId,
+      integrationId: input.integrationId,
+      payload: { operation_id: operation.id, operation: input.operation },
+      maxAttempts: input.maxAttempts ?? 5,
+    });
+  } catch (err) {
+    // No job will ever finish it. Its staged input goes first: once the
+    // operation is closed, the slot may be the next request's.
+    await input.staging?.discard().catch(() => {});
+    await completeOperation(config, operation.id, {
+      status: 'failed',
+      errorCode: 'operation_not_queued',
+      errorMessage: err instanceof Error ? err.message : String(err),
+    }).catch((closeErr) => {
+      console.error(`[channels] operation ${operation.id} could not be closed:`, closeErr instanceof Error ? closeErr.message : closeErr);
+    });
+    throw err;
+  }
 
   return operation;
 }
@@ -259,6 +281,23 @@ export async function isContactBeingFetched(config: ServerConfig, contactId: str
     .contains('request', { contact_id: contactId })
     .limit(1);
   return !!data?.length;
+}
+
+/** The operation of this kind that is still to be finished for the integration, if any. */
+export async function getOpenOperation(
+  config: ServerConfig,
+  integrationId: string,
+  operation: ProviderOperationKind,
+): Promise<ProviderOperation | null> {
+  const { data, error } = await getServiceClient(config)
+    .from('channel_provider_operations')
+    .select('*')
+    .eq('integration_id', integrationId)
+    .eq('operation', operation)
+    .in('status', ['pending', 'running'])
+    .maybeSingle();
+  if (error) throw new Error(`provider operation read failed: ${error.message}`);
+  return (data as ProviderOperation | null) ?? null;
 }
 
 /** Marks the operation as picked up by a worker. Idempotent. */

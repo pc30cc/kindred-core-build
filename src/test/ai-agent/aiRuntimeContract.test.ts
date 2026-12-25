@@ -65,6 +65,16 @@ describe('Core → AI Runtime client', () => {
     expect(seen.init.headers[AI_RUNTIME_CONTRACT_HEADER]).toBe(AI_RUNTIME_CONTRACT_VERSION);
   });
 
+  it('reads the first part of an answer far longer than any it asks for', async () => {
+    const answer = async (text: string) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true, response: { text, model: 'm' } }), { status: 200 }));
+      return runtimeComplete(baseConfig, { provider: 'openai', apiKey: 'k', model: 'm' }, { workspaceId: 'w', prompt: 'hi' });
+    };
+    const longest = 'سلام '.repeat(20_000);
+    expect(await answer(longest)).toEqual({ text: longest, model: 'm' });
+    expect(await answer(`${longest}${'x'.repeat(5_000_000)}`)).toEqual({ text: longest, model: 'm' });
+  });
+
   it('surfaces the runtime error code instead of a generic failure', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: 'provider_error', message: 'OpenAI error: bad key' }), { status: 502 }),
@@ -109,6 +119,17 @@ describe('AI Runtime handlers', () => {
   it('rejects non OpenAI-compatible embedding providers', async () => {
     const res = await handleEmbed({ config: { provider: 'anthropic', apiKey: 'k', model: 'm' }, texts: ['a'] });
     expect(res).toMatchObject({ ok: false, code: 'unsupported_provider' });
+  });
+
+  it('says of a refused embedding what it says of a refused completion: the status and the class', async () => {
+    const answer = async (status: number, error: Record<string, unknown>) => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ error }), { status }));
+      return handleEmbed({ config: { provider: 'openai', apiKey: 'k', model: 'text-embedding-3-small' }, texts: ['a'] });
+    };
+    expect(await answer(400, { message: "This model's maximum context length is 8192 tokens" }))
+      .toMatchObject({ ok: false, code: 'provider_error', providerStatus: 400, errorClass: 'bad_request' });
+    expect(await answer(404, { message: 'no such model', code: 'model_not_found' }))
+      .toMatchObject({ ok: false, code: 'provider_error', providerStatus: 404, providerCode: 'model_not_found', errorClass: 'model_unavailable' });
   });
 
   it('blocks a private-network baseUrl during a connection test (SSRF)', async () => {

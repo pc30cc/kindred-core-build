@@ -35,6 +35,7 @@ import { formatCount, formatCustomer, formatUsd } from './format';
 import { Latin, TLatin } from './shared';
 import { ProfileCard } from './ProfileCard';
 import { customerAmount, errorText, moveItem, refKey, routableModels, useRefreshOverview } from './logic';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const NONE = '__none__';
 
@@ -146,6 +147,7 @@ export function RoutingTab({ overview }: { overview: AiModelsOverview }) {
   const dirty = JSON.stringify({ chain, embedding, failover }) !== JSON.stringify({
     chain: stored?.chain ?? [], embedding: stored?.embedding ?? null, failover: stored?.failover ?? DEFAULT_FAILOVER,
   });
+  useUnsavedChanges(dirty);
   // Only a provider whose text-embedding-3-small has a price can be the
   // embedding provider (no price, no route); the saved one stays listed.
   const embeddingProviders = overview.providers.filter((p) => p.embeddings && p.usable
@@ -153,16 +155,20 @@ export function RoutingTab({ overview }: { overview: AiModelsOverview }) {
 
   const save = useMutation({
     mutationFn: () => aiModelsApi.saveRouting({ chain, embedding, failover }),
-    onSuccess: async () => {
+    onSuccess: async (r) => {
       setConfirmOpen(false);
       await refresh();
-      toast({ title: t('adminAiModels.routing.saved') });
+      if (r.legacyMirror === 'failed') toast({ title: t('adminAiModels.routing.savedNotMirrored'), variant: 'destructive' });
+      else toast({ title: t('adminAiModels.routing.saved') });
     },
     onError: (err) => {
       setConfirmOpen(false);
       toast({ title: errorText(t, err, 'routing'), variant: 'destructive' });
     },
   });
+
+  // Saved, but the legacy row kept its old model: Save writes it again.
+  const mirrorFailed = save.data?.legacyMirror === 'failed';
 
   const test = useMutation({
     mutationFn: () => aiModelsApi.testRouting(chain),
@@ -278,7 +284,7 @@ export function RoutingTab({ overview }: { overview: AiModelsOverview }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={onSave} disabled={!head || !dirty || save.isPending}>
+            <Button onClick={onSave} disabled={!head || (!dirty && !mirrorFailed) || save.isPending}>
               {save.isPending && <Loader2 className="me-1 h-3.5 w-3.5 animate-spin" />}
               {t('adminAiModels.routing.save')}
             </Button>

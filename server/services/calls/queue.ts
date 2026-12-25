@@ -7,23 +7,17 @@
  *   queued → expired                (passed expires_at without offer)
  *   offered → accepted | cancelled | expired
  *
- * Realtime fan-out: every transition publishes through the existing
- * conversation event bus on a channel named `ws:{workspace}:queue`.
- * The widget runtime + operator inbox both already speak this transport
- * (centrifugo/supabase/polling) — no new socket needed.
+ * Realtime: every transition tells the operators' panels that the line
+ * changed (callCenter/realtime.ts), and the call center's desk reads it
+ * again. The visitor's side polls its own entry.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { resolvePublisher } from '../realtime/resolvePublisher.js';
-import type { ConversationEventEnvelope } from '../realtime/publishers/types.js';
 import { loadEffectiveCallChannels, loadCallControlPlane } from './controlPlane.js';
 import { recordConversationEvent } from '../conversationEvents.js';
 import { cancelRing } from '../push/callRing.js';
 import { CALL_CENTER_ENTRY_SOURCES } from '../../../shared/callCenter/entrySources.js';
-import {
-  publishCallEvent as publishCallCenterCallEvent,
-  publishQueueEvent as publishCallCenterQueueEvent,
-} from '../callCenter/realtime.js';
+import { publishQueueEvent } from '../callCenter/realtime.js';
 
 export type QueueChannel = 'audio' | 'video';
 export type QueueState =
@@ -75,26 +69,6 @@ export interface EnqueueInput {
   metadata?: Record<string, unknown>;
 }
 
-function queueChannel(workspaceId: string): string {
-  return `ws:${workspaceId}:queue`;
-}
-
-async function publishQueueEvent(
-  config: ServerConfig,
-  workspaceId: string,
-  payload: Record<string, unknown>,
-): Promise<void> {
-  try {
-    const publisher = await resolvePublisher(config, workspaceId);
-    await publisher.publish(queueChannel(workspaceId), {
-      type: 'event',
-      payload: { kind: 'call_queue', ...payload },
-    } as ConversationEventEnvelope);
-  } catch {
-    // Realtime is best-effort; clients also re-poll the queue endpoint.
-  }
-}
-
 /** Best-effort timeline write so call lifecycle shows up in conversation history. */
 async function writeTimelineEvent(
   config: ServerConfig,
@@ -132,7 +106,8 @@ export async function enqueueCall(
 
   const sb = getServiceClient(config);
   // Reuse an active entry for the same visitor+channel if present.
-  if (input.visitorSessionId) {
+  const activeEntry = async (): Promise<QueueEntry | null> => {
+    if (!input.visitorSessionId) return null;
     const { data: existing } = await sb
       .from('call_queue_entries')
       .select('*')
@@ -141,8 +116,10 @@ export async function enqueueCall(
       .eq('channel', input.channel)
       .in('state', ['queued', 'offered'])
       .maybeSingle();
-    if (existing) return existing as QueueEntry;
-  }
+    return (existing as QueueEntry | null) ?? null;
+  };
+  const existing = await activeEntry();
+  if (existing) return existing;
 
   const { data, error } = await sb
     .from('call_queue_entries')
@@ -159,13 +136,14 @@ export async function enqueueCall(
     })
     .select('*')
     .single();
+  if (error?.code === '23505') {
+    // Asked twice at once: the other request made the entry in between.
+    const made = await activeEntry();
+    if (made) return made;
+  }
   if (error || !data) throw new Error(error?.message || 'enqueue_failed');
 
-  await publishQueueEvent(config, input.workspaceId, {
-    type: 'queued',
-    entry_id: data.id,
-    channel: input.channel,
-  });
+  await publishQueueEvent(config, input.workspaceId, 'queue_changed', { entry_id: data.id });
   await writeTimelineEvent(config, data as QueueEntry, 'call_queued', { entry_id: data.id });
   return data as QueueEntry;
 }
@@ -194,12 +172,7 @@ export async function offerEntry(
     .select('*')
     .single();
   if (error || !data) throw new Error(error?.message || 'offer_failed');
-  await publishQueueEvent(config, data.workspace_id, {
-    type: 'offered',
-    entry_id: entryId,
-    operator_id: operatorUserId,
-    expires_at: expiresIso,
-  });
+  await publishQueueEvent(config, data.workspace_id, 'queue_changed', { entry_id: entryId });
   await writeTimelineEvent(config, data as QueueEntry, 'call_offered', {
     entry_id: entryId,
     operator_id: operatorUserId,
@@ -238,11 +211,7 @@ export async function acceptEntry(
     .select('*')
     .single();
   if (error || !data) throw new Error(error?.message || 'accept_failed');
-  await publishQueueEvent(config, data.workspace_id, {
-    type: 'accepted',
-    entry_id: entryId,
-    call_session_id: callSessionId,
-  });
+  await publishQueueEvent(config, data.workspace_id, 'queue_changed', { entry_id: entryId });
   await writeTimelineEvent(config, data as QueueEntry, 'call_accepted', {
     entry_id: entryId,
     call_session_id: callSessionId,
@@ -278,11 +247,7 @@ export async function cancelEntry(
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
-  await publishQueueEvent(config, data.workspace_id, {
-    type: 'cancelled',
-    entry_id: entryId,
-    reason,
-  });
+  await publishQueueEvent(config, data.workspace_id, 'queue_changed', { entry_id: entryId });
   await writeTimelineEvent(config, data as QueueEntry, 'call_cancelled', {
     entry_id: entryId,
     reason,
@@ -309,10 +274,7 @@ export async function expireStaleEntries(
   for (const row of data) {
     // The call waiting behind the entry is missed with it (calls-2).
     await missCallOfEntry(config, row as Pick<QueueEntry, 'workspace_id' | 'call_session_id'>, 'queue_timeout');
-    await publishQueueEvent(config, row.workspace_id, {
-      type: 'expired',
-      entry_id: row.id,
-    });
+    await publishQueueEvent(config, row.workspace_id, 'queue_changed', { entry_id: row.id });
     await writeTimelineEvent(
       config,
       row as Pick<QueueEntry, 'workspace_id' | 'conversation_id' | 'channel'>,
@@ -362,6 +324,8 @@ export async function missUnansweredCalls(
     callIds?: string[];
     createdBefore?: string;
     entrySources?: readonly string[];
+    /** Only while the call is still this operator's to answer (null: everyone's). */
+    ringsFor?: string | null;
     reason: string;
   },
 ): Promise<Array<{ id: string; workspace_id: string }>> {
@@ -382,6 +346,7 @@ export async function missUnansweredCalls(
   if (args.workspaceId) q = q.eq('workspace_id', args.workspaceId);
   if (args.callIds) q = q.in('id', args.callIds);
   if (args.createdBefore) q = q.lt('created_at', args.createdBefore);
+  if (args.ringsFor !== undefined) q = args.ringsFor === null ? q.is('assigned_agent_id', null) : q.eq('assigned_agent_id', args.ringsFor);
   const { data, error } = await q.select('id, workspace_id');
   if (error || !data) return [];
   const rows = data as Array<{ id: string; workspace_id: string }>;
@@ -395,8 +360,7 @@ export async function missUnansweredCalls(
         payload: { reason: args.reason },
       });
     } catch {/* best-effort */}
-    await publishCallCenterCallEvent(config, row.workspace_id, row.id, 'call_missed', { call_id: row.id, reason: args.reason });
-    await publishCallCenterQueueEvent(config, row.workspace_id, 'call_missed', { call_id: row.id });
+    await publishQueueEvent(config, row.workspace_id, 'call_missed', { call_id: row.id });
   }
   return rows;
 }
@@ -435,10 +399,84 @@ export async function sweepStalePendingCalls(config: ServerConfig, now: number =
   return rows.length;
 }
 
+/** The visitor's page asking for its call's status is noted at most this often. */
+const VISITOR_SEEN_EVERY_MS = 30_000;
+/** A waiting visitor whose page asked nothing for this long has left (a tab in the background asks once a minute). */
+export const VISITOR_LEFT_MS = 150_000;
+/** An operator who is answering a call has this long to be in it (the accept makes its room and token). */
+const BEING_ANSWERED_MS = 30_000;
+const LEFT_CALLS_BATCH = 100;
+
+/** The visitor waiting in this place of the line is there now. Best-effort: never holds up their answer. */
+export async function noteVisitorSeen(
+  config: ServerConfig,
+  entry: { id: string; visitor_seen_at: string | null },
+  now: number = Date.now(),
+): Promise<void> {
+  if (entry.visitor_seen_at && now - Date.parse(entry.visitor_seen_at) < VISITOR_SEEN_EVERY_MS) return;
+  try {
+    const { error } = await getServiceClient(config)
+      .from('call_queue_entries')
+      .update({ visitor_seen_at: new Date(now).toISOString() })
+      .eq('id', entry.id)
+      .in('state', ['queued', 'offered']);
+    if (error) console.warn('[callQueue] a waiting visitor was not noted:', error.message);
+  } catch (err) {
+    console.warn('[callQueue] a waiting visitor was not noted:', err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * A call-centre call whose visitor closed the page while it waited is missed:
+ * the page asks for the call's status as long as it is open (another page of
+ * the site goes on asking). Only a call that waits for its first answer and
+ * has a note of its visitor; one that an operator is answering at this moment
+ * (the claim of the accept: the call is theirs and not yet its entry, or its
+ * time to answer has just started again) is left alone. Returns how many.
+ */
+export async function missLeftCalls(config: ServerConfig, now: number = Date.now()): Promise<number> {
+  const sb = getServiceClient(config);
+  const { data, error } = await sb
+    .from('call_queue_entries')
+    .select('id, workspace_id, conversation_id, channel, call_session_id, assigned_agent_id, last_routing_at')
+    .in('entry_source', CALL_CENTER_ENTRY_SOURCES as string[])
+    .in('state', ['queued', 'offered'])
+    .is('accepted_at', null)
+    .not('call_session_id', 'is', null)
+    .lt('visitor_seen_at', new Date(now - VISITOR_LEFT_MS).toISOString())
+    .limit(LEFT_CALLS_BATCH);
+  if (error || !data) return 0;
+  let missed = 0;
+  for (const entry of data as Array<Pick<QueueEntry, 'id' | 'workspace_id' | 'conversation_id' | 'channel' | 'call_session_id'>
+    & { assigned_agent_id: string | null; last_routing_at: string | null }>) {
+    const callId = entry.call_session_id as string;
+    if (entry.last_routing_at && now - Date.parse(entry.last_routing_at) < BEING_ANSWERED_MS) continue;
+    // The call first: an answer in between keeps it, and its place with it.
+    const moved = await missUnansweredCalls(config, {
+      workspaceId: entry.workspace_id,
+      callIds: [callId],
+      ringsFor: entry.assigned_agent_id,
+      reason: 'visitor_left',
+    });
+    if (!moved.length) continue;
+    missed += 1;
+    void cancelRing(config, { workspaceId: entry.workspace_id, callSessionId: callId, reason: 'cancelled' });
+    await sb
+      .from('call_queue_entries')
+      .update({ state: 'missed', ended_at: new Date(now).toISOString(), ended_reason: 'visitor_left' })
+      .eq('id', entry.id)
+      .in('state', ['queued', 'offered']);
+    await publishQueueEvent(config, entry.workspace_id, 'queue_changed', { entry_id: entry.id });
+    await writeTimelineEvent(config, entry, 'call_missed', { entry_id: entry.id, reason: 'visitor_left' });
+  }
+  return missed;
+}
+
 /**
  * Phase 8D — return an offered entry to queue if its offer timeout passed.
  * Bumps `missed_offer_count`. If the count reaches the SLA ceiling we mark
- * the whole entry as `missed` so it stops cycling.
+ * the whole entry as `missed` so it stops cycling. A call in progress that
+ * was handed over (`accepted_at` kept) has no offer time: it was answered.
  */
 export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued: number; missed: number }> {
   const sb = getServiceClient(config);
@@ -448,11 +486,15 @@ export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued:
     .from('call_queue_entries')
     .select('*')
     .eq('state', 'offered')
+    .is('accepted_at', null)
     .lt('last_offer_expires_at', new Date().toISOString())
     .limit(100);
   let requeued = 0;
   let missed = 0;
   for (const e of (stale ?? []) as QueueEntry[]) {
+    // Both writes below are for this very offer: an entry accepted, cancelled
+    // or offered again since the read above stays as it is.
+    const offerEnd = e.last_offer_expires_at as string;
     const nextMisses = (e.missed_offer_count || 0) + 1;
     const ageSec = (Date.now() - new Date(e.created_at).getTime()) / 1000;
     const slaBreach = ageSec >= cp.queue_max_wait_seconds;
@@ -468,12 +510,14 @@ export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued:
           sla_breached: slaBreach,
         })
         .eq('id', e.id)
+        .eq('state', 'offered')
+        .eq('last_offer_expires_at', offerEnd)
         .select('*')
         .maybeSingle();
       if (u) {
         missed++;
         await missCallOfEntry(config, e, slaBreach ? 'sla_breach' : 'no_answer');
-        await publishQueueEvent(config, e.workspace_id, { type: 'missed', entry_id: e.id });
+        await publishQueueEvent(config, e.workspace_id, 'queue_changed', { entry_id: e.id });
         await writeTimelineEvent(config, u as QueueEntry, 'call_missed', { entry_id: e.id, reason: (u as QueueEntry).ended_reason });
       }
     } else {
@@ -487,11 +531,13 @@ export async function reapStaleOffers(config: ServerConfig): Promise<{ requeued:
           missed_offer_count: nextMisses,
         })
         .eq('id', e.id)
+        .eq('state', 'offered')
+        .eq('last_offer_expires_at', offerEnd)
         .select('*')
         .maybeSingle();
       if (u) {
         requeued++;
-        await publishQueueEvent(config, e.workspace_id, { type: 'requeued', entry_id: e.id });
+        await publishQueueEvent(config, e.workspace_id, 'queue_changed', { entry_id: e.id });
       }
     }
   }
@@ -527,11 +573,7 @@ export async function markEntryAsCallback(
     .select('*')
     .maybeSingle();
   if (data) {
-    await publishQueueEvent(config, (data as QueueEntry).workspace_id, {
-      type: 'callback_requested',
-      entry_id: entryId,
-      callback_request_id: callbackRequestId,
-    });
+    await publishQueueEvent(config, (data as QueueEntry).workspace_id, 'queue_changed', { entry_id: entryId });
     await writeTimelineEvent(config, data as QueueEntry, 'callback_requested', {
       entry_id: entryId,
       callback_request_id: callbackRequestId,

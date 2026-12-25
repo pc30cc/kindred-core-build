@@ -47,14 +47,18 @@ and is never sent back to the browser; leaving the field blank keeps it.
 
 **Schedule.** The backend checks every 5 minutes. The first run is the first slot at the
 chosen hour after the schedule was switched on; after that, one interval after the
-previous scheduled attempt (successful or not), at the chosen hour. A run is never
-repeated within one slot. If a backup cannot even start (no pg_dump, FTP not set),
+previous scheduled attempt (successful or not), at the chosen hour. A run is not
+repeated within one slot, except one that a restart of the server cut off: it is made
+again at the next check, twice at most. If a backup cannot even start (no pg_dump, FTP not set),
 one failed run is recorded for the slot, so the history shows why.
 `DATABASE_BACKUP_SCHEDULER=off` disables the scheduler on an instance.
 
 **One at a time.** A lease in `app_runtime_config` (`database_backup_lock`), renewed
 every minute while a backup runs, so a crashed backup frees it within 5 minutes; a row
-left `running` by a stopped server is closed as `interrupted`.
+left `running` by a stopped server is closed as `interrupted` at the next check, and
+the files it left are removed. The temp directory (`.tmp` in the local backup folder)
+holds a plain copy of the database only while a backup runs: a new backup also removes
+files there older than the pg_dump limit.
 
 **Retention.** After each successful backup, files of successful backups older than the
 retention window are deleted from their destination. The newest backup is always kept,
@@ -128,19 +132,113 @@ A full `pg_dump` must read it, so the backup login matters:
 
 Super Admin → Database's other exports — the JSON backup, the SQL dump
 (`dump.sql.gz`) and the one-click migration — carry the archive's rows too,
-read through `admin_export_archive_tables` and `admin_export_table`
+read through `admin_export_archive_tables` and `admin_export_table_page`
 (`billing_v2_archive.<table>`), which run as their owner. The JSON backup
 lists them as `billing_v2_archive.<table>`; restoring such a backup reloads
-`public` only. The SQL dump and the migration write them into the target's
+`public` only (below). The SQL dump and the migration write them into the target's
 `billing_v2_archive`, whose tables the target's migrations (267, 268) create.
 
 Coolify's daily dump runs as `postgres` and includes the schema. A restore
 (below) brings the archive back with the rest; the roles it names must exist,
 as for every other schema.
 
+## The other exports
+
+The JSON backup (with or without the structure), the SQL dump (`dump.sql.gz`)
+and the one-click migration read the database through the `admin_export_*`
+functions (331b). They are for moving and copying a database; the backups
+above are the ones to rely on.
+
+- **Rows** are read a page at a time in primary-key order, each page from the
+  last key of the one before (`server/services/database/tableExport.ts`), so a
+  row that is there for the whole export is in it exactly once. The tables are
+  read one after another while the app keeps writing: a row may name one
+  created after its table was read. A `pg_dump` backup is one snapshot.
+- **The structure** ends with who may use each function, table, view and
+  sequence, exactly as on the source; what the target gives new objects by
+  default is taken back. Compare (Super Admin → Database) lists them as
+  "Access rights".
+- **A download that ends is a whole one.** An export that cannot be finished
+  breaks its connection: the browser saves no file, the page says so, and the
+  reason is in the backend's log.
+- The one-click migration's "empty the target first" empties every table once,
+  before the first row is copied.
+- `sslmode` in the target's address means what it means in libpq: `require`
+  encrypts and takes a self-signed certificate, `verify-full` checks it, and only
+  `disable`, `prefer` or an address without it may end up on a plain connection.
+
+### The JSON restore
+
+Super Admin → Database restores a JSON backup (never a `.dump`) through
+`admin_restore_backup` (412), once RESTORE has been typed under the file's
+name. The browser sends the file in one request of at most 50 MB; a larger
+database is moved with the SQL dump or a `.dump`.
+
+- **All or nothing.** The structure and the tables are loaded in one
+  transaction (`admin_restore_database`). A table that cannot be loaded is an
+  error naming it (never a value of the file), and the database stays as it
+  was. So are rows of a table this database does not have; the archive's
+  tables (`billing_v2_archive.…`) are in the file to be read, not loaded. A
+  file whose download stopped half way (one saved by an older version says so
+  inside) is refused before anything is touched.
+- **The structure** of a full backup is applied before the rows, statement by
+  statement: it adds what is missing and replaces functions. When this database
+  ran a migration the file was made without, its own structure is the newer one
+  and is kept (the page says so); only the rows are loaded, and a column added
+  since keeps its default.
+- **Replaced:** every table in the file, and no other. A table the file does
+  not have keeps its rows, but for those whose parent is gone after the load:
+  they follow their key like the ones below. A saved card it does not have
+  stays with its workspace, and is ended at the provider when the workspace is
+  not in the file.
+- **Never emptied:** the migration ledger (untouched), the money archives, the
+  history of backups and the tickers' leases; the file only adds rows they
+  lack. Payments and ledger rows made after the backup go to 269's archives,
+  so the revenue reports keep them.
+- **A card saved after the backup** comes back as `canceling`: the job ends its
+  subscription at the provider, which would otherwise go on charging a
+  customer whose restored account does not have it.
+- **Rows whose parent is not in the file** (see "Rows" above) follow their
+  foreign key's own delete rule: removed, or the reference cleared. The answer
+  counts them by key (`adjusted`), and rows the file holds twice by table
+  (`skipped`); the backend logs both.
+
+## Deleting data
+
+Super Admin → Database's two deletions (`admin_purge_database`, 331):
+
+- **Operational data** (`data`): chats, contacts, visitors, calls, logs,
+  queues, usage counters and crawl results. People, settings, content (the
+  knowledge base, what the AI was taught, ready replies, a connected shop's
+  catalogue) and money stay.
+- **Start over** (`full`): the workspaces go as every deleted
+  workspace does (their payments to 269's archives, a saved card left to be
+  ended at the provider), then everything else but the sign-in tables, what
+  must outlive it (the migration ledger, the money archives, the history of
+  backups, the tickers' leases, account deletions under way) and, since 443,
+  what ships with the product (`admin_reset_shipped_tables`, a part of the
+  settings list): the edition and its languages, the brand's name, logos and
+  addresses, the email templates, plans, legal texts, permissions, retention
+  policies, AI models and prices (since 447 with the exchange rate and the
+  sell multiplier they are counted with), alert rules. The operator's own keys and
+  connections go: providers, `app_runtime_config`, the settings of the payment
+  gateways and the alert webhook. Download the full database first.
+
+Either one, and a restore, leaves one row in the emptied audit log once it is
+done: who, when, which scope and how many rows of which table.
+
+Which table is which is written in four functions, `admin_reset_operational_tables`,
+`admin_reset_settings_tables`, `admin_reset_identity_tables` and
+`admin_reset_permanent_tables`. **A migration that adds a table to `public`
+also adds it to one of them** (re-create that function from its latest text);
+`src/test/integration/adminDatabaseTools331.pg.test.ts` fails until it does.
+On a live database a table in none of them is kept by `data` and deleted by
+`full`. A migration that puts rows in a table of settings also adds the table
+to `admin_reset_shipped_tables` (the same test compares it with a new database).
+
 ## Restore
 
-A backup is restored by an operator, never from the web page.
+A `.dump` backup is restored by an operator, never from the web page.
 
 1. Get the `.dump`: download it from the history (already decrypted), or take the file
    from the destination. An `.enc` file is decrypted offline with the deployment's key:

@@ -7,11 +7,17 @@ import Observation
 final class NotificationSettingsModel {
     private(set) var prefs = NotificationPrefs()
     private(set) var isLoading = true
-    private(set) var isSaving = false
     private(set) var loadFailed = false
     /// The last save that did not land, so a switch that sprang back has a
     /// reason next to it rather than just moving on its own.
     private(set) var saveFailed = false
+
+    /// The row as the server last answered with it.
+    private var stored = NotificationPrefs()
+    /// The save under way, if any. There is one at a time.
+    private var saving: Task<Void, Never>?
+    /// The changes made since that save was sent.
+    private var newer: [(inout NotificationPrefs) -> Void] = []
 
     private let api: any WebyarAPI
 
@@ -20,14 +26,17 @@ final class NotificationSettingsModel {
     }
 
     /// Whether the switches show what the server holds. Until they do, none
-    /// of them may be touched: a change sends the whole row, and a row built
-    /// from defaults would overwrite whatever the operator saved before.
+    /// of them may be touched: what a change sends is told from the row the
+    /// server holds, and the defaults are not that row.
     var canEdit: Bool { !isLoading && !loadFailed }
 
     func load(appState: AppState) async {
         isLoading = true
+        // A row read while a change is on its way may not carry it yet.
+        await saving?.value
         do {
-            prefs = try await api.notificationPrefs()
+            stored = try await api.notificationPrefs()
+            prefs = stored
             loadFailed = false
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
@@ -44,27 +53,40 @@ final class NotificationSettingsModel {
     /// feels broken, and reverting on failure because a switch that stays
     /// where it was put while the server disagrees is a lie about what will
     /// reach this phone tonight.
-    func change(appState: AppState, _ edit: (inout NotificationPrefs) -> Void) {
+    ///
+    /// Only what was changed is sent (`NotificationPrefsUpdate`), one save
+    /// after another: a change made while one is under way goes with the next.
+    func change(appState: AppState, _ edit: @escaping (inout NotificationPrefs) -> Void) {
         guard canEdit else { return }
-        let previous = prefs
         var next = prefs
         edit(&next)
-        guard next != previous else { return }
+        guard next != prefs else { return }
         prefs = next
+        newer.append(edit)
         saveFailed = false
 
-        Task {
-            isSaving = true
+        guard saving == nil else { return }
+        saving = Task { await save(appState: appState) }
+    }
+
+    /// Sends the switches until the server holds them as they are shown.
+    private func save(appState: AppState) async {
+        defer { saving = nil }
+        while prefs != stored {
+            newer = []
             do {
-                prefs = try await api.updateNotificationPrefs(next)
+                stored = try await api.updateNotificationPrefs(NotificationPrefsUpdate(before: stored, after: prefs))
+                // The answer also says what another phone changed. A switch
+                // moved here in the meantime is newer than it.
+                prefs = newer.reduce(into: stored) { row, edit in edit(&row) }
             } catch APIError.unauthorized {
                 await appState.handleUnauthorized()
+                return
             } catch {
-                prefs = previous
+                prefs = stored
                 saveFailed = true
                 Haptics.warning()
             }
-            isSaving = false
         }
     }
 }
@@ -380,13 +402,17 @@ struct NotificationSettingsView: View {
     /// phone's clock is set to — so the formatter is pinned to a fixed locale
     /// rather than the operator's, which would produce "10:00 PM" on a US
     /// device and be rejected.
-    private static let wireFormatter: DateFormatter = {
+    ///
+    /// Built for each use, not kept: a formatter keeps the zone it was built
+    /// with, and the picker reads the same moment in the zone the phone is in
+    /// now.
+    private static var wireFormatter: DateFormatter {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = .current
+        f.timeZone = Calendar.current.timeZone
         f.dateFormat = "HH:mm"
         return f
-    }()
+    }
 
     private static func date(from text: String) -> Date {
         wireFormatter.date(from: text) ?? wireFormatter.date(from: "22:00") ?? Date()

@@ -20,7 +20,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { roundedAccountId } from '../../../shared/channels/accountId.js';
+import { roundedAccountId, sameAccountId } from '../../../shared/channels/accountId.js';
 import { isConnectionErrorCode } from '../../../shared/plugins/errorCodes.js';
 import { INVALID_SIGNATURE, isChannelLinked } from '../../../shared/plugins/state.js';
 
@@ -220,6 +220,12 @@ export async function getIntegrationById(
   return (data as ChannelIntegration | null) ?? null;
 }
 
+/**
+ * The installation's current integration: the one that holds a provider
+ * account, else the newest. An installation has one, except a Yahoo mailbox
+ * that was connected with several addresses, which has one per address
+ * (yahoo/oauth.ts); only the connected one holds its account.
+ */
 export async function getIntegrationForInstallation(
   config: ServerConfig,
   installationId: string,
@@ -229,13 +235,30 @@ export async function getIntegrationForInstallation(
     .from('channel_integrations')
     .select('*')
     .eq('installation_id', installationId)
-    // Of several (integrationForMailbox, or two made at once before 2026-12), the one that holds the account.
     .order('external_account_id', { ascending: true, nullsFirst: false })
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
   if (error) throw new Error(`integration read failed: ${error.message}`);
   return (data as ChannelIntegration | null) ?? null;
+}
+
+/**
+ * Whether this workspace's integration takes no replies any more:
+ * disconnected, or removed. False when it cannot be told.
+ */
+export async function isIntegrationOff(config: ServerConfig, workspaceId: string, integrationId: string): Promise<boolean> {
+  const { data, error } = await getServiceClient(config)
+    .from('channel_integrations')
+    .select('status')
+    .eq('id', integrationId)
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+  if (error) {
+    console.warn('[channels] integration status read failed:', error.message);
+    return false;
+  }
+  return !data || (data as { status?: string }).status === 'disconnected';
 }
 
 export async function updateIntegration(
@@ -309,13 +332,36 @@ export async function claimProviderAccount(
     _external_account_id: externalAccountId,
   });
   if (error) {
-    if ((error as { code?: string }).code === '23505') throw new DuplicateProviderAccountError(integration.provider);
+    if (error.code === '23505') throw new DuplicateProviderAccountError(integration.provider);
     throw new Error(`provider account claim failed: ${error.message}`);
   }
   const outcome = String(data ?? '');
   if (outcome === 'conflict') throw new DuplicateProviderAccountError(integration.provider);
   if (outcome === 'missing') throw new Error('provider account claim failed: integration missing');
   return outcome === 'owned' ? 'owned' : 'claimed';
+}
+
+/** Whether the stored id names this account, exactly or as earlier builds rounded it. */
+export const isSameProviderAccount = sameAccountId;
+
+/**
+ * Puts the exact id in place of its rounded form, if that is what is stored.
+ * Best effort: when another workspace holds the exact id, the unique index
+ * refuses the change and the row stays as it was.
+ */
+export async function correctRoundedAccountId(
+  config: ServerConfig,
+  integrationId: string,
+  accountId: string,
+): Promise<void> {
+  const rounded = roundedAccountId(accountId);
+  if (!rounded) return;
+  const { error } = await getServiceClient(config)
+    .from('channel_integrations')
+    .update({ external_account_id: accountId, updated_at: new Date().toISOString() })
+    .eq('id', integrationId)
+    .eq('external_account_id', rounded);
+  if (error) console.warn(`[channels] integration ${integrationId}: account id not corrected: ${error.message}`);
 }
 
 /**

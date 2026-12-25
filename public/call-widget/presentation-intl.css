@@ -29,9 +29,9 @@
   --core: linear-gradient(160deg, #FFFFFF, #E9E8F1);
   --core-ink: #16142B;
   --tail: 8px; --tail-s: 5px;
-  --font: 'Figtree', 'IRANSans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font: 'FigtreeWY', 'IRANSansWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
-.ccw-root.ccw-presentation-intl[dir="rtl"] { --font: 'IRANSans', 'Figtree', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.ccw-root.ccw-presentation-intl[dir="rtl"] { --font: 'IRANSansWY', 'FigtreeWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
 /* Browsers without color-mix(): the default's resolved values (a declaration
    with var() is no fallback, so the tokens themselves are redefined). */
 @supports not (color: color-mix(in oklab, red, red)) {

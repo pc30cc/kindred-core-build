@@ -7,6 +7,9 @@
  * which the client reports as a provider error, and the ticker only wrote
  * gmail_watch_renewal_failed. Nothing asked anyone to reconnect. The ticker
  * now marks such a mailbox errored, as the live inbox already did.
+ *
+ * Every connected mailbox is looked at, however many there are, and the watch
+ * that ends first is renewed first.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GmailError, isGmailGrantRevoked } from '../../../server/services/channels/gmail/types.js';
@@ -31,13 +34,25 @@ vi.mock('../../../server/services/observability/metrics.js', () => ({ emitLog: (
 vi.mock('../../../server/services/channels/integrations.js', () => ({
   updateIntegration: (...a: unknown[]) => updateIntegration(...(a as [])),
 }));
+/** `channel_integrations` as the database reads it: with no order asked for, in the order stored. */
 vi.mock('../../../server/supabase.js', () => {
-  const query = {
-    select: () => query,
-    eq: () => query,
-    limit: async () => ({ data: rows, error: null }),
+  const query = () => {
+    let after = '';
+    let ordered = false;
+    const q = {
+      select: () => q,
+      eq: () => q,
+      gt: (_col: string, value: string) => { after = value; return q; },
+      order: () => { ordered = true; return q; },
+      limit: async (n: number) => {
+        const found = rows.filter((r) => String(r.id) > after);
+        if (ordered) found.sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1));
+        return { data: found.slice(0, n), error: null };
+      },
+    };
+    return q;
   };
-  return { getServiceClient: () => ({ from: () => query }) };
+  return { getServiceClient: () => ({ from: query }) };
 });
 vi.mock('../../../channels/mail/gmail/client.js', () => ({
   createGmailAdapter: () => ({ watchMailbox: (...a: unknown[]) => watchMailbox(...(a as [])) }),
@@ -102,6 +117,44 @@ describe('Gmail watch renewal', () => {
       last_error_code: null,
       metadata: { gmail_history_id: '42' },
     });
+  });
+});
+
+describe('with many mailboxes connected', () => {
+  const HOUR = 3_600_000;
+  const mailbox = (n: number, expiresInMs: number | null) => ({
+    id: `int-${String(n).padStart(4, '0')}`, workspace_id: `ws-${n}`, installation_id: `inst-${n}`, provider: 'gmail',
+    metadata: expiresInMs === null ? {} : { gmail_watch_expiration: String(Date.now() + 90_000 + expiresInMs) },
+  });
+  const renewed = () => (updateIntegration.mock.calls as unknown[][]).map((c) => c[1]);
+
+  it('looks at every one of them, and renews the watch that ends first first', async () => {
+    getGmailAccessToken.mockResolvedValue('access-token');
+    rows = Array.from({ length: 1200 }, (_, i) => mailbox(i + 1, 5 * 24 * HOUR));
+    rows[700] = mailbox(701, 20 * HOUR);
+    rows[1100] = mailbox(1101, 2 * HOUR);
+    rows[900] = mailbox(901, null);
+    await runFirstTick();
+    expect(renewed()).toEqual(['int-0901', 'int-1101', 'int-0701']);
+  });
+
+  it('renews all that are due in one run, and leaves the rest to the next once its time is up', async () => {
+    rows = Array.from({ length: 80 }, (_, i) => mailbox(i + 1, i * 60_000));
+    getGmailAccessToken.mockResolvedValue('access-token');
+    await runFirstTick();
+    expect(renewed()).toHaveLength(80);
+
+    // Google slow to answer: the run stops while it still holds its lease.
+    __stopGmailWatchRenewalTickerForTests();
+    updateIntegration.mockClear();
+    getGmailAccessToken.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 10_000);
+      return 'access-token';
+    });
+    await runFirstTick();
+    expect(renewed().length).toBeGreaterThan(0);
+    expect(renewed().length * 10_000).toBeLessThan(120_000);
+    expect(renewed()[0]).toBe('int-0001');
   });
 });
 

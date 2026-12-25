@@ -9,6 +9,7 @@ import {
   SettingsSection, FieldGrid, TextField, SelectField,
 } from '@/components/admin/settings/SettingsFields';
 import type { MobileAppSettings } from '@/hooks/useMobileApp';
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 /** Apple's App Store categories, as their App Store Connect identifiers. */
 const CATEGORIES = [
@@ -26,6 +27,7 @@ export function MobileIdentityTab({
   set: (patch: Partial<MobileAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(mobileProblems(draft));
 
   return (
     <div className="space-y-4">
@@ -46,7 +48,7 @@ export function MobileIdentityTab({
             hint={t('admin.mobileApp.identity.displayNameHint')}
             value={draft.display_name}
             onChange={(display_name) => set({ display_name })}
-            invalid={draft.display_name.trim().length > 30 || !draft.display_name.trim()}
+            invalid={words('display_name')}
           />
           <TextField
             label={t('admin.mobileApp.identity.bundleId')}
@@ -54,7 +56,7 @@ export function MobileIdentityTab({
             value={draft.bundle_id}
             dir="ltr"
             onChange={(bundle_id) => set({ bundle_id })}
-            invalid={!/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(draft.bundle_id)}
+            invalid={words('bundle_id')}
           />
           <TextField
             label={t('admin.mobileApp.identity.teamId')}
@@ -62,7 +64,7 @@ export function MobileIdentityTab({
             value={draft.apple_team_id ?? ''}
             dir="ltr"
             onChange={(value) => set({ apple_team_id: value.trim().toUpperCase() || null })}
-            invalid={Boolean(draft.apple_team_id) && !/^[A-Z0-9]{10}$/.test(draft.apple_team_id ?? '')}
+            invalid={words('apple_team_id')}
           />
           <TextField
             label={t('admin.mobileApp.identity.teamName')}
@@ -155,6 +157,7 @@ export function MobileIdentityTab({
             value={draft.support_url ?? ''}
             dir="ltr"
             onChange={(value) => set({ support_url: value || null })}
+            invalid={words('support_url')}
           />
           <TextField
             label={t('admin.mobileApp.identity.marketingUrl')}
@@ -162,6 +165,7 @@ export function MobileIdentityTab({
             value={draft.marketing_url ?? ''}
             dir="ltr"
             onChange={(value) => set({ marketing_url: value || null })}
+            invalid={words('marketing_url')}
           />
           <TextField
             label={t('admin.mobileApp.identity.privacyPolicyUrl')}
@@ -169,6 +173,7 @@ export function MobileIdentityTab({
             value={draft.privacy_policy_url ?? ''}
             dir="ltr"
             onChange={(value) => set({ privacy_policy_url: value || null })}
+            invalid={words('privacy_policy_url')}
           />
           <TextField
             label={t('admin.mobileApp.identity.termsUrl')}
@@ -176,6 +181,7 @@ export function MobileIdentityTab({
             value={draft.terms_url ?? ''}
             dir="ltr"
             onChange={(value) => set({ terms_url: value || null })}
+            invalid={words('terms_url')}
           />
         </FieldGrid>
       </SettingsSection>

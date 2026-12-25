@@ -88,13 +88,13 @@ describe('resolveAppBaseUrl', () => {
     process.env.NODE_ENV = 'development';
     const url = await resolveAppBaseUrl(makeConfig(['*']));
     expect(url).not.toContain('*');
-    expect(url).toBe('http://localhost:5173');
+    expect(url).toBe('http://localhost:8080');
   });
 
   it('CORS_ORIGINS="*" with no platform domain and no APP_BASE_URL falls through to the dev fallback outside production', async () => {
     process.env.NODE_ENV = 'test';
     const url = await resolveAppBaseUrl(makeConfig(['*']));
-    expect(url).toBe('http://localhost:5173');
+    expect(url).toBe('http://localhost:8080');
   });
 
   it('in production, with no valid base URL resolvable anywhere, throws instead of emailing a broken link', async () => {

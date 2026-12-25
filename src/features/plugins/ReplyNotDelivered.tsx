@@ -68,7 +68,7 @@ function Undelivered({ metadata, channel, showReason = true, className }: Props)
   else if (key) reason = `${title}. ${t('inbox.replyRefused.askOwner')}`;
 
   const line = 'flex items-center gap-1 font-medium text-destructive';
-  const what = <><AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />{t('inbox.notDelivered')}</>;
+  const what = <><AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />{t('inbox.notDeliveredLine')}</>;
 
   return (
     <div dir={dir} data-reply-undelivered="" className={cn('mt-1 max-w-sm text-[11px] leading-relaxed', className)}>

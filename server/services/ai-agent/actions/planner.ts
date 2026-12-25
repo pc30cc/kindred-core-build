@@ -13,6 +13,7 @@
  * by the deterministic policy gate.
  */
 import { z } from 'zod';
+import { boundedArray } from '../../../lib/boundedZod.js';
 import { MAX_ACTIONS_PER_TURN } from './catalog.js';
 
 export interface ProposedAction {
@@ -25,7 +26,7 @@ export interface PlanParseResult {
   /** Visitor-facing text with every action block removed. */
   text: string;
   actions: ProposedAction[];
-  /** True when a block existed. */
+  /** True when a block existed, a finished one or not. */
   blockPresent: boolean;
   parseError: string | null;
   /** Number of proposals dropped by the per-turn bound. */
@@ -33,18 +34,20 @@ export interface PlanParseResult {
 }
 
 const BLOCK_RE = /<ai_actions>([\s\S]*?)<\/ai_actions>/gi;
+/** A block the model never closed (a reply cut short): it ends with the text. */
+const OPEN_TAG_RE = /<ai_actions>[\s\S]*$/i;
 
 const proposalSchema = z.object({
   name: z.string().min(1).max(64),
   arguments: z.record(z.unknown()).optional(),
   reason: z.string().max(300).optional(),
 });
-const planSchema = z.object({ actions: z.array(proposalSchema).max(20) }).strict();
+const planSchema = z.object({ actions: boundedArray(proposalSchema, 20) }).strict();
 
 export function parseActionPlan(rawText: string): PlanParseResult {
   const text = String(rawText || '');
   const out: PlanParseResult = {
-    text: text.replace(BLOCK_RE, '').replace(/\n{3,}/g, '\n\n').trim(),
+    text: text.replace(BLOCK_RE, '').replace(OPEN_TAG_RE, '').replace(/\n{3,}/g, '\n\n').trim(),
     actions: [],
     blockPresent: false,
     parseError: null,
@@ -53,7 +56,13 @@ export function parseActionPlan(rawText: string): PlanParseResult {
   BLOCK_RE.lastIndex = 0;
   const match = BLOCK_RE.exec(text);
   BLOCK_RE.lastIndex = 0;
-  if (!match) return out;
+  if (!match) {
+    if (OPEN_TAG_RE.test(text)) {
+      out.blockPresent = true;
+      out.parseError = 'unclosed_block';
+    }
+    return out;
+  }
   out.blockPresent = true;
 
   let parsed: unknown;

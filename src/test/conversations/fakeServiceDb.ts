@@ -16,9 +16,10 @@
  * ones a plain error, a write naming one of `missingColumns` 42703 (a
  * database before the column's migration); `conversation_ratings.closed_message_id` and a
  * reaction's (message_id, actor_type, actor_id, emoji) are unique (23505), as
- * in 276, and so is a channel event's (integration_id, external_event_id),
- * the channel inbound idempotency gate. A jsonb column is compared with JSON
- * text; an object given to eq() answers 22P02, as "[object Object]" does.
+ * in 276, and so are a channel event's (integration_id, external_event_id),
+ * the channel inbound idempotency gate, and a message's client_message_id in
+ * its conversation (070). A jsonb column is compared with JSON text; an object
+ * given to eq() answers 22P02, as "[object Object]" does.
  */
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -45,6 +46,10 @@ export interface FakeServiceDb {
   deletes: Array<{ table: string; row: Row }>;
   /** `.or()` filters (any of its terms), instead of being ignored. */
   honourOr?: boolean;
+  /** Inserts into a table that answer this error, its reads and other writes going on. */
+  failInserts?: Record<string, { code: string; message: string }>;
+  /** Updates of a table that fail before one goes through. */
+  failUpdates?: Record<string, number>;
   /** Columns a table does not have yet (a database before their migration): a write naming one answers 42703. */
   missingColumns?: Record<string, string[]>;
 }
@@ -163,6 +168,7 @@ export function fakeServiceClient(db: FakeServiceDb) {
         };
         return { data: rows.map(project), error: null, count: counting ? rows.length : null };
       }
+      if (mode === 'insert' && db.failInserts?.[table]) return { data: null, error: { details: null, ...db.failInserts[table] }, count: null };
       if (mode === 'insert' || mode === 'upsert') {
         const list = (db.tables[table] ||= []);
         const out: Row[] = [];
@@ -175,6 +181,15 @@ export function fakeServiceClient(db: FakeServiceDb) {
                 error: { code: '23505', message: `duplicate key value violates unique constraint "${table}_${cols.join('_')}"`, details: null },
               };
             }
+          }
+          // idx_conversation_messages_client_message_id (migration 070).
+          const clientMessageId = table === 'conversation_messages' ? (raw.metadata as Row | null | undefined)?.client_message_id : null;
+          if (clientMessageId && list.some((r) => r.conversation_id === raw.conversation_id
+            && (r.metadata as Row | null | undefined)?.client_message_id === clientMessageId)) {
+            return {
+              data: null,
+              error: { code: '23505', message: 'duplicate key value violates unique constraint "idx_conversation_messages_client_message_id"', details: null },
+            };
           }
           const row: Row = { id: randomUUID(), created_at: db.now(), ...raw };
           list.push(row);
@@ -189,6 +204,10 @@ export function fakeServiceClient(db: FakeServiceDb) {
         db.tables[table] = (db.tables[table] || []).filter((r) => !gone.has(r));
         for (const row of rows) db.deletes.push({ table, row });
         return { data: returning ? rows.map((r) => ({ ...r })) : null, error: null };
+      }
+      if (db.failUpdates?.[table]) {
+        db.failUpdates[table] -= 1;
+        return { data: null, error: { code: 'XX000', message: `${table} unavailable`, details: null } };
       }
       for (const r of rows) Object.assign(r, db.beforeUpdate?.(table, r, patch) ?? patch);
       return { data: returning ? rows.map((r) => ({ ...r })) : null, error: null };
@@ -214,7 +233,11 @@ export function fakeServiceClient(db: FakeServiceDb) {
         return b;
       },
       neq: (c: string, v: unknown) => { filters.push((r) => r[c] !== v); return b; },
-      in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return b; },
+      in: (c: string, vs: unknown[]) => {
+        const [col, key] = c.split('->>');
+        filters.push((r) => vs.includes(key ? (r[col] as Row | null)?.[key] : r[c]));
+        return b;
+      },
       gt: (c: string, v: unknown) => { filters.push((r) => String(r[c]) > String(v)); return b; },
       gte: (c: string, v: unknown) => { filters.push((r) => String(r[c]) >= String(v)); return b; },
       lte: (c: string, v: unknown) => { filters.push((r) => String(r[c]) <= String(v)); return b; },

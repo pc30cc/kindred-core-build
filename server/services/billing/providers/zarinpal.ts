@@ -1,4 +1,5 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
+import { checkoutTitle, providerFetch } from './providerHttp.js';
 
 // ── Local, ZarinPal-scoped readers (Create + testConnection only) ─────
 /** Narrows the top-level envelope. Nullish bodies keep the previous TypeError behaviour. */
@@ -78,22 +79,12 @@ export const ZARINPAL_SANDBOX_HOSTS: ZarinpalHosts = {
 /** Every ZarinPal call gives up after this long (a verify that hangs is retried by the customer). */
 export const ZARINPAL_TIMEOUT_MS = 20_000;
 
-async function zarinpalFetch(url: string, body: unknown): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ZARINPAL_TIMEOUT_MS);
-  try {
-    return await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } catch (e) {
-    if (controller.signal.aborted) throw new Error(`ZarinPal gateway unreachable: no answer within ${ZARINPAL_TIMEOUT_MS / 1000} s`);
-    throw e;
-  } finally {
-    clearTimeout(timer);
-  }
+function zarinpalFetch(url: string, body: unknown): Promise<Response> {
+  return providerFetch('ZarinPal', url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }, ZARINPAL_TIMEOUT_MS);
 }
 
 export function isZarinpalMerchantId(value: unknown): value is string {
@@ -188,8 +179,8 @@ function zarinpalHandler(name: string, hosts: ZarinpalHosts): BillingProviderHan
         merchant_id: config.merchant_id,
         amount,
         callback_url: req.callbackUrl,
-        description: `Plan ${req.planId} for workspace ${req.workspaceId}`,
-        metadata: { email: req.customerEmail, workspace_id: req.workspaceId, plan_id: req.planId },
+        description: checkoutTitle(req),
+        ...(req.customerEmail ? { metadata: { email: req.customerEmail } } : {}),
         currency,
       });
       const data = await readZarinpalJson(res, 'create payment');

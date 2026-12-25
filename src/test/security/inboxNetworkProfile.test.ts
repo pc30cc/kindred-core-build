@@ -235,7 +235,10 @@ describe('contacts /:id/ip — shared three-state policy', () => {
 describe('Inbox no longer reads visitor_sessions in the browser', () => {
   it('useConversations goes through the batched server endpoint', () => {
     const src = readFileSync(path.resolve(process.cwd(), 'src/hooks/useConversations.ts'), 'utf8');
-    expect(src).toContain('fetchVisitorNetworkForConversations');
+    expect(src).toContain('addVisitorNetwork(');
     expect(src).not.toContain("from('visitor_sessions')");
+    const helper = readFileSync(path.resolve(process.cwd(), 'src/hooks/useVisitorNetwork.ts'), 'utf8');
+    expect(helper.slice(helper.indexOf('function addVisitorNetwork'))).toContain('fetchVisitorNetworkForConversations(');
+    expect(helper).not.toContain("from('visitor_sessions')");
   });
 });

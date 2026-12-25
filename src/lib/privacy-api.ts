@@ -18,6 +18,8 @@ export interface PrivacyJob {
   id: string;
   workspace_id: string | null;
   actor_user_id: string;
+  /** Who asked, by name (the workspace list); null when the account has none or is gone. */
+  actor_name?: string | null;
   subject_type: PrivacySubjectType;
   subject_id: string;
   subject_email_hash: string | null;
@@ -49,15 +51,13 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const text = await res.text();
   const body = text ? safeJson(text) : null;
   if (!res.ok) {
-    const err: any = new Error((body && (body.error as string)) || `Request failed: ${res.status}`);
-    err.code = body?.code;
-    err.status = res.status;
-    throw err;
+    const message = (body && (body.error as string)) || `Request failed: ${res.status}`;
+    throw Object.assign(new Error(message), { code: body?.code as string | undefined, status: res.status });
   }
   return body as T;
 }
 
-function safeJson(t: string): any {
+function safeJson(t: string): Record<string, unknown> | null {
   try { return JSON.parse(t); } catch { return null; }
 }
 

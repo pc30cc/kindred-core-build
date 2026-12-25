@@ -10,7 +10,7 @@ export class WebAnalyticsApiError extends Error {
   status: number;
   code: string;
   upgradeRequired?: boolean;
-  constructor(status: number, body: any) {
+  constructor(status: number, body: { error?: unknown; upgrade_required?: unknown } | null) {
     const code = typeof body?.error === 'string' ? body.error : 'web_analytics_request_failed';
     super(code);
     this.name = 'WebAnalyticsApiError';
@@ -28,11 +28,11 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const text = await res.text();
   const body = text ? safeJson(text) : null;
-  if (!res.ok) throw new WebAnalyticsApiError(res.status, body);
+  if (!res.ok) throw new WebAnalyticsApiError(res.status, body as ConstructorParameters<typeof WebAnalyticsApiError>[1]);
   return body as T;
 }
 
-function safeJson(t: string): any {
+function safeJson(t: string): unknown {
   try { return JSON.parse(t); } catch { return null; }
 }
 
@@ -50,6 +50,8 @@ export interface DateRangeParams {
 export interface WebAnalyticsLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: { web_analytics_max_funnels: number; [key: string]: number };
 }
 
@@ -81,6 +83,8 @@ export function getLiveVisitorCount(workspaceId: string) {
 export interface BreakdownRow {
   key: string;
   label: string;
+  /** A country's ISO code. */
+  code?: string;
   sessions: number;
   pageviews: number;
 }
@@ -138,7 +142,7 @@ export interface Possible404Row {
 }
 
 export function getPossible404s(workspaceId: string, range: DateRangeParams) {
-  return api<{ available: boolean; rows: Possible404Row[] }>(`/api/web-analytics/${workspaceId}/pages/possible-404${qs({ ...range })}`);
+  return api<{ available: boolean; rows: Possible404Row[]; truncated: boolean }>(`/api/web-analytics/${workspaceId}/pages/possible-404${qs({ ...range })}`);
 }
 
 export interface TrackedEventRow {
@@ -202,5 +206,5 @@ export interface FunnelStepResult {
 }
 
 export function getFunnelResults(workspaceId: string, funnelId: string, range: DateRangeParams) {
-  return api<{ funnel: Funnel; results: FunnelStepResult[] }>(`/api/web-analytics/${workspaceId}/funnels/${funnelId}/results${qs({ ...range })}`);
+  return api<{ funnel: Funnel; results: FunnelStepResult[]; truncated: boolean }>(`/api/web-analytics/${workspaceId}/funnels/${funnelId}/results${qs({ ...range })}`);
 }

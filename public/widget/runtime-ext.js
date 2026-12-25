@@ -230,7 +230,7 @@
       if (!feat('chatHeader') || typeof P.chatHeaderHtml !== 'function') return;
       var header = chatQ('[data-chat-header]');
       if (!header) return;
-      var p = presenceStore.get();
+      var p = ctx.headerPresence();
       var cs = chatStore.get();
       var vm = {
         online: p.status === 'online' && p.liveChatEnabled !== false,
@@ -264,7 +264,7 @@
       if (sig === chatHeaderSignature) return;
       chatHeaderSignature = sig;
       header.innerHTML = P.chatHeaderHtml(vm);
-      renderHeaderPresence(presenceStore.get());
+      renderHeaderPresence(p);
     }
     // The presence line the header may show is looked up in the chat frame
     // (built detached, so a panel query never finds it) after every header
@@ -286,7 +286,7 @@
     // 25 s for an AI that never answers: it shows only while the AI owns
     // the thread.
     function sendChip(text) {
-      if (!text || transportStore.get().connectionState !== 'online') return;
+      if (!text) return;
       chatUI.sendMessage(text, renderBody);
       try {
         if (!deriveChatTabState().aiOwnsThread) return;
@@ -700,14 +700,14 @@
         if (inCategories && currentCategory && articleFrom === 'category') kb.view = 'category';
         else {
           currentCategory = null;
-          kb.view = kb.query.trim() ? 'results' : 'list';
+          kb.view = kb.query.trim().length >= KB_SEARCH_MIN ? 'results' : 'list';
         }
         kb.paint();
         return true;
       }
       if (inCategories && kb.view === 'category') {
         currentCategory = null;
-        kb.view = kb.query.trim() ? 'results' : 'list';
+        kb.view = kb.query.trim().length >= KB_SEARCH_MIN ? 'results' : 'list';
         kb.paint();
         return true;
       }
@@ -1176,7 +1176,11 @@
         var article = kb.article;
         if (feat('kbArticleMeta') && vm.article && article) {
           var cat = (s.categories || []).filter(function (c) { return c.id === article.category_id; })[0];
-          var words = String(article.content || '').replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
+          // Its tags are looked for up to the last ">": a "<" after it closes
+          // nothing, and each would read the rest of the text again.
+          var html = String(article.content || '');
+          var end = html.lastIndexOf('>') + 1;
+          var words = (html.slice(0, end).replace(/<[^>]*>/g, ' ') + html.slice(end)).split(/\s+/).filter(Boolean).length;
           vm.article.updatedAt = article.updated_at || null;
           vm.article.categoryTitle = cat ? cat.name : null;
           vm.article.readingMinutes = Math.max(1, Math.round(words / 200));

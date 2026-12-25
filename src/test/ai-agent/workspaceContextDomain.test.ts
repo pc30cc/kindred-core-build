@@ -52,6 +52,12 @@ function query(table: string): FakeQuery {
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => ({ from: (t: string) => query(t) }) }));
 
+let helpOrigin: string | null = null;
+vi.mock('../../../server/services/knowledge-base/publicAddress.js', async (original) => ({
+  ...(await original<typeof import('../../../server/services/knowledge-base/publicAddress')>()),
+  helpCenterOrigin: async () => helpOrigin,
+}));
+
 const { loadWorkspaceContext } = await import('../../../server/services/ai-agent/workspaceContext');
 
 const CFG = {} as ServerConfig;
@@ -60,6 +66,54 @@ const WS = 'ws-1';
 beforeEach(() => {
   for (const k of Object.keys(db)) delete db[k];
   tablesRead.length = 0;
+  helpOrigin = null;
+});
+
+describe('workspace context pages', () => {
+  const pages = (...urls: string[]) => {
+    db.ai_knowledge_chunks = urls.map((source_url) => ({ workspace_id: WS, status: 'active', source_url }));
+    return loadWorkspaceContext(CFG, WS);
+  };
+
+  it('finds a page by its Persian or Turkish address, and offers it as it is stored', async () => {
+    const contact = new URL('https://shop.example/تماس-با-ما').toString();
+    const help = new URL('https://shop.example/راهنما').toString();
+    expect(contact).toContain('%');
+    expect(await pages('https://shop.example/', contact, help)).toMatchObject({ contactUrl: contact, helpUrl: help });
+
+    const iletisim = new URL('https://shop.example/İletişim').toString();
+    const yardim = new URL('https://shop.example/yardım').toString();
+    expect(await pages(iletisim, yardim)).toMatchObject({ contactUrl: iletisim, helpUrl: yardim });
+  });
+
+  it('reads an address that is not valid percent-encoding as it is', async () => {
+    expect(await pages('https://shop.example/%E0%A4%A', 'https://shop.example/Contact?ref=100%')).toMatchObject({
+      contactUrl: 'https://shop.example/Contact?ref=100%', helpUrl: null,
+    });
+  });
+});
+
+describe('workspace context help articles', () => {
+  beforeEach(() => {
+    db.knowledge_base_articles = [
+      { id: 'a1', workspace_id: WS, status: 'published', slug: 'contact', locale: 'en', created_at: '2026-01-01' },
+      { id: 'a2', workspace_id: WS, status: 'draft', slug: 'pricing', locale: 'en', created_at: '2026-01-01' },
+    ];
+    db.ai_knowledge_chunks = [
+      { workspace_id: WS, status: 'active', source_type: 'kb_article', source_url: '/help/contact' },
+    ];
+  });
+
+  it("offers a published article by its page on the workspace's help center", async () => {
+    helpOrigin = 'https://help.example.com';
+    expect(await loadWorkspaceContext(CFG, WS)).toMatchObject({
+      contactUrl: 'https://help.example.com/help/en/a/contact', pricingUrl: null,
+    });
+  });
+
+  it('offers no article where the workspace has no public help center', async () => {
+    expect(await loadWorkspaceContext(CFG, WS)).toMatchObject({ contactUrl: null, helpUrl: null, pricingUrl: null });
+  });
 });
 
 describe('workspace context domain', () => {

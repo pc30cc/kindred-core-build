@@ -47,9 +47,9 @@
 .wy-view.gs-accent-brand, .wy-view[style*='--a:#16142b;' i] { --h1: #3B3576; --h2: #1E1B3B; --h3: #100E20; --glow: #FF5A3C; }
 
 /* ─── Type ─────────────────────────────────────────────────────────── */
-.shell, .shell * { font-family: 'IRANSans', 'Figtree', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.shell, .shell * { font-family: 'IRANSansWY', 'FigtreeWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
 .shell[dir='ltr'], .shell[dir='ltr'] *, .panel[dir='ltr'], .panel[dir='ltr'] *, .smart-nudge[dir='ltr'], .smart-nudge[dir='ltr'] * {
-  font-family: 'Figtree', 'IRANSans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'FigtreeWY', 'IRANSansWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
 }
 .wy-view[dir='ltr'] .hi { margin-top: 36px; font-size: 16px; line-height: 1.4; }
 .wy-view[dir='ltr'] .hq { line-height: 1.18; letter-spacing: -.02em; }

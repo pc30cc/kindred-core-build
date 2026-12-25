@@ -105,6 +105,7 @@ export interface CardView {
 export interface AccountView {
   edition: Edition;
   currency: string;
+  /** 0, as the billing profile is empty, for a member who cannot manage billing. */
   balance_minor: number;
   auto_renew: boolean;
   billing_profile: BillingProfile;
@@ -379,6 +380,8 @@ export interface VerifyOutcome {
   /** A payment for a plan, renewal or upgrade: what spending it did ({ action } or { error }). */
   purpose?: string;
   purposeResult?: Record<string, unknown> | null;
+  /** With the reason `not_paid_yet`: the gateway's own page, where the payment can still be made. */
+  paymentUrl?: string;
 }
 
 export interface PaymentStatus {

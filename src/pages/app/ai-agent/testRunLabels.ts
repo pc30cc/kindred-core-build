@@ -216,6 +216,8 @@ export function buildTestRunLabels(t: Translate) {
       case 'errored': return t('aiAgent.adv.testRun.failure.errored');
       case 'retrieval_failed': return t('aiAgent.adv.testRun.failure.retrievalFailed');
       case 'no_ai_provider_configured': return t('aiAgent.adv.testRun.failure.noAiProvider');
+      // 'AI balance exhausted…': runs kept from before the code.
+      case 'ai_allowance_exhausted': case 'AI balance exhausted for this workspace': return t('aiAgent.settings.creditsExhausted');
       case 'llm_call_failed': return t('aiAgent.adv.testRun.failure.llmCallFailed');
       default: return t('aiAgent.adv.testRun.failure.errorDetail', { detail: isolate(code) });
     }
@@ -231,10 +233,14 @@ export function buildTestRunLabels(t: Translate) {
       return t('aiAgent.adv.testRun.safety.retrievalError', { detail: isolate(m[1]) });
     }
     if ((m = /^llm_error:(.*)$/s.exec(note))) {
+      if (m[1] === 'ai_allowance_exhausted') return t('aiAgent.settings.creditsExhausted');
       return t('aiAgent.adv.testRun.safety.llmError', { detail: isolate(m[1]) });
     }
     if (note === 'llm_call_skipped') return t('aiAgent.adv.testRun.safety.llmCallSkipped');
     if (note === 'no_ai_provider_configured') return t('aiAgent.adv.testRun.failure.noAiProvider');
+    if (note === 'llm_call_failed') return t('aiAgent.adv.testRun.failure.llmCallFailed');
+    if (note === 'retrieval_failed') return t('aiAgent.adv.testRun.failure.retrievalFailed');
+    if (note === 'errored') return t('aiAgent.adv.testRun.failure.errored');
     return isolate(note);
   };
 

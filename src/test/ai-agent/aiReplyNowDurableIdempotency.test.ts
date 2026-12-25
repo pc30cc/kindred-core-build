@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * AI Reply Now — blocker 2: durable, multi-process idempotency.
  *
@@ -21,6 +22,7 @@ const claims = new Map<string, any>();
 let engineCalls: any[] = [];
 let engineDelayMs = 0;
 let engineFails = false;
+let aiState = 'ai_managed';
 
 function matches(row: any, f: Record<string, any>): boolean {
   return Object.entries(f).every(([k, v]) => row[k] === v);
@@ -59,7 +61,7 @@ function makeSb() {
         if (name === 'conversations') {
           if (f.workspace_id !== WS && f.workspace_id !== WS2) return { data: null, error: null };
           return {
-            data: { id: f.id, workspace_id: f.workspace_id, status: 'open', metadata: { ai_state: 'ai_managed' } },
+            data: { id: f.id, workspace_id: f.workspace_id, status: 'open', metadata: { ai_state: aiState } },
             error: null,
           };
         }
@@ -113,6 +115,7 @@ beforeEach(() => {
   engineCalls = [];
   engineDelayMs = 0;
   engineFails = false;
+  aiState = 'ai_managed';
 });
 
 const args = (over: any = {}) => ({
@@ -184,6 +187,47 @@ describe('AI Reply Now — durable idempotency across instances', () => {
     expect(retry.deduplicated).toBe(false);
     expect(engineCalls).toHaveLength(2);
     expect([...claims.values()][0].status).toBe('completed');
+  });
+
+  it('a refusal is not final: the same key answers once its cause has passed', async () => {
+    const a = await instance();
+    aiState = 'needs_human';
+    expect(await a.replyNowWithGuidance(config, args())).toEqual({ ok: false, reason: 'handoff_in_progress' });
+
+    aiState = 'ai_managed';
+    expect(await a.replyNowWithGuidance(config, args())).toMatchObject({ ok: true, deduplicated: false });
+    expect(engineCalls).toHaveLength(1);
+  });
+
+  it('a refusal is not final on another instance either', async () => {
+    const a = await instance();
+    aiState = 'needs_human';
+    await a.replyNowWithGuidance(config, args());
+
+    aiState = 'ai_managed';
+    const b = await instance();
+    expect(await b.replyNowWithGuidance(config, args())).toMatchObject({ ok: true, deduplicated: false });
+    expect(engineCalls).toHaveLength(1);
+  });
+
+  it('a duplicate waiting on another instance gets that refusal', async () => {
+    const a = await instance();
+    const b = await instance();
+    aiState = 'needs_human';
+    const results = await Promise.all([
+      a.replyNowWithGuidance(config, args()),
+      b.replyNowWithGuidance(config, args()),
+    ]);
+    expect(results).toEqual(Array(2).fill({ ok: false, reason: 'handoff_in_progress' }));
+    expect(engineCalls).toHaveLength(0);
+  });
+
+  it('a failed run can be asked again on the same instance', async () => {
+    const a = await instance();
+    engineFails = true;
+    await expect(a.replyNowWithGuidance(config, args())).rejects.toThrow('engine_exploded');
+    engineFails = false;
+    expect(await a.replyNowWithGuidance(config, args())).toMatchObject({ ok: true, deduplicated: false });
   });
 
   it('an abandoned (expired) running claim can be taken over by exactly one retry', async () => {

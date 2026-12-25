@@ -20,7 +20,8 @@ colleague's thread on a tap.
 
 What else reaches an operator's phone, each under the same per-operator
 settings and in the operator's language (their `preferred_locale` when the
-platform offers that language, else the platform's default language, else its
+platform offers that language, else `signup_locale`, the one they signed up
+in, on the same terms, else the platform's default language, else its
 first: `server/services/operatorLocale.ts`, the rule the operator e-mails and
 the operator APIs' system messages follow too):
 
@@ -29,7 +30,7 @@ the operator APIs' system messages follow too):
 | Customer message (widget, bot channels, widget "leave a message") | `notifyInboundMessage` | `new_message` | assignee, or everyone following all conversations |
 | Internal note | `POST /api/conversations/:id/notes` | `internal_note` | the same people, never the author |
 | Conversation assigned (by a colleague, or by routing) | `notifyAssignment` | `assignment` | the new assignee |
-| New email (Gmail / Yahoo, received in the last 15 minutes) | `notifyEmailMessage` | `email_message` + `threadId` | everyone following everything |
+| New email (Gmail / Yahoo, received in the last 15 minutes) | `notifyEmailMessage` | `email_message` + `threadId` | the owner and admins following everything (the mailbox is their section) |
 | Callback request | `notifyCallbackRequest` | `callback_request` + `callbackId` | everyone following everything |
 | Call-centre call | `ringOperators` / `cancelRing` | `call_incoming` / `call_cancel` (Android, data-only) | the agent routed to, or every available agent |
 | Colleague call | `ringTeamCall` / `cancelTeamCallRing` (`teamCallRing.ts`) | VoIP `{kind: team_call, event: incoming}` (iOS); `team_call_incoming` / `team_call_cancel` (Android, data-only) | every phone of the colleague called |
@@ -134,6 +135,13 @@ Push does **not** work in the iOS Simulator; use a real device.
 | POST   | `/api/push/devices/heartbeat`   | liveness for stale-device cleanup     |
 | GET    | `/api/push/badge`               | server-authoritative unread badge     |
 
+A device is notified for as long as the session it registered with lives
+(`mobile_push_devices.session_id`, migration 317): when that session is
+revoked, whichever way (signed out from elsewhere, a password change or reset,
+an account blocked in Super Admin), or its expired row is cleaned up, a trigger
+on `auth_sessions` turns the device off (`disabled_reason = 'session_ended'`).
+Signing in again registers it again.
+
 ## Where an operator changes this
 
 Everything below that is POLICY rather than a credential is editable in
@@ -161,10 +169,26 @@ the APNs key are read from the server environment only.
   hours are enforced **server-side** in the recipient resolver, so a device can
   never opt itself into notifications it should not see. Quiet hours use
   `quiet_hours_enabled/start/end/timezone` on `user_notification_prefs`, support
-  windows that wrap past midnight, and are bypassed only by a direct @mention;
+  windows that wrap past midnight, and give way only to a direct @mention and
+  to what is addressed to the operator just as personally: a colleague's
+  message, a missed colleague call, a support reply. Rings do not read them;
   an unparsable window or timezone never mutes.
+- "Pause all notifications" (`disable_all` on the `mobile` row) stops
+  everything sent to the operator's phones, the rings of colleague calls and
+  call-centre calls included (`operatorsWithPhonesPaused`). Their open web
+  panel still rings. Settings that cannot be read ring as before.
 - `aps.badge` in the payload sets the app icon badge on arrival, and
   `GET /api/push/badge` reconciles it after a read on any device
   (`ios/Webyar/Sources/Core/Push/PushController.swift`).
 - `UNREGISTERED` / invalid-token responses disable the device row instead of
   retrying, keeping the token table clean.
+  Only an answer about the token does that (`UNREGISTERED`, or an
+  `INVALID_ARGUMENT` naming `message.token`): a message that is too large or a
+  wrong project is a failed send, and its reason is kept in
+  `push_dispatch_log.error`.
+- Super Admin → Notifications → Policy sets the most notifications one person
+  gets in a minute (sends that failed do not count). Past it a repeat is logged
+  as `suppressed` (`throttled`) and not sent: one more of the same kind about
+  the same conversation. Never held back: a call's ring (not counted), a
+  colleague's missed call, a callback request, and the first notification of its
+  kind about a conversation in that minute.

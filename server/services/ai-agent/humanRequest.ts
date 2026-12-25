@@ -28,6 +28,8 @@
  *
  * Deterministic, no LLM, no IO.
  */
+import { lowerCaseText } from '../../lib/lowerCase.js';
+import { cutText } from '../../../shared/cutText.js';
 
 export type HumanRequestReason =
   | 'explicit_phrase'
@@ -60,11 +62,12 @@ export const NO_HUMAN_REQUEST: HumanRequestSignal = {
 
 /**
  * Shared normalization: Persian ی/ك variants, ZWNJ, diacritics, whitespace.
- * Keeps letters intact so word boundaries stay meaningful.
+ * Keeps letters intact so word boundaries stay meaningful. "Want" is written
+ * «می‌خوام», «می خوام» and «میخوام»: the prefix is joined here, once, and the
+ * patterns below know the joined form only.
  */
 export function normalizeForIntent(text: string): string {
-  return String(text || '')
-    .toLowerCase()
+  return lowerCaseText(text)
     .replace(/\u200c/g, ' ')
     .replace(/[\u064B-\u0652]/g, '')
     .replace(/ي/g, 'ی')
@@ -72,7 +75,8 @@ export function normalizeForIntent(text: string): string {
     .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .replace(/(^| )(ن?می) (?=خوا)/g, '$1$2');
 }
 
 /**
@@ -109,21 +113,99 @@ export function matchHumanNoun(norm: string): string | null {
   return best;
 }
 
-/** "A real person" style nouns — strong enough to pair with a plain want-verb. */
+/** "A real person" style nouns: on their own a strong owner-configured phrase. */
 const STRONG_HUMAN_NOUN =
   /(ادم واقعی|آدم واقعی|انسان واقعی|یک انسان|نیروی انسانی|gercek bir insan|gerçek bir insan|real person|real human|actual human|live agent|canli destek|canlı destek)/u;
 
-/** Transfer / talk-to intent verbs. Must co-occur with a human noun. */
-const TRANSFER_VERB =
-  /(وصل|وصلم|منتقل|انتقال|ارتباط|صحبت کنم|صحبت کن|حرف بزنم|حرف بزن|گفتگو کنم|تماس بگیر|بده به|پاس بده|رد کن به|bagla|bağla|baglan|bağlan|aktar|gorusmek istiyorum|görüşmek istiyorum|konusmak istiyorum|konuşmak istiyorum|destek istiyorum|connect me|transfer me|put me through|talk to|speak to|speak with|chat with|get me|i want a|i need a|i want to talk|i want to speak|let me talk|let me speak)/u;
+/**
+ * Requests to be put through to a person, on normalized text. The verb and
+ * the person belong together («به اپراتور وصل کن», "talk to a human",
+ * "temsilciye bağla"); a verb and a role somewhere in one message are no
+ * request ("I need a refund, someone charged me", «از انتقال فایل پشتیبانی
+ * می‌کند؟»).
+ */
+const REQUEST_PATTERNS: RegExp[] = (() => {
+  const upTo = (n: number) => `(?:\\S+ ){0,${n}}`;
 
-/** Plain want-verbs — only combined with a STRONG human noun. */
-const WANT_VERB =
-  /(میخوام|می خواهم|میخواهم|بخواهم|لطفا|istiyorum|lutfen|lütfen|i want|i need|please give me|give me)/u;
+  // Persian. The visitor is the one who is connected or talks: «وصل کنم»
+  // (I connect something) and «صحبت کنند» (they talk) are no requests.
+  const person = '(?:(?:یک|یه|یکی از|(?:یک|یه) نفر از) )?(?:(?:اپراتور|پشتیبان|پشتیبانی|کارشناس|انسان|ادم|آدم|همکار|نماینده)(?:ها|ا|ان)?(?:تون|تان)?|نیروی انسانی|(?:یک|یه) نفر)';
+  const connect = '(?:(?:وصل|متصل|منتقل)م? (?:می ?|ب)?(?:کن|کنی|کنید|کنین|شم|شوم)|(?:انتقال|پاس|ارجاع) (?:بده|بدید|بدین|بدهید)|(?:رد|برقرار) کن(?:ید|ین)?)';
+  const talk = '(?:(?:صحبت|گفتگو|گفت و گو|چت) ب?کن(?:م|یم)|حرف بزن(?:م|یم)|تماس بگیر(?:م|یم)|ارتباط (?:(?:بگیر|برقرار کن|داشته باش|باش)(?:م|یم)))';
+  const callMe = '(?:تماس بگیر|زنگ بزن)';
 
-/** Explicit rejection of the bot / AI. */
-const AI_REJECTION =
-  /((نمیخوام|نمی خواهم|نمیخواهم|دیگه نمیخوام|دیگر نمیخواهم)[^\n]{0,40}(ربات|بات|هوش مصنوعی|ai|bot)|(ربات|بات|هوش مصنوعی)[^\n]{0,40}(نمیخوام|نمی خواهم|بس است|کافیه)|bot ?la? konusmak istemiyorum|botla konuşmak istemiyorum|yapay zeka istemiyorum|robot istemiyorum|(i (do ?n[o']?t|dont) want)[^\n]{0,25}(bot|ai|robot)|stop the bot|no more bot)/u;
+  // Turkish, with or without its dotted letters.
+  const kisi = '(?:temsilci|yetkili|insan|operat[oö]r|canl[iı] destek?|m[uü][sş]teri hizmet)';
+  const kisiyle = `(?:${kisi}\\S*|biri(?:si)?yle)`;
+  const gorus = '(?:g[oö]r[uü][sş]|konu[sş])';
+
+  // English.
+  const role = '(?:(?:real|live|actual|human|support|customer|service|sales) ){0,4}(?:human|human being|agent|operator|representative|rep|person)';
+  const anyone = `(?:(?:an?|the|your|some|another|one of (?:your|the)) )?(?:${role}|agents|operators|representatives|humans|someone|somebody|(?:live |customer )?support)`;
+  const others = '(?:visitors?|customers?|users?|clients?|people|they|he|she)';
+
+  return [
+    `${person} ${upTo(4)}${connect}`,
+    `(?:${connect} (?:به |با )?|(?:بده|بدید|بدین) به )${person}`,
+    `(?:با ${person} ${upTo(8)}|${person} (?:${upTo(4)}باهاش(?:ون)? |میخوا\\S* )?)${talk}`,
+    `${talk} با ${person}`,
+    `امکان (?:ارتباط|صحبت|گفتگو|چت) با ${person} (?:هست|وجود دار[دم]|دار[دم]|داره)`,
+    `${person} (?:${upTo(3)}(?:با من|با ما|باهام|بهم|به من) ${upTo(2)}(?:${callMe}|صحبت کن|حرف بزن|پیام بد)|${callMe})(?:ه|د|ید|ین|ن|ند|هد|هید)`,
+
+    `(?:(?:${kisi}\\S*|biri(?:si)?n)[ea] ${upTo(2)}|${kisi} )(?:ba[gğ]la|aktar)(?!nt|mak? |mak?$)\\S*`,
+    `${kisiyle} ${upTo(4)}${gorus}(?:mek|mak) ist(?:iyor|er)\\S*`,
+    `${kisiyle} ${upTo(4)}${gorus}(?:ebilir|abilir) miyi[mz]`,
+    `${gorus}(?:mek|mak) ist(?:iyor|er)\\S* ${upTo(3)}${kisiyle}`,
+    '(?:canl[iı] destek|ger[cç]ek bir insan) (?:almak )?(?:istiyor(?:um|uz)|isterim)',
+
+    `(?:connect|transfer|put|pass|switch|hand) (?:me|us) ${upTo(2)}(?:to|with) ${anyone}`,
+    // Not "can my customers talk to an agent?", a question about the product.
+    `(?<!(?:^| )(?:${others} ${upTo(3)}|(?:a|the|this|every) ))(?:talk|speak|chat) ${upTo(5)}(?:to|with) ${anyone}`,
+    `${anyone} (?:here |there )?(?:that |who )?(?:i|we) (?:can|could) (?:talk|speak|chat) (?:to|with)`,
+    `(?:i|we) (?:want|need|d like|would like) (?:\\S+ )?(?:help|assistance|support|answers?|a reply) from (?:(?:an?|the|your) )?${role}`,
+    '(?:i|we) (?:want|need) (?:someone|somebody) to (?:talk|speak|chat) (?:to|with)',
+    // "I need an agent", not "I need an agent account".
+    `(?:get me ${anyone}|(?:give me|(?:i|we) (?:want|need|d like|would like)) (?:an?|the|your|another) ${role})(?=$| (?:please|now|right|asap|immediately|urgently|instead|here|not|because|thanks)(?: |$)| to (?:talk|speak|chat|help|call)(?: |$))`,
+  ].map((source) => new RegExp(`(?:^| )${source}(?= |$)`, 'u'));
+})();
+
+/** «آدم واقعی میخوام»: a real person and "want", with only small words in between. */
+const WANTS_REAL_PERSON = (() => {
+  const real = '(?:(?:ادم|آدم|انسان) واقعی|یک انسان|نیروی انسانی)';
+  const want = '(?:میخوا(?:م|یم|هم|هیم|ستم)|میخام|بخواهم|لطفا)';
+  const small = '(?:(?:با|به|یک|یه|را|رو|من|لطفا) ){0,2}';
+  return new RegExp(`(?:^| )(?:${real} ${small}${want}|${want} ${small}${real})(?= |$)`, 'u');
+})();
+
+/** Does the message ask to be put through to a person? */
+function asksForPerson(norm: string): boolean {
+  return REQUEST_PATTERNS.some((p) => p.test(norm)) || WANTS_REAL_PERSON.test(norm);
+}
+
+/**
+ * Explicit rejection of the bot / AI. What is refused is the bot itself: «پلن
+ * هوش مصنوعی نمی‌خوام», "I don't want to lose my AI credits" and "I don't want
+ * the bot to answer billing questions" are about the product.
+ */
+const AI_REJECTION = (() => {
+  const refuse = '(?:نمیخوا(?:م|یم|هم|هیم)|نمیخام)';
+  const bot = '(?:ربات\\S*|بات(?:ه|و|تون)?|هوش مصنوعی|ai|bot)';
+  const product = '(?:پلن|طرح|اعتبار|بسته|اشتراک|هزینه|پول|قابلیت|امکان|افزونه|تنظیم|مدل|توکن|مشتری|کاربر|تلگرام|بله|اینستا|واتس|خاموش|حذف|غیر ?فعال|قطع)\\S*';
+
+  // "don't" reads "don t" here.
+  const refuseEn = '(?:i|we) (?:do not|don t|dont) want';
+  const withBot = '(?:(?:to )?(?:talk|speak|chat|deal)(?:ing)? (?:to|with)|to use|(?:\\S+ )?(?:answers?|repl(?:y|ies)|help|support) (?:from|by))';
+  const botEn = '(?:(?:an?|the|this|that|your|any|some|stupid|dumb|useless|automated|ai) ){0,4}(?:bots?|chatbots?|robots?|ai)';
+  const productEn = '(?:to (?!(?:answer|help|(?:reply|respond|talk) to) (?:me|us)(?: |$))|credit|plan|model|feature|token|setting|subscription|package|add ?on|agent|assistant|integration|function|option|widget)';
+
+  return new RegExp(`(?:^| )(?:${[
+    `${refuse} (?:(?!${product} )\\S+ ){0,5}${bot}(?! (?:را |رو )?${product})`,
+    `(?<!${product} )${bot} (?:(?!${product} )\\S+ ){0,5}(?:${refuse}|بس است|بسه|کافیه)`,
+    '(?:bot|robot|yapay zeka)\\S* (?:(?:ile|la|le|yla) )?(?:konu[sş]mak )?istemiyorum',
+    `${refuseEn} (?:${withBot} )?${botEn}(?! ${productEn})`,
+    'stop the bot|no more bots?',
+  ].join('|')})(?= |$)`, 'u');
+})();
 
 /** Bare "operator please" style messages. */
 const BARE_REQUEST_MAX_TOKENS = 4;
@@ -137,7 +219,8 @@ const BARE_REQUEST_MAX_TOKENS = 4;
  */
 const REQUEST_FILLER = new Set([
   // fa
-  'لطفا', 'لطفن', 'خواهشا', 'میخوام', 'میخواهم', 'می', 'خواهم', 'بده', 'بدید',
+  'لطفا', 'لطفن', 'خواهشا', 'میخوام', 'میخوایم', 'میخام', 'میخواهم', 'میخواستم', 'بده', 'بدید',
+  'واقعی', 'انسانی',
   'یک', 'یه', 'با', 'به', 'من', 'منو', 'مرا', 'سلام', 'ممنون', 'مرسی',
   // tr
   'lutfen', 'lütfen', 'istiyorum', 'rica', 'ederim', 'bir', 'ben', 'merhaba',
@@ -146,6 +229,9 @@ const REQUEST_FILLER = new Set([
   'please', 'plz', 'kindly', 'thanks', 'thank', 'you', 'hi', 'hello',
   'i', 'want', 'need', 'a', 'an', 'the', 'to', 'me', 'my', 'now',
 ]);
+
+/** Words that make a bare role a request for contact: «ارتباط با اپراتور», «اتصال به پشتیبان». */
+const CONTACT_WORDS = new Set(['ارتباط', 'اتصال', 'وصل', 'شدن', 'انتقال', 'صحبت', 'گفتگو', 'چت']);
 
 /** Raw-text question punctuation (normalization strips it, so test raw). */
 const QUESTION_PUNCT = /[?？؟]/u;
@@ -181,7 +267,7 @@ export function isBareHumanRoleRequest(rawText: string, norm: string, noun: stri
     const i = rest.indexOf(t);
     if (i >= 0) rest.splice(i, 1);
   }
-  return rest.every((t) => REQUEST_FILLER.has(t));
+  return rest.every((t) => REQUEST_FILLER.has(t) || CONTACT_WORDS.has(t));
 }
 
 /**
@@ -196,7 +282,9 @@ export function classifyConfiguredKeyword(keyword: string): 'strong' | 'supporti
   if (!norm || norm.length < 3) return 'ignored';
   if (AI_REJECTION.test(norm)) return 'strong';
   if (STRONG_HUMAN_NOUN.test(norm)) return 'strong';
-  if (TRANSFER_VERB.test(norm) && matchHumanNoun(norm)) return 'strong';
+  if (asksForPerson(norm)) return 'strong';
+  const contact = norm.split(' ').some((t) => CONTACT_WORDS.has(t));
+  if (contact && isBareHumanRoleRequest(keyword, norm, matchHumanNoun(norm))) return 'strong';
   return 'supporting';
 }
 
@@ -223,45 +311,32 @@ export function resolveHumanRequestSignal(input: ResolveHumanRequestInput): Huma
   };
   if (!norm) return { ...NO_HUMAN_REQUEST, supporting };
 
-  const matchedNoun = matchHumanNoun(norm);
-  const hasHumanNoun = !!matchedNoun;
-  const hasStrongNoun = STRONG_HUMAN_NOUN.test(norm);
-  const hasTransferVerb = TRANSFER_VERB.test(norm);
-  const hasWantVerb = WANT_VERB.test(norm);
-
   // 1. Explicit bot rejection ("دیگه نمیخوام با ربات حرف بزنم").
   if (AI_REJECTION.test(norm)) {
     return {
       explicit: true, confidence: 0.9, reason: 'ai_rejection',
-      matchedPhrase: input.text.trim().slice(0, 160), supporting,
+      matchedPhrase: cutText(input.text.trim(), 160), supporting,
     };
   }
 
-  // 2. Human noun + transfer intent ("منو به اپراتور وصل کن").
-  if (hasHumanNoun && hasTransferVerb) {
+  // 2. The visitor asks to be put through ("منو به اپراتور وصل کن"), or for
+  //    a real person ("آدم واقعی میخوام" / "I want a real person").
+  if (asksForPerson(norm)) {
     return {
       explicit: true, confidence: 0.95, reason: 'explicit_phrase',
-      matchedPhrase: input.text.trim().slice(0, 160), supporting,
+      matchedPhrase: cutText(input.text.trim(), 160), supporting,
     };
   }
 
-  // 3. "آدم واقعی میخوام" / "I want a real person".
-  if (hasStrongNoun && (hasWantVerb || hasTransferVerb)) {
-    return {
-      explicit: true, confidence: 0.9, reason: 'explicit_phrase',
-      matchedPhrase: input.text.trim().slice(0, 160), supporting,
-    };
-  }
-
-  // 4. Bare request: the whole message is essentially the noun ("اپراتور لطفا").
-  if (isBareHumanRoleRequest(input.text, norm, matchedNoun)) {
+  // 3. Bare request: the whole message is essentially the noun ("اپراتور لطفا").
+  if (isBareHumanRoleRequest(input.text, norm, matchHumanNoun(norm))) {
     return {
       explicit: true, confidence: 0.75, reason: 'explicit_phrase',
-      matchedPhrase: input.text.trim().slice(0, 160), supporting,
+      matchedPhrase: cutText(input.text.trim(), 160), supporting,
     };
   }
 
-  // 5. Owner-configured phrases. Strong phrases authorize; generic nouns are
+  // 4. Owner-configured phrases. Strong phrases authorize; generic nouns are
   //    recorded as supporting evidence only.
   for (const kw of input.configuredKeywords || []) {
     const kwNorm = normalizeForIntent(kw);
@@ -278,7 +353,7 @@ export function resolveHumanRequestSignal(input: ResolveHumanRequestInput): Huma
     }
   }
 
-  // 6. Topic support only — never authoritative by itself.
+  // 5. Topic support only — never authoritative by itself.
   if (supporting.topicHumanRequest) {
     return {
       explicit: false, confidence: 0.35, reason: 'topic_support',

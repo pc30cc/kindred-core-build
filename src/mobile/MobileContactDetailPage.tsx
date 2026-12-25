@@ -7,8 +7,10 @@ import { ChevronLeft, ChevronRight, Mail, Phone, MapPin, Building2, Calendar, Me
 
 import { useTranslation } from '@/i18n';
 import { useContact, useContactConversations } from '@/hooks/useContacts';
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
+import { inboxAllowed } from '@/lib/inboxAccess';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
-import { getDisplayName, getCompanyFromMetadata, getLocalizedLocation } from '@/features/contacts/utils';
+import { getDisplayName, getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier } from '@/features/contacts/utils';
 import { formatDate, formatRelative } from '@/lib/date';
 import { isPlaceholderSubject } from '../../shared/conversationSubject';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -28,11 +30,16 @@ export default function MobileContactDetailPage() {
   const { slug, id } = useParams<{ slug: string; id: string }>();
 
   const { data: contact, isLoading } = useContact(id);
-  const { data: conversations } = useContactConversations(id);
+  // As on the web's page: a contact's chats are the Inbox's.
+  const { data: role, isLoading: roleLoading } = useWorkspaceRole(contact?.workspace_id);
+  const mayReadChats = inboxAllowed(role);
+  const { data: conversations } = useContactConversations(mayReadChats && !roleLoading ? id : undefined);
 
   const BackIcon = dir === 'rtl' ? ChevronRight : ChevronLeft;
   const name = contact ? getDisplayName(contact, t, null, locale) : '';
   const company = contact ? getCompanyFromMetadata(contact) : null;
+  const otherEmail = contact ? getUnconfirmedIdentifier(contact, 'email') : null;
+  const otherPhone = contact ? getUnconfirmedIdentifier(contact, 'phone') : null;
   const location = contact ? getLocalizedLocation(contact, locale) : null;
 
   return (
@@ -68,7 +75,7 @@ export default function MobileContactDetailPage() {
                 size="lg"
               />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-[19px] font-bold text-foreground">{name}</p>
+                <p dir="auto" className="truncate text-[19px] font-bold text-foreground">{name}</p>
                 {contact.email && (
                   <p className="truncate text-[14px] text-muted-foreground" dir="ltr">
                     {contact.email}
@@ -87,8 +94,14 @@ export default function MobileContactDetailPage() {
             {contact.email && (
               <MobileRow icon={Mail} label={t('contacts.email')} value={<span dir="ltr">{contact.email}</span>} />
             )}
+            {otherEmail && (
+              <MobileRow icon={Mail} label={t('contacts.emailUnconfirmed')} value={<span dir="ltr">{otherEmail}</span>} />
+            )}
             {contact.phone && (
               <MobileRow icon={Phone} label={t('contacts.phone')} value={<span dir="ltr">{contact.phone}</span>} />
+            )}
+            {otherPhone && (
+              <MobileRow icon={Phone} label={t('contacts.phoneUnconfirmed')} value={<span dir="ltr">{otherPhone}</span>} />
             )}
             {company && <MobileRow icon={Building2} label={t('contacts.company')} value={company} />}
             {location?.label && <MobileRow icon={MapPin} label={t('contacts.location')} value={`${location.flag ?? ''} ${location.label ?? ''}`.trim()} />}
@@ -99,7 +112,7 @@ export default function MobileContactDetailPage() {
             />
           </MobileGroup>
 
-          <MobileGroup title={t('contacts.conversationHistory')}>
+          {mayReadChats && <MobileGroup title={t('contacts.conversationHistory')}>
             {(conversations ?? []).length === 0 ? (
               <p className="px-4 py-4 text-[14px] text-muted-foreground">
                 {t('contacts.noConversations')}
@@ -115,7 +128,7 @@ export default function MobileContactDetailPage() {
                 />
               ))
             )}
-          </MobileGroup>
+          </MobileGroup>}
         </>
       )}
     </MobileScreen>

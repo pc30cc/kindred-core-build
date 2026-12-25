@@ -12,9 +12,8 @@ import { heartbeatJob, completeJob, acknowledgeJobCancel } from '../../server/se
 import { getServiceClient } from '../../server/supabase.js';
 import { fetchKeywordDataForSeeds } from '../../server/services/seo/keywords/index.js';
 import { isKeywordsError } from '../../server/services/seo/keywords/types.js';
+import { completeRun, replaceRunRows, RunResultsNotSavedError } from '../../server/services/seo/runResults.js';
 import type { SeoKeywordResearchRunRow } from '../../server/services/seo/keywordResearchService.js';
-
-const INSERT_CHUNK = 500;
 
 function log(event: string, data: Record<string, unknown> = {}) {
   try { console.log(`[seo-keywords] ${event}`, JSON.stringify(data)); }
@@ -27,6 +26,7 @@ export function classifyKeywordRunError(err: unknown): { category: string; messa
     const retryable = err.code === 'keywords_timeout' || err.code === 'keywords_network_error' || err.code === 'keywords_rate_limited';
     return { category: err.code, message, retryable };
   }
+  if (err instanceof RunResultsNotSavedError) return { category: 'internal_error', message, retryable: err.retryable };
   return { category: 'internal_error', message, retryable: true };
 }
 
@@ -38,9 +38,10 @@ export async function processKeywordResearchRun(
   lockTtlSeconds: number,
 ): Promise<void> {
   const sb = getServiceClient(config);
+  const shown = { table: 'seo_keyword_research_runs', id: run.id };
   await sb.from('seo_keyword_research_runs').update({ status: 'running', started_at: new Date().toISOString(), progress_stage: 'fetching' }).eq('id', run.id);
 
-  const hb = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 20, progressStage: 'fetching', status: 'processing' });
+  const hb = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 20, progressStage: 'fetching', status: 'processing', run: shown });
   if (hb.cancelRequested) {
     await sb.from('seo_keyword_research_runs').update({ status: 'cancelled', finished_at: new Date().toISOString(), progress_stage: 'cancelled' }).eq('id', run.id);
     await acknowledgeJobCancel(config, jobId, workerId);
@@ -50,10 +51,15 @@ export async function processKeywordResearchRun(
 
   const { result } = await fetchKeywordDataForSeeds(config, run.seed_keywords);
 
-  await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 80, progressStage: 'saving', status: 'processing' });
+  const saving = await heartbeatJob(config, { jobId, workerId, lockTtlSeconds, progress: 80, progressStage: 'saving', status: 'processing', run: shown });
+  if (saving.leaseLost) {
+    // Another worker runs this job now, and what it stores is the result.
+    log('run taken over', { runId: run.id, jobId });
+    return;
+  }
 
   const seedSet = new Set(run.seed_keywords.map((k) => k.toLowerCase()));
-  const rows = result.items.map((item) => ({
+  const found = result.items.map((item) => ({
     run_id: run.id,
     workspace_id: run.workspace_id,
     website_id: run.website_id,
@@ -64,18 +70,12 @@ export async function processKeywordResearchRun(
     competition_level: item.competitionLevel,
     is_seed: seedSet.has(item.keyword.toLowerCase()),
   }));
-  for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
-    await sb.from('seo_keyword_results').insert(rows.slice(i, i + INSERT_CHUNK));
-  }
+  const rows = await replaceRunRows(sb, {
+    table: 'seo_keyword_results', runColumn: 'run_id', runId: run.id, rows: found, uniqueBy: ['keyword'],
+  });
 
-  await sb.from('seo_keyword_research_runs').update({
-    status: 'completed',
-    progress: 100,
-    progress_stage: 'completed',
-    total_keywords: result.items.length,
-    finished_at: new Date().toISOString(),
-  }).eq('id', run.id);
+  await completeRun(sb, 'seo_keyword_research_runs', run.id, { total_keywords: rows.length });
 
   await completeJob(config, { jobId, workerId });
-  log('run completed', { runId: run.id, jobId, totalKeywords: result.items.length });
+  log('run completed', { runId: run.id, jobId, totalKeywords: rows.length });
 }

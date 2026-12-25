@@ -59,7 +59,8 @@ function kbMarkup(vm: KbVm): string {
   let inner;
   if (vm.state === 'results') inner = `<p data-count>${vm.results.length}</p>` + rows(vm.results);
   else if (vm.state === 'searching') inner = '<p data-searching>…</p>';
-  else if (vm.state === 'category' && vm.category) inner = `<h2 data-category>${esc(vm.category.name)}:${vm.category.count}</h2>` + rows(vm.articles);
+  else if (vm.state === 'category' && vm.category) inner = `<h2 data-category>${esc(vm.category.name)}:${vm.category.count}</h2>` +
+    '<button type="button" data-view-back="back" data-view-back-fallback="home">back</button>' + rows(vm.articles);
   else inner = vm.categories.map((c) => `<button type="button" data-kb-category="${esc(c.id)}">${esc(c.name)}:${c.count}</button>`).join('') + rows(vm.articles);
   return `<div class="kb-root" data-has-search="${!!vm.hasSearch}">` +
     `<input type="search" class="kb-search" data-kb-search value="${esc(vm.query)}" />` +
@@ -357,6 +358,29 @@ describe('kbCategories, kbArticleMeta, kbProgress', () => {
     click(h.q('[data-view-back="back"]'));
     await flush();
     expect(h.q('[data-kb-results]')!.getAttribute('data-state')).toBe('results');
+  });
+
+  it('one character searches nothing: back from an article or a category opened then is the list, not an answer to it', async () => {
+    const h = boot({ renderer: featureRenderer(), kb: KB });
+    await flush();
+    h.runtime.setTab('help');
+    await flush(20);
+    const shown = () => ({ state: vmOf<KbVm>(h, 'kbHtml').state, articles: vmOf<KbVm>(h, 'kbHtml').articles.length });
+    const all = shown();
+    expect(all.articles).toBe(2);
+    typeInto(h.q<HTMLInputElement>('[data-kb-search]')!, 'س');
+    await new Promise((r) => setTimeout(r, 320));
+    click(h.q('[data-kb-slug="size"]'));
+    await flush(20);
+    click(h.q('[data-view-back="back"]'));
+    await flush();
+    expect(shown()).toEqual(all);
+    click(h.q('[data-kb-category="cat-1"]'));
+    await flush();
+    click(h.q('[data-view-back="back"]'));
+    await flush();
+    expect(shown()).toEqual(all);
+    expect(h.fetches.filter((u) => u.includes('/kb/search'))).toHaveLength(0);
   });
 
   it('writes the reading progress as --p on [data-kb-progress]', async () => {
@@ -667,6 +691,8 @@ describe('prechatOperator and prechatSummary', () => {
     typeInto(h.q<HTMLInputElement>('[data-prechat="email"]')!, 'ali@example.com');
     click(h.q('[data-prechat-submit]'));
     await flush(20);
+    // Core puts the visitor in the composer 100 ms after the details are in.
+    await new Promise((r) => setTimeout(r, 120));
     click(h.q('[data-prechat-edit]'));
     await flush();
     const field = h.q<HTMLInputElement>('[data-prechat="email"]')!;

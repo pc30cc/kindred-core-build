@@ -26,7 +26,7 @@ vi.mock('@/hooks/useWorkspaceRole', async (orig) => ({
 const { guidance, replyRefused } = en.inbox;
 const composer = (conversationId: string) => (
   <I18nProvider initialLocale="en" initialTranslations={en}>
-    <MemoryRouter><GuidanceComposer conversationId={conversationId} customer={{ name: 'Sara', channel: 'telegram' }} onScreen /></MemoryRouter>
+    <MemoryRouter><GuidanceComposer workspaceId="ws-1" conversationId={conversationId} customer={{ name: 'Sara', channel: 'telegram' }} onScreen /></MemoryRouter>
   </I18nProvider>
 );
 const box = () => screen.getByRole<HTMLTextAreaElement>('textbox');
@@ -49,14 +49,14 @@ it('says that what was written is back only when something was written', async (
 
 const failure = (status: number, code: string, body: unknown) => new AiAgentApiError({ message: code, status, code, body, url: '', method: 'POST' });
 it.each([
-  ['was lost: not called a failure, and the same request when it is asked again', failure(0, 'network_error', null), replyRefused.lost, true],
-  ['was a refusal: another request, for the server only repeats its answer', failure(409, 'handoff_in_progress', { error: 'handoff_in_progress' }), guidance.replyNowFailed, false],
-])('"AI reply now" whose answer %s; an edited instruction is always another', async (what, error, said, same) => {
+  ['was lost: not called a failure, and the same request when it is asked again', failure(0, 'network_error', null), replyRefused.lost, true, ''],
+  ['was a refusal: another request, for the server only repeats its answer', failure(409, 'handoff_in_progress', { error: 'handoff_in_progress' }), guidance.replyNowFailed, false, guidance.blockedHandoff],
+])('"AI reply now" whose answer %s; an edited instruction is always another', async (what, error, said, same, why) => {
   ai.aiReplyNow.mockRejectedValue(error);
   await act(async () => { render(composer(what)); });
   write('Offer 10% off');
   await press(guidance.replyNow);
-  expect(toastError).toHaveBeenLastCalledWith(said, expect.objectContaining({ description: replyRefused.back }));
+  expect(toastError).toHaveBeenLastCalledWith(said, expect.objectContaining({ description: [why, replyRefused.back].filter(Boolean).join(' ') }));
   await press(guidance.replyNow);
   write('Offer 20% off');
   await press(guidance.replyNow);

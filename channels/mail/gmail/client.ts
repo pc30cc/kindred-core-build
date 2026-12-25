@@ -185,6 +185,8 @@ export interface ParsedGmailMessage {
   internalDate: string | null;
   subject: string | null;
   fromAddress: string | null;
+  /** Where the mail asks to be answered; empty without a Reply-To. */
+  replyToAddresses: string[];
   toAddresses: string[];
   ccAddresses: string[];
   bccAddresses: string[];
@@ -201,6 +203,21 @@ export interface ParsedGmailMessage {
 function getHeader(headers: GmailHeader[], name: string): string | null {
   const found = headers.find((h) => h.name.toLowerCase() === name.toLowerCase());
   return found ? found.value : null;
+}
+
+const SNIPPET_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+/**
+ * A snippet as plain text. The Gmail API hands it over HTML-escaped
+ * ("We&#39;re"); it is decoded here, once, so every client draws it as it is.
+ */
+function snippetText(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  return value.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-z]{2,4}));/g, (entity, dec, hex, name) => {
+    if (name) return SNIPPET_ENTITIES[name] ?? entity;
+    const code = dec ? parseInt(dec, 10) : parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+  });
 }
 
 /**
@@ -270,6 +287,24 @@ interface GmailPayloadPart {
   parts?: GmailPayloadPart[];
 }
 
+/** Extensions that are not the MIME subtype itself. */
+const FILE_EXTENSIONS = new Map([
+  ['image/jpeg', 'jpg'],
+  ['image/svg+xml', 'svg'],
+  ['text/plain', 'txt'],
+  ['text/calendar', 'ics'],
+  ['message/rfc822', 'eml'],
+]);
+
+/** A name for a part that came without one, after its type: `image.png`, `attachment.pdf`. */
+function fallbackFilename(mimeType: string): string {
+  const type = mimeType.toLowerCase();
+  const [kind, subtype = ''] = type.split('/');
+  const base = kind === 'image' ? 'image' : kind === 'message' ? 'message' : 'attachment';
+  const extension = FILE_EXTENSIONS.get(type) ?? (/^[a-z0-9]{2,5}$/.test(subtype) ? subtype : '');
+  return extension ? `${base}.${extension}` : base;
+}
+
 function walkParts(
   part: GmailPayloadPart,
   acc: { textBody: string[]; htmlBody: string[]; attachments: GmailAttachmentRef[] },
@@ -282,15 +317,18 @@ function walkParts(
     return;
   }
 
-  // An attachment is any part carrying a filename OR an attachmentId with no
-  // inline text/html role — Gmail's own convention (RFC 2183 Content-Disposition
-  // is not reliably present in Gmail's simplified header set).
-  if (filename && part.body?.attachmentId) {
+  // An attachment is any part Gmail keeps apart (an attachmentId) that is not
+  // the mail's own text, with or without a filename: pictures named only by
+  // their Content-ID and forwarded mails often have none (RFC 2183
+  // Content-Disposition is not reliably present in Gmail's simplified header
+  // set).
+  const isBodyText = !filename && !!part.body?.data && (mimeType === 'text/plain' || mimeType === 'text/html');
+  if (part.body?.attachmentId && !isBodyText) {
     const contentIdHeader = part.headers ? getHeader(part.headers, 'Content-ID') : null;
     acc.attachments.push({
       attachmentId: part.body.attachmentId,
       partId: typeof part.partId === 'string' ? part.partId : '',
-      filename,
+      filename: filename || fallbackFilename(mimeType),
       mimeType: mimeType || 'application/octet-stream',
       sizeBytes: typeof part.body.size === 'number' ? part.body.size : 0,
       contentId: contentIdHeader ? contentIdHeader.replace(/^<|>$/g, '') : null,
@@ -330,6 +368,7 @@ export function parseGmailMessage(raw: Record<string, unknown>): ParsedGmailMess
     internalDate: typeof raw.internalDate === 'string' ? raw.internalDate : null,
     subject: subjectRaw ? decodeMimeWords(subjectRaw) : null,
     fromAddress: parseAddressHeader(headers, 'From')[0] ?? null,
+    replyToAddresses: parseAddressHeader(headers, 'Reply-To'),
     toAddresses: parseAddressHeader(headers, 'To'),
     ccAddresses: parseAddressHeader(headers, 'Cc'),
     bccAddresses: parseAddressHeader(headers, 'Bcc'),
@@ -338,7 +377,7 @@ export function parseGmailMessage(raw: Record<string, unknown>): ParsedGmailMess
     references: referencesRaw ? referencesRaw.split(/\s+/).filter(Boolean) : [],
     textBody: acc.textBody.length ? acc.textBody.join('\n') : null,
     htmlBody: acc.htmlBody.length ? acc.htmlBody.join('\n') : null,
-    snippet: typeof raw.snippet === 'string' ? raw.snippet : null,
+    snippet: snippetText(raw.snippet),
     attachments: acc.attachments,
     labelIds: Array.isArray(raw.labelIds) ? (raw.labelIds as unknown[]).map(String) : [],
   };
@@ -871,7 +910,7 @@ export function createGmailAdapter(config: GmailOAuthConfig, options: GmailAdapt
         .filter((t) => typeof t.id === 'string')
         .map((t) => ({
           id: t.id as string,
-          snippet: typeof t.snippet === 'string' ? t.snippet : null,
+          snippet: snippetText(t.snippet),
           historyId: t.historyId != null ? String(t.historyId) : null,
         })),
       nextPageToken: typeof json.nextPageToken === 'string' ? json.nextPageToken : null,

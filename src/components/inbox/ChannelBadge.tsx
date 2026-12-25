@@ -188,7 +188,7 @@ export function ChannelIdentityCard({
         <div key={row.label} className="flex items-center justify-between gap-2 px-3 py-2.5">
           <span className="text-[11.5px] text-muted-foreground shrink-0">{row.label}</span>
           {/* Handles, ids and names as the provider sent them: Latin digits stay Latin in the Persian panel. */}
-          <bdi dir={row.valueDir ?? 'ltr'} data-latin-digits="" className="text-[12.5px] font-medium text-foreground truncate">{row.value}</bdi>
+          <bdi dir={row.valueDir ?? 'ltr'} data-latin-digits="" className="text-[12.5px] font-medium text-foreground min-w-0 text-end [overflow-wrap:anywhere]">{row.value}</bdi>
         </div>
       ))}
     </div>

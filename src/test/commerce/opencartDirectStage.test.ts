@@ -260,6 +260,75 @@ describe('the cache never mixes prices between people', () => {
   });
 });
 
+const commerceRefs = () => (fake.db.conversations[0].metadata as { commerce_refs: Record<string, unknown> }).commerce_refs;
+
+describe('a price range', () => {
+  /** A shop showing `currency` whose one phone costs `price` in it. */
+  const shop = (currency: string, price: number) => {
+    searchResult = (f) => {
+      const fits = (!f.minPrice || price >= Number(f.minPrice)) && (!f.maxPrice || price <= Number(f.maxPrice));
+      return { products: fits ? [product('7', 'Phone')] : [], page: f.page ?? 1, pageSize: 5, hasMore: true, total: null, appliedFilters: {}, unsupportedFilters: [], context: { ...guestCtx, currency } };
+    };
+  };
+  const limits = () => calls.map((c) => { const f = c.args[0] as DirectSearchFilters; return [f.minPrice ?? null, f.maxPrice ?? null]; });
+
+  it('is asked in the currency the store shows, learned from its first answer', async () => {
+    shop('IRR', 40_000_000);
+    const r = await ask('گوشی زیر ۵ میلیون تومان دارید؟');
+    expect(limits()).toEqual([[null, '5000000'], [null, '50000000']]);
+    expect(named(r, 'commerce.search_products')).toHaveLength(1);
+    expect(named(r, 'commerce.search_meta')[0]).not.toHaveProperty('in_price_range');
+    calls.length = 0;
+    await ask('گوشی زیر ۶ میلیون تومان دارید؟');
+    expect(limits()).toEqual([[null, '60000000']]);
+  });
+
+  it('a lower limit is a lower limit, and «more» keeps it', async () => {
+    shop('IRT', 25_000_000);
+    await ask('گوشی بالای ۲۰ میلیون تومان دارید؟');
+    expect(limits()).toEqual([['20000000', null]]);
+    calls.length = 0;
+    await ask('show more');
+    expect(limits()).toEqual([['20000000', null]]);
+    expect((calls[0].args[0] as DirectSearchFilters).page).toBe(2);
+  });
+
+  it('nothing fits: the search is made once without it, and the rows are said to be outside', async () => {
+    shop('IRT', 25_000_000);
+    const r = await ask('گوشی زیر ۵ میلیون تومان دارید؟');
+    expect(limits()).toEqual([[null, '5000000'], [null, null]]);
+    expect(named(r, 'commerce.search_products')[0]).toMatchObject({ name: 'Phone' });
+    expect(named(r, 'commerce.search_meta')[0]).toMatchObject({ in_price_range: false });
+    expect(commerceRefs().search).toMatchObject({ max_price: null });
+  });
+
+  it('is not asked where the owner keeps prices out of the chat', async () => {
+    seed({ products: true, prices: false, stock: true });
+    shop('IRT', 25_000_000);
+    await ask('گوشی زیر ۵ میلیون تومان دارید؟');
+    expect(limits()).toEqual([[null, null]]);
+  });
+
+  it('a model number is no price', async () => {
+    await ask('do you have the RTX 4090?');
+    expect(limits()).toEqual([[null, null]]);
+  });
+});
+
+describe('what the stage remembers', () => {
+  it('writes its own key only, beside what others wrote meanwhile', async () => {
+    searchResult = () => {
+      // An operator takes the chat while the store is being asked.
+      fake.db.conversations[0].metadata = { visitor_id: VISITOR, ai_state: 'human_active' };
+      return { products: [product('1', 'MacBook')], page: 1, pageSize: 5, hasMore: false, total: null, appliedFilters: {}, unsupportedFilters: [], context: guestCtx };
+    };
+    await ask('do you have a macbook?');
+    expect(fake.db.conversations[0].metadata).toMatchObject({ visitor_id: VISITOR, ai_state: 'human_active' });
+    expect(commerceRefs().products).toEqual(['1']);
+    expect(fake.counts.conversations?.update ?? 0).toBe(0);
+  });
+});
+
 describe('follow-ups and pagination', () => {
   it('«the second one» resolves to the second listed product, by id', async () => {
     await ask('do you have a macbook?');
@@ -309,9 +378,19 @@ describe('what the model is handed', () => {
     expect(row).not.toHaveProperty('stock');
   });
 
+  it('says nothing about reviews when the store does not show them', async () => {
+    searchResult = () => ({ products: [product('1', 'MacBook', { reviewCount: null }), product('2', 'MacBook Air', { rating: 4.5, reviewCount: 2 })], page: 1, pageSize: 5, hasMore: false, total: null, appliedFilters: {}, unsupportedFilters: [], context: guestCtx });
+    const [hidden, shown] = named(await ask('do you have a macbook'), 'commerce.search_products');
+    expect(hidden).not.toHaveProperty('review_count');
+    expect(hidden).not.toHaveProperty('rating');
+    expect(shown).toMatchObject({ rating: 4.5, review_count: 2 });
+  });
+
   it('a budget does not narrow the list then: the products under it would give the prices away', async () => {
     const budgets = () => calls.map((c) => (c.args[0] as DirectSearchFilters).maxPrice);
     const permissions = { products: true, prices: false, stock: true };
+    const inToman = { ...guestCtx, currency: 'IRT' };
+    searchResult = () => ({ products: [product('1', 'MacBook')], page: 1, pageSize: 5, hasMore: true, total: null, appliedFilters: {}, unsupportedFilters: [], context: inToman });
     await ask('مک بوک زیر ۵۰۰ هزار تومان دارید؟');
     await ask('show more');
     expect(budgets()).toEqual(['500000', '500000']);
@@ -396,8 +475,28 @@ describe('the order card (beside the evidence, never in it)', () => {
     await ask('show my orders');
     calls.length = 0;
     const r = await ask('has my last order shipped? tracking number?');
-    expect(calls.map((c) => c.op)).toEqual(['order', 'tracking']);
+    expect(calls.map((c) => c.op)).toEqual(['orders', 'order', 'tracking']);
     expect(r.orderCard).toMatchObject({ number: '5002', status: 'unknown', trackingUrl: null });
+  });
+
+  it('«my last order» is the newest one the store has now, whatever was listed before', async () => {
+    link();
+    await ask('show my orders');
+    const original = fakeConnector.listOrders;
+    fakeConnector.listOrders = async (c, customer, page) => {
+      const r = await original(c, customer, page);
+      return { ...r, items: [{ ...r.items[0], externalId: '5003' }, ...r.items] };
+    };
+    try {
+      calls.length = 0;
+      const r = await ask('سفارش آخرم کجاست؟');
+      expect(calls.map((c) => c.op)).toEqual(['orders', 'order']);
+      expect(calls[1].args[1]).toBe('5003');
+      expect(r.orderCard).toMatchObject({ number: '5003' });
+      expect(commerceRefs().orders).toEqual(['5003', '5002']);
+    } finally {
+      fakeConnector.listOrders = original;
+    }
   });
 
   it('a follow-up on a listed order is one order: a card', async () => {

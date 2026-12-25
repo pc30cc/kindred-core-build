@@ -33,9 +33,9 @@ afterEach(() => {
 
 const T = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const visitorMsg = { id: 'v1', role: 'visitor', sender_type: 'contact', text: 'سلام، سفارش ۴۸۲۱۳ هنوز کد رهگیری نداره.', time: T(3), conversation_id: 'c1' };
-const queued = (id = 'q1', min = 2) => ({
+const queued = (id = 'q1', min = 2, reason?: string) => ({
   id, role: 'system', sender_type: 'system', text: 'Your message is in the support queue.', time: T(min), conversation_id: 'c1',
-  metadata: { kind: 'routing_in_queue' },
+  metadata: { kind: 'routing_in_queue', ...(reason ? { reason } : {}) },
 });
 const joined = { id: 'j1', role: 'system', sender_type: 'system', text: 'Sara joined', time: T(0), conversation_id: 'c1', metadata: { kind: 'routing_agent_joined', agent_name: 'سارا' } };
 
@@ -67,6 +67,14 @@ const pill = (h: ReturnType<typeof boot>) => Array.from(h.shadow.querySelectorAl
 const paints = (h: ReturnType<typeof boot>) => h.calls.filter((c) => c.surface === 'messagesHtml').length;
 
 describe('the place in the queue', () => {
+  it('while nobody is online: the place alone, without minutes and without the live dot', async () => {
+    const h = start([{ body: { position: 2, wait_minutes: 3 } }], { history: { c1: [visitorMsg, queued('q1', 2, 'nobody_online')] } });
+    await open(h);
+    expect(pill(h)).toEqual([expect.stringContaining('۲')]);
+    expect(pill(h)[0]).not.toContain('دقیقه');
+    expect(h.q('.msg-system-pill .live')).toBeNull();
+  });
+
   it('asked at once for a queued thread, then every 30 s; the row says it; repainted only when it changes', async () => {
     const h = start([{ body: { position: 2, wait_minutes: 3 } }, { body: { position: 2, wait_minutes: 3 } }, { body: { position: 1, wait_minutes: null } }]);
     await open(h);

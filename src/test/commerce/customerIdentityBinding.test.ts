@@ -33,6 +33,7 @@ type Row = Record<string, unknown>;
 /** The whole commerce_connections table, filtered by the fake below. */
 let connections: Row[] = [];
 let nonceError: Row | null = null;
+let contactError: Error | null = null;
 
 const seen = {
   contacts: [] as Row[],
@@ -87,8 +88,11 @@ vi.mock('../../../server/services/commerce/credentials.js', () => ({
   readInstallationSecret: async (_c: unknown, installationId: string) =>
     installationId === INSTALL ? SECRET : null,
 }));
-vi.mock('../../../server/services/widget/anonymousContact.js', () => ({
-  ensureVisitorContact: async (_sb: unknown, input: Row) => { seen.contacts.push(input); return 'contact-1'; },
+vi.mock('../../../server/services/commerce/storeContact.js', () => ({
+  syncStoreContact: async (_config: unknown, _sb: unknown, workspaceId: string, visitorId: string, identity: Row) => {
+    if (contactError) throw contactError;
+    seen.contacts.push({ workspaceId, visitorId, name: identity.name, email: identity.email, phone: identity.phone });
+  },
 }));
 
 const { verifyAndBindCustomerContext } = await import('../../../server/services/commerce/identityBridge.js');
@@ -121,6 +125,7 @@ const bind = (connectionId: string | null, raw = assertion()) =>
 beforeEach(() => {
   connections = [{ id: CONN_NEW, workspace_id: WS, installation_id: INSTALL, revoked_at: null, created_at: '2026-09-01T00:00:00Z' }];
   nonceError = null;
+  contactError = null;
   seen.contacts.length = 0;
   seen.links.length = 0;
   seen.nonces.length = 0;
@@ -263,16 +268,15 @@ describe('being signed in to the shop is the verification', () => {
 
     await expect(bind(null, bare)).resolves.toMatchObject({ externalCustomerId: '2' });
     expect(seen.links).toHaveLength(1);
-    expect(seen.contacts[0]).toMatchObject({ name: null, email: null, phone: null });
+    // Nothing to give the contact (syncStoreContact then writes nothing).
+    expect(seen.contacts[0]).toEqual({ workspaceId: WS, visitorId: VISITOR, name: undefined, email: undefined, phone: undefined });
   });
 
   it('and a contact that cannot be written does not undo the link', async () => {
     // The link is the thing that matters; a contact row is bookkeeping.
-    const anonymousContact = await import('../../../server/services/widget/anonymousContact.js');
-    const spy = vi.spyOn(anonymousContact, 'ensureVisitorContact').mockRejectedValueOnce(new Error('db down'));
+    contactError = new Error('db down');
 
     await expect(bind(null)).resolves.toMatchObject({ externalCustomerId: '2' });
     expect(seen.links).toHaveLength(1);
-    spy.mockRestore();
   });
 });

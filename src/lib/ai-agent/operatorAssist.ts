@@ -26,7 +26,10 @@ export interface OperatorSuggestReplyResponse {
     locale: string | null;
     final_score: number;
   }>;
-  retrieval_debug: any;
+  /** The workspace does not show the sources, so the list above is empty. */
+  sources_hidden?: boolean;
+  /** Null when the workspace does not show the sources. */
+  retrieval_debug: Record<string, unknown> | null;
   answer_strategy: {
     action: 'answer' | 'handoff' | 'clarification' | 'no_answer';
     decision_type: string;
@@ -114,7 +117,7 @@ export const operatorAssistApi = {
     jsonFetch(`/api/ai-agent/operator-assist/${runId}/feedback`, {
       method: 'POST',
       body: JSON.stringify(input),
-    }) as Promise<{ ok: boolean; feedback: any }>,
+    }) as Promise<{ ok: boolean; feedback: { id: string; deduped?: boolean } | null }>,
   getAssistAnalytics: (workspaceId: string, range: '7d' | '30d' | '90d' = '7d') =>
     jsonFetch(`/api/ai-agent/operator-assist/analytics?workspaceId=${workspaceId}&range=${range}`) as Promise<OperatorAssistAnalytics>,
 };

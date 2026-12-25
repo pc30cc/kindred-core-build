@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase: max_call_minutes_per_month — Final Activation.
  *
@@ -83,6 +84,13 @@ describe("max_call_minutes_per_month — plan ceiling helper", () => {
     expect(d.reason).toBe("usage_unavailable");
   });
 
+  it("a plan that cannot be read → usage_unavailable, to be tried again", async () => {
+    entitlementResult.value = { allowed: false, reason: "rpc_error", plan: "error" };
+    const d = await checkPlanMonthlyMinutesCeiling(config, WS);
+    expect(d).toMatchObject({ allowed: false, reason: "usage_unavailable" });
+    expect(planMinutesDenialBody(d)).toMatchObject({ error: "usage_unavailable", upgrade_required: false, retryable: true });
+  });
+
   it("denial body is stable + capability-tagged", async () => {
     entitlementResult.value = { allowed: true, limit: 10, plan: "pro" };
     usageResult.value = { value: 10, supported: true };
@@ -91,5 +99,11 @@ describe("max_call_minutes_per_month — plan ceiling helper", () => {
     expect(body.error).toBe("plan_limit_reached");
     expect(body.capability).toBe("max_call_minutes_per_month");
     expect(body.upgrade_required).toBe(true);
+    expect(body).toMatchObject({ limit: 10, used: 10, plan: "pro" });
+    expect(planMinutesDenialBody(d, { visitor: true })).toEqual({
+      error: "plan_limit_reached",
+      capability: "max_call_minutes_per_month",
+      upgrade_required: true,
+    });
   });
 });

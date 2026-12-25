@@ -35,6 +35,10 @@ let connectionRow: Row | null = null;
 let sweepColumnMissing = false;
 /** The store answers every catalogue request with a 503. */
 let storeDown = false;
+/** An indexed product this walk has not met exists (what the check before a sweep finds). */
+let unmetProduct = false;
+/** Stamping a page as seen fails. */
+let stampFails = false;
 
 const seen = {
   upserted: [] as string[],
@@ -45,6 +49,9 @@ const seen = {
   cursorWrites: [] as Row[],
   jobUpdates: [] as Row[],
   requestedPaths: [] as string[],
+  /** Recorded deletions taken back for a page, with how much was indexed by then. */
+  takenBack: [] as Array<{ ids: string[]; before: string; upsertedSoFar: number }>,
+  connectionUpdates: [] as Row[],
 };
 
 /** The slice of the supabase-js query builder that sync.ts uses. */
@@ -58,10 +65,12 @@ interface FakeQuery {
   is: () => FakeQuery;
   in: (col: string, vals: string[]) => FakeQuery;
   or: () => FakeQuery;
+  lt: () => FakeQuery;
+  limit: () => FakeQuery;
   update: (patch: Row) => FakeQuery;
   upsert: (row: Row) => Promise<{ data: null; error: null }>;
   maybeSingle: () => Promise<{ data: Row | null; error: { code: string; message: string } | null }>;
-  then: (resolve: (result: { data: unknown; error: null }) => unknown) => unknown;
+  then: (resolve: (result: { data: unknown; error: { message: string } | null }) => unknown) => unknown;
 }
 
 function fakeClient() {
@@ -75,6 +84,8 @@ function fakeClient() {
       is: () => b,
       in: (_col: string, vals: string[]) => { b._in = vals; return b; },
       or: () => b,
+      lt: () => b,
+      limit: () => b,
       update: (patch: Row) => { b._patch = patch; return b; },
       upsert: async (row: Row) => {
         if (table === 'commerce_sync_cursors') seen.cursorWrites.push(row);
@@ -91,12 +102,14 @@ function fakeClient() {
       },
       then: (resolve) => {
         if (table === 'commerce_products') {
+          if (b._patch?.last_seen_at && stampFails) return resolve({ data: null, error: { message: 'connection reset' } });
           if (b._patch?.last_seen_at) seen.stampedIds.push(b._in ?? []);
           else if (b._patch?.deleted_at) seen.softDeleted.push(table);
-          else if (b._selecting) return resolve({ data: [], error: null });
+          else if (b._selecting) return resolve({ data: unmetProduct ? [{ id: 'row-x' }] : [], error: null });
         }
         if (table === 'commerce_product_variants' && b._patch?.deleted_at) seen.softDeleted.push(table);
         if (table === 'commerce_sync_jobs' && b._patch) seen.jobUpdates.push(b._patch);
+        if (table === 'commerce_connections' && b._patch) seen.connectionUpdates.push(b._patch);
         return resolve({ data: null, error: null });
       },
     };
@@ -116,6 +129,9 @@ vi.mock('../../../server/services/commerce/credentials.js', () => ({ readInstall
 vi.mock('../../../server/services/commerce/signing.js', () => ({ buildSignedHeaders: () => ({}) }));
 vi.mock('../../../server/services/commerce/productIndex.js', () => ({
   upsertProductInIndex: async (_c: unknown, _w: string, _conn: string, p: FakeProduct) => { seen.upserted.push(p.externalId); return p.externalId; },
+  takeBackDeletedProducts: async (_c: unknown, _conn: string, ids: string[], before: string) => {
+    seen.takenBack.push({ ids, before, upsertedSoFar: seen.upserted.length });
+  },
 }));
 vi.mock('../../../server/services/commerce/connectors/woocommerce.js', () => ({
   WooCommerceConnector: class {},
@@ -146,6 +162,8 @@ beforeEach(() => {
   cursorRow = null;
   sweepColumnMissing = false;
   storeDown = false;
+  unmetProduct = false;
+  stampFails = false;
   connectionRow = { id: CONN, workspace_id: WS, installation_id: 'inst-1', approved_origin: 'https://shop.example.com', revoked_at: null };
   for (const k of Object.keys(seen) as Array<keyof typeof seen>) seen[k].length = 0;
 });
@@ -188,6 +206,14 @@ describe('a full sync sweeps what the store no longer has', () => {
     expect(seen.softDeleted).toEqual([]);
   });
 
+  it('reads a shop installed in a folder of its domain from that folder', async () => {
+    connectionRow = { ...connectionRow, store_id: 'https://shop.example.com/store' };
+    await runSyncJobOnce(CONFIG, job());
+
+    expect(seen.requestedPaths[0]).toMatch(/^https:\/\/shop\.example\.com\/store\/wp-json\/webyar\/v1\/catalog\/export\?/);
+    expect(seen.jobUpdates).toContainEqual({ status: 'succeeded' });
+  });
+
   it('still finishes the job when the store has everything', async () => {
     sweptCount = 0;
     await runSyncJobOnce(CONFIG, job());
@@ -219,6 +245,126 @@ describe('a full sync sweeps what the store no longer has', () => {
     expect(final.sweep_epoch).toBeNull();
     expect(final.page).toBe(1);
   });
+});
+
+describe('a product the store still sells is never removed for having been missed', () => {
+  const pageOf = (url: string) => Number(new URL(url).searchParams.get('page'));
+  const sweeps = () => seen.rpcCalls.filter((c) => c.fn === 'commerce_sweep_absent_products');
+  const pagesOf = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ products: [product(String(i + 1))], has_more: i + 1 < count }));
+  /** The next worker tick: it reads back the cursor the last one stored. */
+  const nextTick = async (o: Partial<SyncJob> = {}) => {
+    cursorRow = { ...seen.cursorWrites[seen.cursorWrites.length - 1] };
+    for (const k of Object.keys(seen) as Array<keyof typeof seen>) seen[k].length = 0;
+    await runSyncJobOnce(CONFIG, job(o));
+  };
+
+  it('a page that could not be stamped is read again later, and nothing is swept', async () => {
+    stampFails = true;
+    await runSyncJobOnce(CONFIG, job({ attempts: 1 }));
+
+    expect(sweeps()).toEqual([]);
+    expect(seen.jobUpdates).toHaveLength(1);
+    expect(seen.jobUpdates[0]).toMatchObject({ status: 'running', leased_by: null });
+  });
+
+  it('an indexed product the walk did not meet is looked for in a second walk before it is removed', async () => {
+    // Pages are counted, so a product removed from an already read page moves
+    // the later ones up and the first of the next page is never listed.
+    unmetProduct = true;
+    await runSyncJobOnce(CONFIG, job());
+
+    expect(sweeps()).toEqual([]);
+    expect(seen.jobUpdates).toEqual([{ status: 'queued', attempts: 0 }]);
+    // The catalogue is complete enough to answer from while it is checked.
+    expect(seen.connectionUpdates).toEqual([{ catalog_ready: true }]);
+    const again = seen.cursorWrites[seen.cursorWrites.length - 1];
+    expect(again).toMatchObject({ page: 1, modified_after: null });
+    const epoch = again.sweep_epoch;
+    expect(epoch).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    await nextTick();
+    expect(seen.requestedPaths.map(pageOf)).toEqual([1]);
+    expect(seen.requestedPaths[0]).not.toContain('modified_after=');
+    // Swept once, with the first walk's epoch: whatever either walk met stays.
+    expect(sweeps()).toHaveLength(1);
+    expect(sweeps()[0].args.p_sweep_epoch).toBe(epoch);
+    expect(seen.jobUpdates).toEqual([{ status: 'succeeded' }]);
+    const final = seen.cursorWrites[seen.cursorWrites.length - 1];
+    expect(final).toMatchObject({ page: 1, sweep_epoch: null, modified_after: epoch });
+  });
+
+  it('a second walk larger than one run keeps its place and its epoch', async () => {
+    unmetProduct = true;
+    storePages = pagesOf(25);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const tick = () => vi.setSystemTime(Date.now() + 60_000);
+      vi.setSystemTime(new Date('2026-09-25T10:00:00.000Z'));
+      await runSyncJobOnce(CONFIG, job());
+      const epoch = seen.cursorWrites[0].sweep_epoch;
+      tick(); await nextTick(); // 21-25: something was not met
+      expect(sweeps()).toEqual([]);
+      tick(); await nextTick(); // the second walk, 1-20
+      expect(seen.requestedPaths.map(pageOf)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+      expect(sweeps()).toEqual([]);
+      tick(); await nextTick(); // 21-25
+      expect(seen.requestedPaths.map(pageOf)).toEqual([21, 22, 23, 24, 25]);
+      expect(sweeps()).toHaveLength(1);
+      expect(sweeps()[0].args.p_sweep_epoch).toBe(epoch);
+      expect(seen.jobUpdates).toEqual([{ status: 'succeeded' }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a sync that ended between its two walks is not continued by the next one', async () => {
+    // Disconnected there, or out of attempts: what that sync met is old news,
+    // so the next one starts over with an epoch of its own.
+    unmetProduct = true;
+    await runSyncJobOnce(CONFIG, job());
+    const epoch = String(seen.cursorWrites[seen.cursorWrites.length - 1].sweep_epoch);
+    unmetProduct = false;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.parse(epoch) + 60_000);
+      await nextTick({ id: 'job-2' });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(sweeps()).toHaveLength(1);
+    expect(sweeps()[0].args.p_sweep_epoch).toBe(new Date(Date.parse(epoch) + 60_000).toISOString());
+  });
+
+  it('an answer without a product list is an error, never an empty catalogue', async () => {
+    storePages = [{ code: 'maintenance' } as unknown as (typeof storePages)[number]];
+    await runSyncJobOnce(CONFIG, job({ attempts: 1 }));
+
+    expect(sweeps()).toEqual([]);
+    expect(seen.jobUpdates).toHaveLength(1);
+    expect(seen.jobUpdates[0]).toMatchObject({ status: 'running', last_error_code: 'commerce_invalid_response' });
+  });
+});
+
+describe('a product the store lists again is taken back into the index', () => {
+  for (const job_type of ['manual_resync', 'reconciliation'] as const) {
+    it(`${job_type}: deletions recorded before the page was read are dropped before the page is indexed`, async () => {
+      cursorRow = job_type === 'reconciliation' ? { page: 1, modified_after: '2026-09-20T18:00:00.000Z', sweep_epoch: null } : null;
+      storePages = [
+        { products: [product('1'), product('2')], has_more: true },
+        { products: [product('3')], has_more: false },
+      ];
+      const before = Date.now();
+      await runSyncJobOnce(CONFIG, job({ job_type }));
+
+      expect(seen.takenBack.map((t) => [t.ids, t.upsertedSoFar])).toEqual([[['1', '2'], 0], [['3'], 2]]);
+      for (const t of seen.takenBack) {
+        expect(Date.parse(t.before)).toBeGreaterThanOrEqual(before);
+        expect(Date.parse(t.before)).toBeLessThanOrEqual(Date.now());
+      }
+    });
+  }
 });
 
 describe('an incremental sync must never sweep', () => {

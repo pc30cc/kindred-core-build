@@ -32,6 +32,7 @@ import { API_BASE } from '@/lib/apiBase';
 import { INTL_BRAND, useInternationalMode } from '@/lib/internationalMode';
 import { WEBYAR_BRAND, isUncustomisedColor, useWebyarKit } from '@/lib/webyarBrand';
 import { setPlatformBrand } from '@/lib/brand';
+import { setBaseTitle } from '@/lib/seoHead';
 import { brandAssetsView, normalizeBrandAssets } from '@/lib/brandAssets';
 import { resolveEdition } from '../../../shared/edition';
 import { SHIPS_IRAN_KIT } from '../../../shared/buildBrand';
@@ -54,7 +55,8 @@ interface PlatformBrandingLocalizedRow {
   platform_name: string;
   meta_title: string | null;
   meta_description: string | null;
-  browser_title_format: string | null;
+  social_share_title: string | null;
+  social_share_description: string | null;
 }
 
 function usePlatformBrandingGlobal() {
@@ -103,7 +105,7 @@ export function PlatformBrandingGate({ children }: { children: React.ReactNode }
     // Single source of truth for the browser title: platform_branding_localized
     const title = locRow?.meta_title || locRow?.platform_name || '';
     if (title) {
-      document.title = title;
+      setBaseTitle(title);
       try {
         localStorage.setItem(`gs_title:${locale}`, title);
       } catch {
@@ -117,9 +119,9 @@ export function PlatformBrandingGate({ children }: { children: React.ReactNode }
       if (metaDesc) metaDesc.setAttribute('content', locRow.meta_description);
     }
 
-    // Set OG title
-    const ogTitle = document.querySelector('meta[property="og:title"]');
-    if (ogTitle) ogTitle.setAttribute('content', title);
+    // What a link's preview reads: the social texts when they are written, else the page's own.
+    document.querySelector('meta[property="og:title"]')?.setAttribute('content', locRow?.social_share_title || title);
+    document.querySelector('meta[property="og:description"]')?.setAttribute('content', locRow?.social_share_description || locRow?.meta_description || '');
 
     // Set favicon: the kit's in international mode, else the operator's. A
     // page that wore the kit's (boot script, or a language switch) gets

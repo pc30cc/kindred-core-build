@@ -32,6 +32,8 @@ oc4/         OpenCart 4.1 wrappers: admin + catalog controllers, admin view,
 oc3/         OpenCart 3.0.5 wrappers: same surface, Oc3Platform
 i18n/        en / fa / tr strings (the build generates both versions' language files)
 tests/unit/run.php          PHP unit checks (no framework): php tests/unit/run.php
+tests/unit/api.php          signed calls on a stand-in store database (run by run.php)
+tests/unit/wrappers.php     the real oc3/oc4 controllers on a stand-in shop (run by run.php)
 tests/fixtures/             signing vector shared with the TypeScript tests
 tests/integration/run.sh    real OpenCart installs on loopback (up | test | down)
 ```

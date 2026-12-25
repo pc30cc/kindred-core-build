@@ -20,6 +20,7 @@ export const GSC_ERROR_CODES = [
   'gsc_auth_failed',
   'gsc_token_revoked',
   'gsc_insufficient_scope',
+  'gsc_property_forbidden',
   'gsc_rate_limited',
   'gsc_timeout',
   'gsc_network_error',
@@ -40,6 +41,7 @@ export const GSC_ERROR_MESSAGES: Record<GscErrorCode, string> = {
   gsc_token_revoked: 'Access to this Google account was revoked — please reconnect',
   gsc_insufficient_scope:
     'The connected Google account did not grant Search Console permission — reconnect and tick the Search Console checkbox on the Google consent screen',
+  gsc_property_forbidden: 'The connected Google account cannot read the data of this Search Console property',
   gsc_rate_limited: 'Google Search Console rate limit exceeded',
   gsc_timeout: 'Google Search Console request timed out',
   gsc_network_error: 'Could not reach Google Search Console',
@@ -50,9 +52,8 @@ export const GSC_ERROR_MESSAGES: Record<GscErrorCode, string> = {
 export class GscError extends Error {
   readonly code: GscErrorCode;
   /**
-   * Human-readable, credential-free explanation of what actually failed
-   * (e.g. Google's own 403 message). Surfaced to admins so a generic
-   * "authentication failed" toast is never the only signal.
+   * What the vendor answered, credential-free (its address, status and own
+   * words). For the server's log only: no answer of the API carries it.
    */
   readonly detail?: string;
   constructor(code: GscErrorCode, message?: string, detail?: string) {
@@ -63,6 +64,10 @@ export class GscError extends Error {
   }
 }
 
+/** A resource API answered 401: it no longer takes the access token, whatever time that had left. */
+export class GscAccessTokenRefusedError extends GscError {
+  constructor(detail?: string) { super('gsc_auth_failed', undefined, detail); }
+}
 
 export function isGscError(value: unknown): value is GscError {
   return value instanceof GscError;

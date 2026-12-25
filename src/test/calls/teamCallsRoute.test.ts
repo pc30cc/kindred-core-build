@@ -307,6 +307,24 @@ describe('POST /api/team-calls — placing a call', () => {
     expect(h.db.tables.call_sessions).toHaveLength(0);
   });
 
+  it('reads the callee in either letter case: the hidden rule, the call to oneself and the row', async () => {
+    const callee = 'abcdefab-cdef-4abc-8def-abcdefabcdef';
+    h.db.tables.workspace_members.push({ workspace_id: WS, user_id: callee, role: 'agent', suspended_at: null });
+    h.db.tables.workspace_member_hidden_pairs = [{ workspace_id: WS, user_a: CALLER, user_b: callee }];
+    const hidden = await place({ callee_id: callee.toUpperCase() });
+    expect(hidden.status).toBe(403);
+    expect(hidden.body.error).toBe('not_a_member');
+    const self = await place({ callee_id: callee.toUpperCase() }, callee);
+    expect(self.status).toBe(400);
+    expect(self.body.error).toBe('invalid_params');
+    expect(h.db.tables.call_sessions).toHaveLength(0);
+
+    h.db.tables.workspace_member_hidden_pairs = [];
+    const placed = await place({ callee_id: callee.toUpperCase() });
+    expect(placed.status, JSON.stringify(placed.body)).toBe(201);
+    expect(teamMeta(placed.body.call.id).callee_user_id).toBe(callee);
+  });
+
   it('needs team_calls in the plan', async () => {
     h.plan = { allowed: false, reason: 'feature_not_in_plan' };
     const res = await place();
@@ -320,6 +338,17 @@ describe('POST /api/team-calls — placing a call', () => {
     const res = await place();
     expect(res.status).toBe(503);
     expect(res.body.error).toBe('entitlement_status_unavailable');
+  });
+
+  it('so are an unreadable voice or video feature, and unreadable switches', async () => {
+    h.eff = { ...fullEff(), voice_enabled: false, unreadable: true, plan: { ...fullEff().plan, voice: false } } as typeof h.eff;
+    const plan = await place({ channel: 'audio' });
+    expect(plan.status).toBe(503);
+    expect(plan.body).toEqual({ error: 'entitlement_status_unavailable', retryable: true });
+
+    h.eff = { ...fullEff(), video_enabled: false, unreadable: true } as typeof h.eff;
+    expect((await place({ channel: 'video' })).status).toBe(503);
+    expect(h.db.tables.call_sessions).toHaveLength(0);
   });
 
   it('needs the call composer to allow the channel: the plan, or the runtime switches', async () => {
@@ -520,6 +549,28 @@ describe('POST /api/team-calls — placing a call', () => {
       provider.createRoom = original;
     }
   });
+
+  it('tells a call server that does not answer from one that is not set up', async () => {
+    const { resolveCallProvider } = await import('../../../server/services/calls/providerResolver.js');
+    const { CallProviderNotReadyError, CallProviderUnreachableError } = await import('../../../server/services/calls/providers/types.js');
+    const provider = resolveCallProvider('livekit');
+    const original = provider.createRoom;
+    try {
+      for (const [failure, code] of [
+        [new CallProviderUnreachableError('livekit', 'no answer'), 'provider_unreachable'],
+        [new CallProviderNotReadyError('livekit', 'no address'), 'provider_not_ready'],
+      ] as const) {
+        provider.createRoom = async () => { throw failure; };
+        const res = await place();
+        expect(res.status).toBe(503);
+        expect(res.body.error).toBe(code);
+        await settle();
+      }
+      expect(h.db.tables.call_sessions.map((r) => r.state)).toEqual(['ended', 'ended']);
+    } finally {
+      provider.createRoom = original;
+    }
+  });
 });
 
 describe('GET /api/team-calls/:id', () => {
@@ -674,6 +725,28 @@ describe('decline, cancel and hang-up', () => {
     expect((await request(app).post(`/api/team-calls/${second}/hangup`).set(as(CALLEE))).body.call.outcome).toBe('declined');
   });
 
+  it('the caller’s hang-up that meets the answer on its way ends the answered call; the callee’s decline leaves it', async () => {
+    const { hangUpTeamCall, loadTeamCall } = await import('../../../server/services/calls/teamCallLifecycle.js');
+    // Each hang-up works from what it read while the call still rang.
+    const crossed = async (by: string) => {
+      const { id } = (await place()).body.call;
+      const ringing = (await loadTeamCall(config as never, id))!;
+      await request(app).post(`/api/team-calls/${id}/accept`).set(as(CALLEE)).send({ device_id: 'android-install-1' });
+      const move = await hangUpTeamCall(config as never, structuredClone(ringing), by);
+      await move.effects;
+      return { id, move };
+    };
+    const declined = await crossed(CALLEE);
+    expect(declined.move).toMatchObject({ moved: false, row: { state: 'connecting' } });
+    expect(callRow(declined.id)).toMatchObject({ state: 'connecting', ended_at: null });
+    await request(app).post(`/api/team-calls/${declined.id}/hangup`).set(as(CALLEE));
+
+    const left = await crossed(CALLER);
+    expect(left.move).toMatchObject({ moved: true, row: { state: 'ended' } });
+    expect(callRow(left.id)).toMatchObject({ state: 'ended', ended_by_user_id: CALLER, end_reason: 'operator_ended' });
+    expect(h.roomsClosed).toContain(`room-${left.id}`);
+  });
+
   it('an iPhone is never sent a VoIP push but the ring', async () => {
     const a = (await place()).body.call.id;
     await request(app).post(`/api/team-calls/${a}/decline`).set(as(CALLEE));
@@ -757,7 +830,10 @@ describe('the generic call routes', () => {
     // The same route answers for any other call of the workspace.
     const chatCall = crypto.randomUUID();
     h.db.tables.call_sessions.push({ id: chatCall, workspace_id: WS, provider: 'livekit', provider_room_id: null, state: 'active', entry_source: 'chat', metadata: {} });
-    expect((await request(app).get(`/api/calls/${chatCall}/state`).set(as(OTHER))).status).toBe(200);
+    const state = await request(app).get(`/api/calls/${chatCall}/state`).set(as(OTHER));
+    expect(state.status).toBe(200);
+    // The clock its times are on.
+    expect(Math.abs(Date.parse(state.body.server_time) - Date.now())).toBeLessThan(60_000);
   });
 });
 

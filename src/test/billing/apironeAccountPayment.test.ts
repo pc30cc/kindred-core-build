@@ -161,6 +161,10 @@ describe('the received amount (Apirone)', () => {
   it('a lookup that is not final yet stays pending', async () => {
     h.verifyPayment.mockResolvedValue({ verified: false, providerRef: 'inv0001', status: 'pending' });
     expect(await verifyAccountPayment({} as never, { payment: payment(), providerConfig: CONFIG, params: {} })).toEqual({ status: 'pending' });
+    // Nothing sent yet is said as such; the payment stays open all the same.
+    h.verifyPayment.mockResolvedValue({ verified: false, providerRef: 'inv0001', status: 'pending', notPaidYet: true, paymentUrl: 'https://apirone.com/invoice?id=inv0001' });
+    expect(await verifyAccountPayment({} as never, { payment: payment(), providerConfig: CONFIG, params: {} }))
+      .toEqual({ status: 'pending', reason: 'not_paid_yet', paymentUrl: 'https://apirone.com/invoice?id=inv0001' });
     expect(h.rpc).not.toHaveBeenCalled();
   });
 });

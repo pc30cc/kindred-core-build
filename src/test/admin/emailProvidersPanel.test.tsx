@@ -122,6 +122,17 @@ describe('the Email panel', () => {
     expect(input(slot('default'), e.fields.smtp_host.label).value).toBe('mail-relay');
   });
 
+  it('a refresh that failed keeps the form and what is typed into it', async () => {
+    replies.push(on('GET', '/api/admin/providers/email', state()));
+    const qc = renderPanel();
+    await waitFor(() => expect(document.querySelector('[data-email-slot="default"]')).toBeTruthy());
+    fireEvent.change(input(slot('default'), e.fields.smtp_host.label), { target: { value: 'relay-2' } });
+    await qc.refetchQueries({ queryKey: ['admin-email-providers'] });
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/admin/providers/email').length).toBe(2));
+    expect(screen.queryByText(e.loadFailed)).toBeNull();
+    expect(input(slot('default'), e.fields.smtp_host.label).value).toBe('relay-2');
+  });
+
   it('a save leaves a blank password out, and sends a typed one exactly as typed', async () => {
     replies.push(on('GET', '/api/admin/providers/email', state()));
     renderPanel();
@@ -163,6 +174,8 @@ describe('the Email panel', () => {
     renderPanel();
     await waitFor(() => expect(document.querySelector('[data-email-slot="default"]')).toBeTruthy());
     const d = slot('default');
+    // Said once in the list, not under the name too.
+    expect(within(d.getByRole('tab', { name: /Mailgun/ })).getAllByText(e.notAvailable)).toHaveLength(1);
     fireEvent.click(d.getByRole('tab', { name: /Mailgun/ }));
     expect(d.getByText(e.notAvailableDesc)).toBeTruthy();
     expect(d.queryByRole('button', { name: en.adminProviders.panel.saveActivate })).toBeNull();
@@ -190,6 +203,9 @@ describe('the Email panel', () => {
     fireEvent.click(d.getByRole('button', { name: e.sendTest }));
     await waitFor(() => expect(d.getByText(e.sendErrors.auth)).toBeTruthy());
     expect(d.getByText('auth: the SMTP server refused the sign-in (535)')).toBeTruthy();
+    // The state says it too, until a test works.
+    expect(d.getByText(e.lastTestFailed)).toBeTruthy();
+    expect(d.queryByText(e.status.configured)).toBeNull();
 
     replies.push(on('POST', '/api/admin/providers/email/default/test-send', {
       success: true, provider: 'smtp', id: '<m1@relay>', serverMessageId: '4ABCD', to: 'owner@webyar.ai',
@@ -197,6 +213,8 @@ describe('the Email panel', () => {
     fireEvent.click(d.getByRole('button', { name: e.sendTest }));
     await waitFor(() => expect(d.getByText('Test email sent to owner@webyar.ai')).toBeTruthy());
     expect(d.getByText('Message id: 4ABCD')).toBeTruthy();
+    expect(d.queryByText(e.lastTestFailed)).toBeNull();
+    expect(d.getByText(e.status.configured)).toBeTruthy();
     expect(calls('POST').map((c) => c.body)).toEqual([{}, {}, {}]);
   });
 

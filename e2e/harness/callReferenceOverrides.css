@@ -25,16 +25,16 @@
    DM Mono). The stacks are production's (presentation-default.css and
    presentation-intl.css), in both directions. */
 .cc.b-wy {
-  --font: 'InterWY', 'IRANSans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+  --font: 'InterWY', 'IRANSansWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
 }
 .cc.b-wy[dir='rtl'] {
-  --font: 'IRANSans', 'InterWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+  --font: 'IRANSansWY', 'InterWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
 }
 .cc.b-rp {
-  --font: 'Figtree', 'IRANSans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+  --font: 'FigtreeWY', 'IRANSansWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
 }
 .cc.b-rp[dir='rtl'] {
-  --font: 'IRANSans', 'Figtree', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
+  --font: 'IRANSansWY', 'FigtreeWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif !important;
 }
 .cc .code {
   font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace !important;

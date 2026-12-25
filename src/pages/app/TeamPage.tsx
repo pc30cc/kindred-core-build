@@ -14,6 +14,7 @@ import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
 import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useTeamPresence, presenceMap } from '@/hooks/useTeamPresence';
 import { PRESENCE_DOT_CLASS, presenceHintKey, presenceLabelOf, presenceStateOf } from '@/lib/presenceState';
+import { ReadPending } from '@/components/common/ReadPending';
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { OperatorAvatarFallback } from '@/components/ui/operator-avatar-fallback';
 import { Badge } from '@/components/ui/badge';
@@ -26,7 +27,8 @@ export default function TeamPage() {
   const { t, dir } = useTranslation();
   const workspace = useCurrentWorkspace();
   const { data: role, isPending } = useWorkspaceRole(workspace?.id);
-  const { data: members = [], isLoading } = useWorkspaceMembers(workspace?.id);
+  const memberList = useWorkspaceMembers(workspace?.id);
+  const members = memberList.data;
   const { data: presence } = useTeamPresence(workspace?.id);
   const pMap = useMemo(() => presenceMap(presence?.presence), [presence]);
 
@@ -41,12 +43,12 @@ export default function TeamPage() {
           <h1 className="text-base font-semibold text-foreground">
             {t('team.title') || 'Team'}
           </h1>
-          <span className="ms-auto text-xs text-muted-foreground">{members.length}</span>
+          <span className="ms-auto text-xs text-muted-foreground">{members?.length ?? '—'}</span>
         </div>
 
         <ScrollArea className="flex-1">
-          {isLoading ? (
-            <div className="p-6 text-sm text-muted-foreground">…</div>
+          {!members ? (
+            <ReadPending query={memberList} skeleton={<div className="p-6 text-sm text-muted-foreground">…</div>} />
           ) : members.length === 0 ? (
             <div className="p-6 text-sm text-muted-foreground">
               {t('team.noMembers') || '—'}
@@ -71,11 +73,11 @@ export default function TeamPage() {
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium text-foreground">
+                      <p dir="auto" className="truncate text-sm font-medium text-foreground">
                         {m.full_name || m.email || '—'}
                       </p>
                       {m.email && (
-                        <p className="truncate text-xs text-muted-foreground">{m.email}</p>
+                        <p dir="ltr" className="truncate text-xs text-muted-foreground">{m.email}</p>
                       )}
                     </div>
                     <Badge variant="secondary" className="text-[11px]">

@@ -5,9 +5,13 @@
  * known phrases (exact match, prefix match for "X: " style messages, and
  * simple template patterns) into the active UI locale before displaying.
  * Import `toast` from here instead of from 'sonner'.
+ *
+ * `toast.error` also never prints a code, the status of an answer, a JSON
+ * body or what the browser or the database said: src/lib/errorText.ts.
  */
 import { toast as sonnerToast } from 'sonner';
 import { getStoredLocale } from '@/i18n';
+import { errorToastWords } from '@/lib/errorText';
 import type { Locale } from '@/i18n/config';
 
 type Dict = Record<string, { fa: string; tr: string }>;
@@ -15,14 +19,10 @@ type Dict = Record<string, { fa: string; tr: string }>;
 const EXACT: Dict = {
   'Workspace created successfully': { fa: 'فضای کاری با موفقیت ساخته شد', tr: 'Çalışma alanı başarıyla oluşturuldu' },
   'Workspace deleted successfully': { fa: 'فضای کاری با موفقیت حذف شد', tr: 'Çalışma alanı başarıyla silindi' },
-  'Workspace privacy export storage saved': { fa: 'فضای ذخیره‌سازی خروجی حریم خصوصی ذخیره شد', tr: 'Gizlilik dışa aktarma depolaması kaydedildi' },
-  'Workspace override removed — using platform default': { fa: 'بازنویسی فضای کاری حذف شد — استفاده از پیش‌فرض پلتفرم', tr: 'Çalışma alanı geçersiz kılması kaldırıldı — platform varsayılanı kullanılıyor' },
   'Email provider settings saved': { fa: 'تنظیمات ارائه‌دهنده ایمیل ذخیره شد', tr: 'E-posta sağlayıcı ayarları kaydedildi' },
   'AI provider settings saved': { fa: 'تنظیمات ارائه‌دهنده هوش مصنوعی ذخیره شد', tr: 'Yapay zekâ sağlayıcı ayarları kaydedildi' },
-  'Webhook settings saved': { fa: 'تنظیمات وب‌هوک ذخیره شد', tr: 'Webhook ayarları kaydedildi' },
   'Email config removed': { fa: 'پیکربندی ایمیل حذف شد', tr: 'E-posta yapılandırması kaldırıldı' },
   'AI config removed': { fa: 'پیکربندی هوش مصنوعی حذف شد', tr: 'Yapay zekâ yapılandırması kaldırıldı' },
-  'Webhook config removed': { fa: 'پیکربندی وب‌هوک حذف شد', tr: 'Webhook yapılandırması kaldırıldı' },
   'Advanced routing policy updated': { fa: 'سیاست مسیریابی پیشرفته به‌روزرسانی شد', tr: 'Gelişmiş yönlendirme politikası güncellendi' },
   'Flag updated': { fa: 'پرچم ویژگی به‌روزرسانی شد', tr: 'Özellik bayrağı güncellendi' },
   'Failed to update flag': { fa: 'به‌روزرسانی پرچم ویژگی ناموفق بود', tr: 'Özellik bayrağı güncellenemedi' },
@@ -133,16 +133,22 @@ function localizeOptions<T>(opts: T): T {
 
 type ToastFn = typeof sonnerToast;
 
-function wrap<F extends (...args: any[]) => any>(fn: F): F {
+function wrap<F extends (...args: never[]) => unknown>(fn: F): F {
   return ((message: unknown, opts?: unknown) =>
     fn(translate(message) as never, localizeOptions(opts) as never)) as F;
 }
 
-const base = wrap(sonnerToast as unknown as (...a: any[]) => any);
+const error = ((message: unknown, opts?: { description?: unknown }) => {
+  const words = errorToastWords(message, opts?.description);
+  const options = words.description === opts?.description ? opts : { ...opts, description: words.description };
+  return sonnerToast.error(translate(words.title) as never, localizeOptions(options) as never);
+}) as typeof sonnerToast.error;
+
+const base = wrap(sonnerToast as (...a: Parameters<ToastFn>) => ReturnType<ToastFn>);
 
 export const toast = Object.assign(base, sonnerToast, {
   success: wrap(sonnerToast.success),
-  error: wrap(sonnerToast.error),
+  error,
   info: wrap(sonnerToast.info),
   warning: wrap(sonnerToast.warning),
   message: wrap(sonnerToast.message),

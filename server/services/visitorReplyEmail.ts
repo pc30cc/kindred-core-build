@@ -12,19 +12,25 @@
  *   - it is a widget conversation the visitor wrote in: a channel's customer
  *     gets the reply in the channel, and "your message" needs a message;
  *   - a person's reply (never the AI's) is newer than anything the visitor
- *     read (widget_conversation_reads) or wrote;
+ *     read (widget_conversation_reads) or wrote, and has itself waited the
+ *     five minutes: in a chat that goes on, the look noted for an earlier
+ *     reply, seen since, may come seconds after a new one, which is then
+ *     looked at when its own five minutes are over. One nobody could be
+ *     mailed about for a day is given up;
  *   - the visitor was not already mailed since they were last there; after a
  *     day a new reply may tell them again. A run of replies is one mail;
- *   - the contact has a real address, which has not pressed "stop" for this
- *     workspace, and the limits below have room;
+ *   - the contact has a real address (the one on it, else the one the visitor
+ *     typed that another contact holds, claimedIdentity.ts), which has not
+ *     pressed "stop" for this workspace, and the limits below have room;
  *   - the site is known: the workspace's registered website or its widget's
  *     allowed domains.
  *
  * A visitor's address is a claim, not verified: anybody may type somebody
  * else's. So the mail holds nothing a visitor typed (no name, no page
  * address) and nothing of the conversation: which site, that there is a
- * reply, the site's own address and the way out. The page the visitor was on
- * only picks which of the workspace's own sites is named.
+ * reply, the site's own address and the way out. The workspace's name is one
+ * short line without a link in it. The page the visitor was on only picks
+ * which of the workspace's own sites is named.
  *
  * It is separate from VISITOR_EMAIL_FEATURES_ENABLED (shared/visitorEmail.ts),
  * which stays off: the transcript and the away thread's email step.
@@ -34,12 +40,15 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient, type ServiceClient } from '../supabase.js';
 import { platformSigningSecret } from '../lib/platformSecret.js';
 import { normalizeDomain } from '../utils/domain.js';
+import { shownHost } from '../utils/shownHost.js';
 import { parseEmailAddress } from '../../shared/emailProviders.js';
 import { resolveEmailScope, type EmailRequest } from './email/index.js';
 import { enqueueEmail } from './email/outbox.js';
-import { takeEmailQuota } from './email/sendQuota.js';
+import { peekEmailQuota, takeEmailQuota } from './email/sendQuota.js';
+import { onProcessShutdown } from './jobs/processShutdown.js';
 import { registeredWebsiteDomains } from './callCenter/callWidgetDomains.js';
 import { getWorkspaceOriginRules } from './widget/public.js';
+import { unverifiedKey } from './widget/claimedIdentity.js';
 import { isWidgetConversation } from './widget/visitorConversations.js';
 import { isVisitorVisibleMessageMeta } from '../routes/widgetAttachments.js';
 import { escapeHtml, unsubscribeBaseUrl } from './notificationEmail/unsubscribe.js';
@@ -59,6 +68,14 @@ const FIRST_RUN_MS = 60_000;
 const BATCH = 50;
 /** The newest replies looked through for one the visitor can see. */
 const REPLY_ROWS = 20;
+/** Of the workspace's name, so much goes into a mail to an address nobody verified. */
+const NAME_MAX = 60;
+/** A mail no provider took for this long is dropped: by then the visitor may have been back. */
+const GIVE_UP_MS = 6 * 60 * 60 * 1000;
+/** A reply that is older than this and still not mailed is news no more. */
+const REPLY_AGE_MAX_MS = DAY_SECONDS * 1000;
+/** How long a stopping backend waits for the conversation in hand. */
+const STOP_WAIT_MS = 20_000;
 
 export type VisitorMailLocale = 'fa' | 'en' | 'tr';
 
@@ -172,29 +189,31 @@ function isMissing(error: { code?: unknown } | null | undefined): boolean {
 /**
  * Notes a person's reply in a widget conversation, to be looked at in five
  * minutes. Fire-and-forget: never throws, and does nothing for another
- * channel or before migration 310.
+ * channel or before migration 310. False when it could not be written.
  */
 export async function noteReplyForVisitor(
   config: ServerConfig,
-  input: { workspaceId: string; conversationId: string; channel?: string | null },
-): Promise<void> {
-  if (!isWidgetConversation({ channel: input.channel ?? null })) return;
+  input: { workspaceId: string; conversationId: string; channel?: string | null; delaySeconds?: number },
+): Promise<boolean> {
+  if (!isWidgetConversation({ channel: input.channel ?? null })) return true;
   try {
     const { error } = await getServiceClient(config).rpc('visitor_reply_notice_schedule', {
       p_workspace_id: input.workspaceId,
       p_conversation_id: input.conversationId,
-      p_delay_seconds: REPLY_NOTICE_DELAY_SECONDS,
+      p_delay_seconds: input.delaySeconds ?? REPLY_NOTICE_DELAY_SECONDS,
     });
-    if (error && !isMissing(error)) console.warn('[visitor-reply-email] reply not noted:', error.message);
+    if (!error || isMissing(error)) return true;
+    console.warn('[visitor-reply-email] reply not noted:', error.message);
   } catch (err) {
     console.warn('[visitor-reply-email] reply not noted:', err instanceof Error ? err.message : String(err));
   }
+  return false;
 }
 
 // ─── Five minutes later ───────────────────────────────────────────────────
 
 export type ReplyNoticeOutcome =
-  | 'queued' | 'off' | 'not_widget' | 'no_visitor_message' | 'seen' | 'already_told'
+  | 'queued' | 'off' | 'not_widget' | 'no_visitor_message' | 'seen' | 'given_up' | 'too_soon' | 'already_told'
   | 'no_email' | 'opted_out' | 'no_site' | 'no_way_out' | 'capped' | 'not_queued';
 
 const timeOf = (value: unknown): number => {
@@ -216,6 +235,36 @@ function mailable(value: unknown): string | null {
   return address && !RESERVED_DOMAIN.test(address.slice(address.lastIndexOf('@') + 1)) ? address : null;
 }
 
+/** Characters nobody sees, some of which turn the rest of the line round. */
+const UNSEEN = /\p{Default_Ignorable_Code_Point}/gu;
+/** Of those, what Persian spelling (U+200C) and emoji need stays. */
+const UNSEEN_TO_DROP = /(?!\u200c|\u200d|\ufe0e|\ufe0f)\p{Default_Ignorable_Code_Point}/gu;
+/**
+ * What a mail program makes a link of: an address with its scheme or www, a
+ * name with an English ending ("t.me", "سایت.com"), one in any script with a
+ * path after it, four numbers. "ام.دی.اف" and "Ltd.Şti." are none.
+ */
+const LINK = new RegExp([
+  String.raw`:\/\/`,
+  String.raw`www\.`,
+  String.raw`[\p{L}\p{M}\p{N}_-]\.(?:[a-z]{2,}|xn--[a-z0-9-]+)(?![\p{Script=Latin}\p{N}])`,
+  String.raw`[\p{L}\p{M}\p{N}_-]\.\p{L}[\p{L}\p{M}]+\/`,
+  String.raw`\d{1,3}(?:\.\d{1,3}){3}`,
+].join('|'), 'iu');
+
+/**
+ * The name a workspace gave itself, as the mail may carry it: one line, cut
+ * short. Null for none, or for one a mail program would turn into a link.
+ */
+function nameForMail(value: unknown): string | null {
+  const name = String(value ?? '').replace(UNSEEN_TO_DROP, '').replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  // Read as such a program does: without the unseen, full-width forms as the plain ones.
+  const read = name.replace(UNSEEN, '').normalize('NFKC');
+  if (!read.trim() || LINK.test(read)) return null;
+  const letters = [...name];
+  return letters.length > NAME_MAX ? `${letters.slice(0, NAME_MAX - 1).join('').trimEnd()}…` : name;
+}
+
 /**
  * Which of the workspace's own sites the visitor wrote from, and its
  * address. The page is what a browser reported, so only its host is used,
@@ -230,10 +279,10 @@ export function visitorSite(page: unknown, domains: readonly string[]): { site: 
     const url = new URL(String(page ?? ''));
     const host = normalizeDomain(url.hostname);
     if (/^https?:$/.test(url.protocol) && own.some((d) => host === d || host.endsWith(`.${d}`))) {
-      return { site: host, url: `${url.origin}/` };
+      return { site: shownHost(host), url: `${url.origin}/` };
     }
   } catch { /* no page, or not an address */ }
-  return { site: own[0], url: `https://${own[0]}/` };
+  return { site: shownHost(own[0]), url: `https://${own[0]}/` };
 }
 
 async function workspaceDomains(config: ServerConfig, workspaceId: string): Promise<string[]> {
@@ -276,8 +325,8 @@ function replyRequest(input: {
 
 interface NoticeRow { conversation_id: string; workspace_id: string; last_sent_at: unknown }
 
-/** Is there a person's reply the visitor has not seen, and may they be told? */
-async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Promise<{ id: string } | ReplyNoticeOutcome> {
+/** Is there a person's reply the visitor has not seen for five minutes, and may they be told? */
+async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Promise<{ id: string; waitMs: number } | ReplyNoticeOutcome> {
   const messages = (senderType: string, limit: number) => sb
     .from('conversation_messages')
     .select('id, created_at, metadata')
@@ -288,21 +337,28 @@ async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Prom
   const [wrote, replied, read] = await Promise.all([
     messages('contact', 1),
     messages('agent', REPLY_ROWS),
-    sb.from('widget_conversation_reads').select('last_read_at').eq('conversation_id', row.conversation_id)
+    sb.from('widget_conversation_reads').select('last_read_at, updated_at').eq('conversation_id', row.conversation_id)
       .order('last_read_at', { ascending: false }).limit(1),
   ]);
   const visitorMessage = rowsOf<{ created_at: unknown }>(wrote)[0];
   if (!visitorMessage) return 'no_visitor_message';
-  const lastThere = Math.max(timeOf(visitorMessage.created_at), timeOf(rowsOf<{ last_read_at: unknown }>(read)[0]?.last_read_at));
-  const reply = rowsOf<{ id: string; created_at: unknown; metadata: unknown }>(replied)
-    .find((m) => isVisitorVisibleMessageMeta(m.metadata));
-  if (!reply || timeOf(reply.created_at) <= lastThere) return 'seen';
+  const marker = rowsOf<{ last_read_at: unknown; updated_at: unknown }>(read)[0];
+  // Up to where they have seen the thread, and when they were last in it
+  // (the marker names the newest line shown; its `updated_at` is when).
+  const seenUpTo = Math.max(timeOf(visitorMessage.created_at), timeOf(marker?.last_read_at));
+  const lastThere = Math.max(seenUpTo, timeOf(marker?.updated_at));
+  // Newest first.
+  const unseen = rowsOf<{ id: string; created_at: unknown; metadata: unknown }>(replied)
+    .filter((m) => isVisitorVisibleMessageMeta(m.metadata) && timeOf(m.created_at) > seenUpTo);
+  if (!unseen.length) return 'seen';
+  if (now - timeOf(unseen[0].created_at) > REPLY_AGE_MAX_MS) return 'given_up';
   const told = timeOf(row.last_sent_at);
   if (told > lastThere && now - told < REPLY_NOTICE_REPEAT_MS) return 'already_told';
-  return { id: reply.id };
+  const waited = now - timeOf(unseen[unseen.length - 1].created_at);
+  return { id: unseen[0].id, waitMs: Math.max(0, REPLY_NOTICE_DELAY_SECONDS * 1000 - waited) };
 }
 
-/** One conversation whose five minutes are over. Throws only for a failed read. */
+/** One conversation whose five minutes are over. Throws only for a failed read, or when what it decides cannot be written just now. */
 async function processNotice(config: ServerConfig, row: NoticeRow, now: number): Promise<ReplyNoticeOutcome> {
   const sb = getServiceClient(config);
   const { workspace_id: workspaceId, conversation_id: conversationId } = row;
@@ -317,11 +373,16 @@ async function processNotice(config: ServerConfig, row: NoticeRow, now: number):
 
   const unseen = await unseenReply(sb, row, now);
   if (typeof unseen === 'string') return unseen;
+  if (unseen.waitMs > 0) {
+    if (!await noteReplyForVisitor(config, { workspaceId, conversationId, delaySeconds: Math.ceil(unseen.waitMs / 1000) })) throw new Error('its time could not be noted');
+    return 'too_soon';
+  }
 
   const contact = conv.contact_id
-    ? rowsOf<{ email: string | null }>(await sb.from('contacts').select('email').eq('workspace_id', workspaceId).eq('id', conv.contact_id).limit(1))[0]
+    ? rowsOf<{ email: string | null; metadata: Record<string, unknown> | null }>(
+      await sb.from('contacts').select('email, metadata').eq('workspace_id', workspaceId).eq('id', conv.contact_id).limit(1))[0]
     : null;
-  const to = mailable(contact?.email);
+  const to = mailable(contact?.email || contact?.metadata?.[unverifiedKey('email')]);
   if (!to) return 'no_email';
   const addressHash = visitorAddressHash(to);
   const stopped = rowsOf(await sb.from('visitor_email_optouts').select('address_hash')
@@ -348,46 +409,67 @@ async function processNotice(config: ServerConfig, row: NoticeRow, now: number):
   const token = signVisitorOptOut({ workspaceId, addressHash, locale }, now);
   if (!base || !token) return 'no_way_out';
 
-  const day = { windowSeconds: DAY_SECONDS };
-  const address = await takeEmailQuota(config, { ...day, scope: 'visitor_reply_address', key: addressHash, max: REPLY_NOTICES_PER_ADDRESS_DAY });
-  if (!address.allowed) return 'capped';
-  const ws = await takeEmailQuota(config, { ...day, scope: 'visitor_reply_workspace', key: workspaceId, max: REPLY_NOTICES_PER_WORKSPACE_DAY });
-  if (!ws.allowed) return 'capped';
+  // Counted once the mail is queued: one that could not be is tried again.
+  const limits = [
+    { scope: 'visitor_reply_address', key: addressHash, max: REPLY_NOTICES_PER_ADDRESS_DAY, windowSeconds: DAY_SECONDS },
+    { scope: 'visitor_reply_workspace', key: workspaceId, max: REPLY_NOTICES_PER_WORKSPACE_DAY, windowSeconds: DAY_SECONDS },
+  ];
+  for (const limit of limits) if (!(await peekEmailQuota(config, limit)).allowed) return 'capped';
 
   const queued = await enqueueEmail(config, replyRequest({
     workspaceId,
     to,
-    workspace: settings?.brand_name?.trim() || workspace?.name?.trim() || where.site,
+    workspace: nameForMail(settings?.brand_name) || nameForMail(workspace?.name) || where.site,
     ...where,
     locale,
     stopUrl: `${base}${VISITOR_UNSUBSCRIBE_PATH}/${token}`,
-  }), { dedupeKey: `visitor_reply:${unseen.id}` });
+  }), { dedupeKey: `visitor_reply:${unseen.id}`, expiresAt: new Date(Date.now() + GIVE_UP_MS) });
   if (!queued.queued) {
+    if (queued.error === 'outbox_unavailable') throw new Error('the mail could not be queued');
     console.warn('[visitor-reply-email] mail not queued:', queued.error);
     return 'not_queued';
   }
+  // Recorded first: looked at again after a failure here, the mail is already
+  // in the queue (its dedupe key), and is counted once.
   const { error } = await sb.from('visitor_reply_notices').update({ last_sent_at: new Date(now).toISOString() }).eq('conversation_id', conversationId);
-  if (error) console.warn('[visitor-reply-email] the mail was queued but not recorded:', error.message);
+  if (error) throw new Error(`the mail was queued but not recorded: ${error.message}`);
+  for (const limit of limits) await takeEmailQuota(config, limit);
   return 'queued';
 }
 
+/** The next due conversation, held for five minutes (migration 436; before it, 310's claim). */
+async function takeNotice(sb: ServiceClient): Promise<NoticeRow | null> {
+  let { data, error } = await sb.rpc('visitor_reply_notice_take', { p_limit: 1, p_hold_seconds: REPLY_NOTICE_DELAY_SECONDS });
+  if (isMissing(error)) ({ data, error } = await sb.rpc('visitor_reply_notice_claim', { p_limit: 1 }));
+  if (error && !isMissing(error)) console.warn('[visitor-reply-email] due replies unreadable:', error.message);
+  return ((Array.isArray(data) ? data[0] : data) as NoticeRow | null | undefined) ?? null;
+}
+
+/** Lets go of a conversation nothing more is to be done for. Not written: it is looked at once more, to the same end. */
+async function settleNotice(sb: ServiceClient, conversationId: string): Promise<void> {
+  const { error } = await sb.from('visitor_reply_notices').update({ claimed_until: null }).eq('conversation_id', conversationId);
+  if (error && !isMissing(error)) console.warn('[visitor-reply-email] looked at, but still held:', error.message);
+}
+
 /**
- * One pass over the conversations that are due. Each is claimed once, so
- * several backends need no lease; one whose data could not be read is noted
- * again for five minutes later. Never throws.
+ * One pass over the conversations that are due, each measured with the time
+ * its turn comes (`clock`). Each is taken once across the backends, and only
+ * then: what a backend that is being replaced has not begun is left to the
+ * next one. One that could not be read or queued is noted again for five
+ * minutes later; when that cannot be written either, or the backend is gone,
+ * its hold runs out and it is due again. Never throws.
  */
-export async function runVisitorReplyEmailOnce(config: ServerConfig, now: number = Date.now()): Promise<Record<string, number>> {
+export async function runVisitorReplyEmailOnce(config: ServerConfig, clock: number | (() => number) = Date.now): Promise<Record<string, number>> {
   const outcomes: Record<string, number> = {};
   try {
-    const { data, error } = await getServiceClient(config).rpc('visitor_reply_notice_claim', { p_limit: BATCH });
-    if (error) {
-      if (!isMissing(error)) console.warn('[visitor-reply-email] due replies unreadable:', error.message);
-      return outcomes;
-    }
-    for (const row of (Array.isArray(data) ? data : data ? [data] : []) as NoticeRow[]) {
+    for (let i = 0; i < BATCH && !stopping; i++) {
+      const sb = getServiceClient(config);
+      const row = await takeNotice(sb);
+      if (!row) break;
       let outcome: string;
       try {
-        outcome = await processNotice(config, row, now);
+        outcome = await processNotice(config, row, typeof clock === 'number' ? clock : clock());
+        await settleNotice(sb, row.conversation_id);
       } catch (err) {
         outcome = 'error';
         console.warn('[visitor-reply-email] left for later:', err instanceof Error ? err.message : String(err));
@@ -403,16 +485,37 @@ export async function runVisitorReplyEmailOnce(config: ServerConfig, now: number
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
-let running = false;
+let inFlight: Promise<unknown> | null = null;
+let stopping = false;
 
 export function startVisitorReplyEmailTicker(config: ServerConfig): void {
   if (timer) return;
-  const pass = async () => {
-    if (running) return;
-    running = true;
-    try { await runVisitorReplyEmailOnce(config); } finally { running = false; }
+  stopping = false;
+  const pass = () => {
+    if (inFlight || stopping) return;
+    inFlight = runVisitorReplyEmailOnce(config).finally(() => { inFlight = null; });
   };
-  setTimeout(() => void pass(), FIRST_RUN_MS).unref?.();
-  timer = setInterval(() => void pass(), TICK_MS);
+  setTimeout(pass, FIRST_RUN_MS).unref?.();
+  timer = setInterval(pass, TICK_MS);
   timer.unref?.();
+  onProcessShutdown('visitor-reply-email', () => shutdownVisitorReplyEmailTicker());
+}
+
+/**
+ * Stops the timer and waits (bounded) for the conversation in hand; a pass
+ * takes no other. One still in hand then is due again when its hold runs out,
+ * and its mail's dedupe key keeps it one mail.
+ */
+export async function shutdownVisitorReplyEmailTicker(timeoutMs: number = STOP_WAIT_MS): Promise<void> {
+  stopping = true;
+  if (timer) clearInterval(timer);
+  timer = null;
+  if (!inFlight) return;
+  let handle: NodeJS.Timeout | undefined;
+  const bound = new Promise<'late'>((resolve) => {
+    handle = setTimeout(() => resolve('late'), timeoutMs);
+    handle.unref?.();
+  });
+  if (await Promise.race([inFlight, bound]) === 'late') console.warn('[visitor-reply-email] stopped with a conversation still in hand');
+  clearTimeout(handle);
 }

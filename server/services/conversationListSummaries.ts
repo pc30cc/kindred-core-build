@@ -11,6 +11,10 @@
  * (migration 303) reads every row from its own conversation. Without 303 the
  * window's partial summaries, as before. All give the same shapes.
  *
+ * The preview is the last message, but a line about routing never hides the
+ * visitor's words: see QUEUE_LINES and ASSIGNMENT_LINES (303's function does
+ * the same since migration 438b).
+ *
  * needs_reply / waiting_since follow services/needsReply.ts
  * (computeNeedsReply, computeWaitingSince); 303 does it with
  * conversation_message_turn(), its SQL twin (migration 286).
@@ -18,9 +22,12 @@
 
 import type { ServiceClient } from '../supabase.js';
 import { readRows } from '../lib/pagedRows.js';
+import type { AttachmentPreviewKind } from './attachmentPreviewKind.js';
 import { isChannelMenuEvent } from './inboxUnread.js';
 import { isActionableCustomerTurn, isQualifiedCustomerFacingAnswer, type NeedsReplyMessage } from './needsReply.js';
-import { operatorSystemText, withoutPlaceholderNames } from './operatorSystemText.js';
+import { missingFileFields, operatorErasedText, operatorSystemText, withoutPlaceholderNames } from './operatorSystemText.js';
+import { channelFileEntries, channelFileKind, type MissingFile } from '../../shared/channels/missingFile.js';
+import { deliveryFailureReason, type DeliveryFailureReason } from '../../shared/channels/deliveryFailure.js';
 
 /** Newest messages the fallback window reads for its previews, unread and needs-reply. */
 export const LIST_MESSAGE_WINDOW = 2000;
@@ -32,9 +39,16 @@ export interface ListPreview {
   sender_id?: string | null;
   sender_name?: string | null;
   attachment_id?: string | null;
-  attachment_kind?: 'image' | 'audio' | 'video' | 'file' | null;
+  attachment_kind?: AttachmentPreviewKind | null;
   system_kind?: string | null;
   system_meta?: Record<string, unknown> | null;
+  /** The visitor's message was erased at their request: `body` says so in the reader's language. */
+  erased?: true;
+  /** The customer's files that did not come; `body` is the sentence for them when `body_is_notice`. */
+  missing_files?: MissingFile[];
+  body_is_notice?: true;
+  /** Why this reply did not reach the customer (shared/channels/deliveryFailure.ts). */
+  delivery_failure?: DeliveryFailureReason;
 }
 
 export interface ListVisitorMessage {
@@ -59,7 +73,35 @@ export interface ListSummaries {
   waitingSinceByConv: Record<string, string | null>;
 }
 
+/**
+ * What the visitor was told while waiting ("you are in the queue", "nobody is
+ * available"). Never the preview, unless the conversation has nothing else.
+ */
+const QUEUE_LINES: readonly string[] = ['routing_in_queue', 'routing_no_agent_available'];
+/**
+ * Who has the conversation. The preview as any line, but while the last
+ * thing anybody wrote is the visitor's, that is what the team has to see.
+ * Closed, call and rating lines are always the preview.
+ */
+const ASSIGNMENT_LINES: readonly string[] = ['routing_agent_joined', 'conversation_transferred', 'conversation_unassigned'];
+
 type Locale = Parameters<typeof operatorSystemText>[1];
+
+/**
+ * The message's file: `metadata.attachment_id` (the widget and the panel) or
+ * the first of a channel message's `metadata.attachments`, which names its
+ * kind also while the file is on its way. One that did not come is no file of
+ * the message (`missing_files`).
+ */
+function fileOf(meta: Record<string, unknown>): { id: string | null; kind: AttachmentPreviewKind | null } {
+  if (meta.attachment_id) return { id: String(meta.attachment_id), kind: null };
+  const first = channelFileEntries(meta).find((entry) => entry.status !== 'failed') as Record<string, unknown> | undefined;
+  if (!first) return { id: null, kind: null };
+  return {
+    id: first.attachmentId ? String(first.attachmentId) : null,
+    kind: channelFileKind(first.kind, first.mimeType),
+  };
+}
 
 /**
  * The list preview of a message. A system notice's body is written in the
@@ -72,16 +114,22 @@ function previewOf(
   readerLocale: Locale,
 ): ListPreview {
   const isSystem = m.sender_type === 'system';
+  const file = fileOf(meta);
+  const erased = operatorErasedText({ ...m, metadata: meta }, readerLocale);
+  const undelivered = isSystem ? null : deliveryFailureReason(meta);
   return {
-    body: (isSystem ? operatorSystemText(meta, readerLocale) : null) ?? m.body ?? '',
+    ...(erased !== null ? { erased: true as const } : {}),
+    body: erased ?? (isSystem ? operatorSystemText(meta, readerLocale) : null) ?? m.body ?? '',
     created_at: m.created_at,
     sender_type: m.sender_type,
     sender_id: m.sender_id ?? null,
     sender_name: null,
     // A file-only message has an empty body: the list preview must
     // describe the media instead of claiming "no messages yet".
-    attachment_id: meta?.attachment_id ? String(meta.attachment_id) : null,
-    attachment_kind: null,
+    attachment_id: file.id,
+    // The stored file's own type decides (routes/conversations.ts); this is
+    // what the message says of it.
+    attachment_kind: file.kind,
     // Every system notice is stored in English and frozen at insert
     // time, so the preview has to rebuild the sentence from metadata
     // (see shared/systemMessageText.ts). Shipping the whole object
@@ -90,6 +138,8 @@ function previewOf(
     // stand-ins once stored as a name ('a colleague') go out as null.
     system_kind: meta?.kind ? String(meta.kind) : null,
     system_meta: meta?.kind ? (isSystem ? withoutPlaceholderNames(meta) : meta) : null,
+    ...missingFileFields({ sender_type: m.sender_type, body: m.body, metadata: meta }, readerLocale),
+    ...(undelivered ? { delivery_failure: undelivered } : {}),
   };
 }
 
@@ -209,6 +259,9 @@ function summariesFromWindow(msgs: WindowRow[], readerLocale: Locale, source: Li
     source, lastByConv: {}, byConv: {}, unreadByConv: {}, handledBy: {}, needsReplyByConv: {}, waitingSinceByConv: {},
   };
   const agents: Record<string, Set<string>> = {};
+  // Each conversation's newest message of all, without the queue lines, and
+  // without the assignment lines too; and who wrote last (no system line).
+  const newest: Record<string, { any: WindowRow; line?: WindowRow; plain?: WindowRow; wrote?: string }> = {};
   // Rows arrive newest-first: the first conversational turn decides the
   // obligation (computeNeedsReply); while it is owed, the customer turns
   // before it, back to the team's last answer, are the wait
@@ -224,7 +277,13 @@ function summariesFromWindow(msgs: WindowRow[], readerLocale: Locale, source: Li
     const meta = (m.metadata || {}) as Record<string, unknown>;
     if (isChannelMenuEvent(meta)) continue;
 
-    if (!out.lastByConv[cid]) out.lastByConv[cid] = previewOf(m, meta, readerLocale);
+    const of = (newest[cid] ||= { any: m });
+    const kind = m.sender_type === 'system' ? String(meta.kind ?? '') : '';
+    if (!QUEUE_LINES.includes(kind)) {
+      of.line ||= m;
+      if (!ASSIGNMENT_LINES.includes(kind)) of.plain ||= m;
+    }
+    if (m.sender_type !== 'system') of.wrote ||= m.sender_type;
     if (m.sender_type === 'agent' && m.sender_id) (agents[cid] ||= new Set<string>()).add(String(m.sender_id));
 
     if (isQualifiedCustomerFacingAnswer(m)) {
@@ -245,6 +304,10 @@ function summariesFromWindow(msgs: WindowRow[], readerLocale: Locale, source: Li
     if (m.sender_type !== 'contact') continue;
     if (!out.byConv[cid]) out.byConv[cid] = { body: m.body ?? '', created_at: m.created_at, seen_at: m.seen_at ?? null };
     if (!m.seen_at) out.unreadByConv[cid] = (out.unreadByConv[cid] ?? 0) + 1;
+  }
+  for (const [cid, of] of Object.entries(newest)) {
+    const last = (of.wrote === 'contact' ? of.plain : of.line) ?? of.any;
+    out.lastByConv[cid] = previewOf(last, (last.metadata || {}) as Record<string, unknown>, readerLocale);
   }
   // Sorted, as 303 sorts them: the same answer whichever way it was read.
   for (const [cid, set] of Object.entries(agents)) out.handledBy[cid] = Array.from(set).sort();

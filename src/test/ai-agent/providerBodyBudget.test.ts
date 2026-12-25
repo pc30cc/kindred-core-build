@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * P1 — the advertised total AI budget must cover response BODY streaming and
  * JSON parsing, not just headers. Plus execution-level retry behaviour.
@@ -5,7 +6,7 @@
  * Env overrides are applied before importing the module so the module-level
  * bounded policy constants stay small and the suite stays fast.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 process.env.AI_HTTP_TIMEOUT_MS = '1000';
 process.env.AI_RETRY_ATTEMPTS = '2';
@@ -13,6 +14,7 @@ process.env.AI_TOTAL_BUDGET_MS = '1500';
 
 const mod = await import('../../../runtime/ai/providers/executor.js');
 const { requestJsonWithRetry, testAIConnection } = mod;
+const { handleComplete } = await import('../../../runtime/ai/service.js');
 
 /** Response whose body never finishes unless the abort signal fires. */
 function slowBodyResponse(status: number, signal: AbortSignal): Response {
@@ -72,6 +74,44 @@ describe('total budget covers response body streaming', () => {
     await expect(requestJsonWithRetry('https://x/y', {}, 2, 1000, fetchImpl as any)).rejects.toThrow();
     expect(Date.now() - started).toBeLessThan(3000);
     expect(n).toBeLessThanOrEqual(2);
+  }, 10000);
+});
+
+describe('a caller that waits longer', () => {
+  // Realtime limits here: 1 s a request, 1.5 s in all (the env above).
+  const config = { provider: 'openai', apiKey: 'sk-test', model: 'gpt-4o-mini' };
+  const body = (timeoutMs?: unknown) => ({ config, request: { workspaceId: 'w', prompt: 'write' }, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
+  let calls = 0;
+  const answersAfter = (ms: number) => vi.stubGlobal('fetch', (_u: string, init: RequestInit) => {
+    calls += 1;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(jsonResponse(200, okBody)), ms);
+      init.signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      });
+    });
+  });
+  beforeEach(() => { calls = 0; });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('gets the answer of one long request, not two cut ones', async () => {
+    answersAfter(1700);
+    expect(await handleComplete(body(5000))).toMatchObject({ ok: true, data: { response: { text: 'hello' } } });
+    expect(calls).toBe(1);
+  }, 10000);
+
+  it('is not kept past what it waits', async () => {
+    answersAfter(60_000);
+    const started = Date.now();
+    expect(await handleComplete(body(2000))).toMatchObject({ ok: false, code: 'provider_error', errorClass: 'timeout' });
+    expect(Date.now() - started).toBeGreaterThan(1900);
+    expect(Date.now() - started).toBeLessThan(4000);
+  }, 10000);
+
+  it.each([[undefined], ['soon'], [0], [-5]])('keeps the realtime limits without a usable wait (%s)', async (timeoutMs) => {
+    answersAfter(1700);
+    expect(await handleComplete(body(timeoutMs))).toMatchObject({ ok: false, errorClass: 'timeout' });
   }, 10000);
 });
 

@@ -131,7 +131,8 @@ export function instagramToBotUpdates(payload: Record<string, unknown>, accountI
       const answeredStory = webLink(message?.reply_to?.story?.url);
       let notice: MessageNotice | null = answeredStory ? { kind: 'story_reply', url: answeredStory } : null;
 
-      let text = message?.text ? String(message.text) : null;
+      // A conversation starter without a payload is what it reads.
+      let text = message?.text ? String(message.text) : event?.postback?.title ? String(event.postback.title) : null;
 
       // One message may carry several files; the envelope below has room for
       // one of a kind, so each after the first is a message of its own.

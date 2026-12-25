@@ -4,14 +4,21 @@
  */
 import { Router, type Request } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
-import { insertAuditLogRows } from '../services/auditLog.js';
+import { insertAuditLogRows, recordAudit } from '../services/auditLog.js';
 import {
   loadCallControlPlane,
   saveCallControlPlane,
   type CallProviderId,
 } from '../services/calls/controlPlane.js';
 import { ALL_CALL_PERMISSIONS, invalidatePermissionCache } from '../services/calls/permissions.js';
+import {
+  CALL_PERMISSION_ROLES,
+  defaultCallPermission,
+  fixedCallPermission,
+  type CallPermissionKey,
+} from '../../shared/callPermissions.js';
 import { getServiceClient } from '../supabase.js';
 import {
   getCallNetworkBundle,
@@ -32,7 +39,8 @@ import {
 } from '../services/calls/recordingPlaybackToken.js';
 import {
   resolveEffectiveRecordingRetentionDays,
-  computeRetentionExpiresAt,
+  isRetentionUnmanaged,
+  retentionStamp,
 } from '../services/recordings/recordingRetention.js';
 import {
   loadAgoraConfig,
@@ -59,6 +67,7 @@ import {
   getManifestDiagnostics,
 } from '../services/widget/manifest.js';
 import { resolveCallProvider } from '../services/calls/providerResolver.js';
+import { readCountedPage } from '../lib/pageParams.js';
 
 export const adminCallsRouter = Router();
 
@@ -94,7 +103,7 @@ const PROVIDERS: CallProviderId[] = ['livekit', 'jitsi', 'janus', 'agora_cloud',
 
 adminCallsRouter.get('/control-plane', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
-  const cp = await loadCallControlPlane(config, true);
+  const cp = await loadCallControlPlane(config, true, { strict: true });
   const network = await getCallNetworkBundle(config);
   // Probe readiness for each provider id (no DB writes).
   const readiness: Record<string, boolean> = {};
@@ -206,7 +215,7 @@ adminCallsRouter.put('/control-plane', async (req, res) => {
     const merged = await saveCallControlPlane(config, body);
     res.json({ control_plane: merged });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'update_failed' });
+    res.status(400).json({ error: describeRefusal(err) });
   }
 });
 
@@ -217,7 +226,7 @@ const rtcSchema = z.object({
   ice_policy: z.enum(['all', 'relay']).optional(),
   region: z.string().max(64).nullable().optional(),
   turn: z.object({
-    urls: z.array(z.string().min(1)).max(20),
+    urls: boundedArray(z.string().min(1), 20),
     username: z.string().nullable().optional(),
     credential: z.string().nullable().optional(),
     credential_type: z.enum(['password', 'oauth']).optional(),
@@ -226,10 +235,9 @@ const rtcSchema = z.object({
     static_secret_present: z.boolean().optional(),
     // Write-only: absent keeps the stored secret, '' removes it.
     shared_secret: z.string().max(256, 'The TURN shared secret is longer than 256 characters.').optional(),
-    countries: z
-      .array(z.string().trim().regex(/^[A-Za-z]{2}$|^\*$/, 'A relay country is a two-letter code (IR) or *.'))
-      .max(60, 'At most 60 relay countries.')
-      .optional(),
+    countries: boundedArray(
+      z.string().trim().regex(/^[A-Za-z]{2}$|^\*$/, 'A relay country is a two-letter code (IR) or *.'), 60, 0, 'At most 60 relay countries.',
+    ).optional(),
     credential_ttl_seconds: z
       .number()
       .int('The credential lifetime is a whole number of seconds.')
@@ -240,7 +248,7 @@ const rtcSchema = z.object({
 });
 
 /** A refusal the Super Admin can read: each field and what is wrong with it, not zod's JSON. */
-function describeRtcRefusal(err: unknown): string {
+function describeRefusal(err: unknown): string {
   if (err instanceof z.ZodError) {
     return err.issues
       .map((issue) => (issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message))
@@ -255,7 +263,7 @@ adminCallsRouter.put('/rtc-endpoints', async (req, res) => {
   try {
     body = rtcSchema.parse(req.body);
   } catch (err) {
-    return res.status(400).json({ error: describeRtcRefusal(err) });
+    return res.status(400).json({ error: describeRefusal(err) });
   }
   // The client's own idea of whether a secret is stored is never written.
   if (body.turn) delete body.turn.static_secret_present;
@@ -263,7 +271,7 @@ adminCallsRouter.put('/rtc-endpoints', async (req, res) => {
   try {
     saved = await saveRtcEndpoints(config, body as RtcEndpointsPatch);
   } catch (err) {
-    return res.status(400).json({ error: describeRtcRefusal(err) });
+    return res.status(400).json({ error: describeRefusal(err) });
   }
   invalidateRtcCache();
   // Who changed which fields, never a value: the URLs and countries are not
@@ -298,7 +306,7 @@ adminCallsRouter.get('/probe/:workspace_id', async (req, res) => {
 // ────────────────────────────────────────────────────────────────────────
 adminCallsRouter.get('/agora', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
-  const cfg = await loadAgoraConfig(config, true);
+  const cfg = await loadAgoraConfig(config, true, { strict: true });
   res.json({ agora: toPublicView(cfg) });
 });
 
@@ -331,7 +339,7 @@ adminCallsRouter.put('/agora', async (req, res) => {
     const merged = await saveAgoraConfig(config, patch as Partial<AgoraConfig>);
     res.json({ agora: toPublicView(merged) });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'update_failed' });
+    res.status(400).json({ error: describeRefusal(err) });
   }
 });
 
@@ -341,7 +349,7 @@ adminCallsRouter.put('/agora', async (req, res) => {
 // ────────────────────────────────────────────────────────────────────────
 adminCallsRouter.get('/livekit', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
-  const cfg = await loadLiveKitConfig(config, true);
+  const cfg = await loadLiveKitConfig(config, true, { strict: true });
   res.json({ livekit: toLiveKitPublicView(cfg) });
 });
 
@@ -414,7 +422,7 @@ adminCallsRouter.put('/livekit', async (req, res) => {
 adminCallsRouter.post('/livekit/test', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
   try {
-    const cfg = await loadLiveKitConfig(config, true);
+    const cfg = await loadLiveKitConfig(config, true, { strict: true });
     if (!cfg.enabled) {
       return res.status(400).json({ ok: false, error: 'LiveKit is disabled. Enable it first.' });
     }
@@ -446,10 +454,11 @@ adminCallsRouter.post('/livekit/test', async (req, res) => {
 
 // ────────────────────────────────────────────────────────────────────────
 // Phase 8C — Platform-default role permissions (workspace_id IS NULL).
-// Reads return the full default matrix (4 roles × 8 perms). Writes upsert
-// a single (role_slug, permission_key) row.
+// Reads return the full default matrix (every role × permission of
+// shared/callPermissions.ts). Writes upsert a single (role_slug,
+// permission_key) row; a fixed cell takes none.
 // ────────────────────────────────────────────────────────────────────────
-const ROLES = ['owner', 'admin', 'agent', 'viewer'] as const;
+const ROLES = CALL_PERMISSION_ROLES;
 
 adminCallsRouter.get('/role-permissions', async (req, res) => {
   const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
@@ -463,11 +472,12 @@ adminCallsRouter.get('/role-permissions', async (req, res) => {
   const matrix: Record<string, Record<string, boolean>> = {};
   for (const r of ROLES) {
     matrix[r] = {};
-    for (const p of ALL_CALL_PERMISSIONS) matrix[r][p] = false;
+    for (const p of ALL_CALL_PERMISSIONS) matrix[r][p] = fixedCallPermission(r, p) ?? defaultCallPermission(r, p);
   }
   for (const row of data ?? []) {
-    if (matrix[row.role_slug] && (ALL_CALL_PERMISSIONS as string[]).includes(row.permission_key)) {
-      matrix[row.role_slug][row.permission_key] = !!row.granted;
+    const permission = row.permission_key as CallPermissionKey;
+    if (matrix[row.role_slug] && ALL_CALL_PERMISSIONS.includes(permission) && fixedCallPermission(row.role_slug, permission) === null) {
+      matrix[row.role_slug][permission] = !!row.granted;
     }
   }
   res.json({ matrix, roles: ROLES, permissions: ALL_CALL_PERMISSIONS });
@@ -482,6 +492,9 @@ const rolePermPatchSchema = z.object({
 adminCallsRouter.put('/role-permissions', async (req, res) => {
   try {
     const body = rolePermPatchSchema.parse(req.body);
+    if (fixedCallPermission(body.role_slug, body.permission_key as CallPermissionKey) !== null) {
+      return res.status(400).json({ error: 'permission_fixed' });
+    }
     const config: ServerConfig = (req as unknown as AdminRequest).serverConfig;
     const sb = getServiceClient(config);
     // Upsert by (workspace_id IS NULL, role_slug, permission_key). Because
@@ -504,7 +517,7 @@ adminCallsRouter.put('/role-permissions', async (req, res) => {
     invalidatePermissionCache();
     res.json({ ok: true });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'update_failed' });
+    res.status(400).json({ error: describeRefusal(err) });
   }
 });
 
@@ -555,8 +568,7 @@ adminCallsRouter.get('/recordings', async (req, res) => {
       'id, call_session_id, provider, recording_type, storage_provider, storage_path, duration_seconds, size_bytes, retention_policy, retention_expires_at, legal_hold, created_at, call_sessions!inner(workspace_id)',
       { count: 'exact' },
     )
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false });
 
   if (workspace_id) {
     q = q.eq('call_sessions.workspace_id', workspace_id);
@@ -568,7 +580,7 @@ adminCallsRouter.get('/recordings', async (req, res) => {
   if (status === 'expires_at') q = q.not('retention_expires_at', 'is', null).eq('legal_hold', false).gt('retention_expires_at', new Date().toISOString());
   if (status === 'expired') q = q.not('retention_expires_at', 'is', null).eq('legal_hold', false).lte('retention_expires_at', new Date().toISOString());
 
-  const { data, error, count } = await q;
+  const { data, error, count } = await readCountedPage(q, offset, limit);
   if (error) return res.status(500).json({ error: error.message });
   const rows = (data || []) as unknown as CallRecordingRow[];
   const items = rows.map((r) => ({
@@ -615,7 +627,7 @@ const LegalHoldBody = z.object({
 //     the same action keys as the per-row endpoint so existing audit
 //     consumers don't need any change.
 const BulkLegalHoldBody = z.object({
-  ids: z.array(z.string().uuid()).min(1).max(200),
+  ids: boundedArray(z.string().uuid(), 200, 1),
   enabled: z.boolean(),
   reason: z.string().trim().max(500).optional(),
 });
@@ -674,7 +686,7 @@ adminCallsRouter.post('/recordings/legal-hold/bulk', async (req, res) => {
       const rows = succeeded.map((id) => {
         const p = priorById.get(id);
         const wsId =
-          p?.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
+          p?.call_sessions?.workspace_id ?? null;
         return {
           action,
           entity_type: 'call_recording',
@@ -686,7 +698,7 @@ adminCallsRouter.post('/recordings/legal-hold/bulk', async (req, res) => {
         };
       });
       if (rows.length > 0) {
-        await insertAuditLogRows(config, sb, rows).then(() => {}, () => {});
+        await recordAudit(config, sb, rows);
       }
     }
   }
@@ -720,14 +732,17 @@ adminCallsRouter.post('/recordings/:id/legal-hold', async (req, res) => {
 
   // Toggle ONLY `legal_hold`. retention_expires_at is never touched
   // here — this surface cannot delete or shorten retention.
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({ legal_hold: parsed.data.enabled })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  // Deleted by the janitor since it was read: no hold to report.
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
-  const wsId = priorRow.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
-  await insertAuditLogRows(config, sb, {
+  const wsId = priorRow.call_sessions?.workspace_id ?? null;
+  await recordAudit(config, sb, {
     action: parsed.data.enabled ? 'call_recording.legal_hold.enable' : 'call_recording.legal_hold.disable',
     entity_type: 'call_recording',
     entity_id: id,
@@ -735,7 +750,7 @@ adminCallsRouter.post('/recordings/:id/legal-hold', async (req, res) => {
     workspace_id: wsId,
     old_value: { legal_hold: !!priorRow.legal_hold },
     new_value: { legal_hold: parsed.data.enabled, reason: parsed.data.reason ?? null },
-  }).then(() => {}, () => {});
+  });
 
   res.json({ id, legal_hold: parsed.data.enabled });
 });
@@ -1003,39 +1018,36 @@ adminCallsRouter.post('/recordings/:id/retention-override', async (req, res) => 
     nextPolicy = `override:${parsed.data.days}d`;
   }
 
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({
       retention_expires_at: nextExpiresAt,
       retention_policy: nextPolicy,
     })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  // Deleted by the janitor since it was read: nothing was extended.
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
-  const wsId = priorRow.call_sessions?.workspace_id ?? '00000000-0000-0000-0000-000000000000';
-  await sb
-    .from('audit_logs')
-    .insert({
-      action: 'call_recording.retention.override',
-      entity_type: 'call_recording',
-      entity_id: id,
-      user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
-      workspace_id: wsId,
-      old_value: {
-        retention_policy: priorRow.retention_policy ?? null,
-        retention_expires_at: priorRow.retention_expires_at ?? null,
-      },
-      new_value: {
-        mode: parsed.data.mode,
-        retention_policy: nextPolicy,
-        retention_expires_at: nextExpiresAt,
-        reason: parsed.data.reason ?? null,
-      },
-    })
-    .then(
-      () => {},
-      () => {},
-    );
+  const wsId = priorRow.call_sessions?.workspace_id ?? null;
+  await recordAudit(config, sb, {
+    action: 'call_recording.retention.override',
+    entity_type: 'call_recording',
+    entity_id: id,
+    user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
+    workspace_id: wsId,
+    old_value: {
+      retention_policy: priorRow.retention_policy ?? null,
+      retention_expires_at: priorRow.retention_expires_at ?? null,
+    },
+    new_value: {
+      mode: parsed.data.mode,
+      retention_policy: nextPolicy,
+      retention_expires_at: nextExpiresAt,
+      reason: parsed.data.reason ?? null,
+    },
+  });
 
   res.json({
     id,
@@ -1054,7 +1066,7 @@ adminCallsRouter.post('/recordings/:id/retention-override', async (req, res) => 
 // Restore policy (locked):
 //   • Eligible ONLY for rows whose current `retention_policy` starts with
 //     `override:`. Already-inherited rows (`Nd` / `unlimited`) and legacy
-//     unmanaged rows (NULL policy) return 409 — restoring those would
+//     unmanaged rows (policy `default`) return 409 — restoring those would
 //     either be a no-op pretending to do work or an implicit legacy
 //     backfill, both of which this pass forbids.
 //   • "Inherited" is defined as: the SAME computation `stampRetention`
@@ -1113,39 +1125,38 @@ adminCallsRouter.post('/recordings/:id/retention-restore', async (req, res) => {
   }
 
   const eff = await resolveEffectiveRecordingRetentionDays(config, wsId);
-  const nextPolicy = eff.days < 0 ? 'unlimited' : `${eff.days}d`;
-  const nextExpiresAt = computeRetentionExpiresAt(createdAt, eff.days);
+  if (!eff) return res.status(503).json({ error: 'plan_unavailable' });
+  const { retention_policy: nextPolicy, retention_expires_at: nextExpiresAt } = retentionStamp(createdAt, eff);
 
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({
       retention_expires_at: nextExpiresAt,
       retention_policy: nextPolicy,
     })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
-  await sb
-    .from('audit_logs')
-    .insert({
-      action: 'call_recording.retention.restore',
-      entity_type: 'call_recording',
-      entity_id: id,
-      user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
-      workspace_id: wsId,
-      old_value: {
-        retention_policy: currentPolicy,
-        retention_expires_at: priorRow.retention_expires_at ?? null,
-      },
-      new_value: {
-        retention_policy: nextPolicy,
-        retention_expires_at: nextExpiresAt,
-        inherited_source: eff.source,
-        inherited_days: eff.days,
-        reason: parsed.data.reason ?? null,
-      },
-    })
-    .then(() => {}, () => {});
+  await recordAudit(config, sb, {
+    action: 'call_recording.retention.restore',
+    entity_type: 'call_recording',
+    entity_id: id,
+    user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
+    workspace_id: wsId,
+    old_value: {
+      retention_policy: currentPolicy,
+      retention_expires_at: priorRow.retention_expires_at ?? null,
+    },
+    new_value: {
+      retention_policy: nextPolicy,
+      retention_expires_at: nextExpiresAt,
+      inherited_source: eff.source,
+      inherited_days: eff.days,
+      reason: parsed.data.reason ?? null,
+    },
+  });
 
   res.json({
     id,
@@ -1165,16 +1176,17 @@ adminCallsRouter.post('/recordings/:id/retention-restore', async (req, res) => {
 //
 // Adoption policy (locked, intentionally narrow):
 //   • Eligible ONLY for rows that are currently legacy/unmanaged, defined
-//     as `retention_expires_at IS NULL` AND `retention_policy IS NULL`.
-//     Already-managed rows (any non-null policy, including `unlimited`
-//     and `override:*`) return 409. There is no implicit backfill, no
+//     as `retention_expires_at IS NULL` AND `retention_policy` still the
+//     column's default (`default`; the column is NOT NULL).
+//     Already-managed rows (any other policy, including `unlimited`,
+//     `pending` and `override:*`) return 409. There is no implicit backfill, no
 //     bulk adoption, and no scheduled adoption — every adopted row is
 //     the result of one explicit super-admin click.
 //   • "Adopted" means the SAME computation `stampRetention` / the
 //     restore-to-inherited route would perform today for this row's
 //     workspace, anchored at the row's own `created_at`. Reuses the
 //     single canonical helper (`resolveEffectiveRecordingRetentionDays`
-//     + `computeRetentionExpiresAt`) — no second retention engine.
+//     + `retentionStamp`) — no second retention engine.
 //   • Writes `retention_policy = '<N>d' | 'unlimited'` and
 //     `retention_expires_at = created_at + Nd` (NULL for unlimited),
 //     matching the live janitor contract exactly.
@@ -1210,13 +1222,12 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
   const priorRow = prior as unknown as CallRecordingRow;
 
   const currentPolicy: string | null = priorRow.retention_policy ?? null;
-  const currentExpiry: string | null = priorRow.retention_expires_at ?? null;
-  if (currentPolicy !== null || currentExpiry !== null) {
+  if (!isRetentionUnmanaged(currentPolicy, priorRow.retention_expires_at)) {
     return res.status(409).json({
       error: 'not_legacy',
       detail:
         'Only legacy/unmanaged rows (retention_expires_at IS NULL and ' +
-        'retention_policy IS NULL) can be adopted. Use retention-override ' +
+        'retention_policy still the default) can be adopted. Use retention-override ' +
         'or retention-restore for already-managed rows.',
     });
   }
@@ -1228,39 +1239,38 @@ adminCallsRouter.post('/recordings/:id/retention-adopt', async (req, res) => {
   }
 
   const eff = await resolveEffectiveRecordingRetentionDays(config, wsId);
-  const nextPolicy = eff.days < 0 ? 'unlimited' : `${eff.days}d`;
-  const nextExpiresAt = computeRetentionExpiresAt(createdAt, eff.days);
+  if (!eff) return res.status(503).json({ error: 'plan_unavailable' });
+  const { retention_policy: nextPolicy, retention_expires_at: nextExpiresAt } = retentionStamp(createdAt, eff);
 
-  const { error: updErr } = await sb
+  const { data: updated, error: updErr } = await sb
     .from('call_recordings')
     .update({
       retention_expires_at: nextExpiresAt,
       retention_policy: nextPolicy,
     })
-    .eq('id', id);
+    .eq('id', id)
+    .select('id');
   if (updErr) return res.status(500).json({ error: updErr.message });
+  if (!updated?.length) return res.status(404).json({ error: 'not_found' });
 
-  await sb
-    .from('audit_logs')
-    .insert({
-      action: 'call_recording.retention.adopt',
-      entity_type: 'call_recording',
-      entity_id: id,
-      user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
-      workspace_id: wsId,
-      old_value: {
-        retention_policy: null,
-        retention_expires_at: null,
-      },
-      new_value: {
-        retention_policy: nextPolicy,
-        retention_expires_at: nextExpiresAt,
-        inherited_source: eff.source,
-        inherited_days: eff.days,
-        reason: parsed.data.reason ?? null,
-      },
-    })
-    .then(() => {}, () => {});
+  await recordAudit(config, sb, {
+    action: 'call_recording.retention.adopt',
+    entity_type: 'call_recording',
+    entity_id: id,
+    user_id: (req as unknown as AdminRequest).adminUser?.id ?? null,
+    workspace_id: wsId,
+    old_value: {
+      retention_policy: currentPolicy,
+      retention_expires_at: null,
+    },
+    new_value: {
+      retention_policy: nextPolicy,
+      retention_expires_at: nextExpiresAt,
+      inherited_source: eff.source,
+      inherited_days: eff.days,
+      reason: parsed.data.reason ?? null,
+    },
+  });
 
   res.json({
     id,

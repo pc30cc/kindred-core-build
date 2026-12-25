@@ -25,9 +25,12 @@
  * invalidated: an edit shows within a minute.
  */
 import type { ServerConfig } from '../../config.js';
+import { lowerCaseText } from '../../lib/lowerCase.js';
 import { MemoCache } from '../../lib/memoCache.js';
 import { getServiceClient } from '../../supabase.js';
+import { stripAngles } from '../../../shared/markupScan.js';
 import { kbFoldedSearch } from './foldedSearch.js';
+import { withKbSearchSlot } from './searchSlots.js';
 import { resolveKbLock } from './locks.js';
 import { publicArticles } from './publicArticles.js';
 
@@ -74,7 +77,7 @@ export const KB_SUGGEST_STOPWORDS: ReadonlySet<string> = new Set([
  * original's.
  */
 export function kbSuggestFold(text: string): string {
-  return text.toLowerCase().replace(/i\u0307/g, 'i');
+  return lowerCaseText(text);
 }
 
 /** Arabic-keyboard letters, «ۀ», and Persian / Arabic-Indic digits, and what they fold to. */
@@ -98,9 +101,9 @@ function kbFoldDrops(ch: string): boolean {
  * joiners, the tatweel and the Arabic marks (the hamza above among them)
  * taken out, so «پيگيري», «كد تخفيف», «میخواهم», «خانۀ» / «خانهٔ» and «۲۰۲۶»
  * meet «پیگیری», «کد تخفیف», «می‌خواهم», «خانه» and «2026».
- * EXACTLY what the database's public.kb_search_fold does (migration 280a),
- * save the case, which ILIKE folds there; the search's words are compared
- * with folded columns.
+ * EXACTLY what the database's public.kb_search_fold does (migrations 280a,
+ * 379b), save the case, which the search lower-cases there; the search's
+ * words are compared with folded columns.
  */
 export function kbFold(text: string): string {
   return kbFoldIndexed(text).text;
@@ -126,6 +129,32 @@ export function kbFoldIndexed(text: string): { text: string; at: number[] } {
     at.push(aligned ? i : Math.min(i, source.length - 1));
   }
   return { text: out, at };
+}
+
+/** Each folded character with the ones that fold to it («ی» with «ي ى», 5 with «۵ ٥»; «İ» lower-cases to «i»). */
+const KB_FOLD_SOURCES: ReadonlyMap<string, string> = (() => {
+  const sources = new Map([['i', 'i\u0130']]);
+  for (const [from, to] of Object.entries(KB_FOLD_MAP)) sources.set(to, (sources.get(to) ?? to) + from);
+  return sources;
+})();
+/** What kbFoldDrops takes out, as it may stand between two letters of a stored text. */
+const KB_FOLD_DROPPED = '[\u200c\u200d\u0640\u064b-\u065f\u0670]*';
+
+/**
+ * A regular expression (without case, `~*`) that finds in a stored text what
+ * kbFold finds in the folded one: for a table kb_search_folded does not read.
+ * Null when nothing is left to look for. Punctuation is itself; it holds no
+ * quote and no backslash, so it stands between quotes in a PostgREST filter.
+ */
+export function kbFoldPattern(text: string): string | null {
+  const letters = Array.from(kbFold(text).trim());
+  if (!letters.length) return null;
+  return letters.map((ch) => {
+    const sources = KB_FOLD_SOURCES.get(ch);
+    if (sources) return `[${sources}]`;
+    if (/["\\^\]]/.test(ch)) return '.';
+    return /[\p{P}\p{S}]/u.test(ch) ? `[${ch}]` : ch;
+  }).join(KB_FOLD_DROPPED);
 }
 
 /**
@@ -175,18 +204,19 @@ export function kbSuggestLocale(locale: unknown): 'fa' | 'en' | 'tr' | null {
 /**
  * Reading time of an article, in minutes: EXACTLY the formula the widget's
  * article view uses (public/widget/runtime-ext.js, `kbArticleMeta`): the
- * content with tags turned into spaces, words split on white space, 200 a
- * minute, rounded, at least 1. src/test/widget/kbSuggest.test.ts runs both
- * on one fixture set.
+ * content with tags turned into spaces (stripAngles answers what the
+ * widget's `<[^>]*>` does), words split on white space, 200 a minute,
+ * rounded, at least 1. src/test/widget/kbSuggest.test.ts runs both on one
+ * fixture set.
  */
 export function kbReadingMinutes(content: unknown): number {
-  const words = String(content || '').replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length;
+  const words = stripAngles(String(content || ''), ' ').split(/\s+/).filter(Boolean).length;
   return Math.max(1, Math.round(words / 200));
 }
 
 /** Text without tags, white space collapsed. */
 function plain(text: unknown): string {
-  return String(text ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  return stripAngles(String(text ?? ''), ' ').replace(/\s+/g, ' ').trim();
 }
 
 /**
@@ -390,12 +420,16 @@ async function readRows(config: ServerConfig, workspaceId: string, words: string
   const columns = 'id, title, slug, excerpt, locale, updated_at';
   // Folded on both sides (migration 280a); without it, the plain ILIKE, each
   // word also as the visitor typed it.
-  const { data, error } = await kbFoldedSearch(config, workspaceId, columns, lock, words, { content: false, widgetOnly: true }, KB_SUGGEST_WINDOW)
+  // One of the few searches that run at one time (searchSlots.ts).
+  const found = await withKbSearchSlot(workspaceId, async () =>
+    await kbFoldedSearch(config, workspaceId, columns, lock, words, { content: false, widgetOnly: true }, KB_SUGGEST_WINDOW)
     ?? await publicArticles(config, workspaceId, columns, lock)
       .eq('visible_in_widget', true)
       .or(kbSuggestOrFilter([...new Set([...words, ...typed])]))
       .order('updated_at', { ascending: false })
-      .limit(KB_SUGGEST_WINDOW);
+      .limit(KB_SUGGEST_WINDOW));
+  if (!found) throw new Error('kb-suggest: too many searches at once');
+  const { data, error } = found;
   if (error) throw new Error(`kb-suggest read failed: ${error.message}`);
   return hitsOf(((data ?? []) as unknown as KbSuggestRow[]).filter((r) => r && r.id && r.slug), words);
 }

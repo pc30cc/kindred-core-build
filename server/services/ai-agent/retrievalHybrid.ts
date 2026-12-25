@@ -4,8 +4,11 @@
  * Pipeline:
  *   1. Keyword retrieval over Q&A + KB articles + ai_knowledge_chunks.
  *   2. Vector retrieval over ai_knowledge_chunks (when embeddings available).
- *   3. Merge by (source_type, source_id) keeping best chunk.
- *   4. Final score = 0.35*keyword + 0.45*vector + 0.15*priority + 0.05*locale.
+ *   3. Merge by (source_type, source_id): the text is its best chunk's
+ *      (passages.ts), an article's is read from the article as it is now.
+ *   4. Final score = 0.32*keyword + 0.40*vector + 0.10*priority + 0.05*locale
+ *      + the topic, address and page boosts. When the vector phase did not run
+ *      the words have its weight too, so a score says as much without it.
  *
  * Always returns a result. Falls back to keyword-only when vector unavailable
  * or fails. Never throws to the caller — engine treats failures as "use the
@@ -32,7 +35,6 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { resolveEmbeddingProvider, isUsableEmbeddingProvider } from './embeddings/index.js';
-import { vectorToSql } from './knowledgeIndex/indexer.js';
 import { detectTopics, type TopicKey } from './queryExpansion.js';
 import {
   deriveWebPageParentSourceId,
@@ -43,7 +45,12 @@ import {
   isWebsiteSourceAllowed,
 } from './sourcePolicy.js';
 import { diversifySources } from './sourceDiversity.js';
-import { applyKbUnlockedFilter, lockedKbIdsOf, resolveKbLock } from '../knowledge-base/locks.js';
+import { lockedKbIdsOf, resolveKbLock } from '../knowledge-base/locks.js';
+import { helpArticleAddress, helpArticlePath, helpCenterOrigin } from '../knowledge-base/publicAddress.js';
+import { articlePassage, keywordScore, passageScore, type PassageQuery } from './passages.js';
+import {
+  CHUNK_COLUMNS, matchingArticles, matchingChunks, matchingQna, nearestChunks, type ChunkRow,
+} from './knowledgeSearch.js';
 import { errorMessage } from '../../lib/errorMessage.js';
 
 export type HybridSourceKind = 'qna' | 'kb_article' | 'learned_qna' | 'business_profile' | 'web_page' | 'file';
@@ -66,6 +73,8 @@ export interface HybridSource {
   final_score: number;
   topic_boost: number;
   url_boost: number;
+  /** What the page the visitor is on adds to `final_score`. */
+  page_share?: number;
   locale_bonus: number;
   source_priority: number;
   metadata?: Record<string, unknown>;
@@ -155,9 +164,21 @@ const SOURCE_PRIORITY: Record<HybridSourceKind, number> = {
   business_profile: 0.45,
 };
 
+interface PageAddress { full: string; host: string; path: string; search: string }
+
+/** Chunks read of the page the visitor is on, and of the rest of its site. */
+const CURRENT_PAGE_ROWS = 50;
+const SITE_ROWS = 200;
+
+/** The weights of the words and of the meaning in the final score. */
+const KEYWORD_WEIGHT = 0.32;
+const VECTOR_WEIGHT = 0.40;
+/** An exact match with the page the visitor is on dominates the ranking. */
+const PAGE_WEIGHT = 0.55;
+
 /** Canonicalize a URL for page-aware match: strip hash, strip sensitive
  *  query params, drop trailing slash, lowercase host, normalize www. */
-function canonicalizeUrl(raw: string | null | undefined): { full: string; host: string; path: string } | null {
+function canonicalizeUrl(raw: string | null | undefined): PageAddress | null {
   if (!raw) return null;
   try {
     const u = new URL(raw);
@@ -171,8 +192,34 @@ function canonicalizeUrl(raw: string | null | undefined): { full: string; host: 
     if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
     const search = u.search || '';
     const full = `${u.protocol}//${host}${path}${search}`;
-    return { full, host, path };
+    return { full, host, path, search };
   } catch { return null; }
+}
+
+/**
+ * The addresses the crawler may have stored this page under (urlRules.ts):
+ * either protocol, with or without www, a closing slash and the query.
+ */
+function storedPageAddresses(page: PageAddress): string[] {
+  const paths = page.path === '/' ? ['/'] : [page.path, `${page.path}/`];
+  const out: string[] = [];
+  for (const protocol of ['https:', 'http:']) {
+    for (const host of [page.host, `www.${page.host}`]) {
+      for (const path of paths) {
+        out.push(`${protocol}//${host}${path}`);
+        if (page.search) out.push(`${protocol}//${host}${path}${page.search}`);
+      }
+    }
+  }
+  return out;
+}
+
+/** How near an indexed page is to the one the visitor is on: 1 the same, 0.8 its path, 0.35 its site, 0 another site. */
+function pageNearness(current: PageAddress, sourceUrl: string | null | undefined): number {
+  const page = canonicalizeUrl(sourceUrl);
+  if (!page || page.host !== current.host) return 0;
+  if (page.full === current.full) return 1.0;
+  return page.path === current.path ? 0.8 : 0.35;
 }
 
 // Multilingual topic-keyword boosts. Lowercased and Unicode-aware.
@@ -217,24 +264,6 @@ function computeTopicBoost(topics: TopicKey[], a: { title: string; content: stri
   return { topic: topicBoost, url: urlBoost };
 }
 
-function tokenize(text: string): string[] {
-  return (text || '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 3);
-}
-
-function keywordScore(query: string, text: string): number {
-  if (!text) return 0;
-  const qTokens = new Set(tokenize(query));
-  if (qTokens.size === 0) return 0;
-  const tTokens = tokenize(text);
-  let hits = 0;
-  for (const t of tTokens) if (qTokens.has(t)) hits += 1;
-  return Math.min(1, hits / Math.max(qTokens.size, 1));
-}
-
 function localeBonus(sourceLocale: string | null | undefined, responseLang: string, inputLang?: string): number {
   const sl = (sourceLocale || '').toLowerCase().split(/[-_]/)[0];
   const rl = (responseLang || '').toLowerCase().split(/[-_]/)[0];
@@ -259,10 +288,20 @@ interface Aggregated {
   metadata: Record<string, unknown>;
   keywordScore: number;
   vectorScore: number;
+  /**
+   * How well this text answers, among the texts of its source: the source
+   * keeps the best one. A Q&A's own answer is always kept (Infinity).
+   */
+  textRank: number;
+  /** The article as it is now: its text is cut from it at the end. */
+  article?: { title: string | null; content: string | null };
+  /** An indexed chunk of the article was found: the part to send. */
+  matchedChunk?: string;
   // Set by the scoring step (3) for every merged candidate.
   finalScore?: number;
   topicBoost?: number;
   urlBoost?: number;
+  pageShare?: number;
   localeBonus?: number;
   sourcePriority?: number;
 }
@@ -293,6 +332,11 @@ export async function retrieveHybridSources(
   // Never throws; nothing is locked while billing locks are off or unreadable.
   const kbLock = await resolveKbLock(config, input.workspaceId);
 
+  const passageQuery: PassageQuery = { message: input.originalMessage, expanded: queryForKeyword };
+  /** A chunk's place among the chunks of its source: its words, and its meaning when it is known. */
+  const chunkRank = (content: string, vectorScore = 0) =>
+    KEYWORD_WEIGHT * passageScore(passageQuery, content) + VECTOR_WEIGHT * vectorScore;
+
   const aggregated = new Map<string, Aggregated>();
   const upsert = (a: Aggregated) => {
     const prev = aggregated.get(a.key);
@@ -302,9 +346,18 @@ export async function retrieveHybridSources(
     }
     prev.keywordScore = Math.max(prev.keywordScore, a.keywordScore);
     prev.vectorScore = Math.max(prev.vectorScore, a.vectorScore);
-    if (!prev.content && a.content) prev.content = a.content;
-    if (!prev.excerpt && a.excerpt) prev.excerpt = a.excerpt;
     if (!prev.title && a.title) prev.title = a.title;
+    if (a.textRank > prev.textRank && a.content) {
+      // This chunk answers better: the source is told by it.
+      prev.textRank = a.textRank;
+      prev.id = a.id;
+      prev.content = a.content;
+      prev.metadata = a.metadata;
+      if (prev.article) prev.matchedChunk = a.content;
+      else prev.excerpt = a.excerpt;
+    } else if (!prev.excerpt && a.excerpt) {
+      prev.excerpt = a.excerpt;
+    }
   };
 
   // ── E2C — page-aware injection. Always-on, separate from keyword/vector.
@@ -326,28 +379,24 @@ export async function retrieveHybridSources(
   if (canonical) {
     pageDebug.current_page_url = canonical.full;
     try {
-      const { data: pageRows } = await sb
+      // The page itself by its address, wherever it stands among the
+      // workspace's chunks; then the first chunks of the site around it.
+      const activePages = () => sb
         .from('ai_knowledge_chunks')
-        .select('id, source_type, source_id, title, content, locale, source_url, metadata')
+        .select(CHUNK_COLUMNS)
         .eq('workspace_id', input.workspaceId)
         .eq('status', 'active')
-        .in('source_type', ['web_page', 'website'])
-        .limit(200);
-      for (const c of pageRows || []) {
-        const cu = canonicalizeUrl(c.source_url as string);
-        if (!cu) continue;
-        let boost = 0;
-        if (cu.full === canonical.full) {
-          boost = 1.0;
-          pageDebug.exact_page_match = true;
-        } else if (cu.host === canonical.host && cu.path === canonical.path) {
-          boost = 0.8;
-          pageDebug.same_path_match = true;
-        } else if (cu.host === canonical.host) {
-          boost = 0.35;
-          pageDebug.same_host_match = true;
-        }
+        .in('source_type', ['web_page', 'website']);
+      const [current, site] = await Promise.all([
+        activePages().in('source_url', storedPageAddresses(canonical)).order('chunk_index', { ascending: true }).limit(CURRENT_PAGE_ROWS),
+        activePages().order('id', { ascending: true }).limit(SITE_ROWS),
+      ]);
+      for (const c of [...(current.data || []), ...(site.data || [])] as ChunkRow[]) {
+        const boost = pageNearness(canonical, c.source_url);
         if (boost <= 0) continue;
+        if (boost === 1.0) pageDebug.exact_page_match = true;
+        else if (boost === 0.8) pageDebug.same_path_match = true;
+        else pageDebug.same_host_match = true;
         const key = `${c.source_type}:${c.source_id}`;
         const prevBoost = pageBoosts.get(key) || 0;
         if (boost > prevBoost) pageBoosts.set(key, boost);
@@ -368,6 +417,7 @@ export async function retrieveHybridSources(
           // no other signal — final scoring still adds url boost on top.
           keywordScore: 0,
           vectorScore: 0,
+          textRank: chunkRank((c.content as string) || ''),
         });
       }
       pageDebug.page_matched_source_ids = pageMatchedIds;
@@ -388,19 +438,22 @@ export async function retrieveHybridSources(
     //   - ai_knowledge_chunks: status = 'active' only, current workspace_id only
     //   - Vector phase below applies the same workspace_id + status='active' filters
     //   - No cross-workspace data, no pending/rejected learning candidates,
-    //     no draft/unpublished KB, no disabled Q&A, no deleted/paused/failed sources.
+    //     no draft/unpublished KB, no disabled Q&A, no paused/deleted sources.
 
-    // Q&A — enabled only, workspace-scoped
-    const { data: qna } = await sb
-      .from('ai_agent_qna')
-      .select('id, question, answer, locale')
-      .eq('workspace_id', input.workspaceId)
-      .eq('enabled', true)
-      .limit(200);
-    for (const q of qna || []) {
+    // Each kind is searched whole, in the database (knowledgeSearch.ts).
+    const [qna, arts, chunks] = await Promise.all([
+      // Q&A — enabled only, workspace-scoped
+      matchingQna(sb, input.workspaceId, passageQuery),
+      // KB articles — published only, workspace-scoped, not locked by the plan
+      matchingArticles(sb, input.workspaceId, passageQuery, kbLock),
+      // Chunk-level keyword (covers business_profile, learned_qna, web_page, file)
+      // Active chunks only, workspace-scoped. Inactive/deleted chunks excluded.
+      matchingChunks(sb, input.workspaceId, passageQuery),
+    ]);
+    for (const q of qna) {
       const score = Math.max(
-        keywordScore(queryForKeyword, q.question) * 1.4,
-        keywordScore(queryForKeyword, q.answer) * 0.6,
+        keywordScore(passageQuery, q.question) * 1.4,
+        keywordScore(passageQuery, q.answer) * 0.6,
       );
       if (score <= 0) continue;
       upsert({
@@ -417,24 +470,16 @@ export async function retrieveHybridSources(
         metadata: {},
         keywordScore: Math.min(1, score),
         vectorScore: 0,
+        textRank: Infinity,
       });
     }
 
-    // KB articles — published only, workspace-scoped, not locked by the plan
-    const { data: arts } = await applyKbUnlockedFilter(
-      sb
-        .from('knowledge_base_articles')
-        .select('id, slug, locale, title, excerpt, content')
-        .eq('workspace_id', input.workspaceId)
-        .eq('status', 'published')
-        .eq('used_by_ai', true),
-      kbLock,
-    ).limit(150);
-    for (const a of arts || []) {
+    for (const a of arts) {
       const score = Math.max(
-        keywordScore(queryForKeyword, a.title) * 1.2,
-        keywordScore(queryForKeyword, a.excerpt || '') * 0.8,
-        keywordScore(queryForKeyword, ((a.content || '') as string).slice(0, 4000)) * 0.6,
+        keywordScore(passageQuery, a.title) * 1.2,
+        keywordScore(passageQuery, a.excerpt || '') * 0.8,
+        // The whole article, so its words count wherever they are.
+        keywordScore(passageQuery, (a.content as string) || '') * 0.6,
       );
       if (score <= 0) continue;
       upsert({
@@ -446,26 +491,21 @@ export async function retrieveHybridSources(
         content: (a.content as string) || '',
         excerpt: (a.excerpt as string) || null,
         locale: (a.locale as string) || null,
-        source_url: a.slug ? `/help/${a.slug}` : null,
+        source_url: helpArticlePath(a),
         slug: (a.slug as string) || null,
         metadata: {},
         keywordScore: Math.min(1, score),
         vectorScore: 0,
+        // Any indexed chunk of it says better which part answers.
+        textRank: -1,
+        article: { title: (a.title as string) || null, content: (a.content as string) || null },
       });
     }
 
-    // Chunk-level keyword (covers business_profile, learned_qna, web_page, file)
-    // Active chunks only, workspace-scoped. Inactive/deleted chunks excluded.
-    const { data: chunks } = await sb
-      .from('ai_knowledge_chunks')
-      .select('id, source_type, source_id, title, content, locale, source_url, metadata')
-      .eq('workspace_id', input.workspaceId)
-      .eq('status', 'active')
-      .limit(500);
-    for (const c of chunks || []) {
+    for (const c of chunks) {
       const score = Math.max(
-        keywordScore(queryForKeyword, c.title || '') * 1.2,
-        keywordScore(queryForKeyword, ((c.content || '') as string).slice(0, 4000)) * 0.7,
+        keywordScore(passageQuery, c.title || '') * 1.2,
+        keywordScore(passageQuery, (c.content as string) || '') * 0.7,
       );
       if (score <= 0) continue;
       upsert({
@@ -482,6 +522,7 @@ export async function retrieveHybridSources(
         metadata: (c.metadata as Record<string, unknown> | null) || {},
         keywordScore: Math.min(1, score),
         vectorScore: 0,
+        textRank: chunkRank((c.content as string) || ''),
       });
     }
 
@@ -499,37 +540,8 @@ export async function retrieveHybridSources(
     if (isUsableEmbeddingProvider(embedder) && queryForVector) {
       const vec = (await embedder.embedTexts([queryForVector], { runCtx: input.runCtx ?? null }))[0];
       if (vec && vec.length) {
-        const sqlVec = vectorToSql(vec);
-        // Use raw RPC-style query via .select with order by embedding distance.
-        // supabase-js doesn't support custom operators in order directly, so we
-        // call a parameterised SQL via .rpc-free fallback: use .select and
-        // .order on the computed distance via Postgres function. Easiest path:
-        // use a temporary RPC if present, else fall back to a simple subset
-        // with a computed expression.
-        const { data: vecRows, error } = await sb
-          .from('ai_knowledge_chunks')
-          .select('id, source_type, source_id, title, content, locale, source_url, metadata, embedding')
-          .eq('workspace_id', input.workspaceId)
-          .eq('status', 'active')
-          .not('embedding', 'is', null)
-          // Order by cosine distance via raw expression — supported by PostgREST 11+.
-          // Fallback: if the .order with 'embedding <=> ...' is unsupported,
-          // we just sort client-side below.
-          .limit(500);
-        if (error) throw new Error(error.message);
-
-        // Compute cosine similarity client-side (we already capped at 500).
-        const scored = (vecRows || [])
-          .map((r: { embedding: unknown } & Record<string, unknown>) => {
-            const emb = parseVector(r.embedding);
-            const sim = emb ? cosine(vec, emb) : 0;
-            return { row: r, sim };
-          })
-          .filter((s) => s.sim > 0)
-          .sort((a, b) => b.sim - a.sim)
-          .slice(0, 20);
-
-        for (const { row, sim } of scored) {
+        for (const row of await nearestChunks(sb, input.workspaceId, vec)) {
+          const sim = Math.min(1, row.similarity);
           upsert({
             key: `${row.source_type}:${row.source_id}`,
             source_type: row.source_type as HybridSourceKind,
@@ -543,7 +555,8 @@ export async function retrieveHybridSources(
             slug: null,
             metadata: (row.metadata as Record<string, unknown> | null) || {},
             keywordScore: 0,
-            vectorScore: Math.min(1, sim),
+            vectorScore: sim,
+            textRank: chunkRank((row.content as string) || '', sim),
           });
         }
         result.vectorUsed = true;
@@ -555,6 +568,9 @@ export async function retrieveHybridSources(
   }
 
   result.hybridUsed = result.keywordUsed && result.vectorUsed;
+
+  /** The page of each article that may answer, as it is now (an indexed one keeps the slug it was indexed with). */
+  const articlePages = new Map<string, { slug?: string | null; locale?: string | null }>();
 
   // ── 2.5) Defense-in-depth eligibility filter (E5 / Pass 3) ───────────
   // Even if a chunk is status='active', re-verify the parent row is still
@@ -623,13 +639,16 @@ export async function retrieveHybridSources(
     if (idsByKind['kb_article']?.size) {
       const { data } = await sb
         .from('knowledge_base_articles')
-        .select('id, workspace_id, status, used_by_ai, created_at')
+        .select('id, workspace_id, status, used_by_ai, created_at, slug, locale')
         .in('id', Array.from(idsByKind['kb_article']));
       const own = (data || []).filter((r) => r.workspace_id === input.workspaceId);
       lockedKb = lockedKbIdsOf(kbLock, own as Array<{ id: string; created_at: string | null }>);
       for (const r of data || []) {
         if (r.workspace_id !== input.workspaceId) { crossWorkspaceKb.add(r.id as string); continue; }
-        if (isKbArticleSourceAllowed(r, input.workspaceId, lockedKb)) eligibleKb.add(r.id as string);
+        if (isKbArticleSourceAllowed(r, input.workspaceId, lockedKb)) {
+          eligibleKb.add(r.id as string);
+          articlePages.set(r.id as string, r);
+        }
       }
     }
     if (idsByKind['learned_qna']?.size) {
@@ -662,7 +681,8 @@ export async function retrieveHybridSources(
           activeParentBySrc.set(r.id as string, 'website');
         }
       }
-      // A web_page chunk is eligible iff its derived parent website is active.
+      // A web_page chunk is eligible iff its derived parent website may answer
+      // (active, syncing or failed; never paused or deleted: sourcePolicy.ts).
       for (const [chunkSrcId, parent] of webPageChunkParent.entries()) {
         if (activeParentBySrc.get(parent) === 'website') eligibleWebPages.add(chunkSrcId);
       }
@@ -712,6 +732,9 @@ export async function retrieveHybridSources(
 
   // ── 3) Score & rank ───────────────────────────────────────────────────
   const merged = Array.from(aggregated.values());
+  // Without the vector phase the best score would be 0.60, below what
+  // answerStrategy.ts asks of an exact Q&A: the words stand in for it.
+  const keywordWeight = result.vectorUsed ? KEYWORD_WEIGHT : KEYWORD_WEIGHT + VECTOR_WEIGHT;
   for (const m of merged) {
     const prio = SOURCE_PRIORITY[m.source_type] ?? 0.5;
     const lb = localeBonus(m.locale, input.responseLanguage, input.inputLanguage);
@@ -721,17 +744,24 @@ export async function retrieveHybridSources(
       slug: m.slug,
       source_url: m.source_url,
     });
+    // A page of the visitor's site found by its words or its meaning has the
+    // same nearness as one read above.
+    if (canonical && m.source_type === 'web_page' && !pageBoosts.has(m.key)) {
+      const nearness = pageNearness(canonical, m.source_url);
+      if (nearness > 0) pageBoosts.set(m.key, nearness);
+    }
     const pageBoost = pageBoosts.get(m.key) || 0;
     const final =
-      (m.keywordScore * 0.32)
-      + (m.vectorScore * 0.40)
+      (m.keywordScore * keywordWeight)
+      + (m.vectorScore * VECTOR_WEIGHT)
       + (prio * 0.10)
       + (lb * 0.05)
       + (boosts.topic * 0.08)
       + (boosts.url * 0.05)
-      // E2C — page-aware URL boost. Exact page match dominates the ranking.
-      + (pageBoost * 0.55);
+      // E2C — page-aware URL boost.
+      + (pageBoost * PAGE_WEIGHT);
     m.finalScore = final;
+    m.pageShare = pageBoost * PAGE_WEIGHT;
     m.topicBoost = boosts.topic;
     m.urlBoost = Math.max(boosts.url, pageBoost);
     m.localeBonus = lb;
@@ -756,7 +786,12 @@ export async function retrieveHybridSources(
   );
   const diversityDebug = diversified.debug;
 
+  // An article is linked by the address its page has now, or not at all.
+  const helpOrigin = diversified.selected.some((m) => m.source_type === 'kb_article')
+    ? await helpCenterOrigin(config, input.workspaceId)
+    : null;
   const top = diversified.selected.map((m) => {
+    if (m.article) m.content = articlePassage(m.article, passageQuery, m.matchedChunk) || m.content;
     const isFile = m.source_type === 'file';
     return {
       id: m.id,
@@ -768,7 +803,9 @@ export async function retrieveHybridSources(
       excerpt: m.excerpt,
       locale: m.locale,
       // Files MUST NEVER expose any URL (storage_path/storage_url/signed_url).
-      source_url: isFile ? null : (m.source_url || null),
+      source_url: isFile ? null
+        : m.source_type === 'kb_article' ? helpArticleAddress(helpOrigin, articlePages.get(m.source_id) ?? m)
+        : (m.source_url || null),
       slug: m.slug,
       score: Number(m.finalScore.toFixed(4)),
       keyword_score: Number(m.keywordScore.toFixed(4)),
@@ -776,6 +813,7 @@ export async function retrieveHybridSources(
       final_score: Number(m.finalScore.toFixed(4)),
       topic_boost: Number((m.topicBoost || 0).toFixed(4)),
       url_boost: Number((m.urlBoost || 0).toFixed(4)),
+      page_share: Number((m.pageShare || 0).toFixed(4)),
       locale_bonus: Number((m.localeBonus || 0).toFixed(4)),
       source_priority: Number((m.sourcePriority || 0).toFixed(4)),
       metadata: sanitizeChunkMetadata(m.metadata),
@@ -816,9 +854,10 @@ export async function retrieveHybridSources(
       page_url_boost_applied: pageDebug.page_url_boost_applied,
       page_matched_source_ids: pageDebug.page_matched_source_ids,
     },
+    // With `execution.vector_used` false the keyword weight is the sum of both.
     ranking_weights: {
-      keyword_weight: 0.32,
-      vector_weight: 0.40,
+      keyword_weight: KEYWORD_WEIGHT,
+      vector_weight: VECTOR_WEIGHT,
       source_priority_weight: 0.10,
       locale_bonus_weight: 0.05,
       topic_boost_weight: 0.08,
@@ -853,38 +892,6 @@ export async function retrieveHybridSources(
     excluded_sources_summary: excludedSummary,
   };
   return result;
-}
-
-/**
- * pgvector returns embeddings either as JSON array (number[]) or as text
- * "[0.1,0.2,...]". Handle both.
- */
-function parseVector(v: unknown): number[] | null {
-  if (!v) return null;
-  if (Array.isArray(v)) return v.map((n) => Number(n));
-  if (typeof v === 'string') {
-    try {
-      const arr = JSON.parse(v);
-      if (Array.isArray(arr)) return arr.map((n) => Number(n));
-    } catch {
-      const trimmed = v.replace(/^\[|\]$/g, '');
-      return trimmed.split(',').map((n) => Number(n));
-    }
-  }
-  return null;
-}
-
-function cosine(a: number[], b: number[]): number {
-  const len = Math.min(a.length, b.length);
-  if (!len) return 0;
-  let dot = 0, na = 0, nb = 0;
-  for (let i = 0; i < len; i++) {
-    dot += a[i] * b[i];
-    na += a[i] * a[i];
-    nb += b[i] * b[i];
-  }
-  if (!na || !nb) return 0;
-  return dot / (Math.sqrt(na) * Math.sqrt(nb));
 }
 
 /**

@@ -49,11 +49,13 @@ import {
   type ReactNode,
 } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
-import { resolveClientRealtimeProvider } from '@/realtime';
+import { keepSubscribed } from '@/realtime/keepSubscribed';
 import { usePlanAccess } from '@/hooks/useEntitlements';
-import type { RealtimeSubscription } from '@/realtime';
+import { colleaguesQueueVisible } from '@/lib/planAccess';
+import { TEAM_MESSAGE_EVENT } from '@/features/notifications/teamChatAlert';
 import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
+import { beforeSignOut } from '@/features/auth/beforeSignOut';
 import {
   teamCallsApi,
   TeamCallApiError,
@@ -148,10 +150,11 @@ export function TeamCallProvider({
   const { t } = useTranslation();
   // Read without useQueryClient: a shell without a query client still rings.
   const queryClient = useContext(QueryClientContext);
-  // Nothing can ring a member of a workspace whose plan has no colleague
-  // calls, so its tabs do not listen (a call already on is followed by its
-  // own reads, whatever the plan says now).
-  const listen = usePlanAccess(workspaceId).feature('team_calls');
+  // The member's own channel carries the calls and the team chat: a tab of a
+  // workspace whose plan has neither does not listen (a call already on is
+  // followed by its own reads, whatever the plan says now).
+  const plan = usePlanAccess(workspaceId);
+  const listen = plan.feature('team_calls') || colleaguesQueueVisible(plan);
   const [session, setSessionState] = useState<TeamCallSession | null>(null);
   const sessionRef = useRef<TeamCallSession | null>(null);
   /** Calls this tab has finished with (declined, hung up, another tab's own call): their events change nothing. */
@@ -164,6 +167,8 @@ export function TeamCallProvider({
    * not wait for the next read.
    */
   const earlyRangRef = useRef<Map<string, string>>(new Map());
+  /** A colleague's ring heard while this tab was placing a call: rung if the placement is refused. */
+  const heldRingRef = useRef<string | null>(null);
   /** One missed-call toast per call across this member's tabs (missedCallOnce.ts). */
   const missedOnceRef = useRef<MissedCallOnce | null>(null);
   /** Calls this tab has said `rang` for (once per call per tab). */
@@ -176,6 +181,8 @@ export function TeamCallProvider({
   const [rangPending, setRangPending] = useState<string | null>(null);
   /** A hang-up asked for while this tab's answer was in flight. */
   const hangUpAfterAnswerRef = useRef(false);
+  /** This tab's placement or answer still on its way to the server. */
+  const inFlightRef = useRef<Promise<void> | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
 
@@ -305,13 +312,17 @@ export function TeamCallProvider({
 
   /** A ring announced on the member's channel: confirmed before anything rings. */
   const consider = useCallback(async (callId: string, state: string) => {
+    const isBusy = () => {
+      const s = sessionRef.current;
+      if (s?.phase === 'placing') heldRingRef.current = callId;
+      return !!s && s.phase !== 'ended';
+    };
     // The event comes once: a read that fails (a blip, a deploy's 503) is
     // tried again a little later, or this tab would never ring for it. A
     // 404 is final: not this member's call.
     let call: TeamCall | null = null;
     for (let attempt = 0; !call; attempt += 1) {
-      const busy = sessionRef.current && sessionRef.current.phase !== 'ended';
-      if (busy || doneRef.current.has(callId)) return;
+      if (isBusy() || doneRef.current.has(callId)) return;
       try {
         call = await teamCallsApi.get(callId);
       } catch (err) {
@@ -328,8 +339,7 @@ export function TeamCallProvider({
     if (call.state === 'ringing') {
       // The server's word on whether it still rings (a read past its end
       // marks it missed), never this computer's clock.
-      const current = sessionRef.current;
-      if (current && current.phase !== 'ended') return;
+      if (isBusy()) return;
       setSession({
         key: nextKey(),
         call,
@@ -354,9 +364,11 @@ export function TeamCallProvider({
     if (payload?.kind === 'team_message') {
       // The team chat changed for this member (a call's line included): its
       // list and threads (useTeamChat.ts) read again now.
-      if (!workspaceId || payload.workspace_id !== workspaceId || !queryClient) return;
-      void queryClient.invalidateQueries({ queryKey: ['team-chat', 'colleagues', workspaceId] });
-      void queryClient.invalidateQueries({ queryKey: ['team-chat', 'thread', workspaceId] });
+      if (!workspaceId || payload.workspace_id !== workspaceId) return;
+      void queryClient?.invalidateQueries({ queryKey: ['team-chat', 'colleagues', workspaceId] });
+      void queryClient?.invalidateQueries({ queryKey: ['team-chat', 'thread', workspaceId] });
+      // Who wrote is told on every page (features/notifications/teamChatAlert.ts).
+      window.dispatchEvent(new CustomEvent(TEAM_MESSAGE_EVENT, { detail: payload }));
       return;
     }
     if (!payload || payload.kind !== 'team_call') return;
@@ -390,71 +402,23 @@ export function TeamCallProvider({
   // ─── The listener: the member's own channel, on the shared connection ───
   useEffect(() => {
     if (!workspaceId || !userId || !listen) return;
-    let disposed = false;
-    let sub: RealtimeSubscription | null = null;
-    let joining = false;
-    let attempt = 0;
-    let retry: ReturnType<typeof setTimeout> | null = null;
     const channel = `ws:${workspaceId}:user:${userId}`;
-
-    const scheduleRetry = () => {
-      if (disposed || retry) return;
-      const delay = Math.min(30_000, 2_000 * 2 ** Math.min(attempt, 4));
-      attempt += 1;
-      retry = setTimeout(() => { retry = null; void join(); }, delay);
-    };
-    const join = async () => {
-      if (disposed || sub || joining) return;
-      joining = true;
-      try {
-        const provider = await resolveClientRealtimeProvider(workspaceId);
-        if (disposed) return;
-        // Polling / disabled: nothing to listen to; a call this member places
-        // is still followed by its own reads.
-        if (provider.vendor === 'polling' || provider.vendor === 'disabled') return;
-        // A subscribe that fails on its way (no token yet, the socket not
-        // open) still answers with a handle, after it said so: that handle
-        // never hears a ring and, once kept, nothing joins again (join()
-        // sees a handle). It is dropped and the join tried again instead.
-        let answered = false;
-        let failedOnTheWay = false;
-        const s = await provider.subscribe(channel, {
-          onEvent: (payload) => onEventRef.current(payload as unknown as TeamCallEvent),
-          onStatus: (status) => {
-            if (disposed) return;
-            if (status === 'open') { attempt = 0; failedOnTheWay = false; return; }
-            if (status === 'error' || status === 'closed') {
-              if (!answered) { failedOnTheWay = true; return; }
-              // As the presence channel does: drop the handle and join again.
-              const old = sub;
-              sub = null;
-              try { old?.unsubscribe(); } catch { /* ignore */ }
-              scheduleRetry();
-            }
-          },
-        });
-        answered = true;
-        if (disposed) { s.unsubscribe(); return; }
-        if (failedOnTheWay) {
-          try { s.unsubscribe(); } catch { /* ignore */ }
-          scheduleRetry();
-          return;
+    // Polling / disabled: nothing to listen to; a call this member places is
+    // still followed by its own reads.
+    let wasDown = false;
+    return keepSubscribed(workspaceId, channel, {
+      onEvent: (payload) => onEventRef.current(payload as unknown as TeamCallEvent),
+      onStatus: (status) => {
+        if (status === 'closed' || status === 'error') {
+          wasDown = true;
+        } else if (status === 'open' && wasDown) {
+          // What colleagues wrote while the connection was down.
+          wasDown = false;
+          void queryClient?.invalidateQueries({ queryKey: ['team-chat', 'colleagues', workspaceId] });
         }
-        sub = s;
-      } catch {
-        scheduleRetry();
-      } finally {
-        joining = false;
-      }
-    };
-    void join();
-    return () => {
-      disposed = true;
-      if (retry) clearTimeout(retry);
-      try { sub?.unsubscribe(); } catch { /* ignore */ }
-      sub = null;
-    };
-  }, [workspaceId, userId, listen]);
+      },
+    }, { vendors: ['centrifugo', 'supabase'] });
+  }, [workspaceId, userId, listen, queryClient]);
 
   // ─── Reads while a call rings or is on ───
   const phase = session?.phase;
@@ -594,6 +558,15 @@ export function TeamCallProvider({
     return () => clearTimeout(id);
   }, [phase, sessionKey, setSession]);
 
+  // ─── The browser asks before the page of a call placed or on is left ───
+  const leavingEndsIt = !!phase && phase !== 'incoming' && phase !== 'ended';
+  useEffect(() => {
+    if (!leavingEndsIt) return;
+    const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [leavingEndsIt]);
+
   // ─── Leaving the page ends this tab's call (the webhook would, later) ───
   useEffect(() => {
     if (!callId) return;
@@ -603,12 +576,6 @@ export function TeamCallProvider({
     window.addEventListener('pagehide', onExit);
     return () => window.removeEventListener('pagehide', onExit);
   }, [callId, phase]);
-
-  // Signing out or leaving the workspace: nothing keeps ringing.
-  useEffect(() => () => {
-    stopRingtone('unmount');
-    stopTeamRingback('unmount');
-  }, []);
 
   // ─── The caller's ringback: only once the callee's phone or tab rang ───
   // Until a phone or a tab of the callee says it rang (`rang_at`), the
@@ -621,11 +588,12 @@ export function TeamCallProvider({
   }, [callerRinging]);
 
   // ─── Actions ───
-  const placeCall = useCallback(async (input: { workspaceId: string; peer: TeamCallPeer; channel: TeamCallChannel }) => {
+  const place = useCallback(async (input: { workspaceId: string; peer: TeamCallPeer; channel: TeamCallChannel }) => {
     const current = sessionRef.current;
     if (current && current.phase !== 'ended') return;
     askNotificationPermissionOnce();
     const key = nextKey();
+    heldRingRef.current = null;
     setSession({
       key,
       call: null,
@@ -650,7 +618,7 @@ export function TeamCallProvider({
       if (!s || s.key !== key) {
         // Hung up while it was being placed.
         doneRef.current.add(call.id);
-        void teamCallsApi.hangup(call.id).catch(() => { /* the ring times out */ });
+        await teamCallsApi.hangup(call.id).catch(() => { /* the ring times out */ });
         return;
       }
       const peer = call.peer?.name || call.peer?.avatar_url ? call.peer : input.peer;
@@ -662,12 +630,20 @@ export function TeamCallProvider({
       stopTeamRingback('place_failed');
       const s = sessionRef.current;
       if (s && s.key === key) setSession(null);
+      // The ring heard meanwhile rings now. A refusal because of that very
+      // ring needs no words; any other reason is still said.
+      const held = heldRingRef.current;
+      heldRingRef.current = null;
+      if (held) await consider(held, 'ringing');
+      const now = sessionRef.current;
+      if (err instanceof TeamCallApiError && err.code === 'caller_busy'
+        && held && now?.call?.id === held && now.phase === 'incoming') return;
       const name = peerDisplayName(input.peer, fallbackName());
       toast.error(tRef.current(teamCallErrorKey(err), { name }));
     }
-  }, [apply, setSession, fallbackName]);
+  }, [apply, consider, setSession, fallbackName]);
 
-  const answer = useCallback(async (withCamera: boolean) => {
+  const accept = useCallback(async (withCamera: boolean) => {
     const s = sessionRef.current;
     if (!s || s.phase !== 'incoming' || !s.call) return;
     const callId = s.call.id;
@@ -719,7 +695,7 @@ export function TeamCallProvider({
       // The member hung up while the answer was in flight, and this tab won.
       hangUpAfterAnswerRef.current = false;
       finish(current, call, null);
-      void teamCallsApi.hangup(callId).catch(() => { /* the room check ends it */ });
+      await teamCallsApi.hangup(callId).catch(() => { /* the room check ends it */ });
       return;
     }
     setSession({ ...current, call, phase: 'connecting' });
@@ -759,6 +735,40 @@ export function TeamCallProvider({
     } catch { /* idempotent; the webhook or the room check ends it */ }
   }, [decline, finish, setSession, silence]);
 
+  const placeCall = useCallback((input: Parameters<typeof place>[0]) => {
+    const placing = place(input);
+    inFlightRef.current = placing;
+    return placing;
+  }, [place]);
+
+  const answer = useCallback((withCamera: boolean) => {
+    const answering = accept(withCamera);
+    inFlightRef.current = answering;
+    return answering;
+  }, [accept]);
+
+  // ─── Leaving the panel (signing out, or a page outside it) ───
+  // The page itself stays, so no pagehide comes: this tab's call is hung up
+  // here, one still being placed or answered as soon as the server says it
+  // is. A ring here is left to the member's other tabs and phones. A sign-out
+  // waits for it, because the hang-up needs the session (beforeSignOut.ts).
+  const leaveRef = useRef<() => Promise<void>>(async () => undefined);
+  leaveRef.current = async () => {
+    const s = sessionRef.current;
+    if (s && s.phase !== 'incoming' && s.phase !== 'ended') await hangUp();
+    // Also one the member hung up while it was being placed.
+    await inFlightRef.current;
+  };
+  useEffect(() => {
+    const off = beforeSignOut(() => leaveRef.current());
+    return () => {
+      off();
+      stopRingtone('unmount');
+      stopTeamRingback('unmount');
+      void leaveRef.current();
+    };
+  }, []);
+
   const markJoined = useCallback(() => {
     const s = sessionRef.current;
     if (s && s.phase === 'connecting') patch(s.key, { phase: 'active' });
@@ -773,6 +783,13 @@ export function TeamCallProvider({
     try {
       await teamCallsApi.hangup(id);
     } catch { /* the room check ends it */ }
+  }, [finish]);
+
+  const removedFromRoom = useCallback(() => {
+    // Their place in the workspace may be gone with it, and the realtime
+    // channel too: the room is the first to say so.
+    const s = sessionRef.current;
+    if (s?.phase === 'connecting' || s?.phase === 'active') finish(s, s.call, { key: 'teamCall.ended' });
   }, [finish]);
 
   const dismiss = useCallback(() => {
@@ -801,9 +818,10 @@ export function TeamCallProvider({
     hangUp,
     markJoined,
     failJoin,
+    removedFromRoom,
     dismiss,
     ringShown,
-  }), [session, placeCall, answer, decline, hangUp, markJoined, failJoin, dismiss, ringShown]);
+  }), [session, placeCall, answer, decline, hangUp, markJoined, failJoin, removedFromRoom, dismiss, ringShown]);
 
   return (
     <TeamCallContext.Provider value={value}>

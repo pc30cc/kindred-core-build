@@ -8,37 +8,39 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import { Loader2, Sparkles, TrendingUp, ThumbsUp, ThumbsDown, MessageSquare, ArrowUpRight } from 'lucide-react';
+import { Loader2, Sparkles, TrendingUp, ThumbsUp, ThumbsDown, MessageSquare, ArrowUpRight, type LucideIcon } from 'lucide-react';
 import { toast } from '@/lib/toast';
-import { useTranslation } from '@/i18n';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 export default function OperatorAssistPage() {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const wsPath = useWorkspacePath();
   const wsId = workspace?.id;
-  const { data, isLoading } = useAiAgentSettings(wsId);
+  const { data, isLoading, isError, refetch } = useAiAgentSettings(wsId);
   const update = useUpdateAiAgentSettings(wsId);
   const { t, dir } = useTranslation();
   const tr = (k: string, fb: string) => {
-    const v = t(`aiAgent.operatorAssist.${k}` as any);
+    const v = t(`aiAgent.operatorAssist.${k}` as TranslationKey);
     return !v || v === `aiAgent.operatorAssist.${k}` ? fb : v;
   };
 
   const [enabled, setEnabled] = useState(false);
-  const [allowInsert, setAllowInsert] = useState(true);
-  const [allowRegen, setAllowRegen] = useState(true);
   const [showSources, setShowSources] = useState(true);
 
   useEffect(() => {
-    const s = data?.settings as any;
+    const s = data?.settings;
     if (!s) return;
-    setEnabled(s.mode === 'suggest_only' || s.allow_suggestions_after_takeover === true || s.show_sources_to_operator === true);
-    setAllowInsert(true);
-    setAllowRegen(true);
+    setEnabled(s.allow_suggestions_after_takeover !== false);
     setShowSources(!!s.show_sources_to_operator);
   }, [data]);
+  const stored = data?.settings;
+  useUnsavedChanges(!!stored
+    && (enabled !== (stored.allow_suggestions_after_takeover !== false) || showSources !== !!stored.show_sources_to_operator));
 
   const analytics = useQuery({
     queryKey: ['assist-analytics', wsId],
@@ -51,15 +53,18 @@ export default function OperatorAssistPage() {
     return <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
 
+  // Never the defaults in place of settings that were not read: a save would store them.
+  if (isError && !data) return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={refetch} />;
+
   const onSave = async () => {
     try {
       await update.mutateAsync({
         show_sources_to_operator: showSources,
         allow_suggestions_after_takeover: enabled,
-      } as any);
+      });
       toast.success(tr('saved', 'Operator Assist saved'));
-    } catch (e: any) {
-      toast.error(e?.message || tr('saveFailed', 'Save failed'));
+    } catch (e) {
+      toast.error(readableError(e, tr('saveFailed', 'Save failed')));
     }
   };
 
@@ -80,8 +85,6 @@ export default function OperatorAssistPage() {
         </CardHeader>
         <CardContent className="space-y-2">
           <Row label={tr('row.enable', 'Enable Operator Assist')} value={enabled} onChange={setEnabled} />
-          <Row label={tr('row.insert', 'Allow agents to insert suggestions')} value={allowInsert} onChange={setAllowInsert} />
-          <Row label={tr('row.regen', 'Allow agents to regenerate suggestions')} value={allowRegen} onChange={setAllowRegen} />
           <Row label={tr('row.sources', 'Show source used for suggestion')} value={showSources} onChange={setShowSources} />
           <div className="flex justify-end pt-3">
             <Button onClick={onSave} disabled={update.isPending} size="lg" className="shadow-lg shadow-primary/20">
@@ -110,6 +113,8 @@ export default function OperatorAssistPage() {
         <CardContent>
           {analytics.isLoading ? (
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          ) : analytics.isError && !analytics.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => analytics.refetch()} />
           ) : sum ? (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <Stat icon={MessageSquare} tone="bg-primary/10 text-primary ring-primary/20" label={tr('stat.suggestions', 'Suggestions')} value={String(sum.total_suggestions || 0)} />
@@ -135,7 +140,7 @@ function Row({ label, value, onChange }: { label: string; value: boolean; onChan
   );
 }
 
-function Stat({ label, value, icon: Icon, tone }: { label: string; value: string; icon: any; tone: string }) {
+function Stat({ label, value, icon: Icon, tone }: { label: string; value: string; icon: LucideIcon; tone: string }) {
   return (
     <Card className="border-border/60 hover:shadow-md transition-all hover:-translate-y-0.5">
       <CardContent className="p-4">

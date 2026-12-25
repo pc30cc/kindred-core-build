@@ -38,22 +38,47 @@ workspace_ai_wallets
    volatile fields (`requestId`, `attempt`, `timestamp`, `traceId`, …) removed,
    so a retry does not fork a new run and a different prompt cannot hide behind
    an old key.
+   **One press is one operation.** Everything a person asks for anew has a key
+   of its own: "AI reply now" carries the request's `idempotencyKey` (else a
+   random id) in the key and the payload, operator assist and Say-now a random
+   id, an indexing job a random id per job. A network retry of the same press
+   returns the stored answer (`ai_agent_reply_now_claims`) and is charged once.
+   **ENFORCED: a run pays for work only while it is open** (`RUNNING` or
+   `USAGE_RECORDED`) with an `ACTIVE` reservation above 0. `beginAiRun` checks
+   that on every run it gets back (`runFunding`): a finished run, a refused one
+   (nothing could be reserved) or one opened while billing was not enforced is
+   not resumed; the work gets a new run (`<key>#<uuid>`) with its own balance
+   check, reservation and settlement. A refused run is closed at once
+   (`FAILED`, `ai_allowance_exhausted`).
 2. **Usage events are immutable.** `ai_ingest_usage_event` takes an advisory lock
    on `(step, component, event key)`, then:
    - identical payload → `NOOP`;
    - different payload → row inserted into `ai_usage_event_conflicts`, run marked
      `UNRESOLVED / INGESTION_CONFLICT`, historical values untouched;
    - new key → `INSERTED`.
+   A step whose write fails after the provider answered is written once more;
+   when that fails too, nothing is charged for it and the run is marked
+   `UNRESOLVED / usage_not_recorded` (Super Admin → AI billing), with its id in
+   the error log.
    `UPDATE`/`DELETE` on usage events and on both ledger tables is blocked by the
    `ai_billing_block_mutation()` trigger.
 3. **Atomic settlement.** `ai_settle_run` charges, allocates per lot, writes the
    ledger entry and closes the reservation in one transaction, keyed by
    `settle:<runId>` in `ai_billing_commands`; a replay returns the first result.
+   A `SETTLED` run stays `SETTLED`: later usage, a second settlement or a late
+   failure never reopen it, and a settlement that answers `replayed` puts the
+   status back. A settlement is final, so it is never made from totals that
+   could not be read: the run waits for recovery instead.
 4. **Reservation → settlement, never a double charge.** In `ENFORCED` mode a run
    reserves an estimate before the first billable step (sized from the route's
    first priced model), tops it up before a failover attempt
    (`ensureBudgetForAttempt` → `ensureBudgetForNextStep`, in customer-charge
-   IRR), and the reservation is consumed by settlement.
+   IRR), and the reservation is consumed by settlement. The charge leaves the
+   lot and its hold once and only the unused rest is released, so a lot's
+   `reserved_amount` is always the sum its open reservations hold (415b).
+   Credit whose time ends under a hold stays until the last hold is gone; what
+   is left then expires with an `EXPIRATION` entry, as in `ai_expire_lots`, so
+   the ledger adds up to the balance.
 5. **Refund routing is deterministic.** Consumption from purchased balance
    refunds to purchased balance; consumption from a still-active plan allowance
    refunds to that allowance; if the original allowance already expired a
@@ -104,9 +129,17 @@ inside the one Run of the operation:
 - `METER_ONLY` (default, safe): usage is measured, priced and settled against
   the ledger, but a workspace is never denied.
 - `ENFORCED`: reservation is required before billable work. Missing pricing/FX
-  fails closed. On exhaustion the sell policy decides:
-  `CAP_AND_ABSORB` (platform absorbs the overage, recorded in
-  `platform_absorbed_amount`) or `HALT_BILLABLE_EXECUTION`.
+  fails closed. A workspace with no credit left is always refused. When the
+  balance covers the work only in part, the sell policy decides:
+  `CAP_AND_ABSORB` (the default: the work runs and the platform absorbs the
+  overage, recorded in `platform_absorbed_amount`) or
+  `HALT_BILLABLE_EXECUTION`: a run whose estimate cannot be reserved in full
+  does not start, and every completion of a run is funded before it is called
+  (`ai_allowance_exhausted` otherwise).
+
+No stored mode is `METER_ONLY`. A mode that cannot be read is not: the last
+value known counts, else `ENFORCED`, and the next call reads again. Nor is a
+workspace's own multiplier replaced by the GLOBAL one when it cannot be read.
 
 ## Server wiring
 
@@ -117,11 +150,20 @@ inside the one Run of the operation:
 - `server/services/ai-billing/runContext.ts` — begin / record / budget-guard /
   settle / fail.
 - `server/services/ai-billing/recovery.ts` — bounded recovery worker: expires
-  stale reservations, settles stuck runs, closes orphans, expires lots, and
-  promotes `ESTIMATED/UNRESOLVED` to `RECONCILED` **only** when authoritative
-  provider usage exists and no ingestion conflict is open.
+  stale reservations, settles stuck runs, closes orphans (one that recorded
+  usage is settled instead) and expires lots. A row is closed only once the
+  credit it held was given back; every step reads the longest untouched rows
+  first, and one it cannot finish goes to the back. It promotes an
+  `UNRESOLVED` run to `RECONCILED` **only** when its ingestion conflict was
+  resolved and all its usage was counted by the provider and priced: a run
+  with an estimate (`ESTIMATED`) or a missing price (`billing_config_missing`)
+  keeps its label, since usage events never change.
 - `server/routes/aiBilling.ts` — workspace summary/history (final numbers only)
-  and super-admin pricing, runs, health, mode, credit and refund endpoints.
+  and super-admin pricing, runs, health, mode, credit and refund endpoints. A
+  typed amount, rate, price or multiplier that is not a positive number (a unit
+  price may be 0) answers 400 and writes nothing. Credit is only ever added by
+  hand (`ai_adjust_balance` raises `invalid_amount` for 0 or less, migration
+  381c); a deduction is not offered.
 
 ## Security
 

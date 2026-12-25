@@ -66,25 +66,26 @@ const NO_WORDS_NEEDED: Record<string, readonly string[]> = {
   'Stands beside `reason`, which is what the panel reads.': ['connect_failed'],
   'Between us and the plugin on the shop’s own site: the pairing handshake and signed requests.': [
     'already_used', 'bad_signature', 'body_too_large', 'clock_skew', 'empty_body', 'invalid_base_url', 'invalid_challenge',
-    'invalid_code', 'invalid_event_shape', 'invalid_json', 'invalid_provider', 'invalid_redirect', 'invalid_state',
+    'handshake_failed', 'invalid_code', 'invalid_event_shape', 'invalid_json', 'invalid_provider', 'invalid_redirect', 'invalid_state',
     'invalid_store', 'invalid_verifier', 'missing_signature_headers', 'not_authorized', 'store_already_connected', 'unknown_installation',
     'unsafe_origin',
   ],
   'What the AI is told when a customer asks about their own account or order.': [
     'account_permission_denied', 'identity_expired', 'identity_required', 'order_access_denied', 'order_not_found',
-    'store_contact_lookup_failed', 'variation_not_available',
+    'variation_not_available',
   ],
+  'Said to the visitor in the widget, or written to our log.': ['contact_update_failed', 'invalid_destination'],
   'Between the gateway, the worker, the provider and Core.': [
-    'access_denied', 'core_unreachable', 'edit_unsupported', 'gateway_not_configured', 'ingest_unavailable', 'invalid_operation',
+    'access_denied', 'core_unreachable', 'gateway_not_configured', 'ingest_unavailable', 'invalid_operation',
     'transport_error', 'unsupported_operation', 'unsupported_provider',
   ],
   'Why one file of a customer did not arrive: said in the conversation.': [
-    'attachment_row_insert_failed', 'attachment_row_not_finished', 'attachment_row_unreadable', 'file_too_large', 'host_not_allowed', 'invalid_url', 'mime_type_not_allowed',
-    'storage_mb_limit_reached', 'too_large', 'upload_failed',
+    'attachment_row_insert_failed', 'attachment_row_read_failed', 'attachment_row_refused', 'attachment_row_update_failed', 'file_too_large', 'host_not_allowed', 'invalid_url', 'mime_type_not_allowed',
+    'storage_mb', 'storage_mb_limit_reached', 'upload_failed',
   ],
   'Why an address may not be called: the store’s own code says it with words.': ['dns_failure'],
   'Not a refusal: how a store was chosen, what a delivery report changed, what an open Inbox is told.': [
-    'already_terminal', 'attachments_updated', 'contact_updated', 'not_failable', 'only_one', 'other_site', 'out_of_order', 'outbound_delivery_failed',
+    'already_terminal', 'contact_updated', 'not_failable', 'only_one', 'other_site', 'out_of_order', 'outbound_delivery_failed',
     'page_origin', 'switched_off',
   ],
 };

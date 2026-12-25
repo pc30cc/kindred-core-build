@@ -8,6 +8,7 @@
  * the logs read as one product rather than three.
  */
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
+import { isWorkspaceAdmin, useWorkspaceRole } from '@/hooks/useWorkspaceRole';
 import {
   useCallCenterCapabilities,
   useCallCenterOverview, useCallCenterSettings, useCallCenterQueue,
@@ -21,14 +22,17 @@ import {
   ArrowRight, Radio, Headphones, UserCheck, Timer, Flame, Video,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { useCallCenterMasterSwitch } from '@/features/calls/useCallCenterMasterSwitch';
 import { callbackStatusLabel } from '@/features/calls/callLabels';
 import { CallDuration } from '@/features/calls/CallDuration';
-import { formatTime } from '@/lib/date';
+import { formatTimeOrDay } from '@/lib/date';
+import { waitingSince } from '@/lib/call-center-api';
+import { pollState } from '@/lib/queryRetry';
+import { ReadPending } from '@/components/common/ReadPending';
 import {
-  EmptyState, LiveDot, MetricTile, Panel, SectionHeading, StatusChip, ToneBar,
+  EmptyState, LiveDot, MetricTile, Panel, PanelSkeleton, SectionHeading, StatusChip, ToneBar,
   TONE_DOT, TONE_TEXT, type Tone,
 } from '@/features/calls/callCenterUi';
 
@@ -55,7 +59,7 @@ function LevelStat({
 }) {
   return (
     <div data-level-stat className="min-w-0">
-      <div className="truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+      <div className="line-clamp-2 text-[11px] font-medium leading-tight text-muted-foreground">
         {label}
       </div>
       <div data-level-value className={cn('mt-1 text-xl font-semibold leading-none tabular-nums', TONE_TEXT[tone])}>
@@ -66,27 +70,43 @@ function LevelStat({
 }
 
 export default function CallCenterOverviewPage() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { workspace } = useActiveWorkspace();
-  const { data: overview } = useCallCenterOverview(workspace?.id);
-  const { data: settings } = useCallCenterSettings(workspace?.id);
-  const { data: queueData } = useCallCenterQueue(workspace?.id);
-  const { data: callsData } = useCallCenterCalls(workspace?.id);
-  const { data: callbacksData } = useCallCenterCallbacks(workspace?.id);
-  const { data: presenceData } = useCallCenterAgentPresence(workspace?.id);
+  const overviewRead = useCallCenterOverview(workspace?.id);
+  const settingsRead = useCallCenterSettings(workspace?.id);
+  const queueRead = useCallCenterQueue(workspace?.id);
+  const callsRead = useCallCenterCalls(workspace?.id);
+  const callbacksRead = useCallCenterCallbacks(workspace?.id);
+  const presenceRead = useCallCenterAgentPresence(workspace?.id);
+  const { data: overview } = overviewRead;
+  const { data: settings } = settingsRead;
+  const { data: queueData } = queueRead;
+  const { data: callsData } = callsRead;
+  const { data: callbacksData } = callbacksRead;
+  const { data: presenceData } = presenceRead;
   const { data: caps } = useCallCenterCapabilities(workspace?.id);
   const master = useCallCenterMasterSwitch(workspace?.id);
+  const { data: role } = useWorkspaceRole(workspace?.id);
   const callbackOn = caps?.platform_callback_enabled !== false;
 
   const platformOk = !!settings?.platform?.call_center_enabled;
   const wsEnabled = !!settings?.settings?.enabled;
   const providerReady = !!overview?.provider?.ready;
 
+  const minutesUsedUp = overview?.minutes_used_up ?? null;
+
   let statusTone: Tone = 'success';
   let statusText = t('callCenter.overview.operationsLive');
-  if (!platformOk) { statusTone = 'danger'; statusText = t('callCenter.overview.serviceDisabled'); }
+  // Whether the phone works is said from an answer, never from a missing one.
+  const statusUnread = !settings || (platformOk && wsEnabled && !overview);
+  const statusFailed = statusUnread && ((!settings && settingsRead.isError) || (!overview && pollState(overviewRead).isError));
+  if (statusUnread) {
+    statusTone = statusFailed ? 'warning' : 'neutral';
+    statusText = t(statusFailed ? 'common.loadFailed' : 'callCenter.layout.pill.loading');
+  } else if (!platformOk) { statusTone = 'danger'; statusText = t('callCenter.overview.serviceDisabled'); }
   else if (!wsEnabled) { statusTone = 'warning'; statusText = t('callCenter.overview.workspaceOffline'); }
   else if (!providerReady) { statusTone = 'warning'; statusText = t('callCenter.overview.callsServiceDegraded'); }
+  else if (minutesUsedUp) { statusTone = 'warning'; statusText = t('callCenter.overview.minutesUsedUp'); }
 
   const queue = queueData?.queue || [];
   const recentQueue = queue.slice(0, 6);
@@ -96,6 +116,8 @@ export default function CallCenterOverviewPage() {
   const pendingCallbacks = callbacks
     .filter((c) => c.status === 'requested' || c.status === 'pending' || c.status === 'in_progress')
     .slice(0, 4);
+
+  const needsUnread = !callsData ? callsRead : callbackOn && !callbacksData ? callbacksRead : null;
 
   const presence = presenceData?.presence || [];
   const agentStats = useMemo(() => {
@@ -108,22 +130,24 @@ export default function CallCenterOverviewPage() {
     return { available, busy, away, offline, total, utilization };
   }, [presence]);
 
+  // The waits grow while the queue itself does not change.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, []);
+
   // SLA metrics
   const slaStats = useMemo(() => {
-    const now = Date.now();
-    const waits = queue.map((q) => Math.floor((now - new Date(q.created_at).getTime()) / 1000));
+    const waits = queue.map((q) => Math.max(0, Math.floor((now - new Date(waitingSince(q)).getTime()) / 1000)));
     const longest = waits.length > 0 ? Math.max(...waits) : 0;
     const avg = waits.length > 0 ? Math.round(waits.reduce((a, b) => a + b, 0) / waits.length) : 0;
     const breached = waits.filter((w) => w > SLA_TARGET_SECONDS).length;
-    const todayCompleted = calls.filter((c) => c.state === 'completed');
-    const avgHandle = todayCompleted.length > 0
-      ? Math.round(todayCompleted.reduce((s, c) => s + (c.duration_seconds || 0), 0) / todayCompleted.length)
-      : 0;
-    const answered = calls.filter((c) => c.state === 'completed' || c.state === 'in_progress' || c.state === 'active').length;
-    const totalToday = overview?.today_calls ?? calls.length;
-    const answerRate = totalToday > 0 ? Math.round((answered / totalToday) * 100) : 100;
-    return { longest, avg, breached, avgHandle, answerRate };
-  }, [queue, calls, overview?.today_calls]);
+    return { longest, avg, breached };
+  }, [queue, now]);
+  // Counted by the server over all of today's calls; null: nothing to count yet.
+  const answerRate = overview?.answer_rate ?? null;
+  const avgHandle = overview?.avg_handle_seconds ?? null;
 
   const presenceRows: Array<{ label: string; value: number; tone: Tone }> = [
     { label: t('callCenter.overview.presence.available'), value: agentStats.available, tone: 'success' },
@@ -141,6 +165,7 @@ export default function CallCenterOverviewPage() {
         flush
         className={cn(
           'relative overflow-hidden border-transparent ring-1',
+          statusTone === 'neutral' && 'ring-border',
           statusTone === 'success' && 'bg-success/[0.07] ring-success/20',
           statusTone === 'warning' && 'bg-warning/[0.08] ring-warning/25',
           statusTone === 'danger' && 'bg-destructive/[0.08] ring-destructive/25',
@@ -150,12 +175,13 @@ export default function CallCenterOverviewPage() {
           <span
             className={cn(
               'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ring-1',
+              statusTone === 'neutral' && 'bg-muted text-muted-foreground ring-border',
               statusTone === 'success' && 'bg-success/15 text-success ring-success/25',
               statusTone === 'warning' && 'bg-warning/15 text-warning ring-warning/25',
               statusTone === 'danger' && 'bg-destructive/15 text-destructive ring-destructive/25',
             )}
           >
-            {statusTone === 'success' ? <Radio className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />}
+            {statusTone === 'success' || statusTone === 'neutral' ? <Radio className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />}
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -163,8 +189,21 @@ export default function CallCenterOverviewPage() {
               {t('callCenter.overview.liveWallboard')}
             </div>
             <div className="mt-0.5 truncate text-xl font-semibold leading-tight">{statusText}</div>
+            {minutesUsedUp && platformOk && wsEnabled && providerReady && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t('callCenter.overview.minutesUsedUpHint', { limit: minutesUsedUp.limit.toLocaleString(locale) })}
+              </p>
+            )}
           </div>
-          <div data-banner-actions className="flex items-center gap-2">
+          <div data-banner-actions className="flex flex-wrap items-center gap-2">
+            {statusFailed && (
+              <Button variant="outline" size="sm" onClick={() => {
+                if (!settings) void settingsRead.refetch();
+                if (!overview) void overviewRead.refetch();
+              }}>
+                {t('common.retry')}
+              </Button>
+            )}
             {/* The switch is the workspace owner's (masthead; owner, 2026-11-28):
                 only the owner is offered "Turn on", and it switches it here. */}
             {platformOk && !wsEnabled && master.isOwner && (
@@ -196,39 +235,39 @@ export default function CallCenterOverviewPage() {
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
         <MetricTile
           label={t('callCenter.overview.kpi.waiting')} icon={Clock}
-          value={overview?.waiting_calls ?? queue.length}
+          value={overview?.waiting_calls ?? (queueData ? queue.length : '—')}
           tone={(overview?.waiting_calls ?? 0) > 0 ? 'warning' : 'neutral'}
         />
         <MetricTile
           label={t('callCenter.overview.kpi.active')} icon={PhoneIncoming}
-          value={overview?.active_calls ?? 0}
+          value={overview ? overview.active_calls ?? 0 : '—'}
           tone={(overview?.active_calls ?? 0) > 0 ? 'success' : 'neutral'}
         />
         <MetricTile
           label={t('callCenter.overview.kpi.missedToday')} icon={PhoneMissed}
-          value={overview?.missed_today ?? 0}
+          value={overview ? overview.missed_today ?? 0 : '—'}
           tone={(overview?.missed_today ?? 0) > 0 ? 'danger' : 'neutral'}
         />
         <MetricTile
           label={t('callCenter.overview.kpi.totalToday')} icon={Phone}
-          value={overview?.today_calls ?? 0}
+          value={overview ? overview.today_calls ?? 0 : '—'}
         />
         {callbackOn && (
           <MetricTile
             label={t('callCenter.overview.kpi.pendingCallbacks')} icon={PhoneCall}
-            value={overview?.callbacks_pending ?? 0}
+            value={overview ? overview.callbacks_pending ?? 0 : '—'}
             tone={(overview?.callbacks_pending ?? 0) > 0 ? 'warning' : 'neutral'}
           />
         )}
         <MetricTile
           label={t('callCenter.overview.kpi.agentsAvailable')} icon={UserCheck}
-          value={
+          value={!presenceData ? '—' :
             <span className="inline-flex items-baseline">
               {agentStats.available}
               <span data-metric-of className="text-[0.5em] font-normal opacity-60">/{agentStats.total}</span>
             </span>
           }
-          tone={agentStats.available > 0 ? 'success' : 'warning'}
+          tone={!presenceData ? 'neutral' : agentStats.available > 0 ? 'success' : 'warning'}
         />
       </div>
 
@@ -239,43 +278,45 @@ export default function CallCenterOverviewPage() {
             icon={Timer}
             title={t('callCenter.overview.serviceLevel')}
             action={
-              <StatusChip tone="success" dot pulse>
-                {t('callCenter.overview.live')}
-              </StatusChip>
+              pollState(queueRead).isError ? (
+                <StatusChip tone="warning" dot>{t('callCenter.queue.notLive')}</StatusChip>
+              ) : (
+                <StatusChip tone="success" dot pulse={!!queueData}>{t('callCenter.overview.live')}</StatusChip>
+              )
             }
           />
           <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-5 md:grid-cols-4">
             <LevelStat
               label={t('callCenter.overview.metrics.longestWait')}
-              value={<CallDuration seconds={slaStats.longest} unitScale={0.45} />}
+              value={queueData ? <CallDuration seconds={slaStats.longest} unitScale={0.45} /> : '—'}
               tone={slaStats.longest > SLA_TARGET_SECONDS ? 'danger' : 'neutral'}
             />
             <LevelStat
               label={t('callCenter.overview.metrics.avgWait')}
-              value={<CallDuration seconds={slaStats.avg} unitScale={0.45} />}
+              value={queueData ? <CallDuration seconds={slaStats.avg} unitScale={0.45} /> : '—'}
             />
             <LevelStat
               label={t('callCenter.overview.metrics.slaBreached')}
-              value={slaStats.breached}
+              value={queueData ? slaStats.breached : '—'}
               tone={slaStats.breached > 0 ? 'danger' : 'neutral'}
             />
             <LevelStat
               label={t('callCenter.overview.metrics.answerRate')}
-              value={`${slaStats.answerRate}%`}
-              tone={slaStats.answerRate >= 90 ? 'success' : slaStats.answerRate >= 70 ? 'warning' : 'danger'}
+              value={answerRate === null ? '—' : `${answerRate}%`}
+              tone={answerRate === null ? 'neutral' : answerRate >= 90 ? 'success' : answerRate >= 70 ? 'warning' : 'danger'}
             />
             <LevelStat
               label={t('callCenter.overview.metrics.avgHandleTime')}
-              value={<CallDuration seconds={slaStats.avgHandle} unitScale={0.45} />}
+              value={avgHandle === null ? '—' : <CallDuration seconds={avgHandle} unitScale={0.45} />}
             />
             <LevelStat
               label={t('callCenter.overview.metrics.utilization')}
-              value={`${agentStats.utilization}%`}
+              value={presenceData ? `${agentStats.utilization}%` : '—'}
             />
-            <LevelStat label={t('callCenter.overview.metrics.inConversation')} value={agentStats.busy} />
+            <LevelStat label={t('callCenter.overview.metrics.inConversation')} value={presenceData ? agentStats.busy : '—'} />
             <LevelStat
               label={t('callCenter.overview.metrics.awayOffline')}
-              value={agentStats.away + agentStats.offline}
+              value={presenceData ? agentStats.away + agentStats.offline : '—'}
             />
           </div>
         </Panel>
@@ -285,11 +326,11 @@ export default function CallCenterOverviewPage() {
             icon={Users}
             title={t('callCenter.overview.agentPresence')}
             count={agentStats.total || undefined}
-            action={
+            action={isWorkspaceAdmin(role) ? (
               <Button asChild size="sm" variant="ghost" className="h-7 text-xs">
                 <Link to="settings">{t('callCenter.overview.manage')}</Link>
               </Button>
-            }
+            ) : undefined}
           />
           <div className="mt-4 space-y-2.5">
             {presenceRows.map((row) => (
@@ -299,7 +340,7 @@ export default function CallCenterOverviewPage() {
                     <span className={cn('h-2 w-2 rounded-full', TONE_DOT[row.tone])} />
                     {row.label}
                   </span>
-                  <span className="tabular-nums text-muted-foreground">{row.value}</span>
+                  <span className="tabular-nums text-muted-foreground">{presenceData ? row.value : '—'}</span>
                 </div>
                 <ToneBar
                   tone={row.tone}
@@ -329,12 +370,14 @@ export default function CallCenterOverviewPage() {
               }
             />
           </div>
-          {recentQueue.length === 0 ? (
+          {!queueData ? (
+            <ReadPending query={pollState(queueRead)} skeleton={<PanelSkeleton rows={2} className="p-4" />} />
+          ) : recentQueue.length === 0 ? (
             <EmptyState icon={CheckCircle2} title={t('callCenter.overview.queueClear')} />
           ) : (
             <ul className="divide-y divide-border/60">
               {recentQueue.map((q) => {
-                const wait = waitSeconds(q.created_at);
+                const wait = waitSeconds(waitingSince(q));
                 const breached = wait > SLA_TARGET_SECONDS;
                 const isVideo = q.channel === 'video';
                 return (
@@ -348,11 +391,11 @@ export default function CallCenterOverviewPage() {
                       {isVideo ? <Video className="h-3.5 w-3.5" /> : <Phone className="h-3.5 w-3.5" />}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-medium">
+                      <div dir="auto" className="truncate font-medium">
                         {q.call_session?.visitor_name || q.call_session?.visitor_email || t('callCenter.common.anonymous')}
                       </div>
                       {q.call_session?.subject && (
-                        <div className="truncate text-xs text-muted-foreground">{q.call_session.subject}</div>
+                        <div dir="auto" className="truncate text-xs text-muted-foreground">{q.call_session.subject}</div>
                       )}
                     </div>
                     <span
@@ -380,7 +423,11 @@ export default function CallCenterOverviewPage() {
               count={(recentMissed.length + pendingCallbacks.length) || undefined}
             />
           </div>
-          {recentMissed.length === 0 && pendingCallbacks.length === 0 ? (
+          {/* "Nothing pending" is said once both lists have answered. */}
+          {needsUnread && (
+            <ReadPending query={pollState(needsUnread)} skeleton={<PanelSkeleton rows={2} className="p-4" />} />
+          )}
+          {recentMissed.length === 0 && pendingCallbacks.length === 0 ? !needsUnread && (
             <EmptyState icon={CheckCircle2} title={t('callCenter.overview.nothingPending')} />
           ) : (
             <div className="p-4 pt-3">
@@ -393,11 +440,11 @@ export default function CallCenterOverviewPage() {
                     {recentMissed.map((c) => (
                       <li key={c.id} className="flex items-center gap-2 py-2 text-sm">
                         <PhoneMissed className="h-3.5 w-3.5 shrink-0 text-destructive" />
-                        <span className="flex-1 truncate">
+                        <span dir="auto" className="flex-1 truncate">
                           {c.visitor_name || c.visitor_email || t('callCenter.common.anonymous')}
                         </span>
                         <span className="text-xs tabular-nums text-muted-foreground">
-                          {formatTime(c.created_at)}
+                          {formatTimeOrDay(c.created_at)}
                         </span>
                       </li>
                     ))}
@@ -417,7 +464,7 @@ export default function CallCenterOverviewPage() {
                           className="-mx-2 flex items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-muted/50"
                         >
                           <PhoneCall className="h-3.5 w-3.5 shrink-0 text-primary" />
-                          <span className="flex-1 truncate">
+                          <span dir="auto" className="flex-1 truncate">
                             {(c.metadata as { name?: string } | null)?.name
                               || c.contact_phone
                               || c.contact_email

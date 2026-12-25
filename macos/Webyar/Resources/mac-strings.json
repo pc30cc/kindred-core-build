@@ -1,5 +1,6 @@
 {
  "en": {
+  "emailDraftKeptNew": "Your new email is kept. Choose “New email” to see it again.",
   "jumpToLatest": "Jump to the latest message",
   "startWithWindows": "Open at login",
   "startWithWindowsHint": "Opens quietly in the menu bar when you log in to your Mac.",
@@ -9,7 +10,7 @@
   "windowsNotificationsOff": "Notifications are turned off for Webyar",
   "windowsNotificationsOffBody": "macOS is hiding Webyar’s notifications, so new messages and calls cannot reach you. Allow them in System Settings → Notifications → Webyar.",
   "openWindowsSettings": "Open System Settings",
-  "appearanceHint": "Follows macOS when set to System.",
+  "appearanceHint": "Follows macOS when set to “Match device”.",
   "mediaPermission": "Allow microphone and camera access for Webyar in System Settings → Privacy & Security.",
   "micBlocked": "macOS is blocking the microphone for Webyar. Allow it in System Settings → Privacy & Security → Microphone.",
   "fileCacheHint": "Photos, voice notes and documents are saved on this Mac after the first download, so they open instantly and are not fetched from the server again.",
@@ -80,9 +81,12 @@
   "switchWorkspaceOnCallBody": "A call belongs to the workspace it started in, so switching ends the call you are on.",
   "switchWorkspaceOnCallConfirm": "End call and switch",
   "discardUnsent": "Discard",
-  "sendFailedFileNotKept": "{name} was not put back in the box, which already holds another file: attach it again to send it."
+  "sendFailedFileNotKept": "{name} was not put back in the box, which already holds another file: attach it again to send it.",
+  "inboxNoAccessTitle": "The Inbox is for the owner and the chat team",
+  "inboxNoAccessBody": "Your role in this workspace does not answer chats. If it should, ask the owner to add you to the team."
  },
  "fa": {
+  "emailDraftKeptNew": "ایمیل تازهٔ شما نگه داشته شد. برای دیدن آن، «ایمیل تازه» را بزنید.",
   "jumpToLatest": "رفتن به آخرین پیام",
   "startWithWindows": "باز شدن هنگام ورود به مک",
   "startWithWindowsHint": "هنگام ورود به مک، بی‌صدا در نوار منو باز می‌شود.",
@@ -92,7 +96,7 @@
   "windowsNotificationsOff": "اعلان‌های وب‌یار خاموش است",
   "windowsNotificationsOffBody": "مک اعلان‌های وب‌یار را پنهان می‌کند و پیام‌ها و تماس‌های تازه به شما نمی‌رسد. در «تنظیمات سیستم ← اعلان‌ها ← وب‌یار» اجازه دهید.",
   "openWindowsSettings": "باز کردن تنظیمات سیستم",
-  "appearanceHint": "در حالت «سیستم» از تنظیم مک پیروی می‌کند.",
+  "appearanceHint": "در حالت «مطابق دستگاه» از تنظیم مک پیروی می‌کند.",
   "mediaPermission": "در «تنظیمات سیستم ← حریم خصوصی و امنیت»، دسترسی وب‌یار به میکروفون و دوربین را روشن کنید.",
   "micBlocked": "مک دسترسی وب‌یار به میکروفون را بسته است. آن را در «تنظیمات سیستم ← حریم خصوصی و امنیت ← میکروفون» فعال کنید.",
   "fileCacheHint": "عکس‌ها، پیام‌های صوتی و اسناد بعد از اولین دانلود روی همین مک ذخیره می‌شوند تا فوری باز شوند و دوباره از سرور دریافت نشوند.",
@@ -163,9 +167,12 @@
   "switchWorkspaceOnCallBody": "هر تماس مال همان فضای کاری است که در آن شروع شده؛ با عوض کردن فضای کاری، تماسی که در آن هستید قطع می‌شود.",
   "switchWorkspaceOnCallConfirm": "قطع تماس و تغییر",
   "discardUnsent": "حذف",
-  "sendFailedFileNotKept": "«{name}» به کادر پیام برنگشت، چون فایل دیگری در آن است؛ برای فرستادنش، دوباره آن را پیوست کنید."
+  "sendFailedFileNotKept": "«{name}» به کادر پیام برنگشت، چون فایل دیگری در آن است؛ برای فرستادنش، دوباره آن را پیوست کنید.",
+  "inboxNoAccessTitle": "صندوق ورودی برای مالک و تیم گفتگوست",
+  "inboxNoAccessBody": "نقش شما در این فضای کاری پاسخ‌گویی به گفتگوها نیست. اگر باید پاسخ دهید، از مالک بخواهید شما را به تیم اضافه کند."
  },
  "tr": {
+  "emailDraftKeptNew": "Yeni e-postanız saklandı. Yeniden görmek için “Yeni e-posta” düğmesine basın.",
   "jumpToLatest": "En son mesaja git",
   "startWithWindows": "Oturum açıldığında başlat",
   "startWithWindowsHint": "Mac’inize giriş yaptığınızda menü çubuğunda sessizce açılır.",
@@ -175,7 +182,7 @@
   "windowsNotificationsOff": "Webyar bildirimleri kapalı",
   "windowsNotificationsOffBody": "macOS, Webyar bildirimlerini gizliyor; yeni mesajlar ve aramalar size ulaşamaz. Sistem Ayarları → Bildirimler → Webyar bölümünden izin verin.",
   "openWindowsSettings": "Sistem Ayarları’nı aç",
-  "appearanceHint": "Sistem seçildiğinde macOS’u izler.",
+  "appearanceHint": "“Cihazla aynı” seçildiğinde macOS’u izler.",
   "mediaPermission": "Sistem Ayarları → Gizlilik ve Güvenlik bölümünden Webyar’ın mikrofon ve kamera erişimine izin verin.",
   "micBlocked": "macOS, Webyar’ın mikrofona erişimini engelliyor. Sistem Ayarları → Gizlilik ve Güvenlik → Mikrofon bölümünden izin verin.",
   "fileCacheHint": "Fotoğraflar, sesli notlar ve belgeler ilk indirmeden sonra bu Mac’e kaydedilir; anında açılır ve sunucudan tekrar indirilmez.",
@@ -246,6 +253,8 @@
   "switchWorkspaceOnCallBody": "Bir görüşme başladığı çalışma alanına aittir; çalışma alanını değiştirmek sürmekte olan görüşmeyi bitirir.",
   "switchWorkspaceOnCallConfirm": "Görüşmeyi bitir ve geç",
   "discardUnsent": "Sil",
-  "sendFailedFileNotKept": "Kutuda zaten başka bir dosya olduğu için {name} geri konmadı; göndermek için yeniden ekleyin."
+  "sendFailedFileNotKept": "Kutuda zaten başka bir dosya olduğu için {name} geri konmadı; göndermek için yeniden ekleyin.",
+  "inboxNoAccessTitle": "Gelen Kutusu sahip ve sohbet ekibi içindir",
+  "inboxNoAccessBody": "Bu çalışma alanındaki rolünüz sohbet yanıtlamıyor. Yanıtlamanız gerekiyorsa sahibinden sizi ekibe eklemesini isteyin."
  }
 }

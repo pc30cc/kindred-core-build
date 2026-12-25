@@ -21,8 +21,10 @@ import {
   redactToken,
   type BotCredential,
 } from '../../channels/providers/telegram/client.js';
+import { isAnsweredNo } from '../../channels/providers/apiError.js';
+import { splitText } from '../../channels/providers/replyParts.js';
 import { botApiFor, providerErrorCode } from './botApi.js';
-import { botProvider, renderBotText, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
+import { botHtmlToPlainText, botProvider, renderBotText, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
 import { pluginErrorKeyOf } from '../../shared/plugins/errorCodes.js';
 
 /**
@@ -59,6 +61,7 @@ export type ProviderOperationRecord = {
   workspace_id: string;
   integration_id: string | null;
   installation_id: string | null;
+  status?: string;
   request: Record<string, unknown>;
 };
 
@@ -90,6 +93,8 @@ export type OperationJob = {
   integrationId?: string | null;
   /** Whether an error thrown now brings the job back a little later. */
   mayRunAgain?: boolean;
+  /** What earlier attempts of the job got done, kept on its row. */
+  progress?: { read: () => unknown; save: (done: unknown) => Promise<void> };
 };
 
 export class PermanentOperationError extends Error {
@@ -100,10 +105,12 @@ export class PermanentOperationError extends Error {
   }
 }
 
-/** Whether trying the same again cannot help: the provider refused, or there is nothing to try with. */
+/** Whether trying the same again cannot help: the provider or Core refused, or there is nothing to try with. */
 export function isPermanentFailure(err: unknown): boolean {
-  if ((err as { permanent?: unknown } | null | undefined)?.permanent === true) return true;
-  return err instanceof TelegramApiError && !err.retryable;
+  if (err instanceof TelegramApiError) return !err.retryable;
+  const { permanent, status } = (err ?? {}) as { permanent?: unknown; status?: unknown };
+  if (permanent === true) return true;
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 429 && status !== 408;
 }
 
 const messageOf = (err: unknown): string =>
@@ -148,6 +155,9 @@ export async function executeProviderOperation(
   if (!operation) throw new PermanentOperationError('unknown_operation', 'operation not found');
   // A Core of before 47bd7d8 does not find the account of a file's or a photo's fetch; the job names it too.
   operation.integration_id ??= job.integrationId ?? null;
+  // Already reported, or closed by Core: its outcome stands, and another run
+  // would only change the provider behind it.
+  if (operation.status === 'succeeded' || operation.status === 'failed') return;
 
   switch (operation.operation) {
     case 'connect':
@@ -161,7 +171,7 @@ export async function executeProviderOperation(
     case 'profile_sync':
       return runProfileSync(ctx, operation);
     case 'media_fetch':
-      return runMediaFetch(ctx, operation, job.mayRunAgain === true);
+      return runMediaFetch(ctx, operation, job);
     case 'avatar_fetch':
       return runAvatarFetch(ctx, operation);
     default:
@@ -176,19 +186,22 @@ export async function executeProviderOperation(
  * Tells Core that an operation's job ended without a result of its own (a
  * credential that could not be read, retries used up). Core rolls the attempt
  * back and frees the integration for the next one; an operation it already
- * closed is left as it is.
+ * closed is left as it is. `outcomes` are the files a fetch settled before it
+ * ended: they keep what became of them.
  */
 export async function reportOperationFailure(
   ctx: OperationContext,
   operationId: string,
   message: string,
   providerCode: string | null = null,
+  outcomes: unknown = null,
 ): Promise<void> {
   await ctx.corePost('/internal/channels/operation-result', {
     operation_id: operationId,
     status: 'failed',
     error_code: pluginErrorKeyOf(providerCode) ? providerCode : 'provider_operation_failed',
     error_message: redactToken(message).slice(0, 500),
+    ...(Array.isArray(outcomes) ? { result: { outcomes } } : {}),
   });
 }
 
@@ -212,6 +225,14 @@ async function report(
 
 // ── connect ───────────────────────────────────────────────────────────
 
+/** The webhook contract of a connect, and what the channel had before it. */
+type ConnectPreflight = {
+  webhook_url: string;
+  secret_token: string;
+  has_previous_token: boolean;
+  open_disconnect_id?: string | null;
+};
+
 async function runConnect(ctx: OperationContext, operation: ProviderOperationRecord): Promise<void> {
   const integrationId = requireIntegration(operation);
   const provider = descriptorFor(operation);
@@ -233,10 +254,15 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
   // Ownership is decided by the DATABASE before ANY provider mutation. When
   // this throws, Core has recorded the rejection (duplicate_bot etc.) and
   // nothing was changed on the provider, so there is nothing to roll back.
-  const preflight: { webhook_url: string; secret_token: string; has_previous_token: boolean } = await ctx.corePost(
+  const preflight = await ctx.corePost<ConnectPreflight>(
     '/internal/channels/connect-preflight',
     { operation_id: operation.id, bot_id: identity.id },
   );
+
+  // The disconnect asked for before this connect, when it has not run yet: it
+  // needs the credential this one replaces. While it cannot be done the
+  // connect fails: the old bot would post to the channel of the new one.
+  if (preflight.open_disconnect_id) await executeProviderOperation(ctx, preflight.open_disconnect_id);
 
   // WhatsApp and Instagram webhooks live in the Meta app dashboard: there is
   // nothing for the platform to register or verify, so the webhook handshake
@@ -314,7 +340,7 @@ async function runConnect(ctx: OperationContext, operation: ProviderOperationRec
 async function restorePreviousWebhook(
   ctx: OperationContext,
   operation: ProviderOperationRecord,
-  preflight: { webhook_url: string; secret_token: string; has_previous_token: boolean },
+  preflight: ConnectPreflight,
 ): Promise<void> {
   if (!preflight.has_previous_token || !operation.integration_id) return;
   const provider = descriptorFor(operation);
@@ -490,11 +516,15 @@ async function runProfileSync(ctx: OperationContext, operation: ProviderOperatio
 
 // ── media ─────────────────────────────────────────────────────────────
 
+/** What became of a file of the customer's message. */
+type FileOutcome = { fileId: string; kind: string; status: string; error?: string; limitMb?: number };
+
 /**
  * The files of one message, from the messenger to Core. One that fails for the
- * moment only is asked for again with the job; Core knows the ones it has.
+ * moment only is asked for again with the job; one that is stored, or cannot
+ * be had, is settled, and a later attempt goes on with the others.
  */
-async function runMediaFetch(ctx: OperationContext, operation: ProviderOperationRecord, mayRunAgain: boolean): Promise<void> {
+async function runMediaFetch(ctx: OperationContext, operation: ProviderOperationRecord, { mayRunAgain, progress }: OperationJob): Promise<void> {
   const integrationId = requireIntegration(operation);
   const descriptor = descriptorFor(operation);
   const api = botApiFor(descriptor);
@@ -505,13 +535,14 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
   };
   const maxBytes = Number(request.max_bytes ?? 25 * 1024 * 1024);
   const attachments = Array.isArray(request.attachments) ? request.attachments : [];
-  const outcomes: unknown[] = [];
+  const settled = progress?.read();
+  const outcomes: FileOutcome[] = Array.isArray(settled) ? [...settled] : [];
   let again: unknown = null;
 
   for (const attachment of attachments) {
     const fileId = String(attachment?.file_id ?? '');
     const kind = String(attachment?.kind ?? 'document');
-    if (!fileId) continue;
+    if (!fileId || outcomes.some((outcome) => outcome?.fileId === fileId)) continue;
     try {
       const meta = await api.getFile(token, fileId);
       if (meta.file_size && meta.file_size > maxBytes) throw new PermanentOperationError('file_too_large', 'file_too_large');
@@ -527,17 +558,29 @@ async function runMediaFetch(ctx: OperationContext, operation: ProviderOperation
       if (attachment?.file_name) query.set('file_name', String(attachment.file_name));
       if (attachment?.mime_type) query.set('mime_type', String(attachment.mime_type));
 
-      const response = await ctx.coreUpload<{ outcome?: { temporary?: boolean; error?: string } } | null>(
+      const response = await ctx.coreUpload<{ outcome?: FileOutcome } | null>(
         `/internal/channels/media-ingest?${query.toString()}`,
         bytes,
         'application/octet-stream',
       );
-      if (response?.outcome?.temporary && mayRunAgain) throw new Error(`media not stored: ${response.outcome.error ?? 'unknown'}`);
       outcomes.push(response?.outcome ?? { fileId, kind, status: 'stored' });
     } catch (err) {
-      if (mayRunAgain && !isPermanentFailure(err)) again ??= err;
-      outcomes.push({ fileId, kind, status: 'failed', error: messageOf(err).slice(0, 200) });
+      // A Core that is being replaced costs no attempt, so the last one waits
+      // for it as well.
+      if ((err as { infrastructure?: unknown } | null | undefined)?.infrastructure === true) throw err;
+      if (mayRunAgain && !isPermanentFailure(err)) {
+        again ??= err;
+        continue;
+      }
+      const tooLarge = err instanceof PermanentOperationError
+        ? err.code === 'file_too_large'
+        : err instanceof TelegramApiError && err.httpStatus === 413;
+      outcomes.push({
+        fileId, kind, status: 'failed',
+        ...(tooLarge ? { error: 'file_too_large', limitMb: Math.floor(maxBytes / (1024 * 1024)) } : { error: messageOf(err).slice(0, 200) }),
+      });
     }
+    await progress?.save(outcomes);
   }
 
   if (again) throw again;
@@ -553,14 +596,26 @@ async function runAvatarFetch(ctx: OperationContext, operation: ProviderOperatio
   const userId = String(request.telegram_user_id ?? request.bot_user_id ?? '');
   const maxBytes = Number(request.max_bytes ?? 2 * 1024 * 1024);
 
-  const profile = userId && api.getUserProfile ? await api.getUserProfile(token, userId) : null;
+  let profile: Awaited<ReturnType<NonNullable<typeof api.getUserProfile>>> = null;
   // Reported whatever becomes of the photo; empty when the provider did not say.
-  const who = api.getUserProfile ? { name: profile?.name ?? null, username: profile?.username ?? null } : {};
+  let who: { name?: string | null; username?: string | null } = {};
 
   try {
     let fileId: string | null = null;
-    if (api.getUserProfile) fileId = profile?.photo ?? null;
-    else if (userId && provider.supportsUserProfilePhotos) fileId = await api.getUserProfilePhotoFileId(token, userId);
+    if (api.getUserProfile) {
+      // Throws when the lookup was not answered: Core asks again later.
+      profile = userId ? await api.getUserProfile(token, userId) : null;
+      who = { name: profile?.name ?? null, username: profile?.username ?? null };
+      fileId = profile?.photo ?? null;
+    } else if (userId && provider.supportsUserProfilePhotos) {
+      // A photo the provider does not give (the person's own settings, an
+      // account that is gone) is no photo; a lookup that was not answered
+      // says nothing about them.
+      fileId = await api.getUserProfilePhotoFileId(token, userId).catch((err: unknown) => {
+        if (isAnsweredNo(err)) return null;
+        throw err;
+      });
+    }
     const meta = fileId ? await api.getFile(token, fileId) : null;
     if (!meta || (meta.file_size && meta.file_size > maxBytes)) {
       // Of whom the provider says nothing for now, it did not say that there is no photo.
@@ -600,6 +655,17 @@ type OutboundAction = {
   send_on_edit_failure?: boolean;
 };
 
+/**
+ * A text as its provider shows it. Markup is never cut, so of a screen longer
+ * than one message, which the provider counts without its markup, the words go
+ * out and the client sends them in parts.
+ */
+function fitting(provider: BotProviderDescriptor, text: string, parseMode: 'HTML' | 'MarkdownV2' | undefined) {
+  if (parseMode !== 'HTML' || text.length <= provider.textLimit.size) return { text, parseMode };
+  const shown = botHtmlToPlainText(text, { links: provider.textFormat !== 'html' });
+  return shown.length <= provider.textLimit.size ? { text, parseMode } : { text: botHtmlToPlainText(text), parseMode: undefined };
+}
+
 /** How far a job got with its screens: how many are out, and what is left of the text of the next one. */
 export type ActionProgress = { next: number; textLeft: string | null };
 
@@ -626,12 +692,13 @@ export async function executeOutboundActions(
     const rendered = renderBotText(provider.id, String(action?.text ?? ''), action?.parse_mode ?? undefined);
     // Only plain text is ever cut into parts, so the rest of one is plain too.
     const rest = index === from.next ? from.textLeft : null;
-    const text = rest ?? rendered.text;
-    const parseMode = rest === null ? (rendered.parseMode as 'HTML' | 'MarkdownV2' | undefined) : undefined;
-    const send = () =>
+    const { text, parseMode } = rest === null
+      ? fitting(provider, rendered.text, rendered.parseMode as 'HTML' | 'MarkdownV2' | undefined)
+      : { text: rest, parseMode: undefined };
+    const send = (words = text) =>
       api.sendMessage(token, {
         chatId: action.chat_id,
-        text,
+        text: words,
         parseMode,
         replyMarkup: action.reply_markup ?? undefined,
         onPart: (left) => from.onProgress?.({ next: index, textLeft: left }) ?? Promise.resolve(),
@@ -643,20 +710,32 @@ export async function executeOutboundActions(
         if (action.typing) await api.sendChatAction(token, action.chat_id, 'typing').catch(() => undefined);
         await send();
       } else if (kind === 'edit_message') {
-        try {
-          if (provider.dialect !== 'telegram-bot') throw new Error('edit_unsupported');
-          await api.editMessageText(token, {
-            chatId: action.chat_id,
-            messageId: Number(action.message_id),
-            text,
-            parseMode,
-            replyMarkup: action.reply_markup ?? undefined,
-          });
-        } catch (err) {
-          // Telegram refuses to edit old/unchanged bubbles; a fresh screen is
-          // strictly better than a dead menu.
-          if (action.send_on_edit_failure || provider.dialect !== 'telegram-bot') await send();
-          else throw err;
+        // The bubble takes the first part, and the rest follows it with the
+        // buttons. What an earlier run left of it is only the rest.
+        const [first] = parseMode || rest !== null ? [] : splitText(text, provider.textLimit.size, (character) => character.length);
+        const left = first?.left || null;
+        let edited = false;
+        if (rest === null && provider.dialect === 'telegram-bot') {
+          try {
+            await api.editMessageText(token, {
+              chatId: action.chat_id,
+              messageId: Number(action.message_id),
+              text: left ? first.text : text,
+              parseMode,
+              replyMarkup: left ? undefined : action.reply_markup ?? undefined,
+            });
+            edited = true;
+          } catch (err) {
+            // Telegram refuses to edit old/unchanged bubbles; a fresh screen is
+            // strictly better than a dead menu.
+            if (!action.send_on_edit_failure) throw err;
+          }
+        }
+        if (!edited) {
+          await send();
+        } else if (left) {
+          await from.onProgress?.({ next: index, textLeft: left });
+          await send(left);
         }
       }
     } catch (err) {

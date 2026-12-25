@@ -157,12 +157,14 @@ describe('alert pushes', () => {
     const events = ['new_message', 'internal_note', 'mention', 'team_message', 'assignment', 'email_message',
       'callback_request', 'handoff', 'support_reply', 'team_call_missed'] as const;
     for (const eventType of events) {
+      // A mail is the owner's and the admins' alone; everything else is Reza's too.
+      const to = eventType === 'email_message' ? SARA : REZA;
       const ctx = {
-        conversationId: 'conv-x', assignedTo: REZA, eventType, actorId: null,
-        mentionedUserIds: [REZA], userIds: [REZA],
+        conversationId: 'conv-x', assignedTo: to, eventType, actorId: null,
+        mentionedUserIds: [to], userIds: [to],
       };
       expect(await resolveRecipients(CONFIG, { ...ctx, workspaceId: LOCKED }), eventType).toEqual([]);
-      expect((await resolveRecipients(CONFIG, { ...ctx, workspaceId: OPEN })).map((r) => r.userId), eventType).toEqual([REZA]);
+      expect((await resolveRecipients(CONFIG, { ...ctx, workspaceId: OPEN })).map((r) => r.userId), eventType).toEqual([to]);
     }
   });
 

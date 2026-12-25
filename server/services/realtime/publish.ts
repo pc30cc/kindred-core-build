@@ -72,11 +72,11 @@ export async function publishConversationEvent(
     }
     // Phase 5b — also fan out `message` envelopes to the workspace inbox
     // channel so the operator's conversation list updates instantly even
-    // when the affected conversation is not currently open. The list has no
-    // periodic poll, so without this it would only refresh on mount, tab
-    // switch or the operator's own actions. The widget runtime never
-    // subscribes to the inbox channel, so this is purely operator-facing
-    // and safe.
+    // when the affected conversation is not currently open. While its socket
+    // is up the list has no periodic poll, so without this it would only
+    // refresh on mount, tab switch or the operator's own actions. The widget
+    // runtime never subscribes to the inbox channel, so this is purely
+    // operator-facing and safe.
     if (event.type === 'message') {
       try {
         const inboxChannel = buildInboxChannelName(workspaceId);
@@ -189,6 +189,18 @@ export const OPERATOR_ID_METADATA_KEYS: readonly string[] = [
 ];
 
 /**
+ * How the AI came to an answer (ai-agent/responder.ts, limitHandoff.ts): the
+ * team's own records (the run, the articles used, a used-up allowance; the
+ * model on older rows, which new AI messages are stored without:
+ * services/ai/modelNames.ts). The visitor gets the answer; the widget reads
+ * none of these.
+ */
+const AI_INTERNAL_METADATA_KEYS: readonly string[] = [
+  'run_id', 'provider', 'model', 'confidence', 'kb_article_ids', 'qna_ids', 'mode',
+  'answer_strategy', 'decision_type', 'limit_handoff', 'limit_reason',
+];
+
+/**
  * Metadata keys that hold the NAME the visitor's sentence shows (a join's
  * `agent_name`, a transfer's `to_name`, a call invitation's
  * `operator_name`). A value that is an English stand-in ('a colleague',
@@ -205,14 +217,16 @@ function notAVisitorName(key: string, value: unknown): boolean {
 
 /**
  * A message's metadata as the visitor gets it: without
- * OPERATOR_ID_METADATA_KEYS, and without a name key that holds no name
- * (above). The same object when nothing goes (so such a row answers exactly
- * as it always did), else a shallow copy, keys in their order.
+ * OPERATOR_ID_METADATA_KEYS and AI_INTERNAL_METADATA_KEYS, and without a name
+ * key that holds no name (above). The same object when nothing goes (so such a
+ * row answers exactly as it always did), else a shallow copy, keys in their
+ * order.
  */
 export function visitorMessageMetadata<T>(metadata: T): T {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return metadata;
   const meta = metadata as Record<string, unknown>;
-  const drop = (key: string) => OPERATOR_ID_METADATA_KEYS.includes(key) || notAVisitorName(key, meta[key]);
+  const drop = (key: string) => OPERATOR_ID_METADATA_KEYS.includes(key) || AI_INTERNAL_METADATA_KEYS.includes(key)
+    || notAVisitorName(key, meta[key]);
   if (!Object.keys(meta).some(drop)) return metadata;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(meta)) {
@@ -257,6 +271,8 @@ export type OperatorEventKind =
   | 'conversation_updated'
   | 'conversation_resolved'
   | 'conversation_reopened'
+  // All of the workspace's conversations were deleted: read the lists again.
+  | 'conversations_deleted'
   | 'note_added'
   | 'note_deleted'
   | 'timeline_event'
@@ -296,7 +312,8 @@ export type OperatorEventKind =
 
 export interface OperatorEventPayload {
   kind: OperatorEventKind;
-  conversation_id: string;
+  /** Null: about every conversation of the workspace (`conversations_deleted`). */
+  conversation_id: string | null;
   workspace_id: string;
   actor_id?: string | null;
   /** All other fields are kind-specific; UI must guard on `kind`. */
@@ -322,17 +339,39 @@ export function buildEventEnvelope(payload: OperatorEventPayload): ConversationE
  */
 export const WIDGET_EVENT_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // handleServerCallEnded (public/widget/runtime.js): closes the call surface
-  // and writes "operator ended the call · 02:15" into the thread.
+  // of that call. Who ended it, when and after how long are for a page still
+  // running an older runtime.js, which wrote its own line from them; now the
+  // thread's line is the call_ended message.
   'call:ended': ['kind', 'call_session_id', 'ended_by', 'duration_seconds', 'ended_at'],
   // The reaction badge (runtime-late.js, Template 2): the message's new
   // counts `[{emoji, count, visitor}]` and the moment they were read (`at`,
   // ms: the widget keeps the newest). The same for every reader, so no
   // `mine`; never who reacted.
   message_reactions: ['kind', 'conversation_id', 'message_id', 'reactions', 'at'],
+  // The team has the chat (`team`), or the AI has it again: the widget's
+  // "thinking" row ends, or may come. Made here from the operators' own events
+  // (teamHasChat); never who has it.
+  chat_team: ['kind', 'conversation_id', 'team'],
 };
+
+/**
+ * What an operator event says of who answers the chat: true, the team has it
+ * (taken over, assigned, handed over, or the AI let go of it); false, the AI
+ * has it (again); null, nothing.
+ */
+function teamHasChat(payload: OperatorEventPayload): boolean | null {
+  if (payload.kind === 'ai_human_takeover' || payload.kind === 'ai_handoff_requested') return true;
+  if (payload.kind !== 'conversation_updated') return null;
+  if (payload.reason === 'ai_managed') return false;
+  if (payload.reason === 'ai_not_answering' || payload.reason === 'platform_ai_disabled_main_inbox_restore') return true;
+  const changes = payload.changes as { assigned_to?: { to?: unknown } | null } | null | undefined;
+  return changes?.assigned_to?.to ? true : null;
+}
 
 /** The visitor's copy of an operator event, or null when the widget has no use for its kind. */
 export function widgetEventPayload(payload: OperatorEventPayload): Record<string, unknown> | null {
+  const team = payload.conversation_id ? teamHasChat(payload) : null;
+  if (team !== null) return { kind: 'chat_team', conversation_id: payload.conversation_id, team };
   const fields = Object.prototype.hasOwnProperty.call(WIDGET_EVENT_FIELDS, payload.kind)
     ? WIDGET_EVENT_FIELDS[payload.kind]
     : null;
@@ -351,7 +390,8 @@ export function widgetEventPayload(payload: OperatorEventPayload): Record<string
  *      conversation's events from it), the contacts and mailbox pages and the
  *      apps all listen there.
  *   2. The per-conversation channel, only for a kind the visitor's widget
- *      acts on, cut down to the fields it reads (WIDGET_EVENT_FIELDS).
+ *      acts on, cut down to the fields it reads (WIDGET_EVENT_FIELDS); a
+ *      change of who answers goes as `chat_team`, without who.
  *      `skipConversationChannel` leaves even that out.
  *
  * Both publishes are best-effort and independent. The inbox list and its

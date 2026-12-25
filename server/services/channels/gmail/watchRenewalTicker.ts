@@ -8,13 +8,15 @@
  * independently verified in this sandbox). Every connected Gmail integration
  * needs it re-called before then or its mailbox silently stops delivering
  * Pub/Sub push notifications with no error surfaced anywhere. This ticker
- * finds integrations whose stored `gmail_watch_expiration` is within the
- * renewal window and re-subscribes them.
+ * reads every connected Gmail integration, and re-subscribes those whose
+ * stored `gmail_watch_expiration` is within the renewal window, the watch that
+ * ends first first.
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { emitLog } from '../../observability/metrics.js';
 import { acquireTickerLease, releaseTickerLease } from '../../observability/tickerLease.js';
+import { keyPage, readRowsByKey } from '../../../lib/pagedRows.js';
 import { updateIntegration, type ChannelIntegration } from '../../channels/integrations.js';
 import { createGmailAdapter } from '../../../../channels/mail/gmail/client.js';
 import { getGmailOAuthConfig } from './oauthConfig.js';
@@ -24,7 +26,8 @@ import { isGmailGrantRevoked } from './types.js';
 const LEASE_NAME = 'gmail_watch_renewal';
 const TICK_MS = 6 * 60 * 60 * 1000; // every 6 hours
 const RENEWAL_WINDOW_MS = 24 * 60 * 60 * 1000; // renew watches expiring within 24h
-const BATCH_SIZE = 50;
+/** One run ends before its lease does (120 s, tickerLease.ts); what is left is first in the next. */
+const RUN_BUDGET_MS = 90_000;
 
 let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -40,6 +43,15 @@ export function startGmailWatchRenewalTicker(config: ServerConfig): void {
 export function __stopGmailWatchRenewalTickerForTests(): void {
   if (timer) clearInterval(timer);
   timer = null;
+}
+
+type WatchedMailbox = Pick<ChannelIntegration, 'id' | 'installation_id' | 'metadata'>;
+
+/** When the mailbox's watch ends (ms); 0 when it was never watched, or lost its metadata. */
+function watchEndsAt(row: WatchedMailbox): number {
+  const expiration = row.metadata?.gmail_watch_expiration;
+  const at = typeof expiration === 'string' ? Number(expiration) : NaN;
+  return Number.isFinite(at) ? at : 0;
 }
 
 async function runOnce(config: ServerConfig): Promise<void> {
@@ -58,30 +70,26 @@ async function runOnce(config: ServerConfig): Promise<void> {
 
   try {
     const sb = getServiceClient(config);
-    const { data: rows, error } = await sb
+    const { data: rows, error } = await readRowsByKey<WatchedMailbox>('id', (after, size) => keyPage(sb
       .from('channel_integrations')
-      .select('id, workspace_id, installation_id, provider, metadata')
+      .select('id, installation_id, metadata')
       .eq('provider', 'gmail')
-      .eq('status', 'connected')
-      .limit(BATCH_SIZE);
+      .eq('status', 'connected'), 'id', after, size));
     if (error) {
       emitLog(config, 'warn', 'gmail_watch_ticker_query_failed', { error: error.message });
       return;
     }
 
-    const cutoff = Date.now() + RENEWAL_WINDOW_MS;
-    const due = ((rows || []) as ChannelIntegration[]).filter((row) => {
-      const expiration = (row.metadata as Record<string, unknown>)?.gmail_watch_expiration;
-      if (typeof expiration !== 'string') return true; // never watched (or lost its metadata) — try now
-      const expiresAt = Number(expiration);
-      return !Number.isFinite(expiresAt) || expiresAt <= cutoff;
-    });
+    const startedAt = Date.now();
+    const cutoff = startedAt + RENEWAL_WINDOW_MS;
+    const due = rows.filter((row) => watchEndsAt(row) <= cutoff).sort((a, b) => watchEndsAt(a) - watchEndsAt(b));
     if (due.length === 0) return;
 
     let renewed = 0;
     let failed = 0;
     const ga = createGmailAdapter(gmailCfg);
     for (const integration of due) {
+      if (Date.now() - startedAt > RUN_BUDGET_MS) break;
       try {
         const accessToken = await getGmailAccessToken(config, integration.installation_id);
         const watch = await ga.watchMailbox(accessToken, topicName);

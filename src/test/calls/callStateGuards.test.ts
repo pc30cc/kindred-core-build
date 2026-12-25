@@ -74,7 +74,7 @@ vi.mock('../../../server/services/calls/providerResolver.js', async (importOrigi
 });
 vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/lib/workspaceAuth.js')>()),
-  authorizeWorkspaceAccess: async (req: { authUser?: { id: string } }) => ({ userId: req.authUser?.id, isAdmin: false, role: 'member' }),
+  authorizeWorkspaceAccess: async (req: { authUser?: { id: string } }) => ({ userId: req.authUser?.id, isAdmin: false, role: 'agent' }),
 }));
 vi.mock('../../../server/middleware/adminBypass.js', () => ({ isGlobalAdmin: async () => false }));
 // The plan allows every call (its gates are tested elsewhere).
@@ -372,6 +372,70 @@ describe('calls-5: two operators accepting the same call', () => {
   });
 });
 
+describe('takeover: false on accept and end: a free call, or the operator\'s own', () => {
+  const send = (user: string, id: string, action: 'accept' | 'end', body: Dict = { takeover: false }) =>
+    as(user, 'call-center').post<Dict>(`/api/call-center/calls/${id}/${action}?workspaceId=${WS}`, body);
+
+  it('a call a colleague answered is refused to a team lead, whose accept or end without it is still a takeover', async () => {
+    const call = waitingCall();
+    expect((await send(A, call.id, 'accept')).status).toBe(200);
+
+    const late = await send(LEAD, call.id, 'accept');
+    expect(late.status).toBe(409);
+    expect(late.body.error).toBe('call_already_accepted');
+    expect(late.text).not.toContain('token');
+    expect((await send(LEAD, call.id, 'end')).status).toBe(409);
+    expect(callRow(call.id)).toMatchObject({ state: 'active', assigned_agent_id: A });
+    expect(h.closed).toEqual([]);
+    expect([countOf(A), countOf(LEAD)]).toEqual([1, 0]);
+
+    const takeover = await send(LEAD, call.id, 'accept', {});
+    expect(takeover.status).toBe(200);
+    expect(takeover.body.takeover).toBe(true);
+  });
+
+  it('a plain operator hears the same 409, not a permission error', async () => {
+    const call = waitingCall();
+    expect((await send(A, call.id, 'accept')).status).toBe(200);
+    const late = await send(B, call.id, 'accept');
+    expect(late.status).toBe(409);
+    expect(late.body.error).toBe('call_already_accepted');
+  });
+
+  it('an end never stops a call nobody has answered', async () => {
+    const call = waitingCall();
+    const state = callRow(call.id).state;
+    const end = await send(LEAD, call.id, 'end');
+    expect(end.status).toBe(409);
+    expect(callRow(call.id).state).toBe(state);
+    expect(h.closed).toEqual([]);
+  });
+
+  it('an end that crosses a takeover leaves the colleague\'s call and its room', async () => {
+    const call = waitingCall();
+    expect((await send(A, call.id, 'accept')).status).toBe(200);
+    // A's end read the call before the team lead took it over.
+    const before = { ...callRow(call.id) };
+    expect((await send(LEAD, call.id, 'accept', {})).status).toBe(200);
+    stale.row = before;
+    expect((await send(A, call.id, 'end')).status).toBe(409);
+    expect(callRow(call.id)).toMatchObject({ state: 'active', assigned_agent_id: LEAD });
+    expect(h.closed).toEqual([]);
+  });
+
+  it('the operator who has the call accepts it again and ends it', async () => {
+    const call = waitingCall();
+    expect((await send(A, call.id, 'accept')).status).toBe(200);
+    const again = await send(A, call.id, 'accept');
+    expect(again.status).toBe(200);
+    expect(again.body.idempotent).toBe(true);
+    expect(countOf(A)).toBe(1);
+    expect((await send(A, call.id, 'end')).status).toBe(200);
+    expect(callRow(call.id).state).toBe('ended');
+    expect(h.closed).toEqual([`room-${call.id}`]);
+  });
+});
+
 describe('calls-6: the active call count follows the calls an operator holds', () => {
   it('the visitor hanging up releases the operator, and the console\'s late /end (409) leaves them released', async () => {
     const call = waitingCall();
@@ -423,12 +487,16 @@ describe('calls-9: the visitor\'s cancel ends the call properly, once', () => {
     expect((await accept(A, call.id)).status).toBe(200);
     callRow(call.id).connected_at = new Date(Date.now() - 30_000).toISOString();
     h.closed.length = 0;
+    // A is in this call; B, who had it before, took another one since.
+    const inCall = (user_id: string, active_call_session_id: string) => ({ workspace_id: WS, user_id, in_call: true, active_call_session_id });
+    db.operator_call_availability = [inCall(A, call.id), inCall(B, 'another-call')];
     const first = await site.post<Dict>(`/api/call-widget/calls/${call.id}/cancel`, {}, { 'x-cc-session': call.session });
     expect(first.status).toBe(200);
     const ended = { ...callRow(call.id) };
     expect(ended).toMatchObject({ state: 'ended', ended_by: 'visitor', end_reason: 'visitor_ended' });
     expect(h.closed).toEqual([`room-${call.id}`]);
     await new Promise((r) => setTimeout(r, 5));
+    expect(db.operator_call_availability.map((r) => [r.user_id, r.in_call])).toEqual([[A, false], [B, true]]);
     const again = await site.post<Dict>(`/api/call-widget/calls/${call.id}/cancel`, {}, { 'x-cc-session': call.session });
     expect(again.status).toBe(200);
     expect(again.body.already).toBe(true);
@@ -576,4 +644,43 @@ describe('calls-4: through POST /api/call-widget/calls/request', () => {
     expect(Number(third.body.retry_after)).toBeGreaterThan(0);
     expect(db.call_sessions.length).toBe(made);
   }, 15_000);
+
+  it('a call\'s session lasts as long as the call can: hours on, its status, its hang-up and its rating still answer', async () => {
+    site.clearCookies();
+    const made = await request();
+    expect(made.status, JSON.stringify(made.body)).toBe(200);
+    const id = String(made.body.call_id);
+    // A page refreshed meanwhile resumes the call with a session of its own.
+    const page = await site.get<Dict>(`/api/call-widget/bootstrap?workspaceId=${WS}`);
+    const resumed = page.body.active_call as Dict;
+    expect(resumed.call_id).toBe(id);
+    callRow(id).connected_at = new Date().toISOString();
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5 * 3600_000 });
+    try {
+      for (const session of [made.body.session, resumed.session]) {
+        expect((await site.get(`/api/call-widget/calls/${id}/status`, { 'x-cc-session': String(session) })).status).toBe(200);
+      }
+      const mine = { 'x-cc-session': String(made.body.session) };
+      expect((await site.post(`/api/call-widget/calls/${id}/cancel`, {}, mine)).status).toBe(200);
+      expect(callRow(id).state).toBe('ended');
+      expect((await site.post(`/api/call-widget/calls/${id}/rate`, { rating: 5 }, mine)).status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 15_000);
+});
+
+describe('a rating belongs to a call the visitor was in', () => {
+  it('a call nobody answered takes none; one the visitor joined does', async () => {
+    db.call_ratings = [];
+    const missed = waitingCall({ state: 'missed', ended_at: new Date().toISOString() });
+    const refused = await site.post<Dict>(`/api/call-widget/calls/${missed.id}/rate`, { rating: 1 }, { 'x-cc-session': missed.session });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('call_not_connected');
+    expect(db.call_ratings).toEqual([]);
+
+    const talked = waitingCall({ state: 'ended', connected_at: new Date().toISOString(), ended_at: new Date().toISOString() });
+    expect((await site.post(`/api/call-widget/calls/${talked.id}/rate`, { rating: 5 }, { 'x-cc-session': talked.session })).status).toBe(200);
+    expect(db.call_ratings).toEqual([expect.objectContaining({ call_session_id: talked.id, workspace_id: WS, rating: 5 })]);
+  });
 });

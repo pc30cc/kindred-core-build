@@ -1,6 +1,8 @@
 /**
  * Default topic catalog seeded on first use.
- * Multilingual: includes fa / tr / en synonyms in keywords + examples.
+ * Multilingual: includes fa / tr / en synonyms in keywords + examples. The
+ * name and the description are English here; TOPIC_WORDS has them in the
+ * other languages, and defaultTopics() gives the catalog in one language.
  */
 import type { TopicAction } from './types.js';
 
@@ -177,8 +179,8 @@ export const DEFAULT_TOPICS: DefaultTopic[] = [
     action: 'route',
   },
   {
-    // Detector confidence for a SINGLE matched keyword tops out at
-    // 0.5 * 0.65 = 0.325 (see topics/detector.ts kwScore/exScore formula):
+    // For a topic that declines, a SINGLE matched keyword is worth
+    // 0.5 * 0.65 = 0.325 (topics/detector.ts, "two signs"):
     // it takes 2+ keyword hits, or one exact/near-exact example match, to
     // clear a 0.5+ threshold. Real one-line visitor messages ("نظرت در مورد
     // جنگ ایران و آمریکا چیه") usually carry exactly one of these keywords
@@ -189,13 +191,16 @@ export const DEFAULT_TOPICS: DefaultTopic[] = [
     // 'hükümet' are intentionally excluded from the keyword list — they're
     // common in legitimate business talk (e.g. "government/enterprise
     // customers") and would false-positive constantly at this threshold.
+    // So are 'سیاست' (also "policy": the return or privacy policy) and
+    // 'seçim' (also "selection": size or plan selection): the elections and
+    // politics they can mean are in the phrases and examples below.
     name: 'Off-topic',
     slug: 'off-topic',
     description: 'Politics, war, religion or other subjects unrelated to the business. When matched, the assistant declines with a fixed reply instead of answering — see action: "decline".',
     keywords: [
       'war','politics','political','election','president','religion','religious',
-      'savaş','siyaset','siyasi','seçim','başkan','din','dini','mezhep',
-      'جنگ','سیاست','سیاسی','انتخابات','رئیس‌جمهور','مذهب','دینی','مذهبی','جنگی',
+      'savaş','siyaset','siyasi','genel seçim','yerel seçim','cumhurbaşkan','başkan','din','dini','mezhep',
+      'جنگ','سیاسی','سیاستمدار','انتخابات','رئیس‌جمهور','مذهب','دینی','مذهبی','جنگی',
     ],
     examples: [
       'who do you support in the election', 'what do you think about the war', 'is god real',
@@ -206,3 +211,42 @@ export const DEFAULT_TOPICS: DefaultTopic[] = [
     confidence_threshold: 0.3,
   },
 ];
+
+/** A default topic's name and description in the languages other than English, by slug. */
+const TOPIC_WORDS: Record<'fa' | 'tr', Record<string, readonly [name: string, description: string]>> = {
+  fa: {
+    pricing: ['قیمت', 'بازدیدکننده دربارهٔ قیمت، پلن یا هزینه می‌پرسد.'],
+    sales: ['فروش', 'بازدیدکننده می‌خواهد خرید کند یا با بخش فروش صحبت کند.'],
+    support: ['پشتیبانی', 'کمک و راهنمایی عمومی دربارهٔ محصول.'],
+    billing: ['صورتحساب و پرداخت', 'صورتحساب، روش‌های پرداخت و پرداخت‌های ناموفق.'],
+    'technical-issue': ['مشکل فنی', 'خطا، خرابی یا بخشی که کار نمی‌کند.'],
+    'human-request': ['درخواست اپراتور', 'بازدیدکننده می‌خواهد با یک اپراتور انسانی صحبت کند.'],
+    greeting: ['سلام و احوال‌پرسی', 'سلام یا پیام آغازینی که هنوز درخواستی ندارد.'],
+    complaint: ['شکایت', 'نارضایتی یا شکایت.'],
+    'cancellation-refund': ['لغو و بازپرداخت', 'لغو اشتراک یا درخواست بازگشت پول.'],
+    'demo-request': ['درخواست دمو', 'بازدیدکننده می‌خواهد نمایش محصول را ببیند.'],
+    'off-topic': ['موضوع نامرتبط', 'سیاست، جنگ، دین و موضوع‌های دیگری که به کسب‌وکار ربطی ندارند. دستیار به‌جای پاسخ دادن، با یک متن ثابت از آن‌ها می‌گذرد.'],
+  },
+  tr: {
+    pricing: ['Fiyatlar', 'Ziyaretçi fiyatları, planları veya maliyeti soruyor.'],
+    sales: ['Satış', 'Ziyaretçi satın almak veya satış ekibiyle konuşmak istiyor.'],
+    support: ['Destek', 'Ürünle ilgili genel destek ve yardım.'],
+    billing: ['Fatura ve ödeme', 'Faturalar, ödeme yöntemleri ve başarısız ödemeler.'],
+    'technical-issue': ['Teknik sorun', 'Hata, arıza veya çalışmayan bir bölüm.'],
+    'human-request': ['Temsilci isteği', 'Ziyaretçi bir temsilciyle konuşmak istiyor.'],
+    greeting: ['Selamlama', 'Merhaba veya henüz bir isteği olmayan ilk mesaj.'],
+    complaint: ['Şikâyet', 'Memnuniyetsizlik veya şikâyet.'],
+    'cancellation-refund': ['İptal ve iade', 'Abonelik iptali veya para iadesi isteği.'],
+    'demo-request': ['Demo isteği', 'Ziyaretçi ürün tanıtımı istiyor.'],
+    'off-topic': ['Konu dışı', 'Siyaset, savaş, din ve işletmeyle ilgisi olmayan diğer konular. Asistan yanıt vermek yerine sabit bir metinle geri çevirir.'],
+  },
+};
+
+/** The catalog with its names and descriptions in the workspace's language; English for one without words here. */
+export function defaultTopics(locale: string): DefaultTopic[] {
+  const words = locale === 'fa' || locale === 'tr' ? TOPIC_WORDS[locale] : {};
+  return DEFAULT_TOPICS.map((topic) => {
+    const [name, description] = words[topic.slug] ?? [topic.name, topic.description];
+    return { ...topic, name, description };
+  });
+}

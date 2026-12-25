@@ -33,6 +33,10 @@ const suite = DSN ? describe : describe.skip;
 
 const who = vi.hoisted(() => ({ userId: '', workspaceId: '' }));
 
+vi.mock('../../../server/services/knowledge-base/publicAddress.js', async (original) => ({
+  ...(await original<typeof import('../../../server/services/knowledge-base/publicAddress')>()),
+  helpCenterOrigin: async () => 'https://help.example.test',
+}));
 vi.mock('../../../server/lib/workspaceAuth.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../server/lib/workspaceAuth.js')>()),
   requireUser: async () => who.userId,
@@ -264,12 +268,13 @@ suite('KB, help center and AI: articles over max_kb_articles (phase 4)', () => {
     expect(legacy.map((s) => s.slug).sort()).toEqual(['alpha', 'beta']);
   });
 
-  it('workspace links: a locked article\'s /help URL is never offered, even from an active chunk', async () => {
+  it('workspace links: where the help center opens, a locked article\'s page is never offered, even from an active chunk', async () => {
     const { loadWorkspaceContext } = await import('../../../server/services/ai-agent/workspaceContext.js');
     const ctx = await loadWorkspaceContext(config, ws);
-    expect(ctx.knownPaths).toEqual(expect.arrayContaining(['/help/alpha', '/help/beta']));
-    expect(ctx.knownPaths).not.toContain('/help/gamma');
-    expect(ctx.knownPaths).not.toContain('/help/delta');
+    const slugs = ctx.knownPaths.filter((path) => path.startsWith('https://help.example.test/help/')).map((path) => path.split('/').pop());
+    expect(slugs).toEqual(expect.arrayContaining(['alpha', 'beta']));
+    expect(slugs).not.toContain('gamma');
+    expect(slugs).not.toContain('delta');
   });
 
   it('source health reports a locked article as kb_locked, not eligible', async () => {

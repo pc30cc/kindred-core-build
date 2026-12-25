@@ -36,7 +36,9 @@ cdnRouter.post('/purge', async (req, res) => {
     if (!(await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true }))) return;
 
     const result = await purgeCDN(config, workspaceId, paths ?? []);
-    const { invalidRequest, ...body } = result;
+    const { invalidRequest, noProvider, ...body } = result;
+    // Nothing is set up to purge: a state of the workspace, not a failure.
+    if (noProvider) return res.status(409).json({ ...body, code: 'no_cdn_provider' });
     return res.status(result.success ? 200 : invalidRequest ? 400 : 500).json(body);
   } catch (err: unknown) {
     console.error('[cdn] Purge error:', (err instanceof Error ? err.message : String(err)));

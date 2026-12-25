@@ -10,7 +10,8 @@
  * NATIVE SHELL ONLY, so that the dozens of existing first-party API modules
  * (all of which already call `fetch` with `credentials: 'include'`) become
  * Bearer-authenticated without a second, divergent mobile auth path. On the
- * web the patch is never installed and `fetch` is untouched.
+ * web the patch is never installed (lib/accessWatch.ts looks at the answers
+ * there, and changes no request).
  *
  * The token is attached ONLY to first-party API URLs (same origin as the
  * app, or the configured API base). Third-party URLs never see it.

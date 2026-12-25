@@ -32,8 +32,9 @@ export function useSaveBrandRadarSettings(workspaceId: string) {
     mutationFn: (input: { brandName: string; competitorNames: string[]; siteId: string | null }) => saveSettings(workspaceId, input),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['brand-radar-settings', workspaceId] });
-      qc.invalidateQueries({ queryKey: ['brand-radar-overview', workspaceId] });
-      qc.invalidateQueries({ queryKey: ['brand-radar-competitors', workspaceId] });
+      // Every report is computed for the names saved here.
+      invalidateAll(qc, workspaceId);
+      qc.invalidateQueries({ queryKey: ['brand-radar-search-demand', workspaceId] });
     },
   });
 }
@@ -89,7 +90,8 @@ export function useRunAiVisibility(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => runAiVisibility(workspaceId),
-    onSuccess: () => invalidateAll(qc, workspaceId),
+    // A run that ended early has saved the checks it finished.
+    onSettled: () => invalidateAll(qc, workspaceId),
   });
 }
 
@@ -105,7 +107,8 @@ export function useRunWebVisibility(workspaceId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => runWebVisibility(workspaceId),
-    onSuccess: () => invalidateAll(qc, workspaceId),
+    // A run that ended early has saved the checks it finished.
+    onSettled: () => invalidateAll(qc, workspaceId),
   });
 }
 

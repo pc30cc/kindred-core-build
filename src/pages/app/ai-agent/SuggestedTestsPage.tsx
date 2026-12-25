@@ -13,9 +13,11 @@
  */
 import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Link } from 'react-router-dom';
 import { aiAgentApi, type SuggestedTestCase, type SuggestedTestCaseStatus } from '@/lib/ai-agent-api';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,6 +29,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { toast } from '@/hooks/use-toast';
 import { Check, Trash2, X, FlaskConical } from 'lucide-react';
 import { isolate, useTestRunLabels, type TestRunLabels } from './testRunLabels';
+import { parseMinConfidence } from './minConfidence';
 import { pickErrorText } from './apiErrorCode';
 import { regressionFailureReason, splitFailureReasons } from './regressionReasons';
 
@@ -173,21 +176,21 @@ export default function SuggestedTestsPage() {
     },
     onError: (e: unknown) => toast({ title: t('aiAgent.adv.suggested.toast.acceptFailed'), description: errorText(e), variant: 'destructive' }),
   });
+  const { run: acceptOnce } = useOneAtATime();
   const rejectMut = useMutation({
     mutationFn: ({ id, reason }: { id: string; reason: string }) => aiAgentApi.rejectSuggestedTestCase(id, reason),
     onSuccess: () => { invalidate(); toast({ title: t('aiAgent.adv.suggested.toast.rejected') }); },
+    onError: (e: unknown) => toast({ title: t('aiAgent.adv.suggested.toast.rejectFailed'), description: errorText(e), variant: 'destructive' }),
   });
   const deleteMut = useMutation({
     mutationFn: (id: string) => aiAgentApi.deleteSuggestedTestCase(id),
     onSuccess: () => { invalidate(); toast({ title: t('aiAgent.adv.suggested.toast.deleted') }); },
+    onError: (e: unknown) => toast({ title: t('aiAgent.adv.suggested.toast.deleteFailed'), description: errorText(e), variant: 'destructive' }),
   });
 
   const items = useMemo(() => list.data?.items || [], [list.data]);
-  const counts = useMemo(() => {
-    const map: Record<string, number> = { pending: 0, converted: 0, rejected: 0, all: items.length };
-    for (const it of items) map[it.status] = (map[it.status] || 0) + 1;
-    return map;
-  }, [items]);
+  // Every suggestion of the workspace, whichever tab is open.
+  const counts = list.data?.counts;
 
   const confirmDelete = (id: string) => {
     if (confirm(t('aiAgent.adv.suggested.confirmDelete'))) deleteMut.mutate(id);
@@ -215,6 +218,8 @@ export default function SuggestedTestsPage() {
         <CardContent className="p-0">
           {list.isLoading ? (
             <div className="p-6 text-muted-foreground text-sm">{t('aiAgent.adv.suggested.loading')}</div>
+          ) : list.isError && !list.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => list.refetch()} />
           ) : items.length === 0 ? (
             <div className="p-6 text-sm text-muted-foreground">
               {t('aiAgent.adv.suggested.emptyBefore')}{' '}
@@ -257,7 +262,8 @@ export default function SuggestedTestsPage() {
                           aria-label={t('aiAgent.adv.suggested.actions.reject')}
                           title={t('aiAgent.adv.suggested.actions.reject')}
                           onClick={() => {
-                            const reason = prompt(t('aiAgent.adv.suggested.rejectPrompt')) || '';
+                            const reason = prompt(t('aiAgent.adv.suggested.rejectPrompt'));
+                            if (reason === null) return;
                             rejectMut.mutate({ id: s.id, reason });
                           }}
                         >
@@ -333,6 +339,11 @@ export default function SuggestedTestsPage() {
               disabled={!form?.name || !form?.input_message || acceptMut.isPending}
               onClick={() => {
                 if (!form) return;
+                const minConfidence = parseMinConfidence(form.min_confidence);
+                if (minConfidence === undefined) {
+                  toast({ title: t('aiAgent.routing.toast.invalidConfidence'), description: t('aiAgent.routing.toast.invalidConfidenceHint'), variant: 'destructive' });
+                  return;
+                }
                 const overrides: Partial<SuggestedTestCase> = {
                   name: form.name,
                   input_message: form.input_message,
@@ -340,9 +351,10 @@ export default function SuggestedTestsPage() {
                   expected_source_type: form.expected_source_type || null,
                   expected_contains: form.expected_contains.split('\n').map((s) => s.trim()).filter(Boolean),
                   expected_not_contains: form.expected_not_contains.split('\n').map((s) => s.trim()).filter(Boolean),
-                  min_confidence: form.min_confidence ? Number(form.min_confidence) : null,
+                  min_confidence: minConfidence,
                 };
-                acceptMut.mutate({ id: form.id, overrides });
+                // A refusal is said by the mutation's onError.
+                void acceptOnce(() => acceptMut.mutateAsync({ id: form.id, overrides })).catch(() => {});
               }}
             >
               {acceptMut.isPending ? t('aiAgent.adv.suggested.dialog.saving') : t('aiAgent.adv.suggested.dialog.save')}
@@ -352,9 +364,11 @@ export default function SuggestedTestsPage() {
       </Dialog>
 
       {/* counts hint */}
-      <p className="text-xs text-muted-foreground">
-        {t('aiAgent.adv.suggested.counts', { pending: counts.pending, converted: counts.converted, rejected: counts.rejected })}
-      </p>
+      {counts && (
+        <p className="text-xs text-muted-foreground">
+          {t('aiAgent.adv.suggested.counts', { pending: counts.pending, converted: counts.converted, rejected: counts.rejected })}
+        </p>
+      )}
     </div>
   );
 }

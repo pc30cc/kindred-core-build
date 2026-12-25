@@ -6,6 +6,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { getSeoPlatformUsage } from './platformUsage.js';
 
 export interface BacklinksPlatformStats {
   totalScans: number;
@@ -19,25 +20,21 @@ export interface BacklinksPlatformStats {
 export async function getBacklinksPlatformStats(config: ServerConfig): Promise<BacklinksPlatformStats> {
   const sb = getServiceClient(config);
 
-  const [total, completed, running, failed, workspaceRows, sumRows] = await Promise.all([
+  const [total, completed, running, failed, usage] = await Promise.all([
     sb.from('seo_backlink_scans').select('id', { count: 'exact', head: true }),
     sb.from('seo_backlink_scans').select('id', { count: 'exact', head: true }).eq('status', 'completed'),
     sb.from('seo_backlink_scans').select('id', { count: 'exact', head: true }).in('status', ['queued', 'running', 'processing']),
     sb.from('seo_backlink_scans').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
-    sb.from('seo_backlink_scans').select('workspace_id'),
-    sb.from('seo_backlink_scans').select('total_backlinks').eq('status', 'completed'),
+    getSeoPlatformUsage(config, 'backlinks'),
   ]);
-
-  const uniqueWorkspaces = new Set((workspaceRows.data || []).map((r: { workspace_id: string }) => r.workspace_id));
-  const totalBacklinksFetched = (sumRows.data || []).reduce((sum: number, r: { total_backlinks: number | null }) => sum + (r.total_backlinks || 0), 0);
 
   return {
     totalScans: total.count || 0,
     completedScans: completed.count || 0,
     runningScans: running.count || 0,
     failedScans: failed.count || 0,
-    workspacesUsed: uniqueWorkspaces.size,
-    totalBacklinksFetched,
+    workspacesUsed: usage.workspaces,
+    totalBacklinksFetched: usage.results,
   };
 }
 
@@ -55,6 +52,9 @@ export interface RecentBacklinkScanRow {
   finished_at: string | null;
 }
 
+/** The row as it is read, its workspace embedded. */
+type BacklinkScanRead = Omit<RecentBacklinkScanRow, 'workspace_name'> & { workspaces: { name: string } | null };
+
 export async function listRecentBacklinkScansAcrossWorkspaces(config: ServerConfig, limit = 20): Promise<RecentBacklinkScanRow[]> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
@@ -63,7 +63,7 @@ export async function listRecentBacklinkScansAcrossWorkspaces(config: ServerConf
     .order('created_at', { ascending: false })
     .limit(Math.min(Math.max(limit, 1), 100));
   if (error) throw new Error(`list_recent_backlink_scans_failed: ${error.message}`);
-  return ((data || []) as any[]).map((row) => ({
+  return ((data || []) as unknown as BacklinkScanRead[]).map((row) => ({
     id: row.id,
     workspace_id: row.workspace_id,
     workspace_name: row.workspaces?.name ?? null,

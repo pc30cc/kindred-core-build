@@ -8,34 +8,61 @@
  * columns that `loadPublicSmartRules` serves to visitors.
  */
 import { Router } from 'express';
+import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient, type ServiceClient } from '../supabase.js';
-import { readRows } from '../lib/pagedRows.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { isPlainObject } from '../lib/secretRedaction.js';
 import {
   validateSmartRuleForPublish,
+  SMART_LIMITS,
   SMART_SNAPSHOT_CONFIG_KEYS,
+  SMART_STATUSES,
 } from '../../src/lib/widget/smartRules.js';
-import { resolveEffectiveAiNudgePolicy, getWidgetAiNudgeSettings } from '../services/widget/aiNudge/policy.js';
+import { AI_NUDGE_SETTING_RANGES, resolveEffectiveAiNudgePolicy, getWidgetAiNudgeSettings } from '../services/widget/aiNudge/policy.js';
+import { accountCurrency } from '../services/billing/account/index.js';
+import { aiWalletRate } from '../services/billing/account/aiPacks.js';
 import { evaluateAiProactiveEligibility, type AiJourneyContext, type SmartEvalContext } from '../../src/lib/widget/smartEngine.js';
 
 export const workspaceSmartRulesRouter = Router();
 
-/** A thrown error's message (PostgREST errors are plain objects), as the JSON body names it. */
+/** Logs a failure and names it for the JSON body: a code, never the database's text. */
 function errorText(err: unknown): string {
-  const message = (err as { message?: unknown } | null)?.message;
-  return typeof message === 'string' && message ? message : 'internal_error';
+  console.error('[smart-rules] failed:', (err as { message?: unknown } | null)?.message ?? err);
+  return 'internal_error';
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const SELECT = 'id, workspace_id, name, description, status, priority, schema_version, published_version, '
   + 'trigger_config, audience_config, content_config, presentation_config, schedule_config, '
   + 'frequency_config, behavior_config, created_at, updated_at, published_at';
 
+/** What visitors get of a rule: the columns publishing copies, and their snapshots. */
+const PUBLISHED_KEYS = [...SMART_SNAPSHOT_CONFIG_KEYS, 'priority', 'schema_version'] as const;
+const LIST_SELECT = [SELECT, ...PUBLISHED_KEYS.map((key) => `published_${key}`)].join(', ');
+
+/**
+ * A rule for the list: the snapshots become one answer, whether what is
+ * written still waits to be published. Both sides are jsonb, whose keys come
+ * back in one order.
+ */
+function listedRule(row: RuleRow): RuleRow {
+  const rule: RuleRow = { ...row, unpublished_changes: false };
+  for (const key of PUBLISHED_KEYS) {
+    if (JSON.stringify(row[key]) !== JSON.stringify(row[`published_${key}`])) rule.unpublished_changes = true;
+    delete rule[`published_${key}`];
+  }
+  return rule;
+}
+
 /** A rule row (the SELECT columns), loosely typed. */
 type RuleRow = Record<string, unknown> & { published_version?: unknown; priority?: unknown; schema_version?: unknown };
 
 async function loadRule(sb: ServiceClient, workspaceId: string, ruleId: string): Promise<RuleRow | null> {
+  if (!UUID_RE.test(ruleId)) return null;
   const { data, error } = await sb
     .from('widget_smart_rules')
     .select(SELECT)
@@ -78,7 +105,7 @@ workspaceSmartRulesRouter.post('/:workspaceId/smart-rules/:ruleId/publish', asyn
       .eq('workspace_id', workspaceId)
       .select(SELECT)
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     // The widget config serves the published, active rules.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ rule: data });
@@ -106,7 +133,7 @@ workspaceSmartRulesRouter.post('/:workspaceId/smart-rules/:ruleId/unpublish', as
       .eq('workspace_id', workspaceId)
       .select(SELECT)
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     // The widget config serves the published, active rules.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ rule: data });
@@ -132,12 +159,12 @@ workspaceSmartRulesRouter.get('/:workspaceId/smart-rules', async (req, res) => {
     const sb = getServiceClient(serverConfigOf(req));
     const { data, error } = await sb
       .from('widget_smart_rules')
-      .select(SELECT)
+      .select(LIST_SELECT)
       .eq('workspace_id', workspaceId)
       .order('priority', { ascending: false })
       .order('updated_at', { ascending: false });
-    if (error) return res.status(500).json({ error: error.message });
-    res.json({ rules: data || [] });
+    if (error) return res.status(500).json({ error: errorText(error) });
+    res.json({ rules: ((data || []) as unknown as RuleRow[]).map(listedRule) });
   } catch (err) {
     res.status(500).json({ error: errorText(err) });
   }
@@ -151,24 +178,19 @@ workspaceSmartRulesRouter.get('/:workspaceId/smart-rules/stats', async (req, res
   try {
     const sb = getServiceClient(serverConfigOf(req));
     const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
-    // Up to 5000 events, page by page: the data layer caps a single read at
-    // DATABASE_MAX_ROWS (1000).
-    const { data, error } = await readRows<{ id: string; rule_id: string; event_type: string }>((from, to) => sb
-      .from('widget_smart_events')
-      .select('id, rule_id, event_type')
-      .eq('workspace_id', workspaceId)
-      .gte('created_at', since)
-      .order('id', { ascending: true })
-      .range(from, to), 5000);
-    if (error) return res.status(500).json({ error: error.message });
+    // Counted whole by the database (migration 323b), the rules' own events only.
+    const { data, error } = await sb.rpc('widget_smart_rule_stats', { p_workspace_id: workspaceId, p_since: since });
+    if (error) return res.status(500).json({ error: errorText(error) });
     const map: Record<string, { shown: number; opened: number; dismissed: number; cta: number; conversations: number }> = {};
-    for (const row of (data || []) as Array<{ rule_id: string; event_type: string }>) {
-      const entry = (map[row.rule_id] ||= { shown: 0, opened: 0, dismissed: 0, cta: 0, conversations: 0 });
-      if (row.event_type === 'shown') entry.shown++;
-      else if (row.event_type === 'opened' || row.event_type === 'widget_opened') entry.opened++;
-      else if (row.event_type === 'dismissed') entry.dismissed++;
-      else if (row.event_type === 'cta_clicked') entry.cta++;
-      else if (row.event_type === 'conversation_started') entry.conversations++;
+    for (const [ruleId, counts] of Object.entries((data || {}) as Record<string, Record<string, number>>)) {
+      const of = (type: string) => Number(counts[type]) || 0;
+      map[ruleId] = {
+        shown: of('shown'),
+        opened: of('opened') + of('widget_opened'),
+        dismissed: of('dismissed'),
+        cta: of('cta_clicked'),
+        conversations: of('conversation_started'),
+      };
     }
     res.json({ stats: map });
   } catch (err) {
@@ -176,20 +198,38 @@ workspaceSmartRulesRouter.get('/:workspaceId/smart-rules/stats', async (req, res
   }
 });
 
-const WRITABLE_KEYS = [
-  'name', 'description', 'status', 'priority', 'schema_version',
-  'trigger_config', 'audience_config', 'content_config', 'presentation_config',
-  'schedule_config', 'frequency_config', 'behavior_config',
-] as const;
+const configSchema = z.custom<Record<string, unknown>>((v) => isPlainObject(v), 'Expected an object');
 
-function pickWritable(body: unknown): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of WRITABLE_KEYS) {
-    if (body && Object.prototype.hasOwnProperty.call(body, key)) out[key] = (body as Record<string, unknown>)[key];
+/**
+ * What a rule's row can hold. A draft may be unfinished, so its configs are
+ * only checked to be objects here; publishing checks them whole.
+ */
+const ruleSchema = z.object({
+  // Characters as the column counts them.
+  name: z.string().refine((v) => v.trim().length > 0 && [...v].length <= SMART_LIMITS.maxNameLength, 'Expected 1 to 80 characters'),
+  description: z.string().nullable().optional(),
+  status: z.enum(SMART_STATUSES).optional(),
+  priority: z.number().int().min(0).max(1000).optional(),
+  schema_version: z.number().int().min(1).max(1000).optional(),
+  trigger_config: configSchema.optional(),
+  audience_config: configSchema.optional(),
+  content_config: configSchema.optional(),
+  presentation_config: configSchema.optional(),
+  schedule_config: configSchema.optional(),
+  frequency_config: configSchema.optional(),
+  behavior_config: configSchema.optional(),
+});
+const rulePatchSchema = ruleSchema.partial();
+
+/** The fields to write, or what is wrong with them, in the shape publishing answers. */
+function readRule(schema: typeof ruleSchema | typeof rulePatchSchema, body: unknown) {
+  const parsed = schema.safeParse(body ?? {});
+  if (!parsed.success) {
+    return { issues: parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) };
   }
   // `active` is only reachable through the publish endpoint.
-  if (out.status === 'active') delete out.status;
-  return out;
+  const { status, ...fields } = parsed.data;
+  return { fields: status === undefined || status === 'active' ? fields : { ...fields, status } };
 }
 
 // POST /api/workspaces/:workspaceId/smart-rules  (create draft)
@@ -197,15 +237,16 @@ workspaceSmartRulesRouter.post('/:workspaceId/smart-rules', async (req, res) => 
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
+  const input = readRule(ruleSchema, req.body);
+  if (input.issues) return res.status(400).json({ error: 'validation_failed', issues: input.issues });
   try {
     const sb = getServiceClient(serverConfigOf(req));
-    const payload = pickWritable(req.body);
     const { data, error } = await sb
       .from('widget_smart_rules')
-      .insert({ ...payload, workspace_id: workspaceId })
+      .insert({ ...input.fields, workspace_id: workspaceId })
       .select(SELECT)
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     // The widget config serves the published, active rules.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ rule: data });
@@ -219,16 +260,24 @@ workspaceSmartRulesRouter.patch('/:workspaceId/smart-rules/:ruleId', async (req,
   const { workspaceId, ruleId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
+  const input = readRule(rulePatchSchema, req.body);
+  if (input.issues) return res.status(400).json({ error: 'validation_failed', issues: input.issues });
   try {
     const sb = getServiceClient(serverConfigOf(req));
+    const rule = await loadRule(sb, workspaceId, ruleId);
+    if (!rule) return res.status(404).json({ error: 'not_found' });
+    // Nothing to write (`active` alone is not): the rule as it is.
+    if (Object.keys(input.fields).length === 0) return res.json({ rule });
     const { data, error } = await sb
       .from('widget_smart_rules')
-      .update(pickWritable(req.body))
+      .update(input.fields)
       .eq('id', ruleId)
       .eq('workspace_id', workspaceId)
       .select(SELECT)
-      .single();
-    if (error) return res.status(500).json({ error: error.message });
+      .maybeSingle();
+    if (error) return res.status(500).json({ error: errorText(error) });
+    // Deleted since it was read.
+    if (!data) return res.status(404).json({ error: 'not_found' });
     // The widget config serves the published, active rules.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ rule: data });
@@ -242,6 +291,8 @@ workspaceSmartRulesRouter.delete('/:workspaceId/smart-rules/:ruleId', async (req
   const { workspaceId, ruleId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
+  // No rule has such an id; deleting one that is gone answers the same.
+  if (!UUID_RE.test(ruleId)) return res.json({ ok: true });
   try {
     const sb = getServiceClient(serverConfigOf(req));
     const { error } = await sb
@@ -249,7 +300,7 @@ workspaceSmartRulesRouter.delete('/:workspaceId/smart-rules/:ruleId', async (req
       .delete()
       .eq('id', ruleId)
       .eq('workspace_id', workspaceId);
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ ok: true });
   } catch (err) {
@@ -280,6 +331,33 @@ function pickAiNudgeWritable(body: unknown): Record<string, unknown> {
   return out;
 }
 
+/** The nudge settings in their columns' types; the numbers' ranges are invalidAiNudgeNumber's. */
+const aiNudgePatchSchema = z.object({
+  enabled: z.boolean(),
+  mode: z.enum(['off', 'conservative', 'balanced', 'active']),
+  include_paths: boundedArray(z.string(), 50),
+  exclude_paths: boundedArray(z.string(), 50),
+  guidance: z.string().nullable(),
+  use_kb: z.boolean(),
+  use_journey: z.boolean(),
+  use_returning_visitor: z.boolean(),
+  max_per_session: z.number(),
+  cooldown_seconds: z.number(),
+  stop_after_dismiss: z.boolean(),
+  stop_after_widget_open: z.boolean(),
+  stop_after_conversation: z.boolean(),
+  mobile_enabled: z.boolean(),
+}).partial();
+
+/** The first number the settings cannot hold, as its error code. The platform's own ceilings apply where a value is used. */
+function invalidAiNudgeNumber(patch: Record<string, unknown>): string | null {
+  for (const [key, { min, max }] of Object.entries(AI_NUDGE_SETTING_RANGES)) {
+    const value = patch[key];
+    if (key in patch && !(typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max)) return `invalid_${key}`;
+  }
+  return null;
+}
+
 // GET /api/workspaces/:workspaceId/ai-nudge-settings — raw row + platform-clamped effective policy.
 workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings', async (req, res) => {
   const { workspaceId } = req.params;
@@ -305,13 +383,20 @@ workspaceSmartRulesRouter.patch('/:workspaceId/ai-nudge-settings', async (req, r
   try {
     const config = serverConfigOf(req);
     const sb = getServiceClient(config);
-    const patch = pickAiNudgeWritable(req.body);
+    const writable = pickAiNudgeWritable(req.body);
+    const invalid = invalidAiNudgeNumber(writable);
+    if (invalid) return res.status(400).json({ error: invalid });
+    const parsed = aiNudgePatchSchema.safeParse(writable);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten().fieldErrors });
+    }
+    const patch = parsed.data;
     const { data, error } = await sb
       .from('widget_ai_nudge_settings')
       .upsert({ workspace_id: workspaceId, ...patch }, { onConflict: 'workspace_id' })
       .select('*')
       .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (error) return res.status(500).json({ error: errorText(error) });
     // The widget config carries the nudge's {enabled, mode}.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     const effective = await resolveEffectiveAiNudgePolicy(config, workspaceId);
@@ -321,7 +406,9 @@ workspaceSmartRulesRouter.patch('/:workspaceId/ai-nudge-settings', async (req, r
   }
 });
 
-// GET /api/workspaces/:workspaceId/ai-nudge-settings/stats — 30-day lifecycle counters + AI usage/cost.
+// GET /api/workspaces/:workspaceId/ai-nudge-settings/stats — 30-day lifecycle counters, and what the
+// workspace was charged for the AI, in its account's currency. The provider's cost is never answered
+// (aiBilling.ts: a workspace sees final numbers only).
 workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings/stats', async (req, res) => {
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
@@ -330,41 +417,38 @@ workspaceSmartRulesRouter.get('/:workspaceId/ai-nudge-settings/stats', async (re
     const config = serverConfigOf(req);
     const sb = getServiceClient(config);
     const since = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString();
-    const [{ data: events }, { data: nudges }, { data: runs }] = await Promise.all([
-      // Up to the same bounds as before, page by page: the data layer caps a
-      // single read at DATABASE_MAX_ROWS (1000).
-      readRows<{ id: string; event_type: string }>((from, to) => sb.from('widget_smart_events').select('id, event_type, ai_nudge_id')
-        .eq('workspace_id', workspaceId).eq('source', 'ai_proactive').gte('created_at', since)
-        .order('id', { ascending: true }).range(from, to), 5000),
-      readRows<{ id: string; topic?: string | null; page_path?: string | null }>((from, to) => sb.from('widget_ai_nudges').select('id, topic, page_path, status')
-        .eq('workspace_id', workspaceId).gte('created_at', since)
-        .order('id', { ascending: true }).range(from, to), 2000),
-      readRows<{ id: string; provider_cost_usd?: unknown; customer_charge_irr?: unknown }>((from, to) => sb.from('ai_runs').select('id, customer_charge_irr, provider_cost_usd')
-        .eq('workspace_id', workspaceId).eq('entry_point', 'proactive_nudge').gte('created_at', since)
-        .order('id', { ascending: true }).range(from, to), 5000),
+    // Counted whole by the database (migration 323b); a failed read is an error, never zeros.
+    const [{ data, error }, currency] = await Promise.all([
+      sb.rpc('widget_ai_nudge_stats', { p_workspace_id: workspaceId, p_since: since }),
+      accountCurrency(config, workspaceId).catch(() => null),
     ]);
-    const counters = { shown: 0, dismissed: 0, cta_clicked: 0, widget_opened: 0, conversation_started: 0 };
-    for (const row of (events || []) as Array<{ event_type: string }>) {
-      if (row.event_type in counters) (counters as Record<string, number>)[row.event_type]++;
-    }
-    const topicCounts: Record<string, number> = {};
-    const pageCounts: Record<string, number> = {};
-    for (const n of (nudges || []) as Array<{ topic?: string | null; page_path?: string | null }>) {
-      if (n.topic) topicCounts[n.topic] = (topicCounts[n.topic] || 0) + 1;
-      if (n.page_path) pageCounts[n.page_path] = (pageCounts[n.page_path] || 0) + 1;
-    }
-    let costUsd = 0;
-    let chargeIrr = 0;
-    for (const r of (runs || []) as Array<{ provider_cost_usd?: unknown; customer_charge_irr?: unknown }>) {
-      costUsd += Number(r.provider_cost_usd) || 0;
-      chargeIrr += Number(r.customer_charge_irr) || 0;
-    }
+    if (error) return res.status(500).json({ error: errorText(error) });
+    const found = (data || {}) as {
+      events?: Record<string, number>;
+      nudges?: number;
+      topics?: Array<{ topic: string; count: number }>;
+      pages?: Array<{ page: string; count: number }>;
+      runs?: number;
+      charge_irr?: number;
+    };
+    const of = (type: string) => Number(found.events?.[type]) || 0;
+    // The AI wallet counts in IRR; without a rate no amount is answered.
+    const rate = currency ? await aiWalletRate(config, currency) : null;
+    const charge = rate === null ? null : Math.round(((Number(found.charge_irr) || 0) / rate) * 1e6) / 1e6;
     res.json({
-      counters,
-      nudgesGenerated: (nudges || []).length,
-      topTopics: Object.entries(topicCounts).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([topic, count]) => ({ topic, count })),
-      topPages: Object.entries(pageCounts).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([page, count]) => ({ page, count })),
-      aiUsage: { costUsd, chargeIrr, runs: (runs || []).length },
+      counters: {
+        shown: of('shown'),
+        dismissed: of('dismissed'),
+        cta_clicked: of('cta_clicked'),
+        widget_opened: of('widget_opened'),
+        conversation_started: of('conversation_started'),
+      },
+      nudgesGenerated: Number(found.nudges) || 0,
+      topTopics: found.topics || [],
+      topPages: found.pages || [],
+      // costUsd and chargeIrr: a page opened before 2026-12-24's release formats them as numbers and
+      // breaks without them. Always 0; to be removed with the next release after that one.
+      aiUsage: { charge, currency, runs: Number(found.runs) || 0, costUsd: 0, chargeIrr: 0 },
     });
   } catch (err) {
     res.status(500).json({ error: errorText(err) });

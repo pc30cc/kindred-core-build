@@ -122,10 +122,15 @@ function ask(question: string, extra: Record<string, unknown> = {}) {
   });
 }
 
-function seedDb(opts: { defaultLocale?: string; runs?: any[] } = {}) {
+function seedDb(opts: { defaultLocale?: string; runs?: any[]; widgetLanguage?: string; browser?: string; earlier?: string[] } = {}) {
   fakeSb = makeFakeSupabase({
     workspaces: [{ id: DEFAULT_WORKSPACE_ID, name: 'Tea House', default_locale: opts.defaultLocale ?? 'fa', widget_locale: 'auto' }],
-    conversations: [{ id: DEFAULT_CONVERSATION_ID, workspace_id: DEFAULT_WORKSPACE_ID, metadata: {} }],
+    conversations: [{ id: DEFAULT_CONVERSATION_ID, workspace_id: DEFAULT_WORKSPACE_ID, metadata: {}, visitor_session_id: 'session-1' }],
+    widget_settings: [{ workspace_id: DEFAULT_WORKSPACE_ID, widget_language: opts.widgetLanguage ?? 'auto' }],
+    visitor_sessions: opts.browser ? [{ id: 'session-1', workspace_id: DEFAULT_WORKSPACE_ID, language: opts.browser }] : [],
+    conversation_messages: (opts.earlier || []).map((body, i) => ({
+      id: `old-${i}`, conversation_id: DEFAULT_CONVERSATION_ID, sender_type: 'contact', body, metadata: {}, created_at: `2026-01-01T00:0${i}:00Z`,
+    })),
     ai_agent_runs: (opts.runs || []).map((r, i) => ({ id: `old-run-${i}`, conversation_id: DEFAULT_CONVERSATION_ID, ...r })),
   });
 }
@@ -180,6 +185,52 @@ describe('reply language (instructions.reply_language)', () => {
     settingsFixture = withReplyLanguage('workspace_default');
     await ask('how do I reset my password please');
     expect(replyRun().metadata.locale).toBe('en');
+  });
+});
+
+describe('a message that does not say its language', () => {
+  const answered = () => [replyRun().metadata.locale, replyRun().metadata.language.language_decision_source];
+
+  it("a Turkish message is answered in Turkish whatever the widget shows", async () => {
+    await ask('Kargo kaç günde gelir?', { shownLocale: 'en' });
+    expect(answered()).toEqual(['tr', 'visitor_detected']);
+    expect(aiCalls[0].systemPrompt).toContain('Response language: tr');
+  });
+
+  it('goes on in the language of the message before it', async () => {
+    seedDb({ earlier: ['Siparişim nerede?', 'SP-1234'] });
+    await ask('SP-1235', { shownLocale: 'en' });
+    expect(answered()).toEqual(['tr', 'earlier_message']);
+  });
+
+  it('goes on in English after German or French, where English is offered', async () => {
+    for (const earlier of [['Wo ist mein Paket'], ['Où est ma commande ?', 'SP-1234']]) {
+      logRunCalls.length = 0;
+      seedDb({ earlier });
+      await ask('ok', { shownLocale: 'tr' });
+      expect(answered()).toEqual(['en', 'earlier_message']);
+    }
+  });
+
+  it("else follows the language the visitor's widget shows, before the workspace's", async () => {
+    await ask('SP-1235', { shownLocale: 'tr' });
+    expect(answered()).toEqual(['tr', 'shown_fallback']);
+  });
+
+  it("without the visitor's request: the widget's one language, else the visitor's browser's, else the workspace's", async () => {
+    seedDb({ browser: 'tr-TR' });
+    await ask('SP-1235');
+    expect(answered()).toEqual(['tr', 'shown_fallback']);
+
+    logRunCalls.length = 0;
+    seedDb({ widgetLanguage: 'en', browser: 'tr-TR' });
+    await ask('SP-1236');
+    expect(answered()).toEqual(['en', 'shown_fallback']);
+
+    logRunCalls.length = 0;
+    seedDb({ browser: 'de-DE' });
+    await ask('SP-1237');
+    expect(answered()).toEqual(['fa', 'workspace_fallback']);
   });
 });
 

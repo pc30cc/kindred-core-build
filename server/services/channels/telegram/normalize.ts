@@ -24,6 +24,7 @@ export type BotUpdate = Record<string, unknown> & { message?: Record<string, unk
 /** More than the longest message there is: a rich one of Telegram has 32,768 characters, one of X 10,000. */
 const MAX_TEXT_LENGTH = 33_000;
 const MAX_NAME_LENGTH = 120;
+const MAX_FILE_REFERENCE_LENGTH = 4096;
 
 export function sanitizeText(input: unknown, max = MAX_TEXT_LENGTH): string {
   if (typeof input !== 'string') return '';
@@ -63,6 +64,15 @@ export function pressedButtonAsMessage(update: BotUpdate, provider: string): Bot
   return { update_id: update.update_id, message: { ...pressed.message, from: pressed.from, text } };
 }
 
+/**
+ * What names a file: a provider's own file id, or the address of the media
+ * (Instagram, X). Null for what is none, or longer than either ever is.
+ */
+function fileReference(value: unknown): string | null {
+  const id = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  return id && id.length <= MAX_FILE_REFERENCE_LENGTH ? id : null;
+}
+
 type Ctx = { workspaceId: string; integrationId: string; provider?: string };
 
 /** Messages of Telegram that hold something for people, which it does not give to a bot or no chat of ours can show. */
@@ -80,7 +90,7 @@ type OtherParts = {
   contact?: ContactCard | ContactCard[];
   poll?: { question?: unknown; options?: unknown };
   checklist?: { title?: unknown; tasks?: unknown };
-  dice?: { emoji?: unknown };
+  dice?: { emoji?: unknown; value?: unknown };
 };
 
 type BotMessage = OtherParts & Partial<Record<(typeof NOT_FOR_BOTS)[number], unknown>> & {
@@ -126,7 +136,7 @@ function otherPartsText(message: OtherParts, isEdit: boolean): string[] {
     })),
     message.poll ? pollText(message.poll) : null,
     message.checklist ? checklistText(message.checklist) : null,
-    typeof message.dice?.emoji === 'string' ? message.dice.emoji : null,
+    typeof message.dice?.emoji === 'string' ? [message.dice.emoji, Number(message.dice.value) || ''].join(' ').trim() : null,
   ];
   return parts.filter((part): part is string => !!part);
 }
@@ -151,9 +161,10 @@ export function normalizeTelegramUpdate(update: BotUpdate, ctx: Ctx): Normalized
 
   const attachments: NormalizedInboundMessage['attachments'] = [];
   const addFile = (kind: string, media: BotFile | null | undefined) => {
-    if (!media?.file_id) return;
+    const fileId = fileReference(media?.file_id);
+    if (!media || !fileId) return;
     attachments.push({
-      fileId: media.file_id,
+      fileId,
       kind,
       ...(kind === 'photo' ? {} : {
         fileName: sanitizeText(media.file_name, MAX_NAME_LENGTH) || null,

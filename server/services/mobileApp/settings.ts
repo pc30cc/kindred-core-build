@@ -22,7 +22,7 @@ import type { ServerConfig } from '../../config.js';
 import type { Edition } from '../../../shared/edition.js';
 import { NATIVE_APP_BRANDS, pointsAtWebyar } from '../../../shared/nativeAppBrands.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
-import { editionSettingsRow } from '../editionSettings.js';
+import { EDITION_SETTINGS_RETRY_MS, editionSettingsRow } from '../editionSettings.js';
 import { readShippedAndroidRelease, withShippedVersion } from './androidRelease.js';
 
 /** The languages the Android app is written in. */
@@ -444,8 +444,8 @@ const MOBILE_CREATIVE_KEYS = ['ads_banner', 'ads_fullscreen'] as const;
  * WebYar's) is replaced by RESPOK's default for it (the names and the
  * required privacy strings) or cleared; a language map keeps its other
  * languages, and a promotion naming WebYar is dropped whole. Identifiers are
- * never rewritten (MOBILE_PEOPLE_TEXT_KEYS). Saving the Super Admin page then
- * stores the clean values.
+ * never rewritten (MOBILE_PEOPLE_TEXT_KEYS). The row itself keeps its value
+ * until that field is saved: the Super Admin page sends only what was changed.
  */
 export function mobileSettingsForEdition(s: MobileAppSettings, edition: Edition | null): MobileAppSettings {
   if (edition !== 'international') return s;
@@ -486,17 +486,22 @@ export async function loadMobileAppSettings(config: ServerConfig): Promise<Mobil
 
   // While the edition cannot be told, neither can its row: the defaults.
   let value = mobileAppDefaults(edition);
+  let ts = now;
   if (edition) {
     try {
       const { data, error } = await editionSettingsRow(config, 'mobile_app_settings', edition);
-      if (!error && data) value = mobileSettingsForEdition(normalize(data as Record<string, unknown>, edition), edition);
-      // The Android version is the one the website hands out, not a number typed.
-      value = withShippedVersion(value, readShippedAndroidRelease(edition));
+      if (error) throw new Error(error.message);
+      if (data) value = mobileSettingsForEdition(normalize(data as Record<string, unknown>, edition), edition);
     } catch {
-      // A deployment that has not applied migration 195 yet still boots.
+      // The row last read stays in force, and is read again soon. With none
+      // read (a deployment without migration 195 yet) it is the defaults.
+      if (cache && cache.edition === edition) value = cache.value;
+      ts = now - CACHE_TTL_MS + EDITION_SETTINGS_RETRY_MS;
     }
+    // The Android version is the one the website hands out, not a number typed.
+    value = withShippedVersion(value, readShippedAndroidRelease(edition));
   }
-  cache = { edition, value, ts: now };
+  cache = { edition, value, ts };
   return value;
 }
 

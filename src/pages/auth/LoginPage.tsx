@@ -7,6 +7,7 @@ import { BrandLockup } from '@/components/brand/BrandLogo';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
+import { authErrorText } from '@/features/auth/authErrorText';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/lib/toast';
@@ -15,7 +16,9 @@ import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import { cn } from '@/lib/utils';
 import { useSignupEnabled } from '@/hooks/useSignupEnabled';
-import { inAppRedirect, withRedirect } from '@/lib/inAppRedirect';
+import { useSignInDestination } from '@/features/auth/loginPath';
+import { SessionEndedNote } from '@/features/auth/SessionEndedNote';
+import { withRedirect } from '@/lib/inAppRedirect';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -46,13 +49,17 @@ export default function LoginPage() {
   const { signIn, user, isLoading: authLoading } = useAuth();
   const brand = usePlatformBrandingForLocale(locale);
   const isRtl = dir === 'rtl';
-  const destination = params.get('invited') === '1' ? '/invite' : inAppRedirect(params.get('redirect'), '/app');
+  const { sessionEnded, destinationFor } = useSignInDestination();
+  // Where to go afterwards, for the pages that lead here and back. Not a page
+  // kept for the one person whose session ended.
+  const onward = sessionEnded ? null : params.get('redirect');
+  const invited = params.get('invited') === '1';
 
   useEffect(() => {
     if (user && !authLoading) {
-      navigate(destination, { replace: true });
+      navigate(invited ? '/invite' : destinationFor(user.id), { replace: true });
     }
-  }, [user, authLoading, navigate, destination]);
+  }, [user, authLoading, navigate, invited, destinationFor]);
 
   const [email, setEmail] = useState('');
   const signupEnabled = useSignupEnabled();
@@ -66,8 +73,8 @@ export default function LoginPage() {
   const brandName = useMemo(() => brand?.platform_name || '', [brand]);
 
   const forgotHref = useMemo(
-    () => withRedirect(emailValid ? `/auth/forgot-password?email=${encodeURIComponent(email.trim().toLowerCase())}` : '/auth/forgot-password', params.get('redirect')),
-    [email, emailValid, params],
+    () => withRedirect(emailValid ? `/auth/forgot-password?email=${encodeURIComponent(email.trim().toLowerCase())}` : '/auth/forgot-password', onward),
+    [email, emailValid, onward],
   );
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -75,7 +82,9 @@ export default function LoginPage() {
     setLoading(true);
     setSetupRequired(false);
     try {
-      const { error } = await signIn({ email: normalizeEmail(email), password: stripInvisible(password) });
+      // The password as typed: the server knows the forms it may be stored in
+      // (shared/latinKeyboard.ts).
+      const { error, session } = await signIn({ email: normalizeEmail(email), password });
       if (error) {
         // Migrated account with no first-party password yet — the backend
         // answers 403 { passwordSetupRequired: true }. Surface the real
@@ -87,13 +96,13 @@ export default function LoginPage() {
           });
           return;
         }
-        toast.error(t('auth.loginFailed'), { description: error.message });
+        toast.error(t('auth.loginFailed'), { description: authErrorText(error, t) });
         return;
       }
       toast.success(t('auth.welcomeBack'));
-      navigate(destination);
+      navigate(invited ? '/invite' : destinationFor(session?.user.id));
     } catch (err: unknown) {
-      toast.error(t('auth.loginFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t('auth.loginFailed'), { description: authErrorText(err, t) });
     } finally {
       setLoading(false);
     }
@@ -162,6 +171,8 @@ export default function LoginPage() {
               <p className="text-muted-foreground">{t('auth.loginSubtitle')}</p>
             </div>
 
+            {sessionEnded && <SessionEndedNote />}
+
             <form onSubmit={handleLogin} className="space-y-5">
               <div className="space-y-2">
                 <Label htmlFor="email" className="text-xs font-medium text-muted-foreground tracking-wide uppercase">
@@ -206,7 +217,7 @@ export default function LoginPage() {
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
                       className="text-muted-foreground hover:text-foreground transition-colors p-1 -mr-1"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                       tabIndex={-1}
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -218,7 +229,7 @@ export default function LoginPage() {
                       type={showPassword ? 'text' : 'password'}
                       placeholder="••••••••"
                       value={password}
-                      onChange={(e) => setPassword(toLatinKeyboard(e.target.value))}
+                      onChange={(e) => setPassword(e.target.value)}
                       onFocus={() => setFocused('password')}
                       onBlur={() => setFocused(null)}
                       required
@@ -266,7 +277,7 @@ export default function LoginPage() {
               {signupEnabled !== false && (
                 <p className="text-sm text-muted-foreground">
                   {t('auth.noAccount')}{' '}
-                  <Link to={withRedirect('/auth/signup', params.get('redirect'))} className="text-primary hover:underline font-semibold">
+                  <Link to={withRedirect('/auth/signup', onward)} className="text-primary hover:underline font-semibold">
                     {t('auth.signup')}
                   </Link>
                 </p>

@@ -15,12 +15,14 @@ import IntegrationsPage from '@/pages/app/settings/IntegrationsPage';
 import { api, fakeFetch, fromOldCore, plugin, TRANSLATIONS, WS } from './pluginsPages';
 
 const edition = vi.hoisted(() => ({ value: 'iran' }));
+/** The platform's addresses, which the snippet needs. */
+const platform = vi.hoisted(() => ({ widget: undefined as { widget_api_base_url: string } | undefined }));
 vi.mock('@/hooks/useWorkspace', () => ({
   useCurrentWorkspace: () => ({ id: WS, slug: 'shop' }),
   useWorkspacePath: () => (path: string) => `/shop${path}`,
 }));
 vi.mock('@/hooks/useEdition', () => ({ useEdition: () => ({ edition: edition.value, features: {} }) }));
-vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: undefined }) }));
+vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: platform.widget, isLoading: false, isError: !platform.widget, isFetching: false, refetch: vi.fn() }) }));
 
 function show(locale: Locale = 'en') {
   return render(
@@ -36,6 +38,7 @@ const tile = (name: RegExp) => screen.findByRole('link', { name });
 
 beforeEach(() => {
   edition.value = 'iran';
+  platform.widget = { widget_api_base_url: 'https://api.example.com' };
   Object.assign(api, {
     plugins: [plugin('telegram', 'active'), plugin('bale', 'available'), plugin('gmail', 'attention'), plugin('x', 'coming_soon'), plugin('whmcs', 'available')],
     logs: [], writes: [], refuse: {},
@@ -76,6 +79,15 @@ describe('Setup & Integrations', () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'Shopify' }));
     expect(within(await screen.findByRole('dialog')).queryByRole('link', { name: 'Go to the plugin' })).toBeNull();
+  });
+
+  it('offers no snippet that names no address: it says so, and can be asked again', async () => {
+    platform.widget = undefined;
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'HTML' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('alert').textContent).toContain(TRANSLATIONS.en.widgetPage.install.loadFailed);
+    expect(dialog.textContent).not.toMatch(new RegExp(WS));
   });
 
   it('says that the plugins cannot be read while an API from before this panel answers', async () => {

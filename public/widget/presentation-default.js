@@ -192,6 +192,9 @@
       // An explicit string (including '') is authoritative: the workspace
       // cleared the field, so nothing is shown. Only null/undefined falls
       // back to the locale default.
+      // Away with "show only the offline message", nothing promises an answer.
+      var av = (config && config.availability) || {};
+      if (!online && (av.offlineMode || av.offline_mode) === 'show_offline_message') return tf('availOffline', '');
       if (config && typeof config.replyTimeText === 'string') return config.replyTimeText.trim();
       return online === false ? tf('homeReplySlow', '') : tf('homeReplyFast', '');
     }
@@ -210,7 +213,7 @@
         identityAvatarHtml(opts.avatarSize) +
         '<div class="wy-head-text">' +
           // Online-operator stack sits BEFORE the workspace name (design source).
-          '<span class="wy-head-title">' + dot + (opts.stack || '') + '<span>' + title + '</span></span>' +
+          '<span class="wy-head-title">' + dot + (opts.stack || '') + '<span dir="auto">' + title + '</span></span>' +
           subtitle +
         '</div>';
     }
@@ -253,7 +256,7 @@
       var chipsHtml = visible.map(function (q) {
         var text = (q && q.question) ? String(q.question) : '';
         if (!text) return '';
-        return '<button type="button" class="qna-chip" data-qna-question="' + esc(text) + '">' + esc(text) + '</button>';
+        return '<button type="button" class="qna-chip" data-qna-question="' + esc(text) + '" dir="auto">' + esc(text) + '</button>';
       }).join('');
       var moreHtml = (!qnaState.expanded && remaining > 0)
         ? '<button type="button" class="qna-more-btn" data-qna-more>' + esc(t('qnaMore')) +
@@ -329,7 +332,7 @@
       return '<div class="msg-att msg-att-file">' +
         '<div class="msg-att-icon">' + iconSvg + '</div>' +
         '<div class="msg-att-meta">' +
-          '<div class="msg-att-name" title="' + name + '">' + name + '</div>' +
+          '<div class="msg-att-name" dir="auto" title="' + name + '">' + name + '</div>' +
           '<div class="msg-att-sub">' + esc(size) + '</div>' +
         '</div>' +
         '<a class="msg-att-action" href="#" data-att-download="' + id + '" data-att-download-name="' + name +
@@ -458,11 +461,11 @@
         if (waitMinutes === 1) waitLine = t('ciWaitOneMinute') || 'The operator will wait up to one minute for you to join.';
         else if (waitMinutes > 1) {
           waitLine = (t('ciWaitMinutes') || 'The operator will wait up to {m} minutes for you to join.')
-            .replace('{m}', String(waitMinutes));
+            .replace('{m}', fmtNum(waitMinutes));
         }
         bodyBlock = '<div class="ci-body"><div>' + esc(bodyText) + '</div>' +
           (waitLine ? '<div class="ci-wait">' + esc(waitLine) + '</div>' : '') + '</div>';
-        statusBlock = '<div class="ci-meta ci-countdown" aria-live="polite">' +
+        statusBlock = '<div class="ci-meta ci-countdown">' +
           '<span class="ci-pulse" aria-hidden="true"></span>' + esc(fmtInvitationRemaining(meta.expires_at)) + '</div>';
         var joinLabel = channel === 'video' ? (t('ciJoinVideo') || 'Join video call') : (t('ciJoinAudio') || 'Join call');
         var joinAria = channel === 'video' ? (t('ciAriaJoinVideo') || 'Join the video call now') : (t('ciAriaJoinAudio') || 'Join the audio call now');
@@ -803,7 +806,7 @@
         var aiMetaHtml = (isAi && isLastInStreak)
           ? '<span class="msg-ai-badge" role="img" aria-label="' + esc(tf('wyAiShort', 'AI')) +
               '" title="' + esc(tf('wyAiAssistant', 'AI assistant')) + '">' + ICON.ai + '</span>' +
-            (aiName ? '<span class="msg-sender">' + esc(aiName) + '</span>' : '')
+            (aiName ? '<span class="msg-sender" dir="auto">' + esc(aiName) + '</span>' : '')
           : '';
 
         var timeStr = formatMsgTime(m.time);
@@ -839,7 +842,7 @@
 
 
         var quoted = quoteText
-          ? '<span class="msg-quote">' + esc(String(quoteText)) + '</span>'
+          ? '<span class="msg-quote" dir="' + ((m.replyTo && m.replyTo.dir) || 'auto') + '">' + esc(String(quoteText)) + '</span>'
           : '';
 
         // Message actions sit on the bubble's bottom line (never centered on
@@ -1090,7 +1093,8 @@
                 // note, an attachment usually wants a caption, so the
                 // textarea has to stay usable and the ordinary send button
                 // sends both together.
-                (attachCfg.enabled
+                // Voice notes say here what failed, so they draw it too.
+                (attachCfg.enabled || (voiceNotesEnabled && micSupported)
                   ? '<div class="att-preview" data-attach-preview hidden>' +
                       '<div class="att-preview-thumb" data-attach-thumb>' +
                         '<img class="att-preview-img" data-attach-thumb-img alt="" hidden />' +
@@ -1245,7 +1249,7 @@
       var timeHtml = c.timeLabel ? '<span class="conv-time">' + esc(c.timeLabel) + '</span>' : '';
       if (compact) {
         return '<button type="button" class="conv-row conv-row-compact" data-conversation-open="' + esc(c.id) + '">' +
-          '<span class="conv-preview">' + esc(c.preview || tf('wyNoPreview', '…')) + '</span>' +
+          '<span class="conv-preview" dir="' + (c.previewDir || 'auto') + '">' + esc(c.preview || tf('wyNoPreview', '…')) + '</span>' +
           unreadHtml + timeHtml +
         '</button>';
       }
@@ -1255,10 +1259,10 @@
         identityAvatarHtml('sm') +
         '<span class="conv-main">' +
           '<span class="conv-line">' +
-            '<span class="conv-name">' + esc(c.title || workspaceName) + '</span>' + timeHtml +
+            '<span class="conv-name" dir="auto">' + esc(c.title || workspaceName) + '</span>' + timeHtml +
           '</span>' +
           '<span class="conv-line">' +
-            '<span class="conv-preview">' + esc(c.preview || tf('wyNoPreview', '…')) + '</span>' + unreadHtml +
+            '<span class="conv-preview" dir="' + (c.previewDir || 'auto') + '">' + esc(c.preview || tf('wyNoPreview', '…')) + '</span>' + unreadHtml +
           '</span>' +
         '</span>' +
       '</button>';
@@ -1330,7 +1334,7 @@
             '<h3 class="home-section-title">' + esc(tf('wyArticlesSuggest', t('homeHelpTitle'))) + '</h3>' +
             '<div class="home-chips">' +
               articles.slice(0, 5).map(function (a) {
-                return '<button type="button" class="home-chip" data-home-article="' + esc(a.slug || '') + '">' +
+                return '<button type="button" class="home-chip" dir="auto" data-home-article="' + esc(a.slug || '') + '">' +
                   esc(a.title || '') + '</button>';
               }).join('') +
               '<button type="button" class="home-chip home-chip-more" data-view="help">' +
@@ -1391,6 +1395,15 @@
           '<span class="home-link-chevron" aria-hidden="true">' + ICON.chevron + '</span></button></div>';
     }
 
+    /** A page of Core's own (the department picker): the shop's name, the way back home, its content. */
+    function pageHtml(inner) {
+      return '<div class="wy-view wy-view-page"' + (String(ctx.locale || '').slice(0, 2) === 'fa' ? ' dir="rtl"' : '') + '>' +
+        '<div class="wy-head wy-head-list">' + backButtonHtml('home') +
+          '<div class="wy-head-plain">' + esc(workspaceName) + '</div></div>' +
+        '<div class="wy-body-pad"><div class="wy-scroll wy-list-scroll">' + inner + '</div>' + footerHtml() + '</div>' +
+      '</div>';
+    }
+
     function conversationListHtml(vm) {
       vm = vm || {};
       var rtl = !!vm.rtl;
@@ -1437,7 +1450,7 @@
 
     function kbArticleItemHtml(a) {
       return '<button type="button" class="kb-article" data-kb-action="open" data-kb-slug="' + esc(a.slug) + '">' +
-        '<span class="kb-article-title">' + esc(a.title) + '</span>' +
+        '<span class="kb-article-title" dir="auto">' + esc(a.title) + '</span>' +
         '<span class="kb-article-chevron" aria-hidden="true">' + ICON.chevron + '</span>' +
       '</button>';
     }
@@ -1511,7 +1524,7 @@
             esc(tf('wyHelpfulNo', 'Not helpful')) + '</button>' +
         '</div>' +
         (rating ? '<span class="kb-feedback-thanks">' + esc(tf('wyFeedbackThanks', 'Thanks for your feedback!')) + '</span>' : '') +
-        (rating === 'down'
+        (rating === 'down' && !fb.noChat
           ? '<button type="button" class="wy-btn wy-btn-primary kb-feedback-cta" data-kb-action="switch-chat">' +
               esc(tf('wyTalkToSupport', t('kbSwitchToChat'))) + '</button>'
           : '') +
@@ -1547,7 +1560,7 @@
             '<button type="button" class="wy-back" data-view-back="back" data-view-back-fallback="home"' +
               ' aria-label="' + esc(tf('back', 'Back')) + '">' + ICON.back + '</button>' +
             identityAvatarHtml('sm') +
-            '<div class="wy-head-plain wy-head-article-title">' + esc((vm.article && vm.article.title) || '') + '</div>' +
+            '<div class="wy-head-plain wy-head-article-title" dir="auto">' + esc((vm.article && vm.article.title) || '') + '</div>' +
           '</div>'
         : '<div class="wy-head">' +
             headerIdentityHtml({ back: 'home', subtitle: tf('wyArticles', t('help')) }) +
@@ -1683,7 +1696,7 @@
       ];
       var msgs = rows.map(function (r) {
         return '<div class="wy-sk-msg' + (r.me ? ' is-me' : '') + '">' +
-          // Same 2rem avatar the real operator rows use.
+          // Same 32px avatar the real operator rows use.
           (r.me ? '' : skCircle(32)) +
           '<span class="wy-sk-bubble" style="width:' + r.w + ';"></span>' +
         '</div>';
@@ -1855,6 +1868,7 @@
       smartSurfaceHtml: smartSurfaceHtml,
       // Generic contract extensions (template-agnostic surfaces).
       conversationListHtml: conversationListHtml,
+      pageHtml: pageHtml,
       conversationRowHtml: conversationRowHtml,
       // One conversation per visitor: Core's mode for a renderer drawing it.
       pastBarHtml: pastBarHtml,
@@ -1900,7 +1914,7 @@
     var loads = [];
     if (persian) {
       [400, 500, 600].forEach(function (weight) {
-        loads.push(document.fonts.load(weight + ' 16px IRANSans', 'سلام دنیا'));
+        loads.push(document.fonts.load(weight + ' 16px IRANSansWY', 'سلام دنیا'));
       });
     }
     if (!persian || c.templateId === 'intl') loads.push(document.fonts.load('500 16px InterWY', 'Aa'));

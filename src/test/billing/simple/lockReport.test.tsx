@@ -262,6 +262,23 @@ describe('the downgrade report: storage in MB and the AI credit as money', () =>
     expect(screen.getByTestId('lock-report-storage')).toHaveTextContent('{"used":"3,584 MB","limit":"1,024 MB"}');
   });
 
+  it('more monthly credit is no lock: said without the lock title', () => {
+    const nothing = {
+      kb_article: { ...report().kb_article, locked: 0 }, contact: { ...report().contact, locked: 0 },
+      member: { ...report().member, locked: 0 }, conversation: { ...report().conversation, locked: 0 },
+      conversation_quota: { ...report().conversation_quota, full: false }, storage: { ...report().storage, uploads_blocked: false },
+      modules_lost: [], channels_lost: [],
+    };
+    const credits = (current: number, target: number) => ({ current, target, unit: 'IRR', currency: 'USD', current_minor: null, target_minor: null });
+    const { rerender } = render(<LockReport report={report({ ...nothing, ai_credits: credits(0, 600_000) })} />);
+    expect(screen.queryByText('billing.locks.report.title')).toBeNull();
+    expect(screen.getByTestId('lock-report-ai')).toHaveTextContent('600,000');
+    rerender(<LockReport report={report({ ...nothing, ai_credits: credits(600_000, -1) })} />);
+    expect(screen.queryByText('billing.locks.report.title')).toBeNull();
+    rerender(<LockReport report={report({ ...nothing, ai_credits: credits(600_000, 0) })} />);
+    expect(screen.getByText('billing.locks.report.title')).toBeInTheDocument();
+  });
+
   it('without an exchange rate the credit is shown in the wallet unit, named — never a bare number', () => {
     render(<LockReport report={report({ ai_credits: { current: 600_000, target: 0, unit: 'IRR', currency: 'USD', current_minor: null, target_minor: null } })} />);
     expect(screen.getByTestId('lock-report-ai')).toHaveTextContent('{"current":"600,000 IRR","target":"0 IRR"}');
@@ -434,6 +451,25 @@ describe('the lock banner', () => {
     fireEvent.click(within(box).getByText('billing.locks.banner.details'));
     expect(await within(box).findByTestId('lock-report')).toHaveTextContent('billing.locks.report.titleNow');
     expect(api.lockReport).toHaveBeenCalledWith('ws-1');
+  });
+
+  it('the report is read on every opening, and never another workspace\'s', async () => {
+    banner.locks = LOCKS;
+    api.lockReport.mockReset();
+    api.lockReport.mockResolvedValue(report());
+    const at = (id: string) => <MemoryRouter><LockedDataBanner workspaceId={id} /></MemoryRouter>;
+    const view = render(at('ws-1'));
+    fireEvent.click(screen.getByText('billing.locks.banner.details'));
+    await screen.findByTestId('lock-report');
+    fireEvent.click(screen.getByText('billing.locks.banner.details'));
+    fireEvent.click(screen.getByText('billing.locks.banner.details'));
+    await screen.findByTestId('lock-report');
+    expect(api.lockReport.mock.calls).toEqual([['ws-1'], ['ws-1']]);
+    view.rerender(at('ws-2'));
+    expect(screen.queryByTestId('lock-report')).toBeNull();
+    fireEvent.click(screen.getByText('billing.locks.banner.details'));
+    await screen.findByTestId('lock-report');
+    expect(api.lockReport).toHaveBeenLastCalledWith('ws-2');
   });
 
   it('is not shown while locks are off, when nothing is locked, or to agents', () => {

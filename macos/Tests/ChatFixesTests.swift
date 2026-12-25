@@ -74,4 +74,38 @@ final class ChatFixesTests: XCTestCase {
         let after = try? await store.data("local:note")
         XCTAssertNil(after)
     }
+
+    func testAHalfWrittenReplyWaitsWhileItsThreadIsClosed() {
+        let box = ChatOutbox()
+        box.keepDraft("a long answer", file: ("a.txt", "text/plain", Data("x".utf8)))
+        XCTAssertFalse(box.isEmpty) // the inbox lets go of empty ones
+        let back = box.takeDraft()
+        XCTAssertEqual(back.text, "a long answer")
+        XCTAssertEqual(back.file?.name, "a.txt")
+        // Given back once: the reply box has it now.
+        XCTAssertTrue(box.isEmpty)
+        XCTAssertEqual(box.takeDraft().text, "")
+    }
+
+    func testAnEmptyReplyBoxLeavesNothingBehind() {
+        let box = ChatOutbox()
+        box.keepDraft(" \n", file: nil)
+        XCTAssertTrue(box.isEmpty)
+    }
+
+    func testWhatTheAISaidLeavesTheWaitingDraftUnlessItWasChanged() {
+        let box = ChatOutbox()
+        box.keepDraft("say this ", file: nil)
+        box.said("say this")
+        XCTAssertTrue(box.isEmpty)
+        // What was added while the AI was writing is the next message, without the words it said.
+        box.keepDraft("say this and more", file: nil)
+        box.said("say this")
+        XCTAssertEqual(box.takeDraft().text, "and more")
+        for changed in ["say it", "say thisle", "first, say this"] {
+            box.keepDraft(changed, file: nil)
+            box.said("say this")
+            XCTAssertEqual(box.takeDraft().text, changed)
+        }
+    }
 }

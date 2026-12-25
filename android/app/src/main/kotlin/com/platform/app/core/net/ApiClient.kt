@@ -1,5 +1,6 @@
 package com.platform.app.core.net
 
+import android.os.Build
 import com.platform.app.core.AppBrand
 import com.platform.app.BuildConfig
 import com.platform.app.core.model.SupportConversation
@@ -77,9 +78,11 @@ import com.platform.app.core.storage.PlatformOrigin
 import com.platform.app.core.storage.SecureStore
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.HttpTimeoutConfig
+import io.ktor.client.plugins.UserAgent
 import io.ktor.client.plugins.timeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.logging.LogLevel
@@ -154,6 +157,8 @@ import com.platform.app.core.model.AnalyticsLiveCount
 class ApiClient(
     private val store: SecureStore,
     private val origins: PlatformOrigin = PlatformOrigin(store),
+    /** What carries the requests; a test passes its own. */
+    engine: HttpClientEngine = OkHttp.create(),
 ) : ServerApi {
 
     private val json = Json {
@@ -162,8 +167,12 @@ class ApiClient(
         coerceInputValues = true
     }
 
-    private val http = HttpClient(OkHttp) {
+    private val http = HttpClient(engine) {
         expectSuccess = false
+        // The server keeps this with the session, and Settings → Security
+        // names the row by it: without a name of our own it would be the
+        // HTTP library's, which says neither the app nor the phone.
+        install(UserAgent) { agent = appUserAgent(Build.VERSION.RELEASE) }
         install(ContentNegotiation) { json(json) }
 
         /**
@@ -308,20 +317,28 @@ class ApiClient(
      * one.
      */
     override suspend fun refreshOrigin() {
-        askOrigins(origin())?.let { return adopt(it) }
+        val asked = origin()
+        askOrigins(asked)?.let { return adopt(it) }
         if (!origins.isStored()) return
         val fallback = GeneratedConfig.API_BASE_URL
         val found = askOrigins(fallback) ?: return
         origins.forget()
         lock.withLock { baseUrl = fallback }
-        adopt(found)
+        adopt(found, silent = asked)
     }
 
     override suspend fun panelOrigin(): String? = runCatching { origins.panel() }.getOrNull()
 
     override suspend fun siteOrigin(): String? = runCatching { origins.site() }.getOrNull()
 
-    private suspend fun adopt(found: PlatformOrigins) {
+    /**
+     * Takes the links [found] names, and moves to its API once that address
+     * has answered this phone itself. The platform can go on naming one that
+     * does not: moving there would leave the address that works, now and at
+     * every launch after. [silent] is an address this refresh has already
+     * asked in vain, not asked a second time.
+     */
+    private suspend fun adopt(found: PlatformOrigins, silent: String? = null) {
         // Where the links point, kept whatever happens to the API below:
         // the panel (the lock card's billing page) and the brand's site (the
         // sign-in screen's website link). Each only if this build may use it.
@@ -331,6 +348,7 @@ class ApiClient(
         // anything else, it keeps the origin it has (PlatformOrigin.adoptable).
         if (!PlatformOrigin.adoptable(api)) return
         if (api == origin()) return
+        if (api == silent || askOrigins(api) == null) return
         origins.remember(api)
         lock.withLock { baseUrl = api }
     }
@@ -379,9 +397,18 @@ class ApiClient(
         body: Any?,
         headers: Map<String, String>,
         transfer: Boolean = false,
+        waitMs: Long? = null,
     ) {
         this.method = method
         if (transfer) longTransfer()
+        // The answer comes in one piece at the end, so the limit on silence
+        // moves with the limit on the whole.
+        waitMs?.let {
+            timeout {
+                requestTimeoutMillis = it
+                socketTimeoutMillis = it
+            }
+        }
         header("Accept", "application/json")
         // The same thing `LoginBody.client` says, said again where a
         // serializer cannot drop it. `server/routes/auth.ts` accepts
@@ -404,10 +431,11 @@ class ApiClient(
         body: Any? = null,
         headers: Map<String, String> = emptyMap(),
         transfer: Boolean = false,
+        waitMs: Long? = null,
     ): HttpResponse {
         val url = url(path, query)
         return try {
-            http.request(url) { standard(method, body, headers, transfer) }
+            http.request(url) { standard(method, body, headers, transfer, waitMs) }
         } catch (t: Throwable) {
             // Cancellation is the caller going away, not the network failing
             // — wrapping it would turn a closed screen into an error message.
@@ -774,16 +802,22 @@ class ApiClient(
     }
 
     @Serializable
-    private data class SayNowBody(val body: String, val attribution: String)
+    private data class SayNowBody(
+        val body: String,
+        val attribution: String,
+        /** One dictation's id: repeated, it is answered with the message already delivered. */
+        val client_message_id: String,
+    )
 
-    override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice) {
+    override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice, clientMessageId: String) {
         build(
             HttpMethod.Post,
             "/api/ai-agent/conversations/${conversationId.urlPath()}/ai-say-now",
             // The server's field is `attribution`; the app calls it a voice,
             // and renaming the wire format to match would be a server change
             // for the sake of a label.
-            body = SayNowBody(body, voice.wireValue),
+            body = SayNowBody(body, voice.wireValue, clientMessageId),
+            waitMs = SAY_NOW_TIMEOUT_MS,
         ).orThrow()
     }
 
@@ -1113,6 +1147,7 @@ class ApiClient(
         val workspace_id: String,
         val recipient_id: String,
         val body: String,
+        val client_message_id: String,
         val attachment_id: String? = null,
     )
 
@@ -1120,12 +1155,13 @@ class ApiClient(
         workspaceId: String,
         recipientId: String,
         body: String,
+        clientMessageId: String,
         attachmentId: String?,
     ) {
         build(
             HttpMethod.Post,
             "/api/team-chat/messages",
-            body = TeamMessageBody(workspaceId, recipientId, body, attachmentId),
+            body = TeamMessageBody(workspaceId, recipientId, body, clientMessageId, attachmentId),
         ).orThrow()
     }
 
@@ -1248,6 +1284,8 @@ class ApiClient(
         val subject: String,
         val text_body: String,
         val attachments: List<StagedEmailAttachment>? = null,
+        /** The same mail sent again under the same id goes out once. */
+        val client_request_id: String? = null,
     )
 
     override suspend fun sendEmailDraft(workspaceId: String, draft: EmailDraft, mailbox: String?) {
@@ -1263,6 +1301,7 @@ class ApiClient(
                 subject = draft.subject,
                 text_body = draft.body,
                 attachments = draft.attachments.takeIf { it.isNotEmpty() },
+                client_request_id = draft.requestId,
             ),
             // A Gmail reply is sent to Google within this request, carrying
             // its attachments' bytes: a file on a phone connection outlasts
@@ -1356,11 +1395,16 @@ class ApiClient(
         build(HttpMethod.Patch, "/api/notifications/prefs", body = update)
             .decode<NotificationPrefsResponse>().prefs
 
+    // The phone's zone: what the server shows, and stores with the schedule,
+    // for an operator who never picked one (outside the Iranian edition).
+    private fun availabilityZone(): List<Pair<String, String>> =
+        listOf("tz" to java.util.TimeZone.getDefault().id)
+
     override suspend fun availability(): AvailabilityResponse =
-        build(HttpMethod.Get, "/api/availability").decode()
+        build(HttpMethod.Get, "/api/availability", availabilityZone()).decode()
 
     override suspend fun updateAvailability(update: AvailabilityUpdate): AvailabilityResponse =
-        build(HttpMethod.Patch, "/api/availability", body = update).decode()
+        build(HttpMethod.Patch, "/api/availability", availabilityZone(), body = update).decode()
 
     override suspend fun promotions(workspaceId: String, locale: String): Promotions =
         build(
@@ -1407,9 +1451,9 @@ class ApiClient(
             ),
         ).decode<CallInvitationResponse>().invitation
 
-    override suspend fun cancelInvitation(id: String) {
-        build(HttpMethod.Post, "/api/call-invitations/${id.urlPath()}/cancel").orThrow()
-    }
+    override suspend fun cancelInvitation(id: String): CallInvitation =
+        build(HttpMethod.Post, "/api/call-invitations/${id.urlPath()}/cancel")
+            .decode<CallInvitationResponse>().invitation
 
     override suspend fun invitation(id: String): CallInvitation =
         build(HttpMethod.Get, "/api/call-invitations/${id.urlPath()}")
@@ -1440,11 +1484,21 @@ class ApiClient(
         centerCall(workspaceId, callSessionId, "end")
     }
 
+    /**
+     * `takeover: false`: the call must be free, or this operator's already.
+     * Without it an owner's, an admin's or a team lead's request takes over,
+     * or ends, a call a colleague is on.
+     */
+    @Serializable
+    // No default: defaults are not encoded (see LoginBody).
+    internal data class CenterCallBody(val takeover: Boolean)
+
     private suspend fun centerCall(workspaceId: String, callSessionId: String, action: String) {
         build(
             HttpMethod.Post,
             "/api/call-center/calls/${callSessionId.urlPath()}/$action",
             query = listOf("workspaceId" to workspaceId),
+            body = CenterCallBody(takeover = false),
         ).orThrow()
     }
 
@@ -1573,6 +1627,24 @@ class ApiClient(
             "/api/realtime/operator-user-subscribe",
             body = RealtimeWorkspaceBody(workspaceId),
         ).decode()
+
+    @Serializable
+    private data class HeartbeatBody(val workspace_id: String, val source_id: String, val interacted: Boolean)
+
+    @Serializable
+    private data class LeaveBody(val workspace_id: String, val source_id: String)
+
+    override suspend fun operatorHeartbeat(workspaceId: String, sourceId: String, interacted: Boolean) {
+        build(
+            HttpMethod.Post,
+            "/api/operator-activity/heartbeat",
+            body = HeartbeatBody(workspaceId, sourceId, interacted),
+        ).orThrow()
+    }
+
+    override suspend fun operatorLeave(workspaceId: String, sourceId: String) {
+        build(HttpMethod.Post, "/api/operator-activity/leave", body = LeaveBody(workspaceId, sourceId)).orThrow()
+    }
 
     // MARK: - Visitors
 
@@ -1714,13 +1786,16 @@ class ApiClient(
     @Serializable
     private data class RevokedCount(val revoked: Int = 0)
 
-    override suspend fun revokeOtherSessions(): Int =
+    override suspend fun revokeOtherSessions(keepDevice: String?): Int =
         // The id in the path is ignored when `all=1`, but the route is
         // declared with one, so something has to be there.
         build(
             HttpMethod.Delete,
             "/api/account/security/sessions/all",
-            listOf("all" to "1"),
+            buildList {
+                add("all" to "1")
+                keepDevice?.takeIf { it.isNotBlank() }?.let { add("keep_device" to it) }
+            },
         ).decode<RevokedCount>().revoked
 
     @Serializable
@@ -1753,6 +1828,12 @@ class ApiClient(
         const val ORIGIN_TIMEOUT_MS = 5_000L
 
         /**
+         * The server writes the message with a model before it answers, and
+         * moves to the next model when one is slow: 40 s and more.
+         */
+        const val SAY_NOW_TIMEOUT_MS = 90_000L
+
+        /**
          * Never in that log, not even in debug: a password, or a body that
          * is itself a credential (realtime, push and call tokens).
          */
@@ -1764,6 +1845,17 @@ class ApiClient(
 
 }
 
+
+/**
+ * How the app names itself to the server: `<brand>/<versionCode> (Android 15)`.
+ * Only what a header may carry: OkHttp refuses the whole request over one
+ * character outside printable ASCII, and a system's own version text can
+ * hold one.
+ */
+internal fun appUserAgent(release: String?): String =
+    "${AppBrand.name}/${BuildConfig.VERSION_CODE} (Android ${release.orEmpty()})"
+        .filter { it in ' '..'~' }
+        .replace(" )", ")")
 
 private fun String.urlEncoded(): String = java.net.URLEncoder.encode(this, "UTF-8")
 

@@ -88,6 +88,9 @@
   z-index: 2147483000;
   width: 400px;
   height: 720px;
+  /* In vh first: a browser that does not know dvh drops the line, and the
+     panel's header would stand above a short window. */
+  max-height: calc(100vh - 118px);
   max-height: calc(100dvh - 118px);
   max-width: calc(100vw - 24px);
   display: flex;
@@ -98,14 +101,14 @@
   background: #fff;
   box-shadow: 0 0 0 1px rgba(15, 18, 23, .05), 0 14px 32px -14px rgba(15, 18, 23, .22), 0 50px 100px -40px rgba(15, 18, 23, .38);
   color: #0F1217;
-  font: 14px/1.7 'IRANSans', 'InterWY', system-ui, sans-serif;
+  font: 14px/1.7 'IRANSansWY', 'InterWY', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   opacity: 0;
   transform: translateY(36px) scale(.9);
   pointer-events: none;
   transition: opacity .2s ease, transform .26s cubic-bezier(.55, 0, .75, .2);
 }
-.panel[dir='ltr'] { font-family: 'InterWY', 'IRANSans', system-ui, sans-serif; }
+.panel[dir='ltr'] { font-family: 'InterWY', 'IRANSansWY', system-ui, sans-serif; }
 .panel.bottom-right { right: 0; bottom: 0; transform-origin: bottom right; }
 .panel.bottom-left { left: 0; bottom: 0; transform-origin: bottom left; }
 .panel.visible { opacity: 1; transform: none; pointer-events: auto; animation: t1-open .38s var(--wy-ease); }
@@ -277,18 +280,19 @@ button.cd:hover {
 .tm-s { flex: none; font-size: 11.5px; font-weight: 500; color: var(--ink-3); }
 .l2 { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 1.55; color: var(--ink-2); }
 .l2 em { flex: 1; min-width: 0; overflow: hidden; font-style: normal; white-space: nowrap; text-overflow: ellipsis; }
+.l2 i { font-style: normal; margin-inline-end: -8px; white-space: pre; }
 .l2.u { font-weight: 600; color: var(--ink); }
 .l3 { display: block; font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .nb {
   display: grid; place-items: center; flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
   background: var(--a); color: var(--on-a); font-size: 11px; font-weight: 700; line-height: 1;
 }
-.more {
+.more, .wy-btn-outline {
   display: flex; align-items: center; align-self: flex-end; gap: 2px; height: 30px; margin: -6px 2px -4px;
   padding-inline: 8px 4px; border-radius: 9px; font-size: 12.5px; font-weight: 700; color: var(--a-ink);
   transition: background-color .15s;
 }
-.more:hover { background: var(--bg-2); }
+.more:hover, .wy-btn-outline:hover { background: var(--bg-2); }
 /* Unseen answers in the history (the home link, the ⋯ item). */
 .more .nb { margin-inline-start: 4px; }
 .menu .nb { flex: none; min-width: 20px; }
@@ -630,6 +634,7 @@ button.cd:hover {
   display: flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 99px; background: var(--bg);
   box-shadow: inset 0 0 0 1px var(--line); font-size: 12px; color: var(--ink-2);
 }
+.msg-system-pill svg { flex: none; }
 .welcome-row, .hc-row { max-width: 92%; }
 .wel { display: flex; flex-direction: column; align-items: center; padding: 22px 18px 4px; text-align: center; }
 .wel .avs .av { box-shadow: 0 0 0 3px #fff; }
@@ -743,6 +748,8 @@ button.cd:hover {
 /* ─── Composer: one box, emoji and attach at the start, one round action ─ */
 .cmp { flex: none; padding: 8px 12px 0; background: #fff; }
 .input-bar { display: flex; }
+/* No credit line under it (a plan that hides it): its own room to the edge. */
+.cmp:not(:has(.wy-footer)) { padding-bottom: 10px; }
 .cbox {
   flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 11px 6px 5px; border-radius: 20px;
   background: #fff; box-shadow: 0 0 0 1px var(--line-2), 0 6px 16px -12px rgba(15, 18, 23, .25); transition: box-shadow .2s;
@@ -999,7 +1006,7 @@ textarea.inp { height: auto; min-height: 92px; padding: 11px 14px; resize: none;
 .wy-list-scroll { flex: 1; min-height: 0; padding: 0 16px; }
 .li.conv-row { align-items: flex-start; padding-block: 12px; }
 .wy-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 36px 16px; font-size: 13px; text-align: center; color: var(--ink-3); }
-.wy-empty .more { align-self: center; }
+.wy-empty button { align-self: center; }
 .sk { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
 .sk .lx { display: flex; flex-direction: column; gap: 8px; }
 
@@ -1023,10 +1030,13 @@ textarea.inp { height: auto; min-height: 92px; padding: 11px 14px; resize: none;
 .kb-article-body h1, .kb-article-body h2, .kb-article-body h3 { margin: 16px 0 8px; font-size: 16px; font-weight: 700; line-height: 1.7; color: var(--ink); }
 .kb-article-body a { font-weight: 600; color: var(--a-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .kb-article-body ul { margin: 0 0 12px; padding-inline-start: 20px; }
-.kb-article-body ol { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; counter-reset: st; }
-.kb-article-body ol > li { display: flex; gap: 10px; line-height: 1.85; counter-increment: st; }
+.kb-article-body ol { display: flex; flex-direction: column; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; counter-reset: st var(--wy-ol, 0); }
+/* The number stands beside the step; what the step holds (paragraphs, a list) stacks.
+   `--wy-ol` is Core's, on a list that does not start at 1; a list inside a step has its own. */
+.kb-article-body ol > li { position: relative; min-height: 27px; padding-inline-start: 34px; line-height: 1.85; counter-increment: st; --wy-ol: initial; }
+.kb-article-body ol[reversed] > li { counter-increment: st -1; }
 .kb-article-body ol > li::before {
-  content: counter(st); display: grid; place-items: center; flex: none; width: 24px; height: 24px; margin-top: 3px;
+  content: counter(st); position: absolute; top: 3px; inset-inline-start: 0; display: grid; place-items: center; width: 24px; height: 24px;
   border-radius: 8px; background: var(--a-2); color: var(--a-ink); font-size: 12px; font-weight: 700; line-height: 1;
 }
 [dir='rtl'] .kb-article-body ol > li::before { content: counter(st, persian); }
@@ -1040,6 +1050,10 @@ textarea.inp { height: auto; min-height: 92px; padding: 11px 14px; resize: none;
 }
 .kb-article-body img { max-width: 100%; height: auto; border-radius: 12px; }
 .kb-article-body pre, .kb-article-body code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; direction: ltr; unicode-bidi: isolate; }
+/* Wider than the panel: each scrolls in its own box (the panel's scroller hides
+   what is past its edge). */
+.kb-article-body pre { max-width: 100%; overflow-x: auto; }
+.kb-article-body table { display: block; max-width: 100%; overflow-x: auto; }
 .fb { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; padding: 12px 18px 4px; border-top: 1px solid var(--line); background: #fff; }
 .kb-feedback-q { font-size: 13px; font-weight: 600; }
 .kb-feedback-actions { display: flex; gap: 6px; }
@@ -1186,6 +1200,8 @@ textarea.inp { height: auto; min-height: 92px; padding: 11px 14px; resize: none;
 .gs-call-host.is-mini .gs-call-voice-stage { padding: 10px; gap: 4px; }
 .gs-call-host.is-mini .gs-call-voice-orb { width: 44px; height: 44px; margin-bottom: 0; }
 .gs-call-host.is-mini .gs-call-voice-orb svg { width: 18px; height: 18px; }
+.gs-call-host.is-mini .gs-call-stage-orb { width: 32px; height: 32px; }
+.gs-call-host.is-mini .gs-call-stage-msg { display: none; }
 .gs-call-host.is-mini .gs-call-voice-timer { font-size: 12px; }
 .gs-call-host.is-mini .gs-call-stage, .gs-call-host.is-mini .gs-call-voice-stage { cursor: zoom-in; }
 .gs-call-size {
@@ -1277,7 +1293,7 @@ textarea.inp { height: auto; min-height: 92px; padding: 11px 14px; resize: none;
     font-size: 15px;
   }
   .shell.gs-mobile-open .panel.visible { transform: none; }
-  .shell:not(.gs-mobile-open) .panel { width: calc(100vw - 24px); max-width: calc(100vw - 24px); height: calc(100dvh - 120px); }
+  .shell:not(.gs-mobile-open) .panel { width: calc(100vw - 24px); max-width: calc(100vw - 24px); height: calc(100vh - 120px); height: calc(100dvh - 120px); }
   /* Home runs under the status bar; a menu keeps the home-indicator gap itself. */
   .shell.gs-mobile-open .panel[data-view='home'] { padding-top: 0; }
   .shell.gs-mobile-open .panel:has(.wy-tabs) { padding-bottom: 0; }

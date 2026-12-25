@@ -24,6 +24,28 @@ import {
   fetchBytesBounded,
   type LookupAll,
 } from '../../shared/net/boundedFetch.js';
+import type { BotApiDialect } from '../../shared/channels/botProviders.js';
+
+/** The longest text a provider's media message carries as its caption. */
+const CAPTION_LIMITS: Record<BotApiDialect, number> = {
+  'telegram-bot': 1024,
+  'whatsapp-cloud': 1024,
+  // Instagram's media message has no caption.
+  'instagram-graph': 0,
+  // The text of a direct message, which holds 10,000: the link an X file
+  // falls back to always fits beside this much.
+  'x-dm': 4096,
+};
+
+/**
+ * Whether the file's own message can carry the reply's text whole. When it
+ * cannot, the text follows the file as a message of its own.
+ */
+export function captionFitsMedia(dialect: BotApiDialect | undefined, kind: string, text: string): boolean {
+  // WhatsApp shows no caption on audio.
+  if (dialect === 'whatsapp-cloud' && /^(audio|voice)$/i.test(kind)) return false;
+  return text.length <= CAPTION_LIMITS[dialect ?? 'telegram-bot'];
+}
 
 /** Telegram / Bale bot uploads cap at 50 MB; Core itself stores ≤ 25 MB. */
 export const OUTBOUND_MEDIA_MAX_BYTES = 50 * 1024 * 1024;

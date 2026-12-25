@@ -5,6 +5,8 @@
  * Runtime execution lands in a later pass; this only validates structure
  * and reports what *would* trigger / *would* run.
  */
+import { pageAddressContains } from '../../../lib/pageAddress.js';
+import { normalizeWorkflowSteps, pickStepMessage } from '../runtime/workflowSteps.js';
 
 export const ALLOWED_TRIGGERS = [
   'conversation_started',
@@ -37,12 +39,32 @@ export const ALLOWED_ACTION_TYPES = [
   'mark_priority',
   'add_tag',
   'create_ticket',
+  // The runtime's own names of the first two.
+  'send_message',
+  'ask_question',
 ] as const;
+
+interface DraftCondition {
+  type?: string;
+  value?: unknown;
+}
+
+interface DraftAction {
+  type?: string;
+  team_id?: unknown;
+  [field: string]: unknown;
+}
+
+interface DraftStep {
+  type?: string;
+  condition?: DraftCondition;
+  action?: DraftAction;
+}
 
 export type WorkflowDraft = {
   name?: string;
-  trigger_json?: Record<string, any>;
-  steps_json?: Array<Record<string, any>>;
+  trigger_json?: Record<string, unknown>;
+  steps_json?: DraftStep[];
   description?: string;
 };
 
@@ -62,12 +84,12 @@ export function validateWorkflow(draft: WorkflowDraft): ValidationResult {
   }
 
   const trig = draft.trigger_json || {};
-  const trigType = String((trig as any).type || '');
+  const trigType = String(trig.type || '');
   if (!trigType) errors.push('Workflow must have a trigger.');
   else if (!(ALLOWED_TRIGGERS as readonly string[]).includes(trigType)) {
     errors.push(`Trigger "${trigType}" is not supported.`);
   }
-  if (trigType === 'topic_detected' && !(trig as any).topic_slug) {
+  if (trigType === 'topic_detected' && !trig.topic_slug) {
     errors.push('Trigger "topic_detected" requires a topic_slug.');
   }
 
@@ -91,8 +113,13 @@ export function validateWorkflow(draft: WorkflowDraft): ValidationResult {
       else if (!(ALLOWED_ACTION_TYPES as readonly string[]).includes(a.type)) {
         errors.push(`Step ${idx + 1}: unsupported action "${a.type}". External tools and code execution are not allowed.`);
       }
-      if (a.type === 'send_ai_message' && !a.template && !a.message) {
-        errors.push(`Step ${idx + 1}: "send_ai_message" requires a template or message.`);
+      // Read the way the runtime reads it: what passes here has something to do there.
+      const { actionType, payload } = normalizeWorkflowSteps([step])[0];
+      if ((actionType === 'send_message' || actionType === 'ask_question') && !pickStepMessage(payload, undefined)) {
+        errors.push(`Step ${idx + 1}: "${a.type}" requires a template or message.`);
+      }
+      if (actionType === 'add_tag' && !String(payload.tag || payload.value || '').trim()) {
+        errors.push(`Step ${idx + 1}: "add_tag" requires a tag.`);
       }
       if (a.type === 'assign_team' && !a.team_id) {
         errors.push(`Step ${idx + 1}: "assign_team" requires team_id.`);
@@ -126,17 +153,15 @@ export interface PreviewResult {
   plannedActions: Array<{ type: string; details: Record<string, unknown> }>;
 }
 
-function evalCondition(c: any, ctx: NonNullable<PreviewInput['sampleContext']>): boolean {
+function evalCondition(c: DraftCondition | undefined, ctx: NonNullable<PreviewInput['sampleContext']>): boolean {
   switch (c?.type) {
     case 'topic_equals': return !!c.value && ctx.detectedTopicSlug === c.value;
     case 'language_equals': return !!c.value && ctx.language === c.value;
-    case 'page_url_contains': return !!c.value && (ctx.pageUrl || '').includes(c.value);
-    case 'visitor_email_exists': return !!ctx.visitorEmail;
+    case 'page_url_contains': return !!c.value && pageAddressContains(ctx.pageUrl, String(c.value));
+    case 'visitor_email_exists': return !!ctx.visitorEmail === (c.value === undefined || c.value === null ? true : !!c.value);
     case 'ai_confidence_below':
       return typeof c.value === 'number' && (ctx.aiConfidence ?? 1) < c.value;
-    case 'business_hours_status':
-      return c.value === 'open' ? !!ctx.businessHoursOpen : !ctx.businessHoursOpen;
-    case 'plan_feature_available': return true; // always allow in preview
+    // The runtime cannot tell these yet, and stops there (workflowRuntime.ts).
     default: return false;
   }
 }
@@ -144,7 +169,7 @@ function evalCondition(c: any, ctx: NonNullable<PreviewInput['sampleContext']>):
 export function previewWorkflow(input: PreviewInput): PreviewResult {
   const v = validateWorkflow(input.workflowDraft);
   const ctx = input.sampleContext || {};
-  const trig = input.workflowDraft?.trigger_json || ({} as any);
+  const trig = input.workflowDraft?.trigger_json || {};
   const trigType = String(trig.type || '');
 
   let wouldTrigger = false;
@@ -161,9 +186,9 @@ export function previewWorkflow(input: PreviewInput): PreviewResult {
   const steps = Array.isArray(input.workflowDraft?.steps_json) ? input.workflowDraft!.steps_json! : [];
   for (const step of steps) {
     if (step?.type === 'condition') {
-      if (evalCondition(step.condition, ctx)) {
-        matchedConditions.push(String(step.condition?.type));
-      }
+      // As at runtime: nothing after a condition that is not met.
+      if (!evalCondition(step.condition, ctx)) break;
+      matchedConditions.push(String(step.condition?.type));
     } else if (step?.type === 'action') {
       plannedActions.push({ type: String(step.action?.type || ''), details: step.action || {} });
     }

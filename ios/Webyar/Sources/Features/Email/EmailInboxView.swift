@@ -19,6 +19,8 @@ struct EmailComposeRequest: Identifiable, Hashable, Sendable {
     var sourceThreadID: String?
     var mode: EmailReplyMode?
     var provider: String?
+    /// The folder the thread was opened from: a mail in Spam or Trash is found only there.
+    var folder: String?
 }
 
 struct EmailInboxView: View {

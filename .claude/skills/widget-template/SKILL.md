@@ -26,7 +26,10 @@ fully before writing anything; this skill is the procedure.
 - Fonts: use the shared faces (IRANSans for Persian, InterWY for Latin)
   unless the design truly needs another family. A new family means a new
   fonts stylesheet with unicode-range faces, woff2 files within budget, and
-  a licence that allows web use (subset only OFL-type fonts).
+  a licence that allows web use (subset only OFL-type fonts). In the CSS a
+  family goes by the widgets' own name (`IRANSansWY`, `InterWY`,
+  `FigtreeWY`), never the typeface's plain one: the faces are declared on
+  the customer's page.
 
 ## 2. Write the files
 

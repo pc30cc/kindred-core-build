@@ -9,6 +9,7 @@
  * streaming. robots.txt is plain text, so only the content-type gate differs.
  */
 import { safeCrawlFetch, type SafeCrawlFetchOptions } from './safeCrawlFetch.js';
+import { normalizeHost } from './urlRules.js';
 
 const cache = new Map<string, { rules: { allow: string[]; disallow: string[] }; expires: number }>();
 
@@ -45,11 +46,11 @@ export async function getRobotsRules(
       userAgent,
       timeoutMs: ROBOTS_TIMEOUT_MS,
       maxBytes: ROBOTS_MAX_BYTES,
-      // robots.txt is only ever valid on the SAME origin as the crawl root.
-      // The single tolerated exception is the ubiquitous HTTP→HTTPS upgrade on
-      // the exact same host with default ports; every cross-host, cross-domain
-      // or HTTPS→HTTP downgrade redirect stays refused (private/internal
-      // targets are additionally blocked by the transport itself).
+      // robots.txt is only ever valid on the crawl root's own site: its origin,
+      // or, on default ports, HTTPS instead of HTTP and the host with or
+      // without www (pages are read on both). Every other host, and
+      // HTTPS→HTTP, stays refused (private/internal targets are additionally
+      // blocked by the transport itself).
       isUrlAllowed: (candidate) => isRobotsRedirectAllowed(candidate, rootUrlObj, origin),
       accept: 'text/plain, text/*;q=0.9, */*;q=0.1',
       // Plain text expected; never HTML-gate robots.txt.
@@ -70,48 +71,54 @@ function parseRobots(body: string, userAgent: string): { allow: string[]; disall
 }
 
 /**
- * Same-origin, plus the safe HTTP→HTTPS upgrade only.
- * Exported for regression tests.
+ * Same origin, or the same site on default ports: with or without www, never
+ * from HTTPS down to HTTP.
  */
 export function isRobotsRedirectAllowed(candidate: string, root: URL, origin: string): boolean {
   let c: URL;
   try { c = new URL(candidate); } catch { return false; }
   if (c.origin === origin) return true;
-  // Protocol upgrade only: http → https, identical hostname, default ports.
-  if (root.protocol !== 'http:' || c.protocol !== 'https:') return false;
-  if (c.hostname.toLowerCase() !== root.hostname.toLowerCase()) return false;
-  const rootPortDefault = root.port === '' || root.port === '80';
-  const candPortDefault = c.port === '' || c.port === '443';
-  return rootPortDefault && candPortDefault;
+  if (c.protocol !== 'https:' && c.protocol !== root.protocol) return false;
+  if (normalizeHost(c.hostname) !== normalizeHost(root.hostname)) return false;
+  // A URL's own default port reads as ''.
+  return root.port === '' && c.port === '';
 }
 
+interface RobotsGroup { agents: string[]; allow: string[]; disallow: string[] }
+
+/**
+ * The rules that are ours (RFC 9309). A group is the User-agent lines that
+ * stand together and the rules after them, up to the next User-agent line:
+ * blank lines, comments and other records (Crawl-delay, Sitemap) neither end
+ * it nor belong to it. Every group that names us counts; only when none does,
+ * those for everyone ('*').
+ */
 function parseRobotsInternal(body: string, userAgent: string): { allow: string[]; disallow: string[] } {
-  if (!body) return { allow: [], disallow: [] };
   const ua = userAgent.toLowerCase();
-  const lines = body.split(/\r?\n/);
-  const groups: { agents: string[]; allow: string[]; disallow: string[] }[] = [];
-  let cur: { agents: string[]; allow: string[]; disallow: string[] } | null = null;
-  for (const raw of lines) {
-    const line = raw.replace(/#.*/, '').trim();
-    if (!line) { cur = null; continue; }
+  const groups: RobotsGroup[] = [];
+  let cur: RobotsGroup | null = null;
+  let hasRule = false;
+  for (const raw of body.split(/\r\n?|\n/)) {
+    const line = raw.replace(/#.*/, '');
     const idx = line.indexOf(':');
     if (idx < 0) continue;
     const k = line.slice(0, idx).trim().toLowerCase();
     const v = line.slice(idx + 1).trim();
     if (k === 'user-agent') {
-      if (!cur) { cur = { agents: [], allow: [], disallow: [] }; groups.push(cur); }
-      cur.agents.push(v.toLowerCase());
-    } else if (cur && k === 'allow') {
-      cur.allow.push(v);
-    } else if (cur && k === 'disallow') {
-      cur.disallow.push(v);
-    } else { cur = null; }
+      if (!cur || hasRule) {
+        cur = { agents: [], allow: [], disallow: [] };
+        groups.push(cur);
+        hasRule = false;
+      }
+      if (v) cur.agents.push(v.toLowerCase());
+    } else if (cur && (k === 'allow' || k === 'disallow')) {
+      cur[k].push(v);
+      hasRule = true;
+    }
   }
-  // Pick the matching group (UA-specific wins, else *).
-  const specific = groups.find((g) => g.agents.some((a) => a !== '*' && ua.includes(a)));
-  const wildcard = groups.find((g) => g.agents.includes('*'));
-  const pick = specific || wildcard;
-  return pick ? { allow: pick.allow, disallow: pick.disallow } : { allow: [], disallow: [] };
+  const named = groups.filter((g) => g.agents.some((a) => a !== '*' && ua.includes(a)));
+  const ours = named.length ? named : groups.filter((g) => g.agents.includes('*'));
+  return { allow: ours.flatMap((g) => g.allow), disallow: ours.flatMap((g) => g.disallow) };
 }
 
 export function isPathAllowedByRobots(path: string, rules: { allow: string[]; disallow: string[] }): boolean {

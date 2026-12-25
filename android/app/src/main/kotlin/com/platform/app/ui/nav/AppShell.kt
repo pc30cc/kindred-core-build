@@ -27,6 +27,7 @@ import com.platform.app.feature.call.ActiveCall
 import com.platform.app.feature.call.ActiveCallStage
 import androidx.compose.runtime.remember
 import com.platform.app.feature.call.FloatingCallBubble
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -116,7 +117,6 @@ import com.platform.app.ui.design.ExpressiveShapes
 import com.platform.app.ui.design.Motion
 import com.platform.app.ui.design.Space
 import com.platform.app.feature.email.EmailReplyMode
-import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import com.platform.app.MainActivity
 
@@ -166,9 +166,11 @@ fun AppShell(
     val tabs by appState.tabs.collectAsStateWithLifecycle()
     val selectedTab by appState.selectedTab.collectAsStateWithLifecycle()
     val appConfig by appState.appConfig.collectAsStateWithLifecycle()
+    val graph = LocalAppGraph.current
     val navigator = rememberNavigator(
         currentTab = { appState.selectedTab.value },
         selectTab = appState::selectTab,
+        callStage = { screen -> graph?.activeCalls?.stageOf(screen) },
     )
 
     // Back in the foreground: Super Admin may have changed the plan meanwhile,
@@ -186,7 +188,6 @@ fun AppShell(
     // The calls on this phone, as their sessions publish them: the bubble of a
     // minimised one, its end, and the picture-in-picture window coming back
     // full size (MainActivity), which brings the call's own screen back.
-    val graph = LocalAppGraph.current
     val callsFlow = remember(graph) {
         graph?.activeCalls?.calls ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList<ActiveCall>())
     }
@@ -197,7 +198,7 @@ fun AppShell(
         // Ended while minimised — the colleague hung up, the visitor left:
         // nothing to come back to, and nothing left to show.
         call.state.first { it.stage == ActiveCallStage.OVER }
-        if (navigator.minimised == call.screen) navigator.dropMinimised()
+        (call.screen as? Screen)?.takeIf(navigator::isMinimised)?.let(navigator::close)
     }
     LaunchedEffect(graph, navigator) {
         graph?.activeCalls?.showRequests?.collect { screen ->
@@ -223,13 +224,24 @@ fun AppShell(
     // badge matters most when the Inbox is not the tab on screen. The inbox
     // model is bound here too, not only by the inbox, so a workspace switched
     // from another tab counts the new workspace's Open queue at once.
-    LaunchedEffect(workspace?.id) { workspace?.id?.let(conversations::bind) }
+    //
+    // Removed from the last workspace they had, the operator is left with
+    // none: the rows of every tab go, and what was opened from them with
+    // them. The screens themselves only bind to a workspace.
+    LaunchedEffect(workspace?.id) {
+        val id = workspace?.id
+        if (id != null) conversations.bind(id)
+        else if (listOf(conversations, colleagues, contacts, email, visitors, analytics).count { it.unbind() } > 0) {
+            AppTab.entries.forEach(navigator::popToRoot)
+        }
+    }
     val openUnread by conversations.openUnread.collectAsStateWithLifecycle()
     val plan by appState.entitlements.collectAsStateWithLifecycle()
+    val teamChatAllowed = plan.value?.featureEnabled("inbox_team_chat") == true
     val teamUnread = rememberTeamUnread(
         api = api,
         workspaceId = workspace?.id,
-        teamChat = plan.value?.featureEnabled("inbox_team_chat") == true,
+        teamChat = teamChatAllowed,
         signals = rememberTeamSignals(),
     )
     val inboxBadge = inboxBadgeCount(openUnread, teamUnread.value)
@@ -339,7 +351,7 @@ fun AppShell(
         val call = appState.resolvePendingCall()
         if (call == null) {
             // Dropped rather than still waiting — rung for a workspace this
-            // operator's list does not have (joined since the list was read):
+            // operator does not have, by the list just read again for it:
             // no call screen will open, so none will take the app back off
             // the lock screen, which the ring's tap put it over. Left there,
             // whatever is open — an inbox, a customer's chat — shows to
@@ -353,9 +365,9 @@ fun AppShell(
         enterWorkspace(appState.selectedWorkspace.value?.id)
         // This call's screen is already open — its ring tapped, then Answer
         // pressed on the notification: that screen is brought up and, for an
-        // Answer, answers. A second screen for the same call would replace
-        // it, the same kind of screen on top, and the one replaced would
-        // decline the call as it went.
+        // Answer, answers. A second screen for the same call would be a
+        // second session of it, ringing on under the one that answered. (A
+        // call-centre ring's own Answer is [Navigator.open]'s to place.)
         val open = navigator.stack(AppTab.INBOX).filterIsInstance<TeamCallKey>().firstOrNull { it.callId == call.callId }
         if (open != null) {
             navigator.raise(open)
@@ -387,16 +399,6 @@ fun AppShell(
         )
     }
 
-    // A sign-out the server did not confirm leaves the operator signed in —
-    // and says so, from whichever tab they are on by the time it fails,
-    // rather than leaving a confirmed Sign out to look like a dead button.
-    val signOutFailed by appState.signOutFailed.collectAsStateWithLifecycle()
-    LaunchedEffect(signOutFailed) {
-        if (!signOutFailed) return@LaunchedEffect
-        Toast.makeText(context.applicationContext, Str.signOutFailed(language), Toast.LENGTH_LONG).show()
-        appState.signOutFailureShown()
-    }
-
     val entryProvider = entryProvider<NavKey> {
         entry<InboxKey>(
             metadata = ListDetailSceneStrategy.listPane(
@@ -417,6 +419,7 @@ fun AppShell(
                         navigator.open(EmailKey)
                     },
                     promotions = promotions,
+                    inFront = navigator.inboxInFront,
                     bottomInset = 0.dp,
                     teamUnread = teamUnread.value,
                     mailboxes = emailMailboxes,
@@ -453,7 +456,8 @@ fun AppShell(
                 api = api,
                 language = language,
                 ringInFront = ringInFront,
-                onDone = { leaveCall { navigator.back() } },
+                // This screen, not whatever is on top: another ring may be over it.
+                onDone = { leaveCall { navigator.close(key) } },
                 onMinimise = { leaveCall { navigator.minimise(key) } },
             )
         }
@@ -466,7 +470,7 @@ fun AppShell(
                 api = api,
                 conversations = conversations,
                 language = language,
-                onDone = { leaveCall { navigator.back() } },
+                onDone = { leaveCall { navigator.close(key) } },
                 onMinimise = { leaveCall { navigator.minimise(key) } },
             )
         }
@@ -521,13 +525,14 @@ fun AppShell(
                 email = email,
                 language = language,
                 onBack = { navigator.back() },
-                onReply = { mode -> navigator.open(EmailComposeKey(key.threadId, mode.name, key.mailbox)) },
+                onReply = { mode -> navigator.open(EmailComposeKey(key.threadId, mode.name, key.mailbox, key.folder)) },
             )
         }
         entry<EmailComposeKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = EmailKey) + tabOf(AppTab.INBOX)) { key ->
             EmailComposeRoute(
                 sourceThreadId = key.sourceThreadId,
                 mailbox = key.mailbox,
+                folder = key.folder,
                 mode = key.mode?.let { raw -> EmailReplyMode.entries.firstOrNull { it.name == raw } },
                 appState = appState,
                 api = api,
@@ -651,7 +656,13 @@ fun AppShell(
             SecurityRoute(api = api, language = language, onBack = { navigator.back() })
         }
         entry<NotificationsKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = SettingsKey) + tabOf(AppTab.SETTINGS)) {
-            NotificationsRoute(api = api, language = language, onBack = { navigator.back() })
+            NotificationsRoute(
+                api = api,
+                language = language,
+                onBack = { navigator.back() },
+                teamChat = teamChatAllowed,
+                emailInbox = emailAllowed,
+            )
         }
         entry<SupportChatKey>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = SettingsKey) + tabOf(AppTab.SETTINGS)) {
             SupportChatRoute(
@@ -704,7 +715,7 @@ fun AppShell(
     val minimised = navigator.minimised
     fun shown(tab: AppTab) = decorated.getValue(tab).let { list ->
         val stack = navigator.stack(tab)
-        if (minimised == null) list else list.filterIndexed { i, _ -> stack.getOrNull(i) != minimised }
+        if (minimised == null) list else list.filterIndexed { i, _ -> !navigator.isMinimised(stack.getOrNull(i)) }
     }
     val entries = if (selectedTab == AppTab.INBOX) {
         shown(AppTab.INBOX)
@@ -733,7 +744,20 @@ fun AppShell(
     )
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
-    Box(modifier.fillMaxSize()) {
+    // A ring's tap that waits — for the workspaces read again, for a plan
+    // — with the app already over the phone's lock screen for it: a blank
+    // page until its call opens or it is dropped, never the inbox. Gone
+    // too the moment the phone is unlocked.
+    val ringWaits = (pendingCall != null || checkingTap) && !ringInFront()
+    var covered by remember(ringWaits) { mutableStateOf(ringWaits && keyguardLocked()) }
+    LaunchedEffect(ringWaits) {
+        while (covered) {
+            delay(KEYGUARD_LOOK_MS)
+            covered = keyguardLocked()
+        }
+    }
+
+    BlankCover(covered, modifier) {
         NavigationSuiteScaffold(
             navigationItems = {
                 tabs.forEach { tab ->
@@ -810,9 +834,12 @@ fun AppShell(
 
         // Over everything, including the navigation. A full-screen promotion
         // with a bar on top of it is a card the operator can navigate out
-        // from under without ever closing.
+        // from under without ever closing. Only while the inbox is in front: a
+        // conversation or a call opened under it — a notification tapped, a
+        // ring answered — is what the operator is here for, and the card waits
+        // until they are back.
         val fullscreen by promotions.fullscreen.collectAsStateWithLifecycle()
-        fullscreen?.let {
+        fullscreen?.takeIf { navigator.inboxInFront }?.let {
             PromoFullScreen(
                 creative = it,
                 language = language,
@@ -821,6 +848,9 @@ fun AppShell(
         }
     }
 }
+
+/** How often a covered shell looks whether the phone was unlocked meanwhile. */
+private const val KEYGUARD_LOOK_MS = 300L
 
 private const val TAB_METADATA = AppBrand.id + ".tab"
 

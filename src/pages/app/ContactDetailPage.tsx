@@ -3,7 +3,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatDateTime, formatRelative } from '@/lib/date';
 import { useContact, useContactConversations, useUpdateContact, useDeleteContact } from '@/hooks/useContacts';
 import { isPlanLockedError } from '@/lib/contacts-api';
-import { useContactCalls, type ContactCall } from '@/hooks/useContactChannels';
+import { useContactCalls, useContactChannels, type ContactCall } from '@/hooks/useContactChannels';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
@@ -25,12 +25,13 @@ import { useState } from 'react';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import {
-  getDisplayName,
-  getCompanyFromMetadata, getLocalizedLocation,
+  contactSaveError, getDisplayName,
+  getCompanyFromMetadata, getLocalizedLocation, getUnconfirmedIdentifier,
 } from '@/features/contacts/utils';
 import { ContactPrivacyActions } from '@/components/privacy/ContactPrivacyActions';
 import { ContactEditDialog, type ContactEditValues } from '@/features/contacts/ContactEditDialog';
 
+import { ReadPending } from '@/components/common/ReadPending';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
@@ -39,11 +40,18 @@ import { useVisitorNetwork } from '@/hooks/useVisitorNetwork';
 import { Globe, Lock } from 'lucide-react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { usePlanAccess } from '@/hooks/useEntitlements';
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
+import { inboxAllowed } from '@/lib/inboxAccess';
+import { isReadOnlyRole } from '../../../shared/readOnlyRole';
 import { systemMessageText, type SystemMessageMeta } from '@/lib/systemMessageText';
 import { CONVERSATION_STATUS_BADGE, conversationStatusLabel, normalizeConversationStatus } from '@/lib/conversationStatus';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
+import { missingFilesText, type MissingFile } from '../../../shared/channels/missingFile';
 
 type LabelT = (k: TranslationKey) => string;
+
+/** The chats or the calls, on their way. */
+const readingRows = <div className="flex justify-center py-16"><Loader2 className="w-5 h-5 animate-spin text-muted-foreground" /></div>;
 
 /**
  * Conversation subjects are sometimes persisted with an English default
@@ -93,15 +101,23 @@ export default function ContactDetailPage() {
   const rtl = dir === 'rtl';
   const { id, slug: wsSlug } = useParams();
   const navigate = useNavigate();
-  const { data: contact, isLoading, error: contactError } = useContact(id);
+  const { data: contact, isLoading, error: contactError, refetch } = useContact(id);
   // A contact over the plan's limit (phase 4) answers 403 contact_locked:
   // once it has, nothing else about it is read. Until then the side reads
   // start with the contact, in parallel, as they always did.
   const lockedError = isPlanLockedError(contactError, 'contact_locked') ? contactError : null;
   const readId = lockedError ? undefined : id;
-  const { data: conversations } = useContactConversations(readId);
   const workspace = useCurrentWorkspace();
-  const { data: calls } = useContactCalls(workspace?.id, readId);
+  const { data: role, isLoading: roleLoading } = useWorkspaceRole(workspace?.id);
+  // A contact's chats are the Inbox's (shared/chatRoles.ts): the server hands
+  // them to nobody else, so a member without one sees no count and no tab.
+  const mayReadChats = inboxAllowed(role);
+  const chatList = useContactConversations(mayReadChats && !roleLoading ? readId : undefined);
+  const conversations = chatList.data;
+  // Where the contact comes from is no secret of the Inbox's: the list says it too.
+  const { data: channels } = useContactChannels(mayReadChats ? undefined : workspace?.id);
+  const callsRead = useContactCalls(workspace?.id, readId);
+  const calls = callsRead.data;
   const { data: ipState } = useContactIp(readId);
   const updateMutation = useUpdateContact();
   const deleteMutation = useDeleteContact();
@@ -115,6 +131,8 @@ export default function ContactDetailPage() {
   // contact_notes), offered only when the plan says yes — the server refuses
   // them otherwise.
   const plan = usePlanAccess(workspace?.id);
+  // A read-only member (viewer) sees the contact without the buttons.
+  const readOnly = isReadOnlyRole(role);
   const canEdit = plan.feature('contact_edit');
   const canTags = plan.feature('contact_tags');
   const canNotes = plan.feature('contact_notes');
@@ -124,6 +142,8 @@ export default function ContactDetailPage() {
   const handleSave = async (values: ContactEditValues) => {
     if (!contact) return;
     try {
+      // Of all this, the server takes the company only: the widget or a store
+      // may have written to the rest since this page read it.
       const meta = { ...((contact.metadata ?? {}) as Record<string, unknown>) };
       if (values.company.trim()) meta.company = values.company.trim();
       else { delete meta.company; delete meta.org; delete meta.organization; }
@@ -142,7 +162,7 @@ export default function ContactDetailPage() {
       toast({ title: t('contacts.toastUpdated') });
       setEditing(false);
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 
@@ -154,7 +174,7 @@ export default function ContactDetailPage() {
       toast({ title: t('contacts.toastDeleted') });
       navigate(`/${wsSlug}/contacts`);
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 
@@ -188,7 +208,7 @@ export default function ContactDetailPage() {
             <Button variant="outline">{t('contacts.locked.back')}</Button>
           </Link>
           {/* Deleting stays open: it frees a slot under the plan's limit. */}
-          <AlertDialog>
+          {!readOnly && <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button variant="ghost" className="text-destructive gap-1.5">
                 <Trash2 className="w-4 h-4" />{t('contacts.delete')}
@@ -210,7 +230,7 @@ export default function ContactDetailPage() {
                       toast({ title: t('contacts.toastDeleted') });
                       navigate(`/${wsSlug}/contacts`);
                     } catch (e) {
-                      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+                      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
                     }
                   }}
                   className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
@@ -219,16 +239,18 @@ export default function ContactDetailPage() {
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
-          </AlertDialog>
+          </AlertDialog>}
         </div>
       </div>
     );
   }
 
   if (!contact) {
+    // Only the server's own "not found" says the contact is gone.
     return (
       <div data-page-empty="contact" className="flex flex-col items-center justify-center py-24 gap-3" dir={dir}>
-        <p className="text-muted-foreground">{t('contacts.notFound')}</p>
+        <p className="text-muted-foreground">{t(contactError ? 'contacts.loadFailed' : 'contacts.notFound')}</p>
+        {contactError && <Button onClick={() => void refetch()}>{t('common.retry')}</Button>}
         <Link to={`/${wsSlug}/contacts`}>
           <Button variant="outline">{t('contacts.backToContacts')}</Button>
         </Link>
@@ -237,6 +259,8 @@ export default function ContactDetailPage() {
   }
 
   const company = getCompanyFromMetadata(contact);
+  const otherEmail = getUnconfirmedIdentifier(contact, 'email');
+  const otherPhone = getUnconfirmedIdentifier(contact, 'phone');
   const { label: location } = getLocalizedLocation(contact, locale, networkProfile?.geo ?? null);
   const BackIcon = rtl ? ArrowRight : ArrowLeft;
   const billingHref = `/${wsSlug}/billing`;
@@ -246,14 +270,18 @@ export default function ContactDetailPage() {
   const contactNotes = (contact as { notes?: string | null } | null | undefined)?.notes;
   const totalTalk = callList.reduce((acc, c) => acc + (c.duration_seconds ?? 0), 0);
   const hasCalls = callList.length > 0;
-  const hasChat = (conversations ?? []).some(
-    (c: { id: string }) => !callList.some((call) => call.conversation_id === c.id),
-  );
-  const sourceLabel = hasCalls && hasChat
+  const hasChat = mayReadChats
+    ? (conversations ?? []).some((c: { id: string }) => !callList.some((call) => call.conversation_id === c.id))
+    : channels?.[contact.id]?.chat === true;
+  // Told once both sides are read: "unknown" is an answer, not a failed read.
+  const sourceRead = !!calls && !!(mayReadChats ? conversations : channels);
+  const sourceLabel = !sourceRead
+    ? '—'
+    : hasCalls && hasChat
     ? t('contacts.sourceBoth')
     : hasCalls
       ? t('contacts.sourceCall')
-      : (conversations ?? []).length
+      : hasChat || (conversations ?? []).length
         ? t('contacts.sourceChat')
         : t('contacts.sourceUnknown');
 
@@ -275,19 +303,19 @@ export default function ContactDetailPage() {
           size="sm"
         />
         <div className="min-w-0 flex-1">
-          <h1 className="text-sm font-semibold text-foreground truncate leading-tight">{getDisplayName(contact, t, networkProfile?.geo, locale)}</h1>
-          <p className="text-[11px] text-muted-foreground truncate" data-latin-digits="">
+          <h1 dir="auto" className="text-sm font-semibold text-foreground truncate leading-tight">{getDisplayName(contact, t, networkProfile?.geo, locale)}</h1>
+          <p dir="auto" className="text-[11px] text-muted-foreground truncate" data-latin-digits="">
             {[company, contact.email, contact.phone].filter(Boolean).join(' · ') || '—'}
           </p>
         </div>
         <div className="hidden sm:flex items-center gap-3 text-[11px] text-muted-foreground shrink-0">
-          <span className="inline-flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5" />{conversations?.length ?? 0}</span>
-          <span className="inline-flex items-center gap-1"><PhoneCall className="w-3.5 h-3.5" />{callList.length}</span>
+          {mayReadChats && <span className="inline-flex items-center gap-1"><MessageSquare className="w-3.5 h-3.5" />{conversations?.length ?? '—'}</span>}
+          <span className="inline-flex items-center gap-1"><PhoneCall className="w-3.5 h-3.5" />{calls?.length ?? '—'}</span>
           {contact.updated_at && (
             <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" />{formatRelative(contact.updated_at)}</span>
           )}
         </div>
-        <>
+        {!readOnly && <>
           {canEdit ? (
             <Button size="sm" variant="outline" onClick={() => setEditing(true)} className="gap-1.5">
               <Edit3 className="w-3.5 h-3.5" />{t('contacts.edit')}
@@ -324,7 +352,7 @@ export default function ContactDetailPage() {
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
-        </>
+        </>}
 
       </div>
 
@@ -354,7 +382,9 @@ export default function ContactDetailPage() {
                 <ChannelIdentityCard metadata={contact.metadata} t={t as (k: string) => string} dir={dir === 'rtl' ? 'rtl' : 'ltr'} className="mb-3" />
                 <div className="space-y-3.5">
                   <Row icon={Mail} label={t('contacts.email')} value={contact.email} latin />
+                  {otherEmail && <Row icon={Mail} label={t('contacts.emailUnconfirmed')} value={otherEmail} latin />}
                   <Row icon={Phone} label={t('contacts.phone')} value={contact.phone} latin />
+                  {otherPhone && <Row icon={Phone} label={t('contacts.phoneUnconfirmed')} value={otherPhone} latin />}
                   <Row icon={Building2} label={t('contacts.company')} value={company} latin />
                   <Row icon={MapPin} label={t('contacts.location')} value={location} />
                   <Row icon={Calendar} label={t('contacts.createdAt')} value={contact.created_at ? formatDateTime(contact.created_at) : null} />
@@ -384,7 +414,7 @@ export default function ContactDetailPage() {
               <Tabs defaultValue="overview" dir={dir}>
                 <TabsList className="w-full justify-start flex-wrap h-auto">
                   <TabsTrigger value="overview" className="gap-1.5"><UserIcon className="w-3.5 h-3.5" />{t('contacts.tabOverview')}</TabsTrigger>
-                  <TabsTrigger value="conversations" className="gap-1.5"><MessageSquare className="w-3.5 h-3.5" />{t('contacts.tabChats')}</TabsTrigger>
+                  {mayReadChats && <TabsTrigger value="conversations" className="gap-1.5"><MessageSquare className="w-3.5 h-3.5" />{t('contacts.tabChats')}</TabsTrigger>}
                   <TabsTrigger value="calls" className="gap-1.5"><PhoneCall className="w-3.5 h-3.5" />{t('contacts.tabCalls')}</TabsTrigger>
                   {canNotes && <TabsTrigger value="notes" className="gap-1.5"><StickyNote className="w-3.5 h-3.5" />{t('contacts.tabNotes')}</TabsTrigger>}
                   {canTags && <TabsTrigger value="tags" className="gap-1.5"><Tag className="w-3.5 h-3.5" />{t('contacts.tabTags')}</TabsTrigger>}
@@ -426,10 +456,10 @@ export default function ContactDetailPage() {
                               </div>
                             </div>
                           ) : (
-                            <Row icon={Globe} label={t('contacts.ipAddress')} value={ipValue || t('contacts.ipUnavailable')} />
+                            <Row icon={Globe} label={t('contacts.ipAddress')} value={ipState ? ipValue || t('contacts.ipUnavailable') : null} />
                           )}
-                          <Row icon={MessageSquare} label={t('contacts.tabChats')} value={String(conversations?.length ?? 0)} />
-                          <Row icon={PhoneCall} label={t('contacts.tabCalls')} value={String(callList.length)} />
+                          {mayReadChats && <Row icon={MessageSquare} label={t('contacts.tabChats')} value={conversations && String(conversations.length)} />}
+                          <Row icon={PhoneCall} label={t('contacts.tabCalls')} value={calls && String(calls.length)} />
                           <Row icon={Activity} label={t('contacts.colSource')} value={sourceLabel} />
                         </div>
                       )}
@@ -441,7 +471,9 @@ export default function ContactDetailPage() {
                   <Card className="border-border/70">
                     <CardContent className="p-0">
                       <ScrollArea className="max-h-[500px]">
-                        {!conversations?.length ? (
+                        {!conversations ? (
+                          <ReadPending query={chatList} skeleton={readingRows} />
+                        ) : !conversations.length ? (
                           <div className="text-center py-16 text-muted-foreground">
                             <MessageSquare className="w-10 h-10 mx-auto mb-2 text-muted-foreground/30" />
                             <p className="text-sm">{t('contacts.noConversations')}</p>
@@ -455,7 +487,7 @@ export default function ContactDetailPage() {
                                 onClick={() => navigate(`/${wsSlug}/inbox?c=${conv.id}`)}
                                 title={t('contacts.openConversation')}
                               >
-                                <p className="font-medium text-sm text-foreground line-clamp-1">
+                                <p dir="auto" className="font-medium text-sm text-foreground line-clamp-1">
                                   {conversationTitle(conv, t)}
                                 </p>
                                 {(() => {
@@ -464,9 +496,11 @@ export default function ContactDetailPage() {
                                   // rebuilt from metadata rather than shown raw.
                                   const preview = systemMessageText(
                                     conv.last_message_meta as SystemMessageMeta | null, t,
-                                  ) ?? conv.last_message_body;
+                                  ) ?? (conv.last_message_erased ? t('inbox.system.erased') : conv.last_message_missing_files?.length
+                                    ? missingFilesText(conv.last_message_missing_files as MissingFile[], t, locale)
+                                    : conv.last_message_body);
                                   return preview ? (
-                                    <p className="text-xs text-muted-foreground line-clamp-1 mt-1">
+                                    <p dir="auto" className="text-xs text-muted-foreground line-clamp-1 mt-1">
                                       {preview}
                                     </p>
                                   ) : null;
@@ -534,7 +568,9 @@ export default function ContactDetailPage() {
                         </div>
                       )}
                       <ScrollArea className="max-h-[500px]">
-                        {!hasCalls ? (
+                        {!calls ? (
+                          <ReadPending query={callsRead} skeleton={readingRows} />
+                        ) : !hasCalls ? (
                           <div className="text-center py-16 text-muted-foreground">
                             <PhoneCall className="w-10 h-10 mx-auto mb-2 text-muted-foreground/30" />
                             <p className="text-sm">{t('contacts.noCalls')}</p>
@@ -546,8 +582,8 @@ export default function ContactDetailPage() {
                               return (
                                 <div
                                   key={call.id}
-                                  className={cn('p-4 transition-colors', rtl && 'text-right', call.conversation_id && 'hover:bg-secondary/50 cursor-pointer')}
-                                  onClick={() => call.conversation_id && navigate(`/${wsSlug}/inbox?c=${call.conversation_id}`)}
+                                  className={cn('p-4 transition-colors', rtl && 'text-right', mayReadChats && call.conversation_id && 'hover:bg-secondary/50 cursor-pointer')}
+                                  onClick={() => mayReadChats && call.conversation_id && navigate(`/${wsSlug}/inbox?c=${call.conversation_id}`)}
                                 >
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
@@ -577,10 +613,10 @@ export default function ContactDetailPage() {
                                       <Timer className="w-3 h-3" />
                                       {t('contacts.callDuration')}: {formatDuration(call.duration_seconds)}
                                     </span>
-                                    <span className="inline-flex items-center gap-1">
+                                    {call.wait_seconds != null && <span className="inline-flex items-center gap-1">
                                       <Hourglass className="w-3 h-3" />
                                       {t('contacts.callWait')}: {formatDuration(call.wait_seconds)}
-                                    </span>
+                                    </span>}
                                     <span className="inline-flex items-center gap-1">
                                       <UserIcon className="w-3 h-3" />
                                       {call.agent_name || t('contacts.callNoAgent')}
@@ -614,7 +650,7 @@ export default function ContactDetailPage() {
                         </p>
                       ) : (
                         <p className="text-muted-foreground text-sm rounded-lg border border-dashed border-border p-4">
-                          {t('contacts.notesEmpty')}
+                          {t(canEdit && !readOnly ? 'contacts.notesEmpty' : 'inbox.noNotes')}
                         </p>
                       )}
 
@@ -683,7 +719,7 @@ function Row({ icon: Icon, label, value, latin }: { icon: React.ElementType; lab
       </div>
       <div className="flex-1 min-w-0">
         <p className="text-[10px] uppercase tracking-wide text-muted-foreground font-semibold">{label}</p>
-        <p className="text-sm text-foreground truncate" data-latin-digits={latin && value ? '' : undefined}>{value || '—'}</p>
+        <p dir={latin && value ? 'auto' : undefined} className="text-sm text-foreground truncate" data-latin-digits={latin && value ? '' : undefined}>{value || '—'}</p>
       </div>
     </div>
   );

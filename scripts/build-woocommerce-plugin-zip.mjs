@@ -104,8 +104,10 @@ function manifestBody(pluginDir, slug, manifestFile, version, sha256, size) {
   const source = readFileSync(join(pluginDir, `${slug}.php`), 'utf8');
   let changelog = '';
   let changelogFa = '';
+  let testedWordPress = '';
   const readme = join(pluginDir, 'readme.txt');
   if (existsSync(readme)) {
+    testedWordPress = readFileSync(readme, 'utf8').match(/^Tested up to:\s*(.+)$/m)?.[1].trim() ?? '';
     const section = readFileSync(readme, 'utf8').split(/^==\s*Changelog\s*==$/m)[1];
     if (section) changelog = section.split(/^==/m)[0].trim();
     const sectionFa = readFileSync(readme, 'utf8').split(/^==\s*Changelog fa_IR\s*==$/m)[1];
@@ -123,7 +125,9 @@ function manifestBody(pluginDir, slug, manifestFile, version, sha256, size) {
     size,
     requires: readHeader('Requires at least', source) || '6.0',
     requires_php: readHeader('Requires PHP', source) || '7.4',
-    tested: readHeader('WC tested up to', source) || '',
+    // The WordPress version, as the two above: WordPress shows it as its own
+    // in the update details. The WooCommerce one is the plugin header's.
+    tested: testedWordPress,
     homepage: readHeader('Plugin URI', source) || 'https://webyar.ai',
     description: readHeader('Description', source),
     changelog,

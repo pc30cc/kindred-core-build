@@ -68,6 +68,12 @@ export interface ProviderTypeSchema {
   description: string;
   vendors: ProviderVendor[];
   allowWorkspaceOverride: boolean;
+  /**
+   * Nothing on the server reads this type's platform setting
+   * (`default_<type>_provider`): its vendors are listed and what is saved
+   * stays, but none can be activated and the page says so.
+   */
+  notInUse?: boolean;
 }
 
 // =============================================
@@ -464,7 +470,7 @@ const storageVendors: ProviderVendor[] = [
       { key: 'secret_access_key', label: 'Secret Access Key', type: 'password', required: true },
       { key: 'bucket', label: 'Bucket Name', type: 'text', required: true },
       { key: 'region', label: 'Region', type: 'text', required: true, placeholder: 'us-east-1' },
-      { key: 'endpoint', label: 'Custom Endpoint', type: 'url', hint: 'For S3-compatible (MinIO, DigitalOcean Spaces, etc.)' },
+      { key: 'endpoint', label: 'Custom Endpoint', type: 'url', hint: 'For any other S3-compatible service, such as Wasabi (https://s3.<region>.wasabisys.com) or Backblaze B2 (https://s3.<region>.backblazeb2.com)' },
     ],
   },
   {
@@ -476,7 +482,7 @@ const storageVendors: ProviderVendor[] = [
       { key: 'secret_access_key', label: 'Secret Access Key', type: 'password', required: true },
       { key: 'bucket', label: 'Bucket Name', type: 'text', required: true },
       { key: 'account_id', label: 'Account ID', type: 'text', required: true },
-      { key: 'public_url', label: 'Public URL', type: 'url', hint: 'Custom domain for public access' },
+      { key: 'public_url', label: 'Public URL', type: 'url', required: true, placeholder: 'https://files.example.com', hint: 'The bucket\'s custom domain or its r2.dev address: avatars, logos and file links are served from it' },
     ],
   },
   {
@@ -498,8 +504,8 @@ const storageVendors: ProviderVendor[] = [
     deployment: 'external',
     fields: [
       { key: 'region', label: 'Region', type: 'select', required: true, options: [
-        { value: 'ir-thr-at1', label: 'سیمین — تهران (ir-thr-at1)' },
-        { value: 'ir-tbz-sh1', label: 'شهریار — تبریز (ir-tbz-sh1)' },
+        { value: 'ir-thr-at1', label: 'Simin — Tehran (ir-thr-at1)' },
+        { value: 'ir-tbz-sh1', label: 'Shahriar — Tabriz (ir-tbz-sh1)' },
       ], hint: 'The endpoint is derived from the region: https://s3.<region>.arvanstorage.ir' },
       { key: 'bucket', label: 'Bucket Name', type: 'text', required: true, placeholder: 'my-bucket' },
       { key: 'access_key_id', label: 'Access Key', type: 'password', required: true, hint: 'From the ArvanCloud panel → Object Storage → Access Keys. Stored server-side only.' },
@@ -593,6 +599,15 @@ const storageVendors: ProviderVendor[] = [
   },
 ];
 
+// No server driver takes what these forms ask for: Supabase Storage, Backblaze
+// B2 and Wasabi are refused on save, and Google Cloud Storage and Azure have no
+// adapter for a service account or a connection string. Shown, not available
+// yet. B2 and Wasabi work through "Amazon S3" with their own endpoint.
+const STORAGE_VENDORS_WITHOUT_DRIVER = new Set(['supabase', 'gcs', 'azure_blob', 'backblaze_b2', 'wasabi']);
+for (const vendor of storageVendors) {
+  if (STORAGE_VENDORS_WITHOUT_DRIVER.has(vendor.name)) vendor.comingSoon = true;
+}
+
 // =============================================
 // BILLING VENDORS
 // =============================================
@@ -675,104 +690,100 @@ const billingVendors: ProviderVendor[] = [
 
   // ── Iranian (FA) — IRR / Toman ──────────────────
   {
-    name: 'zarinpal', label: 'زرین‌پال (ZarinPal)',
-    description: 'درگاه پرداخت آنلاین',
+    name: 'zarinpal', label: 'ZarinPal',
+    description: 'Online payment gateway',
     docsUrl: 'https://docs.zarinpal.com',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'merchant_id', label: 'شناسه مرچنت (Merchant ID)', type: 'password', required: true, placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', hint: '36 کاراکتر UUID — پنل زرین‌پال ← درگاه‌ها (ترمینال). دامنهٔ اپ باید روی ترمینال ثبت شده باشد؛ اگر ترمینال محدودیت IP دارد، IP سرور را اضافه کنید' },
+      { key: 'merchant_id', label: 'Merchant ID', type: 'password', required: true, placeholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx', hint: 'A 36-character UUID: ZarinPal panel → Gateways (terminal). The app\'s domain must be registered on the terminal; if the terminal limits IPs, add the server\'s IP' },
       // No sandbox switch here: live ZarinPal always runs live (providers/zarinpal.ts).
       // To test, use the separate "ZarinPal-Test" gateway (zarinpal_test).
-      { key: 'currency', label: 'واحد مبلغ در API درگاه', type: 'select', options: [
-        { value: 'IRR', label: 'IRR (۱۰ برابر تومان)' }, { value: 'IRT', label: 'IRT (تومان)' },
+      { key: 'currency', label: 'Amount Unit in the Gateway\'s API', type: 'select', options: [
+        { value: 'IRR', label: 'IRR (10 × Toman)' }, { value: 'IRT', label: 'IRT (Toman)' },
       ]},
     ],
   },
   {
-    name: 'idpay', label: 'آیدی پی (IDPay)',
-    description: 'درگاه پرداخت اینترنتی رایگان',
+    name: 'idpay', label: 'IDPay',
+    description: 'Free online payment gateway',
     docsUrl: 'https://idpay.ir/web-service',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true, hint: 'پنل IDPay ← وب‌سرویس. نشانی بازگشت: https://<دامنهٔ API>/api/billing/account-return' },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true, hint: 'IDPay panel → Web service. Return address: https://<api domain>/api/billing/account-return' },
       // No sandbox switch here: live IDPay always runs live (providers/idpay.ts).
       // To test, use the separate "IDPay-Test" gateway (idpay_test).
     ],
   },
   {
-    name: 'internal_test', label: 'درگاه تست داخلی (شبیه‌ساز)',
-    description: 'درگاه شبیه‌سازی‌شدهٔ داخلی برای تست کامل چرخهٔ مالی — بدون اتصال به بانک و بدون تراکنش واقعی. نتیجهٔ پرداخت را خودتان انتخاب می‌کنید.',
+    name: 'internal_test', label: 'Internal test gateway',
+    description: 'A simulated gateway for testing the whole billing cycle: no bank, no real transaction. You choose the outcome of each payment.',
     locales: ['fa', 'en', 'tr'], currency: 'IRR',
     fields: [
-      { key: 'currency', label: 'واحد مبلغ در API درگاه', type: 'select', options: [
-        { value: 'IRR', label: 'IRR (۱۰ برابر تومان)' }, { value: 'IRT', label: 'IRT (تومان)' },
+      { key: 'currency', label: 'Amount Unit in the Gateway\'s API', type: 'select', options: [
+        { value: 'IRR', label: 'IRR (10 × Toman)' }, { value: 'IRT', label: 'IRT (Toman)' },
       ]},
     ],
   },
   {
-    name: 'zarinpal_test', label: 'زرین‌پال — سندباکس (ZarinPal-Test)',
-    description: 'اتصال به محیط سندباکس زرین‌پال برای تست پرداخت — بدون تراکنش واقعی (sandbox.zarinpal.com)',
+    name: 'zarinpal_test', label: 'ZarinPal-Test',
+    description: 'Test payments in ZarinPal\'s sandbox: no real transaction (sandbox.zarinpal.com)',
     docsUrl: 'https://www.zarinpal.com/docs/paymentGateway/sandBox.html',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'merchant_id', label: 'مرچنت آیدی سندباکس (UUID)', type: 'text', required: false, hint: 'اختیاری — در سندباکس هر UUID دلخواهی پذیرفته می‌شود؛ در صورت خالی بودن یک UUID پیش‌فرض استفاده می‌شود' },
-      { key: 'currency', label: 'واحد مبلغ در API درگاه', type: 'select', options: [
-        { value: 'IRR', label: 'IRR (۱۰ برابر تومان)' }, { value: 'IRT', label: 'IRT (تومان)' },
+      { key: 'merchant_id', label: 'Sandbox Merchant ID (UUID)', type: 'text', required: false, hint: 'Optional: the sandbox accepts any UUID; left empty, a default one is used' },
+      { key: 'currency', label: 'Amount Unit in the Gateway\'s API', type: 'select', options: [
+        { value: 'IRR', label: 'IRR (10 × Toman)' }, { value: 'IRT', label: 'IRT (Toman)' },
       ]},
     ],
   },
   {
-    name: 'idpay_test', label: 'آیدی پی — آزمایشگاه (IDPay-Test)',
-    description: 'اتصال به محیط آزمایشگاه IDPay برای تست پرداخت — بدون تراکنش واقعی (X-SANDBOX: 1)',
+    name: 'idpay_test', label: 'IDPay-Test',
+    description: 'Test payments in IDPay\'s sandbox: no real transaction (X-SANDBOX: 1)',
     docsUrl: 'https://idpay.ir/web-service/v1.1/',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API آزمایشگاه', type: 'password', required: false, hint: 'اختیاری — در صورت خالی بودن از کلید نمونهٔ مستندات IDPay استفاده می‌شود' },
+      { key: 'api_key', label: 'Sandbox API Key', type: 'password', required: false, hint: 'Optional: left empty, the sample key of IDPay\'s documentation is used' },
     ],
   },
   {
-    name: 'zibal_test', label: 'زیبال — سندباکس (Zibal-Test)',
-    description: 'حساب تستی زیبال (مرچنت zibal) برای تست کامل پرداخت — بدون تراکنش واقعی. تنظیمی لازم ندارد',
+    name: 'zibal_test', label: 'Zibal-Test',
+    description: 'Zibal\'s test account (merchant zibal): no real transaction. Nothing to set up',
     docsUrl: 'https://docs.zibal.ir',
     locales: ['fa'], currency: 'IRR',
     fields: [],
   },
   {
-    name: 'iranpardakht_sandbox', label: 'ایران‌پرداخت — سندباکس (IranPardakht-Sandbox)',
-    description: 'اتصال مستقیم به محیط آزمایشی رسمی ایران‌درگاه با مرچنت TEST — بدون تراکنش واقعی',
+    name: 'iranpardakht_sandbox', label: 'IranPardakht-Sandbox',
+    description: 'IranDargah\'s official test environment with the merchant TEST: no real transaction. Nothing to set up',
     docsUrl: 'https://docs.irandargah.com/#8614460e98',
     locales: ['fa'], currency: 'IRR',
-    fields: [
-      { key: 'currency', label: 'واحد مبلغ‌ها در پلن‌ها', type: 'select', options: [
-        { value: 'IRR', label: 'IRR (۱۰ برابر تومان)' }, { value: 'IRT', label: 'IRT (تومان)' },
-      ], hint: 'مرچنت سندباکس طبق مستندات به‌صورت خودکار TEST است؛ مبلغ نهایی همیشه به واحد IRR درگاه فرستاده می‌شود' },
-    ],
+    fields: [],
   },
   {
-    name: 'nextpay', label: 'نکست‌پی (NextPay)',
-    description: 'درگاه پرداخت واسط — بدون نیاز به نماد اعتماد',
+    name: 'nextpay', label: 'NextPay',
+    description: 'Intermediary payment gateway: no trust seal (eNamad) needed',
     docsUrl: 'https://nextpay.org/docs',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true, hint: 'پنل نکست‌پی ← درگاه‌ها ← کلید API (مبلغ همیشه به واحد IRR درگاه فرستاده می‌شود)' },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true, hint: 'NextPay panel → Gateways → API key (the amount is always sent in the gateway\'s IRR)' },
     ],
   },
   {
-    name: 'payping', label: 'پی‌پینگ (PayPing)',
-    description: 'درگاه پرداخت و لینک پرداخت',
+    name: 'payping', label: 'PayPing',
+    description: 'Payment gateway and payment links',
     docsUrl: 'https://docs.payping.ir',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'bearer_token', label: 'توکن Bearer', type: 'password', required: true, hint: 'پنل پی‌پینگ ← توسعه‌دهندگان ← توکن با دسترسی پرداخت (API نسخهٔ ۳). نشانی بازگشت: https://<دامنهٔ API>/api/billing/account-return' },
+      { key: 'bearer_token', label: 'Bearer Token', type: 'password', required: true, hint: 'PayPing panel → Developers → a token with payment access (API v3). Return address: https://<api domain>/api/billing/account-return' },
     ],
   },
   {
-    name: 'zibal', label: 'زیبال (Zibal)',
-    description: 'درگاه پرداخت اینترنتی زیبال',
+    name: 'zibal', label: 'Zibal',
+    description: 'Online payment gateway by Zibal',
     docsUrl: 'https://docs.zibal.ir',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'merchant', label: 'مرچنت کد', type: 'password', required: true, hint: 'پنل زیبال ← درگاه ← کد مرچنت. مرچنت «zibal» سندباکس است و پذیرفته نمی‌شود' },
+      { key: 'merchant', label: 'Merchant Code', type: 'password', required: true, hint: 'Zibal panel → Gateway → merchant code. The merchant "zibal" is the sandbox and is refused' },
     ],
   },
   {
@@ -781,53 +792,53 @@ const billingVendors: ProviderVendor[] = [
     // Nothing to set up at Apirone but the forwarding to the owner's wallet;
     // each invoice names its own callback (/api/billing/webhook/apirone).
     name: 'apirone', label: 'Apirone (USDT · TRON)',
-    description: 'پرداخت رمزارزی با تتر (USDT) روی شبکهٔ ترون — برای حساب‌های دلاری (پنل غیرفارسی)؛ قیمت‌ها همان قیمت دلاری پلن‌ها است',
+    description: 'Crypto payments in Tether (USDT) on the TRON network, for dollar accounts (a panel not in Persian); prices are the plans\' USD prices',
     docsUrl: 'https://apirone.com/docs',
     locales: ['fa'], currency: 'USD',
     fields: [
-      { key: 'account', label: 'شناسهٔ حساب (Account ID)', type: 'text', required: true, placeholder: 'apr-…', hint: 'داشبورد Apirone ← شناسهٔ حساب: با apr- شروع می‌شود و ۳۲ نویسهٔ هگز دارد. کلید انتقال (transfer key) لازم نیست؛ آن را اینجا وارد نکنید. هدایت خودکار (forwarding) واریزی‌های usdt@trx به کیف پول ترون خودتان را در داشبورد Apirone تنظیم کنید' },
-      { key: 'fee_percent', label: 'کارمزد درگاه (درصد)', type: 'number', required: false, defaultValue: '1', placeholder: '1', hint: 'کارمزدی که مشتری روی قیمت می‌پردازد (درصد)؛ پیش‌فرض ۱. مبلغ فاکتور = قیمت دلاری × (۱ + کارمزد ÷ ۱۰۰)' },
+      { key: 'account', label: 'Account ID', type: 'text', required: true, placeholder: 'apr-…', hint: 'Apirone dashboard → Account ID: it starts with apr- and has 32 hex characters. The transfer key is not needed; do not enter it here. Set the forwarding of usdt@trx deposits to your own TRON wallet in the Apirone dashboard' },
+      { key: 'fee_percent', label: 'Gateway Fee (percent)', type: 'number', required: false, defaultValue: '1', placeholder: '1', hint: 'The fee the customer pays on top of the price (percent); 1 by default. Invoice amount = USD price × (1 + fee ÷ 100)' },
     ],
   },
   {
-    name: 'sep_shaparak', label: 'سپ (سامان‌کیش)',
-    description: 'درگاه مستقیم بانک سامان — شاپرک',
+    name: 'sep_shaparak', label: 'SEP (Saman Kish)',
+    description: 'Saman Bank\'s direct gateway (Shaparak)',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'terminal_id', label: 'شماره ترمینال', type: 'text', required: true, hint: 'شمارهٔ ترمینال سامان‌کیش. IP سرور باید نزد سپ ثبت شده باشد. نشانی بازگشت: https://<دامنهٔ API>/api/billing/account-return' },
+      { key: 'terminal_id', label: 'Terminal Number', type: 'text', required: true, hint: 'The Saman Kish terminal number. The server\'s IP must be registered with SEP. Return address: https://<api domain>/api/billing/account-return' },
       // SEP's OnlinePG (token + VerifyTransaction) needs only the terminal number.
-      { key: 'merchant_key', label: 'کلید مرچنت (استفاده نمی‌شود)', type: 'password', required: false },
+      { key: 'merchant_key', label: 'Merchant Key (not used)', type: 'password', required: false },
     ],
   },
 
   // ── Turkish (TR) — TRY ──────────────────────────
   {
     name: 'iyzico', label: 'iyzico',
-    description: 'Türkiye\'nin lider ödeme altyapısı — TRY',
+    description: 'Leading payment infrastructure in Türkiye — TRY',
     docsUrl: 'https://dev.iyzipay.com',
     locales: ['tr'], currency: 'TRY',
     fields: [
-      { key: 'api_key', label: 'API Anahtarı', type: 'password', required: true },
-      { key: 'secret_key', label: 'Gizli Anahtar', type: 'password', required: true },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'secret_key', label: 'Secret Key', type: 'password', required: true },
       { key: 'base_url', label: 'API URL', type: 'url', placeholder: 'https://api.iyzipay.com' },
-      { key: 'sandbox', label: 'Test Modu', type: 'toggle' },
+      { key: 'sandbox', label: 'Test Mode', type: 'toggle' },
     ],
   },
   {
     name: 'paytr', label: 'PayTR',
-    description: 'Sanal POS ve ödeme çözümleri — TRY',
+    description: 'Virtual POS and payment solutions — TRY',
     docsUrl: 'https://dev.paytr.com',
     locales: ['tr'], currency: 'TRY',
     fields: [
-      { key: 'merchant_id', label: 'Mağaza No', type: 'text', required: true },
-      { key: 'merchant_key', label: 'Mağaza Anahtarı', type: 'password', required: true },
-      { key: 'merchant_salt', label: 'Mağaza Salt', type: 'password', required: true },
-      { key: 'sandbox', label: 'Test Modu', type: 'toggle' },
+      { key: 'merchant_id', label: 'Store Number', type: 'text', required: true },
+      { key: 'merchant_key', label: 'Store Key', type: 'password', required: true },
+      { key: 'merchant_salt', label: 'Store Salt', type: 'password', required: true },
+      { key: 'sandbox', label: 'Test Mode', type: 'toggle' },
     ],
   },
   {
     name: 'sipay', label: 'Sipay',
-    description: 'Türkiye dijital ödeme platformu — TRY',
+    description: 'Digital payment platform in Türkiye — TRY',
     docsUrl: 'https://docs.sipay.com.tr',
     locales: ['tr'], currency: 'TRY',
     fields: [
@@ -838,24 +849,24 @@ const billingVendors: ProviderVendor[] = [
   },
   {
     name: 'paratika', label: 'Paratika (Asseco)',
-    description: 'Sanal POS entegrasyonu — TRY',
+    description: 'Virtual POS integration — TRY',
     docsUrl: 'https://dev.paratika.com.tr',
     locales: ['tr'], currency: 'TRY',
     fields: [
-      { key: 'merchant_code', label: 'Üye İşyeri Kodu', type: 'text', required: true },
-      { key: 'merchant_user', label: 'API Kullanıcı', type: 'text', required: true },
-      { key: 'merchant_password', label: 'API Şifre', type: 'password', required: true },
+      { key: 'merchant_code', label: 'Member Merchant Code', type: 'text', required: true },
+      { key: 'merchant_user', label: 'API User', type: 'text', required: true },
+      { key: 'merchant_password', label: 'API Password', type: 'password', required: true },
     ],
   },
   {
     name: 'craftgate', label: 'Craftgate',
-    description: 'Ödeme orkestrasyonu — çoklu banka desteği — TRY',
+    description: 'Payment orchestration across several banks — TRY',
     docsUrl: 'https://developer.craftgate.io',
     locales: ['tr'], currency: 'TRY',
     fields: [
       { key: 'api_key', label: 'API Key', type: 'text', required: true },
       { key: 'secret_key', label: 'Secret Key', type: 'password', required: true },
-      { key: 'sandbox', label: 'Test Modu', type: 'toggle' },
+      { key: 'sandbox', label: 'Test Mode', type: 'toggle' },
     ],
   },
 ];
@@ -970,67 +981,67 @@ const cdnVendors: ProviderVendor[] = [
 
   // ── Iranian (FA) ──────────────────────────
   {
-    name: 'arvancloud', label: 'ابر آروان (ArvanCloud)',
-    description: 'سی‌دی‌ان ابری ایرانی — PoP داخلی و بین‌المللی',
+    name: 'arvancloud', label: 'ArvanCloud',
+    description: 'Iranian cloud CDN with PoPs in Iran and abroad',
     docsUrl: 'https://www.arvancloud.ir/docs/api/cdn',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true },
-      { key: 'domain', label: 'دامنه', type: 'url', required: true, placeholder: 'cdn.yourdomain.ir' },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'domain', label: 'Domain', type: 'url', required: true, placeholder: 'cdn.yourdomain.ir' },
     ],
   },
   {
-    name: 'iranserver_cdn', label: 'ایران سرور CDN',
-    description: 'سی‌دی‌ان ایران سرور — زیرساخت داخلی',
+    name: 'iranserver_cdn', label: 'IranServer CDN',
+    description: 'CDN on infrastructure inside Iran',
     docsUrl: 'https://www.iranserver.com',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true },
-      { key: 'domain', label: 'دامنه CDN', type: 'url', required: true },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'domain', label: 'CDN Domain', type: 'url', required: true },
     ],
   },
   {
-    name: 'parspack_cdn', label: 'پارس‌پک CDN',
-    description: 'سرویس CDN پارس‌پک — دیتاسنتر ایران',
+    name: 'parspack_cdn', label: 'ParsPack CDN',
+    description: 'CDN service from data centers in Iran',
     docsUrl: 'https://www.parspack.com',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true },
-      { key: 'zone_name', label: 'نام Zone', type: 'text', required: true },
-      { key: 'domain', label: 'دامنه', type: 'url', required: true },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'zone_name', label: 'Zone Name', type: 'text', required: true },
+      { key: 'domain', label: 'Domain', type: 'url', required: true },
     ],
   },
   {
-    name: 'derakcloud', label: 'ابر دراک (DerakCloud)',
-    description: 'پلتفرم ابری و CDN ایرانی',
+    name: 'derakcloud', label: 'DerakCloud',
+    description: 'Iranian cloud platform and CDN',
     docsUrl: 'https://derak.cloud',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_token', label: 'توکن API', type: 'password', required: true },
-      { key: 'domain', label: 'دامنه', type: 'url', required: true },
+      { key: 'api_token', label: 'API Token', type: 'password', required: true },
+      { key: 'domain', label: 'Domain', type: 'url', required: true },
     ],
   },
 
   // ── Turkish (TR) ──────────────────────────
   {
     name: 'medianova', label: 'Medianova',
-    description: 'Türkiye merkezli CDN — düşük gecikme süresi',
+    description: 'CDN based in Türkiye with low latency',
     docsUrl: 'https://docs.medianova.com',
     locales: ['tr'], currency: 'TRY',
     fields: [
-      { key: 'api_key', label: 'API Anahtarı', type: 'password', required: true },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
       { key: 'api_secret', label: 'API Secret', type: 'password', required: true },
       { key: 'zone_id', label: 'Zone ID', type: 'text', required: true },
-      { key: 'domain', label: 'CDN Alan Adı', type: 'url', required: true },
+      { key: 'domain', label: 'CDN Domain', type: 'url', required: true },
     ],
   },
   {
     name: 'turkcell_cdn', label: 'Turkcell Bulut CDN',
-    description: 'Turkcell altyapısı ile içerik dağıtımı — TRY',
+    description: 'Content delivery on Turkcell\'s infrastructure — TRY',
     locales: ['tr'], currency: 'TRY',
     fields: [
-      { key: 'api_key', label: 'API Anahtarı', type: 'password', required: true },
-      { key: 'domain', label: 'CDN Alan Adı', type: 'url', required: true },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'domain', label: 'CDN Domain', type: 'url', required: true },
     ],
   },
 ];
@@ -1041,7 +1052,7 @@ const cdnVendors: ProviderVendor[] = [
 const authVendors: ProviderVendor[] = [
   {
     name: 'supabase', label: 'Supabase Auth (Cloud)',
-    description: 'Managed Supabase authentication — current active instance',
+    description: 'Managed Supabase authentication',
     fields: [
       { key: 'supabase_url', label: 'Supabase URL', type: 'url', required: true, placeholder: 'https://xxxx.supabase.co', hint: 'Your project URL' },
       { key: 'supabase_anon_key', label: 'Anon/Public Key', type: 'text', required: true, hint: 'Publishable key — safe for frontend' },
@@ -1119,7 +1130,7 @@ const authVendors: ProviderVendor[] = [
 const databaseVendors: ProviderVendor[] = [
   {
     name: 'supabase', label: 'Supabase PostgreSQL (Cloud)',
-    description: 'Managed Supabase PostgreSQL — current active instance',
+    description: 'Managed Supabase PostgreSQL',
     fields: [
       { key: 'supabase_url', label: 'Supabase URL', type: 'url', required: true, placeholder: 'https://xxxx.supabase.co' },
       { key: 'supabase_anon_key', label: 'Anon/Public Key', type: 'text', required: true },
@@ -1190,7 +1201,7 @@ const databaseVendors: ProviderVendor[] = [
 const realtimeVendors: ProviderVendor[] = [
   {
     name: 'supabase', label: 'Supabase Realtime (Cloud)',
-    description: 'Managed Supabase Realtime — current active instance',
+    description: 'Managed Supabase Realtime',
     fields: [
       { key: 'supabase_url', label: 'Supabase URL', type: 'url', required: true, placeholder: 'https://xxxx.supabase.co' },
       { key: 'supabase_anon_key', label: 'Anon/Public Key', type: 'text', required: true },
@@ -1366,6 +1377,9 @@ const notificationVendors: ProviderVendor[] = [
     name: 'firebase_fcm', label: 'Firebase Cloud Messaging',
     description: 'Push notifications by Google',
     docsUrl: 'https://firebase.google.com/docs/cloud-messaging',
+    // The apps' push keys live in the server's environment
+    // (server/services/push/platformSettings.ts): nothing reads a row from here.
+    comingSoon: true,
     fields: [
       { key: 'project_id', label: 'Project ID', type: 'text', required: true },
       { key: 'service_account_json', label: 'Service Account JSON', type: 'password', required: true, hint: 'Paste the full JSON key' },
@@ -1600,124 +1614,124 @@ const smsVendors: ProviderVendor[] = [
 
   // ── Iranian (FA) ──────────────────────────
   {
-    name: 'kavenegar', label: 'کاوه‌نگار (Kavenegar)',
-    description: 'پلتفرم پیامک و تماس صوتی ایران',
+    name: 'kavenegar', label: 'Kavenegar',
+    description: 'SMS and voice call platform in Iran',
     docsUrl: 'https://kavenegar.com/rest.html',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true },
-      { key: 'verify_template', label: 'الگوی تأیید (OTP)', type: 'text', required: true, placeholder: 'verifyLogin', hint: 'نام الگوی تعریف‌شده در پنل کاوه‌نگار — فقط حروف انگلیسی و عدد' },
-      { key: 'sender', label: 'شماره فرستنده پیش‌فرض', type: 'text', placeholder: '10008663', hint: 'اختیاری — فقط برای پیامک عمومی؛ در VerifyLookup استفاده نمی‌شود' },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'verify_template', label: 'Verification Template (OTP)', type: 'text', required: true, placeholder: 'verifyLogin', hint: 'The template name set in the Kavenegar panel: English letters and digits only' },
+      { key: 'sender', label: 'Default Sender Number', type: 'text', placeholder: '10008663', hint: 'Optional: only for ordinary messages, not used by VerifyLookup' },
     ],
   },
   {
-    name: 'melipayamak', label: 'ملی پیامک (MeliPayamak)',
-    description: 'سامانه پیامکی ملی پیامک — پنل ارسال انبوه',
+    name: 'melipayamak', label: 'MeliPayamak',
+    description: 'SMS platform with a bulk sending panel',
     docsUrl: 'https://www.melipayamak.com',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'username', label: 'نام کاربری', type: 'text', required: true },
-      { key: 'password', label: 'رمز عبور وب‌سرویس', type: 'password', required: true },
-      { key: 'from_number', label: 'شماره فرستنده', type: 'text', required: true },
+      { key: 'username', label: 'Username', type: 'text', required: true },
+      { key: 'password', label: 'Web Service Password', type: 'password', required: true },
+      { key: 'from_number', label: 'Sender Number', type: 'text', required: true },
     ],
   },
   {
-    name: 'ghasedak', label: 'قاصدک (Ghasedak)',
-    description: 'سرویس پیام کوتاه قاصدک — OTP و ارسال انبوه',
+    name: 'ghasedak', label: 'Ghasedak',
+    description: 'SMS service: OTP and bulk sending',
     docsUrl: 'https://ghasedak.me/docs',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true },
-      { key: 'line_number', label: 'شماره خط', type: 'text', required: true },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'line_number', label: 'Line Number', type: 'text', required: true },
     ],
   },
   {
-    name: 'farazsms', label: 'فراز اس‌ام‌اس (FarazSMS)',
-    description: 'پنل پیامکی فراز — ارسال و دریافت پیامک',
+    name: 'farazsms', label: 'FarazSMS',
+    description: 'SMS panel: sending and receiving',
     docsUrl: 'https://farazsms.com',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true },
-      { key: 'sender', label: 'شماره فرستنده', type: 'text', required: true },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'sender', label: 'Sender Number', type: 'text', required: true },
     ],
   },
   {
-    name: 'smsir', label: 'اس‌ام‌اس آی‌آر (SMS.ir)',
-    description: 'وب‌سرویس پیامکی SMS.ir — خطوط اختصاصی',
+    name: 'smsir', label: 'SMS.ir',
+    description: 'SMS web service with dedicated lines',
     docsUrl: 'https://app.sms.ir/developer/help',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'api_key', label: 'کلید API', type: 'password', required: true },
-      { key: 'line_number', label: 'شماره خط', type: 'text', required: true, placeholder: '30007732', hint: 'شماره خط اختصاصی پنل SMS.ir — فقط عدد' },
-      { key: 'verify_template_id', label: 'شناسه الگوی تأیید (OTP)', type: 'text', required: true, placeholder: '100000', hint: 'Template ID تعریف‌شده در پنل SMS.ir — فقط عدد' },
-      { key: 'verify_parameter_name', label: 'نام پارامتر کد تأیید', type: 'text', required: true, placeholder: 'code', hint: 'نام پارامتر الگو، بدون # ابتدا و انتها — اگر در قالب #code# نوشته‌اید، اینجا code وارد کنید' },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'line_number', label: 'Line Number', type: 'text', required: true, placeholder: '30007732', hint: 'Your own line number from the SMS.ir panel: digits only' },
+      { key: 'verify_template_id', label: 'Verification Template ID (OTP)', type: 'text', required: true, placeholder: '100000', hint: 'The Template ID set in the SMS.ir panel: digits only' },
+      { key: 'verify_parameter_name', label: 'Code Parameter Name', type: 'text', required: true, placeholder: 'code', hint: 'The template\'s parameter name without the # around it: for #code# in the template, enter code' },
     ],
   },
   {
-    name: 'payamresan', label: 'پیام‌رسان (PayamResan)',
-    description: 'سرویس پیامکی پیام‌رسان — پوشش سراسری',
+    name: 'payamresan', label: 'PayamResan',
+    description: 'SMS service with nationwide coverage',
     locales: ['fa'], currency: 'IRR',
     fields: [
-      { key: 'username', label: 'نام کاربری', type: 'text', required: true },
-      { key: 'password', label: 'رمز عبور', type: 'password', required: true },
-      { key: 'sender', label: 'شماره فرستنده', type: 'text', required: true },
+      { key: 'username', label: 'Username', type: 'text', required: true },
+      { key: 'password', label: 'Password', type: 'password', required: true },
+      { key: 'sender', label: 'Sender Number', type: 'text', required: true },
     ],
   },
 
   // ── Turkish (TR) ──────────────────────────
   {
     name: 'netgsm', label: 'Netgsm',
-    description: 'Türkiye\'nin lider toplu SMS platformu',
+    description: 'Leading bulk SMS platform in Türkiye',
     docsUrl: 'https://www.netgsm.com.tr/dokuman',
     locales: ['tr'], currency: 'TRY',
     fields: [
-      { key: 'usercode', label: 'Kullanıcı Kodu', type: 'text', required: true },
-      { key: 'password', label: 'Şifre', type: 'password', required: true },
-      { key: 'msgheader', label: 'Mesaj Başlığı', type: 'text', required: true, hint: 'Onaylı başlık adı' },
+      { key: 'usercode', label: 'User Code', type: 'text', required: true },
+      { key: 'password', label: 'Password', type: 'password', required: true },
+      { key: 'msgheader', label: 'Message Header', type: 'text', required: true, hint: 'The name of an approved header' },
     ],
   },
   {
     name: 'iletimerkezi', label: 'İleti Merkezi',
-    description: 'Toplu SMS ve OTP gönderim platformu — TRY',
+    description: 'Bulk SMS and OTP platform — TRY',
     docsUrl: 'https://www.iletimerkezi.com/api',
     locales: ['tr'], currency: 'TRY',
     fields: [
-      { key: 'api_key', label: 'API Anahtarı', type: 'password', required: true },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
       { key: 'api_hash', label: 'API Hash', type: 'password', required: true },
-      { key: 'sender', label: 'Gönderici Adı', type: 'text', required: true },
+      { key: 'sender', label: 'Sender Name', type: 'text', required: true },
     ],
   },
   {
     name: 'mutlucell', label: 'Mutlucell',
-    description: 'Toplu SMS ve kampanya yönetimi — TRY',
+    description: 'Bulk SMS and campaign management — TRY',
     docsUrl: 'https://www.mutlucell.com.tr',
     locales: ['tr'], currency: 'TRY',
     fields: [
-      { key: 'username', label: 'Kullanıcı Adı', type: 'text', required: true },
-      { key: 'password', label: 'Şifre', type: 'password', required: true },
-      { key: 'originator', label: 'Gönderici', type: 'text', required: true },
+      { key: 'username', label: 'Username', type: 'text', required: true },
+      { key: 'password', label: 'Password', type: 'password', required: true },
+      { key: 'originator', label: 'Sender', type: 'text', required: true },
     ],
   },
   {
     name: 'jetsms', label: 'JetSMS (TuraTech)',
-    description: 'Kurumsal SMS çözümleri — Türkiye',
+    description: 'Business SMS in Türkiye',
     docsUrl: 'https://www.jetsms.net',
     locales: ['tr'], currency: 'TRY',
     fields: [
-      { key: 'username', label: 'Kullanıcı Adı', type: 'text', required: true },
-      { key: 'password', label: 'Şifre', type: 'password', required: true },
-      { key: 'originator', label: 'Başlık', type: 'text', required: true },
+      { key: 'username', label: 'Username', type: 'text', required: true },
+      { key: 'password', label: 'Password', type: 'password', required: true },
+      { key: 'originator', label: 'Header', type: 'text', required: true },
     ],
   },
   {
     name: 'verimor', label: 'Verimor',
-    description: 'Toplu SMS API — hızlı entegrasyon — TRY',
+    description: 'Bulk SMS API, quick to connect — TRY',
     docsUrl: 'https://www.verimor.com.tr/api',
     locales: ['tr'], currency: 'TRY',
     fields: [
       { key: 'api_id', label: 'API ID', type: 'text', required: true },
-      { key: 'api_key', label: 'API Anahtarı', type: 'password', required: true },
-      { key: 'source_addr', label: 'Kaynak Adres', type: 'text', required: true },
+      { key: 'api_key', label: 'API Key', type: 'password', required: true },
+      { key: 'source_addr', label: 'Source Address', type: 'text', required: true },
     ],
   },
 ];
@@ -1967,7 +1981,7 @@ export const PROVIDER_SCHEMAS: Record<string, ProviderTypeSchema> = {
   },
   captcha: {
     type: 'captcha', label: 'Captcha / Abuse', icon: 'ShieldAlert',
-    description: 'Bot protection and abuse prevention',
+    description: 'Bot protection and abuse prevention. Not used yet: no page shows a captcha.',
     vendors: captchaVendors, allowWorkspaceOverride: false,
   },
   cdn: {
@@ -1986,6 +2000,15 @@ export const PROVIDER_SCHEMAS: Record<string, ProviderTypeSchema> = {
     vendors: mapTilesVendors, allowWorkspaceOverride: true,
   },
 };
+
+const TYPES_NOT_IN_USE = [
+  'database', 'search', 'notification', 'cache', 'feature_flag', 'widget', 'captcha', 'geo_enrichment', 'map_tiles',
+];
+for (const type of TYPES_NOT_IN_USE) {
+  const schema = PROVIDER_SCHEMAS[type];
+  schema.notInUse = true;
+  schema.vendors = schema.vendors.map((vendor) => ({ ...vendor, comingSoon: true }));
+}
 
 export function getSchemaForType(type: string): ProviderTypeSchema | undefined {
   return PROVIDER_SCHEMAS[type];

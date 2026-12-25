@@ -4,7 +4,7 @@
  * psql ...`) inside a self-hosted Supabase container.
  *
  * Same source-side primitives as the one-click migration
- * (admin_export_schema_ddl / admin_list_export_tables / admin_export_table),
+ * (admin_export_schema_ddl / admin_list_export_tables / admin_export_table_page),
  * but instead of pushing rows over a live `pg` connection we serialise them as
  * INSERT statements. Column types come from admin_export_column_meta so values
  * are emitted with the right literal form, and GENERATED ALWAYS / identity
@@ -15,6 +15,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ROLE_BOOTSTRAP, fetchSchemaStatements } from './selfhostMigration.js';
 import { ARCHIVE_SCHEMA, archiveKey, fetchArchiveTables } from './archiveExport.js';
+import { exportTablePages } from './tableExport.js';
 
 const PAGE_SIZE = 500;
 const INSERT_BATCH = 200;
@@ -137,17 +138,7 @@ async function* tableInserts(
 
   yield `\n-- ${exportName}\n`;
 
-  for (let offset = 0; ; offset += PAGE_SIZE) {
-    const { data, error } = await sb.rpc('admin_export_table', {
-      _actor_user_id: actorId,
-      _table: exportName,
-      _limit: PAGE_SIZE,
-      _offset: offset,
-    });
-    if (error) throw new Error(`${exportName}: ${error.message}`);
-    const page = (data as Record<string, unknown>[] | null) ?? [];
-    if (page.length === 0) break;
-
+  for await (const page of exportTablePages(sb, actorId, exportName, PAGE_SIZE)) {
     for (let i = 0; i < page.length; i += INSERT_BATCH) {
       const batch = page.slice(i, i + INSERT_BATCH);
       const cols = Object.keys(batch[0]).filter((c) => allowed.has(c));
@@ -157,8 +148,6 @@ async function* tableInserts(
         .join(',\n');
       yield `INSERT INTO ${ident(schema)}.${ident(table)} (${cols.map(ident).join(', ')}) VALUES\n${values}\nON CONFLICT DO NOTHING;\n`;
     }
-
-    if (page.length < PAGE_SIZE) break;
   }
 }
 
@@ -181,8 +170,9 @@ export async function* generateSqlDump(
   if (options.includeSchema) {
     const statements = await fetchSchemaStatements(sb, actorId, () => undefined);
     yield `\n--\n-- Structure (${statements.length} statements)\n--\n`;
-    // Dependency order is never perfect, so wrap each statement: a failure
-    // must not abort the whole psql run — the repeat pass below re-applies it.
+    // Functions come twice, before and after the tables they use, so psql
+    // reports errors for some of the first ones and goes on; every statement
+    // after that is in an order that applies.
     let buffer = '';
     for (const stmt of statements) {
       buffer += `${stmt.trim().replace(/;?\s*$/, ';')}\n`;

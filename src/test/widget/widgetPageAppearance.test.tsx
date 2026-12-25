@@ -267,6 +267,16 @@ describe('small truths (W-13, W-15)', () => {
     expect(state.pickerProps!.widgetLocale).toBe('en');
   });
 
+  it('without the Appearance editor the preview wears what visitors get, not what is stored', () => {
+    Object.assign(state.row, { primary_color: '#0EA5E9', position: 'bottom-left', brand_name: 'My shop' });
+    mount();
+    expect(state.previewProps!.settings).toMatchObject({ primary_color: '#0EA5E9', position: 'bottom-left', brand_name: 'My shop' });
+    cleanup();
+    state.denied = new Set(['widget_appearance']);
+    mount();
+    expect(state.previewProps!.settings).toMatchObject({ primary_color: null, position: 'bottom-right', brand_name: null });
+  });
+
   it('the team photos hint describes the template visitors wear', () => {
     state.row.widget_template_id = 't2';
     const view = mount();
@@ -294,6 +304,17 @@ describe('legacy columns shown (W-16)', () => {
   });
 });
 
+describe('Widget page on a phone', () => {
+  it('every tab has its name on every screen', () => {
+    mount();
+    for (const name of Object.values(en.widgetPage.tabs)) {
+      const label = screen.getByRole('tab', { name: new RegExp(name) }).querySelector('span')!;
+      expect(label.textContent, name).toBe(name);
+      expect(label.className, name).not.toContain('hidden');
+    }
+  });
+});
+
 describe('Widget → Domains says which sites may show the widget (W-03)', () => {
   it('an empty list: any site; a list: its sites and, read-only, the verified domains', () => {
     state.domains = [
@@ -314,6 +335,25 @@ describe('Widget → Domains says which sites may show the widget (W-03)', () =>
     expect(verified.textContent).not.toContain('pending.com');
     expect(verified.querySelector('a')!.getAttribute('href')).toBe('/acme/settings/domains');
     expect(listed.container.querySelector('[data-domains-any]')).toBeNull();
+  });
+
+  // A name in another script is saved as the browser sends it, its punycode
+  // as it is; an address with a path is refused.
+  it.each([
+    ['https://www.فروشگاه.ایران/', new URL('http://فروشگاه.ایران').hostname],
+    ['xn--mgbaakc7dvf.xn--mgba3a4f16a', 'xn--mgbaakc7dvf.xn--mgba3a4f16a'],
+    ['Shop.example', 'shop.example'],
+    ['فروشگاه.ایران/خرید', null],
+    ['فروشگاه', null],
+  ])('adding %s saves %s', async (typed, saved) => {
+    mount();
+    tabOpen(en.widgetPage.tabs.domains);
+    fireEvent.change(screen.getByPlaceholderText('example.com'), { target: { value: typed } });
+    fireEvent.click(screen.getByText(en.widgetPage.domains.add));
+    await settle();
+    if (saved) expect(saved).toMatch(/^[a-z0-9.-]+$/);
+    expect(state.patches).toEqual(saved ? [{ allowed_domains: [saved] }] : []);
+    expect(!!screen.queryByText(en.widgetPage.domains.invalid)).toBe(!saved);
   });
 });
 

@@ -18,7 +18,8 @@ export type CannedLocale = 'en' | 'fa' | 'tr';
 export interface CannedResponse {
   id: string;
   workspace_id: string;
-  created_by: string;
+  /** Null once the author's account is deleted: the reply stays. */
+  created_by: string | null;
   locale: CannedLocale;
   shortcut: string;
   title: string;
@@ -73,7 +74,10 @@ export type CannedVariable = (typeof CANNED_VARIABLES)[number];
 
 async function parse<T>(res: Response, fallback: string): Promise<T> {
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((json as any)?.error || `${fallback}: ${res.status}`);
+  if (!res.ok) {
+    const refusal = json as { error?: string; code?: string; details?: unknown } | null;
+    throw Object.assign(new Error(refusal?.error || `${fallback}: ${res.status}`), { status: res.status, code: refusal?.code, details: refusal?.details });
+  }
   return json as T;
 }
 
@@ -83,6 +87,8 @@ export const cannedResponsesApi = {
     locale: CannedLocale;
     q?: string;
     limit?: number;
+    /** Replies switched off too (the settings page). */
+    include_inactive?: boolean;
   }): Promise<CannedListResponse> {
     const search = new URLSearchParams({
       workspace_id: params.workspace_id,
@@ -90,6 +96,7 @@ export const cannedResponsesApi = {
     });
     if (params.q) search.set('q', params.q);
     if (params.limit) search.set('limit', String(params.limit));
+    if (params.include_inactive) search.set('include_inactive', 'true');
     const res = await fetch(`${API_BASE}/api/canned-responses?${search.toString()}`, {credentials: 'include', 
     });
     return parse<CannedListResponse>(res, 'Canned responses load failed');

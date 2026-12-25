@@ -210,8 +210,7 @@ function digest(value: string): string {
 
 /**
  * connection | workspace | identity | owner-permission set | op | normalized
- * input. The connection, not only its installation: another WHMCS that takes
- * the place of the first keeps that one (pairing.ts).
+ * input.
  */
 export function whmcsCacheKey(
   connection: CommerceConnectionRow,
@@ -261,6 +260,19 @@ function noteSilence(ctx: WhmcsTurnContext, err: CommerceError, writesState: boo
   if (opened && writesState) void changeConnectionState(ctx.config, ctx.connection, { health: 'offline', error: err.code });
 }
 
+/**
+ * What a call that failed otherwise tells the breaker. The addon's own answer,
+ * a refusal included, is one from a WHMCS that is up. Anything else says
+ * nothing while the breaker is closed, but a PROBE that ended so has to settle
+ * it: an unreadable or foreign answer is not a recovery, so it waits again; a
+ * call that never went out leaves the probe to the next one.
+ */
+function settleBreaker(key: string, err: CommerceError, probe: boolean): void {
+  if (err instanceof StoreAnswerError && !(probe && isForeignAnswer(err))) breaker.onAnswer(key);
+  else if (probe && (err instanceof StoreAnswerError || err.code === 'commerce_invalid_response')) breaker.onFailure(key);
+  else if (probe) breaker.release(key);
+}
+
 /** WHMCS answered with something else than what was asked for. */
 function noteRefusal(ctx: WhmcsTurnContext, err: CommerceError): void {
   if (isForeignAnswer(err)) recheckStore(ctx.config, ctx.connection.id);
@@ -285,15 +297,21 @@ async function liveCall(
   const identityKey = grant ? `${installKey}:${grant.grantId}` : null;
   const writesState = !op.startsWith('content.');
   if (!breaker.allow(installKey)) throw new CommerceError('commerce_live_unavailable', 'WHMCS temporarily unavailable (circuit open)');
+  // A half-open breaker let this call through as its one probe.
+  const probe = breaker.state(installKey) === 'half_open';
+  const refused = (message: string) => {
+    if (probe) breaker.release(installKey);
+    return new CommerceError('rate_limited', message);
+  };
   if (!installationRate.take(installKey) || (identityKey && !identityRate.take(identityKey))) {
-    throw new CommerceError('rate_limited', 'WHMCS request rate limit');
+    throw refused('WHMCS request rate limit');
   }
   const releaseInstall = installationConcurrency.acquire(installKey);
-  if (!releaseInstall) throw new CommerceError('rate_limited', 'WHMCS concurrency limit');
+  if (!releaseInstall) throw refused('WHMCS concurrency limit');
   const releaseIdentity = identityKey ? identityConcurrency.acquire(identityKey) : () => {};
   if (!releaseIdentity) {
     releaseInstall();
-    throw new CommerceError('rate_limited', 'WHMCS concurrency limit');
+    throw refused('WHMCS concurrency limit');
   }
 
   try {
@@ -317,9 +335,9 @@ async function liveCall(
   } catch (err) {
     const safe = err instanceof CommerceError ? err : new CommerceError('commerce_invalid_response', 'WHMCS call failed');
     if (safe.code === 'commerce_live_unavailable' || safe.code === 'commerce_timeout') noteSilence(ctx, safe, writesState);
-    else if (safe instanceof StoreAnswerError) {
-      breaker.onAnswer(installKey);
-      if (writesState) noteRefusal(ctx, safe);
+    else {
+      settleBreaker(installKey, safe, probe);
+      if (writesState && safe instanceof StoreAnswerError) noteRefusal(ctx, safe);
     }
     throw safe;
   } finally {

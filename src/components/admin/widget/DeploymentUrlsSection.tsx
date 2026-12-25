@@ -33,6 +33,9 @@ import {
 } from '@/lib/widget-admin-api';
 import type { WidgetPlatformSettings } from '@/hooks/useWidgetPlatformSettings';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { fieldProblemText } from '@/lib/refusedFields';
+import { changedFieldProblems } from '../../../../shared/platformFields';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 interface Props {
   settings: WidgetPlatformSettings;
@@ -153,6 +156,10 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
       (draft.embed_footer_comment || '') !== (settings.embed_footer_comment || '')
     );
   }, [draft, settings]);
+  useUnsavedChanges(isDirty);
+
+  // Addresses typed here that no snippet could use; one stored earlier may stay.
+  const problems = changedFieldProblems(draft, settings as unknown as Record<string, unknown>);
 
   const handleSave = () => {
     onSave({
@@ -221,7 +228,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
       await navigator.clipboard.writeText(embedSnippet);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-      toast({ title: t('admin.widgetSettingsPage.urls.copied' as TranslationKey), description: t('admin.widgetSettingsPage.urls.copiedDescription' as TranslationKey) });
+      toast({ title: t('admin.widgetSettingsPage.urls.copied' as TranslationKey), description: t('admin.widgetSettingsPage.urls.copiedDescription' as TranslationKey, { label: t('admin.widgetSettingsPage.urls.embedTitle' as TranslationKey) }) });
     } catch {
       toast({ title: t('admin.widgetSettingsPage.urls.copyFailed' as TranslationKey), variant: 'destructive' });
     }
@@ -236,15 +243,20 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
             <div key={field.key} className="space-y-2 rounded-lg border border-border p-4">
               <div className="flex items-center gap-2">
                 <field.icon className="h-4 w-4 text-primary" />
-                <Label className="text-sm font-medium">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.label` as TranslationKey)}</Label>
+                <Label htmlFor={field.key} className="text-sm font-medium">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.label` as TranslationKey)}</Label>
               </div>
               <p className="text-xs text-muted-foreground">{t(`admin.widgetSettingsPage.urls.fields.${field.key}.description` as TranslationKey)}</p>
               <Input
+                id={field.key}
+                aria-invalid={problems.some((p) => p.field === field.key)}
                 value={(draft[field.key as keyof typeof draft] as string) || ''}
                 onChange={(e) => setDraft((d) => ({ ...d, [field.key]: e.target.value }))}
                 placeholder={field.placeholder}
                 className="font-mono text-xs"
               />
+              {problems.filter((p) => p.field === field.key).map((p) => (
+                <p key={p.field} role="alert" className="text-xs text-destructive">{fieldProblemText(t, p)}</p>
+              ))}
             </div>
           ))}
 
@@ -252,7 +264,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
             <Button variant="ghost" size="sm" onClick={handleReset} disabled={!isDirty || saving}>
               {t('admin.widgetSettingsPage.urls.reset' as TranslationKey)}
             </Button>
-            <Button size="sm" onClick={handleSave} disabled={!isDirty || saving}>
+            <Button size="sm" onClick={handleSave} disabled={!isDirty || saving || problems.length > 0}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin me-1.5" /> : null}
               {t('admin.widgetSettingsPage.urls.save' as TranslationKey)}
             </Button>
@@ -276,8 +288,8 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
                 >
                   <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                   <div>
-                    <p className="font-medium">{m.message}</p>
-                    <p className="opacity-80 mt-0.5">{m.detail}</p>
+                    <p className="font-medium">{t(`admin.widgetSettingsPage.urls.mismatch.${m.kind}.title`)}</p>
+                    <p className="opacity-80 mt-0.5">{t(`admin.widgetSettingsPage.urls.mismatch.${m.kind}.detail`, { first: m.first, second: m.second })}</p>
                   </div>
                 </div>
               ))}
@@ -380,7 +392,7 @@ export function DeploymentUrlsSection({ settings, onSave, saving }: Props) {
             <Button variant="ghost" size="sm" onClick={handleReset} disabled={!isDirty || saving}>
               {t('admin.widgetSettingsPage.urls.reset' as TranslationKey)}
             </Button>
-            <Button size="sm" onClick={handleSave} disabled={!isDirty || saving}>
+            <Button size="sm" onClick={handleSave} disabled={!isDirty || saving || problems.length > 0}>
               {saving ? <Loader2 className="h-4 w-4 animate-spin me-1.5" /> : null}
               {t('admin.widgetSettingsPage.urls.save' as TranslationKey)}
             </Button>
@@ -434,8 +446,8 @@ function UrlRow({
           <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] opacity-80">
             {test.result.http_status != null ? <span>HTTP {test.result.http_status}</span> : null}
             {test.result.content_type ? <span>{test.result.content_type}</span> : null}
-            {test.result.duration_ms != null ? <span>{test.result.duration_ms} {t('admin.widgetSettingsPage.urls.ms' as TranslationKey)}</span> : null}
-            {test.result.response_kind ? <span>{t('admin.widgetSettingsPage.urls.kind' as TranslationKey)}: {test.result.response_kind}</span> : null}
+            {test.result.duration_ms != null ? <span>{t('admin.widgetSettingsPage.urls.ms' as TranslationKey, { value: test.result.duration_ms })}</span> : null}
+            {test.result.response_kind ? <span>{t('admin.widgetSettingsPage.urls.kind' as TranslationKey, { kind: test.result.response_kind })}</span> : null}
           </div>
         </div>
       ) : null}

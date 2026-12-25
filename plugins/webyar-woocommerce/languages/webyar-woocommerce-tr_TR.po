@@ -1,0 +1,251 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: WebYar for WooCommerce 1.2.7\n"
+"PO-Revision-Date: 2026-12-23 08:00+0000\n"
+"Last-Translator: WebYar\n"
+"Language-Team: Turkish\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: tr_TR\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "API URL"
+msgstr "API adresi"
+
+msgid "Advanced settings"
+msgstr "Gelişmiş ayarlar"
+
+msgid "An update was refused because it is older than the installed version"
+msgstr "Bir güncelleme, kurulu sürümden eski olduğu için reddedildi"
+
+msgid "An update was refused because its signature or checksum did not verify"
+msgstr "Bir güncelleme, imzası veya sağlama toplamı doğrulanamadığı için reddedildi"
+
+msgid "Chat widget"
+msgstr "Sohbet penceresi"
+
+msgid "Configure the widget in the WebYar dashboard."
+msgstr "Pencerenin görünümünü ve davranışını WebYar panelinde ayarlayın."
+
+msgid "Connect to WebYar"
+msgstr "WebYar'a bağlan"
+
+msgid "Connect your WooCommerce store to WebYar for product answers, order status, and shipment tracking."
+msgstr "Ürün yanıtları, sipariş durumu ve kargo takibi için WooCommerce mağazanızı WebYar'a bağlayın."
+
+msgid "Connect your store to WebYar to answer customers using your products, prices, stock, and orders."
+msgstr "Müşterilere ürünleriniz, fiyatlarınız, stoğunuz ve siparişlerinizle yanıt vermek için mağazanızı WebYar'a bağlayın."
+
+msgid "Connect your store"
+msgstr "Mağazanızı bağlayın"
+
+msgid "Connected at another address"
+msgstr "Bağlantı başka bir adrese ait"
+
+msgid "Connected at"
+msgstr "Bağlantı zamanı"
+
+msgid "Connected to WebYar."
+msgstr "WebYar'a bağlandı."
+
+msgid "Connection credentials rejected"
+msgstr "Bağlantı bilgileri reddedildi"
+
+msgid "Connection test requested."
+msgstr "Bağlantı testi istendi."
+
+msgid "Could not check for updates; will retry"
+msgstr "Güncellemeler denetlenemedi; yeniden denenecek"
+
+msgid "Could not connect to %1$s: %2$s"
+msgstr "%1$s adresine bağlanılamadı: %2$s"
+
+msgid "Could not finish connecting to WebYar: %s"
+msgstr "WebYar bağlantısı tamamlanamadı: %s"
+
+msgid "Could not reach WebYar: %s"
+msgstr "WebYar'a ulaşılamadı: %s"
+
+msgid "Disconnect this store from WebYar?"
+msgstr "Bu mağazanın WebYar bağlantısı kesilsin mi?"
+
+msgid "Disconnect"
+msgstr "Bağlantıyı kes"
+
+msgid "Disconnected from WebYar."
+msgstr "WebYar bağlantısı kesildi."
+
+msgid "Enter a valid https API URL or leave the field empty."
+msgstr "https ile başlayan geçerli bir API adresi girin veya alanı boş bırakın."
+
+msgid "Enter a valid https WebYar URL before connecting (for example, https://app.webyar.ai)."
+msgstr "Bağlanmadan önce https ile başlayan geçerli bir WebYar adresi girin (örneğin https://app.webyar.ai)."
+
+msgid "Enter the WebYar URL before connecting."
+msgstr "Bağlanmadan önce WebYar adresini girin."
+
+msgid "Enter this only if the WebYar API has a separate URL. Otherwise leave it empty."
+msgstr "Yalnızca WebYar API'sinin ayrı bir adresi varsa doldurun. Yoksa boş bırakın."
+
+msgid "Failed events (latest 50)"
+msgstr "Başarısız olaylar (son 50)"
+
+msgid "If your store moved to this address, connect it again below. If this site is a copy (for testing), press Disconnect: only this site forgets the connection, and your store stays connected. Connecting a copy to the same workspace would replace your store there."
+msgstr "Mağazanız bu adrese taşındıysa aşağıdan yeniden bağlayın. Bu site bir kopyaysa (deneme için), \"Bağlantıyı kes\" düğmesine basın: bağlantıyı yalnızca bu site unutur, mağazanız bağlı kalır. Kopyayı aynı çalışma alanına bağlarsanız orada mağazanızın yerini alır."
+
+msgid "Invalid connection callback."
+msgstr "Geçersiz bağlantı yanıtı."
+
+msgid "Manage products, prices, stock, orders, permissions, and sync in WebYar under Integrations > Store."
+msgstr "Ürünleri, fiyatları, stoğu, siparişleri, izinleri ve eşitlemeyi WebYar panelinde Entegrasyonlar > Mağaza bölümünden yönetin."
+
+msgid "Not available"
+msgstr "Yok"
+
+msgid "Only a site administrator can connect or disconnect WebYar."
+msgstr "WebYar bağlantısını yalnızca site yöneticisi kurabilir veya kesebilir."
+
+msgid "Plugin version"
+msgstr "Eklenti sürümü"
+
+msgid "Product sync requested."
+msgstr "Ürün eşitlemesi istendi."
+
+msgid "Protocol version"
+msgstr "Protokol sürümü"
+
+msgid "Reason"
+msgstr "Neden"
+
+msgid "Release signature verified"
+msgstr "Sürüm imzası doğrulandı"
+
+msgid "Same as dashboard"
+msgstr "Panelle aynı"
+
+msgid "Save"
+msgstr "Kaydet"
+
+msgid "Settings saved."
+msgstr "Ayarlar kaydedildi."
+
+msgid "Show the chat widget in the store"
+msgstr "Sohbet penceresini mağazada göster"
+
+msgid "Store connected"
+msgstr "Mağaza bağlı"
+
+msgid "Store"
+msgstr "Mağaza"
+
+msgid "Sync products"
+msgstr "Ürünleri eşitle"
+
+msgid "Technical details"
+msgstr "Teknik ayrıntılar"
+
+msgid "Technical details: %d failed events"
+msgstr "Teknik ayrıntılar: %d başarısız olay"
+
+msgid "Test connection"
+msgstr "Bağlantıyı sına"
+
+msgid "The URL you use to sign in to WebYar."
+msgstr "WebYar'a giriş yaptığınız adres."
+
+msgid "The WebYar URL must start with https://."
+msgstr "WebYar adresi https:// ile başlamalıdır."
+
+msgid "The connection request did not match. Please try again."
+msgstr "Bağlantı isteği eşleşmedi. Lütfen yeniden deneyin."
+
+msgid "The connection request expired. Please try again."
+msgstr "Bağlantı isteğinin süresi doldu. Lütfen yeniden deneyin."
+
+msgid "The published release is not signed yet; no update is offered"
+msgstr "Yayımlanan sürüm henüz imzalanmadı; güncelleme sunulmuyor"
+
+msgid "The store is not connected to WebYar. Ask a site administrator to connect it."
+msgstr "Mağaza WebYar'a bağlı değil. Bağlaması için site yöneticisine başvurun."
+
+msgid "The store is not connected to WebYar."
+msgstr "Mağaza WebYar'a bağlı değil."
+
+msgid "This connection belongs to %1$s, but this site is %2$s. Nothing is sent from here to WebYar."
+msgstr "Bu bağlantı %1$s adresine ait, bu sitenin adresi ise %2$s. Buradan WebYar'a hiçbir şey gönderilmiyor."
+
+msgid "This server’s clock is wrong"
+msgstr "Bu sunucunun saati yanlış"
+
+msgid "Time"
+msgstr "Zaman"
+
+msgid "Type"
+msgstr "Tür"
+
+msgid "Updates need an https WebYar URL"
+msgstr "Güncellemeler için WebYar adresi https olmalıdır"
+
+msgid "Updates need the PHP sodium functions"
+msgstr "Güncellemeler için PHP sodium işlevleri gerekir"
+
+msgid "Updates"
+msgstr "Güncellemeler"
+
+msgid "WebYar URL"
+msgstr "WebYar adresi"
+
+msgid "WebYar cannot read the store while its permalinks are set to “Plain”. Choose another structure in Settings → Permalinks, then connect again."
+msgstr "Kalıcı bağlantılar “Düz” (Plain) olarak ayarlıyken WebYar mağazayı okuyamaz. Ayarlar → Kalıcı Bağlantılar bölümünde başka bir yapı seçin ve yeniden bağlanın."
+
+msgid "WebYar dashboard"
+msgstr "WebYar paneli"
+
+msgid "WebYar did not accept the last request because this server’s clock is off: it says %s (UTC). Ask your hosting provider to correct it. The store stays connected; there is no need to connect it again."
+msgstr "WebYar son isteği kabul etmedi, çünkü bu sunucunun saati yanlış: saat %s (UTC) görünüyor. Barındırma sağlayıcınızdan saati düzeltmesini isteyin. Mağaza bağlı kalır, yeniden bağlamanız gerekmez."
+
+msgid "WebYar for WooCommerce does not support network activation. Activate it separately on each site."
+msgstr "WooCommerce için WebYar ağ genelinde etkinleştirilemez. Her sitede ayrı ayrı etkinleştirin."
+
+msgid "WebYar for WooCommerce refused an update that did not match the WebYar release signature (%s). The installed version was kept. If this repeats, check the WebYar URL in the plugin settings and contact WebYar."
+msgstr "WooCommerce için WebYar, resmî sürüm imzasıyla eşleşmeyen bir güncellemeyi reddetti (%s). Kurulu sürüm korundu. Bu yinelenirse eklenti ayarlarındaki WebYar adresini denetleyin ve WebYar ile iletişime geçin."
+
+msgid "WebYar for WooCommerce requires PHP 7.4+, WordPress 6.0+, and active WooCommerce 8.0+. The plugin stays inactive until these requirements are met."
+msgstr "WooCommerce için WebYar; PHP 7.4+, WordPress 6.0+ ve etkin WooCommerce 8.0+ gerektirir. Bu gereksinimler karşılanana kadar eklenti devre dışı kalır."
+
+msgid "WebYar for WooCommerce"
+msgstr "WooCommerce için WebYar"
+
+msgid "WebYar rejected the connection confirmation."
+msgstr "WebYar bağlantı onayını reddetti."
+
+msgid "WebYar rejected the connection request (code %1$d) at %2$s. Check the URL and try again."
+msgstr "WebYar bağlantı isteğini reddetti (kod %1$d, adres %2$s). Adresi denetleyip yeniden deneyin."
+
+msgid "WebYar rejected the last signed request with code %1$d at %2$s. Disconnect and reconnect your store."
+msgstr "WebYar son imzalı isteği reddetti (kod %1$d, zaman %2$s). Bağlantıyı kesip mağazanızı yeniden bağlayın."
+
+msgid "WebYar rejected this request (code %d)."
+msgstr "WebYar bu isteği reddetti (kod %d)."
+
+msgid "WebYar rejected this store’s credentials. Disconnect and reconnect the store."
+msgstr "WebYar bu mağazanın bağlantı bilgilerini reddetti. Bağlantıyı kesip mağazayı yeniden bağlayın."
+
+msgid "WebYar"
+msgstr "WebYar"
+
+msgid "WebYar: the update was not installed because it could not be verified (%s)."
+msgstr "WebYar: güncelleme doğrulanamadığı için kurulmadı (%s)."
+
+msgid "You cannot access this page."
+msgstr "Bu sayfaya erişemezsiniz."
+
+msgid "You cannot manage the WebYar connection."
+msgstr "WebYar bağlantısını yönetemezsiniz."
+
+msgid "Your WebYar server does not support this action. Update WebYar."
+msgstr "WebYar sunucunuz bu işlemi desteklemiyor. Sunucuyu güncelleyin."
+
+msgid "Your store assistant"
+msgstr "Mağaza asistanınız"

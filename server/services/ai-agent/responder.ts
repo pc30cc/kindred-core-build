@@ -14,6 +14,7 @@ import {
 import { channelOutboundStop, ensureOutboundIntent } from '../channels/outbound.js';
 import { maybeQueueTelegramOfflineScreen } from '../channels/telegram/offlineDelivery.js';
 import { resolveWorkspaceAgentLogoUrl, type AgentSettings } from './settings.js';
+import { isHandoffOfflineMessage } from './runtime/templates.js';
 import type { OrderStatusCard } from './commerce-tools/orderCard.js';
 
 export interface InsertAiMessageInput {
@@ -26,6 +27,7 @@ export interface InsertAiMessageInput {
   kbArticleIds?: string[];
   qnaIds?: string[];
   confidence?: number | null;
+  /** The run's (logRun), not the message's: its row goes to the visitor and the inbox (services/ai/modelNames.ts). */
   provider?: string | null;
   model?: string | null;
   handoff?: boolean;
@@ -33,12 +35,16 @@ export interface InsertAiMessageInput {
   agentLogoUrl?: string | null;
   /** Answer-strategy decision type — read back by the retrieval query builder. */
   decisionType?: string | null;
+  /** The turn was about the business (answerStrategy.ts): the next one reads it here (engine/retrievalStage.ts). */
+  requiresBusinessKnowledge?: boolean;
   /**
    * The order this reply answered about (commerce-tools/orderCard.ts). Stored
    * as `metadata.kind = 'order_status'` + `metadata.order`; without one the
    * metadata is exactly what it always was.
    */
   orderCard?: OrderStatusCard | null;
+  /** The client's id for the request behind this message; unique in its conversation (migration 070). */
+  clientMessageId?: string | null;
 }
 
 export async function insertAiMessage(
@@ -74,8 +80,6 @@ export async function insertAiMessage(
     kb_article_ids: input.kbArticleIds ?? [],
     qna_ids: input.qnaIds ?? [],
     confidence: input.confidence ?? null,
-    provider: input.provider ?? null,
-    model: input.model ?? null,
     handoff: !!input.handoff,
     agent_name: input.agentName ?? null,
     // agent_logo_url is deliberately NOT snapshotted into message metadata.
@@ -84,7 +88,12 @@ export async function insertAiMessage(
     // key-only model removes. Readers derive the agent's logo from
     // ai_agent_settings.metadata.ai_avatar_storage_key at render time.
     decision_type: input.decisionType ?? null,
-    answer_strategy: { decision_type: input.decisionType ?? null },
+    answer_strategy: {
+      decision_type: input.decisionType ?? null,
+      ...(input.requiresBusinessKnowledge === undefined ? {} : { requires_business_knowledge: input.requiresBusinessKnowledge }),
+    },
+    // The widget's header stops promising an answer in minutes above it (runtime.js headerPresence).
+    ...(isHandoffOfflineMessage(input.body) ? { reason: 'nobody_online' } : {}),
     ...(offlineScreenQueued ? { channel_delivery_skip: 'true', telegram_offline_screen: true } : {}),
     ...(stopped
       ? { channel_delivery_skip: 'true', channel_delivery: 'failed', channel_delivery_error: stopped }
@@ -92,6 +101,7 @@ export async function insertAiMessage(
     // Only templates that draw the card read these; every other reader (the
     // default widget, the inbox, channels, the apps) shows the body.
     ...(input.orderCard ? { kind: 'order_status', order: input.orderCard } : {}),
+    ...(input.clientMessageId ? { client_message_id: input.clientMessageId } : {}),
   };
 
   const { data: row, error } = await sb

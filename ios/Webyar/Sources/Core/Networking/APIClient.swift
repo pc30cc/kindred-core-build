@@ -788,9 +788,9 @@ actor APIClient {
         return try await perform(request, as: CallInvitationResponse.self).invitation
     }
 
-    func cancelInvitation(id: String) async throws {
+    func cancelInvitation(id: String) async throws -> CallInvitation {
         let request = try makeRequest("POST", "/api/call-invitations/\(id)/cancel")
-        try await performIgnoringBody(request)
+        return try await perform(request, as: CallInvitationResponse.self).invitation
     }
 
     /// Re-reads an invitation, which is how the operator learns the visitor
@@ -1069,6 +1069,7 @@ actor APIClient {
         let subject: String
         let text_body: String
         let attachments: [StagedEmailAttachment]?
+        let client_request_id: String?
     }
 
     func sendEmailDraft(workspaceID: String, draft: EmailDraft, mailbox: String?) async throws {
@@ -1082,7 +1083,8 @@ actor APIClient {
                 bcc: draft.bcc.isEmpty ? nil : draft.bcc,
                 subject: draft.subject,
                 text_body: draft.body,
-                attachments: draft.attachments.isEmpty ? nil : draft.attachments
+                attachments: draft.attachments.isEmpty ? nil : draft.attachments,
+                client_request_id: draft.requestID
             )
         )
         // A Gmail reply is sent to Google within this request, carrying its
@@ -1105,7 +1107,10 @@ actor APIClient {
                 URLQueryItem(name: "content_type", value: contentType),
             ] + Self.mailboxQuery(mailbox)
         )
-        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        // Bytes, whatever the file is: its own type travels in `content_type`,
+        // and a body labelled with it is read by the server as what the label
+        // says — a .json file as a JSON request instead of a file.
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
         request.timeoutInterval = 120
         return try await perform(request, as: StagedEmailAttachment.self)
@@ -1212,6 +1217,7 @@ actor APIClient {
         let workspace_id: String
         let recipient_id: String
         let body: String
+        let client_message_id: String
         let attachment_id: String?
     }
 
@@ -1219,6 +1225,7 @@ actor APIClient {
         workspaceID: String,
         recipientID: String,
         body: String,
+        clientMessageID: String,
         attachmentID: String?
     ) async throws {
         let request = try makeRequest(
@@ -1227,6 +1234,7 @@ actor APIClient {
                 workspace_id: workspaceID,
                 recipient_id: recipientID,
                 body: body,
+                client_message_id: clientMessageID,
                 attachment_id: attachmentID
             )
         )
@@ -1277,13 +1285,19 @@ actor APIClient {
 
     // MARK: - Availability
 
+    /// The phone's zone: what the server shows, and stores with the schedule,
+    /// for an operator who never picked one (outside the Iranian edition).
+    private var availabilityZone: [URLQueryItem] {
+        [URLQueryItem(name: "tz", value: TimeZone.current.identifier)]
+    }
+
     func availability() async throws -> AvailabilityResponse {
-        let request = try makeRequest("GET", "/api/availability")
+        let request = try makeRequest("GET", "/api/availability", query: availabilityZone)
         return try await perform(request, as: AvailabilityResponse.self)
     }
 
     func updateAvailability(_ update: AvailabilityUpdate) async throws -> AvailabilityResponse {
-        let request = try makeRequest("PATCH", "/api/availability", body: update)
+        let request = try makeRequest("PATCH", "/api/availability", query: availabilityZone, body: update)
         return try await perform(request, as: AvailabilityResponse.self)
     }
 
@@ -1339,21 +1353,47 @@ actor APIClient {
         var contact_ids: [String]?
     }
 
+    /// The ids once each, in the order given, in requests of a size the
+    /// server takes: its batch route refuses more than 500 ids at once.
+    static func visitorIntelBatches(_ ids: [String], size: Int = 500) -> [[String]] {
+        var seen = Set<String>()
+        let unique = ids.filter { !$0.isEmpty && seen.insert($0).inserted }
+        return stride(from: 0, to: unique.count, by: size).map {
+            Array(unique[$0..<min($0 + size, unique.count)])
+        }
+    }
+
+    /// Every batch's answer together. One that fails keeps what the ones
+    /// before it said, unless it is the first.
+    private func visitorIntel(
+        _ ids: [String],
+        body: ([String]) -> VisitorIntelBody,
+        answer: (VisitorIntelResponse) -> [String: VisitorProfile]?
+    ) async throws -> [String: VisitorProfile] {
+        var profiles: [String: VisitorProfile] = [:]
+        for (index, batch) in Self.visitorIntelBatches(ids).enumerated() {
+            do {
+                let request = try makeRequest("POST", "/api/visitor-intel/network/batch", body: body(batch))
+                let response = try await perform(request, as: VisitorIntelResponse.self)
+                profiles.merge(answer(response) ?? [:]) { _, new in new }
+            } catch where index > 0 {
+                break
+            }
+        }
+        return profiles
+    }
+
     /// Fetches the visitor device and location behind a page of conversations.
     ///
     /// Batched on purpose — one request per page, never one per row — and the
     /// result is decorative: the inbox renders fine without it, so callers
     /// treat a failure as "no extra detail" rather than as an error.
     func visitorIntel(workspaceID: String, conversationIDs: [String]) async throws -> [String: VisitorProfile] {
-        let ids = Array(Set(conversationIDs.filter { !$0.isEmpty })).prefix(500)
-        guard !ids.isEmpty else { return [:] }
-
-        let request = try makeRequest(
-            "POST",
-            "/api/visitor-intel/network/batch",
-            body: VisitorIntelBody(workspace_id: workspaceID, conversation_ids: Array(ids))
+        try await visitorIntel(
+            conversationIDs,
+            body: { VisitorIntelBody(workspace_id: workspaceID, conversation_ids: $0) },
+            answer: \.byConversation
         )
-        return try await perform(request, as: VisitorIntelResponse.self).byConversation ?? [:]
     }
 
     /// The same read, keyed by contact instead.
@@ -1363,15 +1403,11 @@ actor APIClient {
     /// screen and not another. Same endpoint, same server-side privacy policy
     /// — the console's Contacts page reads it exactly this way.
     func visitorIntel(workspaceID: String, contactIDs: [String]) async throws -> [String: VisitorProfile] {
-        let ids = Array(Set(contactIDs.filter { !$0.isEmpty })).prefix(500)
-        guard !ids.isEmpty else { return [:] }
-
-        let request = try makeRequest(
-            "POST",
-            "/api/visitor-intel/network/batch",
-            body: VisitorIntelBody(workspace_id: workspaceID, contact_ids: Array(ids))
+        try await visitorIntel(
+            contactIDs,
+            body: { VisitorIntelBody(workspace_id: workspaceID, contact_ids: $0) },
+            answer: \.byContact
         )
-        return try await perform(request, as: VisitorIntelResponse.self).byContact ?? [:]
     }
 
     // MARK: - Account
@@ -1505,7 +1541,9 @@ actor APIClient {
             "/api/account/change-password",
             body: PasswordBody(currentPassword: current, newPassword: new)
         )
-        try await performIgnoringBody(request)
+        // With the server's reason, which the screen tells apart: a wrong
+        // current password is not a failure to save.
+        _ = try await exchange(request)
     }
 
     // MARK: - Notifications
@@ -1624,8 +1662,8 @@ actor APIClient {
         return try await perform(request, as: NotificationPrefsResponse.self).prefs
     }
 
-    func updateNotificationPrefs(_ prefs: NotificationPrefs) async throws -> NotificationPrefs {
-        let request = try makeRequest("PATCH", "/api/notifications/prefs", body: PrefsPatch(prefs: prefs))
+    func updateNotificationPrefs(_ changes: NotificationPrefsUpdate) async throws -> NotificationPrefs {
+        let request = try makeRequest("PATCH", "/api/notifications/prefs", body: PrefsPatch(changes: changes))
         return try await perform(request, as: NotificationPrefsResponse.self).prefs
     }
 
@@ -1831,19 +1869,19 @@ actor APIClient {
         return try await perform(request, as: WebAnalyticsRows<WebAnalyticsEvent>.self)
     }
 
-    /// The preference fields plus the surface they belong to, in one flat
+    /// The changed settings plus the surface they belong to, in one flat
     /// object — which is the shape the endpoint reads.
     ///
     /// Encoding both into the same keyed container rather than nesting is
     /// what keeps `NotificationPrefs` a description of the settings and
     /// nothing else: the surface is a fact about the client, not a setting.
     private struct PrefsPatch: Encodable {
-        let prefs: NotificationPrefs
+        let changes: NotificationPrefsUpdate
 
         private enum SurfaceKey: String, CodingKey { case platform }
 
         func encode(to encoder: Encoder) throws {
-            try prefs.encode(to: encoder)
+            try changes.encode(to: encoder)
             var container = encoder.container(keyedBy: SurfaceKey.self)
             try container.encode(NotificationPrefs.surface, forKey: .platform)
         }
@@ -1878,19 +1916,28 @@ actor APIClient {
     /// owns. The console's private-guidance calls are deliberately not here:
     /// nothing on iOS reaches them, and an API method with no caller reads
     /// like a live path to whoever finds it next.
+    ///
+    /// `clientMessageID` names this dictation: a request repeated after a lost
+    /// answer carries the same one, and the server answers it with the message
+    /// it already delivered.
     func aiSayNow(
         conversationID: String,
         body: String,
-        voice: SayNowVoice
+        voice: SayNowVoice,
+        clientMessageID: String
     ) async throws {
-        let request = try makeRequest(
+        var request = try makeRequest(
             "POST",
             "/api/ai-agent/conversations/\(conversationID)/ai-say-now",
             // The server's field is still `attribution`; only the app's name
             // for it changed, and renaming the wire format to match would be
             // a server change for a label.
-            body: SayNowBody(body: body, attribution: voice.rawValue)
+            body: SayNowBody(body: body, attribution: voice.rawValue, client_message_id: clientMessageID)
         )
+        // The answer comes when the AI has written the message, and the server
+        // may try a second model first: 40 s and more without a byte, which is
+        // work and not a dead connection.
+        request.timeoutInterval = 90
         try await performIgnoringBody(request)
     }
 
@@ -1903,6 +1950,7 @@ actor APIClient {
     private struct SayNowBody: Encodable, Sendable {
         let body: String
         let attribution: String
+        let client_message_id: String
     }
 
 

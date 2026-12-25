@@ -117,7 +117,7 @@ export async function handleYahooOAuthCallback(
   for (const row of former) await letMailboxGo(config, row);
   await storePluginSecret(config, installationId, YAHOO_REFRESH_TOKEN_KEY, tokens.refreshToken);
 
-  const row = connectedMailbox(integration, email, ['yahoo_last_uid', 'yahoo_last_spam_uid']);
+  const row = connectedMailbox(integration, email, ['yahoo_last_uid', 'yahoo_uid_validity', 'yahoo_last_spam_uid', 'yahoo_spam_uid_validity']);
   await updateIntegration(config, integration.id, row);
 
   await switchOnConnected(config, await getInstallationById(config, installationId), userId);

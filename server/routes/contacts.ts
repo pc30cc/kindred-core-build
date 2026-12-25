@@ -9,9 +9,10 @@
  *      + `usageFnForLimit('max_contacts')`). No SQL-side composer.
  *   4. Insert via the service-role client.
  *
- * Bulk import is all-or-nothing: if the post-insert count would exceed
- * the effective limit, the entire batch is rejected with a structured
- * 403 and zero rows are inserted.
+ * Bulk import is all-or-nothing on the limit: if the post-insert count
+ * would exceed the effective limit, the entire batch is rejected with a
+ * structured 403 and zero rows are inserted. People the workspace already
+ * has (the same email or phone) are left out first and only reported.
  *
  * Update / delete / tags / notes are intentionally NOT exposed here —
  * they remain direct PostgREST operations and are out of scope for
@@ -26,6 +27,7 @@ import { getServiceClient } from '../supabase.js';
 import {
   enforceMaxContactsCreate,
   assertContactsBatchFits,
+  insertContactsWithinLimit,
 } from '../services/billing/contactsLimit.js';
 import { clearEntitlementCache } from '../middleware/featureGating.js';
 import { checkEntitlementFromDB, enforceModule } from '../middleware/featureGating.js';
@@ -37,9 +39,25 @@ import {
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { readRows } from '../lib/pagedRows.js';
+import type { Edition } from '../../shared/edition.js';
+import { CONTACT_EMAIL, CONTACT_ROW_LIMITS, isContactPhone } from '../../shared/contactRow.js';
+import {
+  editedPhone,
+  phoneHeldInOtherSpelling,
+  storedEmail,
+  storedPhone,
+  withoutKnownContacts,
+} from '../services/contactIdentifiers.js';
+import { getPlatformEditionOrNull } from '../services/platformRegion.js';
+import {
+  IDENTIFIER_COLUMNS,
+  isContactIdentityConflict,
+  metadataWithoutRemoved,
+  type IdentifierColumn,
+} from '../services/widget/claimedIdentity.js';
 import { hydrateContactAvatars, hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { operatorLocale } from '../services/operatorLocale.js';
-import { withOperatorSystemBody } from '../services/operatorSystemText.js';
+import { missingFileFields, operatorErasedText, withOperatorSystemBody } from '../services/operatorSystemText.js';
 import {
   contactLockedBody,
   contactRowForPanel,
@@ -49,8 +67,46 @@ import {
   resolveContactChatLocks,
   type ContactLockRow,
 } from '../services/contactChatLocks.js';
+import { contactForPanel, withoutStoredIp } from '../services/billing/locks/redact.js';
 
 export const contactsRouter = Router();
+
+/** The part of a contact's metadata the team edits: its company. Everything else there is the widget's, a channel's or a store's. */
+const TEAM_METADATA_KEYS = ['company', 'org', 'organization'] as const;
+
+/**
+ * The metadata to store when the team saves a contact: what the row holds NOW,
+ * with only the company taken from what was sent (none in it: the field was
+ * emptied). The page sends the whole metadata it read earlier, and the widget
+ * or a store may have written there since. An e-mail or phone the team
+ * `emptied` leaves the metadata with its field. `metadata: null` when nothing
+ * changes.
+ */
+async function metadataWithTeamPart(
+  sb: ReturnType<typeof getServiceClient>,
+  contactId: string,
+  sent: Record<string, unknown> | undefined,
+  emptied: readonly IdentifierColumn[],
+): Promise<{ metadata: Record<string, unknown> | null; error: { message: string } | null }> {
+  const { data, error } = await sb.from('contacts').select('email, phone, metadata').eq('id', contactId).single();
+  if (error || !data) return { metadata: null, error: error ?? { message: 'not_found' } };
+  const row = data as { email: string | null; phone: string | null; metadata: Record<string, unknown> | null };
+  const stored = row.metadata ?? {};
+  let next = { ...stored };
+  let changed = false;
+  for (const key of sent ? TEAM_METADATA_KEYS : []) {
+    const value = typeof sent[key] === 'string' ? sent[key].trim() : '';
+    if (value) next[key] = value;
+    else delete next[key];
+    changed ||= stored[key] !== next[key];
+  }
+  for (const column of emptied) {
+    if (!row[column]) continue; // it was empty already
+    next = metadataWithoutRemoved(row, next, column);
+    changed = true;
+  }
+  return { metadata: changed ? next : null, error: null };
+}
 
 /** The tag/note features a batch of new contacts needs. */
 function contactExtrasFeatures(rows: Array<{ tags?: string[] | null; notes?: string | null }>): string[] {
@@ -98,9 +154,16 @@ async function contactsPlanAllows(
 type ContactRow = Record<string, unknown> & {
   id: string;
   workspace_id: string;
+  phone?: string | null;
   avatar_url?: string | null;
   avatar_storage_key?: string | null;
 };
+
+const phoneField = z.preprocess(
+  (v) => (typeof v === 'string' ? v.trim() || null : v),
+  z.string().max(CONTACT_ROW_LIMITS.phone).nullable().optional(),
+);
+const PHONE_REFUSED = 'Invalid phone';
 
 /**
  * NO MEDIA URL IS WRITABLE HERE.
@@ -115,13 +178,20 @@ type ContactRow = Record<string, unknown> & {
  *
  * `.strict()` so the removal is visible: a client still sending
  * `avatar_url` gets a 400 naming the field, not a silent drop.
+ *
+ * Email and phone are stored in one spelling (services/contactIdentifiers.ts;
+ * the phone's needs the edition, so the routes write it); a blank one is none.
+ * The limits are the import's too (shared/contactRow.ts).
  */
 const contactSchema = z.object({
-  email: z.string().email().max(320).nullable().optional(),
-  name: z.string().max(200).nullable().optional(),
-  phone: z.string().max(64).nullable().optional(),
-  tags: z.array(z.string().max(64)).max(64).optional(),
-  notes: z.string().max(10_000).nullable().optional(),
+  email: z.preprocess(
+    (v) => (typeof v === 'string' ? storedEmail(v) : v),
+    z.string().regex(CONTACT_EMAIL, 'Invalid email').max(CONTACT_ROW_LIMITS.email).nullable().optional(),
+  ),
+  name: z.string().max(CONTACT_ROW_LIMITS.name).nullable().optional(),
+  phone: phoneField.refine((v) => !v || isContactPhone(v), PHONE_REFUSED),
+  tags: boundedArray(z.string().max(CONTACT_ROW_LIMITS.tag), CONTACT_ROW_LIMITS.tags).optional(),
+  notes: z.string().max(CONTACT_ROW_LIMITS.notes).nullable().optional(),
   metadata: z.record(z.unknown()).optional(),
 }).strict();
 
@@ -131,7 +201,7 @@ const createSchema = contactSchema.extend({
 
 const bulkSchema = z.object({
   workspace_id: z.string().uuid(),
-  contacts: boundedArray(contactSchema, 5_000, 1),
+  contacts: boundedArray(contactSchema, CONTACT_ROW_LIMITS.rows, 1),
 });
 
 async function authorizeWorkspaceMember(
@@ -139,8 +209,9 @@ async function authorizeWorkspaceMember(
   res,
   _config: ServerConfig,
   workspaceId: string,
+  opts: { write?: boolean } = {},
 ): Promise<{ userId: string; role: string | null } | null> {
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, opts);
   if (!auth) return null;
   // Workspace role drives the raw-IP decision (see networkProfile.ts).
   return { userId: auth.userId, role: auth.role };
@@ -150,16 +221,29 @@ async function authorizeWorkspaceMember(
  * Neither avatar column is set here: a contact created through the API has
  * no avatar until an ingest path stores one and writes its key.
  */
-function normalizeContactRow(c: z.infer<typeof contactSchema>, workspaceId: string) {
+function normalizeContactRow(c: z.infer<typeof contactSchema>, workspaceId: string, edition: Edition | null) {
   return {
     workspace_id: workspaceId,
     email: c.email ?? null,
     name: c.name ?? null,
-    phone: c.phone ?? null,
+    phone: c.phone ? storedPhone(c.phone, edition) : null,
     tags: c.tags ?? [],
     notes: c.notes ?? null,
     metadata: c.metadata ?? {},
   };
+}
+
+const PHONE_TAKEN = { error: 'contact_exists', field: 'phone' };
+
+/**
+ * 409 when the write was refused because another contact of the workspace has
+ * this email or phone. True when the caller must stop.
+ */
+function refuseTakenIdentity(res, error: unknown): boolean {
+  if (!isContactIdentityConflict(error)) return false;
+  const field = String((error as { message?: string }).message).includes('_email_') ? 'email' : 'phone';
+  res.status(409).json({ error: 'contact_exists', field });
+  return true;
 }
 
 contactsRouter.post('/', async (req, res) => {
@@ -177,7 +261,7 @@ contactsRouter.post('/', async (req, res) => {
         issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
       });
     }
-    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
 
     // Plan gate: manual contact creation must be entitled, and so must any
@@ -192,19 +276,23 @@ contactsRouter.post('/', async (req, res) => {
     if (!ok) return;
 
     const sb = getServiceClient(config);
-    const { data, error } = await sb
-      .from('contacts')
-      .insert(normalizeContactRow(parsed.data, parsed.data.workspace_id))
-      .select()
-      .single();
-    if (error) {
-      return res.status(500).json({ error: error.message });
+    const edition = await getPlatformEditionOrNull(config);
+    const row = normalizeContactRow(parsed.data, parsed.data.workspace_id, edition);
+    if (await phoneHeldInOtherSpelling(sb, parsed.data.workspace_id, row.phone, edition)) {
+      return res.status(409).json(PHONE_TAKEN);
     }
+    const made = await insertContactsWithinLimit<ContactRow>(req, res, sb, parsed.data.workspace_id, [row], 'single');
+    if (!made) return;
+    if (refuseTakenIdentity(res, made.error)) return;
+    if (made.error) {
+      return res.status(500).json({ error: made.error.message });
+    }
+    const data = made.row;
     // Invalidate cached entitlement so a subsequent at-cap check sees the
     // new occupancy on the next request (cache TTL is 60s otherwise).
     clearEntitlementCache(parsed.data.workspace_id);
     await hydrateContactAvatars(config, parsed.data.workspace_id, data ? [data] : []);
-    return res.json({ ok: true, contact: data });
+    return res.json({ ok: true, contact: withoutStoredIp(data) });
   } catch (err) {
     console.error('[contacts/create] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -226,32 +314,38 @@ contactsRouter.post('/bulk', async (req, res) => {
         issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
       });
     }
-    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id);
+    const auth = await authorizeWorkspaceMember(req, res, config, parsed.data.workspace_id, { write: true });
     if (!auth) return;
     if (!(await contactsPlanAllows(req, res, config, parsed.data.workspace_id, [
       'contact_import',
       ...contactExtrasFeatures(parsed.data.contacts),
     ]))) return;
 
-    // All-or-nothing pre-check.
-    const fits = await assertContactsBatchFits(
-      req,
-      res,
-      parsed.data.workspace_id,
-      parsed.data.contacts.length,
-    );
-    if (!fits) return;
-
-    const rows = parsed.data.contacts.map((c) =>
-      normalizeContactRow(c, parsed.data.workspace_id),
-    );
+    const workspaceId = parsed.data.workspace_id;
+    const edition = await getPlatformEditionOrNull(config);
+    const rows = parsed.data.contacts.map((c) => normalizeContactRow(c, workspaceId, edition));
     const sb = getServiceClient(config);
-    const { data, error } = await sb.from('contacts').insert(rows).select('id');
-    if (error) {
-      return res.status(500).json({ error: error.message, inserted: 0 });
+    // One statement: a person who is already a contact would refuse the whole
+    // file. A second round only when a contact was added in between.
+    let inserted = 0;
+    for (let round = 1; ; round++) {
+      const { fresh, error: readError } = await withoutKnownContacts(sb, workspaceId, rows, edition);
+      if (readError) return res.status(500).json({ error: readError.message || 'read_failed', inserted: 0 });
+
+      // All-or-nothing pre-check, on the contacts the import would add.
+      if (!(await assertContactsBatchFits(req, res, workspaceId, fresh.length))) return;
+      if (fresh.length === 0) break;
+
+      const made = await insertContactsWithinLimit(req, res, sb, workspaceId, fresh, 'bulk');
+      if (!made) return;
+      if (made.error && round < 3 && isContactIdentityConflict(made.error)) continue;
+      if (refuseTakenIdentity(res, made.error)) return;
+      if (made.error) return res.status(500).json({ error: made.error.message, inserted: 0 });
+      inserted = made.count;
+      break;
     }
-    clearEntitlementCache(parsed.data.workspace_id);
-    return res.json({ ok: true, inserted: data?.length ?? 0 });
+    clearEntitlementCache(workspaceId);
+    return res.json({ ok: true, inserted, skipped_duplicates: rows.length - inserted });
   } catch (err) {
     console.error('[contacts/bulk] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -320,16 +414,14 @@ async function loadAndAuthorizeContact(
   config: ServerConfig,
   sb: ReturnType<typeof getServiceClient>,
   contactId: string,
-  opts: { manage?: boolean } = {},
+  opts: { manage?: boolean; write?: boolean } = {},
 ): Promise<{ contact: ContactRow; userId: string | null; inbox: boolean } | null> {
   const { data: contact } = await sb.from('contacts').select('*').eq('id', contactId).maybeSingle();
   if (!contact) {
     res.status(404).json({ error: 'not_found' });
     return null;
   }
-  const auth = opts.manage
-    ? await authorizeWorkspaceAccess(req, res, contact.workspace_id, { manage: true })
-    : await authorizeWorkspaceAccess(req, res, contact.workspace_id);
+  const auth = await authorizeWorkspaceAccess(req, res, contact.workspace_id, opts);
   if (!auth) return null;
   return { contact, userId: auth.userId ?? null, inbox: mayUseInbox(auth) };
 }
@@ -355,7 +447,7 @@ contactsRouter.get('/:id', async (req, res) => {
     if (!(await contactsPlanAllows(req, res, config, loaded.contact.workspace_id))) return;
     if (await refuseLockedContact(res, config, loaded.contact)) return;
     await hydrateContactAvatars(config, loaded.contact.workspace_id, [loaded.contact]);
-    return res.json({ contact: { ...loaded.contact, locked: false } });
+    return res.json({ contact: contactForPanel(loaded.contact, false) });
   } catch (err) {
     console.error('[contacts get] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -458,7 +550,9 @@ contactsRouter.get('/:id/conversations', async (req, res) => {
       const last = mine.length ? lastById.get(mine[mine.length - 1].id) ?? null : null;
       // Stored in English: written in the reader's language for a client
       // that prints the body, the stand-in names nulled in the metadata.
-      const lastMessage = last ? withOperatorSystemBody(last, readerLocale) : null;
+      const lastMessage = last
+        ? { ...withOperatorSystemBody(last, readerLocale), ...missingFileFields(last, readerLocale) }
+        : null;
       return {
         ...c,
         handled_by_ai: hasAi,
@@ -471,6 +565,11 @@ contactsRouter.get('/:id/conversations', async (req, res) => {
         // shared/systemMessageText.ts.
         last_message_meta:
           lastMessage?.sender_type === 'system' ? (lastMessage.metadata ?? null) : null,
+        // The visitor's message was erased: the page says so in its own language.
+        ...(last && operatorErasedText(last, readerLocale) !== null ? { last_message_erased: true } : {}),
+        // The last message is nothing but files that did not come: a client
+        // that words them itself does so in place of the body.
+        ...(lastMessage?.body_is_notice ? { last_message_missing_files: lastMessage.missing_files } : {}),
         message_count: mine.length,
         locked_by_retention: false,
       };
@@ -482,7 +581,8 @@ contactsRouter.get('/:id/conversations', async (req, res) => {
   }
 });
 
-const updateContactSchema = contactSchema.partial();
+/** The phone is checked beside the row's own (below): the panel sends every field, touched or not. */
+const updateContactSchema = contactSchema.extend({ phone: phoneField }).partial();
 
 contactsRouter.patch('/:id', async (req, res) => {
   try {
@@ -496,7 +596,7 @@ contactsRouter.patch('/:id', async (req, res) => {
       });
     }
     const sb = getServiceClient(config);
-    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id);
+    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id, { write: true });
     if (!loaded) return;
     // Editing is a plan feature; so are the tags and notes it may carry.
     const features = ['contact_edit'];
@@ -505,18 +605,42 @@ contactsRouter.patch('/:id', async (req, res) => {
     if (!(await contactsPlanAllows(req, res, config, loaded.contact.workspace_id, features))) return;
     if (await refuseLockedContact(res, config, loaded.contact)) return;
 
+    const { metadata: sentMetadata, phone: sentPhone, ...others } = parsed.data;
+    const fields: Omit<typeof parsed.data, 'metadata'> = others;
+    if (sentPhone !== undefined) {
+      const edition = await getPlatformEditionOrNull(config);
+      const phone = editedPhone(sentPhone, loaded.contact.phone ?? null, edition);
+      if (phone && !isContactPhone(phone)) {
+        return res.status(400).json({
+          error: 'Invalid payload',
+          details: { phone: [PHONE_REFUSED] },
+          issues: [{ path: 'phone', message: PHONE_REFUSED }],
+        });
+      }
+      if (await phoneHeldInOtherSpelling(sb, loaded.contact.workspace_id, phone, edition, req.params.id)) {
+        return res.status(409).json(PHONE_TAKEN);
+      }
+      if (phone !== undefined) fields.phone = phone;
+    }
+    const emptied = IDENTIFIER_COLUMNS.filter((column) => column in fields && !fields[column]);
+    const team = sentMetadata || emptied.length
+      ? await metadataWithTeamPart(sb, req.params.id, sentMetadata, emptied)
+      : { metadata: null, error: null };
+    if (team.error) return res.status(500).json({ error: team.error.message });
+
     const { data, error } = await sb
       .from('contacts')
       // No avatar field can reach here — the schema has none (see
       // contactSchema). Both avatar columns are owned exclusively by the
       // ingest path.
-      .update({ ...parsed.data, updated_at: new Date().toISOString() })
+      .update({ ...fields, ...(team.metadata ? { metadata: team.metadata } : {}), updated_at: new Date().toISOString() })
       .eq('id', req.params.id)
       .select()
       .single();
+    if (refuseTakenIdentity(res, error)) return;
     if (error) return res.status(500).json({ error: error.message });
     await hydrateContactAvatars(config, loaded.contact.workspace_id, data ? [data] : []);
-    return res.json({ ok: true, contact: data });
+    return res.json({ ok: true, contact: withoutStoredIp(data) });
   } catch (err) {
     console.error('[contacts update] error:', err);
     return res.status(500).json({ error: err?.message || 'Internal error' });
@@ -527,7 +651,7 @@ contactsRouter.delete('/:id', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const sb = getServiceClient(config);
-    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id);
+    const loaded = await loadAndAuthorizeContact(req, res, config, sb, req.params.id, { write: true });
     if (!loaded) return;
 
     // Deleting stays open for a locked contact (an erasure request, or making
@@ -548,7 +672,7 @@ contactsRouter.delete('/:id', async (req, res) => {
 // mixing ids from more than one workspace (or containing an id the caller
 // can't reach) is rejected in full — no partial deletes, and no "figure
 // out which ids are foreign" signal handed back beyond a generic rejection.
-const bulkDeleteSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(1000) });
+const bulkDeleteSchema = z.object({ ids: boundedArray(z.string().uuid(), 1000, 1) });
 
 contactsRouter.post('/bulk-delete', async (req, res) => {
   try {
@@ -571,7 +695,7 @@ contactsRouter.post('/bulk-delete', async (req, res) => {
       return res.status(400).json({ error: 'mixed_workspace_batch' });
     }
     const [workspaceId] = workspaceIds;
-    const auth = await authorizeWorkspaceMember(req, res, config, workspaceId);
+    const auth = await authorizeWorkspaceMember(req, res, config, workspaceId, { write: true });
     if (!auth) return;
     if (!(await contactsPlanAllows(req, res, config, workspaceId, ['bulk_contact_actions']))) return;
 

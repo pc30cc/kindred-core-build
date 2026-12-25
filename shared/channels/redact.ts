@@ -8,7 +8,8 @@
  * socket to a provider).
  */
 
-const BOT_TOKEN = /\d{6,}:[A-Za-z0-9_-]{20,}/g;
+/** The digits are read from the first of a run only, however long it is. */
+const BOT_TOKEN = /(?<!\d)\d{6,}:[A-Za-z0-9_-]{20,}/g;
 
 /**
  * Meta's access tokens: `EA…` (Page, system user) and `IG…` (Instagram Login),

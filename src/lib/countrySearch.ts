@@ -5,9 +5,7 @@
  * code or calling code.
  */
 import { DIAL_COUNTRIES, MAIN_FOR_DIAL, type DialCountry } from './dialCountries';
-import { foldForSearch } from './foldForSearch';
-
-export { foldForSearch };
+import { foldForSearch } from './searchText';
 
 function displayNames(locale: string): Intl.DisplayNames | null {
   try {

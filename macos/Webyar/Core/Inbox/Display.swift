@@ -49,7 +49,9 @@ enum Display {
     }
 
     /// A one-line preview of the last message; attachments get a sentence instead of an empty line.
-    static func preview(_ last: MessagePreview?, _ s: Strings) -> String {
+    /// "You" is `me` alone: a colleague's file, and the AI's, are named as theirs, as in the web panel's
+    /// list. `visitor` is the contact's name.
+    static func preview(_ last: MessagePreview?, me: String?, visitor: String?, _ s: Strings) -> String {
         guard let last else { return "" }
         // A system notice is stored in English; the list says it as the thread does.
         if let kind = last.systemKind, !kind.isEmpty {
@@ -60,7 +62,16 @@ enum Display {
         let body = oneLine(last.body)
         if !body.isEmpty { return body }
         guard let kind = last.attachmentKind, !kind.isEmpty else { return "" }
-        return attachmentPreview(kind: kind, isMe: SenderType.isOperatorSide(last.senderType), senderName: last.senderName, s)
+        let sender: String?
+        switch last.senderType {
+        case SenderType.agent:
+            let name = (last.senderName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            sender = name.isEmpty ? s["previewColleague"] : name
+        case SenderType.ai, SenderType.bot: sender = s["aiReply"]
+        default: sender = visitor
+        }
+        let mine = last.senderType == SenderType.agent && last.senderId != nil && last.senderId == me
+        return attachmentPreview(kind: kind, isMe: mine, senderName: sender, s)
     }
 
     /// "You sent a photo" / "Sara sent a photo".
@@ -214,7 +225,8 @@ enum ErrorText {
             // A file the server refuses: what to do about it, not "no access" or its English wording.
             if e.status == 413 { return s["fileTooLarge"] }
             if e.status == 415 { return s["fileTypeNotAllowed"] }
-            if s.language == .en, let m = e.serverMessage, !m.isEmpty { return m }
+            if e.isNotAiManaged { return s["sayNowNotAiManaged"] }
+            if s.language == .en, let m = e.serverMessage, !m.isEmpty, !isMachineCode(m) { return m }
             switch e.status ?? 500 {
             case 400, 422: return s["errorInvalidInput"]
             case 404: return s["errorNotFound"]
@@ -224,5 +236,11 @@ enum ErrorText {
             default: return s["errorServerProblem"]
             }
         }
+    }
+
+    /// Several routes answer with a code (`seat_locked`, `email_provider_error`) instead of
+    /// words. Lower case with no spaces is never a sentence, so it reads as its status.
+    private static func isMachineCode(_ message: String) -> Bool {
+        message.range(of: "^[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*$", options: .regularExpression) != nil
     }
 }

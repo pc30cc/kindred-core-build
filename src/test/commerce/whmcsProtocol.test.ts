@@ -65,10 +65,36 @@ describe('identity assertion (shared vector)', () => {
   it('rejects anything off-schema', () => {
     const bad: Array<Record<string, unknown>> = [
       { aud: 'someone-else' }, { v: 2 }, { typ: 'woo' }, { gid: 'short' }, { uid: 'abc' }, { cid: '-1' },
-      { jti: 'not hex!' }, { iss: 'not-a-uuid' }, { email: 'not-an-email' }, { iat: '1790000000' },
+      { jti: 'not hex!' }, { iss: 'not-a-uuid' }, { iat: '1790000000' },
     ];
     for (const over of bad) expect(code(() => parseWhmcsAssertion(mint(over), ws, now)), JSON.stringify(over)).toBe('identity_expired');
     expect(code(() => parseWhmcsAssertion('whmcs1.onlytwo', ws, now))).toBe('identity_expired');
     expect(code(() => parseWhmcsAssertion(token.replace(/^whmcs1\./, 'woo1.'), ws, now))).toBe('identity_expired');
+  });
+
+  it('a profile field it cannot use never costs the customer the sign-in', () => {
+    const long = `${'n'.repeat(119)}…`;
+    const cases: Array<[Record<string, unknown>, { name?: string; email?: string }]> = [
+      [{ email: 'not-an-email' }, { name: 'Alice Example', email: undefined }],
+      [{ email: 'smith&co@example.com' }, { name: 'Alice Example', email: undefined }],
+      [{ email: 'info@xn--e1afmkfd.xn--p1ai' }, { name: 'Alice Example', email: undefined }],
+      [{ email: 42 }, { name: 'Alice Example', email: undefined }],
+      // Addons before 1.2.4 cut a long name at 120 characters and then add an ellipsis.
+      [{ name: `${'n'.repeat(120)}…` }, { name: 'n'.repeat(120), email: 'alice@example.com' }],
+      [{ name: long }, { name: long, email: 'alice@example.com' }],
+      [{ name: '😀'.repeat(121) }, { name: '😀'.repeat(120), email: 'alice@example.com' }],
+      [{ name: ['Alice'] }, { name: undefined, email: 'alice@example.com' }],
+    ];
+    for (const [over, expected] of cases) {
+      const { payload } = parseWhmcsAssertion(mint(over), ws, now);
+      expect({ name: payload.name, email: payload.email }, JSON.stringify(over)).toEqual(expected);
+      expect(payload.uid).toBe('1');
+    }
+  });
+
+  it('reads the address as confirmed only from an explicit true', () => {
+    const flag = (over: Record<string, unknown>) => parseWhmcsAssertion(mint(over), ws, now).payload.email_verified;
+    expect(flag({ email_verified: true })).toBe(true);
+    for (const value of [undefined, false, 'true', 1, null]) expect(flag({ email_verified: value }) === true, String(value)).toBe(false);
   });
 });

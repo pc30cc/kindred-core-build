@@ -1,10 +1,11 @@
 /**
  * Shared transport rules for the payment gateways that have no SDK of their
- * own here (every one but ZarinPal and Paddle, which keep theirs).
+ * own here (Paddle's subscription calls keep theirs, paddleSubscriptions.ts).
  *
  *   - every call gives up after PROVIDER_TIMEOUT_MS: a gateway that does not
  *     answer (IDPay and SEP did not, from the production server) fails the
- *     checkout with a message instead of holding the customer's page; SEP's
+ *     checkout with a message instead of holding the customer's page. The
+ *     whole answer has to arrive in that time, not only its headers. SEP's
  *     verify waits PROVIDER_VERIFY_TIMEOUT_MS (see there);
  *   - an answer that is not JSON (an HTML error page, a WAF) is reported with
  *     the gateway's name and the HTTP status, never as "Unexpected token '<'";
@@ -31,6 +32,16 @@ export function isSettingOn(value: unknown): boolean {
   return ['true', '1', 'on', 'yes'].includes(value.trim().toLowerCase());
 }
 
+/**
+ * What the payer reads on the gateway's page (its description, or the one
+ * line of its basket): the checkout's own description, in people's words.
+ * Our ids are never part of it: a payment is found by the gateway's
+ * reference and by `intentId`, never by this text.
+ */
+export function checkoutTitle(req: { description?: string }): string {
+  return (req.description || 'Payment').slice(0, 100);
+}
+
 /** A stored text setting, trimmed; '' when missing or not a string / number. */
 export function settingText(value: unknown): string {
   if (typeof value === 'string') return value.trim();
@@ -52,7 +63,11 @@ export function missingSettings(
   return `${gateway}: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} empty.`;
 }
 
-/** `fetch` with a deadline. A timeout throws "<gateway> gateway unreachable: no answer within N s". */
+/**
+ * `fetch` with a deadline that covers the body too. A timeout throws
+ * "<gateway> gateway unreachable: no answer within N s", from here or, when
+ * the headers had arrived, from the read of the body.
+ */
 export async function providerFetch(
   gateway: string,
   url: string,
@@ -60,16 +75,16 @@ export async function providerFetch(
   timeoutMs: number = PROVIDER_TIMEOUT_MS,
 ): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timedOut = new Error(`${gateway} gateway unreachable: no answer within ${Math.round(timeoutMs / 1000)} s`);
+  // Left running once the headers are here: a body still being read then fails
+  // with `timedOut`, and one already read is not touched.
+  const timer = setTimeout(() => controller.abort(timedOut), timeoutMs);
+  (timer as { unref?: () => void }).unref?.();
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (e) {
-    if (controller.signal.aborted) {
-      throw new Error(`${gateway} gateway unreachable: no answer within ${Math.round(timeoutMs / 1000)} s`);
-    }
-    throw e;
-  } finally {
     clearTimeout(timer);
+    throw controller.signal.aborted ? timedOut : e;
   }
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { aiAgentApi, type RoutingRule, type RoutingTrigger, type RoutingAction } from '@/lib/ai-agent-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
@@ -96,6 +97,7 @@ const DEFAULTS: Array<{ nameKey: TranslationKey; descriptionKey: TranslationKey;
 export default function RoutingPage() {
   const { t } = useTranslation();
   const wsId = useCurrentWorkspace()?.id;
+  const { busy: seeding, run: runSeed } = useOneAtATime();
   const [items, setItems] = useState<RoutingRule[]>([]);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
@@ -167,7 +169,9 @@ export default function RoutingPage() {
               </p>
             </div>
             <div className="flex justify-center gap-2 pt-2">
-              <Button variant="outline" onClick={seed}>{t('aiAgent.routing.empty.addDefaults')}</Button>
+              <Button variant="outline" onClick={() => runSeed(seed)} disabled={seeding}>
+                {seeding && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />} {t('aiAgent.routing.empty.addDefaults')}
+              </Button>
               <Button onClick={() => { setEditing(null); setOpen(true); }}>
                 <Plus className="h-4 w-4 me-1.5" /> {t('aiAgent.routing.empty.addRule')}
               </Button>
@@ -283,6 +287,21 @@ function parseConfidenceBelowStrict(raw: string): number | null {
   return Number.isFinite(n) && n >= 0 && n <= 1 ? n : null;
 }
 
+/**
+ * The two trigger fields as a saved rule holds them. A legacy/dormant
+ * persisted filter is surfaced truthfully (not always read from c.topic —
+ * Follow-up 9F.1); a genuinely dormant row (no unambiguous single value)
+ * leaves the field blank.
+ */
+function storedTriggerFields(rule: RoutingRule): { topic: string; confidenceBelow: string } {
+  const c = (rule.conditions_json || {}) as Record<string, unknown>;
+  const topicClass = rule.trigger_type === 'topic_detected' ? classifyTopicCondition(c) : null;
+  return {
+    topic: topicClass && topicClass.kind !== 'dormant' ? topicClass.value : '',
+    confidenceBelow: typeof c.confidence_below === 'number' ? String(c.confidence_below) : '',
+  };
+}
+
 function RoutingDialog({
   open, onOpenChange, editing, workspaceId, onSaved,
 }: {
@@ -297,7 +316,7 @@ function RoutingDialog({
     priority: 100, enabled: true,
     topic: '', team_slug: '', confidenceBelow: '',
   });
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, run } = useOneAtATime();
   // Dirty-tracks only the confidence_below field — a plain unrelated save
   // (name/description/priority/enabled) must never convert a legacy
   // threshold/consecutive row; only an explicit edit of THIS field does
@@ -335,19 +354,13 @@ function RoutingDialog({
 
   useEffect(() => {
     if (editing) {
-      const c = (editing.conditions_json || {}) as Record<string, unknown>;
       const a = (editing.action_json || {}) as Record<string, unknown>;
-      const topicClass = editing.trigger_type === 'topic_detected' ? classifyTopicCondition(c) : null;
       setForm({
         name: editing.name, description: editing.description || '',
         trigger_type: editing.trigger_type, action_type: editing.action_type,
         priority: editing.priority, enabled: editing.enabled,
-        // A legacy/dormant persisted filter is surfaced truthfully (not
-        // always read from c.topic — Follow-up 9F.1); a genuinely dormant
-        // row (no unambiguous single value) leaves the field blank.
-        topic: topicClass && topicClass.kind !== 'dormant' ? topicClass.value : '',
         team_slug: (a.team_slug as string) || '',
-        confidenceBelow: typeof c.confidence_below === 'number' ? String(c.confidence_below) : '',
+        ...storedTriggerFields(editing),
       });
     } else {
       setForm({ name: '', description: '', trigger_type: 'human_request', action_type: 'handoff',
@@ -393,7 +406,6 @@ function RoutingDialog({
       return;
     }
 
-    setSaving(true);
     try {
       // conditions_json — round-trip contract (Follow-up 9E.2/9E.3/9F.1):
       //  - new rule, or trigger_type explicitly changed: drop any old
@@ -438,7 +450,7 @@ function RoutingDialog({
       onSaved();
     } catch (e) {
       toast({ title: t('aiAgent.routing.toast.saveFailed'), description: errorMessage(e), variant: 'destructive' });
-    } finally { setSaving(false); }
+    }
   }
 
   return (
@@ -469,6 +481,9 @@ function RoutingDialog({
                   // canonical default — never carries a stale value over
                   // from a different trigger (Follow-up 9E.3 LEG4).
                   confidenceBelow: nextType === 'low_confidence' ? '0.5' : f.confidenceBelow,
+                  // Back on the rule's own trigger: the fields show what the
+                  // rule holds, since that is what a save keeps.
+                  ...(editing?.trigger_type === nextType ? storedTriggerFields(editing) : {}),
                   // no_answer + keep_ai is not a valid combination — clear
                   // the action back to a safe default when it would land there.
                   action_type: isActionIllegalForTrigger(f.action_type, nextType) ? 'handoff' : f.action_type,
@@ -580,7 +595,7 @@ function RoutingDialog({
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('aiAgent.routing.dialog.cancel')}</Button>
-          <Button onClick={save} disabled={saving}>
+          <Button onClick={() => run(save)} disabled={saving}>
             {saving && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}
             {editing ? t('aiAgent.routing.dialog.saveChanges') : t('aiAgent.routing.dialog.createRule')}
           </Button>

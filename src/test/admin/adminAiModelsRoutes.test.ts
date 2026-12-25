@@ -38,6 +38,12 @@ const state = vi.hoisted(() => ({
   rpcCalls: [] as Array<{ fn: string; args: Record<string, unknown> }>,
   tests: [] as Array<Record<string, unknown>>,
   seq: 0,
+  /** Reads of the legacy row that still answer; the ones after them fail. */
+  legacyReads: Infinity,
+  /** The table whose reads fail. */
+  unreadable: '',
+  /** What the provider says when it does not list its models. */
+  listRefused: '',
 }));
 const ADMIN = '00000000-0000-4000-8000-0000000000aa';
 const MASTER = 'b'.repeat(64);
@@ -65,6 +71,7 @@ function fakeClient() {
       let patch: Row = {};
       let cols: string | undefined;
       let err: unknown = null;
+      let window: [number, number] = [0, Infinity];
       const matched = () => rows().filter((r) => filters.every((f) => f(r)));
       const run = () => {
         if (err) return { data: null, error: err };
@@ -78,15 +85,22 @@ function fakeClient() {
           state.tables[table] = rows().filter((r) => !hit.includes(r));
           return { data: structuredClone(hit), error: null };
         }
-        return { data: structuredClone(matched()), error: null };
+        return { data: structuredClone(matched().slice(window[0], window[1] + 1)), error: null };
       };
       const b: Record<string, unknown> = {
-        select: (c?: string) => { cols = c ?? cols; err = err ?? missingError(table, c); return b; },
-        eq: (col: string, val: unknown) => { filters.push((r) => r[col] === val); return b; },
+        select: (c?: string) => { cols = c ?? cols; err = err ?? missingError(table, c) ?? (table === state.unreadable ? { message: 'statement timeout' } : null); return b; },
+        eq: (col: string, val: unknown) => {
+          if (table === 'app_runtime_config' && val === 'default_ai_provider' && mode === 'select' && state.legacyReads-- <= 0) {
+            err = { message: 'connection terminated' };
+          }
+          filters.push((r) => r[col] === val);
+          return b;
+        },
         is: (col: string, val: unknown) => { filters.push((r) => (r[col] ?? null) === val); return b; },
         in: (col: string, vals: unknown[]) => { filters.push((r) => vals.includes(r[col])); return b; },
         order: () => b,
         limit: () => b,
+        range: (from: number, to: number) => { window = [from, to]; return b; },
         maybeSingle: async () => {
           const out = run();
           return { data: Array.isArray(out.data) ? out.data[0] ?? null : out.data, error: out.error };
@@ -183,6 +197,7 @@ vi.mock('../../../server/services/ai/runtimeClient.js', () => {
     runtimeListModels: async () => {
       // A provider's list takes a while: the sync's own clock moves on meanwhile.
       await new Promise((r) => setTimeout(r, 25));
+      if (state.listRefused) throw new AiRuntimeError('provider_error', state.listRefused);
       return [{ id: 'gpt-6-luna' }, { id: 'gpt-5.4-nano' }, { id: 'gpt-brand-new' }];
     },
   };
@@ -257,6 +272,9 @@ beforeEach(() => {
   state.published = [];
   state.rpcCalls = [];
   state.tests = [];
+  state.legacyReads = Infinity;
+  state.unreadable = '';
+  state.listRefused = '';
   serverConfig.pluginSecretsMasterKey = MASTER;
   resetCatalogSnapshot();
 });
@@ -331,7 +349,23 @@ describe('provider keys', () => {
     expect(state.tests[0]).toMatchObject({ provider: 'openai', apiKey: KEY, model: 'gpt-6-luna', endpointScope: 'platform' });
     expect(res.raw).not.toContain(KEY);
     expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_ok: true, last_test_latency_ms: 120 });
+    // It spoke of that key: another one was not tested yet; a switch changes nothing.
+    await call('PUT', '/api/admin/ai/providers/openai', { enabled: false });
+    expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_ok: true });
+    await call('PUT', '/api/admin/ai/providers/openai', { apiKey: `${KEY}-2` });
+    expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_at: null, last_test_ok: null, last_test_latency_ms: null });
+    // Nor does it stay behind when the key is removed.
+    Object.assign(state.tables.ai_platform_providers[0], { last_test_at: new Date().toISOString(), last_test_ok: false });
+    await call('DELETE', '/api/admin/ai/providers/openai/key');
+    expect(state.tables.ai_platform_providers[0]).toMatchObject({ last_test_at: null, last_test_ok: null });
   });
+});
+
+it('a model list the provider refused comes back with its words, as a 424 (a proxy may replace a 502)', async () => {
+  await enableOpenAi();
+  state.listRefused = 'Incorrect API key provided';
+  const res = await call('POST', '/api/admin/ai/providers/openai/sync');
+  expect([res.status, res.body]).toEqual([424, { error: 'provider_error', message: 'Incorrect API key provided' }]);
 });
 
 describe('no price, no route', () => {
@@ -414,6 +448,21 @@ describe('routing', () => {
     expect(JSON.stringify(audit)).not.toContain(LEGACY_KEY);
   });
 
+  it.each([0, 1])('a legacy row that cannot be read is never written over (the reads fail after %i)', async (reads) => {
+    await enableOpenAi();
+    await call('POST', '/api/admin/ai/models/openai/gpt-6-luna/price', { input: '0.10', output: '0.50' });
+    await priced('gpt-6-luna');
+    state.legacyReads = reads;
+    const res = await call('PUT', '/api/admin/ai/routing', { chain: [{ provider: 'openai', model: 'gpt-6-luna' }] });
+    expect(res.status).toBe(200);
+    expect(res.body.legacyMirror).toBe(reads === 0 ? 'failed' : 'updated');
+    const legacy = state.tables.app_runtime_config.find((r) => r.key === 'default_ai_provider')!.value as Json;
+    expect(legacy).toEqual({
+      provider_name: 'openai', config: { api_key: LEGACY_KEY, model: reads === 0 ? 'gpt-5.4-nano' : 'gpt-6-luna', temperature: '0.3' },
+    });
+    expect(audits('admin.ai_routing.changed')[0].new_value).toMatchObject({ legacy_mirror: res.body.legacyMirror });
+  });
+
   it('a model in the chain cannot be disabled', async () => {
     await enableOpenAi();
     await priced('gpt-5.4-nano');
@@ -469,6 +518,15 @@ describe('before migration 307', () => {
 });
 
 describe('overview prices per edition', () => {
+  it.each(['ai_exchange_rates', 'ai_sell_policies', 'billing_plans'])('%s that cannot be read is an error, not a missing price', async (table) => {
+    // The rate is kept for a minute; without it, it is read.
+    (await import('../../../server/services/ai-billing/rates.js')).resetRateCache();
+    state.unreadable = table;
+    expect((await call('GET', '/api/admin/ai/overview')).status).toBe(500);
+    state.unreadable = '';
+    expect((await call('GET', '/api/admin/ai/overview')).status).toBe(200);
+  });
+
   it('Iran: customer prices in the wallet unit (shown as Toman), sorted by cost per conversation', async () => {
     const res = await call('GET', '/api/admin/ai/overview');
     expect(res.body).toMatchObject({ edition: 'iran', currency: 'IRR', multiplier: '4', priceComplete: true, aiBillingMode: 'ENFORCED' });

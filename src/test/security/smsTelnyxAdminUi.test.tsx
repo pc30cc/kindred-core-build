@@ -71,8 +71,8 @@ describe('AdminSmsProviderCard — International (Telnyx)', () => {
 
   it('offers Telnyx only, with a write-only password key field, and no template field', async () => {
     render(<AdminSmsProviderCard />);
-    await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
-    await click(screen.getByText('Configure'));
+    await waitFor(() => expect(screen.getByText('adminProviders.smsCard.configure')).toBeInTheDocument());
+    await click(screen.getByText('adminProviders.smsCard.configure'));
     expect(screen.getByTestId('sms-vendor-select-telnyx')).toBeInTheDocument();
     expect(screen.queryByTestId('sms-vendor-select-kavenegar')).toBeNull();
     expect(screen.queryByTestId('sms-vendor-select-smsir')).toBeNull();
@@ -87,10 +87,10 @@ describe('AdminSmsProviderCard — International (Telnyx)', () => {
 
   it('saves Telnyx (channel call), keeping the stored key when the field is blank', async () => {
     render(<AdminSmsProviderCard />);
-    await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
-    await click(screen.getByText('Configure'));
+    await waitFor(() => expect(screen.getByText('adminProviders.smsCard.configure')).toBeInTheDocument());
+    await click(screen.getByText('adminProviders.smsCard.configure'));
     await click(screen.getByTestId('sms-telnyx-channel-call'));
-    await click(screen.getByText('Save'));
+    await click(screen.getByText('adminProviders.smsCard.save'));
     await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
     expect(api.save.mock.calls[0][0]).toEqual({ providerName: 'telnyx', enabled: true, verifyProfileId: PROFILE, channel: 'call', voiceFallback: true });
   });
@@ -98,19 +98,19 @@ describe('AdminSmsProviderCard — International (Telnyx)', () => {
   it('first configuration: needs a key and a UUID profile id', async () => {
     api.get.mockResolvedValue(EMPTY);
     render(<AdminSmsProviderCard />);
-    await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
-    await click(screen.getByText('Configure'));
+    await waitFor(() => expect(screen.getByText('adminProviders.smsCard.configure')).toBeInTheDocument());
+    await click(screen.getByText('adminProviders.smsCard.configure'));
     fireEvent.change(document.getElementById('sms-telnyx-profile')!, { target: { value: 'RESPOK' } });
-    await click(screen.getByText('Save'));
+    await click(screen.getByText('adminProviders.smsCard.save'));
     expect(api.save).not.toHaveBeenCalled();
     expect(toast.mock.calls[0][0]).toMatchObject({ title: 'adminProviders.smsTelnyx.profileIdInvalid' });
 
     fireEvent.change(document.getElementById('sms-telnyx-profile')!, { target: { value: PROFILE } });
-    await click(screen.getByText('Save'));
+    await click(screen.getByText('adminProviders.smsCard.save'));
     expect(api.save).not.toHaveBeenCalled(); // no key yet
 
     fireEvent.change(document.getElementById('sms-api-key')!, { target: { value: 'KEY_placeholder' } });
-    await click(screen.getByText('Save'));
+    await click(screen.getByText('adminProviders.smsCard.save'));
     await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
     expect(api.save.mock.calls[0][0]).toEqual({
       providerName: 'telnyx', enabled: false, apiKey: 'KEY_placeholder', verifyProfileId: PROFILE, channel: 'sms', voiceFallback: true,
@@ -119,8 +119,8 @@ describe('AdminSmsProviderCard — International (Telnyx)', () => {
 
   it('the connection test shows the Verify Profile name, not a balance', async () => {
     render(<AdminSmsProviderCard />);
-    await waitFor(() => expect(screen.getByText('Test Connection')).not.toBeDisabled());
-    await click(screen.getByText('Test Connection'));
+    await waitFor(() => expect(screen.getByText('adminProviders.smsCard.test')).not.toBeDisabled());
+    await click(screen.getByText('adminProviders.smsCard.test'));
     await waitFor(() => expect(screen.getByTestId('sms-test-profile')).toHaveTextContent('adminProviders.smsTelnyx.testProfile:RESPOK'));
     expect(screen.getByTestId('sms-test-result').textContent).not.toMatch(/Balance/);
   });
@@ -131,8 +131,8 @@ describe('AdminSmsProviderCard — Iranian edition never offers Telnyx', () => {
     state.regionMode = 'iran';
     api.get.mockResolvedValue(EMPTY);
     render(<AdminSmsProviderCard />);
-    await waitFor(() => expect(screen.getByText('Configure')).toBeInTheDocument());
-    await click(screen.getByText('Configure'));
+    await waitFor(() => expect(screen.getByText('adminProviders.smsCard.configure')).toBeInTheDocument());
+    await click(screen.getByText('adminProviders.smsCard.configure'));
     expect(screen.getByTestId('sms-vendor-select-kavenegar')).toBeInTheDocument();
     expect(screen.getByTestId('sms-vendor-select-smsir')).toBeInTheDocument();
     expect(screen.queryByTestId('sms-vendor-select-telnyx')).toBeNull();

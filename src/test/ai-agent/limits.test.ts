@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 1 characterization — C16: AI-Agent-specific conversation limits
  * (max_replies_per_conversation, max_replies_per_hour) and
@@ -212,6 +213,7 @@ describe('C16 — max_replies_per_conversation', () => {
       conversations: [
         {
           id: DEFAULT_CONVERSATION_ID,
+          workspace_id: DEFAULT_WORKSPACE_ID,
           metadata: { ai_limit_handoff_sent: true, ai_limit_handoff_reason: 'max_replies_reached' },
         },
       ],

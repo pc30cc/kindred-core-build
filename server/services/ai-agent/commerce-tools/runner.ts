@@ -21,6 +21,7 @@ import {
   type CommerceOrder,
   type CommerceOrderSummary,
   type CommerceProduct,
+  type ProductSearchFilters,
   type ProductReviewsResult,
   type StoreInfo,
   type TrackingResult,
@@ -30,8 +31,8 @@ import { isDirectProvider } from '../../commerce/providers.js';
 import { recordNoStoreCall } from '../../commerce/metrics.js';
 import { runDirectCommerceStage } from './directRunner.js';
 import { searchIndexedProducts, listIndexedCategories, namesSomething, type IndexedProductRow } from '../../commerce/productIndex.js';
-import { detectCommerceIntent, detectFollowUp } from './intent.js';
-import { MAX_COMMERCE_CALLS_PER_TURN, MAX_RESULTS_PER_TOOL, COMMERCE_TOOL_DEADLINE_MS } from './limits.js';
+import { detectCommerceIntent, detectFollowUp, priceLimitsForStore } from './intent.js';
+import { MAX_COMMERCE_CALLS_PER_TURN, MAX_RESULTS_PER_TOOL, COMMERCE_TOOL_DEADLINE_MS, OUTSIDE_PRICE_NOTE } from './limits.js';
 import { randomUUID } from 'node:crypto';
 import { recordCommerceToolAudit } from '../../commerce/audit.js';
 import { orderCardFromStore, type OrderStatusCard } from './orderCard.js';
@@ -124,6 +125,11 @@ function modelSafeProductUrl(connection: CommerceConnectionRow, row: IndexedProd
   return `${store}/?p=${encodeURIComponent(row.external_id)}`;
 }
 
+/** An amount's unit beside it: the code the store reports and its name. */
+function currencyFields(code: string | null | undefined): Record<string, unknown> {
+  return code ? { currency: code, ...(currencyLabel(code) ? { currency_name: currencyLabel(code) } : {}) } : {};
+}
+
 /**
  * What the owner lets the assistant say of a product, read as directRunner.ts
  * reads it. A price or a stock level that is switched off is left out of the
@@ -139,8 +145,7 @@ function showsStock(connection: CommerceConnectionRow): boolean {
 
 function priceData(connection: CommerceConnectionRow, amount: string | null, currency: string | null | undefined): Record<string, unknown> {
   if (!showsPrices(connection)) return {};
-  const label = currencyLabel(currency);
-  return { price: amount, currency, ...(label ? { currency_name: label } : {}) };
+  return { price: amount, ...currencyFields(currency) };
 }
 
 function productRowToToolData(row: IndexedProductRow, connection: CommerceConnectionRow): Record<string, unknown> {
@@ -153,6 +158,34 @@ function productRowToToolData(row: IndexedProductRow, connection: CommerceConnec
     ...(showsStock(connection) ? { stock_state: row.stock_state, stock_quantity: row.stock_quantity } : {}),
     url: modelSafeProductUrl(connection, row),
   };
+}
+
+/** The currency the shop's catalogue is priced in; null when it cannot be told. */
+async function catalogueCurrency(config: ServerConfig, connectionId: string): Promise<string | null> {
+  const { data } = await getServiceClient(config)
+    .from('commerce_products')
+    .select('currency')
+    .eq('connection_id', connectionId)
+    .limit(1)
+    .maybeSingle();
+  return (data as { currency?: string | null } | null)?.currency ?? null;
+}
+
+/**
+ * The search with the shopper's price range in the shop's own currency. When
+ * nothing fits the range, the same words are searched without it, and the
+ * caller says so: "nothing under 5 million, this one is 7" answers the
+ * question, an empty result reads as a product the shop does not sell.
+ */
+async function searchWithinPrice(config: ServerConfig, connection: CommerceConnectionRow, filters: ProductSearchFilters): Promise<{ rows: IndexedProductRow[]; outsidePrice: boolean }> {
+  const { minPrice, maxPrice, ...unpriced } = filters;
+  const search = (f: ProductSearchFilters) => searchIndexedProducts(config, connection.id, f).then((r) => r.rows).catch(() => null);
+  // With prices switched off, a filter would tell them by what it leaves out.
+  if ((!minPrice && !maxPrice) || !showsPrices(connection)) return { rows: (await search(unpriced)) ?? [], outsidePrice: false };
+  const limits = priceLimitsForStore(filters, await catalogueCurrency(config, connection.id).catch(() => null));
+  const rows = await search({ ...unpriced, ...limits });
+  if (rows === null || rows.length || (!limits.minPrice && !limits.maxPrice)) return { rows: rows ?? [], outsidePrice: false };
+  return { rows: (await search(unpriced)) ?? [], outsidePrice: true };
 }
 
 async function resolveVerifiedCustomer(
@@ -318,7 +351,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
       toolsUsed.push(toolName);
       try {
         return await withCommerceConnector(config, input.workspaceId, connection.id, {
-          capability, permission, toolName, conversationId: input.conversationId, correlationId,
+          capability, permission, toolName, conversationId: input.conversationId, correlationId, deadlineAt,
         }, fn);
       } catch (err) {
         const code: CommerceErrorCode = err instanceof CommerceError ? err.code : 'commerce_invalid_response';
@@ -398,7 +431,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
           results.push({ name: 'commerce.list_categories', data: { error_code: 'no_categories' } });
         } else {
           for (const c of categories) {
-            results.push({ name: 'commerce.list_categories', data: { category: c.name, product_count: c.productCount } });
+            results.push({ name: 'commerce.list_categories', data: { category: c.name, ...(c.productCount === null ? {} : { product_count: c.productCount }) } });
           }
         }
         toolsUsed.push('commerce.list_categories');
@@ -411,16 +444,14 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
       case 'search_products': {
         assertPermission(connection, 'products'); // throws commerce_permission_denied if not granted — caught below
         const searchStartedAt = catalogueProbe?.startedAt ?? Date.now();
-        // A budget narrows the list only where prices may be told: the
-        // products under it would give the hidden prices away.
-        const filters = showsPrices(connection) ? intent.filters : { ...intent.filters, minPrice: undefined, maxPrice: undefined };
         // The probe above already ran exactly this search; running it twice
         // would double the cost of every question it rescued.
-        const { rows } = catalogueProbe
-          ? { rows: catalogueProbe.rows }
-          : await searchIndexedProducts(config, connection.id, filters).catch(() => ({ rows: [] as IndexedProductRow[] }));
+        const { rows, outsidePrice } = catalogueProbe
+          ? { rows: catalogueProbe.rows, outsidePrice: false }
+          : await searchWithinPrice(config, connection, intent.filters);
         const bounded = rows.slice(0, MAX_RESULTS_PER_TOOL);
         for (const row of bounded) results.push({ name: 'commerce.search_products', data: productRowToToolData(row, connection) });
+        if (outsidePrice && bounded.length) results.push({ name: 'commerce.search_meta', data: { ...OUTSIDE_PRICE_NOTE } });
         toolsUsed.push('commerce.search_products');
         auditIndexRead('commerce.search_products', searchStartedAt, { resultCount: bounded.length });
 
@@ -491,7 +522,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
             c.getCustomerOrders(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, limit: 1 }));
           const latest = orders?.[0];
           if (latest) {
-            results.push({ name: 'commerce.get_customer_orders', data: { external_id: latest.externalId, status: latest.status, total: latest.total?.amountMinor ?? null, created_at: latest.createdAt } });
+            results.push({ name: 'commerce.get_customer_orders', data: { external_id: latest.number ?? latest.externalId, status: latest.status, total: latest.total?.amountMinor ?? null, ...currencyFields(latest.total?.currency), created_at: latest.createdAt } });
             orderCard = orderCardFromStore(latest, await trackingOf(latest.externalId));
           } else if (orders) {
             // A read that failed has said why already: "no order" would be a second answer.
@@ -502,7 +533,7 @@ export async function runCommerceToolStage(config: ServerConfig, input: Commerce
           const order = await callGateway<CommerceOrder>('commerce.get_order_status', 'order_status', 'orders.read', (c, ctx) =>
             c.getOrder(ctx, { kind: 'verified_customer', installationId: connection.installation_id, externalCustomerId, externalOrderId: orderNumber }));
           if (order) {
-            results.push({ name: 'commerce.get_order_status', data: { external_id: order.externalId, status: order.status, total: order.total?.amountMinor ?? null } });
+            results.push({ name: 'commerce.get_order_status', data: { external_id: order.number ?? order.externalId, status: order.status, total: order.total?.amountMinor ?? null, ...currencyFields(order.total?.currency) } });
             // One more call to the store only for a question about the parcel, never for the card alone.
             orderCard = orderCardFromStore(order, earlyFollowUp.wantsTracking ? await trackingOf(order.externalId) : null);
           }

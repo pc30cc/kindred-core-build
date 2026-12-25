@@ -16,6 +16,7 @@ import * as telegram from '../../channels/providers/telegram/client.js';
 import * as whatsapp from '../../channels/providers/whatsapp/client.js';
 import * as instagram from '../../channels/providers/instagram/client.js';
 import * as x from '../../channels/providers/x/client.js';
+import { pluginErrorKeyOf } from '../../shared/plugins/errorCodes.js';
 import { botProvider, type BotProviderDescriptor } from '../../shared/channels/botProviders.js';
 import type { BotCredential } from '../../channels/providers/telegram/client.js';
 import type { OnPart } from '../../channels/providers/replyParts.js';
@@ -101,7 +102,8 @@ export type BotApi = {
   getUserProfilePhotoFileId(credential: BotCredential, userId: string | number): Promise<string | null>;
   /**
    * Who a customer is, in one question, where a message does not say
-   * (`messagesNameSender` of botProviders.ts); null when it is not told.
+   * (`messagesNameSender` of botProviders.ts); null when it is not told. A
+   * lookup that was not answered is thrown.
    */
   getUserProfile?(
     credential: BotCredential,
@@ -195,12 +197,16 @@ const X_API: BotApi = {
   getUserProfilePhotoFileId: x.getUserProfilePhotoFileId,
 };
 
+/** Meta's words for a customer who has not written for 24 hours, whatever number it gives with them. */
+const WINDOW_CLOSED = /outside (?:of )?(?:the )?allowed window/i;
+
 /**
  * The code a refusal is stored and shown under (shared/plugins/errorCodes.ts):
  * the one its client gave it, else the provider's HTTP status.
  */
 export function providerErrorCode(provider: string, err: telegram.TelegramApiError): string {
-  return err.reason ?? `${provider}_${err.httpStatus}`;
+  const code = err.reason ?? `${provider}_${err.httpStatus}`;
+  return WINDOW_CLOSED.test(err.message) && pluginErrorKeyOf(code) !== 'delivery_failed' ? `${provider}_window_closed` : code;
 }
 
 export function botApiFor(provider: string | BotProviderDescriptor): BotApi {

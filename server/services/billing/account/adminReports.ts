@@ -11,11 +11,12 @@
 
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { MAX_PAGE, wholeNumberIn } from '../../../lib/pageParams.js';
 import { getProvider, resolveNamedBillingConfig } from '../index.js';
 import { listGateways } from '../config/index.js';
 import { getBillingRegion } from '../edition.js';
 import { cardAutoRenewEnabled } from '../providers/paddleSubscriptions.js';
-import { AccountBillingError, currentPlanView, getBillingSettings, getReceipt, listLedger, readAccount, type LedgerRow } from './index.js';
+import { AccountBillingError, currentPlanView, getBillingSettings, getFullReceipt, listFullLedger, readAccount, type LedgerRow } from './index.js';
 import { readLiveCard } from './card.js';
 import { gatewayListing, gatewayNeedsConfig, gatewayNote } from './gateways.js';
 import { isProviderAllowedInEdition, isRialCurrency, type Edition } from '../../../../shared/edition.js';
@@ -64,8 +65,8 @@ function dbError(e: { message?: string } | null | undefined, fallback: string): 
 }
 
 function clampPage(page: { page?: number; pageSize?: number }, defaultSize = 25): { page: number; pageSize: number; offset: number } {
-  const pageSize = Math.min(Math.max(Math.trunc(Number(page.pageSize)) || defaultSize, 1), 100);
-  const current = Math.max(Math.trunc(Number(page.page)) || 1, 1);
+  const pageSize = wholeNumberIn(page.pageSize, defaultSize, 1, 100);
+  const current = wholeNumberIn(page.page, 1, 1, MAX_PAGE);
   return { page: current, pageSize, offset: (current - 1) * pageSize };
 }
 
@@ -219,11 +220,8 @@ export async function listAdminLedger(
   page: { page?: number; pageSize?: number },
 ): Promise<AdminLedgerPage> {
   const paging = clampPage(page, 20);
-  const result = await listLedger(config, workspaceId, { page: paging.page, pageSize: paging.pageSize });
-  const items = result.items.map((row) => {
-    const { idempotency_key: _key, ...rest } = row as LedgerRow & { idempotency_key?: unknown; actor_id?: string | null };
-    return rest as AdminLedgerEntry;
-  });
+  const result = await listFullLedger(config, workspaceId, { page: paging.page, pageSize: paging.pageSize });
+  const items = result.items as AdminLedgerEntry[];
   const actorIds = [...new Set(items.map((i) => i.actor_id).filter((id): id is string => Boolean(id)))];
   if (actorIds.length) {
     const { data } = await getServiceClient(config).from('profiles').select('id, email').in('id', actorIds);
@@ -234,7 +232,7 @@ export async function listAdminLedger(
 }
 
 export async function getAdminReceipt(config: ServerConfig, workspaceId: string, ledgerId: string): Promise<LedgerRow | null> {
-  return getReceipt(config, workspaceId, ledgerId);
+  return getFullReceipt(config, workspaceId, ledgerId);
 }
 
 function toRefund(raw: unknown): AdminPaymentRefund {

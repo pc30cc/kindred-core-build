@@ -36,17 +36,17 @@
      4.5:1 on it), else the raw colour; its ink in --wy-on-accent. */
   --wy-accent: var(--gs-primary-aa, var(--gs-primary, #1f93ff));
   --wy-on-accent: var(--gs-on-primary, #fff);
-  --wy-radius-sm: 0.5rem;
-  --wy-radius-md: 0.75rem;
-  --wy-radius-lg: 1rem;
-  --wy-radius-xl: 1.25rem;
+  --wy-radius-sm: 8px;
+  --wy-radius-md: 12px;
+  --wy-radius-lg: 16px;
+  --wy-radius-xl: 20px;
   --wy-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
   --wy-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .shell,
 .shell * {
-  font-family: 'IRANSans', 'InterWY', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'IRANSansWY', 'InterWY', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 /* LTR locales use Inter. `dir` lives on the panel (Core sets it there) and,
    for previews, on the shell — both are honoured. */
@@ -54,7 +54,7 @@
 .shell[dir='ltr'] *,
 .panel[dir='ltr'],
 .panel[dir='ltr'] * {
-  font-family: 'InterWY', 'IRANSans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family: 'InterWY', 'IRANSansWY', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
 .sr-only {
@@ -82,6 +82,9 @@
      typography remain unscaled while the product canvas is 420×680. */
   width: 420px;
   height: 680px;
+  /* In vh first: a browser that does not know dvh drops the line, and the
+     panel's header would stand above a short window. */
+  max-height: calc(100vh - 118px);
   max-height: calc(100dvh - 118px);
   max-width: calc(100vw - 24px);
   display: flex;
@@ -142,6 +145,7 @@
   .shell:not(.gs-mobile-open) .panel {
     width: calc(100vw - 24px);
     max-width: calc(100vw - 24px);
+    height: calc(100vh - 120px);
     height: calc(100dvh - 120px);
   }
   .panel.bottom-right { right: 0; left: auto; }
@@ -244,9 +248,11 @@
 .wy-head-home { padding: 20px; gap: 12px; justify-content: space-between; }
 .wy-head-home .wy-head-text { gap: 4px; }
 .wy-head-home .wy-head-title { font-size: 17px; font-weight: 700; line-height: 1.1; }
-/* Chat header — design box: 16px padding, panel surface, no bottom rule. */
+/* Chat header — design box: 16px padding, panel surface, no bottom rule.
+   Its end is the close button's (12px + 40px, and a gap). */
 .wy-head-chat {
   padding: 16px;
+  padding-inline-end: 60px;
   gap: 10px;
 }
 .wy-head-chat .wy-back {
@@ -254,11 +260,11 @@
   border-radius: 6px; color: var(--wy-text);
 }
 .wy-head-chat .wy-head-title { font-size: 16px; font-weight: 700; gap: 6px; }
-.wy-head-chat .wy-head-sub { font-size: 13px; color: var(--wy-muted); }
+.wy-head-chat .wy-head-sub { font-size: 13px; color: var(--wy-muted); white-space: normal; }
 .wy-head-chat .wy-online-dot { width: 8px; height: 8px; border: 0; }
 .wy-head-list { padding: 20px; gap: 8px; justify-content: space-between; }
 .wy-head-list .wy-back { width: auto; height: auto; padding: 4px; margin-inline-end: -6px; border-radius: 6px; }
-.wy-head-article { padding: 16px 20px; gap: 8px; }
+.wy-head-article { padding: 16px 20px; padding-inline-end: 60px; gap: 8px; }
 .wy-head-plain { font-size: 16px; font-weight: 500; flex: 1; min-width: 0; }
 .wy-head-article-title { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wy-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
@@ -294,11 +300,11 @@
 
 
 .wy-avatar {
-  width: 2.75rem; height: 2.75rem; border-radius: 9999px; flex: none;
+  width: 44px; height: 44px; border-radius: 9999px; flex: none;
   background: var(--wy-accent); color: var(--wy-on-accent);
   display: flex; align-items: center; justify-content: center; overflow: hidden;
 }
-.wy-avatar-sm { width: 2.25rem; height: 2.25rem; }
+.wy-avatar-sm { width: 36px; height: 36px; }
 .wy-avatar img { width: 100%; height: 100%; object-fit: cover; }
 /* No logo: the workspace's storefront in the tile's ink (runtime.css holds
    the glyph), never a letter. Core's smart row (.msg-avatar.av) is a person
@@ -315,7 +321,7 @@
    the workspace name inside the home header title row (design source). */
 .home-stack { display: inline-flex; align-items: center; flex: none; }
 .home-stack-item {
-  width: 1rem; height: 1rem; border-radius: 50%; background: var(--wy-hover-2);
+  width: 16px; height: 16px; border-radius: 50%; background: var(--wy-hover-2);
   border: 1.5px solid var(--wy-surface); box-sizing: border-box;
   margin-inline-end: -6px; overflow: hidden; display: inline-block;
 }
@@ -346,8 +352,8 @@
    fractional sampling made otherwise high-resolution profile photos soft. */
 .wy-btn .home-stack { margin-inline-end: 8px; vertical-align: middle; line-height: 0; }
 .wy-btn .home-stack-item {
-  width: 2rem; height: 2rem; border: none;
-  margin-inline-end: -0.55rem;
+  width: 32px; height: 32px; border: none;
+  margin-inline-end: -8.8px;
 }
 
 .wy-btn-primary .home-stack-item { background: rgba(255, 255, 255, 0.35); }
@@ -657,7 +663,7 @@ a.wy-powered:hover { color: var(--wy-text); }
 /* Consecutive messages from the same sender hug each other; only the
    last row of a streak keeps the full 10px separation. */
 .msg-row:not(.is-last) { margin-bottom: -8px; }
-.msg-row { display: flex; align-items: flex-end; gap: 0.5rem; justify-content: flex-start; }
+.msg-row { display: flex; align-items: flex-end; gap: 8px; justify-content: flex-start; }
 
 .msg-row.operator { flex-direction: row; }
 .msg-row.visitor { flex-direction: row-reverse; }
@@ -673,7 +679,7 @@ a.wy-powered:hover { color: var(--wy-text); }
 
 
 .msg-avatar {
-  width: 2rem; height: 2rem; border-radius: 50%; flex: none; overflow: hidden;
+  width: 32px; height: 32px; border-radius: 50%; flex: none; overflow: hidden;
   background: var(--wy-accent); color: var(--wy-on-accent);
   display: flex; align-items: center; justify-content: center;
 }
@@ -691,8 +697,8 @@ a.wy-powered:hover { color: var(--wy-text); }
 .msg {
   position: relative;
   max-width: 100%;
-  padding: 0.5rem 0.75rem;
-  border-radius: 1.25rem;
+  padding: 8px 12px;
+  border-radius: 20px;
   font-size: 14px;
   line-height: 1.5;
   word-break: break-word;
@@ -703,8 +709,8 @@ a.wy-powered:hover { color: var(--wy-text); }
 .msg.operator { background: var(--wy-card); border: 1px solid var(--wy-border); color: var(--wy-text); }
 .msg.visitor { background: var(--wy-accent); color: var(--wy-on-accent); }
 /* Tail on the LAST bubble of a run, pointing toward the avatar side. */
-.msg.operator.has-tail, .welcome-bubble { border-bottom-left-radius: 0.25rem; }
-.msg.visitor.has-tail { border-bottom-right-radius: 0.25rem; }
+.msg.operator.has-tail, .welcome-bubble { border-bottom-left-radius: 4px; }
+.msg.visitor.has-tail { border-bottom-right-radius: 4px; }
 .msg-text { white-space: pre-wrap; }
 
 /* A link in a message is a button, not a wall of text.
@@ -856,6 +862,7 @@ a.wy-powered:hover { color: var(--wy-text); }
   display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--wy-muted);
   background: var(--wy-hover-2); border-radius: 9999px; padding: 5px 14px; text-align: center;
 }
+.msg-system-pill svg { flex: none; }
 
 .msg-status-spinner {
   width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--wy-border);
@@ -876,7 +883,7 @@ a.wy-powered:hover { color: var(--wy-text); }
 .typing-dots span:nth-child(3) { animation-delay: 0.3s; }
 @keyframes wy-bounce { 0%, 60%, 100% { transform: translateY(0); opacity: 0.5; } 30% { transform: translateY(-4px); opacity: 1; } }
 .ai-thinking-bubble { flex-direction: row; align-items: center; gap: 8px; }
-.ai-thinking-bubble { padding: 0.5rem 0.7rem; }
+.ai-thinking-bubble { padding: 8px 11.2px; }
 @keyframes wy-load-pulse {
   0%, 100% { transform: scale(1); opacity: 1; box-shadow: 0 0 0 0 rgba(31, 147, 255, 0.5); }
   50% { transform: scale(1.3); opacity: 0.7; box-shadow: 0 0 0 4px rgba(31, 147, 255, 0); }
@@ -918,7 +925,7 @@ a.wy-powered:hover { color: var(--wy-text); }
   font-size: 12px; color: var(--wy-muted);
 }
 .msg-att-image .msg-att-img-btn.is-loading .msg-att-loading { display: flex; }
-.msg.visitor .msg-att-loading { color: rgba(255, 255, 255, 0.85); }
+.msg.visitor .msg-att-loading { color: var(--wy-on-accent); }
 .msg-att-spinner {
   width: 14px; height: 14px; border-radius: 50%;
   border: 2px solid currentColor; border-top-color: transparent;
@@ -952,10 +959,11 @@ a.wy-powered:hover { color: var(--wy-text); }
   flex: 0 0 auto; width: 32px; height: 32px; border: 0; padding: 0;
   border-radius: 50%; cursor: pointer; position: relative;
   display: inline-flex; align-items: center; justify-content: center;
-  background: var(--wy-primary, #1f93ff); color: #fff;
+  background: var(--wy-accent); color: var(--wy-on-accent);
   transition: transform 0.16s var(--wy-ease), filter 0.16s var(--wy-ease);
 }
-.msg.visitor .wy-ap-play { background: rgba(255, 255, 255, 0.9); color: var(--wy-primary, #1f93ff); }
+/* The visitor's bubble is the accent: the player's own parts there are its ink. */
+.msg.visitor .wy-ap-play { background: var(--wy-on-accent); color: var(--wy-accent); }
 .wy-ap-play:hover { filter: brightness(1.05); transform: scale(1.05); }
 .wy-ap-play:active { transform: scale(0.95); }
 .wy-ap-ico { display: none; line-height: 0; }
@@ -983,9 +991,9 @@ a.wy-powered:hover { color: var(--wy-text); }
 .msg.visitor .wy-ap-buffer { background: rgba(255, 255, 255, 0.28); }
 .wy-ap-progress {
   position: absolute; inset-block: 0; left: 0; width: 0%;
-  border-radius: 999px; background: var(--wy-primary, #1f93ff);
+  border-radius: 999px; background: var(--wy-accent);
 }
-.msg.visitor .wy-ap-progress { background: #fff; }
+.msg.visitor .wy-ap-progress { background: var(--wy-on-accent); }
 .wy-ap-knob {
   position: absolute; right: -5px; top: 50%; width: 10px; height: 10px;
   transform: translateY(-50%); border-radius: 50%;
@@ -1042,7 +1050,7 @@ a.wy-powered:hover { color: var(--wy-text); }
 }
 .smart-title { font-size: 13.5px; font-weight: 600; }
 .smart-body { font-size: 13px; color: var(--wy-muted); }
-.smart-cta { align-self: flex-start; padding: 7px 16px; border-radius: 9999px; font-size: 13px; font-weight: 500; color: #fff; }
+.smart-cta { align-self: flex-start; padding: 7px 16px; border-radius: 9999px; font-size: 13px; font-weight: 500; color: var(--wy-on-accent); }
 .smart-dismiss { position: absolute; top: 8px; inset-inline-end: 8px; color: var(--wy-faint); font-size: 16px; line-height: 1; }
 
 /* ── Launcher nudge (floating bubble outside the panel) ──────────────
@@ -1077,7 +1085,7 @@ a.wy-powered:hover { color: var(--wy-text); }
 .smart-nudge .smart-body { color: var(--wy-muted); font-weight: 700; white-space: pre-wrap; word-break: break-word; }
 .smart-nudge .smart-cta {
   align-self: flex-start; border: none; cursor: pointer; padding: 8px 16px;
-  border-radius: 9999px; font: inherit; font-weight: 700; font-size: 12.5px; color: #fff;
+  border-radius: 9999px; font: inherit; font-weight: 700; font-size: 12.5px; color: var(--wy-on-accent);
   margin-top: 4px; background: var(--wy-accent);
   box-shadow: 0 6px 16px -8px var(--wy-accent);
   transition: filter 0.15s ease, transform 0.15s ease;
@@ -1213,6 +1221,8 @@ a.wy-powered:hover { color: var(--wy-text); }
 .gs-call-host.is-mini .gs-call-voice-stage { padding: 10px; gap: 4px; }
 .gs-call-host.is-mini .gs-call-voice-orb { width: 44px; height: 44px; margin-bottom: 0; }
 .gs-call-host.is-mini .gs-call-voice-orb svg { width: 18px; height: 18px; }
+.gs-call-host.is-mini .gs-call-stage-orb { width: 32px; height: 32px; }
+.gs-call-host.is-mini .gs-call-stage-msg { display: none; }
 .gs-call-host.is-mini .gs-call-voice-timer { font-size: 12px; }
 /* The whole card is the way back into the call, not just the button. */
 .gs-call-host.is-mini .gs-call-stage,
@@ -1449,7 +1459,7 @@ a.wy-powered:hover { color: var(--wy-text); }
 .mic-btn svg { width: 18px; height: 18px; }
 .input {
   width: 100%; box-sizing: border-box; min-width: 0; flex: 1;
-  height: 46px; min-height: 46px; max-height: 15rem;
+  height: 46px; min-height: 46px; max-height: 240px;
   border: 0; outline: none; background: transparent; resize: none; overflow-y: auto;
   padding: 13px 0; line-height: 20px;
 
@@ -1719,13 +1729,13 @@ a.wy-powered:hover { color: var(--wy-text); }
 
 .emoji-picker {
   margin: 0 0 6px; background: var(--wy-card); border: 1px solid var(--wy-border);
-  border-radius: var(--wy-radius-xl); padding: 0.25rem; display: grid;
-  grid-template-columns: repeat(6, 1fr); max-height: 13.25rem; overflow-y: auto;
+  border-radius: var(--wy-radius-xl); padding: 4px; display: grid;
+  grid-template-columns: repeat(6, 1fr); max-height: 212px; overflow-y: auto;
 }
 .emoji-picker[hidden] { display: none; }
 .emoji-picker button {
-  font-size: 19px; margin: 0.25rem; height: 1.625rem; width: 1.625rem; line-height: 1.5;
-  border-radius: 0.375rem; transition: background-color 0.12s;
+  font-size: 19px; margin: 4px; height: 26px; width: 26px; line-height: 1.5;
+  border-radius: 6px; transition: background-color 0.12s;
 }
 .emoji-picker button:hover { background: var(--wy-hover-2); }
 
@@ -1749,7 +1759,8 @@ a.wy-powered:hover { color: var(--wy-text); }
 /* Source: focus is a border colour change only — no 3px halo. */
 .prechat-input:focus { border-color: var(--wy-accent); box-shadow: none; }
 .prechat-input[aria-invalid='true'] { border-color: #e5484d; }
-.prechat-input[dir='ltr'] { text-align: right; }
+/* E-mail and phone, always left to right: at the right in a right-to-left form. */
+[dir='rtl'] .prechat-input[dir='ltr'] { text-align: right; }
 .prechat-textarea { height: auto; padding: 10px 12px; resize: vertical; }
 .prechat-error { font-size: 11.5px; color: #e5484d; min-height: 0; }
 .prechat-error:empty { display: none; }
@@ -1815,6 +1826,10 @@ a.wy-powered:hover { color: var(--wy-text); }
 .kb-article-body a { color: var(--wy-accent); }
 .kb-article-body h2, .kb-article-body h3 { font-size: 14.5px; font-weight: 600; margin: 14px 0 6px; }
 .kb-article-body ul, .kb-article-body ol { padding-inline-start: 20px; }
+/* Wider than the panel: each scrolls in its own box (the panel's scroller hides
+   what is past its edge). */
+.kb-article-body pre { max-width: 100%; overflow-x: auto; direction: ltr; }
+.kb-article-body table { display: block; max-width: 100%; overflow-x: auto; }
 .kb-article-footer { padding-top: 8px; }
 .kb-open-browser { font-size: 12px; color: var(--wy-accent); text-decoration: none; }
 
@@ -2090,7 +2105,7 @@ a.wy-powered:hover { color: var(--wy-text); }
 /* Bubbles shrink-wrap their text; every bubble has the same padding and
    line box, so a one-word message is as tall as any first line. */
 .msg {
-  min-width: 2.75rem;
+  min-width: 44px;
   padding: var(--wy-msg-pad-y) var(--wy-msg-pad-x);
   border-radius: var(--wy-msg-radius);
   font-size: 14px;

@@ -59,7 +59,7 @@ describe('the font stylesheet', () => {
     const families = new Set(all.map((f) => f.family));
     for (const f of readdirSync('public/widget/fonts')) {
       const licence = /^OFL-([A-Za-z]+)\.txt$/.exec(f);
-      if (licence) expect(families.has(licence[1]), `${f}: no stylesheet names ${licence[1]}`).toBe(true);
+      if (licence) expect(families.has(`${licence[1]}WY`), `${f}: no stylesheet names ${licence[1]}`).toBe(true);
       else expect(used.has(f), `${f} is shipped but no stylesheet names it`).toBe(true);
     }
   });
@@ -95,7 +95,7 @@ describe('the font stylesheet', () => {
   });
 
   // The International skins' Latin face (t1-intl, t2-intl).
-  const figtree = all.filter((f) => f.family === 'Figtree');
+  const figtree = all.filter((f) => f.family === 'FigtreeWY');
 
   it('declares Figtree in the weights the International skins use, two disjoint files per weight, the Latin one last', () => {
     expect([...new Set(figtree.map((f) => f.weight))]).toEqual(['400', '500', '600', '700', '800']);
@@ -129,7 +129,7 @@ describe('the font stylesheet', () => {
 
   it('leaves Persian to IRANSans: no Inter face claims Arabic script', () => {
     for (const f of inter) for (const cp of [0x0633, 0x06cc, 0x06f1, 0xfeb3, 0x200c]) expect(covers(f, cp)).toBe(false);
-    const iran = all.filter((f) => f.family === 'IRANSans');
+    const iran = all.filter((f) => f.family === 'IRANSansWY');
     for (const f of iran) for (const cp of [0x0633, 0x06cc, 0x06f1, 0x200c, 0x0041]) expect(covers(f, cp)).toBe(true);
   });
 });
@@ -158,11 +158,11 @@ describe('prepare(): only the faces the first paint draws with', () => {
   afterEach(() => { delete (document as unknown as Record<string, unknown>).fonts; });
 
   it.each([
-    ['fa / default', { locale: 'fa', templateId: 'default' }, ['400 16px IRANSans', '500 16px IRANSans', '600 16px IRANSans']],
+    ['fa / default', { locale: 'fa', templateId: 'default' }, ['400 16px IRANSansWY', '500 16px IRANSansWY', '600 16px IRANSansWY']],
     ['en / default', { locale: 'en', templateId: 'default' }, ['500 16px InterWY']],
     ['tr / intl', { locale: 'tr', templateId: 'intl' }, ['500 16px InterWY']],
-    ['fa / intl (Inter first in every direction)', { locale: 'fa', templateId: 'intl' }, ['400 16px IRANSans', '500 16px IRANSans', '600 16px IRANSans', '500 16px InterWY']],
-    ['no context (an older loader): the Persian set', undefined, ['400 16px IRANSans', '500 16px IRANSans', '600 16px IRANSans']],
+    ['fa / intl (Inter first in every direction)', { locale: 'fa', templateId: 'intl' }, ['400 16px IRANSansWY', '500 16px IRANSansWY', '600 16px IRANSansWY', '500 16px InterWY']],
+    ['no context (an older loader): the Persian set', undefined, ['400 16px IRANSansWY', '500 16px IRANSansWY', '600 16px IRANSansWY']],
   ])('%s', async (_name, ctx, expected) => {
     await prepare(ctx as Record<string, unknown> | undefined);
     expect(calls).toEqual(expected);
@@ -179,14 +179,14 @@ describe('prepare() of t1 and t2: Inter for their own ids, Figtree for the Inter
     });
   });
   afterEach(() => { delete (document as unknown as Record<string, unknown>).fonts; });
-  const PERSIAN = ['400 16px IRANSans', '500 16px IRANSans', '600 16px IRANSans'];
+  const PERSIAN = ['400 16px IRANSansWY', '500 16px IRANSansWY', '600 16px IRANSansWY'];
 
   for (const base of ['t1', 't2']) {
     it.each([
       ['en', base, ['500 16px InterWY']],
       ['tr', base, ['500 16px InterWY']],
-      ['en', `${base}-intl`, ['500 16px Figtree']],
-      ['tr', `${base}-intl`, ['500 16px Figtree']],
+      ['en', `${base}-intl`, ['500 16px FigtreeWY']],
+      ['tr', `${base}-intl`, ['500 16px FigtreeWY']],
       ['fa', `${base}-intl`, PERSIAN],
       ['fa', base, PERSIAN],
     ])(`${base}: %s / %s`, async (locale, templateId, expected) => {

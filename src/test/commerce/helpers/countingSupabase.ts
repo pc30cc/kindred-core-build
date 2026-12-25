@@ -99,7 +99,8 @@ export function createCountingSupabase(seed: Record<string, Row[]> = {}) {
       upsert(p: Row | Row[]) { mode = 'insert'; payload = p; return builder; },
       update(p: Row) { mode = 'update'; payload = p; return builder; },
       delete() { mode = 'delete'; return builder; },
-      eq(c: string, v: unknown) { filters.push((r) => r[c] === v); return builder; },
+      // A jsonb column is compared with the document in the filter's text.
+      eq(c: string, v: unknown) { filters.push((r) => (r[c] && typeof r[c] === 'object' ? JSON.stringify(r[c]) : r[c]) === v); return builder; },
       neq(c: string, v: unknown) { filters.push((r) => r[c] !== v); return builder; },
       is(c: string, v: unknown) { filters.push((r) => (r[c] ?? null) === v); return builder; },
       in(c: string, vs: unknown[]) { filters.push((r) => vs.includes(r[c])); return builder; },
@@ -120,7 +121,16 @@ export function createCountingSupabase(seed: Record<string, Row[]> = {}) {
 
   const client = {
     from,
-    async rpc(fn: string) { bump(`rpc:${fn}`, 'rpc'); return { data: null, error: null }; },
+    async rpc(fn: string, args: Row = {}) {
+      bump(`rpc:${fn}`, 'rpc');
+      if (fn === 'patch_conversation_metadata') {
+        // Migration 057: a merge of the given keys into the row as it is now.
+        const row = (db.conversations ?? []).find((r) => r.id === args.p_conversation_id && (!args.p_workspace_id || r.workspace_id === args.p_workspace_id));
+        if (row) row.metadata = { ...((row.metadata as Row) ?? {}), ...(args.p_patch as Row) };
+        return { data: row?.metadata ?? null, error: null };
+      }
+      return { data: null, error: null };
+    },
   };
 
   return {

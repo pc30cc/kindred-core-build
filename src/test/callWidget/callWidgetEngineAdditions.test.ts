@@ -280,10 +280,11 @@ describe('the engine round (E10–E16, E19, E20)', () => {
       expect(c.state).toBe('online_available');
     });
 
-    it('an operator who joins (or a reconnect) while it is refused keeps the microphone screen and its retry; the ring stops', async () => {
+    it('an operator who joins (or a reconnect) while it is refused keeps the microphone screen and its retry, without a ring', async () => {
       const { m, c, room } = await liveCall({}, { liveKit: { micDenials: 1, present: [] } });
       expect(c.connectStatus).toBe('microphone_permission_denied');
-      expect(m.context().audio.isActive()).toBe(true);
+      // The resumed call's ring ended with the refusal (callWidgetMedia.test.ts), as a new call has none here.
+      expect(m.context().audio.isActive()).toBe(false);
       room.join('op-a');
       expect(c.connectStatus).toBe('microphone_permission_denied');
       expect(m.screenId()).toBe('mic');

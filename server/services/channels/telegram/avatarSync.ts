@@ -20,15 +20,15 @@ import { getServiceClient } from '../../../supabase.js';
 import { redactToken } from '../../../../shared/channels/redact.js';
 import { botProvider } from '../../../../shared/channels/botProviders.js';
 import { publishOperatorEvent } from '../../realtime/publish.js';
-import { mayTakeMessengerName, messengerName, type NamedByMessenger } from '../customerName.js';
+import { isBareName, mayTakeMessengerName, messengerName, type NamedByMessenger } from '../customerName.js';
 import { isContactBeingFetched, requestProviderOperation } from '../operations.js';
 import { MAX_AVATAR_BYTES } from './mediaIngest.js';
 import { sanitizeText } from './normalize.js';
 
 /** Re-check the photo at most once per period — Telegram avatars rarely change. */
 const REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
-/** A photo that could not be fetched or kept, and a name nobody could tell. */
-const TRY_AGAIN_AFTER_MS = 60 * 60 * 1000;
+/** A lookup that failed is asked again with a later message, not with each one. */
+const RETRY_AFTER_MS = 30 * 60 * 1000;
 
 export type TelegramAvatarSyncInput = {
   /** Bot provider that owns the account (telegram | bale). */
@@ -40,9 +40,9 @@ export type TelegramAvatarSyncInput = {
 };
 
 /** Never asked, or not for a while. A customer without a photo is not asked for one with every message. */
-function isDue(checkedAt: unknown): boolean {
+function isDue(checkedAt: unknown, afterMs = REFRESH_AFTER_MS): boolean {
   const at = typeof checkedAt === 'string' ? Date.parse(checkedAt) : NaN;
-  return !Number.isFinite(at) || Date.now() - at > REFRESH_AFTER_MS;
+  return !Number.isFinite(at) || Date.now() - at > afterMs;
 }
 
 export async function syncTelegramContactAvatar(
@@ -54,11 +54,12 @@ export async function syncTelegramContactAvatar(
   try {
     const provider = input.provider || 'telegram';
     const { supportsUserProfilePhotos, messagesNameSender } = botProvider(provider);
+    // WhatsApp gives no photos and says the name itself: there is nothing to look up.
     if (!supportsUserProfilePhotos && messagesNameSender) return;
     const sb = getServiceClient(config);
     const { data: contact } = await sb
       .from('contacts')
-      .select('id, metadata')
+      .select('id, name, metadata')
       .eq('id', input.contactId)
       // Same ownership scoping as the write side (mediaIngest.persistContactAvatar):
       // the decision to queue a fetch for this contact is made only for the
@@ -66,9 +67,11 @@ export async function syncTelegramContactAvatar(
       .eq('workspace_id', input.workspaceId)
       .maybeSingle();
     if (!contact) return;
-    const known = (contact as { metadata: Record<string, unknown> | null }).metadata ?? {};
-    const photoIsDue = supportsUserProfilePhotos && isDue(known.avatar_synced_at);
-    const nameIsDue = !messagesNameSender && isDue(known.channel_profile_at);
+    const { name, metadata } = contact as { name: string | null; metadata: Record<string, unknown> | null };
+    const photoIsDue = supportsUserProfilePhotos && isDue(metadata?.avatar_synced_at) && isDue(metadata?.avatar_failed_at, RETRY_AFTER_MS);
+    // With the photo comes the name; on its own it is asked for only while there is none.
+    const nameIsDue = !messagesNameSender && isBareName(name, input.telegramUserId) &&
+      isDue(metadata?.channel_profile_at) && isDue(metadata?.channel_profile_failed_at, RETRY_AFTER_MS);
     if (!photoIsDue && !nameIsDue) return;
     if (await isContactBeingFetched(config, input.contactId)) return;
 
@@ -86,7 +89,8 @@ export async function syncTelegramContactAvatar(
       maxAttempts: 2,
     });
   } catch (err) {
-    // A queue problem must never disturb message processing.
+    // An avatar op of this contact still in flight (unique index) or a queue
+    // problem must never disturb message processing.
     console.warn(
       '[telegram-avatar] sync skipped:',
       redactToken(err instanceof Error ? err.message : String(err)),
@@ -101,12 +105,12 @@ export async function syncTelegramContactAvatar(
 export async function markAvatarChecked(config: ServerConfig, contactId: string): Promise<void> {
   try {
     const sb = getServiceClient(config);
-    const { data: contact } = await sb.from('contacts').select('metadata').eq('id', contactId).maybeSingle();
+    const { data: contact, error } = await sb.from('contacts').select('metadata').eq('id', contactId).maybeSingle();
+    // The whole column is written: never from a row that was not read.
+    if (error || !contact) return;
     await sb
       .from('contacts')
-      .update({
-        metadata: { ...((contact?.metadata) || {}), avatar_synced_at: new Date().toISOString() },
-      })
+      .update({ metadata: { ...(contact.metadata || {}), avatar_synced_at: new Date().toISOString() } })
       .eq('id', contactId);
   } catch {
     /* best effort */
@@ -115,7 +119,8 @@ export async function markAvatarChecked(config: ServerConfig, contactId: string)
 
 /**
  * After the provider was asked, whatever came of it: what is still missing is
- * asked for again in an hour, not with the customer's next message.
+ * asked for again after RETRY_AFTER_MS, not with the customer's next message.
+ * It is noted as missing, never as looked up.
  */
 export async function postponeProfileFetch(
   config: ServerConfig,
@@ -123,18 +128,18 @@ export async function postponeProfileFetch(
 ): Promise<void> {
   try {
     const contacts = () => getServiceClient(config).from('contacts');
-    const { data } = await contacts().select('metadata').eq('id', input.contactId).eq('workspace_id', input.workspaceId).maybeSingle();
-    if (!data) return;
+    const { data, error } = await contacts().select('metadata').eq('id', input.contactId).eq('workspace_id', input.workspaceId).maybeSingle();
+    if (error || !data) return;
     const known = (data as { metadata: Record<string, unknown> | null }).metadata ?? {};
     const { supportsUserProfilePhotos, messagesNameSender } = botProvider(input.provider);
     const missing = [
-      ...(supportsUserProfilePhotos ? ['avatar_synced_at'] : []),
-      ...(messagesNameSender ? [] : ['channel_profile_at']),
-    ].filter((mark) => isDue(known[mark]));
+      ...(supportsUserProfilePhotos && isDue(known.avatar_synced_at) ? ['avatar_failed_at'] : []),
+      ...(!messagesNameSender && isDue(known.channel_profile_at) ? ['channel_profile_failed_at'] : []),
+    ];
     if (!missing.length) return;
-    const dueInAnHour = new Date(Date.now() - REFRESH_AFTER_MS + TRY_AGAIN_AFTER_MS).toISOString();
+    const now = new Date().toISOString();
     await contacts()
-      .update({ metadata: { ...known, ...Object.fromEntries(missing.map((mark) => [mark, dueInAnHour])) } })
+      .update({ metadata: { ...known, ...Object.fromEntries(missing.map((mark) => [mark, now])) } })
       .eq('id', input.contactId)
       .eq('workspace_id', input.workspaceId);
   } catch {
@@ -158,16 +163,18 @@ export async function applyMessengerProfile(
       .eq('id', input.contactId)
       .eq('workspace_id', input.workspaceId)
       .maybeSingle();
-    if (!data) return;
-    const contact = data as NamedByMessenger & { id: string };
+    const contact = data as (NamedByMessenger & { id: string }) | null;
+    const userId = contact?.metadata?.channel_user_id;
+    // Without the messenger's id the contact was made anonymous meanwhile.
+    if (!contact || !userId) return;
     const name = sanitizeText(input.name, 120) || null;
-    const username = sanitizeText(input.username, 120) || null;
+    const username = sanitizeText(input.username, 120)?.replace(/^@+/, '') || null;
     const nextName = messengerName(name, username);
-    // Nobody could tell: asked again in an hour (postponeProfileFetch).
+    // Nobody could tell: asked again after a while (postponeProfileFetch).
     if (!nextName) return;
-    const renamed = mayTakeMessengerName(contact, nextName, null);
+    const renamed = mayTakeMessengerName(contact, nextName, String(userId));
 
-    const { error } = await sb
+    const update = sb
       .from('contacts')
       .update({
         ...(renamed ? { name: nextName } : {}),
@@ -180,7 +187,9 @@ export async function applyMessengerProfile(
       })
       .eq('id', contact.id)
       .eq('workspace_id', input.workspaceId);
-    if (error || !renamed) return;
+    // Only over the name that was read: one the team wrote meanwhile stays.
+    const { data: saved, error } = await (contact.name === null ? update.is('name', null) : update.eq('name', contact.name)).select('id');
+    if (error || !saved?.length || !renamed) return;
 
     await publishOperatorEvent(config, {
       kind: 'contact_updated', workspace_id: input.workspaceId, conversation_id: '', contact_id: contact.id,

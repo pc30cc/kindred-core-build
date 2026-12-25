@@ -28,7 +28,7 @@ type AlertRuleKind =
   | 'process_ratio'
   | 'combined';
 
-interface AlertRuleRow {
+export interface AlertRuleRow {
   id: string;
   slug: string;
   kind: AlertRuleKind;
@@ -178,11 +178,10 @@ function evaluateCombinedRule(rule: AlertRuleRow, openIndex: OpenAlertIndex): Ru
 /**
  * The single batched read that feeds a whole evaluation pass.
  *
- * Deliberately NOT filtered to the enabled rule ids: a combined rule may name
- * a subrule that has since been disabled but still holds an open incident,
- * and the old per-slug query would have counted it. Filtering here would
- * silently change that. The open set is self-limiting — at most one
- * meaningful open incident per rule — so reading all of it stays cheap.
+ * Deliberately NOT filtered to the enabled rule ids: an incident of a rule
+ * that has been switched off since is what the pass ends first. The open set
+ * is self-limiting — at most one meaningful open incident per rule — so
+ * reading all of it stays cheap.
  */
 async function loadOpenAlertIndex(sb: ReturnType<typeof getServiceClient>): Promise<OpenAlertIndex> {
   const { data, error } = await sb
@@ -223,16 +222,19 @@ async function loadOpenAlertIndex(sb: ReturnType<typeof getServiceClient>): Prom
  *                carrying the opening snapshot of metric/threshold/sample.
  *   • UPDATE   — the severity of an open incident genuinely changes; the
  *                transition is appended to details.transitions.
- *   • UPDATE   — the incident resolves (after CLEAR_STREAK clear cycles),
- *                recording the final metric value.
+ *   • UPDATE   — the incident resolves (after CLEAR_STREAK clear cycles, or
+ *                at once when its rule or alerting is switched off), recording
+ *                the final metric value. `state` says that it is over; its
+ *                severity stays what it was, which is what is counted later.
  *
  * While an incident stays open at the same severity NOTHING is written —
  * no periodic metric_value / sample_size refresh. The live/current value for
  * the Super Admin panel comes from the Live Monitoring collector read path,
  * not from re-writing this table every cycle.
  *
- * Webhook delivery columns are written only by the dispatcher, and only when
- * an attempt actually happened or the delivery status actually changed.
+ * Webhook delivery columns are written by the dispatcher, and only when an
+ * attempt actually happened or the delivery status actually changed. Here only
+ * a transition writes them: it asks for a delivery of its own.
  *
  * State is a Map keyed by rule id, so it is bounded by the number of rules.
  * A restart simply re-earns the streaks; it never loses an incident, which
@@ -271,6 +273,50 @@ export function __setAlertFlapTuningForTests(t: { open?: number; clear?: number;
   // "still breaching" writes no longer exist at all.
 }
 
+
+/**
+ * What a transition of an incident writes to its delivery columns: it is a
+ * message of its own, and the attempts of the one before it are not its.
+ */
+const NEW_WEBHOOK_DELIVERY = { webhook_status: 'pending', webhook_attempts: 0, webhook_last_attempt_at: null };
+
+/** Ends an open incident; `last` is its final reading, or why it ended without one. */
+async function resolveAlert(
+  sb: ReturnType<typeof getServiceClient>,
+  open: OpenAlertEventRow,
+  ruleSlug: string | null,
+  last: { metric_value: number; sample_size: number | null } | { reason: 'rule_disabled' },
+  now: Date,
+): Promise<void> {
+  const at = now.toISOString();
+  const { error } = await sb
+    .from('alert_events')
+    .update({
+      state: 'resolved',
+      resolved_at: at,
+      ...('reason' in last ? {} : last),
+      details: { ...(open.details && typeof open.details === 'object' ? open.details : {}), resolved: { at, ...last } },
+      ...NEW_WEBHOOK_DELIVERY,
+    })
+    .eq('id', open.id);
+  if (error) {
+    throw new Error(`alertEvaluator: failed to resolve alert for rule "${ruleSlug}" (alert ${open.id}): ${error.message}`);
+  }
+}
+
+/**
+ * Ends every open incident once alerting is switched off: no pass looks at
+ * them any more, and an open critical alert keeps the platform in degraded
+ * mode. Nothing is sent about it, now or when alerting is on again.
+ */
+export async function resolveAlertsWhileOff(config: ServerConfig): Promise<void> {
+  const { error } = await getServiceClient(config)
+    .from('alert_events')
+    .update({ state: 'resolved', resolved_at: new Date().toISOString(), webhook_status: 'disabled' })
+    .eq('state', 'open');
+  if (error) throw new Error(error.message);
+  flapState.clear();
+}
 
 async function applyRuleResult(
   sb: ReturnType<typeof getServiceClient>,
@@ -345,7 +391,7 @@ async function applyRuleResult(
       // Severity escalation/de-escalation updates the SAME incident and
       // records a snapshot of the transition for the audit trail.
       const baseDetails = (open.details && typeof open.details === 'object' ? open.details : {}) as Record<string, unknown>;
-      const priorTransitions = Array.isArray((baseDetails as any).transitions) ? ((baseDetails as any).transitions as unknown[]) : [];
+      const priorTransitions = Array.isArray(baseDetails.transitions) ? (baseDetails.transitions as unknown[]) : [];
       const severityDetails = {
         ...baseDetails,
         transitions: [
@@ -368,7 +414,7 @@ async function applyRuleResult(
           threshold_value: result.threshold,
           sample_size: result.sample,
           details: severityDetails,
-          webhook_status: 'pending',
+          ...NEW_WEBHOOK_DELIVERY,
         })
         .eq('id', open.id);
       if (severityError) {
@@ -401,29 +447,7 @@ async function applyRuleResult(
     flap.clear += 1;
     // Hysteresis: a single clear sample is not a recovery.
     if (flap.clear < CLEAR_STREAK) return false;
-    const baseDetails = (open.details && typeof open.details === 'object' ? open.details : {}) as Record<string, unknown>;
-    const { error: resolveError } = await sb
-      .from('alert_events')
-      .update({
-        state: 'resolved',
-        severity: 'resolved',
-        resolved_at: now.toISOString(),
-        metric_value: result.value,
-        sample_size: result.sample,
-        details: {
-          ...baseDetails,
-          resolved: {
-            at: now.toISOString(),
-            metric_value: result.value,
-            sample_size: result.sample,
-          },
-        },
-        webhook_status: 'pending',
-      })
-      .eq('id', open.id);
-    if (resolveError) {
-      throw new Error(`alertEvaluator: failed to resolve alert for rule "${rule.slug}" (alert ${open.id}): ${resolveError.message}`);
-    }
+    await resolveAlert(sb, open, rule.slug, { metric_value: result.value, sample_size: result.sample }, now);
     // No longer open: a combined rule running later this pass must stop
     // counting it, exactly as a re-query of the table would have.
     openIndex.delete(rule.id);
@@ -452,9 +476,9 @@ export async function evaluateAlertRulesInMemory(config: ServerConfig): Promise<
   if (settingsError) {
     console.error('[alertEvaluator] failed to read perf_memory_budget_mb, using default budget:', settingsError.message);
   }
-  const budgetBytes = (Number((settingsRow as any)?.perf_memory_budget_mb) || 512) * 1024 * 1024;
+  const budgetBytes = (Number(settingsRow?.perf_memory_budget_mb) || 512) * 1024 * 1024;
 
-  const { data: rules, error: rulesError } = await sb.from('alert_rules').select('*').eq('enabled', true);
+  const { data: rules, error: rulesError } = await sb.from('alert_rules').select('*');
   if (rulesError) throw new Error(rulesError.message);
 
   let evaluated = 0;
@@ -467,13 +491,24 @@ export async function evaluateAlertRulesInMemory(config: ServerConfig): Promise<
   // have been written this tick would read last tick's stale state instead
   // of the current one. Splitting into two ordered passes makes the result
   // independent of row order without needing a dependency graph.
-  const allRules = (rules || []) as AlertRuleRow[];
+  const allRules = ((rules || []) as AlertRuleRow[]).filter((r) => r.enabled);
   const orderedRules = [...allRules.filter((r) => r.kind !== 'combined'), ...allRules.filter((r) => r.kind === 'combined')];
 
   // One read of the open-incident set for the entire pass, mutated in place as
   // rules open, escalate and resolve. This is what keeps a cycle at a constant
   // number of queries instead of one per rule.
   const openIndex = await loadOpenAlertIndex(sb);
+
+  // A rule that was switched off is not evaluated any more, so its incident
+  // would never clear: it ends with the switch.
+  for (const rule of (rules || []) as AlertRuleRow[]) {
+    const open = rule.enabled ? undefined : openIndex.get(rule.id);
+    if (!open) continue;
+    await resolveAlert(sb, open, rule.slug, { reason: 'rule_disabled' }, now);
+    openIndex.delete(rule.id);
+    flapState.delete(rule.id);
+    stateChanges += 1;
+  }
 
   for (const rule of orderedRules) {
     evaluated += 1;

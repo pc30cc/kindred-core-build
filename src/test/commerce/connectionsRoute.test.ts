@@ -166,6 +166,15 @@ describe('POST …/test (Check connection)', () => {
   });
 });
 
+describe('a new key means pairing again', () => {
+  it('the route says so and leaves the store as it is', async () => {
+    const res = await request(app()).post(`${BASE}/woo-a/rotate`);
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'repair_required' });
+    expect(db.ops).toEqual([]);
+  });
+});
+
 describe('POST …/sync (Sync now)', () => {
   it('is refused for WHMCS and still works for WooCommerce', async () => {
     const whmcs = await request(app()).post(`${BASE}/whmcs-d/sync`);
@@ -302,6 +311,7 @@ describe('what the owner may set', () => {
   });
 
   it('a store’s key cannot be replaced from here: nothing on its side would take the new one', async () => {
-    expect((await request(app()).post(`${BASE}/woo-a/rotate`)).status).toBe(404);
+    expect((await request(app()).post(`${BASE}/woo-a/rotate`)).status).toBe(409);
+    expect(db.ops.filter((op) => op.verb !== 'select')).toEqual([]);
   });
 });

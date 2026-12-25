@@ -18,6 +18,8 @@
  *
  * conversation_list_summaries() reads every row from its own conversation;
  * the route uses it and falls back to the old window without it (PGRST202).
+ * Since 438b the preview is not a line about routing (window and function
+ * alike), and it names a channel message's file.
  * Its needs_reply / waiting_since agree with needsReply.ts on generated
  * fixtures; it is EXECUTE for service_role only; another workspace's ids
  * give nothing; a read past DATABASE_MAX_ROWS is paged.
@@ -270,7 +272,67 @@ suite('303 — every Inbox row\'s summary is its own conversation\'s (real Postg
     }
   });
 
-  it('another workspace\'s ids give nothing; EXECUTE is service_role\'s only; a second run of 303 changes nothing', async () => {
+  it('the preview: no queue line, no assignment line over the visitor\'s words, the same from the window and the function', async () => {
+    const line = (kind: string) => ({ sender: 'system', body: kind, metadata: { kind } as Row });
+    const said = (sender: string, body: string) => ({ sender, body, metadata: {} as Row });
+    const cases: Array<{ msgs: Array<{ sender: string; body: string; metadata: Row }>; want: string; status?: string }> = [
+      { msgs: [said('contact', 'question'), line('routing_in_queue')], want: 'question' },
+      { msgs: [said('contact', 'question'), line('routing_no_agent_available'), line('routing_in_queue')], want: 'question' },
+      { msgs: [said('contact', 'q'), said('agent', 'answer'), line('routing_in_queue')], want: 'answer' },
+      { msgs: [said('contact', 'q'), said('ai', 'a colleague will help'), line('routing_in_queue')], want: 'a colleague will help' },
+      // Who has it: not over an unanswered question, whatever the status.
+      { msgs: [said('contact', 'question'), line('routing_agent_joined')], want: 'question' },
+      { msgs: [said('contact', 'question'), line('routing_agent_joined'), line('conversation_transferred')], want: 'question' },
+      { msgs: [said('contact', 'question'), line('conversation_unassigned')], want: 'question', status: 'pending' },
+      { msgs: [said('contact', 'q'), said('agent', 'answer'), line('conversation_transferred')], want: 'conversation_transferred' },
+      // The other lines as before.
+      { msgs: [said('contact', 'q'), line('conversation_closed')], want: 'conversation_closed', status: 'closed' },
+      { msgs: [said('contact', 'q'), line('call_ended'), line('routing_in_queue')], want: 'call_ended' },
+      { msgs: [line('routing_no_agent_available'), line('routing_in_queue')], want: 'routing_in_queue' },
+      { msgs: [line('routing_agent_joined')], want: 'routing_agent_joined' },
+    ];
+    const ids: string[] = [];
+    for (const c of cases) {
+      const id = await conversation({ status: c.status });
+      for (const [i, m] of c.msgs.entries()) await message(id, { ...m, senderId: m.sender === 'agent' ? a : null, secsAgo: 100 - i });
+      ids.push(id);
+    }
+    const config = (await import('../../../server/config.js')).loadConfig();
+    const { getServiceClient } = await import('../../../server/supabase.js');
+    const { readListSummaries, readListSummariesFromFunction } = await import('../../../server/services/conversationListSummaries.js');
+    const window = await readListSummaries(getServiceClient(config), ws, ids, 'en' as never);
+    const fn = await readListSummariesFromFunction(getServiceClient(config), ws, ids, 'en' as never);
+    expect([window.source, fn?.source]).toEqual(['window', 'rpc']);
+    const name = (p?: { system_kind?: string | null; body: string }) => p?.system_kind || p?.body;
+    expect(ids.map((id) => name(window.lastByConv[id]))).toEqual(cases.map((c) => c.want));
+    expect(ids.map((id) => name(fn?.lastByConv[id]))).toEqual(cases.map((c) => c.want));
+    expect(fn?.lastByConv).toEqual(window.lastByConv);
+    expect(fn?.unreadByConv).toEqual(window.unreadByConv);
+  });
+
+  it('the preview names a channel message\'s file, stored or on its way, and tells one that did not come', async () => {
+    const stored = randomUUID();
+    const list3: Array<[Row, string | null, string | null]> = [
+      [{ attachments: [{ fileId: 'f', kind: 'photo', status: 'stored', attachmentId: stored }] }, stored, 'image'],
+      [{ attachments: [{ fileId: 'f', kind: 'voice', status: 'pending' }] }, null, 'audio'],
+      [{ attachments: [{ fileId: 'f', kind: 'document', status: 'failed', error: 'x' }] }, null, null],
+      [{}, null, null],
+    ];
+    const ids: string[] = [];
+    for (const [metadata] of list3) {
+      const id = await conversation();
+      await message(id, { body: '', secsAgo: 10, metadata });
+      ids.push(id);
+    }
+    // The row the panel and the apps read; a file no stored row names keeps the message's own kind.
+    const rows = await list(owner, '&scope=all');
+    expect(ids.map((id) => { const l = rows[id].last_message as Row; return [l.attachment_id, l.attachment_kind]; }))
+      .toEqual(list3.map(([, id, kind]) => [id, kind]));
+    expect(ids.map((id) => ((rows[id].last_message as Row).missing_files as Row[] | undefined)?.map((file) => file.reason)))
+      .toEqual([undefined, undefined, ['fetch'], undefined]);
+  });
+
+  it('another workspace\'s ids give nothing; EXECUTE is service_role\'s only; a second run of it (438b) changes nothing', async () => {
     const mine = await conversation();
     await message(mine, { body: 'mine', secsAgo: 10 });
     const theirs = await conversation({ workspace: other });
@@ -285,7 +347,7 @@ suite('303 — every Inbox row\'s summary is its own conversation\'s (real Postg
 
     const { readFileSync } = await import('node:fs');
     const { applyMigrationSql } = await import('./pgMigrationChain');
-    await applyMigrationSql(chain.db, readFileSync('database/migrations/303_conversation_list_summaries.sql', 'utf8'));
+    await applyMigrationSql(chain.db, readFileSync('database/migrations/438b_conversation_list_preview.sql', 'utf8'));
     expect(await q(`SELECT conversation_id, last_body FROM public.conversation_list_summaries($1, $2::uuid[])`, [ws, [mine]]))
       .toEqual([{ conversation_id: mine, last_body: 'mine' }]);
   });

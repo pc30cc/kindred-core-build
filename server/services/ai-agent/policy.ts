@@ -1,65 +1,7 @@
 /**
- * AI Agent — decision policy. Pure functions, no IO.
+ * AI Agent — the check of a finished reply. Pure functions, no IO. (Whether
+ * a turn is answered at all: answerStrategy.ts and runtimePolicy.ts.)
  */
-import type { AgentSettings } from './settings.js';
-import type { RetrievedSource } from './retrieval.js';
-import { resolveHumanRequestSignal } from './humanRequest.js';
-import { decideHandoff, resolveHandoffPolicy, resolveMaxAssistAttempts } from './handoffPolicy.js';
-
-export type DecisionAction = 'answer' | 'handoff' | 'no_answer' | 'blocked';
-
-export interface DecisionInput {
-  settings: AgentSettings;
-  question: string;
-  sources: RetrievedSource[];
-}
-
-export interface Decision {
-  action: DecisionAction;
-  reason?: string;
-  confidence: number;
-  topScore: number;
-}
-
-/**
- * Explicit human request. Delegates to the canonical intent resolver — raw
- * substring matching over generic keyword lists caused false handoffs on
- * ordinary questions that merely mention "پشتیبان" / "agent".
- */
-export function isHumanRequest(text: string, keywords: string[]): boolean {
-  return resolveHumanRequestSignal({ text, configuredKeywords: keywords || [] }).explicit;
-}
-
-export function decide({ settings, question, sources }: DecisionInput): Decision {
-  const topScore = sources[0]?.score || 0;
-  // crude confidence proxy in [0,1]
-  const confidence = Math.min(1, topScore);
-
-  // A request for a person, as the runtime decides a conversation's first
-  // one (handoffPolicy.ts): 'immediate' hands over; 'assist_first' and
-  // 'adaptive' make one attempt instead, unless the visitor rejects the AI
-  // or no attempt is allowed. A preview has no conversation memory.
-  if (settings.handoff_on_human_request && isHumanRequest(question, settings.handoff_keywords)) {
-    const first = decideHandoff({
-      policy: resolveHandoffPolicy(settings),
-      explicitHumanRequest: true,
-      visitorText: question,
-      memory: { handoffRequestCount: 0, assistAttemptCount: 0, resolutionAttempts: [], failedResources: [] },
-      maxAssistAttempts: resolveMaxAssistAttempts(settings),
-    });
-    if (first.kind === 'handoff') return { action: 'handoff', reason: 'human_request', confidence, topScore };
-  }
-  if (sources.length === 0) {
-    if (settings.answer_only_from_kb || settings.handoff_when_no_kb_match) {
-      return { action: 'handoff', reason: 'no_kb_match', confidence, topScore };
-    }
-    return { action: 'no_answer', reason: 'no_sources', confidence, topScore };
-  }
-  if (settings.handoff_on_low_confidence && confidence < settings.confidence_threshold) {
-    return { action: 'handoff', reason: 'low_confidence', confidence, topScore };
-  }
-  return { action: 'answer', confidence, topScore };
-}
 
 /**
  * Multilingual "the model gave up" detector. The English-only version let
@@ -89,6 +31,30 @@ const UNSURE_PATTERNS: RegExp[] = [
 ];
 
 /**
+ * A reply that says it has no (confirmed) information, in the words the
+ * prompt asks for (prompt.ts, the unverified directive). Wider than
+ * UNSURE_PATTERNS, which send a visitor's turn to a person: these only tell
+ * the test tools what a reply was. Blanks and half-spaces are one blank here.
+ */
+const NO_INFORMATION_PATTERNS: RegExp[] = [
+  // English
+  /\b(?:i|we)\b[^.!?\n]{0,30}\b(?:don['’]?t|do not|can['’]?t|cannot|couldn['’]?t|could not|unable to|not able to) (?:\w+ ){0,2}(?:(?:have|find|see|locate|provide)\b[^.!?\n]{0,60}\b(?:information|info|details?|data|answers?)|confirm|verify|know)\b/i,
+  /\b(?:there(?:['’]s| is| are)|have|has) no (?:\w+ ){0,2}(?:information|info|details?|data)\b(?! (?:is |are )?(?:needed|required|necessary)\b)/i,
+  // Persian
+  /(?<!\p{L})(?:اطلاع|جزئیات|پاسخ|داده)(?: ?(?:ات|ای|ها|ی))*(?!\p{L})[^.!؟?\n]{0,80}(?<!\p{L})(?:ندار(?:م|یم)|وجود ندارد|(?:در دسترس|موجود) (?:نیست|ندار(?:م|یم))|(?:پیدا|یافت) (?:نشد|نکرد(?:م|یم))|نیافت(?:م|یم))(?!\p{L})/u,
+  /نمی ?توان(?:م|یم)[^.!؟?\n]{0,40}(?:تأیید|تایید|تائید)/,
+  /نمی ?دانیم/,
+  // Turkish
+  /(?<!\p{L})(?:bilgi|detay|veri|yanıt|cevap|cevab)\p{L}*[^.,!?\n]{0,60}(?<!\p{L})(?:yok(?:tur)?|bulunmuyor|bulunmamaktadır|mevcut değil(?:dir)?|bulamadı[mk]|sahip değil(?:im|iz)|veremiyor(?:um|uz))(?!\p{L})/iu,
+  /(?<!\p{L})(?:(?:doğrulayam|onaylayam)ıyor|(?:teyit edem|bilem)iyor|bilmiyor)(?:um|uz)(?!\p{L})/iu,
+];
+
+export function saysNoInformation(reply: string | null | undefined): boolean {
+  const wording = String(reply ?? '').replace(/[\s\u200c]+/g, ' ').trim();
+  return UNSURE_PATTERNS.some((re) => re.test(wording)) || NO_INFORMATION_PATTERNS.some((re) => re.test(wording));
+}
+
+/**
  * Strategy-aware post-validation (vNext §32).
  *
  * Honest uncertainty is the CORRECT answer when nothing verified was
@@ -114,7 +80,9 @@ export function postValidateAnswer(
   if (!answer || answer.trim().length < 2) return { ok: false, reason: 'empty' };
   const text = answer.trim();
 
-  const unsure = UNSURE_PATTERNS.some((re) => re.test(text));
+  // The patterns allow blanks in several places: each run of them is one here.
+  const wording = text.replace(/\s+/g, ' ');
+  const unsure = UNSURE_PATTERNS.some((re) => re.test(wording));
   if (!unsure) return { ok: true };
 
   // Ungrounded turn: saying so is honest and allowed, unless the workspace

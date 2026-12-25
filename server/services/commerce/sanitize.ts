@@ -6,6 +6,8 @@
  * bounded, control characters removed.
  */
 
+import { stripAngles } from '../../../shared/markupScan.js';
+
 const MAX_TEXT_LENGTH = 600;
 
 // Control characters other than \t \n \r (which \s+ collapsing below handles).
@@ -21,8 +23,7 @@ const CONTROL_CHARS_RE = new RegExp(
 
 export function sanitizeCommerceText(input: unknown, maxLength = MAX_TEXT_LENGTH): string | null {
   if (typeof input !== 'string') return null;
-  const stripped = input
-    .replace(/<[^>]*>/g, ' ')
+  const stripped = stripAngles(input, ' ')
     .replace(CONTROL_CHARS_RE, '')
     .replace(/\s+/g, ' ')
     .trim();

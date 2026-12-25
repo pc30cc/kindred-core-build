@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { API_BASE } from '@/lib/api';
 import type { PricingGroup } from '../../shared/pricingGroup';
+import { SUBSCRIPTION_CHANGED, type AssignmentInterval } from '../../shared/planAssignment';
 
 async function plansFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -52,6 +53,9 @@ export interface SubscriptionRow {
   current_period_end?: string | null;
   trial_end?: string | null;
   cancel_at_period_end?: boolean | null;
+  billing_interval?: string | null;
+  /** What wrote the period: `{ source, change }` (admin list only). */
+  metadata?: Record<string, unknown> | null;
   billing_plans?: { id: string; name: string; slug: string } | null;
   /** The workspace (admin list only; null when it is gone, missing when the server could not read it). */
   workspace?: { id: string; name: string | null; slug: string | null; logo_url: string | null } | null;
@@ -141,14 +145,13 @@ export function useModuleAccess(workspaceId: string | undefined, moduleKey: stri
 // runs before any handler here).
 // ═══════════════════════════════════════════════════════════
 
+async function readAdminPlans(): Promise<PlanRow[]> {
+  const { plans } = await plansFetch<{ plans: PlanRow[] }>('/api/plans/admin/all');
+  return plans ?? [];
+}
+
 export function useAdminPlans() {
-  return useQuery({
-    queryKey: ['admin-plans'],
-    queryFn: async () => {
-      const { plans } = await plansFetch<{ plans: PlanRow[] }>('/api/plans/admin/all');
-      return plans ?? [];
-    },
-  });
+  return useQuery({ queryKey: ['admin-plans'], queryFn: readAdminPlans });
 }
 
 export function useCreatePlan() {
@@ -165,8 +168,14 @@ export function useCreatePlan() {
 export function useUpdatePlan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ planId, ...updates }: { planId: string } & PlanPayload) => {
-      const { id, created_at, ...clean } = updates;
+    /**
+     * `changesOver`: what of the plan is saved, asked with the plan as it is
+     * stored now: another admin may have saved it since the form was opened.
+     */
+    mutationFn: async ({ planId, changesOver, ...updates }: { planId: string; changesOver?: (stored: PlanRow | null) => PlanPayload } & PlanPayload) => {
+      const { id, created_at, ...clean } = changesOver
+        ? changesOver((await readAdminPlans()).find((plan) => plan.id === planId) ?? null)
+        : updates;
       const { plan } = await plansFetch<{ plan: PlanRow }>(`/api/plans/admin/${planId}`, {
         method: 'PUT',
         body: JSON.stringify(clean),
@@ -189,10 +198,13 @@ export function useDeletePlan() {
   });
 }
 
+/** Assign or revoke was refused: the workspace's subscription is no longer the one sent as `seen` (shared/planAssignment.ts). */
+export const isSubscriptionChanged = (e: unknown): boolean => e instanceof Error && e.message === SUBSCRIPTION_CHANGED;
+
 export function useAssignPlan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: { workspaceId: string; planId: string; status?: string; expiresAt?: string }) =>
+    mutationFn: (data: { workspaceId: string; planId: string; status?: string; expiresAt?: string; interval?: AssignmentInterval; seen?: string }) =>
       plansFetch<{ subscription: SubscriptionRow }>('/api/plans/admin/assign', {
         method: 'POST',
         body: JSON.stringify(data),
@@ -207,8 +219,8 @@ export function useAssignPlan() {
 export function useRevokePlan() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (workspaceId: string) =>
-      plansFetch('/api/plans/admin/revoke', { method: 'POST', body: JSON.stringify({ workspaceId }) }),
+    mutationFn: (data: { workspaceId: string; seen?: string }) =>
+      plansFetch('/api/plans/admin/revoke', { method: 'POST', body: JSON.stringify(data) }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['admin-subscriptions'] });
       qc.invalidateQueries({ queryKey: ['workspace-plan'] });
@@ -216,9 +228,11 @@ export function useRevokePlan() {
   });
 }
 
-export function useAdminSubscriptions() {
+/** Every workspace's subscription, whole; `enabled` false waits with the read. */
+export function useAdminSubscriptions({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ['admin-subscriptions'],
+    enabled,
     queryFn: async () => {
       const { subscriptions } = await plansFetch<{ subscriptions: SubscriptionRow[] }>('/api/plans/admin/subscriptions');
       return subscriptions ?? [];

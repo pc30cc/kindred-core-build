@@ -54,6 +54,7 @@ import {
   callErrorFromUnknown,
 } from '../services/calls/errorCodes.js';
 import { endCallSession } from '../services/calls/endSession.js';
+import { mustDb } from '../utils/mustDb.js';
 import {
   checkPlanConcurrencyCeiling,
   insertCallSessionWithinCeiling,
@@ -64,7 +65,8 @@ import { readVisitorCookie } from '../services/widget/visitorIdentity.js';
 
 /**
  * The plan refuses one more call (max_concurrent_calls, or a plan without
- * it): the widget's "calls are not available" answer, with what was hit.
+ * it): the widget's "calls are not available" answer, with what was hit and,
+ * the caller being a visitor, not the plan's numbers.
  */
 function planLimitBody(decision: PlanConcurrencyDecision) {
   return callErrorBody(
@@ -72,7 +74,7 @@ function planLimitBody(decision: PlanConcurrencyDecision) {
     decision.reason === 'plan_limit_reached'
       ? 'The plan\'s concurrent call limit is reached.'
       : 'Calls are not available on this plan right now.',
-    { details: { kind: decision.reason, limit: decision.limit, used: decision.used } },
+    { details: { kind: decision.reason } },
   );
 }
 
@@ -162,9 +164,11 @@ widgetCallInvitationsRouter.post(
     if (!result.ok) {
       return res.status(409).json({ error: result.reason || 'decline_failed' });
     }
+    // As the visitor's card shows it: the row also says whose invitation it is.
+    const inv = result.invitation;
     return res.json({
-      invitation: result.invitation,
-      status: result.invitation?.status,
+      invitation: inv ? { id: inv.id, status: inv.status, channel: inv.channel, expires_at: inv.expires_at } : undefined,
+      status: inv?.status,
     });
   },
 );
@@ -373,6 +377,12 @@ widgetCallInvitationsRouter.post(
           maxParticipants: cp.max_participants,
           recordingEnabled: false,
         });
+        // Stored on the call, or nobody else could join it (the operator's
+        // token is for the room the call names).
+        await mustDb(
+          await sb.from('call_sessions').update({ provider_room_id: room.providerRoomId }).eq('id', inserted.id),
+          'call_sessions.update:join.room',
+        );
       } catch (roomErr) {
         await giveBack();
         const mapped = callErrorFromUnknown(roomErr, {
@@ -382,11 +392,6 @@ widgetCallInvitationsRouter.post(
         });
         return res.status(mapped.status).json(mapped.body);
       }
-      await sb
-        .from('call_sessions')
-        .update({ provider_room_id: room.providerRoomId })
-        .eq('id', inserted.id);
-
       // Resolve visitor identity for token (same shape as /visitor-token).
       let visitorIdentity = 'visitor:' + invitation.conversation_id;
       try {

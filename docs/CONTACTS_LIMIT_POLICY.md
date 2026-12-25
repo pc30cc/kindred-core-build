@@ -28,6 +28,11 @@ moves the create/import boundary into Express:
   `enforceMaxContactsCreate` (single) and `assertContactsBatchFits`
   (bulk all-or-nothing). It is the only import seam between the route
   and the cap, so a single canonical check governs both flows.
+- **Requests that arrive together**: both flows write through
+  `insertContactsWithinLimit`, which counts again and inserts in one step
+  under a lock per workspace (`insert_within_plan_limit`, migration 394;
+  knowledge base articles use it too). One that finds the plan filled
+  meanwhile answers the same 403 as the check.
 - **Resolver**: `resolveMaxContacts` in
   `server/services/billing/usageResolvers.ts` performs a live
   `count(*)` on `public.contacts` scoped by `workspace_id`. No counter
@@ -44,10 +49,19 @@ moves the create/import boundary into Express:
 - **UI migration**: `useCreateContact` / `useBulkCreateContacts` in
   `src/hooks/useContacts.ts` now call the new Express endpoints via
   `src/lib/contacts-api.ts`. The component surface is unchanged.
-- **Bulk semantics**: all-or-nothing. If `current + batchSize > limit`
-  the entire batch is rejected with
+- **Bulk semantics**: all-or-nothing on the limit. The people the
+  workspace already has (same email or phone, compared as the unique
+  indexes on `contacts` compare them) and repeats inside the file are left
+  out first; they consume nothing and are only counted. Then, if
+  `current + new contacts > limit`, the entire batch is rejected with
   `{ error: 'limit_exceeded', limit, used, requested, inserted: 0 }`
-  and zero rows are inserted. Matches the documented policy.
+  (`requested` = the new contacts) and zero rows are inserted. A success
+  answers `{ ok, inserted, skipped_duplicates }`.
+- **One spelling**: create, import and edit store an email in lower case
+  and one plain phone number as its digits and `+`
+  (`server/services/contactIdentifiers.ts`), as the widget and the store
+  sign-ins do. An email or phone another contact of the workspace has is
+  answered 409 `{ error: 'contact_exists', field: 'email' | 'phone' }`.
 
 ### What remains direct PostgREST
 

@@ -55,9 +55,10 @@ export interface AvailabilityResponse {
  * `locale` and the browser's zone let the server pick a sensible default
  * timezone for operators who have never saved one: in the Iranian edition by
  * locale (fa → Asia/Tehran, tr → Europe/Istanbul, else UTC); in the
- * International edition the browser's zone, else UTC.
+ * International edition the browser's zone, else UTC. A save sends them too:
+ * the change that starts the schedule stores the zone the page showed.
  */
-export function fetchAvailability(locale?: string) {
+function zoneQuery(locale?: string): string {
   const params = new URLSearchParams();
   if (locale) params.set('locale', locale);
   let tz = '';
@@ -68,13 +69,19 @@ export function fetchAvailability(locale?: string) {
   }
   if (locale && tz) params.set('tz', tz);
   const qs = params.toString();
-  return request<AvailabilityResponse>(`/api/availability${qs ? `?${qs}` : ''}`);
+  return qs ? `?${qs}` : '';
 }
 
-export function updateAvailability(updates: Partial<AvailabilityPrefs>) {
-  return request<AvailabilityResponse>('/api/availability', {
+export function fetchAvailability(locale?: string) {
+  return request<AvailabilityResponse>(`/api/availability${zoneQuery(locale)}`);
+}
+
+/** A keepalive request (a week of hours, far below the browsers' 64 KiB): one sent as the tab closes still arrives. */
+export function updateAvailability(updates: Partial<AvailabilityPrefs>, locale?: string) {
+  return request<AvailabilityResponse>(`/api/availability${zoneQuery(locale)}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),
+    keepalive: true,
   });
 }
 

@@ -28,14 +28,17 @@ public sealed partial class ChatView : UserControl
     private static bool _detailsOpen = true;
 
     private readonly ObservableCollection<MessageItem> _messages = [];
-    private readonly List<MessageItem> _outbox = [];
-
-    /// <summary>The file each optimistic reply carries, so a retry resends its own file and no other.</summary>
-    private readonly Dictionary<MessageItem, (string Name, string Mime, byte[] Data)> _outboxFiles = [];
     private Poller? _poller;
 
-    /// <summary>Numbers each sync as it starts; a reply confirmed by the server is dropped from the outbox by the first sync after it.</summary>
-    private int _syncStarted;
+    /// <summary>The view a thread is open in, if any: a send that outlives its view reports to the one on screen by then.</summary>
+    private static ChatView? _onScreen;
+
+    /// <summary>
+    /// Numbers each sync as it starts, across the views of the session as the
+    /// unsent replies are; a reply confirmed by the server is dropped from them
+    /// by the first sync of its thread after it.
+    /// </summary>
+    private static int _syncStarted;
 
     /// <summary>The server's answer is on screen for this thread; the PC's copy (read in parallel) must not replace it.</summary>
     private bool _serverShown;
@@ -52,6 +55,11 @@ public sealed partial class ChatView : UserControl
 
     /// <summary>"specialist" or "assistant", kept for the session as on iOS.</summary>
     private static string _voice = "specialist";
+
+    /// <summary>The conversations whose dictation is on its way: one each, whichever is open meanwhile.</summary>
+    private readonly Dictations _saying = new();
+    /// <summary>What each dictation goes out under until the server confirmed it, whichever thread is open meanwhile.</summary>
+    private static readonly SendIds _sayNowIds = new();
 
     public ChatView()
     {
@@ -88,14 +96,24 @@ public sealed partial class ChatView : UserControl
     {
         if (id == _id) return;
         Start(id);
-        _conversation = null;
+        // Nothing of the conversation before it may stand beside its messages:
+        // until its own data comes (or if it never does) the header is a blank visitor's.
         NameText.Text = Host.Strings["unknownVisitor"];
         PlatformChip.Visibility = Visibility.Collapsed;
+        StatusChip.Visibility = Visibility.Collapsed;
+        PriorityChip.Visibility = Visibility.Collapsed;
         HeaderAvatar.DisplayName = null;
+        HeaderAvatar.Email = null;
         HeaderAvatar.Os = null;
+        HeaderAvatar.CountryCode = null;
+        HeaderAvatar.ImageUrl = null;
+        HeaderAvatar.PresenceState = null;
         SubText.Text = string.Empty;
+        AudioCallButton.Visibility = Visibility.Collapsed;
+        VideoCallButton.Visibility = Visibility.Collapsed;
         AssignButton.Visibility = Visibility.Collapsed;
         StatusButton.Visibility = Visibility.Collapsed;
+        ApplyDetailsVisibility();
     }
 
     /// <summary>New list data for the open conversation: header, actions and details follow it.</summary>
@@ -153,6 +171,7 @@ public sealed partial class ChatView : UserControl
         StatusChip.Background = Palette.Resource(back);
         StatusText.Foreground = Palette.Resource(fore);
         StatusText.Text = StatusLabel(c.Status, s);
+        StatusChip.Visibility = Visibility.Visible;
 
         var showPriority = c.Priority is ConversationPriorities.High or ConversationPriorities.Urgent or ConversationPriorities.Low;
         PriorityChip.Visibility = showPriority ? Visibility.Visible : Visibility.Collapsed;
@@ -188,11 +207,13 @@ public sealed partial class ChatView : UserControl
 
     public void Close()
     {
+        if (_onScreen == this) _onScreen = null;
         _poller?.Dispose();
         _poller = null;
         Host.InboxChanged -= OnInboxChanged;
         Host.PlanChanged -= OnPlanChanged;
         Host.RealtimeChanged -= OnRealtimeChanged;
+        _ = StopRecordingAsync(keep: false);
         _id = null;
         Details.Close();
     }
@@ -200,25 +221,20 @@ public sealed partial class ChatView : UserControl
     private void Start(string id)
     {
         Close();
+        _conversation = null; // before anything is drawn: the thread may be in memory already
         _id = id;
+        _onScreen = this;
         DockSlot.CallKey = $"conv:{id}";
         _lastSeenMessage = null;
         _serverShown = false;
         _messages.Clear();
-        // Replies that failed and are left behind: their picked files need not stay in memory.
-        foreach (var o in _outbox.Where(o => o.Failed))
-        {
-            foreach (var a in o.Attachments) AttachmentItem.Forget(a.Id);
-        }
-        _outbox.Clear();
-        _outboxFiles.Clear();
-        if (_recorder is not null) _ = StopRecordingAsync(keep: false);
         ClearPendingFile();
         ClearReply();
         SetComposerMode(false);
         AiChip.Visibility = Visibility.Collapsed;
         Error.IsOpen = false;
         Composer.Text = string.Empty;
+        TakeBackDictation();
         Placeholder.Visibility = Visibility.Collapsed;
         ThreadPanel.Visibility = Visibility.Visible;
         Loading.IsActive = true;
@@ -227,6 +243,8 @@ public sealed partial class ChatView : UserControl
         Host.PlanChanged += OnPlanChanged;
         Host.RealtimeChanged += OnRealtimeChanged;
         _poller = new Poller("thread", ct => LoadAsync(id, ct), () => Host.PollInterval(TimeSpan.FromSeconds(Math.Min(5, Host.Config.PollIntervalSeconds))));
+        // This conversation's own unsent replies, even when the thread cannot be read.
+        if (Unsent.Replies.For(id).Count > 0) Render([], sync: 0);
         // The thread as this PC last saw it, at once (offline too); the sync then brings only what changed.
         _ = ShowLocalAsync(id);
         _poller.Start();
@@ -241,7 +259,7 @@ public sealed partial class ChatView : UserControl
     private void OnInboxChanged(InboxEvent e)
     {
         // A message or a change in this thread: a delta sync, never the whole history again.
-        if (e.ConversationId is null || e.ConversationId == _id) _poller?.Kick();
+        if (!e.IsPersonal && (e.ConversationId is null || e.ConversationId == _id)) _poller?.Kick();
     }
 
     /// <summary>Realtime reconnected (events may have been missed) or dropped: sync now.</summary>
@@ -305,18 +323,16 @@ public sealed partial class ChatView : UserControl
     /// </summary>
     private void Render(IReadOnlyList<Message> list, int sync)
     {
+        if (_id is not { } id) return;
         var s = Host.Strings;
         var contact = _conversation?.Contacts;
         var os = _conversation?.VisitorOs;
 
-        var pending = Outbox.StillPending(_outbox, o => o.ClientId, list)
+        var unsent = Unsent.Replies.For(id);
+        var pending = Outbox.StillPending(unsent, o => o.ClientId, list)
             .Where(o => !(o.ConfirmedBySync > 0 && sync >= o.ConfirmedBySync))
-            .ToHashSet();
-        foreach (var done in _outbox.Where(o => !pending.Contains(o)).ToList())
-        {
-            _outbox.Remove(done);
-            _outboxFiles.Remove(done);
-        }
+            .ToList();
+        foreach (var done in unsent.Except(pending)) Unsent.Replies.Remove(id, done);
 
         var wanted = new List<MessageItem>();
         DateTime? day = null;
@@ -343,7 +359,7 @@ public sealed partial class ChatView : UserControl
         {
             if (w.ReplyToId is { } rid && byId.TryGetValue(rid, out var target)) w.SetQuote(target, s);
         }
-        wanted.AddRange(_outbox);
+        wanted.AddRange(pending);
         Group(wanted);
         Sync(wanted);
     }
@@ -485,7 +501,7 @@ public sealed partial class ChatView : UserControl
         var s = Host.Strings;
         if (ai && !_aiMode)
         {
-            if (_recorder is not null) _ = StopRecordingAsync(keep: false);
+            _ = StopRecordingAsync(keep: false);
             ClearPendingFile();
         }
         _aiMode = ai;
@@ -524,13 +540,24 @@ public sealed partial class ChatView : UserControl
     /// <summary>The AI says it; the draft stays until that worked, as on iOS.</summary>
     private async Task SayNowAsync(string conversationId, string body)
     {
+        if (Host.Workspace is not { } ws || !_saying.Begin(conversationId)) return;
         var s = Host.Strings;
+        var me = Host.User?.Id;
+        var send = new OutgoingMessage(ws.Id, NameText.Text, null);
         SendButton.IsEnabled = false;
         try
         {
-            await Host.Api.AiSayNowAsync(conversationId, body, _voice);
+            // The same words tried again are the same dictation: the visitor is told once.
+            await Host.Api.AiSayNowAsync(conversationId, body, _voice, _sayNowIds.For(conversationId, body));
+            _sayNowIds.Sent(conversationId, body);
             if (conversationId != _id) return;
-            Composer.Text = string.Empty;
+            // Only the words that went out: what was typed meanwhile is the next message.
+            var left = TypedText.Since(body, Composer.Text);
+            if (left != Composer.Text)
+            {
+                Composer.Text = left;
+                Composer.SelectionStart = Composer.Text.Length;
+            }
             Error.Severity = InfoBarSeverity.Success;
             Error.Message = s["sayNowSent"];
             Error.ActionButton = null;
@@ -541,16 +568,53 @@ public sealed partial class ChatView : UserControl
         catch (Exception ex)
         {
             Log.Error("say now", ex);
-            if (conversationId != _id) return;
+            if (conversationId != _id)
+            {
+                if (me == Host.User?.Id) NotSaid(conversationId, body, send, ex);
+                return;
+            }
+            // Left and opened again meanwhile: the box is empty, and these words are still to be said.
+            if (string.IsNullOrWhiteSpace(Composer.Text)) Composer.Text = body;
+            var released = ex is ApiException { IsNotAiManaged: true };
             Error.Severity = InfoBarSeverity.Error;
-            Error.Message = $"{s["sayNowFailed"]} — {ErrorText.For(ex, s)}";
+            Error.Message = released ? ErrorText.For(ex, s) : $"{s["sayNowFailed"]} — {ErrorText.For(ex, s)}";
             Error.ActionButton = null;
             Error.IsOpen = true;
+            if (!released) return;
+            // The words stay in the box, which is the operator's own again; the list brings the rest.
+            if (_conversation is { } c) Refresh(c.WithAiState(null));
+            StatusChanged?.Invoke();
         }
         finally
         {
+            _saying.End(conversationId);
             UpdateSendEnabled();
         }
+    }
+
+    /// <summary>
+    /// A dictation that failed after its conversation was left: the words wait
+    /// for the composer there, and a notice says who was not told.
+    /// </summary>
+    private static void NotSaid(string conversationId, string body, OutgoingMessage send, Exception error)
+    {
+        Unsent.Dictated.Keep(conversationId, body);
+        if (_onScreen is not { } view)
+        {
+            Unsent.Notify(send, error, "conversation", conversationId);
+            return;
+        }
+        view.TakeBackDictation();
+        view.ShowError(Unsent.Notice(send, error, Host.Strings));
+    }
+
+    /// <summary>What the AI could not tell this visitor goes back into an empty composer.</summary>
+    private void TakeBackDictation()
+    {
+        if (_id is not { } id || !string.IsNullOrWhiteSpace(Composer.Text) || Unsent.Dictated.Of(id) is not { Length: > 0 } words) return;
+        Unsent.Dictated.Keep(id, string.Empty);
+        Composer.Text = words;
+        Composer.SelectionStart = words.Length;
     }
 
     private void OnComposerChanged(object sender, TextChangedEventArgs e)
@@ -564,7 +628,8 @@ public sealed partial class ChatView : UserControl
         }
     }
 
-    private void UpdateSendEnabled() => SendButton.IsEnabled = Composer.Text.Trim().Length > 0 || _pendingFile is not null;
+    private void UpdateSendEnabled() =>
+        SendButton.IsEnabled = (Composer.Text.Trim().Length > 0 || _pendingFile is not null) && !(_aiMode && _saying.Busy(_id));
 
     /// <summary>Enter sends; Shift+Enter starts a new line, as in the web console.</summary>
     private void OnComposerKeyDown(object sender, KeyRoutedEventArgs e)
@@ -578,12 +643,20 @@ public sealed partial class ChatView : UserControl
 
     private async void OnSend(object sender, RoutedEventArgs e)
     {
-        var body = Composer.Text.Trim();
+        var body = TypedText.Clean(Composer.Text);
         var file = _pendingFile;
         if ((body.Length == 0 && file is null) || _id is not { } id || Host.Workspace is not { } ws) return;
         if (_aiMode)
         {
             if (body.Length > 0) await SayNowAsync(id, body);
+            return;
+        }
+        // A placeholder nothing could fill (a typo, an unknown name) is said here instead
+        // of being read by the visitor; the text stays to be put right.
+        var leftover = CannedText.Unresolved(body);
+        if (leftover.Count > 0)
+        {
+            ShowError(Host.Strings.Get("unresolvedPlaceholder", "placeholders", string.Join(" ", leftover)));
             return;
         }
         Composer.Text = string.Empty;
@@ -598,51 +671,90 @@ public sealed partial class ChatView : UserControl
             AvatarUrl = Host.Account?.AvatarUrl,
         };
         if (local is not null) _ = local.LoadPreviewAsync();
-        _outbox.Add(item);
-        if (file is { } picked) _outboxFiles[item] = picked;
+        var send = new OutgoingMessage(ws.Id, NameText.Text, file);
+        Unsent.Replies.Add(id, item, send);
         _messages.Add(item);
         Group(_messages);
-        await SendAsync(id, ws.Id, item, file);
+        await SendAsync(id, item, send);
     }
 
-    private async Task SendAsync(string conversationId, string workspaceId, MessageItem item, (string Name, string Mime, byte[] Data)? file)
+    /// <summary>
+    /// Sends one reply to the conversation it was written to. It may end after
+    /// another conversation was opened, or the inbox left: whatever is on
+    /// screen by then hears of it, and a reply that failed stays its own
+    /// conversation's.
+    /// </summary>
+    private static async Task SendAsync(string conversationId, MessageItem item, OutgoingMessage send)
     {
         try
         {
             item.Failed = false;
             item.Pending = true;
+            item.Meta = item.Time;
             string? attachmentId = null;
-            if (file is { } f)
+            if (send.File is { } f)
             {
-                attachmentId = await Host.Api.UploadAttachmentAsync(workspaceId, conversationId, f.Name, f.Mime, f.Data);
-                if (attachmentId is not null && item.Attachments.FirstOrDefault() is { } local) AttachmentItem.Alias(local.Id, attachmentId, workspaceId);
+                attachmentId = await Host.Api.UploadAttachmentAsync(send.WorkspaceId, conversationId, f.Name, f.Mime, f.Data);
+                if (attachmentId is not null && item.Attachments.FirstOrDefault() is { } local) AttachmentItem.Alias(local.Id, attachmentId, send.WorkspaceId);
             }
             // The same client id on every attempt: the server keeps one copy however often this is retried.
-            await Host.Api.SendMessageAsync(conversationId, workspaceId, item.Body, item.ClientId!, attachmentId, item.ReplyToId);
+            await Host.Api.SendMessageAsync(conversationId, send.WorkspaceId, item.Body, item.ClientId!, attachmentId, item.ReplyToId);
             // Stored. The bubble stays until the thread brings the stored copy (realtime, a delta or
             // the next sync), which then takes its place — one message, never two, never none.
             item.Pending = false;
             item.ConfirmedBySync = _syncStarted + 1;
-            _poller?.Kick();
-            StatusChanged?.Invoke();
+            // Its thread is not on show: opening it reads the stored copy.
+            if (_onScreen?._id != conversationId) Unsent.Replies.Remove(conversationId, item);
+            _onScreen?._poller?.Kick();
+            _onScreen?.StatusChanged?.Invoke();
         }
         catch (Exception ex)
         {
             Log.Error("send", ex);
-            if (conversationId != _id) return;
+            // The stored copy came although the answer did not, or the operator signed out.
+            if (!Unsent.Replies.TryGet(conversationId, item, out _)) return;
+            var s = Host.Strings;
             item.Pending = false;
             item.Failed = true;
-            item.Meta = $"{Host.Strings["sendFailed"]} · {item.Time}";
-            Error.Severity = InfoBarSeverity.Error;
-            Error.Message = ErrorText.For(ex, Host.Strings);
-            Error.ActionButton = RetryButton(() =>
+            item.Meta = $"{s["supportNotSent"]} · {item.Time}";
+            item.MetaVisibility = Visibility.Visible;
+            if (_onScreen is not { } view)
             {
-                Error.IsOpen = false;
-                foreach (var failed in _outbox.Where(o => o.Failed).ToList())
-                    _ = SendAsync(conversationId, workspaceId, failed, _outboxFiles.TryGetValue(failed, out var own) ? own : null);
+                Unsent.Notify(send, ex, "conversation", conversationId);
+                return;
+            }
+            view.Error.Severity = InfoBarSeverity.Error;
+            view.Error.Message = view._id == conversationId ? ErrorText.For(ex, s) : Unsent.Notice(send, ex, s);
+            view.Error.ActionButton = view.RetryButton(() =>
+            {
+                view.Error.IsOpen = false;
+                foreach (var failed in Unsent.Replies.For(conversationId)) Retry(conversationId, failed);
             });
-            Error.IsOpen = true;
+            view.Error.IsOpen = true;
         }
+    }
+
+    private static void Retry(string conversationId, MessageItem item)
+    {
+        if (item.Failed && Unsent.Replies.TryGet(conversationId, item, out var send)) _ = SendAsync(conversationId, item, send);
+    }
+
+    /// <summary>On the bubble itself, so a notice that took the bar's place leaves a way to send it.</summary>
+    private void OnRetryClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MessageItem item || _id is not { } id) return;
+        Error.IsOpen = false;
+        Retry(id, item);
+    }
+
+    private void OnDiscardClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not MessageItem { Failed: true } item || _id is not { } id) return;
+        Error.IsOpen = false;
+        foreach (var a in item.Attachments) AttachmentItem.Forget(a.Id);
+        Unsent.Replies.Remove(id, item);
+        _messages.Remove(item);
+        Group(_messages);
     }
 
     private Button RetryButton(Action retry)
@@ -656,6 +768,7 @@ public sealed partial class ChatView : UserControl
 
     private async void OnAttach(object sender, RoutedEventArgs e)
     {
+        var chat = _id;
         try
         {
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
@@ -673,6 +786,7 @@ public sealed partial class ChatView : UserControl
             var buffer = await Windows.Storage.FileIO.ReadBufferAsync(file);
             var data = new byte[buffer.Length];
             using (var reader = Windows.Storage.Streams.DataReader.FromBuffer(buffer)) reader.ReadBytes(data);
+            if (chat != _id) return; // another chat was opened meanwhile: the file is not for it
             await SetPendingAsync(file.Name, Mime.ForUpload(file.Name, file.ContentType), data);
             Composer.Focus(FocusState.Programmatic);
         }
@@ -778,12 +892,12 @@ public sealed partial class ChatView : UserControl
 
     // ── Voice notes ──
 
-    private VoiceRecorder? _recorder;
+    private readonly RecorderSlot<VoiceRecorder> _recorder = new();
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _recordTimer;
 
     private async void OnMic(object sender, RoutedEventArgs e)
     {
-        if (_recorder is { IsRecording: true }) await StopRecordingAsync(keep: true);
+        if (_recorder.Running is not null) await StopRecordingAsync(keep: true);
         else await StartRecordingAsync();
     }
 
@@ -792,16 +906,14 @@ public sealed partial class ChatView : UserControl
     private async Task StartRecordingAsync()
     {
         var s = Host.Strings;
-        _recorder = new VoiceRecorder();
         try
         {
-            await _recorder.StartAsync();
+            // Pressed again while the microphone opens, or the chat left by the time it has: nothing records.
+            if (!await _recorder.StartAsync(new VoiceRecorder())) return;
         }
         catch (Exception ex)
         {
             Log.Error("voice record", ex);
-            await _recorder.DisposeAsync();
-            _recorder = null;
             // Windows keeps desktop apps off the microphone until allowed in Privacy settings.
             Error.Severity = InfoBarSeverity.Error;
             Error.Message = ex is UnauthorizedAccessException || (uint)ex.HResult == 0x80070005 ? s["micBlocked"] : s["micFailed"];
@@ -818,8 +930,8 @@ public sealed partial class ChatView : UserControl
 
     private async Task StopRecordingAsync(bool keep)
     {
-        if (_recorder is not { } recorder) return;
-        _recorder = null;
+        if (_recorder.Release() is not { } recorder) return;
+        var chat = _id;
         _recordTimer?.Stop();
         ShowRecording(false);
         try
@@ -833,6 +945,7 @@ public sealed partial class ChatView : UserControl
             var data = await recorder.StopAsync();
             // A tap on the mic by mistake is not a message.
             if (length < TimeSpan.FromSeconds(1) || data.Length < 1024) return;
+            if (chat != _id) return; // another chat was opened meanwhile: the note is not for it
             await SetPendingAsync($"voice-note-{DateTime.Now:yyyyMMdd-HHmmss}.m4a", "audio/mp4", data);
         }
         catch (Exception ex)
@@ -865,7 +978,7 @@ public sealed partial class ChatView : UserControl
         t.Interval = TimeSpan.FromMilliseconds(500);
         t.Tick += (_, _) =>
         {
-            if (_recorder is not { IsRecording: true } r) return;
+            if (_recorder.Running is not { } r) return;
             var e = DateTimeOffset.Now - r.StartedAt;
             RecordTime.Text = $"{(int)e.TotalMinutes}:{e.Seconds:00}";
             RecordDot.Opacity = RecordDot.Opacity > 0.5 ? 0.25 : 1;
@@ -926,13 +1039,18 @@ public sealed partial class ChatView : UserControl
         if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput) _ = LoadShortcutsAsync(sender.Text);
     }
 
+    /// <summary>Numbers the searches: only the latest one's answer is shown, however the answers arrive.</summary>
+    private int _shortcutSearch;
+
     private async Task LoadShortcutsAsync(string query)
     {
         if (Host.Workspace is not { } ws) return;
+        var search = ++_shortcutSearch;
         var s = Host.Strings;
         try
         {
             var items = await Host.Api.CannedResponsesAsync(ws.Id, Strings.Code(s.Language), query);
+            if (search != _shortcutSearch) return;
             ShortcutList.ItemsSource = items.Select(i => new ShortcutItem(i)).ToList();
             ShortcutEmpty.Text = s["shortcutsEmptyTitle"];
             ShortcutEmpty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -940,6 +1058,7 @@ public sealed partial class ChatView : UserControl
         catch (Exception ex)
         {
             Log.Error("saved replies", ex);
+            if (search != _shortcutSearch) return;
             ShortcutList.ItemsSource = null;
             ShortcutEmpty.Text = s["shortcutsUnavailableTitle"];
             ShortcutEmpty.Visibility = Visibility.Visible;
@@ -950,7 +1069,12 @@ public sealed partial class ChatView : UserControl
     {
         if (e.ClickedItem is not ShortcutItem item) return;
         ShortcutsFlyout.Hide();
-        Composer.Text = item.Response.Body;
+        Composer.Text = CannedText.Interpolate(item.Response.Body, new CannedContext(
+            _conversation?.Contacts?.Name,
+            _conversation?.Contacts?.Email,
+            Host.Workspace?.Name,
+            Host.User?.FullName,
+            Host.User?.Email));
         Composer.SelectionStart = Composer.Text.Length;
         Composer.Focus(FocusState.Programmatic);
         if (Host.Workspace is { } ws) _ = TrackAsync(item.Response.Id, ws.Id);
@@ -981,7 +1105,7 @@ public sealed partial class ChatView : UserControl
     {
         if (_conversation is not { } c || Host.Workspace is not { } ws || Host.User is not { } me) return;
         if (c.IsAiManaged)
-            await RunAsync(() => Host.Api.TakeOverAsync(c.Id, ws.Id), () => c with { AssignedTo = me.Id, AiState = "human_active", Metadata = null });
+            await RunAsync(() => Host.Api.TakeOverAsync(c.Id, ws.Id), () => c.WithAiState("human_active") with { AssignedTo = me.Id });
         else
             await RunAsync(() => Host.Api.ClaimAsync(c.Id, ws.Id), () => c with { AssignedTo = me.Id });
     }
@@ -1012,7 +1136,7 @@ public sealed partial class ChatView : UserControl
 
         try
         {
-            foreach (var m in (await Host.MembersAsync()).Where(m => m.SuspendedAt is null))
+            foreach (var m in (await Host.MembersAsync()).Where(m => m.TakesConversations(Host.User?.Id)))
             {
                 var item = new ToggleMenuFlyoutItem { Text = m.DisplayName, IsChecked = m.UserId == c.AssignedTo };
                 item.Click += async (_, _) => await RunAsync(() => Host.Api.UpdateConversationAsync(c.Id, ws.Id, assignTo: m.UserId), () => c with { AssignedTo = m.UserId });

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Follow-up 6B — behavioral characterization of server/services/ai-agent/
  * sourceHealth.ts, which previously had ZERO behavioral test coverage (per
@@ -154,24 +155,24 @@ describe('H7 — file inactive', () => {
 describe('H8 — website inactive / web_page parent derivation', () => {
   it('website row: reason=website_not_active', async () => {
     fakeSb = makeFakeSupabase(makeRetrievalTables({
-      ai_data_sources: [makeDataSourceRow({ id: 'site-failed', workspace_id: WS_A, source_type: 'website', status: 'failed' })],
+      ai_data_sources: [makeDataSourceRow({ id: 'site-paused', workspace_id: WS_A, source_type: 'website', status: 'paused' })],
     }));
     const r = await getSourceHealth(CONFIG, WS_A, {});
-    const it_ = itemFor(r.items, 'site-failed');
+    const it_ = itemFor(r.items, 'site-paused');
     expect(it_?.eligible).toBe(false);
     expect(it_?.reason).toBe('website_not_active');
   });
 
   it('web_page item (derived parent): inactive parent website -> reason=website_not_active, using the existing parent derivation', async () => {
     fakeSb = makeFakeSupabase(makeRetrievalTables({
-      ai_data_sources: [makeDataSourceRow({ id: 'site-failed2', workspace_id: WS_A, source_type: 'website', status: 'failed' })],
+      ai_data_sources: [makeDataSourceRow({ id: 'site-paused2', workspace_id: WS_A, source_type: 'website', status: 'paused' })],
       ai_knowledge_chunks: [makeChunkRow({
-        id: 'c5', workspace_id: WS_A, source_type: 'web_page', source_id: 'site-failed2:h1',
-        status: 'active', metadata: { parent_source_id: 'site-failed2' },
+        id: 'c5', workspace_id: WS_A, source_type: 'web_page', source_id: 'site-paused2:h1',
+        status: 'active', metadata: { parent_source_id: 'site-paused2' },
       })],
     }));
     const r = await getSourceHealth(CONFIG, WS_A, { sourceType: 'web_page' });
-    const it_ = itemFor(r.items, 'site-failed2:h1');
+    const it_ = itemFor(r.items, 'site-paused2:h1');
     expect(it_?.eligible).toBe(false);
     expect(it_?.reason).toBe('website_not_active');
   });
@@ -188,6 +189,58 @@ describe('H8 — website inactive / web_page parent derivation', () => {
     const it_ = itemFor(r.items, 'site-ok:h1');
     expect(it_?.eligible).toBe(true);
     expect(it_?.reason).toBe('eligible');
+  });
+});
+
+describe('H9 — a sync under way or failed: what is known goes on answering, and the page says so', () => {
+  it.each([
+    ['syncing', null],
+    ['failed', 'http_503: https://shop.example/'],
+    ['active', 'ai_billing_denied'],
+  ])('%s (last_error %s)', async (status, last_error) => {
+    fakeSb = makeFakeSupabase(makeRetrievalTables({
+      ai_data_sources: [
+        makeDataSourceRow({ id: 'site', workspace_id: WS_A, source_type: 'website', status, last_error }),
+        makeDataSourceRow({ id: 'file', workspace_id: WS_A, source_type: 'file', status, last_error }),
+      ],
+      ai_knowledge_chunks: [
+        makeChunkRow({ id: 'c8', workspace_id: WS_A, source_type: 'web_page', source_id: 'site:h1', status: 'active', embedding: [0.1], metadata: { parent_source_id: 'site' } }),
+        makeChunkRow({ id: 'c9', workspace_id: WS_A, source_type: 'file', source_id: 'file', status: 'active', embedding: [0.1] }),
+      ],
+    }));
+    const r = await getSourceHealth(CONFIG, WS_A, {});
+    for (const id of ['site', 'file', 'site:h1']) {
+      expect(itemFor(r.items, id)).toMatchObject({ eligible: true, reason: 'eligible', status, last_error });
+    }
+    expect(r.summary).toMatchObject({ websites_active: 1, websites_not_active: 0, files_active: 1, files_not_active: 0 });
+  });
+});
+
+describe('a large workspace', () => {
+  it('counts every source, whatever part of the list is shown, and never reads a vector', async () => {
+    const many = Array.from({ length: 2300 }, (_, i) => String(i).padStart(4, '0'));
+    fakeSb = makeFakeSupabase(makeRetrievalTables({
+      ai_agent_qna: many.map((n) => makeQnaRow({ id: `q-${n}`, workspace_id: WS_A, enabled: true })),
+      ai_knowledge_chunks: many.map((n) => makeChunkRow({
+        id: `c-${n}`, workspace_id: WS_A, source_type: 'qna', source_id: `q-${n}`, status: 'active', embedding: Number(n) < 2000 ? [0.1] : null,
+      })),
+      ai_data_sources: [makeDataSourceRow({ id: 'site', workspace_id: WS_A, source_type: 'website', status: 'active' })],
+    }));
+    const from = fakeSb.from;
+    const selected: string[] = [];
+    fakeSb.from = ((table: string) => {
+      const query = from(table);
+      const select = query.select;
+      query.select = (columns: string) => { if (table === 'ai_knowledge_chunks') selected.push(columns); return select(columns); };
+      return query;
+    }) as typeof fakeSb.from;
+    const r = await getSourceHealth(CONFIG, WS_A, { limit: 50 });
+    expect(r.items).toHaveLength(50);
+    expect(r.summary).toMatchObject({
+      total: 2301, eligible: 2000, not_eligible: 301, qna_enabled: 2300, websites_active: 1, active_chunks_total: 2300, embedded_chunks_total: 2000,
+    });
+    expect(selected.length).toBeGreaterThan(0);
+    expect(selected.some((columns) => columns.includes('embedding'))).toBe(false);
   });
 });
 

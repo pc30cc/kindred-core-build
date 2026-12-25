@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
+import { useAuth } from '@/features/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import {
   CheckCircle2, Loader2, XCircle, ArrowRight, ArrowLeft,
@@ -11,6 +12,7 @@ import { verifyEmailToken } from '@/lib/auth-email-api';
 
 export default function EmailConfirmedPage() {
   const navigate = useNavigate();
+  const { refreshSession } = useAuth();
   const [searchParams] = useSearchParams();
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const { t, dir } = useTranslation();
@@ -34,6 +36,12 @@ export default function EmailConfirmedPage() {
 
     verify();
   }, [searchParams]);
+
+  const goOn = async () => {
+    // A signed-in browser read its session before the address was confirmed.
+    await refreshSession();
+    navigate('/auth/login');
+  };
 
   const NavArrow = isRtl ? ArrowLeft : ArrowRight;
 
@@ -84,7 +92,7 @@ export default function EmailConfirmedPage() {
               </div>
               <div className="space-y-3">
                 <Button
-                  onClick={() => navigate('/auth/login')}
+                  onClick={() => void goOn()}
                   size="lg"
                   className="w-full h-12 text-base font-semibold rounded-xl gap-2"
                 >
@@ -131,13 +139,6 @@ export default function EmailConfirmedPage() {
                 >
                   {t('auth.login')}
                   <NavArrow className="w-5 h-5" />
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => navigate('/auth/signup')}
-                  className="w-full h-11 rounded-xl"
-                >
-                  {t('auth.signup')}
                 </Button>
               </div>
             </div>

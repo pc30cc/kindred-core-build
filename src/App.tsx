@@ -1,6 +1,6 @@
 import { useEffect } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { shouldRetryQuery } from "@/lib/queryRetry";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createPanelQueryClient } from "@/lib/queryClient";
 import { inAppRedirect } from "@/lib/inAppRedirect";
 import { BrowserRouter, Route, Routes, Navigate, useParams, useLocation } from "react-router-dom";
 import { ThemeProvider } from "next-themes";
@@ -41,6 +41,7 @@ import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { AiAgentLayout } from "@/components/layout/AiAgentLayout";
 import { CallCenterLayout } from "@/components/layout/CallCenterLayout";
 import { HelpDefaultRedirect } from "@/components/help/HelpDefaultRedirect";
+import { UnsavedChangesGate } from '@/features/unsaved/UnsavedChangesGate';
 
 // The SAME bundle powers web and the Capacitor iOS shell; only the native
 // shell gets the reduced mobile route table.
@@ -405,9 +406,7 @@ function RoutePrefetcher() {
   return null;
 }
 
-const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: shouldRetryQuery } },
-});
+const queryClient = createPanelQueryClient();
 
 /**
  * Legacy URL shape `/app/w/<slug>/<rest>` → short URL `/<slug>/<rest>`.
@@ -449,6 +448,7 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
           <Toaster />
           <Sonner />
           <BrowserRouter>
+            <UnsavedChangesGate>
             {!isNativeApp && <ImpersonationBanner />}
             {!isNativeApp && <RoutePrefetcher />}
             {isNativeApp ? <MobileRoutes /> : (
@@ -625,8 +625,8 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
                   <Route path="recordings" element={<PlanLockedOverlay featureKey="call_recording"><CallCenterRecordingsPage /></PlanLockedOverlay>} />
                   {/* Legacy URL — redirect to canonical Team & Departments. */}
                   <Route path="departments" element={<Navigate to="../../settings/team-departments" replace />} />
-                  <Route path="install" element={<CallCenterInstallPage />} />
-                  <Route path="settings" element={<CallCenterSettingsPage />} />
+                  <Route path="install" element={<RequireWorkspaceAdmin><CallCenterInstallPage /></RequireWorkspaceAdmin>} />
+                  <Route path="settings" element={<RequireWorkspaceAdmin><CallCenterSettingsPage /></RequireWorkspaceAdmin>} />
                 </Route>
                 <Route path="settings" element={<SettingsLayout />}>
                   <Route index element={<Navigate to="general" replace />} />
@@ -724,6 +724,7 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
               <Route path="*" element={<NotFound />} />
             </Routes>
             )}
+            </UnsavedChangesGate>
           </BrowserRouter>
           </TooltipProvider>
           </PlatformBrandingGate>

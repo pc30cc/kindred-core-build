@@ -52,6 +52,8 @@ export interface PlatformAiAgentSettings {
   ai_proactive_max_per_session_ceiling: number;
   ai_proactive_min_cooldown_seconds_ceiling: number;
   ai_proactive_max_evaluations_per_session_ceiling: number;
+  /** Paid evaluations of one workspace in 24 hours, over all its visitors. */
+  ai_proactive_max_evaluations_per_day_ceiling: number;
   ai_proactive_max_message_length: number;
   ai_proactive_min_confidence_floor: number;
 }
@@ -78,6 +80,7 @@ const DEFAULTS: Omit<PlatformAiAgentSettings, 'id' | 'created_at' | 'updated_at'
   ai_proactive_max_per_session_ceiling: 3,
   ai_proactive_min_cooldown_seconds_ceiling: 60,
   ai_proactive_max_evaluations_per_session_ceiling: 20,
+  ai_proactive_max_evaluations_per_day_ceiling: 2000,
   ai_proactive_max_message_length: 220,
   ai_proactive_min_confidence_floor: 0.55,
 };
@@ -104,6 +107,7 @@ const PATCHABLE_KEYS = new Set<keyof PlatformAiAgentSettings>([
   'ai_proactive_max_per_session_ceiling',
   'ai_proactive_min_cooldown_seconds_ceiling',
   'ai_proactive_max_evaluations_per_session_ceiling',
+  'ai_proactive_max_evaluations_per_day_ceiling',
   'ai_proactive_max_message_length',
   'ai_proactive_min_confidence_floor',
 ]);
@@ -119,7 +123,7 @@ function applyDefaults(row: Partial<PlatformAiAgentSettings>): PlatformAiAgentSe
     updated_at: row.updated_at || now,
     ...DEFAULTS,
     ...row,
-    metadata: (row.metadata as Record<string, unknown> | undefined) || {},
+    metadata: { ...((row.metadata as Record<string, unknown> | undefined) || {}) },
   } as PlatformAiAgentSettings;
 }
 
@@ -143,6 +147,8 @@ export async function getPlatformAiAgentSettings(
     // be reported so security-relevant callers can fail closed.
     if (error && !isPlatformSettingsTableMissing(error)) lookupFailed = true;
     value = applyDefaults((data as Partial<PlatformAiAgentSettings> | null) || {});
+    // The mark of a failed read belongs to that read alone, never to the row.
+    delete value.metadata.__lookup_failed;
   } catch {
     lookupFailed = true;
     value = applyDefaults({});
@@ -227,6 +233,8 @@ export async function updatePlatformAiAgentSettings(
 
   const sb = getServiceClient(config);
   const current = await getPlatformAiAgentSettings(config);
+  // What is saved is built on what is stored: not known, nothing is saved.
+  if (isPlatformSettingsLookupFailed(current)) throw new Error('platform_ai_settings_unavailable');
 
   // Build audit summary: only changed keys with old → new values.
   const changes: Record<string, { old: unknown; new: unknown }> = {};

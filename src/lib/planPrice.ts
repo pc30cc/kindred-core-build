@@ -44,7 +44,7 @@ export function planPriceFromDisplay(value: number, currency: string): number {
 /** Persian (U+06F0–06F9) and Arabic-Indic (U+0660–0669) digits. */
 const EASTERN_DIGITS = /[\u06f0-\u06f9\u0660-\u0669]/g;
 
-function toAsciiDigits(text: string): string {
+export function toAsciiDigits(text: string): string {
   return text.replace(EASTERN_DIGITS, (d) => {
     const code = d.charCodeAt(0);
     return String(code >= 0x06f0 ? code - 0x06f0 : code - 0x0660);
@@ -104,13 +104,18 @@ export function tomanTextFromRial(irr: number | string | null | undefined): stri
  * ("1.500.000") stay thousands separators.
  */
 export function rialFromTomanText(text: string, opts: { wholeRial?: boolean } = {}): number | null {
-  const ascii = toAsciiDigits(String(text ?? '')).replace(/[\s\u00a0\u202f_'\u066c]/g, '').replace(/\u066b/g, '.');
-  if ((ascii.match(/\./g) ?? []).length === 1 && /\.\d{3,}$/.test(ascii)) return null;
-  const toman = parsePlanPriceInput(text);
+  const toman = amountFromText(text);
   if (toman === null) return null;
   // Toman in hundredths, then ÷10: integer steps, so no binary noise (4211.25 → 42112.5).
   const rial = Math.round(toman * 100) / RIAL_PER_TOMAN;
   return opts.wholeRial ? Math.round(rial) : rial;
+}
+
+/** parsePlanPriceInput, but a single `.` or `٫` with three or more digits after it is refused (see rialFromTomanText). */
+export function amountFromText(text: string): number | null {
+  const ascii = toAsciiDigits(String(text ?? '')).replace(/[\s\u00a0\u202f_'\u066c]/g, '').replace(/\u066b/g, '.');
+  if ((ascii.match(/\./g) ?? []).length === 1 && /\.\d{3,}$/.test(ascii)) return null;
+  return parsePlanPriceInput(text);
 }
 
 /** The text a price field starts with for a stored amount (no grouping, so it stays editable). */

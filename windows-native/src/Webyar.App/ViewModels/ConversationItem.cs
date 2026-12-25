@@ -107,7 +107,7 @@ public sealed partial class ConversationItem : ObservableObject
         Os = c.VisitorOs;
         CountryCode = c.VisitorCountryCode;
         StatusDot = c.Status;
-        Preview = Display.Preview(c.LastMessage, s);
+        Preview = Display.Preview(c.LastMessage, Services.AppHost.Current.User?.Id, c.Contacts?.Name, s);
         Stamp = c.LastActivity is { } when ? Display.ListStamp(when, now, s) : string.Empty;
         var unread = Math.Max(0, c.UnreadCount ?? 0);
         UnreadText = Digits.Localize(unread > 99 ? "99+" : unread.ToString(System.Globalization.CultureInfo.InvariantCulture), s.Language);

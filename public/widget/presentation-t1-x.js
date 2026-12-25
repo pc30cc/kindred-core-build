@@ -41,7 +41,7 @@
  *                       Hooks: [data-prechat-step=<key>], [data-prechat-step-input],
  *                       [data-prechat-step-submit], [data-prechat-step-skip].
  *   queueRowHtml(q)     the queued row with the visitor's place (feature `queuePosition`):
- *                       q = { position, waitMinutes (null: unknown) }.
+ *                       q = { position, waitMinutes (null: unknown), away }.
  *   awayReplyHtml(r)    the automated reply under the message left while the team is away
  *                       (feature `awayThread`): r = { status ('ask' | 'saving' | 'saved'),
  *                       email, value, error (a Core string key) }. Hooks: [data-fb=email],
@@ -273,7 +273,8 @@
       var n = q.position;
       var v = n % 100;
       var th = ['th', 'st', 'nd', 'rd'];
-      return H.systemPillHtml('<span class="live"></span>', XL(q.waitMinutes > 0 ? 'routingInQueue' : 'routingInQueuePosition', {
+      // Nobody online (`away`): the place alone, no minutes and no live dot.
+      return H.systemPillHtml(q.away ? '' : '<span class="live"></span>', XL(q.waitMinutes > 0 && !q.away ? 'routingInQueue' : 'routingInQueuePosition', {
         n: H.lang === 'en' ? n + (th[(v - 20) % 10] || th[v] || th[0]) : H.digits(n),
         min: H.digits(q.waitMinutes),
       }));

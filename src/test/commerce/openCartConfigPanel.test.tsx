@@ -79,11 +79,32 @@ describe('OpenCart panel', () => {
     fireEvent.click(label.querySelector('button[role="switch"]')!);
     await waitFor(() => expect(fetchMock.mock.calls.some((c) => (c[1] as Init | undefined)?.method === 'PATCH')).toBe(true));
     const patch = fetchMock.mock.calls.find((c) => (c[1] as Init | undefined)?.method === 'PATCH')!;
-    expect(JSON.parse(String((patch[1] as Init).body))).toMatchObject({ orders: true, order_status: true, customer_history: true });
+    expect(JSON.parse(String((patch[1] as Init).body))).toEqual({ orders: true, order_status: true, customer_history: true });
   });
 
   it('renders in Persian', async () => {
     renderPanel('fa');
     expect(await screen.findByText(fa.plugins.opencart.connect.title)).toBeTruthy();
+  });
+
+  it.each([
+    [424, { error: 'commerce_live_unavailable' }, fa.plugins.stores.check.problem, fa.plugins.errors.store_offline.title],
+    [200, { ok: true, health: 'connected' }, fa.plugins.stores.check.ok, ''],
+  ])('a check says what it found, in words: %d %j', async (status, found, sentence, problem) => {
+    fetchMock.mockImplementation(async (_url: string, init?: Init) =>
+      (init?.method === 'POST' ? new Response(JSON.stringify(found), { status }) : ok(CONNECTIONS)));
+    renderPanel('fa');
+    fireEvent.click(await screen.findByRole('button', { name: fa.plugins.stores.actions.check }));
+    const said = sentence.replace('{{problem}}', problem).split('{{time}}')[1];
+    await waitFor(() => expect(screen.getAllByRole('status').map((s) => s.textContent).join()).toContain(said));
+  });
+
+  it('the last error is in words, and each switch has its name', async () => {
+    const down = { ...CONNECTIONS.connections[1], health: 'offline', last_error_code: 'commerce_live_unavailable' };
+    fetchMock.mockImplementation(async () => ok({ connections: [down] }));
+    renderPanel('fa');
+    expect(await screen.findByText(fa.plugins.errors.store_offline.title)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/commerce_live|\.read|customer_context/);
+    for (const s of screen.getAllByRole('switch')) expect(s).toHaveAccessibleName();
   });
 });

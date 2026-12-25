@@ -9,8 +9,12 @@
  *
  * The component never renders guidance text as a reply and never posts to the
  * conversation itself; the server owns generation, grounding and delivery.
+ *
+ * One per conversation: the page gives it the conversation as its key, so an
+ * answer that comes late changes nothing in another one. The text is kept
+ * with its conversation (useDraftText) until it is sent.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { Bot, Loader2, Lock, Save, Send, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -25,10 +29,14 @@ import {
   type SayNowAttribution,
 } from '@/lib/ai-agent-api';
 import { toast } from '@/hooks/use-toast';
+import { aiRunReasonWords, blockedWords } from './aiErrorWords';
+import { useDraftText } from '@/hooks/useComposerDraft';
+import { randomUuid } from '@/lib/uuid';
 import { cn } from '@/lib/utils';
 import { unanswered, useReplyBox, type Customer } from './replyBox';
 
 interface Props {
+  workspaceId: string;
   conversationId: string;
   customer: Customer;
   /** The operator sees this conversation now. */
@@ -42,15 +50,13 @@ interface Props {
   className?: string;
 }
 
-function randomKey(): string {
-  try {
-    return crypto.randomUUID();
-  } catch {
-    return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  }
-}
+/** The AI's reply being written now, by conversation: left and opened again, its composer still waits for it. */
+const replying = new Map<string, Promise<unknown>>();
+/** By conversation, an "AI reply now" whose answer never came. Asked again as it was, it is the same request, and the AI answers once. */
+const lostRequests = new Map<string, { id: string; text: string }>();
 
 export function GuidanceComposer({
+  workspaceId,
   conversationId,
   customer,
   onScreen,
@@ -61,19 +67,19 @@ export function GuidanceComposer({
   className,
 }: Props) {
   const { t } = useTranslation();
-  const { text: body, setText: setBody, takeReply, tell } = useReplyBox(conversationId, onScreen, true);
+  const draft = useDraftText({ box: 'guide', workspaceId, threadId: conversationId });
+  const { text: body, setText: setBody } = draft;
+  const { takeReply, tell } = useReplyBox(draft, conversationId, onScreen, true);
   const [kind, setKind] = useState<GuidanceKind>('direction');
   // vNext default for the composer: steer only the very next reply.
   const [scope, setScope] = useState<GuidanceScope>('next_turn');
   const [saving, setSaving] = useState(false);
-  const [generating, setGenerating] = useState(false);
+  const [generating, setGenerating] = useState(() => replying.has(conversationId));
   /** 'guide' = private steering, 'say' = AI delivers the operator's dictation now. */
   const [mode, setMode] = useState<'guide' | 'say'>('guide');
   const [attribution, setAttribution] = useState<SayNowAttribution>('specialist');
   const [sending, setSending] = useState(false);
   const [eligibility, setEligibility] = useState<ReplyNowEligibility | null>(null);
-  /** An "AI reply now" whose answer never came. Asked again as it was, it is the same request, and the AI answers once. */
-  const lostRequest = useRef<{ id: string; text: string } | null>(null);
 
   const loadEligibility = useCallback(async () => {
     if (!conversationId) return;
@@ -97,30 +103,26 @@ export function GuidanceComposer({
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
     };
-  }, [conversationId, loadEligibility]);
+  }, [loadEligibility]);
+
+  useEffect(() => {
+    void replying.get(conversationId)?.catch(() => undefined).then(() => setGenerating(false));
+  }, [conversationId]);
 
   const blockedReason = useMemo(() => {
     if (!eligibility || eligibility.eligible) return null;
-    switch (eligibility.reason) {
-      case 'no_visitor_message': return t('inbox.guidance.blockedNoVisitorMessage');
-      case 'human_active': return t('inbox.guidance.blockedHumanActive');
-      case 'conversation_closed': return t('inbox.guidance.blockedClosed');
-      case 'handoff_in_progress': return t('inbox.guidance.blockedHandoff');
-      case 'not_ai_managed': return t('inbox.guidance.blockedNotAiManaged');
-      case 'reply_now_in_progress': return t('inbox.guidance.blockedInProgress');
-      default: return t('inbox.guidance.blockedGeneric');
-    }
+    return blockedWords(t, eligibility.reason);
   }, [eligibility, t]);
 
   const busy = saving || generating || sending;
 
   /** Operator dictation → AI-authored visitor-facing message, sent now. */
   const sayNow = async () => {
-    const written = busy ? null : takeReply(customer);
+    const written = body.trim() && !busy ? takeReply(customer) : null;
     if (!written) return;
     setSending(true);
     try {
-      await aiAgentApi.aiSayNow(conversationId, { body: written.body.trim(), attribution });
+      await aiAgentApi.aiSayNow(conversationId, { body: written.body.trim(), attribution, client_message_id: written.clientMessageId });
       toast({ title: t('inbox.guidance.sayNowSent') });
       onChanged?.();
     } catch (error) {
@@ -131,7 +133,7 @@ export function GuidanceComposer({
   };
 
   const saveGuidance = async () => {
-    const written = busy ? null : takeReply(customer);
+    const written = body.trim() && !busy ? takeReply(customer) : null;
     if (!written) return;
     setSaving(true);
     try {
@@ -155,18 +157,21 @@ export function GuidanceComposer({
     if (busy) return;
     setGenerating(true);
     // Nothing written: the AI answers on its own.
-    const written = takeReply(customer);
+    const written = body.trim() ? takeReply(customer) : null;
     const text = written?.body.trim() ?? '';
-    const id = lostRequest.current?.text === text ? lostRequest.current.id : randomKey();
-    lostRequest.current = null;
+    const lost = lostRequests.get(conversationId);
+    const id = lost?.text === text ? lost.id : randomUuid();
+    lostRequests.delete(conversationId);
     try {
-      const res = await aiAgentApi.aiReplyNow(conversationId, {
+      const reply = aiAgentApi.aiReplyNow(conversationId, {
         ...(text ? { body: text } : {}),
         kind,
         scope,
         ...(answeringRequestId ? { requestId: answeringRequestId } : {}),
         idempotencyKey: id,
       });
+      replying.set(conversationId, reply);
+      const res = await reply;
       onClearAnsweringRequest?.();
       onChanged?.();
       if (res.action === 'replied') {
@@ -176,17 +181,18 @@ export function GuidanceComposer({
       } else {
         toast({
           title: t('inbox.guidance.replyNowNoReply'),
-          description: res.reason || undefined,
+          description: aiRunReasonWords(t, res.reason),
         });
       }
       void loadEligibility();
     } catch (error) {
-      if (unanswered(error)) lostRequest.current = { id, text };
+      if (unanswered(error)) lostRequests.set(conversationId, { id, text });
       const failed = t('inbox.guidance.replyNowFailed');
       if (written) written.onFailed(error, failed);
       else tell(error, customer, [], failed);
       void loadEligibility();
     } finally {
+      replying.delete(conversationId);
       setGenerating(false);
     }
   };

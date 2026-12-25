@@ -3,7 +3,7 @@
  *
  * Architecture:
  *   - Reads the merged auth+profile via GET /api/account/me (self-hosted)
- *   - Writes via PATCH /api/account/me (full_name / first/last / preferred_locale / phone)
+ *   - Writes via PATCH /api/account/me (full_name / preferred_locale / phone)
  *   - Avatar upload routes through POST /api/account/avatar which uses the
  *     active storage provider for the user's primary workspace; the file is
  *     persisted under `avatars/<userId>/...` on whichever provider is active
@@ -15,7 +15,8 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useTranslation } from '@/i18n';
+import { useI18n, useTranslation } from '@/i18n';
+import type { Locale } from '@/i18n/config';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -25,7 +26,9 @@ import {
   removeAccountAvatar,
   changeAccountPassword,
 } from '@/lib/account-api';
-import { resendMyVerificationEmail, ResendVerificationError } from '@/lib/api';
+import { canonicalPassword } from '@/lib/latinKeyboard';
+import { resendErrorText } from '@/features/auth/resendVerification';
+import { resendMyVerificationEmail } from '@/lib/api';
 import { AccountPhoneField } from '@/features/phone-verification/AccountPhoneField';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -50,6 +53,8 @@ import {
 } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
+import { useEdition } from '@/hooks/useEdition';
 import {
   AlertCircle,
   Camera,
@@ -59,50 +64,53 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react';
+import { ReadPending } from '@/components/common/ReadPending';
 import { SkeletonAvatar, SkeletonForm, SkeletonCard, Skeleton } from '@/components/common/Skeletons';
 
-function splitName(full: string | null | undefined): { first: string; last: string } {
-  if (!full) return { first: '', last: '' };
-  const parts = full.trim().split(/\s+/);
-  if (parts.length === 1) return { first: parts[0], last: '' };
-  return { first: parts[0], last: parts.slice(1).join(' ') };
-}
+/** The name as it is stored: no blanks around it, single ones inside. */
+const tidyName = (name: string | null | undefined): string => (name ?? '').trim().replace(/\s+/g, ' ');
 
 const SUPPORTED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
 export default function SettingsProfilePage() {
   const { t } = useTranslation();
+  // The language in use, which Settings → Interface changes too.
+  const { locale, setLocale } = useI18n();
+  const { edition } = useEdition();
   const { locales: allowedLocales, switcher: canSwitchLanguage } = usePanelLanguages();
   const qc = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { data: me, isLoading } = useQuery({
+  const account = useQuery({
     queryKey: ['account', 'me'],
     queryFn: fetchAccountMe,
   });
+  const me = account.data;
 
   // Local form state — initialized from server, autosaved on blur/change.
-  const initial = useMemo(() => {
-    const split = splitName(me?.profile?.full_name ?? null);
-    return {
-      first_name: split.first,
-      last_name: split.last,
-      phone: me?.phone ?? '',
-      preferred_locale: me?.profile?.preferred_locale ?? 'en',
-    };
-  }, [me]);
+  const initial = useMemo(() => ({ name: tidyName(me?.profile?.full_name), phone: me?.phone ?? '' }), [me]);
 
-  const [firstName, setFirstName] = useState(initial.first_name);
-  const [lastName, setLastName] = useState(initial.last_name);
+  const [name, setName] = useState(initial.name);
   const [phone, setPhone] = useState(initial.phone);
-  const [locale, setLocale] = useState(initial.preferred_locale);
+  const [nameRefused, setNameRefused] = useState(false);
+  const [phoneRefused, setPhoneRefused] = useState(false);
 
+  // A stored value that changed reaches its own field only, and only while
+  // nobody has edited it: one field's save answers while the next is typed.
+  const syncedName = useRef(initial.name);
+  const syncedPhone = useRef(initial.phone);
   useEffect(() => {
-    setFirstName(initial.first_name);
-    setLastName(initial.last_name);
+    if (tidyName(name) !== syncedName.current && tidyName(name) !== initial.name) return;
+    syncedName.current = initial.name;
+    setName(initial.name);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the stored name changes, not on typing
+  }, [initial.name]);
+  useEffect(() => {
+    if (phone.trim() !== syncedPhone.current && phone.trim() !== initial.phone) return;
+    syncedPhone.current = initial.phone;
     setPhone(initial.phone);
-    setLocale(initial.preferred_locale);
-  }, [initial.first_name, initial.last_name, initial.phone, initial.preferred_locale]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the stored number changes, not on typing
+  }, [initial.phone]);
 
   const update = useMutation({
     mutationFn: updateAccount,
@@ -111,7 +119,18 @@ export default function SettingsProfilePage() {
       qc.invalidateQueries({ queryKey: ['profile'] });
     },
     onError: (err: Error) => {
-      toast({ title: t('account.saveError'), description: err?.message, variant: 'destructive' });
+      toast({ title: t('account.saveError'), description: settingsErrorMessage(err, t), variant: 'destructive' });
+    },
+  });
+
+  // The server checks the number as the phone verification does; what it
+  // refuses is said under the field.
+  const savePhoneNumber = useMutation({
+    mutationFn: (value: string | null) => updateAccount({ phone: value }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['account', 'me'] }); },
+    onError: (err: Error) => {
+      if (err.message === 'phone_invalid' || err.message === 'phone_country_not_supported') setPhoneRefused(true);
+      else toast({ title: t('account.saveError'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
@@ -142,7 +161,7 @@ export default function SettingsProfilePage() {
       toast({ title: t('account.avatarUpdated') });
     },
     onError: (err: Error) => {
-      toast({ title: t('account.uploadFailed'), description: err?.message, variant: 'destructive' });
+      toast({ title: t('account.uploadFailed'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
@@ -164,6 +183,9 @@ export default function SettingsProfilePage() {
       qc.invalidateQueries({ queryKey: ['profile'] });
       toast({ title: t('account.avatarRemoved') });
     },
+    onError: (err: Error) => {
+      toast({ title: t('account.avatarRemoveFailed'), description: settingsErrorMessage(err, t), variant: 'destructive' });
+    },
   });
 
   const onPickAvatar = () => fileInputRef.current?.click();
@@ -181,15 +203,28 @@ export default function SettingsProfilePage() {
 
   // Save handlers
   const saveName = () => {
-    if (firstName === initial.first_name && lastName === initial.last_name) return;
-    update.mutate({ first_name: firstName, last_name: lastName });
+    const next = tidyName(name);
+    // Required: an emptied one is not saved, and the page says so.
+    setNameRefused(!next && Boolean(initial.name));
+    if (!next || next === initial.name) return;
+    update.mutate({ full_name: next });
   };
   const savePhone = () => {
-    if (phone === initial.phone) return;
-    update.mutate({ phone: phone || null });
+    const typed = phone.trim();
+    setPhoneRefused(false);
+    if (typed === initial.phone) return;
+    savePhoneNumber.mutate(typed || null, {
+      onSuccess: ({ profile }) => {
+        // Stored in international form: shown so, unless it is edited again.
+        const stored = typeof profile?.phone === 'string' ? profile.phone : typed;
+        syncedPhone.current = stored;
+        setPhone((now) => (now.trim() === typed ? stored : now));
+      },
+    });
   };
   const onLocaleChange = (v: string) => {
-    setLocale(v);
+    if (v === locale) return;
+    setLocale(v as Locale);
     update.mutate({ preferred_locale: v });
   };
 
@@ -199,7 +234,7 @@ export default function SettingsProfilePage() {
     if (!me?.email) return;
     setVerifySending(true);
     try {
-      const result = await resendMyVerificationEmail(locale || 'en');
+      const result = await resendMyVerificationEmail(locale);
       if (result.already_verified) {
         toast({ title: t('auth.emailAlreadyVerified') });
       } else {
@@ -209,11 +244,7 @@ export default function SettingsProfilePage() {
         });
       }
     } catch (err) {
-      const description =
-        err instanceof ResendVerificationError && err.code === 'too_many_requests'
-          ? t('auth.resendCooldownSeconds').replace('{seconds}', String(err.retryAfterSeconds || 60))
-          : t('auth.resendFailed');
-      toast({ title: t('account.uploadFailed'), description, variant: 'destructive' });
+      toast({ title: t('account.uploadFailed'), description: resendErrorText(err, t), variant: 'destructive' });
     } finally {
       setVerifySending(false);
     }
@@ -221,21 +252,28 @@ export default function SettingsProfilePage() {
 
   const [pwOpen, setPwOpen] = useState(false);
 
-  if (isLoading) {
+  // The fields save themselves: they open once what is stored is read, never
+  // empty after a read that failed.
+  if (!me) {
     return (
-      <div className="space-y-5">
-        <div className="rounded-xl border border-border/60 bg-card p-5">
-          <div className="flex items-center gap-4">
-            <SkeletonAvatar size={72} />
-            <div className="min-w-0 flex-1 space-y-2">
-              <Skeleton className="h-4 w-40" />
-              <Skeleton className="h-3 w-56" />
+      <ReadPending
+        query={account}
+        skeleton={
+          <div className="space-y-5">
+            <div className="rounded-xl border border-border/60 bg-card p-5">
+              <div className="flex items-center gap-4">
+                <SkeletonAvatar size={72} />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-56" />
+                </div>
+              </div>
             </div>
+            <SkeletonForm fields={4} />
+            <SkeletonCard lines={3} />
           </div>
-        </div>
-        <SkeletonForm fields={4} />
-        <SkeletonCard lines={3} />
-      </div>
+        }
+      />
     );
   }
 
@@ -243,6 +281,7 @@ export default function SettingsProfilePage() {
   const avatarUrl = me?.profile?.avatar_url || '';
   const isVerified = !!me?.email_confirmed_at;
   const saving = update.isPending || uploadAvatar.isPending || removeAvatar.isPending;
+  const savedOnce = update.isSuccess || uploadAvatar.isSuccess || removeAvatar.isSuccess;
 
   return (
     <div className="space-y-8 animate-fade-in">
@@ -269,11 +308,18 @@ export default function SettingsProfilePage() {
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               {t('account.saving')}
             </>
-          ) : (
+          ) : nameRefused || update.isError ? (
+            <>
+              <AlertCircle className="h-3.5 w-3.5 text-destructive" />
+              {t('account.saveError')}
+            </>
+          ) : savedOnce ? (
             <>
               <CheckCircle2 className="h-3.5 w-3.5" />
               {t('account.autoSaved')}
             </>
+          ) : (
+            t('account.savesItself')
           )}
         </div>
       </div>
@@ -362,28 +408,23 @@ export default function SettingsProfilePage() {
           <h2 className="text-base font-semibold text-foreground">{t('account.personalDetails')}</h2>
         </div>
         <div className="grid gap-6 p-6 md:grid-cols-2">
-          <div className="space-y-2 md:col-span-1">
-            <Label htmlFor="firstName" className="text-xs font-medium text-muted-foreground">
-              {t('account.firstName')} *
+          <div className="space-y-2 md:col-span-2">
+            <Label htmlFor="fullName" className="text-xs font-medium text-muted-foreground">
+              {t('account.fullName')} *
             </Label>
             <Input
-              id="firstName"
-              value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
+              id="fullName"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               onBlur={saveName}
+              autoComplete="name"
+              maxLength={120}
+              aria-invalid={nameRefused}
             />
-            <p className="text-xs text-muted-foreground">{t('account.firstNameHelper')}</p>
-          </div>
-          <div className="space-y-2 md:col-span-1">
-            <Label htmlFor="lastName" className="text-xs font-medium text-muted-foreground">
-              {t('account.lastName')} *
-            </Label>
-            <Input
-              id="lastName"
-              value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
-              onBlur={saveName}
-            />
+            {nameRefused && (
+              <p className="text-xs text-destructive" role="alert">{t('account.nameRequired')}</p>
+            )}
+            <p className="text-xs text-muted-foreground">{t('account.fullNameHelper')}</p>
           </div>
           <div className="space-y-2 md:col-span-1">
             <Label htmlFor="email" className="text-xs font-medium text-muted-foreground">
@@ -401,11 +442,18 @@ export default function SettingsProfilePage() {
                   </Label>
                   <Input
                     id="phone"
+                    inputMode="tel"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => { setPhoneRefused(false); setPhone(e.target.value); }}
                     onBlur={savePhone}
-                    placeholder={t('account.phonePlaceholder')}
+                    placeholder={t('account.phonePlaceholder', { number: edition !== 'international' ? '+989121234567' : locale === 'tr' ? '+905551234567' : '+16281234567' })}
+                    aria-invalid={phoneRefused}
                   />
+                  {phoneRefused && (
+                    <p className="text-xs text-destructive" role="alert">
+                      {t(edition === 'international' ? 'workspaceInfo.phoneInvalidIntl' : 'workspaceInfo.phoneInvalidIran')}
+                    </p>
+                  )}
                   <p className="text-xs text-muted-foreground">{t('account.phoneHelper')}</p>
                 </div>
               }
@@ -428,11 +476,11 @@ export default function SettingsProfilePage() {
               {t('account.changePassword')}
             </Button>
           </div>
-          <div className="flex items-start justify-between gap-4 px-6 py-4">
+          <div className="flex flex-col items-start gap-3 px-6 py-4 sm:flex-row sm:justify-between sm:gap-4">
             <div>
               <p className="text-sm font-medium text-foreground">{t('account.twoStep')}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                {phone ? t('account.twoStepComingSoon') : t('account.twoStepRequiresPhone')}
+                {t('account.twoStepComingSoon')}
               </p>
             </div>
             <Button disabled variant="secondary" size="sm" className="opacity-70">
@@ -457,7 +505,7 @@ export default function SettingsProfilePage() {
             <Label className="text-xs font-medium text-muted-foreground">
               {t('account.preferredLanguage')}
             </Label>
-            <Select value={locale ?? 'en'} onValueChange={onLocaleChange}>
+            <Select value={locale} onValueChange={onLocaleChange}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
@@ -500,20 +548,26 @@ function ChangePasswordDialog({
     setError(null);
   };
 
+  const close = () => {
+    reset();
+    onOpenChange(false);
+  };
+
   const m = useMutation({
     mutationFn: ({ current, next }: { current: string; next: string }) =>
       changeAccountPassword(current, next),
     onSuccess: () => {
       toast({ title: t('account.passwordChanged') });
-      reset();
-      onOpenChange(false);
+      close();
     },
-    onError: (err: Error) => {
+    onError: (err: Error & { code?: string }) => {
       const msg = err?.message || '';
-      if (msg.toLowerCase().includes('current password')) {
+      if (err?.code === 'password_too_short') {
+        setError(t('account.passwordMinError'));
+      } else if (msg.toLowerCase().includes('current password')) {
         setError(t('account.passwordCurrentWrong'));
       } else {
-        setError(msg || t('account.saveError'));
+        setError(settingsErrorMessage(err, t, t('account.saveError')));
       }
     },
   });
@@ -529,8 +583,8 @@ function ChangePasswordDialog({
     <Dialog
       open={open}
       onOpenChange={(v) => {
-        if (!v) reset();
-        onOpenChange(v);
+        if (v) onOpenChange(true);
+        else close();
       }}
     >
       <DialogContent className="sm:max-w-md">
@@ -553,7 +607,7 @@ function ChangePasswordDialog({
             <Input
               type="password"
               value={next}
-              onChange={(e) => setNext(e.target.value)}
+              onChange={(e) => setNext(canonicalPassword(e.target.value))}
               autoComplete="new-password"
             />
           </div>
@@ -562,7 +616,7 @@ function ChangePasswordDialog({
             <Input
               type="password"
               value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
+              onChange={(e) => setConfirm(canonicalPassword(e.target.value))}
               autoComplete="new-password"
             />
           </div>
@@ -574,7 +628,7 @@ function ChangePasswordDialog({
           )}
         </div>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={m.isPending}>
+          <Button variant="ghost" onClick={close} disabled={m.isPending}>
             {t('account.cancel')}
           </Button>
           <Button onClick={submit} disabled={m.isPending || !current || !next || !confirm}>

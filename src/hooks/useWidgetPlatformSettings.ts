@@ -163,24 +163,21 @@ export function useWidgetPlatformPublicSettings() {
     staleTime: 60_000,
     queryFn: async () => {
       const bases = API_BASE ? [API_BASE, ''] : [''];
-      let last: Response | null = null;
+      let failure: unknown = null;
       for (const base of bases) {
         try {
           const res = await fetch(`${base}/api/widget-settings/platform/public`, {
             credentials: 'include',
           });
-          last = res;
-          if (res.status !== 404 || base === bases[bases.length - 1]) {
-            if (!res.ok) throw new Error(`Load failed: HTTP ${res.status}`);
-            const json = await res.json();
-            return (json?.settings ?? null) as PublicWidgetPlatformSettings | null;
-          }
-        } catch {
-          /* try next base */
+          if (!res.ok) throw new Error(`Load failed: HTTP ${res.status}`);
+          const json = await res.json();
+          return (json?.settings ?? null) as PublicWidgetPlatformSettings | null;
+        } catch (err) {
+          failure ??= err; // try the next base
         }
       }
-      if (last && !last.ok) throw new Error(`Load failed: HTTP ${last.status}`);
-      return null;
+      // No base answered: a failure, never "nothing is configured".
+      throw failure;
     },
   });
 }
@@ -202,7 +199,7 @@ export function useUpdateWidgetPlatformSettings() {
       } catch {
         throw new Error(`Unexpected response (HTTP ${res.status}). Body: ${raw.slice(0, 160)}`);
       }
-      if (!res.ok) throw new Error(json?.error || `Update failed: ${res.status}`);
+      if (!res.ok) throw Object.assign(new Error(json?.error || `Update failed: ${res.status}`), { status: res.status, body: json });
       return json?.settings;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: QUERY_KEY }),

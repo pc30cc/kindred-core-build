@@ -280,7 +280,7 @@ class SampleApi : ServerApi {
     override suspend fun takeOverConversation(conversationId: String, workspaceId: String) {}
     override suspend fun setSpam(spam: Boolean, conversationId: String, workspaceId: String) {}
     override suspend fun claim(conversationId: String, workspaceId: String) {}
-    override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice) {}
+    override suspend fun aiSayNow(conversationId: String, body: String, voice: SayNowVoice, clientMessageId: String) {}
 
     override suspend fun updateConversation(
         conversationId: String,
@@ -383,12 +383,16 @@ class SampleApi : ServerApi {
         workspaceId: String,
         recipientId: String,
         body: String,
+        clientMessageId: String,
         attachmentId: String?,
     ) {
         lock.withLock {
-            teamMessages.getOrPut(recipientId) { mutableListOf() }.add(
+            val thread = teamMessages.getOrPut(recipientId) { mutableListOf() }
+            // As the server does: a repeat is the message already stored.
+            if (thread.any { it.id == "tm-$clientMessageId" }) return
+            thread.add(
                 TeamMessage(
-                    id = "tm-${System.nanoTime()}",
+                    id = "tm-$clientMessageId",
                     senderId = OPERATOR.id,
                     recipientId = recipientId,
                     body = body,
@@ -749,7 +753,8 @@ class SampleApi : ServerApi {
         expiresAt = Instant.now().plusSeconds(120),
     )
 
-    override suspend fun cancelInvitation(id: String) {}
+    override suspend fun cancelInvitation(id: String): CallInvitation =
+        CallInvitation(id = id, status = "cancelled", channel = "audio")
 
     override suspend fun invitation(id: String): CallInvitation =
         CallInvitation(id = id, status = "pending", channel = "audio")
@@ -1037,7 +1042,7 @@ class SampleApi : ServerApi {
             ),
         )
 
-    override suspend fun revokeOtherSessions(): Int = 0
+    override suspend fun revokeOtherSessions(keepDevice: String?): Int = 0
 
     override suspend fun changePassword(current: String, new: String) {}
 
@@ -1052,6 +1057,9 @@ class SampleApi : ServerApi {
         pushScope = "all",
         pushPreview = true,
         pushInternalNotes = true,
+        pushTeamChat = true,
+        pushAssignments = true,
+        pushEmail = true,
         pushWhenOnline = true,
         pushWhenOffline = true,
         playSound = true,
@@ -1068,6 +1076,9 @@ class SampleApi : ServerApi {
             pushScope = update.pushScope ?: prefs.pushScope,
             pushPreview = update.pushPreview ?: prefs.pushPreview,
             pushInternalNotes = update.pushInternalNotes ?: prefs.pushInternalNotes,
+            pushTeamChat = update.pushTeamChat ?: prefs.pushTeamChat,
+            pushAssignments = update.pushAssignments ?: prefs.pushAssignments,
+            pushEmail = update.pushEmail ?: prefs.pushEmail,
             pushWhenOnline = update.pushWhenOnline ?: prefs.pushWhenOnline,
             pushWhenOffline = update.pushWhenOffline ?: prefs.pushWhenOffline,
             playSound = update.playSound ?: prefs.playSound,
@@ -1779,7 +1790,6 @@ class SampleApi : ServerApi {
                     body = null,
                     createdAt = ago(2800),
                     senderType = "contact",
-                    senderName = "علی رضایی",
                     attachmentKind = "image",
                 ),
                 unreadCount = 0,

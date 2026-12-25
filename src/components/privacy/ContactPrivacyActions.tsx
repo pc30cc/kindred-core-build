@@ -6,10 +6,11 @@
  * Delete: re-auth REQUIRED by backend, plus typed confirmation.
  */
 import { useState } from 'react';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
 import { useCreatePrivacyJob, usePrivacyJobs } from '@/hooks/usePrivacyJobs';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -51,8 +52,12 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
         scope: { include_notes: false },
       });
       toast({ title: t('privacy.toast.exportQueued'), description: t('privacy.toast.exportQueuedDesc') });
-    } catch (e: any) {
-      toast({ title: t('privacy.toast.failed'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({
+        title: t('privacy.toast.failed'),
+        description: settingsErrorMessage(e, t),
+        variant: 'destructive',
+      });
     }
   };
 
@@ -60,7 +65,10 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
   const onReauthed = (token: string) => { setReauthToken(token); setDeleteOpen(true); };
 
   const runDelete = async () => {
-    if (!workspace || !reauthToken) return;
+    if (!workspace || !reauthToken) {
+      toast({ title: t('privacy.toast.failed'), variant: 'destructive' });
+      return;
+    }
     try {
       await create.mutateAsync({
         subject_type: 'contact',
@@ -71,8 +79,8 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
       });
       toast({ title: t('privacy.toast.deleteQueued'), description: t('privacy.toast.deleteQueuedDesc') });
       setDeleteOpen(false);
-    } catch (e: any) {
-      toast({ title: t('privacy.toast.failed'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({ title: t('privacy.toast.failed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
     } finally {
       setReauthToken(null);
     }
@@ -102,7 +110,7 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
 
         {lastJob && (
           <div className="text-xs text-muted-foreground flex items-center gap-2">
-            {t('privacy.contact.lastJob', { action: t(`privacy.action.${lastJob.action}` as any) })}
+            {t('privacy.contact.lastJob', { action: t(`privacy.action.${lastJob.action}` as TranslationKey) })}
             <PrivacyJobStatusBadge status={lastJob.status} />
           </div>
         )}
@@ -127,14 +135,16 @@ export function ContactPrivacyActions({ contactId, contactLabel }: Props) {
 
       <ReauthDialog
         open={reauthOpen}
-        onOpenChange={(v) => { setReauthOpen(v); if (!v) setReauthToken(null); }}
+        onOpenChange={setReauthOpen}
         onConfirmed={onReauthed}
         description={t('privacy.reauth.descriptionDelete')}
       />
 
       <ConfirmDeleteDialog
         open={deleteOpen}
-        onOpenChange={setDeleteOpen}
+        // The token is for this one confirmation: the password step closes
+        // before it is used, so only this dialog's end drops it.
+        onOpenChange={(v) => { setDeleteOpen(v); if (!v) setReauthToken(null); }}
         title={t('privacy.contact.deleteConfirmTitle')}
         description={
           <>

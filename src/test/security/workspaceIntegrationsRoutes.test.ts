@@ -23,7 +23,7 @@ type Row = Record<string, unknown>;
 const db: Record<string, Row[]> = {};
 
 /** What a PostgREST call resolves to, and what a thenable here hands back. */
-type Resolved = { data: unknown; error: null };
+type Resolved = { data: unknown; error: { message: string } | null };
 type Resolve = (value: Resolved) => unknown;
 
 /**
@@ -55,8 +55,14 @@ interface FakeBuilder {
 
 interface FakeTerminal {
   eq: (col: string, val: unknown) => FakeTerminal;
+  in: (col: string, vals: unknown[]) => FakeTerminal;
   then: (resolve: Resolve) => unknown;
 }
+
+/** The table's unique key, as the database has it: a second insert is refused. */
+const UNIQUE: Record<string, string[]> = { provider_configs: ['workspace_id', 'provider_type', 'provider_name'] };
+/** The writes ("table.verb") the database refuses in a test. */
+const refused = new Set<string>();
 
 function fakeClient() {
   return {
@@ -79,6 +85,10 @@ function fakeClient() {
         limit(n: number) { limitN = n; return builder; },
         range(from: number, to: number) { offsetN = from; limitN = to - from + 1; return builder; },
         insert(payload: Row) {
+          if (UNIQUE[table] && rows.some((r) => UNIQUE[table].every((k) => r[k] === payload[k]))) {
+            const duplicate: Resolved = { data: null, error: { message: 'duplicate key value violates unique constraint' } };
+            return { select: () => ({ single: async () => duplicate }), then: (resolve: Resolve) => resolve(duplicate) };
+          }
           const inserted = { id: payload.id ?? crypto.randomUUID(), created_at: new Date().toISOString(), ...payload };
           rows.push(inserted);
           return {
@@ -87,6 +97,9 @@ function fakeClient() {
           };
         },
         upsert(payload: Row, opts?: { onConflict?: string }) {
+          if (refused.has(`${table}.upsert`)) {
+            return { select: () => ({ single: async () => ({ data: null, error: { message: 'refused' } }) }) };
+          }
           const keys = (opts?.onConflict || 'id').split(',');
           const idx = rows.findIndex((r) => keys.every((k) => r[k] === payload[k]));
           let row: Row;
@@ -98,7 +111,9 @@ function fakeClient() {
           const scoped: Array<(r: Row) => boolean> = [...filters];
           const updateBuilder: FakeTerminal = {
             eq(col: string, val: unknown) { scoped.push((r: Row) => r[col] === val); return updateBuilder; },
+            in(col: string, vals: unknown[]) { scoped.push((r: Row) => vals.includes(r[col])); return updateBuilder; },
             then(resolve: Resolve) {
+              if (refused.has(`${table}.update`)) return resolve({ data: null, error: { message: 'refused' } });
               for (const r of rows) if (scoped.every((f) => f(r))) Object.assign(r, patch);
               return resolve({ data: null, error: null });
             },
@@ -109,6 +124,7 @@ function fakeClient() {
           const scoped: Array<(r: Row) => boolean> = [...filters];
           const deleteBuilder: FakeTerminal = {
             eq(col: string, val: unknown) { scoped.push((r: Row) => r[col] === val); return deleteBuilder; },
+            in(col: string, vals: unknown[]) { scoped.push((r: Row) => vals.includes(r[col])); return deleteBuilder; },
             then(resolve: Resolve) {
               db[table] = rows.filter((r) => !scoped.every((f) => f(r)));
               return resolve({ data: null, error: null });
@@ -211,6 +227,7 @@ const OWNER_B = crypto.randomUUID();
 
 beforeEach(() => {
   for (const key of Object.keys(db)) delete db[key];
+  refused.clear();
   db.__sessions = [
     { token: 'owner-a-token', userId: OWNER_A },
     { token: 'agent-a-token', userId: AGENT_A },
@@ -261,7 +278,8 @@ describe('GET /:workspaceId/contact-channels — member level', () => {
       { id: 'c3', workspace_id: WS_B, contact_id: 'contact-3' },
     ];
     db.call_sessions = [
-      { id: 'call1', context_type: 'conversation', context_id: 'c2', created_at: '2026-01-02' },
+      { id: 'call1', workspace_id: WS_A, context_type: 'conversation', context_id: 'c2', created_at: '2026-01-02' },
+      { id: 'call2', workspace_id: WS_B, context_type: 'conversation', context_id: 'c1', created_at: '2026-01-02' },
     ];
   });
 
@@ -286,13 +304,33 @@ describe('GET /:workspaceId/contacts/:contactId/calls — tenant isolation', () 
       { id: 'contact-x', workspace_id: WS_B },
     ];
     db.conversations = [{ id: 'c1', contact_id: 'contact-1' }];
-    db.call_sessions = [{ id: 'call1', context_type: 'conversation', context_id: 'c1', created_at: '2026-01-02', assigned_agent_id: null }];
+    db.call_sessions = [
+      { id: 'call1', workspace_id: WS_A, context_type: 'conversation', context_id: 'c1', created_at: '2026-01-02', assigned_agent_id: null },
+      { id: 'call2', workspace_id: WS_B, context_type: 'conversation', context_id: 'c1', created_at: '2026-01-03', assigned_agent_id: null },
+    ];
   });
 
-  it('returns call history for a contact in the caller\'s own workspace', async () => {
+  it('returns call history for a contact in the caller\'s own workspace, of that workspace\'s calls', async () => {
     const res = await call('GET', `/api/workspace-integrations/${WS_A}/contacts/contact-1/calls`, 'owner-a-token');
     expect(res.status).toBe(200);
-    expect(res.json.calls).toHaveLength(1);
+    expect((res.json.calls as Row[]).map((c) => c.id)).toEqual(['call1']);
+  });
+
+  it('the wait is worked out from the call\'s own times: until the answer, else until its end, none while it waits', async () => {
+    const made = '2026-01-02T10:00:00.000Z';
+    const at = (seconds: number) => new Date(Date.parse(made) + seconds * 1000).toISOString();
+    const row = (id: string, times: Row) => ({ id, workspace_id: WS_A, context_type: 'conversation', context_id: 'c1', assigned_agent_id: null, created_at: made, wait_seconds: 0, ...times });
+    db.call_sessions = [
+      row('answered', { state: 'ended', started_at: at(95), connected_at: at(97), ended_at: at(200) }),
+      row('connected', { state: 'active', connected_at: at(12) }),
+      // Its room was opened anew during the call.
+      row('reopened', { state: 'active', started_at: at(600), connected_at: at(20) }),
+      row('missed', { state: 'missed', ended_at: at(45) }),
+      row('waiting', { state: 'ringing' }),
+    ];
+    const res = await call('GET', `/api/workspace-integrations/${WS_A}/contacts/contact-1/calls`, 'owner-a-token');
+    expect(Object.fromEntries((res.json.calls as Row[]).map((c) => [c.id, c.wait_seconds])))
+      .toEqual({ answered: 95, connected: 12, reopened: 20, missed: 45, waiting: null });
   });
 
   it('a contact belonging to a DIFFERENT workspace 404s, even under a valid workspaceId the caller owns', async () => {
@@ -414,32 +452,34 @@ describe('workspace provider settings — manage:true (owner/admin only)', () =>
     }
   });
 
-  it('does not apply the AI endpoint rule to webhook settings', async () => {
+  it('refuses webhook settings: no event is ever sent from them', async () => {
     const res = await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', {
-      provider_type: 'webhook', provider_name: 'custom', enabled: true, config: { base_url: 'not-a-url' }, secrets: {},
+      provider_type: 'webhook', provider_name: 'webhook', enabled: true,
+      config: { webhook_url: 'https://example.com/hook' }, secrets: { signing_key: 'k' },
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(400);
+    expect(db.workspace_provider_settings ?? []).toHaveLength(0);
   });
 
   // ── The stored secrets never go back to the browser (2026-12-16) ──────
   it('GET and PUT answer secretSet (names only), never the secrets', async () => {
     const put = await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', {
-      provider_type: 'webhook', provider_name: 'webhook', enabled: true,
-      config: { webhook_url: 'https://example.com/hook' }, secrets: { signing_key: 'whsec_TOPSECRET' },
+      provider_type: 'ai', provider_name: 'openai', enabled: true,
+      config: { model: 'm-1' }, secrets: { api_key: 'sk-TOPSECRET' },
     });
     expect(put.status).toBe(200);
-    expect(JSON.stringify(put.json)).not.toContain('whsec_TOPSECRET');
+    expect(JSON.stringify(put.json)).not.toContain('sk-TOPSECRET');
     expect((put.json.setting as Row).secrets).toBeUndefined();
-    expect((put.json.setting as Row).secretSet).toEqual({ signing_key: true });
+    expect((put.json.setting as Row).secretSet).toEqual({ api_key: true });
 
     const get = await call('GET', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token');
-    expect(JSON.stringify(get.json)).not.toContain('whsec_TOPSECRET');
+    expect(JSON.stringify(get.json)).not.toContain('sk-TOPSECRET');
     const row = (get.json.settings as Row[])[0];
     expect(row.secrets).toBeUndefined();
-    expect(row.secretSet).toEqual({ signing_key: true });
-    expect(row.config).toEqual({ webhook_url: 'https://example.com/hook' });
+    expect(row.secretSet).toEqual({ api_key: true });
+    expect(row.config).toEqual({ model: 'm-1' });
     // Still stored on the server.
-    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBe('whsec_TOPSECRET');
+    expect((db.workspace_provider_settings[0].secrets as Row).api_key).toBe('sk-TOPSECRET');
   });
 
   it('GET hides a legacy AI row\'s plaintext key too', async () => {
@@ -453,16 +493,16 @@ describe('workspace provider settings — manage:true (owner/admin only)', () =>
   });
 
   it('a PUT keeps a stored secret sent blank or left out, and null removes it', async () => {
-    const body = (secrets: Row) => ({ provider_type: 'webhook', provider_name: 'webhook', enabled: true, config: {}, secrets });
-    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ signing_key: 'whsec_ONE' }));
+    const body = (secrets: Row) => ({ provider_type: 'ai', provider_name: 'openai', enabled: true, config: {}, secrets });
+    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ api_key: 'sk-ONE' }));
     await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({}));
-    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBe('whsec_ONE');
-    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ signing_key: '' }));
-    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBe('whsec_ONE');
-    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ signing_key: 'whsec_TWO' }));
-    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBe('whsec_TWO');
-    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ signing_key: null }));
-    expect((db.workspace_provider_settings[0].secrets as Row).signing_key).toBeUndefined();
+    expect((db.workspace_provider_settings[0].secrets as Row).api_key).toBe('sk-ONE');
+    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ api_key: '' }));
+    expect((db.workspace_provider_settings[0].secrets as Row).api_key).toBe('sk-ONE');
+    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ api_key: 'sk-TWO' }));
+    expect((db.workspace_provider_settings[0].secrets as Row).api_key).toBe('sk-TWO');
+    await call('PUT', `/api/workspace-integrations/${WS_A}/providers`, 'owner-a-token', body({ api_key: null }));
+    expect((db.workspace_provider_settings[0].secrets as Row).api_key).toBeUndefined();
   });
 
   it('rejects an invalid provider_type', async () => {
@@ -474,14 +514,18 @@ describe('workspace provider settings — manage:true (owner/admin only)', () =>
 });
 
 describe('workspace privacy-export storage override — manage:true', () => {
+  // What an S3 storage needs beside its bucket; the look-alikes need an address too.
+  const KEYS = { access_key_id: 'AKIA-DUMMY', secret_access_key: 'dummy-secret' };
+  const AT = { ...KEYS, endpoint: 'https://93.184.216.34' };
+
   it('owner can set and read the storage override; a previous override is deactivated, not left dangling active', async () => {
     const first = await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', {
-      provider_name: 's3', config: { bucket: 'one' },
+      provider_name: 's3', config: { ...KEYS, bucket: 'one' },
     });
     expect(first.status).toBe(200);
 
     const second = await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', {
-      provider_name: 'minio', config: { bucket: 'two' },
+      provider_name: 'minio', config: { ...AT, bucket: 'two' },
     });
     expect(second.status).toBe(200);
 
@@ -491,6 +535,71 @@ describe('workspace privacy-export storage override — manage:true', () => {
 
     const get = await call('GET', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token');
     expect((get.json.storage as Row).provider_name).toBe('minio');
+  });
+
+  const PATH = `/api/workspace-integrations/${WS_A}/privacy-storage`;
+  const save = (provider_name: string, config: Row) => call('PUT', PATH, 'owner-a-token', { provider_name, config });
+  const active = () => (db.provider_configs ?? []).filter((r) => r.workspace_id === WS_A && r.is_active);
+
+  it('the same storage is saved again, and an earlier one is taken up again', async () => {
+    expect((await save('s3', { ...KEYS, bucket: 'one' })).status).toBe(200);
+    expect((await save('s3', { ...KEYS, bucket: 'two' })).status).toBe(200);
+    expect(active().map((r) => (r.config as Row).bucket)).toEqual(['two']);
+
+    expect((await save('minio', { ...AT, bucket: 'three' })).status).toBe(200);
+    expect((await save('s3', { ...KEYS, bucket: 'four' })).status).toBe(200);
+    expect(active().map((r) => [r.provider_name, (r.config as Row).bucket])).toEqual([['s3', 'four']]);
+  });
+
+  it('a save that fails leaves the storage in use as it was, never the platform\'s', async () => {
+    await save('s3', { ...KEYS, bucket: 'one' });
+    refused.add('provider_configs.upsert');
+    expect((await save('minio', { ...AT, bucket: 'two' })).status).toBe(500);
+    expect((await save('s3', { ...KEYS, bucket: 'two' })).status).toBe(500);
+    expect(active().map((r) => (r.config as Row).bucket)).toEqual(['one']);
+  });
+
+  it('a former storage that could not be turned off is told as a failure', async () => {
+    await save('s3', { ...KEYS, bucket: 'one' });
+    refused.add('provider_configs.update');
+    expect((await save('minio', { ...AT, bucket: 'two' })).status).toBe(500);
+    refused.clear();
+    expect((await save('minio', { ...AT, bucket: 'two' })).status).toBe(200);
+    expect(active().map((r) => r.provider_name)).toEqual(['minio']);
+  });
+
+  it('the stored keys stay on the server: the answers say which are saved', async () => {
+    const put = await save('s3', { bucket: 'one', access_key_id: 'AKIA-DUMMY', secret_access_key: 'dummy-secret' });
+    const get = await call('GET', PATH, 'owner-a-token');
+    for (const { json } of [put, get]) {
+      expect(JSON.stringify(json)).not.toContain('AKIA-DUMMY');
+      expect(JSON.stringify(json)).not.toContain('dummy-secret');
+      expect(json.storage).toMatchObject({
+        provider_name: 's3', config: { bucket: 'one' }, missing: [], secretSet: { access_key_id: true, secret_access_key: true },
+      });
+    }
+    // An alias an older row may carry, and Bunny's own key.
+    db.provider_configs = [
+      { id: 'old', workspace_id: WS_A, provider_type: 'privacy_export_storage', provider_name: 'minio', is_active: true, config: { bucket: 'b', secret_key: 'dummy-alias' } },
+    ];
+    expect(JSON.stringify((await call('GET', PATH, 'owner-a-token')).json)).not.toContain('dummy-alias');
+    expect(JSON.stringify((await save('bunny_storage', { storage_zone: 'z', api_key: 'dummy-api-key' })).json)).not.toContain('dummy-api-key');
+  });
+
+  it('a key sent blank or left out keeps the stored one, for the same provider only', async () => {
+    await save('s3', { bucket: 'one', access_key_id: 'AKIA-DUMMY', secret_access_key: 'dummy-secret' });
+    await save('s3', { bucket: 'two' });
+    await save('s3', { bucket: 'two', region: 'eu-west-1', secret_access_key: '' });
+    expect(active()[0].config).toEqual({ bucket: 'two', region: 'eu-west-1', access_key_id: 'AKIA-DUMMY', secret_access_key: 'dummy-secret' });
+    await save('s3', { bucket: 'two', secret_access_key: 'dummy-secret-2' });
+    expect((active()[0].config as Row).secret_access_key).toBe('dummy-secret-2');
+
+    const minio = { bucket: 'three', endpoint: 'https://93.184.216.34', access_key_id: 'm', secret_access_key: 'dummy-m' };
+    await save('minio', minio);
+    expect(active()[0].config).toEqual(minio);
+    // The form was told of no saved key when the provider changed.
+    expect((await save('s3', { bucket: 'four' })).json).toMatchObject({ missing: ['access_key_id', 'secret_access_key'] });
+    expect(active()[0].config).toEqual(minio);
   });
 
   it('a plain member cannot set the storage override', async () => {
@@ -535,17 +644,36 @@ describe('workspace privacy-export storage override — manage:true', () => {
 
   it('accepts a public https endpoint', async () => {
     const res = await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', {
-      provider_name: 'minio', config: { endpoint: 'https://93.184.216.34', bucket: 'exports' },
+      provider_name: 'minio', config: { ...AT, bucket: 'exports' },
     });
     expect(res.status).toBe(200);
   });
 
   it('owner can clear the override', async () => {
-    await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', { provider_name: 's3', config: {} });
+    await call('PUT', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token', { provider_name: 's3', config: { ...KEYS, bucket: 'one' } });
     const del = await call('DELETE', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token');
     expect(del.status).toBe(200);
     const get = await call('GET', `/api/workspace-integrations/${WS_A}/privacy-storage`, 'owner-a-token');
     expect(get.json.storage).toBeNull();
+  });
+
+  it('a storage without what its provider needs is not put in use, and one stored so says what it lacks', async () => {
+    await save('s3', { ...KEYS, bucket: 'one' });
+    for (const [provider, config, missing] of [
+      ['s3', { bucket: '' }, ['bucket']],
+      ['minio', { bucket: 'b' }, ['access_key_id', 'secret_access_key', 'endpoint']],
+      ['bunny_storage', {}, ['storage_zone', 'api_key']],
+    ] as Array<[string, Row, string[]]>) {
+      const res = await save(provider, config);
+      expect([res.status, res.json]).toEqual([400, { error: 'incomplete_storage_config', missing }]);
+    }
+    expect(active().map((r) => [r.provider_name, (r.config as Row).bucket])).toEqual([['s3', 'one']]);
+    expect(((await call('GET', PATH, 'owner-a-token')).json.storage as Row).missing).toEqual([]);
+
+    db.provider_configs = [
+      { id: 'old', workspace_id: WS_A, provider_type: 'privacy_export_storage', provider_name: 's3', is_active: true, config: {} },
+    ];
+    expect(((await call('GET', PATH, 'owner-a-token')).json.storage as Row).missing).toEqual(['bucket', 'access_key_id', 'secret_access_key']);
   });
 });
 

@@ -14,6 +14,7 @@ import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { toast } from '@/hooks/use-toast';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { Compass, Plus, Pencil, Trash2, Loader2 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -86,7 +87,9 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
   const embedded = variant === 'embedded';
   const [items, setItems] = useState<GuidanceRule[]>([]);
   const [loading, setLoading] = useState(false);
-  const [seeding, setSeeding] = useState(false);
+  /** The last read failed: whether there are rules is not known. */
+  const [loadFailed, setLoadFailed] = useState(false);
+  const { busy: seeding, run: runSeed } = useOneAtATime();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<GuidanceRule | null>(null);
 
@@ -95,7 +98,9 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
     try {
       const r = await aiAgentApi.listGuidance(workspaceId);
       setItems(r.items || []);
+      setLoadFailed(false);
     } catch (e) {
+      setLoadFailed(true);
       toast({ title: t('aiAgent.guidance.loadFailed'), description: errorMessage(e), variant: 'destructive' });
     } finally { setLoading(false); }
   }, [workspaceId, t]);
@@ -125,7 +130,6 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
   }
 
   async function seedDefaults() {
-    setSeeding(true);
     try {
       for (const ex of DEFAULT_EXAMPLES) {
         await aiAgentApi.createGuidance({
@@ -137,10 +141,13 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
         });
       }
       toast({ title: t('aiAgent.guidance.seeded') });
-      refresh();
     } catch (e) {
       toast({ title: t('aiAgent.guidance.seedFailed'), description: errorMessage(e), variant: 'destructive' });
-    } finally { setSeeding(false); }
+    } finally {
+      // Also after a failure: the rules added before it are there now, and must
+      // not be offered (and added) again.
+      await refresh();
+    }
   }
 
   const typeLabel = (value: GuidanceRuleType): string => {
@@ -162,6 +169,11 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
 
       {loading && items.length === 0 ? (
         <div className="flex justify-center py-6"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+      ) : items.length === 0 && loadFailed ? (
+        <div role="alert" className="space-y-3 rounded-lg border border-dashed border-border/70 p-5 text-center">
+          <p className="text-sm text-muted-foreground">{t('aiAgent.guidance.loadFailed')}</p>
+          <Button variant="outline" size="sm" onClick={() => void refresh()}>{t('common.retry')}</Button>
+        </div>
       ) : items.length === 0 ? (
         <div className={cn(
           'text-center space-y-3',
@@ -180,7 +192,7 @@ export function GuidanceRulesList({ workspaceId, variant = 'page' }: GuidanceRul
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-2 pt-1">
-            <Button variant="outline" size={embedded ? 'sm' : 'default'} onClick={seedDefaults} disabled={seeding}>
+            <Button variant="outline" size={embedded ? 'sm' : 'default'} onClick={() => runSeed(seedDefaults)} disabled={seeding}>
               {seeding && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}
               {t('aiAgent.guidance.addDefaults')}
             </Button>
@@ -246,7 +258,7 @@ export function GuidanceDialog({
     title: '', description: '', rule_type: 'tone' as GuidanceRuleType,
     instruction: '', priority: 100, enabled: true,
   });
-  const [saving, setSaving] = useState(false);
+  const { busy: saving, run } = useOneAtATime();
 
   useEffect(() => {
     if (editing) {
@@ -267,7 +279,6 @@ export function GuidanceDialog({
     if (!form.title.trim()) {
       toast({ title: t('aiAgent.guidance.dialog.titleRequired'), variant: 'destructive' }); return;
     }
-    setSaving(true);
     try {
       if (editing) {
         await aiAgentApi.updateGuidance(editing.id, { ...form });
@@ -277,7 +288,7 @@ export function GuidanceDialog({
       onSaved();
     } catch (e) {
       toast({ title: t('aiAgent.guidance.dialog.saveFailed'), description: errorMessage(e), variant: 'destructive' });
-    } finally { setSaving(false); }
+    }
   }
 
   return (
@@ -334,7 +345,7 @@ export function GuidanceDialog({
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('aiAgent.guidance.dialog.cancel')}</Button>
-          <Button onClick={save} disabled={saving}>
+          <Button onClick={() => run(save)} disabled={saving}>
             {saving && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}
             {editing ? t('aiAgent.guidance.dialog.save') : t('aiAgent.guidance.dialog.create')}
           </Button>

@@ -23,6 +23,8 @@ import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import { useAiAgentCapabilities } from '@/hooks/useAiAgentCapabilities';
 import { useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
+import { aiErrorIsKnown, aiErrorWords } from './aiErrorWords';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { contentLocaleFor } from '@/lib/region';
 
@@ -50,6 +52,14 @@ function safetyNoteLabel(t: (k: string, v?: Record<string, string | number>) => 
   if (KNOWN_NOTES.includes(code)) return t(`inbox.aiAssist.notes.${code}`);
   return t('inbox.aiAssist.notes.generic');
 }
+
+/** A refused or failed draft: a known code in its own words, anything else as every page says it. */
+function errorWords(t: (k: string, v?: Record<string, string | number>) => string, code: string): string {
+  return aiErrorIsKnown(code)
+    ? aiErrorWords(t, code, OWN_WORDS)
+    : t('inbox.aiAssist.errGeneric', { msg: readableError(code) });
+}
+const OWN_WORDS = { no_visitor_message: 'inbox.aiAssist.errNoVisitor' } as const;
 
 export function OperatorAssistPanel({
   workspaceId, conversationId, composerHasText, onInsert, dir = 'ltr',
@@ -100,7 +110,7 @@ export function OperatorAssistPanel({
     } catch (e) {
       const message = (e as { message?: string } | null)?.message;
       if (!silent) {
-        toast({ title: t('inbox.aiAssist.feedbackFailed'), description: message || 'unknown', variant: 'destructive' });
+        toast({ title: t('inbox.aiAssist.feedbackFailed'), description: aiErrorWords(t, e), variant: 'destructive' });
       } else {
         // Non-blocking failure.
         console.warn('[ai-assist] feedback failed:', message);
@@ -138,7 +148,7 @@ export function OperatorAssistPanel({
     } catch (e) {
       const msg = (e as { message?: string } | null)?.message || 'request_failed';
       setError(msg);
-      toast({ title: t('inbox.aiAssist.failedTitle'), description: msg, variant: 'destructive' });
+      toast({ title: t('inbox.aiAssist.failedTitle'), description: errorWords(t, msg), variant: 'destructive' });
     } finally {
       setLoading(false);
     }
@@ -193,12 +203,17 @@ export function OperatorAssistPanel({
 
   const noKnowledge =
     !!result && (
-      (result.selected_sources?.length ?? 0) === 0 ||
+      (!result.sources_hidden && (result.selected_sources?.length ?? 0) === 0) ||
       result.safety_notes?.includes('no_eligible_knowledge_sources')
     );
 
-  // Platform-wide AI Agent kill switch — hide entirely when Super Admin disables AI Agent.
-  if (capabilities && !capabilities.ai_agent_enabled) return null;
+  // Hidden when the Super Admin turned the AI Agent (or the operator assist)
+  // off, or the workspace turned its Operator Assist off.
+  if (capabilities && (
+    !capabilities.ai_agent_enabled
+    || capabilities.operator_assist_enabled === false
+    || capabilities.operator_assist_on === false
+  )) return null;
 
   if (!open && !result) {
     return (
@@ -288,17 +303,7 @@ export function OperatorAssistPanel({
         {/* Error */}
         {error && !loading && (
           <div className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[12px] text-destructive">
-            {error === 'feature_not_available'
-              ? t('inbox.aiAssist.errFeature')
-              : error === 'operator_permission_required'
-              ? t('inbox.aiAssist.errPermission')
-              : error === 'ai_provider_not_configured'
-              ? t('inbox.aiAssist.errProvider')
-              : error === 'no_visitor_message'
-              ? t('inbox.aiAssist.errNoVisitor')
-              : error === 'rate_limited'
-              ? t('inbox.aiAssist.errRateLimited')
-              : t('inbox.aiAssist.errGeneric', { msg: error })}
+            {errorWords(t, error)}
           </div>
         )}
 

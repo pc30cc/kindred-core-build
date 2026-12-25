@@ -10,6 +10,19 @@
  * low-confidence / no-KB-match handoff.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Mock } from 'vitest';
+import type { ServerConfig } from '../../../server/config.js';
+import type * as AnswerStrategy from '../../../server/services/ai-agent/answerStrategy.js';
+import type * as ConversationState from '../../../server/services/ai-agent/conversationState.js';
+import type { MaybeRunInput } from '../../../server/services/ai-agent/engine/types.js';
+import type * as HandoffState from '../../../server/services/ai-agent/handoffState.js';
+import type { LogRunInput } from '../../../server/services/ai-agent/logs.js';
+import type { InsertAiMessageInput } from '../../../server/services/ai-agent/responder.js';
+import type * as RuntimeConversationState from '../../../server/services/ai-agent/runtime/conversationState.js';
+import type { RoutingMetadata } from '../../../server/services/ai-agent/runtime/routingRuntime.js';
+import type { AiAgentRuntimeConfig } from '../../../server/services/ai-agent/runtimeConfig.js';
+import type { AgentSettings } from '../../../server/services/ai-agent/settings.js';
+import type { TopicRecord } from '../../../server/services/ai-agent/topics/types.js';
 import {
   makeFakeSupabase,
   makeSettings,
@@ -24,17 +37,38 @@ import {
   DEFAULT_VISITOR_MESSAGE_ID,
 } from './helpers/engineFixtures.js';
 
+/** A run as the engine logs it, with the metadata these tests read. */
+type LoggedRun = Omit<LogRunInput, 'metadata'> & {
+  metadata?: {
+    answer_strategy?: {
+      decision_type?: string;
+      reason?: string;
+      grounding_mode?: string;
+      handoff_required?: boolean;
+      requires_business_knowledge?: boolean;
+    };
+    routing?: RoutingMetadata;
+    message_triggers?: { matched: Array<{ id: string }> };
+    workflows?: { matchedWorkflowIds: string[] };
+    decision_timeline?: string[];
+    handoff_committed?: boolean;
+  };
+};
+type MarkNeedsHumanInput = Parameters<typeof HandoffState.markNeedsHuman>[1];
+type RouteAfterHandoffInput = Parameters<typeof HandoffState.routeAfterHandoff>[1];
+type MarkHandoffRequestedArgs = Parameters<typeof ConversationState.markHandoffRequested>;
+
 let settingsFixture = makeSettings();
 let conversationStateFixture = makeConversationState();
 let availabilityFixture = makeAvailability();
-let hybridImpl: () => Promise<any> = async () => makeHybridResult({ sources: [makeHybridSource()] });
-let runtimeCfgFixture: any = null;
-const logRunCalls: any[] = [];
-const insertAiMessageCalls: any[] = [];
-const markNeedsHumanCalls: any[] = [];
-const markHandoffRequestedCalls: any[] = [];
+let hybridImpl: () => Promise<ReturnType<typeof makeHybridResult>> = async () => makeHybridResult({ sources: [makeHybridSource()] });
+let runtimeCfgFixture: AiAgentRuntimeConfig | null = null;
+const logRunCalls: LoggedRun[] = [];
+const insertAiMessageCalls: InsertAiMessageInput[] = [];
+const markNeedsHumanCalls: MarkNeedsHumanInput[] = [];
+const markHandoffRequestedCalls: MarkHandoffRequestedArgs[] = [];
 let commitNeedsHumanFails = false;
-const routeAfterHandoffCalls: any[] = [];
+const routeAfterHandoffCalls: RouteAfterHandoffInput[] = [];
 let aiCallCount = 0;
 let fakeSb: ReturnType<typeof makeFakeSupabase>;
 
@@ -65,17 +99,17 @@ vi.mock('../../../server/services/ai-agent/retrieval.js', () => ({
 }));
 
 vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', () => ({
-  retrieveHybridSources: (...args: any[]) => hybridImpl(),
+  retrieveHybridSources: (...args: unknown[]) => hybridImpl(),
 }));
 
 vi.mock('../../../server/services/ai-agent/answerStrategy.js', async (importOriginal) => {
-  const actual = await importOriginal<any>();
+  const actual = await importOriginal<typeof AnswerStrategy>();
   return { ...actual, countClarificationAttempts: async () => 0 };
 });
 
 vi.mock('../../../server/services/ai-agent/logs.js', () => ({
   finalizeRun: async () => ({ ok: true as const, attempts: 1 }),
-  logRun: async (_config: any, input: any) => {
+  logRun: async (_config: ServerConfig, input: LoggedRun) => {
     logRunCalls.push(input);
     return `run-${logRunCalls.length}`;
   },
@@ -88,11 +122,11 @@ vi.mock('../../../server/services/ai-agent/conversationState.js', async (importO
   // readAiConversationMeta() to decide whether a handoff was already sent,
   // so a stub that doesn't persist the flag would make the cross-source
   // (trigger vs workflow) idempotency tests below assert a false positive.
-  const actual = await importOriginal<any>();
+  const actual = await importOriginal<typeof ConversationState>();
   return {
     ...actual,
     getConversationState: async () => conversationStateFixture,
-    markHandoffRequested: async (...args: any[]) => {
+    markHandoffRequested: async (...args: MarkHandoffRequestedArgs) => {
       markHandoffRequestedCalls.push(args);
       return actual.markHandoffRequested(...args);
     },
@@ -104,11 +138,11 @@ vi.mock('../../../server/services/ai-agent/availability.js', () => ({
 }));
 
 vi.mock('../../../server/services/ai-agent/responder.js', () => ({
-  insertAiMessage: async (_config: any, input: any) => {
+  insertAiMessage: async (_config: ServerConfig, input: InsertAiMessageInput) => {
     insertAiMessageCalls.push(input);
     return { id: `msg-${insertAiMessageCalls.length}` };
   },
-  deriveAgentDisplay: (settings: any) => ({
+  deriveAgentDisplay: (settings: AgentSettings) => ({
     agentName: settings.agent_name || 'AI Assistant',
     agentLogoUrl: settings.agent_logo_url || null,
   }),
@@ -120,11 +154,11 @@ vi.mock('../../../server/services/ai-agent/handoffState.js', async (importOrigin
   // already-in-progress handoff to avoid a duplicate ack message, which is
   // exactly the invariant the message-trigger/workflow handoff tests below
   // need to be real, not stubbed.
-  const actual = await importOriginal<any>();
+  const actual = await importOriginal<typeof HandoffState>();
   return {
     ...actual,
     markAiManaged: vi.fn(async () => {}),
-    markNeedsHuman: async (_config: any, input: any) => {
+    markNeedsHuman: async (_config: ServerConfig, input: MarkNeedsHumanInput) => {
       markNeedsHumanCalls.push(input);
     },
 
@@ -135,12 +169,12 @@ vi.mock('../../../server/services/ai-agent/handoffState.js', async (importOrigin
     // the faked `conversations` row). Since the redundant pre-handoff marker
     // was removed, this commit is the only writer of the handoff metadata
     // the cross-source idempotency checks read back.
-    commitNeedsHuman: async (config: any, input: any) => {
+    commitNeedsHuman: async (config: ServerConfig, input: MarkNeedsHumanInput) => {
       markNeedsHumanCalls.push(input);
       if (commitNeedsHumanFails) return { ok: false, routingDeferred: false };
       return actual.commitNeedsHuman(config, input);
     },
-    routeAfterHandoff: async (_config: any, input: any) => { routeAfterHandoffCalls.push(input); },
+    routeAfterHandoff: async (_config: ServerConfig, input: RouteAfterHandoffInput) => { routeAfterHandoffCalls.push(input); },
   };
 });
 
@@ -160,7 +194,8 @@ vi.mock('../../../server/services/ai-agent/platformGuards.js', () => ({
   isAutoAnswerAllowedForWorkspace: async () => ({ allowed: true }),
 }));
 
-vi.mock('../../../server/services/platformRegion.js', () => ({
+vi.mock('../../../server/services/platformRegion.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../server/services/platformRegion.js')>()),
   getPlatformAllowedLocales: async () => ['en'],
 }));
 
@@ -173,7 +208,7 @@ vi.mock('../../../server/services/ai-agent/learning/candidates.js', () => ({
 }));
 
 vi.mock('../../../server/services/ai-agent/runtime/conversationState.js', async (importOriginal) => {
-  const actual = await importOriginal<any>();
+  const actual = await importOriginal<typeof RuntimeConversationState>();
   return { ...actual, updateRuntimeFlags: vi.fn(async () => {}) };
 });
 
@@ -185,9 +220,9 @@ const CONFIG = {
   supabaseUrl: 'https://example.supabase.co',
   supabaseAnonKey: 'ANON_KEY',
   supabaseServiceRoleKey: 'SERVICE_KEY',
-} as any;
+} as ServerConfig;
 
-function baseInput(overrides: Record<string, any> = {}) {
+function baseInput(overrides: Partial<MaybeRunInput> = {}) {
   return {
     workspaceId: DEFAULT_WORKSPACE_ID,
     conversationId: DEFAULT_CONVERSATION_ID,
@@ -197,7 +232,7 @@ function baseInput(overrides: Record<string, any> = {}) {
   };
 }
 
-function makeRuntimeConfig(overrides: Record<string, any> = {}) {
+function makeRuntimeConfig(overrides: Partial<AiAgentRuntimeConfig> = {}): AiAgentRuntimeConfig {
   return {
     settings: settingsFixture,
     instructions: {},
@@ -238,12 +273,12 @@ beforeEach(() => {
  * An OWNER-CONFIGURED workspace topic — the kind of signal that is real
  * business evidence (see retrievalDecision.ts::BUSINESS_EVIDENCE_REASONS).
  */
-const ACCOUNT_TOPIC = {
+const ACCOUNT_TOPIC: TopicRecord = {
   id: 'topic-account', workspace_id: DEFAULT_WORKSPACE_ID, name: 'Account', description: null,
   slug: 'account', keywords: ['password', 'login', 'account'], examples: [], language: null,
   confidence_threshold: 0.3, action: 'label_only', action_json: {}, enabled: true, system: false,
   created_at: '', updated_at: '',
-} as any;
+};
 
 describe('C8.2 — topic-detected human-request handoff', () => {
   it('an explicit transfer request ("talk to someone") hands off even without a configured keyword', async () => {
@@ -499,7 +534,7 @@ describe('C8.4 — message-trigger-forced handoff', () => {
     expect(markNeedsHumanCalls).toHaveLength(1);
     const handoffLog = logRunCalls.find((c) => c.runType === 'handoff');
     expect(handoffLog).toBeTruthy();
-    expect(handoffLog.metadata.message_triggers.matched.map((m: any) => m.id)).toContain('trigger-1');
+    expect(handoffLog.metadata.message_triggers.matched.map((m) => m.id)).toContain('trigger-1');
     // Engine's own handoff branch detects the trigger already sent the ack
     // and does not send a second one (handoffAlreadyDone path).
     expect(handoffLog.metadata.decision_timeline).toContain('handoff_message_already_sent');
@@ -624,7 +659,7 @@ describe('C8 — combined precedence: routing + trigger + workflow all request h
     // handoff/takeover state" log line this test produces. Both sources
     // still report matched in their respective metadata blocks even though
     // only the workflow's write actually happened.
-    expect(handoffLog.metadata.message_triggers.matched.map((m: any) => m.id)).toContain('trigger-combo');
+    expect(handoffLog.metadata.message_triggers.matched.map((m) => m.id)).toContain('trigger-combo');
     expect(handoffLog.metadata.workflows.matchedWorkflowIds).toContain('workflow-combo');
   });
 });
@@ -818,7 +853,7 @@ describe('C8.11 — Follow-up 9E.3 post-strategy Routing (engine-level)', () => 
     expect(aiCallCount).toBe(0);
     const log = logRunCalls[logRunCalls.length - 1];
     expect(log.metadata.routing.matchedRuleIds).not.toContain('route-page2');
-    expect((log.metadata.routing.executedActions || []).every((a: any) => a.phase !== 'post_strategy')).toBe(true);
+    expect((log.metadata.routing.executedActions || []).every((a: { sourceId: string | null; phase?: string }) => a.phase !== 'post_strategy')).toBe(true);
     expect(markNeedsHumanCalls).toHaveLength(0);
   });
 
@@ -891,11 +926,11 @@ describe('C8.11 — Follow-up 9E.3 post-strategy Routing (engine-level)', () => 
 
     expect(aiCallCount).toBe(0);
     expect(['handoff', 'no_answer', 'skipped']).toContain(result.action);
-    const log = logRunCalls.find((c) => c.metadata?.routing?.skippedActions?.some((a: any) => a.sourceId === 'route-skpost-1'))
+    const log = logRunCalls.find((c) => c.metadata?.routing?.skippedActions?.some((a) => a.sourceId === 'route-skpost-1'))
       || logRunCalls[logRunCalls.length - 1];
-    const skip = log.metadata.routing.skippedActions.find((a: any) => a.sourceId === 'route-skpost-1');
+    const skip = log.metadata.routing.skippedActions.find((a) => a.sourceId === 'route-skpost-1');
     expect(skip?.skippedReason).toBe('strict_kb_safety_block');
-    expect(log.metadata.routing.executedActions.some((a: any) => a.sourceId === 'route-skpost-1')).toBe(false);
+    expect(log.metadata.routing.executedActions.some((a) => a.sourceId === 'route-skpost-1')).toBe(false);
   });
 
   it('PRE mark_priority persists unconditionally on a normal (non-handoff) answer path', async () => {
@@ -910,7 +945,7 @@ describe('C8.11 — Follow-up 9E.3 post-strategy Routing (engine-level)', () => 
 
     expect(result.action).toBe('replied');
     expect(aiCallCount).toBe(1);
-    const conv = fakeSb.__store.conversations.find((c: any) => c.id === DEFAULT_CONVERSATION_ID);
+    const conv = fakeSb.__store.conversations.find((c: { id: string }) => c.id === DEFAULT_CONVERSATION_ID);
     expect(conv.priority).toBe('high');
   });
 
@@ -927,7 +962,7 @@ describe('C8.11 — Follow-up 9E.3 post-strategy Routing (engine-level)', () => 
     const result = await maybeRunAiAssistantAfterVisitorMessage(CONFIG, baseInput({ question: 'how do I reset my password' }));
 
     expect(result.action).toBe('handoff');
-    const conv = fakeSb.__store.conversations.find((c: any) => c.id === DEFAULT_CONVERSATION_ID);
+    const conv = fakeSb.__store.conversations.find((c: { id: string }) => c.id === DEFAULT_CONVERSATION_ID);
     expect(conv.priority).toBe('high');
   });
 
@@ -945,7 +980,7 @@ describe('C8.11 — Follow-up 9E.3 post-strategy Routing (engine-level)', () => 
 
     expect(result.action).toBe('replied');
     expect(aiCallCount).toBe(1);
-    const conv = fakeSb.__store.conversations.find((c: any) => c.id === DEFAULT_CONVERSATION_ID);
+    const conv = fakeSb.__store.conversations.find((c: { id: string }) => c.id === DEFAULT_CONVERSATION_ID);
     expect(conv.priority).toBe('high');
   });
 
@@ -1030,7 +1065,7 @@ describe('C8.11 — Follow-up 9E.3 post-strategy Routing (engine-level)', () => 
     expect(result.action).toBe('handoff');
     expect(aiCallCount).toBe(0);
     const log = logRunCalls[logRunCalls.length - 1];
-    const skip = log.metadata.routing.skippedActions.find((a: any) => a.sourceId === 'route-illegal-keepai');
+    const skip = log.metadata.routing.skippedActions.find((a) => a.sourceId === 'route-illegal-keepai');
     expect(skip?.skippedReason).toBe('unsupported_action_for_trigger:keep_ai');
   });
 
@@ -1051,7 +1086,7 @@ describe('C8.11 — Follow-up 9E.3 post-strategy Routing (engine-level)', () => 
     expect(aiCallCount).toBe(1);
     const log = logRunCalls[logRunCalls.length - 1];
     expect(log.metadata.routing.matchedRuleIds).not.toContain('route-meta-dormant');
-    const skip = log.metadata.routing.skippedActions.find((a: any) => a.sourceId === 'route-meta-dormant');
+    const skip = log.metadata.routing.skippedActions.find((a) => a.sourceId === 'route-meta-dormant');
     expect(skip?.skippedReason).toBe('unsupported_condition:threshold');
   });
 });
@@ -1077,7 +1112,7 @@ describe('C8.12 — Follow-up 9E.3.1 POST hard handoff independent of canAutoRep
     expect(insertAiMessageCalls).toHaveLength(0);
     const log = logRunCalls[logRunCalls.length - 1];
     expect(log.metadata.routing.matchedRuleIds).toContain('route-postmode1');
-    expect(log.metadata.routing.executedActions.some((a: any) => a.sourceId === 'route-postmode1')).toBe(true);
+    expect(log.metadata.routing.executedActions.some((a) => a.sourceId === 'route-postmode1')).toBe(true);
   });
 
   it('POSTMODE2 — suggest_only + reason=low_confidence + POST low_confidence->handoff: same real handoff state semantics', async () => {
@@ -1171,8 +1206,8 @@ describe('C8.13 — Follow-up 9E.3.1 hard-handoff/keep_ai metadata truthfulness'
     const log = logRunCalls[logRunCalls.length - 1];
     expect(log.metadata.routing.matchedRuleIds).toContain('route-hh1-keepai');
     expect(log.metadata.routing.matchedRuleIds).toContain('route-hh1-handoff');
-    expect(log.metadata.routing.executedActions.some((a: any) => a.sourceId === 'route-hh1-keepai')).toBe(false);
-    const skip = log.metadata.routing.skippedActions.find((a: any) => a.sourceId === 'route-hh1-keepai');
+    expect(log.metadata.routing.executedActions.some((a) => a.sourceId === 'route-hh1-keepai')).toBe(false);
+    const skip = log.metadata.routing.skippedActions.find((a) => a.sourceId === 'route-hh1-keepai');
     expect(skip?.skippedReason).toBe('overridden_by_hard_handoff');
   });
 
@@ -1191,8 +1226,8 @@ describe('C8.13 — Follow-up 9E.3.1 hard-handoff/keep_ai metadata truthfulness'
     expect(result.action).toBe('handoff');
     const log = logRunCalls[logRunCalls.length - 1];
     expect(log.metadata.routing.matchedRuleIds).toContain('route-hh2-pre');
-    expect(log.metadata.routing.executedActions.some((a: any) => a.sourceId === 'route-hh2-pre')).toBe(false);
-    const skip = log.metadata.routing.skippedActions.find((a: any) => a.sourceId === 'route-hh2-pre');
+    expect(log.metadata.routing.executedActions.some((a) => a.sourceId === 'route-hh2-pre')).toBe(false);
+    const skip = log.metadata.routing.skippedActions.find((a) => a.sourceId === 'route-hh2-pre');
     expect(skip?.skippedReason).toBe('overridden_by_post_hard_handoff');
   });
 
@@ -1211,13 +1246,13 @@ describe('C8.13 — Follow-up 9E.3.1 hard-handoff/keep_ai metadata truthfulness'
     expect(aiCallCount).toBe(1);
     expect(result.action).toBe('replied');
     const log = logRunCalls[logRunCalls.length - 1];
-    expect(log.metadata.routing.executedActions.some((a: any) => a.sourceId === 'route-hh3-pre')).toBe(true);
-    expect(log.metadata.routing.executedActions.some((a: any) => a.sourceId === 'route-hh3-post')).toBe(true);
+    expect(log.metadata.routing.executedActions.some((a) => a.sourceId === 'route-hh3-pre')).toBe(true);
+    expect(log.metadata.routing.executedActions.some((a) => a.sourceId === 'route-hh3-post')).toBe(true);
   });
 });
 
 describe('C8.14 — Follow-up 9F.1 topic_detected condition contract (engine-level)', () => {
-  function billingTopic() {
+  function billingTopic(): TopicRecord {
     return {
       id: 'topic-billing', workspace_id: DEFAULT_WORKSPACE_ID, name: 'Billing', description: null,
       slug: 'billing', keywords: ['invoice', 'refund', 'billing'], examples: [], language: null,
@@ -1226,7 +1261,7 @@ describe('C8.14 — Follow-up 9F.1 topic_detected condition contract (engine-lev
     };
   }
 
-  function pricingTopic() {
+  function pricingTopic(): TopicRecord {
     return {
       id: 'topic-pricing', workspace_id: DEFAULT_WORKSPACE_ID, name: 'Pricing', description: null,
       slug: 'pricing', keywords: ['price', 'pricing', 'plan'], examples: [], language: null,
@@ -1282,7 +1317,7 @@ describe('C8.14 — Follow-up 9F.1 topic_detected condition contract (engine-lev
     expect(finalLog.metadata.routing.matchedRuleIds).not.toContain('seed-billing');
     // Truthfully dormant, not silently absent — matches the pure-evaluator
     // contract proven in topicRoutingCondition.test.ts.
-    const skip = finalLog.metadata.routing.skippedActions.find((a: any) => a.sourceId === 'seed-billing');
+    const skip = finalLog.metadata.routing.skippedActions.find((a) => a.sourceId === 'seed-billing');
     expect(skip).toBeUndefined(); // a validly-shaped, non-matching condition is a plain non-match
   });
 });
@@ -1351,7 +1386,7 @@ describe('M/N — failed canonical handoff commit in the real runtime-decision p
       CONFIG,
       baseInput({ question: 'let me talk to an operator please' }),
     );
-    const calls = (updateRuntimeFlags as any).mock.calls as any[];
+    const calls = (updateRuntimeFlags as Mock<typeof updateRuntimeFlags>).mock.calls;
     expect(calls.some((c) => c[2]?.handoffSent === true)).toBe(false);
   });
 
@@ -1364,7 +1399,7 @@ describe('M/N — failed canonical handoff commit in the real runtime-decision p
       baseInput({ question: 'let me talk to an operator please' }),
     );
     expect(result.action).toBe('handoff');
-    const calls = (updateRuntimeFlags as any).mock.calls as any[];
+    const calls = (updateRuntimeFlags as Mock<typeof updateRuntimeFlags>).mock.calls;
     expect(calls.filter((c) => c[2]?.handoffSent === true)).toHaveLength(1);
   });
 });

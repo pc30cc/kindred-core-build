@@ -13,8 +13,8 @@ import { readFileSync } from 'node:fs';
 type Fmt = { msgTime: (d: unknown) => string; callDuration: (s: number) => string; invitationRemaining: (iso: string) => string; humanSize: (b: number) => string };
 const SRC = readFileSync('public/widget/presentation-default.js', 'utf8');
 const T: Record<string, Record<string, string>> = {
-  fa: { ciSeconds: '{s} ثانیه', ciMinutes: '{m} دقیقه', ciMinutesSeconds: '{m} دقیقه و {s} ثانیه', ciTimeLeft: '{time} مانده', sizeB: 'بایت', sizeKB: 'کیلوبایت', sizeMB: 'مگابایت' },
-  en: { ciSeconds: '{s}s', ciMinutes: '{m}m', ciMinutesSeconds: '{m}m {s}s', ciTimeLeft: '{time} left', sizeB: 'B', sizeKB: 'KB', sizeMB: 'MB' },
+  fa: { ciSeconds: '{s} ثانیه', ciMinutes: '{m} دقیقه', ciMinutesSeconds: '{m} دقیقه و {s} ثانیه', ciTimeLeft: '{time} مانده', ciWaitMinutes: 'حداکثر {m} دقیقه منتظر می‌ماند.', sizeB: 'بایت', sizeKB: 'کیلوبایت', sizeMB: 'مگابایت' },
+  en: { ciSeconds: '{s}s', ciMinutes: '{m}m', ciMinutesSeconds: '{m}m {s}s', ciTimeLeft: '{time} left', ciWaitMinutes: 'Waits up to {m} minutes.', sizeB: 'B', sizeKB: 'KB', sizeMB: 'MB' },
 };
 
 function fmt(locale: 'fa' | 'en', config: Record<string, unknown> = {}): Fmt {
@@ -36,6 +36,23 @@ describe('default: digits, words and one time zone', () => {
     const en = fmt('en');
     expect(en.callDuration(75)).toBe('01:15');
     expect(en.invitationRemaining('2026-10-18T06:02:00Z')).toBe('2m left');
+  });
+
+  it('an invitation\'s waiting time in the visitor\'s digits, as the countdown under it', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-18T06:00:00Z') });
+    const card = (locale: 'fa' | 'en') => {
+      new Function(SRC).call(window);
+      const mod = (window as unknown as Record<string, { create: (env: unknown) => { callInvitationCardHtml: (m: unknown) => string } }>).__gs_presentation_default;
+      const html = mod.create({ t: (k: string) => T[locale][k] ?? k, config: {}, locale, primaryColor: '#3B82F6' }).callInvitationCardHtml({
+        createdAt: '2026-10-18T06:00:00Z',
+        metadata: { invitation_id: 'i1', status: 'pending', channel: 'audio', wait_minutes: 5, expires_at: '2026-10-18T06:05:00Z' },
+      });
+      const el = document.createElement('div');
+      el.innerHTML = html;
+      return el.querySelector('.ci-wait')!.textContent;
+    };
+    expect(card('fa')).toBe('حداکثر ۵ دقیقه منتظر می‌ماند.');
+    expect(card('en')).toBe('Waits up to 5 minutes.');
   });
 
   it('a file\'s size in the visitor\'s digits and words', () => {

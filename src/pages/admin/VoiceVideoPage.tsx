@@ -52,9 +52,11 @@ import { AgoraExternalProviderPanel } from '@/components/admin/calls/AgoraExtern
 import { LiveKitSelfHostedProviderPanel } from '@/components/admin/calls/LiveKitSelfHostedProviderPanel';
 import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingRetentionPanel';
 import { useAdminWorkspaces } from '@/hooks/useAdmin';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { callbacksApi } from '@/lib/callbacks-api';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 
 function Loading() {
   return (
@@ -88,15 +90,7 @@ function OverviewTab() {
   const network = cpQuery.data?.network;
   const relayCountries = network?.turn?.countries ?? [];
 
-  if (cpQuery.isLoading) return <Loading />;
-
-  if (!cp) {
-    return (
-      <Card>
-        <CardContent className="py-6 text-sm text-destructive">{t('admin.voiceVideo.loadFailed')}</CardContent>
-      </Card>
-    );
-  }
+  if (!cp) return <ReadPending query={pollState(cpQuery)} skeleton={<Loading />} title={t('admin.voiceVideo.loadFailed')} />;
 
   const onOff = (on: boolean) => (on ? t('admin.voiceVideo.enabled') : t('admin.voiceVideo.disabled'));
 
@@ -152,9 +146,9 @@ function OverviewTab() {
           hint={
             <>
               {t('admin.voiceVideo.overview.fallback')}:{' '}
-              <bdi>
-                {cp.fallback_policy} → {cp.secondary_provider}
-              </bdi>
+              {cp.fallback_policy === 'strict'
+                ? t('admin.voiceVideo.control.strict')
+                : <>{t('admin.voiceVideo.control.lenient')} · <bdi>{cp.secondary_provider}</bdi></>}
             </>
           }
         />
@@ -222,6 +216,9 @@ function OverviewTab() {
   );
 }
 
+/** The workspace's page in Super Admin: its own panel is for its members, and an admin is not one. */
+const workspaceHref = (id: string) => `/admin/workspaces?id=${encodeURIComponent(id)}`;
+
 /** A workspace line of a list: its mark, name, a second line and what is on its end. */
 function WorkspaceLink({ to, name, sub, end }: { to: string; name: string; sub?: React.ReactNode; end: React.ReactNode }) {
   return (
@@ -248,10 +245,11 @@ function WorkspaceOverridesTab() {
   const { t } = useTranslation();
   // Lightweight visibility list — the actual per-workspace toggles live in
   // the workspace's own Widget Behavior page. This admin view just lets
-  // platform managers see which workspaces exist and jump in if needed.
-  const { data: workspaces, isLoading } = useAdminWorkspaces(50, 0, '', 'newest');
+  // platform managers see which workspaces exist and open the workspace in Super Admin.
+  const list = useAdminWorkspaces(50, 0, '', 'newest');
+  const workspaces = list.data;
 
-  if (isLoading) return <Loading />;
+  if (!workspaces) return <ReadPending query={list} skeleton={<Loading />} />;
 
   return (
     <AdminPanel
@@ -264,7 +262,7 @@ function WorkspaceOverridesTab() {
         {(workspaces ?? []).map((w) => (
           <WorkspaceLink
             key={w.id}
-            to={`/${w.slug}/widget`}
+            to={workspaceHref(w.id)}
             name={w.name}
             sub={
               <>
@@ -279,7 +277,7 @@ function WorkspaceOverridesTab() {
             }
           />
         ))}
-        {(workspaces ?? []).length === 0 && <EmptyLine>{t('admin.voiceVideo.noWorkspaces')}</EmptyLine>}
+        {workspaces?.length === 0 && <EmptyLine>{t('admin.voiceVideo.noWorkspaces')}</EmptyLine>}
       </div>
     </AdminPanel>
   );
@@ -289,7 +287,8 @@ function LiveOperationsTab() {
   const { t } = useTranslation();
   // Aggregate "live operations" view. We do not introduce new APIs; we
   // surface the existing call-queue snapshot per workspace.
-  const { data: workspaces } = useAdminWorkspaces(20, 0, '', 'newest');
+  const list = useAdminWorkspaces(20, 0, '', 'newest');
+  const workspaces = list.data;
   return (
     <AdminPanel
       icon={Radio}
@@ -299,20 +298,21 @@ function LiveOperationsTab() {
       flush
     >
       <div className="divide-y">
+        {!workspaces && <ReadPending query={list} skeleton={<Loading />} />}
         {(workspaces ?? []).slice(0, 10).map((w) => (
           <WorkspaceLink
             key={w.id}
-            to={`/${w.slug}/inbox`}
+            to={workspaceHref(w.id)}
             name={w.name}
             end={
               <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-                {t('admin.voiceVideo.live.openInbox')}
+                {t('admin.voiceVideo.open')}
                 <ChevronRight className="h-3.5 w-3.5 rtl:rotate-180" />
               </span>
             }
           />
         ))}
-        {(workspaces ?? []).length === 0 && <EmptyLine>{t('admin.voiceVideo.noWorkspaces')}</EmptyLine>}
+        {workspaces?.length === 0 && <EmptyLine>{t('admin.voiceVideo.noWorkspaces')}</EmptyLine>}
       </div>
     </AdminPanel>
   );
@@ -346,6 +346,7 @@ function RoutingTab() {
   const code = 'rounded bg-muted px-1 py-0.5 font-mono text-[11px] [overflow-wrap:anywhere]';
   return (
     <div className="space-y-4">
+      {!cp && <ReadPending query={pollState(cpQuery)} skeleton={<Loading />} title={t('admin.voiceVideo.loadFailed')} />}
       {cp && (
         <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
           <StatTile icon={Users} tone={cp.call_queue_enabled_global ? 'success' : 'neutral'} label={t('admin.voiceVideo.routing.queueGlobal')} value={yesNo(cp.call_queue_enabled_global)} />
@@ -423,7 +424,7 @@ function QueueSlaTab() {
   return (
     <AdminPanel icon={Timer} tone="warning" title={t('admin.voiceVideo.queueSla.title')} description={t('admin.voiceVideo.queueSla.description')}>
       {!cp ? (
-        <Loading />
+        <ReadPending query={pollState(cpQuery)} skeleton={<Loading />} title={t('admin.voiceVideo.loadFailed')} />
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <StatTile icon={Timer} label={t('admin.voiceVideo.queueSla.offerTimeout')} value={secs(cp.queue_offer_timeout_seconds ?? 25)} hint={t('admin.voiceVideo.queueSla.offerHint')} />
@@ -444,7 +445,8 @@ function QueueSlaTab() {
 
 function CallbacksTab() {
   const { t, locale } = useTranslation();
-  const { data: workspaces } = useAdminWorkspaces(50, 0, '', 'newest');
+  const list = useAdminWorkspaces(50, 0, '', 'newest');
+  const workspaces = list.data;
   const [counts, setCounts] = useState<Record<string, { open: number; total: number }>>({});
   const [loading, setLoading] = useState(true);
   const summaryQuery = useQuery({
@@ -460,7 +462,7 @@ function CallbacksTab() {
     refetchInterval: 60_000,
   });
   const upcoming = upcomingQuery.data?.items ?? [];
-  const scheduledCount = upcomingQuery.data?.scheduled_count ?? 0;
+  const scheduledCount = upcomingQuery.data?.scheduled_count;
 
   useEffect(() => {
     if (!workspaces) return;
@@ -534,11 +536,11 @@ function CallbacksTab() {
           tone="sky"
           title={t('admin.voiceVideo.callbacks.upcoming')}
           description={t('admin.voiceVideo.callbacks.upcomingHint')}
-          action={<StatusPill tone="info">{scheduledCount.toLocaleString(locale)}</StatusPill>}
+          action={<StatusPill tone="info">{scheduledCount?.toLocaleString(locale) ?? '—'}</StatusPill>}
           flush
         >
-          {upcomingQuery.isLoading ? (
-            <Loading />
+          {!upcomingQuery.data ? (
+            <ReadPending query={pollState(upcomingQuery)} skeleton={<Loading />} />
           ) : upcoming.length === 0 ? (
             <EmptyLine>{t('admin.voiceVideo.callbacks.noUpcoming')}</EmptyLine>
           ) : (
@@ -572,7 +574,9 @@ function CallbacksTab() {
           description={t('admin.voiceVideo.callbacks.requestsHint')}
           flush
         >
-          {loading ? (
+          {!workspaces ? (
+            <ReadPending query={list} skeleton={<Loading />} />
+          ) : loading ? (
             <Loading />
           ) : (
             <div className="divide-y">
@@ -581,7 +585,7 @@ function CallbacksTab() {
                 return (
                   <WorkspaceLink
                     key={w.id}
-                    to={`/${w.slug}/inbox`}
+                    to={workspaceHref(w.id)}
                     name={w.name}
                     end={
                       <>
@@ -596,7 +600,7 @@ function CallbacksTab() {
                   />
                 );
               })}
-              {(workspaces ?? []).length === 0 && <EmptyLine>{t('admin.voiceVideo.noWorkspaces')}</EmptyLine>}
+              {workspaces?.length === 0 && <EmptyLine>{t('admin.voiceVideo.noWorkspaces')}</EmptyLine>}
             </div>
           )}
         </AdminPanel>
@@ -623,7 +627,10 @@ export default function VoiceVideoPage() {
   const { t } = useTranslation();
   // Controlled, so "Open RTC, TURN and network settings" on the Providers tab
   // can move to the Channels tab, where those settings live.
-  const [tab, setTab] = useState('overview');
+  // A link can name the tab it opens (?tab=recordings).
+  const [params] = useSearchParams();
+  const asked = params.get('tab');
+  const [tab, setTab] = useState<string>(TABS.find(([value]) => value === asked)?.[0] ?? 'overview');
   return (
     <div className="space-y-6">
       <AdminPageHeader icon={Video} title={t('admin.voiceVideo.title')} description={t('admin.voiceVideo.subtitle')} />

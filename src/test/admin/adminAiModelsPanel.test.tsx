@@ -305,7 +305,32 @@ function latinOutsideIslands(root: HTMLElement): string[] {
   return out;
 }
 
+it('a price typed on a Persian keyboard is previewed and published as the figure it is', async () => {
+  current = overview('iran');
+  renderPanel('fa');
+  await openTab(fa.adminAiModels.tabs.models);
+  fireEvent.click((await screen.findAllByRole('button', { name: fa.adminAiModels.models.editPrice }))[0]);
+  const dialog = await screen.findByRole('dialog');
+  const type = (label: string, value: string) => fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+  type(fa.adminAiModels.price.input, '۰٫۱۰');
+  type(fa.adminAiModels.price.output, '۰٫۵');
+  type(fa.adminAiModels.price.cachedInput, '۰٫۰۱');
+  expect(within(dialog).getByTestId('price-preview')).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole('button', { name: fa.adminAiModels.price.publish }));
+  await waitFor(() => expect(requests.find((r) => r.method !== 'GET')?.body).toMatchObject({ input: '0.10', output: '0.5', cachedInput: '0.01' }));
+});
+
 describe('the copy comes from the locale', () => {
+  it('a provider whose last test failed does not read as ready', async () => {
+    const base = overview('iran');
+    current = { ...base, providers: [{ ...base.providers[0], lastTest: { at: '2026-12-16T00:00:00.000Z', ok: false, error: 'refused', latencyMs: 90 } }] };
+    renderPanel('fa');
+    await screen.findByRole('tab', { name: fa.adminAiModels.tabs.models });
+    await openTab(fa.adminAiModels.tabs.providers);
+    expect(await screen.findByText(fa.adminAiModels.providers.lastTestFailed)).toBeInTheDocument();
+    expect(screen.queryByText(fa.adminAiModels.providers.ready)).toBeNull();
+  });
+
   it('Persian: no English word outside the Latin islands, on every tab and in the price dialog', async () => {
     current = { ...overview('iran'), legacy: { provider: 'openai', model: 'gpt-5.4-nano', imported: true },
       health: [{ provider: 'openai', model: 'gpt-5-nano', state: 'dead', failureClass: 'model_unavailable', cooldownUntil: new Date(Date.now() + 3600_000).toISOString(), consecutiveFailures: 1, lastError: 'The model does not exist', lastFailureAt: null, lastSuccessAt: null, updatedAt: null }] };
@@ -658,6 +683,24 @@ describe('refusals and an incomplete price', () => {
     expect(errorText(t, new AiModelsApiError('price_required', 422, 'embedding'), 'routing')).toBe(en.adminAiModels.routing.errors.price_required_embedding);
     expect(errorText(t, new AiModelsApiError('price_required', 422, 'chain.1'), 'routing')).toBe(en.adminAiModels.routing.errors.price_required);
     expect(errorText(t, new AiModelsApiError('price_incomplete', 422), 'models')).toBe(en.adminAiModels.models.errors.price_incomplete);
+  });
+
+  it('a refused price names its field, and a refused model list shows what the provider said', async () => {
+    const refuse = (body: unknown, status: number) => vi.mocked(fetch).mockImplementationOnce(async () => new Response(JSON.stringify(body), { status }));
+    current = overview('international');
+    renderPanel();
+    await openTab(en.adminAiModels.tabs.providers);
+    await screen.findAllByRole('button', { name: en.adminAiModels.providers.sync });
+    refuse({ error: 'provider_error', message: 'Incorrect API key provided' }, 424);
+    fireEvent.click(screen.getAllByRole('button', { name: en.adminAiModels.providers.sync })[0]);
+    expect(await screen.findByText('Incorrect API key provided')).toBeInTheDocument();
+    expect(document.body.textContent).toContain(fill(en.adminAiModels.providers.syncFailed, { error: 'Incorrect API key provided' }));
+
+    await openTab(en.adminAiModels.tabs.models);
+    fireEvent.click((await screen.findAllByRole('button', { name: en.adminAiModels.models.editPrice }))[0]);
+    refuse({ error: 'invalid_field', field: 'output' }, 400);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: en.adminAiModels.price.publish }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: 'Output: enter a number, for example 0.50.', variant: 'destructive' }));
   });
 
   it('a profile refusal (the sample, a changed or a missing measurement) reads in words, never a raw code', () => {

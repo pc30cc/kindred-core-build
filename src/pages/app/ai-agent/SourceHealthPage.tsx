@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation } from '@/i18n';
 import { aiAgentApi } from '@/lib/ai-agent-api';
 import { formatDateTime } from '@/lib/date';
@@ -10,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { CheckCircle2, AlertTriangle, ShieldAlert, RefreshCw, Loader2 } from 'lucide-react';
 import { isolate } from './testRunLabels';
+import { lastSyncFailure } from './syncErrorText';
 
 /** One row of GET /api/ai-agent/source-health (server/services/ai-agent/sourceHealth.ts SourceHealthItem). */
 interface SourceHealthRow {
@@ -52,6 +54,7 @@ export default function SourceHealthPage() {
     enabled: !!wsId,
   });
 
+  const failed = q.isError && !q.data;
   const items = (q.data?.items || []) as SourceHealthRow[];
   const summary = (q.data?.summary || {}) as SourceHealthSummary;
 
@@ -118,17 +121,19 @@ export default function SourceHealthPage() {
         </Button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <Stat label={t('aiAgent.adv.sourceHealth.stats.eligible')} value={summary.eligible || 0} accent="ok" />
-        <Stat label={t('aiAgent.adv.sourceHealth.stats.notEligible')} value={summary.not_eligible || 0} accent="warn" />
-        <Stat label={t('aiAgent.adv.sourceHealth.stats.activeChunks')} value={summary.active_chunks_total || 0} />
-        <Stat label={t('aiAgent.adv.sourceHealth.stats.embeddedChunks')} value={summary.embedded_chunks_total || 0} />
-        <Stat label={t('aiAgent.adv.sourceHealth.stats.qna')} value={pair(summary.qna_enabled, summary.qna_disabled)} />
-        <Stat label={t('aiAgent.adv.sourceHealth.stats.learned')} value={pair(summary.learned_qna_approved, summary.learned_qna_unapproved)} />
-        <Stat label={t('aiAgent.adv.sourceHealth.stats.files')} value={pair(summary.files_active, summary.files_not_active)} />
-        <Stat label={t('aiAgent.adv.sourceHealth.stats.websites')} value={pair(summary.websites_active, summary.websites_not_active)} />
-        <Stat label={t('aiAgent.adv.sourceHealth.stats.webPages')} value={pair(summary.web_pages_eligible, summary.web_pages_not_eligible)} />
-      </div>
+      {!failed && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <Stat label={t('aiAgent.adv.sourceHealth.stats.eligible')} value={summary.eligible || 0} accent="ok" />
+          <Stat label={t('aiAgent.adv.sourceHealth.stats.notEligible')} value={summary.not_eligible || 0} accent="warn" />
+          <Stat label={t('aiAgent.adv.sourceHealth.stats.activeChunks')} value={summary.active_chunks_total || 0} />
+          <Stat label={t('aiAgent.adv.sourceHealth.stats.embeddedChunks')} value={summary.embedded_chunks_total || 0} />
+          <Stat label={t('aiAgent.adv.sourceHealth.stats.qna')} value={pair(summary.qna_enabled, summary.qna_disabled)} />
+          <Stat label={t('aiAgent.adv.sourceHealth.stats.learned')} value={pair(summary.learned_qna_approved, summary.learned_qna_unapproved)} />
+          <Stat label={t('aiAgent.adv.sourceHealth.stats.files')} value={pair(summary.files_active, summary.files_not_active)} />
+          <Stat label={t('aiAgent.adv.sourceHealth.stats.websites')} value={pair(summary.websites_active, summary.websites_not_active)} />
+          <Stat label={t('aiAgent.adv.sourceHealth.stats.webPages')} value={pair(summary.web_pages_eligible, summary.web_pages_not_eligible)} />
+        </div>
+      )}
 
       <Card>
         <CardHeader>
@@ -173,6 +178,8 @@ export default function SourceHealthPage() {
         <div className="flex justify-center py-10" role="status" aria-label={t('aiAgent.adv.sourceHealth.loading')}>
           <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
         </div>
+      ) : failed ? (
+        <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => q.refetch()} />
       ) : items.length === 0 ? (
         <Card><CardContent className="p-6 text-sm text-muted-foreground">{t('aiAgent.adv.sourceHealth.empty')}</CardContent></Card>
       ) : (
@@ -207,7 +214,7 @@ export default function SourceHealthPage() {
                     <td className="py-2 px-3 text-end tabular-nums">{it.active_chunks_count}</td>
                     <td className="py-2 px-3 text-end tabular-nums">{it.embedded_chunks_count}</td>
                     <td className="py-2 px-3">{it.last_indexed_at ? formatDateTime(it.last_indexed_at) : '—'}</td>
-                    <td className="py-2 px-3 text-destructive max-w-[220px] truncate" title={it.last_error || ''} dir={it.last_error ? 'auto' : undefined}>{it.last_error || '—'}</td>
+                    <td className="py-2 px-3 text-destructive max-w-[220px] truncate" title={lastSyncFailure(t, it) || ''}>{lastSyncFailure(t, it) || '—'}</td>
                   </tr>
                 ))}
               </tbody>

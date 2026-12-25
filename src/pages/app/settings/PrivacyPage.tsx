@@ -3,14 +3,16 @@
  *
  * - Export my data: creates a user-subject export (re-auth required).
  * - Delete my account: creates a user-subject delete (re-auth + typed confirm).
- *   Backend blocks self-delete while the user owns an account; we surface that
- *   message inline.
+ *   Backend blocks self-delete while the user owns a workspace; we surface that
+ *   message inline. Their session ends with the account, and the page goes to
+ *   the sign-in.
  * - History list: this user's user-subject jobs.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTranslation } from '@/i18n';
 import { useCreatePrivacyJob, usePrivacyJobs } from '@/hooks/usePrivacyJobs';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -24,9 +26,11 @@ type Pending = { kind: 'export' | 'delete' } | null;
 
 export default function PrivacyPage() {
   const { t } = useTranslation();
-  const { user } = useAuth();
+  const { user, refreshSession } = useAuth();
   const create = useCreatePrivacyJob();
-  const { data, isLoading } = usePrivacyJobs(undefined, !!user);
+  const { data, isLoading, isError, error } = usePrivacyJobs(undefined, !!user);
+  const signedOut = (error as { status?: number } | null)?.status === 401;
+  useEffect(() => { if (signedOut) void refreshSession(); }, [signedOut, refreshSession]);
 
   const [pending, setPending] = useState<Pending>(null);
   const [reauthOpen, setReauthOpen] = useState(false);
@@ -56,8 +60,12 @@ export default function PrivacyPage() {
         reauth_token: token,
       });
       toast({ title: t('privacy.toast.exportQueued'), description: t('privacy.toast.exportQueuedDesc') });
-    } catch (e: any) {
-      toast({ title: t('privacy.toast.failed'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({
+        title: t('privacy.toast.failed'),
+        description: settingsErrorMessage(e, t),
+        variant: 'destructive',
+      });
     } finally {
       setPending(null);
       setReauthToken(null);
@@ -75,12 +83,12 @@ export default function PrivacyPage() {
       });
       toast({ title: t('privacy.toast.deleteQueued'), description: t('privacy.toast.deleteQueuedDesc') });
       setDeleteOpen(false);
-    } catch (e: any) {
-      if (e?.code === 'OWNS_ACCOUNT') {
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code === 'OWNS_ACCOUNT') {
         setOwnsAccount(true);
         setDeleteOpen(false);
       } else {
-        toast({ title: t('privacy.toast.failed'), description: e?.message, variant: 'destructive' });
+        toast({ title: t('privacy.toast.failed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
       }
     } finally {
       setPending(null);
@@ -150,7 +158,7 @@ export default function PrivacyPage() {
           <CardDescription>{t('privacy.self.historyDescription')}</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <PrivacyJobsTable jobs={data?.jobs ?? []} isLoading={isLoading} />
+          <PrivacyJobsTable jobs={data?.jobs ?? []} isLoading={isLoading} isError={isError} />
         </CardContent>
       </Card>
 

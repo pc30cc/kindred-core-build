@@ -276,6 +276,26 @@ function numeric(v: unknown): number {
   return isFinite(n) ? n : NaN;
 }
 
+/**
+ * An address as a person reads it: `/product/%DA%A9%D9%81%D8%B4` is
+ * `/product/کفش`, which is how a page is named in the editor. Each encoded
+ * run is decoded on its own, so one that cannot be (a cut address) stays as
+ * it is and takes nothing with it; separators (`%2F`, `%3F`) and control
+ * characters stay encoded.
+ */
+function readableAddress(value: unknown): string {
+  return String(value == null ? '' : value).replace(/(?:%[2-9a-f][0-9a-f])+/gi, (run) => {
+    try { return decodeURI(run); } catch { return run; }
+  });
+}
+
+/** A domain as the browser reports it: a Persian one in its `xn--` form. */
+function asciiHostname(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  if (/^[\x00-\x7f]*$/.test(value)) return value;
+  try { return new URL(`http://${value.trim()}`).hostname; } catch { return value; }
+}
+
 export function compareCondition(
   actualRaw: string | number | boolean | undefined,
   operator: SmartConditionOperator,
@@ -305,10 +325,10 @@ export function compareCondition(
 
 function fieldValue(field: SmartConditionField, ctx: SmartEvalContext): string | number {
   switch (field) {
-    case 'page_url': return ctx.page.url || '';
-    case 'page_path': return ctx.page.path || '';
+    case 'page_url': return readableAddress(ctx.page.url);
+    case 'page_path': return readableAddress(ctx.page.path);
     case 'page_hostname': return ctx.page.hostname || '';
-    case 'referrer': return ctx.referrer || '';
+    case 'referrer': return readableAddress(ctx.referrer);
     case 'utm_source': return (ctx.utm && ctx.utm.source) || '';
     case 'utm_medium': return (ctx.utm && ctx.utm.medium) || '';
     case 'utm_campaign': return (ctx.utm && ctx.utm.campaign) || '';
@@ -323,6 +343,17 @@ function fieldValue(field: SmartConditionField, ctx: SmartEvalContext): string |
   }
 }
 
+/** What the editor saved, in the form fieldValue() gives the field in. */
+function expectedValue(c: SmartAudienceCondition): string {
+  switch (c.field) {
+    case 'page_url':
+    case 'page_path':
+    case 'referrer': return readableAddress(c.value);
+    case 'page_hostname': return asciiHostname(String(c.value || ''));
+    default: return c.value;
+  }
+}
+
 export function evaluateAudienceGroup(group: SmartAudienceGroup | undefined, ctx: SmartEvalContext): boolean {
   if (!group) return true;
   const conditions = group.conditions || [];
@@ -330,7 +361,7 @@ export function evaluateAudienceGroup(group: SmartAudienceGroup | undefined, ctx
   const results: boolean[] = [];
   for (let i = 0; i < conditions.length; i++) {
     const c = conditions[i];
-    results.push(compareCondition(fieldValue(c.field, ctx), c.operator, c.value));
+    results.push(compareCondition(fieldValue(c.field, ctx), c.operator, expectedValue(c)));
   }
   for (let i = 0; i < groups.length; i++) {
     results.push(evaluateAudienceGroup({ match: groups[i].match, conditions: groups[i].conditions }, ctx));
@@ -399,12 +430,14 @@ export function evaluateSchedule(
   if (weekdays.length || from !== null || to !== null) {
     const parts = zonedParts(now, s.timezone);
     if (weekdays.length && weekdays.indexOf(parts.weekday) === -1) return { state: 'outside_window' };
-    if (from !== null && to !== null) {
-      const inWindow = from <= to
-        ? parts.minutes >= from && parts.minutes <= to
-        : parts.minutes >= from || parts.minutes <= to; // overnight window
-      if (!inWindow) return { state: 'outside_window' };
-    }
+    // Each side holds on its own: "from" alone runs to the end of the day,
+    // "to" alone from its start.
+    const first = from ?? 0;
+    const last = to ?? 24 * 60 - 1;
+    const inWindow = first <= last
+      ? parts.minutes >= first && parts.minutes <= last
+      : parts.minutes >= first || parts.minutes <= last; // overnight window
+    if (!inWindow) return { state: 'outside_window' };
   }
   return { state: 'active' };
 }
@@ -456,7 +489,7 @@ export function resolveSmartContent(rule: SmartRule, locale: string): SmartLocal
   return contentForLocale(rule, locale);
 }
 
-/** Replace `{{var}}` / `{{var | default:"x"}}` with real, escaped values. */
+/** Replace `{{var}}` / `{{var | default:"x"}}` with real values, the page's path readable. */
 export function renderSmartTemplate(
   input: string,
   vars: Record<string, string | undefined | null>,
@@ -464,7 +497,8 @@ export function renderSmartTemplate(
   return String(input || '').replace(
     /\{\{\s*([a-z0-9_.]+)\s*(?:\|\s*default\s*:\s*"([^"]*)"\s*)?\}\}/gi,
     (_all, key: string, fallback?: string) => {
-      const value = vars[key.toLowerCase()];
+      const name = key.toLowerCase();
+      const value = name === 'page.path' ? readableAddress(vars[name]) : vars[name];
       const resolved = value == null || String(value).trim() === '' ? (fallback || '') : String(value);
       return resolved;
     },
@@ -662,7 +696,10 @@ export interface AiJourneyPage {
 }
 
 export interface AiJourneyPreviousNudge {
+  /** The model's own words for it, any short slug. */
   topic: string;
+  /** normalizeTopicFromPath() of the page it was shown on, when known: what a page's bucket is compared with. */
+  bucket?: string;
   dismissed: boolean;
   engaged: boolean;
 }
@@ -689,6 +726,7 @@ export interface AiProactiveConfig {
   excludePaths?: string[];
   maxPerSession: number;
   cooldownSeconds: number;
+  /** No further nudge in the session once the visitor dismissed one, whatever its topic. */
   stopAfterDismiss?: boolean;
   stopAfterWidgetOpen?: boolean;
   stopAfterConversation?: boolean;
@@ -743,27 +781,43 @@ export const AI_MODE_DEFAULTS: Record<Exclude<AiProactiveMode, 'off'>, { maxPerS
 };
 
 function normalizePath(path: string): string {
-  const p = String(path || '/').split('?')[0].split('#')[0];
+  const p = readableAddress(path || '/').split('?')[0].split('#')[0];
   return p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p || '/';
 }
 
-/** Bucket a path into a short topic-like key for dismissal suppression (e.g. "/pricing/enterprise" -> "pricing"). */
+/** Bucket a path into a short topic-like key (e.g. "/pricing/enterprise" -> "pricing"). */
 export function normalizeTopicFromPath(path: string): string {
   const p = normalizePath(path);
   const seg = p.split('/').filter(Boolean)[0] || 'home';
   return seg.toLowerCase().slice(0, 40);
 }
 
-/** `*` suffix = prefix match, otherwise exact path match (leading slash normalized). */
+/** `*` in `glob` is any text, wherever it stands; everything else is itself. */
+function matchesGlob(text: string, glob: string): boolean {
+  const parts = glob.split('*');
+  if (parts.length === 1) return text === glob;
+  if (!text.startsWith(parts[0])) return false;
+  let at = parts[0].length;
+  for (let i = 1; i < parts.length - 1; i++) {
+    const found = text.indexOf(parts[i], at);
+    if (found === -1) return false;
+    at = found + parts[i].length;
+  }
+  const last = parts[parts.length - 1];
+  return text.length - last.length >= at && text.endsWith(last);
+}
+
+/**
+ * One line of a page list, against the page's path: that page alone, or with
+ * `*` as a wildcard (`/features*`). A line that closes with a slash and a `*`
+ * is that page and everything under it. The first slash may be left out.
+ */
 export function matchesPathPattern(path: string, pattern: string): boolean {
   const p = normalizePath(path);
   const raw = String(pattern || '').trim();
   if (!raw) return false;
-  if (raw.endsWith('*')) {
-    const prefix = normalizePath(raw.slice(0, -1) || '/');
-    return p === prefix || p.startsWith(prefix === '/' ? '/' : prefix + '/') || p.startsWith(prefix);
-  }
-  return p === normalizePath(raw);
+  const glob = normalizePath(/^[/*]/.test(raw) ? raw : `/${raw}`).replace(/\*{2,}/g, '*');
+  return matchesGlob(p, glob) || (glob.endsWith('/*') && matchesGlob(p, glob.slice(0, -2)));
 }
 
 function isPathTargeted(path: string, config: AiProactiveConfig): boolean {
@@ -803,7 +857,7 @@ export function computeAiProactiveScore(ctx: SmartEvalContext, journey: AiJourne
 
   const topic = normalizeTopicFromPath(journey.current.path);
   const prev = journey.previousNudge;
-  if (prev && prev.topic === topic && prev.dismissed) score -= 50;
+  if (prev && (prev.bucket ?? prev.topic) === topic && prev.dismissed) score -= 50;
 
   return score;
 }
@@ -857,8 +911,7 @@ export function evaluateAiProactiveEligibility(
   }
 
   const fs = freqState || {};
-  const dismissedTopics = fs.dismissedTopics || [];
-  if (config.stopAfterDismiss !== false && dismissedTopics.indexOf(topicBucket) !== -1) {
+  if (config.stopAfterDismiss !== false && (fs.dismissedTopics || []).length > 0) {
     return fail('AI_TOPIC_DISMISSED');
   }
   if ((fs.shownInSession || 0) >= Math.max(0, config.maxPerSession)) return fail('AI_MAX_PER_SESSION');

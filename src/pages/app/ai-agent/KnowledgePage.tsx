@@ -6,10 +6,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Loader2, BookOpen, MessageCircleQuestion, Globe, FileText, GraduationCap, BookMarked, BookText, type LucideIcon } from 'lucide-react';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { formatDate } from '@/lib/date';
 import { useWorkspacePath } from '@/hooks/useWorkspace';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
+import { syncErrorText } from './syncErrorText';
 import { kbTabPath } from '@/components/app/knowledge/knowledgeBaseTabs';
 
 /** One row of the customer summary (older servers sent `kind`/`last_reason`). */
@@ -21,6 +23,9 @@ interface KnowledgeItem {
   title?: string | null;
   name?: string | null;
   eligible?: boolean | null;
+  /** A file's or a website's own status and the error of its last sync. */
+  status?: string | null;
+  last_error?: string | null;
   reason?: string | null;
   last_reason?: string | null;
   updated_at?: string | null;
@@ -29,6 +34,8 @@ interface KnowledgeItem {
 
 function statusKey(item: KnowledgeItem): { key: 'ready' | 'indexing' | 'disabled' | 'needsAttention' | 'failed'; tone: 'green' | 'amber' | 'red' | 'muted' | 'blue' } {
   if (item.eligible === true) return { key: 'ready', tone: 'green' };
+  if (item.status === 'failed') return { key: 'failed', tone: 'red' };
+  if (item.status === 'paused') return { key: 'disabled', tone: 'muted' };
   const r = item.reason || item.last_reason;
   if (r === 'no_active_chunks' || r === 'embedding_missing') return { key: 'indexing', tone: 'blue' };
   if (r === 'disabled_qna' || r === 'file_not_active' || r === 'website_not_active' || r === 'kb_disabled_for_ai' || r === 'kb_locked') return { key: 'disabled', tone: 'muted' };
@@ -117,6 +124,8 @@ export default function KnowledgePage({ embedded = false }: { embedded?: boolean
 
       {health.isLoading ? (
         <div className="flex justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+      ) : health.isError && !health.data ? (
+        <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => health.refetch()} />
       ) : (
         <div className="grid gap-4">
           {SOURCE_GROUPS.map((g) => {
@@ -142,13 +151,17 @@ export default function KnowledgePage({ embedded = false }: { embedded?: boolean
                         const s = statusKey(it);
                         const updated = it.updated_at || it.last_indexed_at;
                         const code = it.reason || it.last_reason;
-                        const friendly = code ? tr(`reason.${code}`, tr('reason.default', 'Needs attention')) : null;
+                        const friendly = s.key === 'failed' && it.last_error
+                          ? syncErrorText(t, it.last_error)
+                          : code ? tr(`reason.${code}`, tr('reason.default', 'Needs attention')) : null;
                         return (
                           <div key={(it.source_id || it.id || idx) + ''} className="flex items-center gap-2 py-2 px-2 -mx-2 rounded-md text-sm hover:bg-accent/40 transition-colors border-b border-border/40 last:border-b-0">
-                            <span className="flex-1 truncate font-medium">{it.title || it.name || tr('untitled', '(untitled)')}</span>
+                            <span className="min-w-0 flex-1 md:flex md:items-center md:gap-2">
+                            <span className="block md:flex-1 truncate font-medium" {...(g.key === 'file' || g.key === 'website' ? { 'data-latin-digits': '' } : {})}>{it.title || it.name || tr('untitled', '(untitled)')}</span>
                             {friendly && s.tone !== 'green' && (
-                              <span className="text-[11px] text-muted-foreground hidden md:inline">{friendly}</span>
+                              <span className="block text-[11px] text-muted-foreground break-words">{friendly}</span>
                             )}
+                            </span>
                             {updated && (
                               <span className="text-[11px] text-muted-foreground tabular-nums hidden sm:inline">
                                 {formatDate(updated)}

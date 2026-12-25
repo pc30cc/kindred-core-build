@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 2.4 / 2.5 / 2.6 / 2.7 — retrieval diversity, grounding discipline,
  * confidence quality and conflicting-source handling. Pure-module tests.
@@ -110,11 +111,86 @@ describe('2.7 — conflicting source detection', () => {
   });
 });
 
+describe('2.7 — conflicting sources in Persian, in Turkish and with grouped numbers', () => {
+  const conflict = (a: string, b: string, question = '') => detectSourceConflicts(
+    [{ id: 's1', content: a }, { id: 's2', content: b }], question,
+  ).conflicts;
+
+  it.each([
+    ['refund days', 'مهلت مرجوعی 7 روز است.', 'مهلت مرجوعی 14 روز است.', 'policy_days', 'refund', ['14', '7']],
+    ['refund days in Persian digits', 'بازگشت وجه تا ۷ روز ممکن است.', 'ضمانت ۳۰ روزهٔ بازگشت وجه', 'policy_days', 'refund', ['30', '7']],
+    ['a plan in Toman', 'قیمت پلن حرفه‌ای ۵۰۰٬۰۰۰ تومان در ماه است.', 'پلن حرفه ای ماهانه ۷۰۰٬۰۰۰ تومان', 'price', 'pro', ['500000', '700000']],
+    ['a plan in Toman and in Rial', 'پلن تجاری ۵۰۰,۰۰۰ تومان', 'پلن تجاری ۷٬۰۰۰٬۰۰۰ ریال', 'price', 'business', ['500000', '700000']],
+    ['refund days counted from the delivery', 'بازگشت کالا تا ۷ روز پس از تحویل', 'Returns are accepted within 14 days of delivery.', 'policy_days', 'refund', ['14', '7']],
+    ['refund days beside delivery days', 'ارسال ۳ روزه است. بازگشت کالا تا ۷ روز ممکن است.', 'ارسال ۳ روزه است. بازگشت کالا تا ۱۴ روز ممکن است.', 'policy_days', 'refund', ['14', '7']],
+    ['refund days in Turkish', 'İade süresi 14 gün.', 'İade için 30 gün', 'policy_days', 'refund', ['14', '30']],
+    ['a plan in lira', 'Pro paketi aylık 1.500 TL', 'Pro paketi aylık 1.750,00 TL', 'price', 'pro', ['1500', '1750']],
+    ['return windows beside the days the money takes', 'مهلت مرجوعی ۷ روز است و مبلغ ظرف ۳ روز واریز می‌شود.', 'مهلت مرجوعی ۱۴ روز است و مبلغ ظرف ۳ روز واریز می‌شود.', 'policy_days', 'refund', ['14', '7']],
+    ['a list with a line for each plan', 'Plans\nPro $49\nBusiness $99', 'Plans\nPro $59\nBusiness $99', 'price', 'pro', ['49', '59']],
+    ['a list with a sentence for each plan', 'Plans. Business: $99. Pro: $49.', 'Plans. Business: $89. Pro: $49.', 'price', 'business', ['89', '99']],
+  ])('flags %s', (_name, a, b, field, entity, values) => {
+    expect(conflict(a, b)).toEqual([{ field, entity, values, sourceIds: ['s1', 's2'] }]);
+  });
+
+  it.each([
+    ['one number with and without its comma', 'Pro plan price $1,500 per year', 'Pro plan price $1500 per year'],
+    ['one number in both styles of decimals', 'Pro plan: 1.500,50 TL', 'Pro plan: 1,500.50 TL'],
+    ['one amount in Toman and in Rial', 'پلن حرفه‌ای ۵۰۰٬۰۰۰ تومان', 'پلن حرفه‌ای ۵٬۰۰۰٬۰۰۰ ریال'],
+    ['one plan in two currencies', 'The Pro plan costs $49.', 'پلن Pro ماهانه ۲٬۹۰۰٬۰۰۰ تومان'],
+    ["a month's price and a year's", 'پلن حرفه‌ای ماهانه ۵۰۰٬۰۰۰ تومان', 'پلن حرفه‌ای سالانه ۵٬۰۰۰٬۰۰۰ تومان'],
+    ["a month's price and three months'", 'پلن حرفه‌ای یک‌ماهه ۵۰۰٬۰۰۰ تومان', 'پلن حرفه‌ای ۳ ماهه ۱٬۲۰۰٬۰۰۰ تومان'],
+    ["three months' price and six months'", 'پلن حرفه‌ای ۳ ماهه ۱٬۲۰۰٬۰۰۰ تومان', 'پلن حرفه‌ای ۶ ماهه ۲٬۰۰۰٬۰۰۰ تومان'],
+    ['two plans it does not know beside one it does',
+      'پلن نقره‌ای ۳۰۰٬۰۰۰ تومان. پلن حرفه‌ای ۵۰۰٬۰۰۰ تومان.', 'پلن حرفه‌ای ۵۰۰٬۰۰۰ تومان. پلن طلایی ۹۰۰٬۰۰۰ تومان.'],
+    ['everyday words that are also plan names',
+      'هزینهٔ دوربین حرفه‌ای ۵٬۰۰۰٬۰۰۰ تومان است.', 'هزینهٔ آموزش حرفه‌ای ۷٬۰۰۰٬۰۰۰ تومان است.'],
+    ['delivery days beside refund days', 'ارسال ۳ روزه، بازگشت کالا تا ۷ روز.', 'بازگشت کالا تا ۷ روز، ارسال به شهرستان ۵ روزه.'],
+    ['delivery days beside refund days, in English', 'Ships in 3 days. Free returns within 14 days.', 'Free returns within 14 days. Delivery takes 5 days.'],
+    ['delivery days beside refund days, in Turkish', 'Kargo 3 gün, iade süresi 14 gün.', 'İade süresi 14 gün, kargo 5 gün.'],
+    ['calendar days and working days', 'بازگشت وجه تا ۷ روز ممکن است.', 'وجه پس از بازگشت ظرف ۳ روز کاری واریز می‌شود.'],
+    ['a return window and the days the money takes', 'مهلت مرجوعی ۷ روز است.', 'بازگشت وجه حداکثر ظرف ۳ روز به حساب شما انجام می‌شود.'],
+    ['a return window and a payout counted from the return', 'مهلت مرجوعی ۷ روز است.', 'حداکثر ظرف ۳ روز پس از مرجوعی، وجه شما واریز می‌شود.'],
+    ['a return window and the payout of a cancelled order', 'بازگشت کالا تا ۷ روز ممکن است.', 'در صورت لغو سفارش، مبلغ ظرف ۲ روز بازگشت داده می‌شود.'],
+    ['a return window and the days the money takes, in Turkish', 'İade süresi 14 gündür. Yani 14 gün.', 'İade tutarı 3 gün içinde hesabınıza yatırılır.'],
+    ['a return window and a fee paid back, in Turkish', 'İade süresi 14 gün.', 'Ücret 3 gün içinde iade edilir.'],
+    ['a return window and the days the money takes, in English', 'You have 30 days to return an item.', 'Your refund is paid within 5 days.'],
+    ['a page with the price above the name', '۴۹۰٬۰۰۰ تومان\nپلن پایه\n۹۹۰٬۰۰۰ تومان\nپلن حرفه‌ای\n۱٬۹۹۰٬۰۰۰ تومان\nپلن تجاری', 'پلن حرفه‌ای ماهانه ۹۹۰٬۰۰۰ تومان است.'],
+    ['the same on one line', '۴۹۰٬۰۰۰ تومان پلن پایه ۹۹۰٬۰۰۰ تومان پلن حرفه‌ای ۱٬۹۹۰٬۰۰۰ تومان پلن تجاری', 'پلن حرفه‌ای ماهانه ۹۹۰٬۰۰۰ تومان است.'],
+  ])('does not flag %s', (_name, a, b) => {
+    expect(conflict(a, b)).toEqual([]);
+  });
+
+  it('answers a return question for sure when the other source tells when the money arrives', () => {
+    const d = decideStrategy({
+      settings: SETTINGS, question: 'چند روز برای مرجوع کردن کالا وقت دارم؟', clarificationAttemptCount: 0, topics: [],
+      sources: [
+        src({ id: 's1', title: 'مرجوعی', content: 'مهلت مرجوعی ۷ روز است.' }),
+        src({ id: 's2', title: 'بازگشت وجه', content: 'بازگشت وجه حداکثر ظرف ۳ روز به حساب شما انجام می‌شود.', score: 0.85 }),
+      ] as never,
+    });
+    expect(d).toMatchObject({ decisionType: 'answer', reason: 'strong_kb_match', conflictDetected: false });
+  });
+});
+
 describe('2.3 — referential follow-up detection is evidence-based', () => {
   it('treats short but self-contained questions as new topics', () => {
     expect(isReferentialFollowUp('What is API access?')).toBe(false);
     expect(isReferentialFollowUp('How do refunds work?')).toBe(false);
     expect(isReferentialFollowUp('Pricing plans?')).toBe(false);
+  });
+
+  it.each([
+    'آیدی اینستاگرام شما چیست؟', 'پرداخت اینترنتی دارید؟', 'سفارش آنلاین دارید؟', 'سفارش آن‌لاین دارید؟', 'رزرو برای مهمان چقدر است؟',
+    'قیمت‌ها چقدر است؟', 'والدین هم می‌توانند ثبت‌نام کنند؟', 'Yağ filtresi var mı?', 'Yaşlılar için indirim var mı?', 'Verileri nasıl silerim?',
+  ])('a word that only begins with or holds a pronoun is not one: %s', (question) => {
+    expect(isReferentialFollowUp(question)).toBe(false);
+  });
+
+  it.each([
+    'آن چیست؟', 'آن‌ها چند تومان‌اند؟', 'این چطور؟', 'اینا چی؟', 'اینو چطور فعال کنم؟', 'قیمت اون‌ها؟', 'اونجا هم هست؟', 'همون پلن رو می‌خوام',
+    'Şunu nasıl açarım?', 'Ya kurumsal?', 've iade?',
+  ])('a pronoun or a continuation is one: %s', (question) => {
+    expect(isReferentialFollowUp(question)).toBe(true);
   });
 
   it('detects genuine contextual follow-ups', () => {

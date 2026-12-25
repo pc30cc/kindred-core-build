@@ -10,6 +10,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Paginated, bounded catalog export for initial/incremental sync
  * (docs/commerce/CONNECTOR_PROTOCOL.md §Sync). Never a full unbounded dump.
+ * A page is cut from the products a visitor can find in the shop
+ * (ProductReader::PUBLIC_ONLY), so one with more to come is never empty: Web
+ * Yar takes such a page for a walk that has no end.
  */
 final class CatalogController {
 
@@ -29,7 +32,13 @@ final class CatalogController {
 			'order'    => 'ASC',
 			'paginate' => true,
 			'return'   => 'ids',
+
+			ProductReader::PUBLIC_ONLY => true,
 		);
+		// Before the first page is cut: a walk under way stays as it began.
+		if ( 1 === $page ) {
+			ProductReader::look_at_tax_rates();
+		}
 		// Trim first: strtotime() reads a whitespace-only string as "now",
 		// which would filter the export down to nothing on every run.
 		$modified_after = null === $modified_after ? '' : trim( (string) $modified_after );
@@ -50,7 +59,10 @@ final class CatalogController {
 					400
 				);
 			}
-			$args['date_modified'] = '>' . $timestamp;
+			// A change of the tax settings or rates since then changed every product.
+			if ( ProductReader::prices_since() <= $timestamp ) {
+				$args['date_modified'] = '>' . $timestamp;
+			}
 		}
 
 		$result   = wc_get_products( $args );
@@ -58,7 +70,7 @@ final class CatalogController {
 		$products = array();
 		foreach ( $ids as $id ) {
 			$product = wc_get_product( $id );
-			if ( $product instanceof \WC_Product ) {
+			if ( $product instanceof \WC_Product && ProductReader::is_public( $product ) ) {
 				$products[] = ProductReader::to_canonical( $product );
 			}
 		}

@@ -93,13 +93,14 @@ function FieldInput({
           placeholder={field.placeholder}
           value={value || ''}
           onChange={(e) => onChange(e.target.value)}
-          className={cn('pe-9 font-mono text-xs', invalid && 'border-destructive')}
+          // The key reads left to right in every language, so its eye stands on the right.
+          className={cn('pr-9 font-mono text-xs', invalid && 'border-destructive')}
         />
         <button
           type="button"
           onClick={() => setRevealed((v) => !v)}
           aria-label={revealed ? t('adminProviders.form.hide') : t('adminProviders.form.show')}
-          className="absolute top-1/2 -translate-y-1/2 end-2 text-muted-foreground hover:text-foreground"
+          className="absolute top-1/2 -translate-y-1/2 right-2 text-muted-foreground hover:text-foreground"
         >
           {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
         </button>
@@ -236,7 +237,7 @@ export function ProviderConfigForm({
       <form onSubmit={handleSubmit} className="space-y-4">
         {vendorHeader}
         <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/20 p-3">
-          <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+          <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400 mt-0.5" />
           <p className="text-xs text-muted-foreground leading-relaxed">
             {t('adminProviders.form.noFields')}
           </p>
@@ -289,7 +290,7 @@ export function ProviderConfigForm({
                     invalid={invalid}
                   />
                   {saved.has(field.key) && !values[field.key]?.trim() && (
-                    <p className="flex items-center gap-1 text-[11px] text-emerald-400">
+                    <p className="flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
                       <ShieldCheck className="h-3 w-3 shrink-0" />
                       {t('adminProviders.form.savedSecret')}
                     </p>
@@ -312,13 +313,13 @@ export function ProviderConfigForm({
 
       {hasSecrets && (
         <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-          <ShieldCheck className="h-3 w-3 text-emerald-400" />
+          <ShieldCheck className="h-3 w-3 text-emerald-700 dark:text-emerald-400" />
           {t('adminProviders.form.secretsNote')}
         </p>
       )}
 
       {missingRequired.length > 0 && (
-        <p className="text-[11px] text-amber-400">
+        <p className="text-[11px] text-amber-700 dark:text-amber-400">
           {t('adminProviders.form.missingRequired', { count: missingRequired.length })}
         </p>
       )}

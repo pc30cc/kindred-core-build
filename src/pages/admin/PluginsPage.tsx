@@ -15,10 +15,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { adminPluginsApi, type AdminPluginItem, type PluginRolloutStatus } from '@/lib/plugins-api';
+import { pluginName } from '@/lib/pluginName';
 import { ChannelsRuntimePanel } from '@/components/plugins/ChannelsRuntimePanel';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Settings2, Plug, Power, Globe2, Wrench, ChevronRight, ChevronLeft } from 'lucide-react';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { AdminPageHeader, StatTile, StatusPill, type Tone } from '@/components/admin/AdminUi';
 
 const ROLLOUT_OPTIONS: PluginRolloutStatus[] = ['hidden', 'coming_soon', 'beta', 'public'];
@@ -31,7 +33,7 @@ export default function AdminPluginsPage() {
   const qc = useQueryClient();
   const Chevron = dir === 'rtl' ? ChevronLeft : ChevronRight;
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin', 'plugins'],
     queryFn: () => adminPluginsApi.list(),
   });
@@ -48,6 +50,9 @@ export default function AdminPluginsPage() {
   });
 
   const items = data?.items ?? [];
+  // A list that was not read is not an empty one.
+  const failed = isError && !data;
+  const count = (n: number) => (failed ? '—' : n);
   const categoryLabel = (c: string) => { const k = `plugins.category.${c}`; const v = t(k as TranslationKey); return v === k ? c : v; };
   const rolloutLabel = (opt: PluginRolloutStatus) => t(`adminPages.plugins.rollout.${opt}` as TranslationKey);
 
@@ -63,6 +68,7 @@ export default function AdminPluginsPage() {
       <div className="flex min-h-9 items-center justify-between gap-3">
         <Label className="text-sm font-normal text-foreground/80">{label}</Label>
         <Switch
+          aria-label={`${pluginName(t, item.id)}: ${label}`}
           checked={!!current}
           disabled={update.isPending}
           onCheckedChange={(v) => update.mutate({ pluginId: item.id, patch: { [field]: v } })}
@@ -80,16 +86,18 @@ export default function AdminPluginsPage() {
       />
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <StatTile icon={Plug} label={t('adminPages.plugins.list.total')} value={items.length} loading={isLoading} />
-        <StatTile icon={Power} tone="success" label={t('adminPages.plugins.list.enabled')} value={items.filter((i) => i.enabled).length} loading={isLoading} />
-        <StatTile icon={Globe2} tone="sky" label={t('adminPages.plugins.list.public')} value={items.filter((i) => i.rolloutStatus === 'public').length} loading={isLoading} />
-        <StatTile icon={Wrench} tone="warning" label={t('adminPages.plugins.list.maintenance')} value={items.filter((i) => i.maintenanceMode).length} loading={isLoading} />
+        <StatTile icon={Plug} label={t('adminPages.plugins.list.total')} value={count(items.length)} loading={isLoading} />
+        <StatTile icon={Power} tone="success" label={t('adminPages.plugins.list.enabled')} value={count(items.filter((i) => i.enabled).length)} loading={isLoading} />
+        <StatTile icon={Globe2} tone="sky" label={t('adminPages.plugins.list.public')} value={count(items.filter((i) => i.rolloutStatus === 'public').length)} loading={isLoading} />
+        <StatTile icon={Wrench} tone="warning" label={t('adminPages.plugins.list.maintenance')} value={count(items.filter((i) => i.maintenanceMode).length)} loading={isLoading} />
       </div>
 
       {isLoading ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-80 rounded-xl" />)}
         </div>
+      ) : failed ? (
+        <LoadFailed onRetry={() => void refetch()} />
       ) : items.length === 0 ? (
         <Card className="p-10 text-center text-sm text-muted-foreground">{t('adminPages.plugins.list.empty')}</Card>
       ) : (
@@ -102,7 +110,7 @@ export default function AdminPluginsPage() {
                     <Plug className="h-5 w-5" />
                   </span>
                   <div className="min-w-0">
-                    <div className="truncate font-semibold capitalize">{item.id}</div>
+                    <div className="truncate font-semibold">{pluginName(t, item.id)}</div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                       <Badge variant="outline" className="h-5 px-1.5 text-[10px]"><bdi>v{item.version}</bdi></Badge>
                       <Badge variant="secondary" className="h-5 px-1.5 text-[10px]">{categoryLabel(item.category)}</Badge>
@@ -131,7 +139,7 @@ export default function AdminPluginsPage() {
                     update.mutate({ pluginId: item.id, patch: { rollout_status: v as PluginRolloutStatus } })
                   }
                 >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger aria-label={`${pluginName(t, item.id)}: ${t('plugins.admin.rolloutStatus')}`}><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {ROLLOUT_OPTIONS.map((opt) => (
                       <SelectItem key={opt} value={opt}>{rolloutLabel(opt)}</SelectItem>

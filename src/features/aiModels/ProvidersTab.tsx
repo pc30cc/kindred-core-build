@@ -4,6 +4,7 @@
  * its fingerprint; blank keeps it); Test and Sync run on the server through
  * the AI Runtime.
  */
+import { cn } from '@/lib/utils';
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { CheckCircle2, Loader2, RefreshCw, TestTube, Trash2, XCircle } from 'lucide-react';
@@ -22,7 +23,7 @@ import { useI18n } from '@/i18n';
 import { formatDateTime } from '@/lib/date';
 import { aiModelsApi, type AiModelsOverview, type AiProviderState } from '@/lib/aiModelsApi';
 import { Latin, TLatin } from './shared';
-import { errorText, useRefreshOverview } from './logic';
+import { errorText, syncRefusal, useRefreshOverview } from './logic';
 
 function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderState; encryptionAvailable: boolean }) {
   const { t, locale } = useI18n();
@@ -95,10 +96,13 @@ function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderS
       });
       await refresh();
     },
-    onError: (err) => setOutcome({ ok: false, text: errorText(t, err) }),
+    onError: (err) => {
+      const why = syncRefusal(t, err);
+      setOutcome({ ok: false, text: 'said' in why ? <TLatin text={(v) => t('adminAiModels.providers.syncFailed', v)} values={{ error: why.said }} /> : why.text });
+    },
   });
 
-  const status = provider.usable ? 'ready' : provider.secretSet || provider.enabled ? 'off' : 'notConfigured';
+  const status = provider.usable ? (provider.lastTest && !provider.lastTest.ok ? 'lastTestFailed' : 'ready') : provider.secretSet || provider.enabled ? 'off' : 'notConfigured';
   const busy = save.isPending || remove.isPending || test.isPending || sync.isPending;
 
   return (
@@ -107,7 +111,7 @@ function ProviderCard({ provider, encryptionAvailable }: { provider: AiProviderS
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-foreground"><Latin className="font-sans">{provider.label}</Latin></span>
-            <Badge variant="outline" className="h-5 text-[10px]" data-status={status}>
+            <Badge variant="outline" className={cn('h-5 text-[10px]', status === 'lastTestFailed' && 'border-destructive/30 text-destructive')} data-status={status}>
               {t(`adminAiModels.providers.${status}` as never)}
             </Badge>
           </div>

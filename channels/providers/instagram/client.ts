@@ -18,6 +18,7 @@
 
 import { createHash } from 'node:crypto';
 import { TelegramApiError, mediaDownloadError, type BotCredential } from '../telegram/client.js';
+import { isAnsweredNo } from '../apiError.js';
 import { callGraph, isAccountSubscribed, readMetaCredential, subscribeAccount, type GraphCaller } from '../meta/graph.js';
 import { sendInOrder, splitText, type OnPart } from '../replyParts.js';
 import { buttonTitle } from '../../../shared/channels/buttonTitle.js';
@@ -365,7 +366,8 @@ export async function setMyCommands(): Promise<void> {
 /**
  * A customer's name, username and picture (an address that works for a few
  * days). Meta tells them of those who have written to the account; what it
- * keeps back, or a refusal, is no error here: the message is already in.
+ * keeps back is no error here (null): the message is already in. A lookup that
+ * was not answered is thrown: it says nothing of the person.
  */
 export async function getUserProfile(
   credential: BotCredential,
@@ -384,7 +386,8 @@ export async function getUserProfile(
       username: text(profile?.username),
       photo: photo && /^https:\/\//i.test(photo) ? photo : null,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    if (isAnsweredNo(err)) return null;
+    throw err;
   }
 }

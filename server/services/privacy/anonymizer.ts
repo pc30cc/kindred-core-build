@@ -14,6 +14,13 @@
  *     what was not done. A visitor session is updated with real columns
  *     only (it once named two that do not exist, so the whole update
  *     failed unnoticed and the job still said "anonymized").
+ *   - What the job erases is found through the links it later cuts (the
+ *     conversation's contact, the session's visitor id, a call's e-mail), so
+ *     every step that needs a link comes before the step that cuts it, and
+ *     files come first of all: a file storage did not delete keeps its row
+ *     and fails the job, and the next job finds both again.
+ *   - Only what is the subject's (subject.ts): a browser two people used is
+ *     not one person.
  *   - The visitor's tracking data goes too (anonymizeVisitorTracking): page
  *     history, analytics events, AI nudges, presence, read markers, store
  *     links; Smart Engagement events stay for the counts, without them.
@@ -22,12 +29,28 @@
 import * as crypto from 'crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { deleteFile, deleteForOwner } from '../storage/index.js';
+import { deleteFile, deleteWithConfig, type StorageResult } from '../storage/index.js';
+import { resolveRecordingStorageConfig } from '../calls/recordingStorageResolver.js';
+import { filterValueList } from '../../lib/filterValues.js';
+import { keyPage, readRowsByKey } from '../../lib/pagedRows.js';
 import { scrubPii } from './scrub.js';
 import type { PrivacyJobRow, ResolvedSubject } from './types.js';
-import { publishCacheInvalidation } from '../../lib/cacheBus.js';
-import { readAllPages } from './pagedRead.js';
-import { deleteNotificationJobsAboutConversations, deleteNotificationJobsOfUser } from '../notificationEmail/erasure.js';
+import { deleteOwnAccount } from '../userDeletion/ownAccount.js';
+import {
+  SUBJECT_UPLOADER_TYPES,
+  UUID_RE,
+  readAllBy,
+  readSubjectCallbacks,
+  readSubjectCalls,
+  readSubjectConversations,
+  readSubjectSessions,
+  relationMissing,
+  slices,
+  subjectVisitorIds,
+  type Row,
+} from './subject.js';
+import { ERASED_MESSAGE_BODY } from '../../../shared/systemMessages.js';
+import { deleteNotificationJobsAboutConversations } from '../notificationEmail/erasure.js';
 
 // public.sender_type enum = { agent, contact, system, bot, ai }. 'visitor' is
 // NOT a member; including it made both message queries below fail with 22P02,
@@ -36,7 +59,6 @@ import { deleteNotificationJobsAboutConversations, deleteNotificationJobsOfUser 
 const CONTACT_SENDER_TYPES = ['contact'];
 const CONTACT_SENDER_TYPES_SQL = `(${CONTACT_SENDER_TYPES.join(',')})`;
 
-const REDACTED_BODY = '[deleted by user request]';
 const ANON_VISITOR_PREFIX = 'anon_';
 
 function anonVisitorId(original: string): string {
@@ -52,6 +74,19 @@ export interface AnonymizeSummary {
   operator_messages_scrubbed: number;
   notes_scrubbed: number;
   attachments_deleted: number;
+  /** Profile photos of the contact, deleted from storage. */
+  avatars_deleted: number;
+  /** Calls whose name, address, phone, form and pages were cleared. */
+  calls_anonymized: number;
+  /** Callback requests, likewise; one still open is cancelled (nobody can be called back). */
+  callbacks_anonymized: number;
+  recordings_deleted: number;
+  /** Recordings on legal hold: kept, file and row, and due for deletion once the hold is lifted. */
+  recordings_on_legal_hold: number;
+  /** AI runs whose question, answer and details were cleared (the run and its cost stay). */
+  ai_runs_anonymized: number;
+  /** AI drafts, guidance, learning suggestions and assist runs of the conversations. */
+  ai_texts_deleted: number;
   /** Visitor comments cleared: chat ratings (276), their timeline copies, call ratings. */
   rating_comments_cleared: number;
   verifications_deleted: number;
@@ -66,15 +101,14 @@ export interface AnonymizeSummary {
   smart_events_anonymized: number;
   /** AI proactive nudges written for the visitor (their page and message). */
   ai_nudges_deleted: number;
-  /** The rest keyed by the visitor: live presence, read markers, store links, AI intro log. */
+  /** Visitor ids another contact has now: what carries only such an id is left, it may be that contact's. */
+  shared_visitor_ids_kept: number;
+  /** The rest keyed by the visitor or contact: live presence, read markers, store links, AI intro log, the tokens that recognize them. */
   visitor_links_deleted: number;
-  /** Operator notification emails (queued or sent) about their conversations, or addressed to the erased user. */
+  /** Operator notification emails (queued or sent) about their conversations. */
   notification_emails_deleted: number;
-}
-
-/** conversation_ratings is missing (before migration 276): nothing to clear. */
-function relationMissing(error: { code?: string } | null | undefined): boolean {
-  return error?.code === '42P01' || error?.code === 'PGRST205';
+  /** 1 for a person's own account (subject_type `user`). */
+  accounts_deleted: number;
 }
 
 /**
@@ -86,14 +120,63 @@ function check(step: string, error: { code?: string; message?: string } | null |
   if (error && !relationMissing(error)) throw new Error(`anonymize: ${step} failed: ${error.message}`);
 }
 
-/** Id lists in bounded slices (a long `in.(…)` filter stays a short request). */
-function slices<T>(ids: T[], size = 100): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
-  return out;
+/** Whether nothing is stored any more: deleted, the storage has no such file, or the key can name none. */
+function isGone(result: StorageResult): boolean {
+  return result.success || result.httpStatus === 404 || result.invalidKey === true;
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A key of ours in storage (never an empty value or an outside address). */
+const isStorageKey = (key: unknown): key is string =>
+  typeof key === 'string' && key.length > 0 && !/^[a-z]+:\/\//i.test(key) && !key.startsWith('/');
+
+/**
+ * What in a stored JSON object can name the person or quote them: the
+ * payload of a conversation's or call's event, the metadata of a call, a
+ * callback or a conversation, at any depth of objects.
+ */
+const PERSON_KEYS = new Set([
+  'name', 'visitor_name', 'contact_name', 'email', 'visitor_email', 'contact_email', 'phone', 'visitor_phone', 'contact_phone',
+  'comment', 'preview', 'message', 'text', 'body', 'notes', 'file_name', 'form_data',
+  'page_url', 'page_title', 'page_context', 'page_path', 'url', 'referrer', 'ip', 'ip_hash',
+  'visitor_id', 'contact_id', 'visitor_session_id',
+  'channel_chat_id', 'channel_thread_key', 'channel_user_id', 'channel_username',
+  'ai_memory', 'commerce_refs',
+]);
+
+/** `value` without what PERSON_KEYS names (set to null) and without any address; null when nothing changed. */
+function withoutPerson(value: unknown, more: string[] = []): Row | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out: Row = {};
+  let changed = false;
+  for (const [key, v] of Object.entries(value as Row)) {
+    const clear = v !== null && v !== undefined
+      && (PERSON_KEYS.has(key) || more.includes(key) || (typeof v === 'string' && v.includes('@')));
+    const inner = clear ? null : withoutPerson(v, more);
+    out[key] = clear ? null : inner ?? v;
+    if (clear || inner) changed = true;
+  }
+  return changed ? out : null;
+}
+
+/**
+ * Every row of the conversations, a page at a time: `handle` may change what
+ * the read filters on, since each page starts after the last id read.
+ */
+async function eachPage<T extends { id: string }>(
+  what: string,
+  conversationIds: string[],
+  read: (ids: string[]) => Parameters<typeof keyPage>[0],
+  handle: (rows: T[]) => Promise<void>,
+): Promise<void> {
+  for (const ids of slices(conversationIds)) {
+    const { error } = await readRowsByKey<T>('id', async (after, size) => {
+      const page = await (keyPage(read(ids), 'id', after, size) as unknown as PromiseLike<{ data: T[] | null; error: { code?: string; message?: string } | null }>);
+      if (!page.error && page.data?.length) await handle(page.data);
+      return page;
+    });
+    check(`reading ${what}`, error);
+  }
+}
 
 /**
  * What a visitor session keeps once anonymized: a new visitor id (the old
@@ -165,7 +248,7 @@ async function anonymizeVisitorTracking(
 
   for (const ids of slices(visitorIds)) {
     // Their nudges' own events go with them (ON DELETE CASCADE).
-    const nudges = await sb.from('widget_ai_nudges').delete().eq('workspace_id', wsId).in('visitor_id', ids).select('id');
+    const nudges = await sb.from('widget_ai_nudges').delete().eq('workspace_id', wsId).filter('visitor_id', 'in', filterValueList(ids)).select('id');
     check('deleting AI nudges', nudges.error);
     summary.ai_nudges_deleted += nudges.data?.length || 0;
 
@@ -173,16 +256,16 @@ async function anonymizeVisitorTracking(
       .from('widget_smart_events')
       .update({ visitor_id: null, session_id: null, page_path: null })
       .eq('workspace_id', wsId)
-      .in('visitor_id', ids)
+      .filter('visitor_id', 'in', filterValueList(ids))
       .select('id');
     check('anonymizing Smart Engagement events', smart.error);
     summary.smart_events_anonymized += smart.data?.length || 0;
 
-    const reads = await sb.from('widget_conversation_reads').delete().eq('workspace_id', wsId).in('visitor_id', ids).select('id');
+    const reads = await sb.from('widget_conversation_reads').delete().eq('workspace_id', wsId).filter('visitor_id', 'in', filterValueList(ids)).select('id');
     check('deleting read markers', reads.error);
     summary.visitor_links_deleted += reads.data?.length || 0;
 
-    const introByVisitor = await sb.from('ai_agent_intro_log').delete().eq('workspace_id', wsId).in('visitor_id', ids).select('id');
+    const introByVisitor = await sb.from('ai_agent_intro_log').delete().eq('workspace_id', wsId).filter('visitor_id', 'in', filterValueList(ids)).select('id');
     check('deleting the AI intro log', introByVisitor.error);
     summary.visitor_links_deleted += introByVisitor.data?.length || 0;
 
@@ -200,70 +283,249 @@ async function clearRatingComments(
   sb: ReturnType<typeof getServiceClient>,
   wsId: string,
   conversationIds: string[],
-  sessionIds: string[],
+  callIds: string[],
 ): Promise<number> {
   let cleared = 0;
-  if (conversationIds.length > 0) {
-    const { data: rated, error: ratedErr } = await sb
+  for (const ids of slices(conversationIds)) {
+    const rated = await sb
       .from('conversation_ratings')
       .update({ comment: null })
       .eq('workspace_id', wsId)
-      .in('conversation_id', conversationIds)
+      .in('conversation_id', ids)
       .not('comment', 'is', null)
       .select('id');
-    if (ratedErr && !relationMissing(ratedErr)) {
-      throw new Error(`anonymize: clearing rating comments failed: ${ratedErr.message}`);
-    }
-    cleared += rated?.length || 0;
+    check('clearing rating comments', rated.error);
+    cleared += rated.data?.length || 0;
 
-    const { data: events, error: eventsErr } = await sb
-      .from('conversation_events')
-      .select('id, payload')
-      .eq('workspace_id', wsId)
-      .in('conversation_id', conversationIds)
-      .eq('event_type', 'rated');
-    if (eventsErr) throw new Error(`anonymize: reading rating events failed: ${eventsErr.message}`);
-    for (const e of events || []) {
-      const payload = (e.payload && typeof e.payload === 'object' ? e.payload : {}) as Record<string, unknown>;
-      if (payload.comment == null) continue;
-      const { error } = await sb.from('conversation_events').update({ payload: { ...payload, comment: null } }).eq('id', e.id);
-      if (error) throw new Error(`anonymize: clearing a rating event's comment failed: ${error.message}`);
-      cleared++;
-    }
+    // The copy a platform support thread keeps for its requester.
+    const support = await sb
+      .from('platform_support_threads')
+      .update({ rating_comment: null })
+      .eq('support_workspace_id', wsId)
+      .in('conversation_id', ids)
+      .not('rating_comment', 'is', null)
+      .select('conversation_id');
+    check('clearing support rating comments', support.error);
   }
-
-  const callIds = new Set<string>();
-  if (conversationIds.length > 0) {
-    const { data, error } = await sb
-      .from('call_sessions')
-      .select('id')
-      .eq('workspace_id', wsId)
-      .eq('context_type', 'conversation')
-      .in('context_id', conversationIds);
-    if (error && !relationMissing(error)) throw new Error(`anonymize: reading calls failed: ${error.message}`);
-    for (const c of data || []) callIds.add(c.id as string);
-  }
-  if (sessionIds.length > 0) {
-    const { data, error } = await sb
-      .from('call_sessions')
-      .select('id')
-      .eq('workspace_id', wsId)
-      .in('visitor_session_id', sessionIds);
-    if (error && !relationMissing(error)) throw new Error(`anonymize: reading calls failed: ${error.message}`);
-    for (const c of data || []) callIds.add(c.id as string);
-  }
-  if (callIds.size > 0) {
-    const { data: calls, error: callsErr } = await sb
+  for (const ids of slices(callIds)) {
+    const calls = await sb
       .from('call_ratings')
       .update({ comment: null })
       .eq('workspace_id', wsId)
-      .in('call_session_id', [...callIds])
+      .in('call_session_id', ids)
       .not('comment', 'is', null)
       .select('id');
-    if (callsErr) throw new Error(`anonymize: clearing call rating comments failed: ${callsErr.message}`);
-    cleared += calls?.length || 0;
+    check('clearing call rating comments', calls.error);
+    cleared += calls.data?.length || 0;
   }
   return cleared;
+}
+
+/** A recording whose file is yet to come: started within a day and not reported finished. */
+function isBeingRecorded(r: Row): boolean {
+  const status = String((r.metadata as Row | null)?.status ?? '');
+  const running = ['recording', 'EGRESS_STARTING', 'EGRESS_ACTIVE', 'EGRESS_ENDING'].includes(status);
+  return running && Date.now() - Date.parse(String(r.created_at)) < 86_400_000;
+}
+
+/**
+ * Step 4: the subject's files. Uploads in their conversations, the profile
+ * photo of their contact (not one another contact shows) and the recordings
+ * of their calls (not one on legal hold). A row, or the photo's key on the
+ * contact, goes only once its file is gone: it is the only record of it. A
+ * file that storage keeps fails the job at the end, after the others.
+ */
+async function deleteSubjectFiles(
+  config: ServerConfig,
+  sb: ReturnType<typeof getServiceClient>,
+  wsId: string,
+  subject: ResolvedSubject,
+  conversationIds: string[],
+  callIds: string[],
+  summary: AnonymizeSummary,
+): Promise<void> {
+  let kept = 0;
+  let reason = '';
+  const gone = async (run: () => Promise<StorageResult>): Promise<boolean> => {
+    let result: StorageResult;
+    try {
+      result = await run();
+    } catch (err) {
+      result = { success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (isGone(result)) return true;
+    kept++;
+    reason = result.error || 'storage refused';
+    return false;
+  };
+
+  await eachPage<{ id: string; storage_path: string }>('attachments', conversationIds, (ids) => sb
+    .from('conversation_attachments')
+    .select('id,storage_path')
+    .eq('workspace_id', wsId)
+    .in('conversation_id', ids)
+    .in('uploaded_by_type', SUBJECT_UPLOADER_TYPES), async (rows) => {
+    for (const a of rows) {
+      if (isStorageKey(a.storage_path) && !(await gone(() => deleteFile(config, wsId, a.storage_path)))) continue;
+      const { error } = await sb.from('conversation_attachments').delete().eq('id', a.id);
+      check('deleting an attachment row', error);
+      summary.attachments_deleted++;
+    }
+  });
+
+  const contacts = await readAllBy(sb, 'contacts', 'id,avatar_storage_key', subject.contact_ids, (q, ids) => q.eq('workspace_id', wsId).in('id', ids));
+  for (const key of new Set(contacts.map((c) => c.avatar_storage_key).filter(isStorageKey))) {
+    const { data: sharing, error } = await sb
+      .from('contacts')
+      .select('id')
+      .eq('workspace_id', wsId)
+      .eq('avatar_storage_key', key)
+      .not('id', 'in', filterValueList(subject.contact_ids))
+      .limit(1);
+    check('reading who shares a photo', error);
+    if (sharing?.length) continue;
+    if (!(await gone(() => deleteFile(config, wsId, key, { allowLegacyKey: true })))) continue;
+    const cleared = await sb.from('contacts').update({ avatar_url: null, avatar_storage_key: null }).eq('workspace_id', wsId).eq('avatar_storage_key', key);
+    check('clearing a photo', cleared.error);
+    summary.avatars_deleted++;
+  }
+
+  const recordings = await readAllBy(sb, 'call_recordings', 'id,storage_path,legal_hold,metadata,created_at', callIds, (q, ids) => q.in('call_session_id', ids));
+  for (const { id } of recordings) {
+    // Read again: a recording can be put on hold while the files before it go.
+    const { data: now, error: readError } = await sb.from('call_recordings').select('id,storage_path,legal_hold,metadata,created_at').eq('id', String(id)).maybeSingle();
+    check('reading a recording', readError);
+    const r = now as Row | null;
+    if (!r) continue;
+    if (r.legal_hold) {
+      // Nothing leads back to it once this job is done: the retention sweep,
+      // which leaves held ones alone, deletes it when the hold is lifted.
+      const due = await sb.from('call_recordings').update({ retention_expires_at: new Date().toISOString() }).eq('id', String(r.id));
+      check('marking a recording on hold', due.error);
+      summary.recordings_on_legal_hold++;
+      continue;
+    }
+    // Recordings live in the media server's own storage account. One without a
+    // path is still being made (its file comes when the call ends) or its file
+    // never came.
+    const path = r.storage_path ? String(r.storage_path) : '';
+    if (!path && isBeingRecorded(r)) {
+      kept++;
+      reason = 'a call is still being recorded';
+      continue;
+    }
+    if (path && !(await gone(async () => deleteWithConfig(await resolveRecordingStorageConfig(config), path)))) continue;
+    const { data: removed, error } = await sb.from('call_recordings').delete().eq('id', String(r.id)).select('id');
+    check('deleting a recording', error);
+    summary.recordings_deleted += removed?.length || 0;
+  }
+
+  if (kept > 0) throw new Error(`anonymize: ${kept} file(s) could not be deleted from storage (${reason}); run the deletion again`);
+}
+
+/** A call's own metadata without the person: the form, their ids, and any address or number in the operators' notes. */
+function anonymizedCallMetadata(metadata: unknown): Row {
+  const meta = withoutPerson(metadata) ?? { ...((metadata && typeof metadata === 'object' ? metadata : {}) as Row) };
+  if (Array.isArray(meta.operator_notes)) {
+    meta.operator_notes = meta.operator_notes.map((n: unknown) =>
+      (n && typeof n === 'object' && typeof (n as Row).note === 'string' ? { ...(n as Row), note: scrubPii((n as Row).note as string).text } : n));
+  }
+  return { ...meta, anonymized: true };
+}
+
+const isAnonymized = (row: Row): boolean => (row.metadata as Row | null)?.anonymized === true;
+const OPEN_CALLBACK_STATUSES = ['requested', 'scheduled', 'in_progress'];
+
+/** Step 4c: who called and what they wrote, on their calls and callback requests. The call itself stays (minutes, times, the operator). */
+async function anonymizeCalls(
+  sb: ReturnType<typeof getServiceClient>,
+  wsId: string,
+  calls: Row[],
+  callbacks: Row[],
+  summary: AnonymizeSummary,
+): Promise<void> {
+  // The call last: its address may be the only way to find it and its events again.
+  const events = await readAllBy(sb, 'call_events', 'id,payload', calls.map((c) => String(c.id)), (q, ids) => q.in('call_session_id', ids));
+  for (const e of events) {
+    const payload = withoutPerson(e.payload, ['subject']);
+    if (!payload) continue;
+    const { error } = await sb.from('call_events').update({ payload }).eq('id', String(e.id));
+    check('anonymizing a call event', error);
+  }
+  for (const call of calls) {
+    if (isAnonymized(call)) continue;
+    const { error } = await sb
+      .from('call_sessions')
+      .update({
+        visitor_name: null, visitor_email: null, visitor_phone: null, subject: null, page_url: null, page_title: null,
+        metadata: anonymizedCallMetadata(call.metadata),
+      })
+      .eq('id', String(call.id))
+      .eq('workspace_id', wsId);
+    check('anonymizing a call', error);
+    summary.calls_anonymized++;
+  }
+
+  for (const callback of callbacks) {
+    if (isAnonymized(callback)) continue;
+    const open = OPEN_CALLBACK_STATUSES.includes(String(callback.status));
+    const { error } = await sb
+      .from('callback_requests')
+      .update({
+        contact_phone: null, contact_email: null, notes: null,
+        metadata: { ...(withoutPerson(callback.metadata, ['subject']) ?? (callback.metadata as Row | null) ?? {}), anonymized: true },
+        ...(open ? { status: 'cancelled', cancelled_at: new Date().toISOString() } : {}),
+      })
+      .eq('id', String(callback.id))
+      .eq('workspace_id', wsId);
+    check('anonymizing a callback request', error);
+    summary.callbacks_anonymized++;
+  }
+}
+
+/**
+ * Step 3b: what the AI kept of the conversations. A run stays for the counts
+ * and its cost, without the question, the answer and its details; drafts,
+ * guidance, learning suggestions and the operators' assist runs (their
+ * feedback with them) quote the conversation and go.
+ */
+async function anonymizeAiTexts(
+  sb: ReturnType<typeof getServiceClient>,
+  wsId: string,
+  conversationIds: string[],
+  summary: AnonymizeSummary,
+): Promise<void> {
+  await eachPage<{ id: string }>('AI runs', conversationIds, (ids) => sb
+    .from('ai_agent_runs')
+    .select('id')
+    .eq('workspace_id', wsId)
+    .in('conversation_id', ids)
+    .is('metadata->>anonymized', null), async (rows) => {
+    for (const ids of slices(rows.map((r) => r.id))) {
+      const events = await sb.from('ai_agent_debug_events').update({ metadata: { anonymized: true } }).eq('workspace_id', wsId).in('run_id', ids);
+      check('anonymizing AI run events', events.error);
+      const { error } = await sb
+        .from('ai_agent_runs')
+        .update({ input_text: null, output_text: null, metadata: { anonymized: true } })
+        .eq('workspace_id', wsId)
+        .in('id', ids);
+      check('anonymizing AI runs', error);
+      summary.ai_runs_anonymized += ids.length;
+    }
+  });
+  for (const table of ['ai_agent_suggestions', 'ai_agent_guidance_requests', 'ai_agent_guidance', 'ai_agent_learning_candidates', 'ai_operator_assist_runs']) {
+    for (const ids of slices(conversationIds)) {
+      const { data, error } = await sb.from(table).delete().eq('workspace_id', wsId).in('conversation_id', ids).select('id');
+      check(`deleting ${table}`, error);
+      summary.ai_texts_deleted += data?.length || 0;
+    }
+  }
+  // The answers kept for a repeated "reply now" (this table has no id).
+  for (const ids of slices(conversationIds)) {
+    const { data, error } = await sb.from('ai_agent_reply_now_claims').delete().eq('workspace_id', wsId).in('conversation_id', ids).select('claim_key');
+    check('deleting ai_agent_reply_now_claims', error);
+    summary.ai_texts_deleted += data?.length || 0;
+  }
 }
 
 export async function runAnonymize(
@@ -281,6 +543,13 @@ export async function runAnonymize(
     operator_messages_scrubbed: 0,
     notes_scrubbed: 0,
     attachments_deleted: 0,
+    avatars_deleted: 0,
+    calls_anonymized: 0,
+    callbacks_anonymized: 0,
+    recordings_deleted: 0,
+    recordings_on_legal_hold: 0,
+    ai_runs_anonymized: 0,
+    ai_texts_deleted: 0,
     rating_comments_cleared: 0,
     verifications_deleted: 0,
     email_logs_anonymized: 0,
@@ -290,57 +559,21 @@ export async function runAnonymize(
     analytics_events_deleted: 0,
     smart_events_anonymized: 0,
     ai_nudges_deleted: 0,
+    shared_visitor_ids_kept: 0,
     visitor_links_deleted: 0,
     notification_emails_deleted: 0,
+    accounts_deleted: 0,
   };
 
   // ─── User-subject branch ───────────────────────────────────────
   if (job.subject_type === 'user') {
-    const userId = job.subject_id;
-    // Anonymize audit_logs entries by this user (never delete — kept for audit trail)
-    const anonHash = `anon_${crypto.createHash('sha256').update(`u:${userId}`).digest('hex').slice(0, 16)}`;
-    // Soft-revoke active sessions
-    const revoked = await sb.from('auth_sessions').update({ revoked_at: new Date().toISOString() }).eq('user_id', userId).is('revoked_at', null);
-    check('revoking sessions', revoked.error);
-
-    // Avatar is a user-owned storage object (docs/STORAGE_ARCHITECTURE_AUDIT.md
-    // §4/§9) — anonymizing PII means actually deleting the image, not just
-    // clearing the DB pointer. avatar_storage_key covers rows written by the
-    // canonical uploader; legacy pre-migration rows (no avatar_storage_key,
-    // only the old avatars/<userId>/... URL) are left as a known orphan here
-    // — same acceptance as the rest of this migration's legacy window.
-    const { data: priorProfile } = await sb
-      .from('profiles')
-      .select('avatar_storage_key')
-      .eq('id', userId)
-      .maybeSingle();
-    const avatarKey = (priorProfile as { avatar_storage_key?: string | null } | null)?.avatar_storage_key;
-    if (avatarKey) {
-      await deleteForOwner(config, { kind: 'user', userId }, avatarKey).catch(() => undefined);
-    }
-
-    // Clear PII from profile
-    const cleared = await sb
-      .from('profiles')
-      .update({
-        full_name: null,
-        company_name: null,
-        avatar_url: null,
-        avatar_storage_key: null,
-        website_domain: null,
-        signup_ip: null,
-        // email kept hashed for FK integrity if referenced; replace with synthetic
-        email: `${anonHash}@anonymized.local`,
-      })
-      .eq('id', userId);
-    check('clearing the profile', cleared.error);
-    // Their notification emails, queued or sent: the address they went to
-    // is the one just replaced.
-    const jobs = await deleteNotificationJobsOfUser(config, userId);
-    check('deleting notification emails', jobs.error);
-    summary.notification_emails_deleted = jobs.count;
-    // The erased name and avatar leave every widget team stack now.
-    publishCacheInvalidation([`user:${userId}`]);
+    // "Delete my account": the same deletion as DELETE /api/account, so the
+    // sign-in, the memberships, the phone and the devices go with the
+    // profile. It asks for ownership to be handed over first, as the route
+    // did when it took the job.
+    const deleted = await deleteOwnAccount(config, job.subject_id);
+    if (deleted.ok !== true) throw new Error(`anonymize: the account was not deleted: ${deleted.error}`);
+    summary.accounts_deleted = 1;
     return summary;
   }
 
@@ -348,128 +581,101 @@ export async function runAnonymize(
   const wsId = job.workspace_id;
 
   // ─── Resolve session + conversation IDs once ────────────────────
-  let sessionIds: string[] = [];
-  if (subject.visitor_ids.length > 0 || subject.contact_ids.length > 0) {
-    const orParts: string[] = [];
-    if (subject.visitor_ids.length > 0) orParts.push(`visitor_id.in.(${subject.visitor_ids.map((v) => `"${v}"`).join(',')})`);
-    if (subject.contact_ids.length > 0) orParts.push(`contact_id.in.(${subject.contact_ids.join(',')})`);
-    // Every session, page by page: a read is capped at DATABASE_MAX_ROWS,
-    // and the steps below erase by these ids.
-    const { data, error } = await readAllPages<{ id: string }>((from, to) => sb
-      .from('visitor_sessions')
-      .select('id')
-      .eq('workspace_id', wsId)
-      .or(orParts.join(','))
-      .order('id', { ascending: true })
-      .range(from, to));
-    check('reading visitor sessions', error);
-    sessionIds = data.map((r) => r.id);
-  }
-
-  let conversationIds: string[] = [];
-  if (subject.contact_ids.length > 0 || sessionIds.length > 0) {
-    const orParts: string[] = [];
-    if (subject.contact_ids.length > 0) orParts.push(`contact_id.in.(${subject.contact_ids.join(',')})`);
-    if (sessionIds.length > 0) orParts.push(`visitor_session_id.in.(${sessionIds.join(',')})`);
-    const { data, error } = await readAllPages<{ id: string }>((from, to) => sb
-      .from('conversations')
-      .select('id')
-      .eq('workspace_id', wsId)
-      .or(orParts.join(','))
-      .order('id', { ascending: true })
-      .range(from, to));
-    check('reading conversations', error);
-    conversationIds = data.map((r) => r.id);
-  }
+  const ownSessions = await readSubjectSessions(sb, wsId, subject, 'id,visitor_id,contact_id,ip_raw,current_page');
+  const sessionIds = ownSessions.map((s) => String(s.id));
+  // Every visitor id the subject had, resolved and each session's own, but
+  // not one another contact has now.
+  const { own, shared } = await subjectVisitorIds(sb, wsId, subject, ownSessions);
+  const visitorIds = own.filter((id) => !id.startsWith(ANON_VISITOR_PREFIX));
+  summary.shared_visitor_ids_kept = shared.length;
+  const ownConversations = await readSubjectConversations(sb, wsId, subject, { visitorIds, sessionIds }, 'id,contact_id,subject,metadata');
+  const conversationIds = ownConversations.map((c) => String(c.id));
+  const links = { visitorIds, sessionIds, conversationIds };
+  const calls = await readSubjectCalls(sb, wsId, subject, links, 'id,metadata');
+  const callIds = calls.map((c) => String(c.id));
+  const callbacks = await readSubjectCallbacks(sb, wsId, subject, links, 'id,contact_id,status,metadata');
 
   // ─── 1. Redact contact-authored messages (idempotent) ──────────
-  if (conversationIds.length > 0) {
-    const { data: contactMsgs, error: contactMsgsErr } = await sb
-      .from('conversation_messages')
-      .select('id,body')
-      .in('conversation_id', conversationIds)
-      .in('sender_type', CONTACT_SENDER_TYPES)
-      .neq('body', REDACTED_BODY);
-    // Throw, never continue: a swallowed error here produced a zeroed summary
-    // and let worker.ts mark the deletion job 'completed' having redacted
-    // nothing. Failing the job loudly is the only safe outcome.
-    if (contactMsgsErr) {
-      throw new Error(`anonymize: reading contact messages failed: ${contactMsgsErr.message}`);
-    }
-    for (const m of contactMsgs || []) {
+  // A failed read throws (eachPage), never continues: a swallowed error here
+  // produced a zeroed summary and let worker.ts mark the deletion job
+  // 'completed' having redacted nothing.
+  await eachPage<{ id: string }>('contact messages', conversationIds, (ids) => sb
+    .from('conversation_messages')
+    .select('id')
+    .in('conversation_id', ids)
+    .in('sender_type', CONTACT_SENDER_TYPES)
+    .neq('body', ERASED_MESSAGE_BODY), async (rows) => {
+    for (const ids of slices(rows.map((r) => r.id))) {
       const { error } = await sb
         .from('conversation_messages')
-        .update({ body: REDACTED_BODY, sender_id: null, metadata: { anonymized: true } })
-        .eq('id', m.id);
-      check('redacting a contact message', error);
-      summary.contact_messages_redacted++;
+        .update({ body: ERASED_MESSAGE_BODY, sender_id: null, metadata: { anonymized: true } })
+        .in('id', ids);
+      check('redacting contact messages', error);
+      summary.contact_messages_redacted += ids.length;
     }
+  });
 
-    // ─── 2. Scrub operator-written message bodies (regex PII) ────
-    // Only operator messages that contain the subject's email/phone get
-    // touched; placeholders make this idempotent.
-    const { data: opMsgs, error: opMsgsErr } = await sb
-      .from('conversation_messages')
-      .select('id,body,metadata')
-      .in('conversation_id', conversationIds)
-      .not('sender_type', 'in', CONTACT_SENDER_TYPES_SQL);
-    if (opMsgsErr) {
-      throw new Error(`anonymize: reading operator messages failed: ${opMsgsErr.message}`);
-    }
-    for (const m of opMsgs || []) {
+  // ─── 2. Scrub operator-written message bodies (regex PII) ────
+  // Only operator messages that contain the subject's email/phone get
+  // touched; placeholders make this idempotent.
+  type TextRow = { id: string; body: string | null; metadata: Row | null };
+  await eachPage<TextRow>('operator messages', conversationIds, (ids) => sb
+    .from('conversation_messages')
+    .select('id,body,metadata')
+    .in('conversation_id', ids)
+    .not('sender_type', 'in', CONTACT_SENDER_TYPES_SQL), async (rows) => {
+    for (const m of rows) {
       const r = scrubPii(m.body || '');
-      if (r.changed) {
-        const newMeta = { ...(m.metadata || {}), partially_redacted: true };
-        const { error } = await sb
-          .from('conversation_messages')
-          .update({ body: r.text, metadata: newMeta })
-          .eq('id', m.id);
-        check('scrubbing an operator message', error);
-        summary.operator_messages_scrubbed++;
-      }
+      if (!r.changed) continue;
+      const { error } = await sb
+        .from('conversation_messages')
+        .update({ body: r.text, metadata: { ...(m.metadata || {}), partially_redacted: true } })
+        .eq('id', m.id);
+      check('scrubbing an operator message', error);
+      summary.operator_messages_scrubbed++;
     }
+  });
 
-    // ─── 3. Scrub notes (operator-internal) ────────────────────────
-    const { data: notes, error: notesErr } = await sb
-      .from('conversation_notes')
-      .select('id,body,metadata')
-      .eq('workspace_id', wsId)
-      .in('conversation_id', conversationIds);
-    check('reading notes', notesErr);
-    for (const n of notes || []) {
+  // ─── 3. Scrub notes (operator-internal) ────────────────────────
+  await eachPage<TextRow>('notes', conversationIds, (ids) => sb
+    .from('conversation_notes')
+    .select('id,body,metadata')
+    .eq('workspace_id', wsId)
+    .in('conversation_id', ids), async (rows) => {
+    for (const n of rows) {
       const r = scrubPii(n.body || '');
-      if (r.changed) {
-        const newMeta = { ...(n.metadata || {}), partially_redacted: true };
-        const { error } = await sb
-          .from('conversation_notes')
-          .update({ body: r.text, metadata: newMeta })
-          .eq('id', n.id);
-        check('scrubbing a note', error);
-        summary.notes_scrubbed++;
-      }
+      if (!r.changed) continue;
+      const { error } = await sb
+        .from('conversation_notes')
+        .update({ body: r.text, metadata: { ...(n.metadata || {}), partially_redacted: true } })
+        .eq('id', n.id);
+      check('scrubbing a note', error);
+      summary.notes_scrubbed++;
     }
-  }
+  });
 
-  // ─── 4. Delete subject-uploaded attachments (storage + row) ────
-  if (conversationIds.length > 0) {
-    const { data: subjectAttachments, error: attErr } = await sb
-      .from('conversation_attachments')
-      .select('id,storage_path')
-      .eq('workspace_id', wsId)
-      .in('conversation_id', conversationIds)
-      .eq('uploaded_by_type', 'visitor');
-    check('reading attachments', attErr);
-    for (const a of subjectAttachments || []) {
-      try {
-        await deleteFile(config, wsId, a.storage_path);
-      } catch {
-        // best-effort — DB row removal still progresses idempotency
-      }
-      const { error } = await sb.from('conversation_attachments').delete().eq('id', a.id);
-      check('deleting an attachment row', error);
-      summary.attachments_deleted++;
+  // ─── 3a. The timeline's own copies ─────────────────────────────
+  // An offline capture's address and number, the first words of a note, a
+  // rating's comment.
+  await eachPage<{ id: string; event_type: string; payload: Row | null }>('conversation events', conversationIds, (ids) => sb
+    .from('conversation_events')
+    .select('id,event_type,payload')
+    .eq('workspace_id', wsId)
+    .in('conversation_id', ids), async (rows) => {
+    for (const e of rows) {
+      const payload = withoutPerson(e.payload);
+      if (!payload) continue;
+      const { error } = await sb.from('conversation_events').update({ payload }).eq('id', e.id);
+      check('anonymizing a conversation event', error);
+      if (e.event_type === 'rated' && e.payload?.comment != null) summary.rating_comments_cleared++;
     }
-  }
+  });
+
+  // ─── 3b. What the AI kept of them ──────────────────────────────
+  await anonymizeAiTexts(sb, wsId, conversationIds, summary);
+
+  // ─── 4. Delete the subject's files (storage + row) ─────────────
+  await deleteSubjectFiles(config, sb, wsId, subject, conversationIds, callIds, summary);
 
   // ─── 4b. Clear the subject's rating comments ────────────────────
   // What the visitor wrote under a rating is their text like a message: the
@@ -477,94 +683,85 @@ export async function runAnonymize(
   // the timeline's `rated` event, and a call's rating (call_ratings) of a
   // call in one of their conversations or sessions. The scores stay (they
   // name nobody). Idempotent: only rows that still hold a comment.
-  summary.rating_comments_cleared += await clearRatingComments(sb, wsId, conversationIds, sessionIds);
+  summary.rating_comments_cleared += await clearRatingComments(sb, wsId, conversationIds, callIds);
+
+  // ─── 4c. Their calls and callback requests ─────────────────────
+  await anonymizeCalls(sb, wsId, calls, callbacks, summary);
+
+  // ─── 4d. The operator notification emails about them ───────────
+  // A transcript, a digest's list of subjects, the contact's name: queued or
+  // sent (notificationEmail/erasure.ts).
+  if (conversationIds.length > 0) {
+    const jobs = await deleteNotificationJobsAboutConversations(config, wsId, conversationIds);
+    check('deleting notification emails', jobs.error);
+    summary.notification_emails_deleted += jobs.count;
+  }
 
   // ─── 5. Anonymize conversations + visitor_sessions ─────────────
-  if (conversationIds.length > 0) {
+  // The conversation's own copies first: its subject, what the AI remembers
+  // of the person, and their address on a channel (a new message of theirs
+  // starts a new conversation).
+  for (const c of ownConversations) {
+    const metadata = withoutPerson(c.metadata);
+    if (!metadata && c.subject == null) continue;
+    const { error } = await sb
+      .from('conversations')
+      .update({ subject: null, ...(metadata ? { metadata } : {}) })
+      .eq('id', String(c.id))
+      .eq('workspace_id', wsId);
+    check('anonymizing a conversation', error);
+  }
+  for (const ids of slices(conversationIds)) {
     const { data: changed, error } = await sb
       .from('conversations')
       .update({ contact_id: null })
-      .in('id', conversationIds)
+      .in('id', ids)
       .not('contact_id', 'is', null)
       .select('id');
     check('unlinking conversations', error);
-    summary.conversations_anonymized = changed?.length || 0;
+    summary.conversations_anonymized += changed?.length || 0;
   }
 
   // ─── 5b. The visitor's tracking data (before their ids change) ──
-  // Every visitor id the subject had: resolved, and each session's own.
-  const visitorIds = new Set<string>(subject.visitor_ids);
-  // Page by page, a slice of ids at a time: one read is capped at
-  // DATABASE_MAX_ROWS.
-  for (const ids of slices(sessionIds)) {
-    const { data: rows, error } = await readAllPages<{ id: string; visitor_id: string | null }>((from, to) => sb
-      .from('visitor_sessions').select('id,visitor_id').in('id', ids).order('id', { ascending: true }).range(from, to));
-    check('reading session visitor ids', error);
-    for (const r of rows) if (r.visitor_id && !String(r.visitor_id).startsWith(ANON_VISITOR_PREFIX)) visitorIds.add(String(r.visitor_id));
-  }
-  await anonymizeVisitorTracking(sb, wsId, sessionIds, [...visitorIds], summary);
+  await anonymizeVisitorTracking(sb, wsId, sessionIds, visitorIds, summary);
 
-  if (sessionIds.length > 0) {
-    // A new visitor id and nothing that singles the visitor out
-    // (anonymizedSessionPatch), on each session row.
-    const sessions: Array<{ id: string; visitor_id: string | null; ip_raw: string | null; current_page: string | null }> = [];
-    for (const ids of slices(sessionIds)) {
-      const { data, error: sessionsErr } = await readAllPages<(typeof sessions)[number]>((from, to) => sb
-        .from('visitor_sessions')
-        .select('id,visitor_id,ip_raw,current_page')
-        .in('id', ids)
-        .order('id', { ascending: true })
-        .range(from, to));
-      check('reading visitor sessions', sessionsErr);
-      sessions.push(...data);
-    }
-    for (const s of sessions) {
-      const rotated = (s.visitor_id || '').startsWith(ANON_VISITOR_PREFIX);
-      // Done before (a re-run): nothing left to clear.
-      if (rotated && s.ip_raw == null && s.current_page == null) continue;
-      const newVid = rotated ? s.visitor_id : anonVisitorId(s.visitor_id || s.id);
-      const { error } = await sb
-        .from('visitor_sessions')
-        .update(anonymizedSessionPatch(newVid))
-        .eq('id', s.id);
-      check('anonymizing a visitor session', error);
-      summary.visitor_sessions_anonymized++;
-    }
+  // A new visitor id and nothing that singles the visitor out
+  // (anonymizedSessionPatch), on each session row.
+  for (const s of ownSessions) {
+    const visitorId = String(s.visitor_id || '');
+    const rotated = visitorId.startsWith(ANON_VISITOR_PREFIX);
+    // Done before (a re-run): nothing left to clear.
+    if (rotated && s.ip_raw == null && s.current_page == null) continue;
+    const { error } = await sb
+      .from('visitor_sessions')
+      .update(anonymizedSessionPatch(rotated ? visitorId : anonVisitorId(visitorId || String(s.id))))
+      .eq('id', String(s.id));
+    check('anonymizing a visitor session', error);
+    summary.visitor_sessions_anonymized++;
   }
 
-  // ─── 6. Delete contact verifications + identity merges ─────────
-  if (subject.visitor_ids.length > 0) {
-    const { data: removed, error } = await sb
-      .from('contact_verifications')
-      .delete()
-      .eq('workspace_id', wsId)
-      .in('visitor_id', subject.visitor_ids)
-      .select('id');
-    check('deleting verifications', error);
-    summary.verifications_deleted += removed?.length || 0;
-  }
-  if (subject.emails.length > 0) {
-    const { data: removed, error } = await sb
-      .from('contact_verifications')
-      .delete()
-      .eq('workspace_id', wsId)
-      .in('identifier', subject.emails)
-      .select('id');
-    check('deleting verifications', error);
-    summary.verifications_deleted += removed?.length || 0;
-  }
-  if (subject.contact_ids.length > 0 || subject.visitor_ids.length > 0) {
-    const orParts: string[] = [];
-    if (subject.contact_ids.length > 0) orParts.push(`contact_id.in.(${subject.contact_ids.join(',')})`);
-    if (subject.visitor_ids.length > 0) orParts.push(`visitor_id.in.(${subject.visitor_ids.map((v) => `"${v}"`).join(',')})`);
-    const { data: removed, error } = await sb
-      .from('identity_merges')
-      .delete()
-      .eq('workspace_id', wsId)
-      .or(orParts.join(','))
-      .select('id');
-    check('deleting identity merges', error);
-    summary.identity_merges_deleted = removed?.length || 0;
+  // ─── 6. Delete contact verifications, identity merges, tokens ──
+  // A link of one of their visitor ids to another contact is that contact's.
+  // The token in a browser would lead its next visit back to the contact.
+  const removals: Array<{ table: 'contact_verifications' | 'identity_merges' | 'user_continuity_tokens'; column: string; values: string[] }> = [
+    { table: 'user_continuity_tokens', column: 'contact_id', values: subject.contact_ids },
+    { table: 'contact_verifications', column: 'visitor_id', values: visitorIds },
+    { table: 'contact_verifications', column: 'identifier', values: subject.emails },
+    { table: 'identity_merges', column: 'contact_id', values: subject.contact_ids },
+  ];
+  for (const { table, column, values } of removals) {
+    for (const slice of slices(values)) {
+      const { data: removed, error } = await sb
+        .from(table)
+        .delete()
+        .eq('workspace_id', wsId)
+        .filter(column, 'in', filterValueList(slice))
+        .select('id');
+      check(`deleting ${table}`, error);
+      if (table === 'identity_merges') summary.identity_merges_deleted += removed?.length || 0;
+      else if (table === 'user_continuity_tokens') summary.visitor_links_deleted += removed?.length || 0;
+      else summary.verifications_deleted += removed?.length || 0;
+    }
   }
 
   // ─── 7. Anonymize email_logs ────────────────────────────────────
@@ -580,15 +777,6 @@ export async function runAnonymize(
       check('anonymizing email logs', error);
       summary.email_logs_anonymized += changed?.length || 0;
     }
-  }
-
-  // ─── 7b. The operator notification emails about them ───────────
-  // A transcript, a digest's list of subjects, the contact's name: queued or
-  // sent (notificationEmail/erasure.ts).
-  if (conversationIds.length > 0) {
-    const jobs = await deleteNotificationJobsAboutConversations(config, wsId, conversationIds);
-    check('deleting notification emails', jobs.error);
-    summary.notification_emails_deleted += jobs.count;
   }
 
   // ─── 8. Anonymize / delete the contacts row(s) ─────────────────

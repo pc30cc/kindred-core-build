@@ -11,6 +11,22 @@ const API_BASE = RESOLVED_API_BASE || '';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
+/**
+ * A message that is nothing but files that did not come carries a sentence as
+ * its `body`, for the apps that show text only (`body_is_notice`). The panel
+ * draws those files itself (`missing_files`): here the body is the empty one
+ * that is stored, so nothing quotes, copies or searches the sentence.
+ */
+function asWritten<T>(row: T): T {
+  return (row as { body_is_notice?: boolean } | null)?.body_is_notice ? { ...row, body: '' } : row;
+}
+
+function rowAsWritten<T>(conversation: T): T {
+  const last = (conversation as { last_message?: unknown } | null)?.last_message;
+  const written = asWritten(last);
+  return written === last ? conversation : { ...conversation, last_message: written };
+}
+
 export interface SendMessageResult {
   ok: boolean;
   message: {
@@ -31,6 +47,8 @@ export interface SendMessageResult {
     };
   };
   realtime: { published: boolean; reason: string | null };
+  /** The text was sent and its file was not: it can no longer be sent. */
+  attachment_unavailable?: boolean;
   /** Split Send outcome — status transition applied after a successful send. */
   post_send?: {
     action: PostSendAction;
@@ -102,6 +120,11 @@ export interface InboxUnread {
   ids: string[];
 }
 
+/** A refused reply: its file can no longer be sent, and has to be attached again. */
+export function isAttachmentUnavailable(err: unknown): boolean {
+  return (err as { code?: unknown } | null)?.code === 'attachment_unavailable';
+}
+
 export interface OperatorAttachmentInit {
   attachment_id: string;
   file_name: string;
@@ -126,7 +149,7 @@ export const conversationsApi = {
       body: JSON.stringify(payload),
     });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Send failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Send failed: ${res.status}`), { code: json.code });
     return json as SendMessageResult;
   },
 
@@ -366,8 +389,9 @@ export const conversationsApi = {
       headers: JSON_HEADERS,
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((json as { error?: string }).error || `Conversation failed: ${res.status}`);
-    return json as { conversation: Record<string, unknown> | null };
+    if (!res.ok) throw Object.assign(new Error((json as { error?: string }).error || `Conversation failed: ${res.status}`), { status: res.status });
+    const { conversation } = json as { conversation: Record<string, unknown> | null };
+    return { ...json, conversation: rowAsWritten(conversation) };
   },
 
   /**
@@ -415,7 +439,9 @@ export const conversationsApi = {
      * parameter and returns the whole queue) can be told apart.
      */
     ids?: string[];
-  }): Promise<{ conversations: unknown[]; ids?: string[] }> {
+    /** The page after this one: `older` as the page before it answered. */
+    before?: { before: string; before_id: string };
+  }): Promise<{ conversations: unknown[]; ids?: string[]; older?: { before: string; before_id: string } | null }> {
     const q = new URLSearchParams({ workspace_id: params.workspace_id });
     if (params.ids && params.ids.length) q.set('ids', params.ids.join(','));
     if (params.queue) q.set('queue', params.queue);
@@ -423,23 +449,27 @@ export const conversationsApi = {
     if (params.needsHuman) q.set('needs_human', 'true');
     if (params.assignedToMe) q.set('assigned_to_me', params.assignedToMe);
     if (params.scope) q.set('scope', params.scope);
+    if (params.before) {
+      q.set('before', params.before.before);
+      q.set('before_id', params.before.before_id);
+    }
     const res = await fetch(`${API_BASE}/api/conversations?${q}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `List failed: ${res.status}`);
-    return json;
+    if (!res.ok) throw Object.assign(new Error(json.error || `List failed: ${res.status}`), { status: res.status });
+    return { ...json, conversations: (json.conversations ?? []).map(rowAsWritten) };
   },
 
   async getInboxCounts(workspaceId: string, scope: 'mine' | 'all' = 'mine'): Promise<{ main: number; automated: number; needs_human: number; spam: number }> {
     const res = await fetch(`${API_BASE}/api/conversations/inbox-counts?workspace_id=${encodeURIComponent(workspaceId)}&scope=${scope}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Counts failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Counts failed: ${res.status}`), { status: res.status });
     return json;
   },
 
   async getInboxUnread(workspaceId: string): Promise<InboxUnread> {
     const res = await fetch(`${API_BASE}/api/conversations/unread?workspace_id=${encodeURIComponent(workspaceId)}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Unread failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Unread failed: ${res.status}`), { status: res.status });
     // Normalized, so an answer of another shape shows no badge, never "NaN".
     return {
       conversations: Math.max(0, Number(json.conversations) || 0),
@@ -450,7 +480,7 @@ export const conversationsApi = {
   async getInboxTabCounts(workspaceId: string, scope: 'mine' | 'all' = 'mine'): Promise<Record<string, number>> {
     const res = await fetch(`${API_BASE}/api/conversations/inbox-tab-counts?workspace_id=${encodeURIComponent(workspaceId)}&scope=${scope}`, { credentials: 'include', headers: JSON_HEADERS });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Tab counts failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Tab counts failed: ${res.status}`), { status: res.status });
     return json;
   },
 
@@ -468,6 +498,8 @@ export const conversationsApi = {
     messages: unknown[];
     sync?: { mode: 'full' | 'delta'; cursor: string | null } | null;
     older: { before: string; before_id: string } | null;
+    /** Newest page only: the conversation's channel takes no replies now. */
+    channel_disconnected?: boolean;
   }> {
     const params = new URLSearchParams();
     if (opts.limit) params.set('limit', String(opts.limit));
@@ -482,9 +514,9 @@ export const conversationsApi = {
       signal: opts.signal,
     });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `Messages failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `Messages failed: ${res.status}`), { status: res.status });
     // An older server sends no `older`: a page it answers is the thread.
-    return { ...json, older: json.older ?? null };
+    return { ...json, messages: (json.messages ?? []).map(asWritten), older: json.older ?? null };
   },
 
   /** Mark every unseen visitor message in a conversation as seen. */

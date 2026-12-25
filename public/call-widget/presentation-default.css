@@ -8,8 +8,8 @@
  * Latin face; an English or Turkish one reads InterWY first (the chat
  * widget's WebYar stacks). */
 
-.ccw-presentation-default { --font: 'InterWY', 'IRANSans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
-.ccw-presentation-default[dir="rtl"] { --font: 'IRANSans', 'InterWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.ccw-presentation-default { --font: 'InterWY', 'IRANSansWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+.ccw-presentation-default[dir="rtl"] { --font: 'IRANSansWY', 'InterWY', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
 
 /* The credit's mark (the Iran region's footer lockup, drawn inline). */
 .pw .wm { width: 11px; height: 15px; color: var(--ink-2); }

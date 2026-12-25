@@ -173,6 +173,33 @@ test.describe('voice recording takes over the composer pill', () => {
     expect((await state(page)).textareaVisible).toBe(false);
   });
 
+  test('closing the panel turns the microphone off, and the note waits in the composer', async ({ page }) => {
+    await openChat(page);
+    await page.evaluate(() => {
+      const media = navigator.mediaDevices;
+      const ask = media.getUserMedia.bind(media);
+      media.getUserMedia = async (c) => {
+        const stream = await ask(c);
+        (window as unknown as { __mic: MediaStreamTrack }).__mic = stream.getTracks()[0];
+        return stream;
+      };
+    });
+    const mic = () => page.evaluate(() => (window as unknown as { __mic: MediaStreamTrack }).__mic.readyState);
+    const panel = (fn: 'open' | 'close') => page.evaluate((f) => {
+      (window as unknown as { __inst: Record<string, () => void> }).__inst[f]();
+    }, fn);
+    await page.locator('.mic-btn').click();
+    await expect.poll(async () => (await state(page)).recording, { timeout: 10_000 }).toBe(true);
+    await page.waitForTimeout(900);
+    expect(await mic()).toBe('live');
+
+    await panel('close');
+    await expect.poll(mic, { timeout: 10_000 }).toBe('ended');
+    await panel('open');
+    await expect.poll(async () => (await preview(page)).visible, { timeout: 10_000 }).toBe(true);
+    expect((await state(page)).recording).toBe(false);
+  });
+
   test('playing the note back drives the progress bar and the clock', async ({ page }) => {
     await openChat(page);
     await page.locator('.mic-btn').click();

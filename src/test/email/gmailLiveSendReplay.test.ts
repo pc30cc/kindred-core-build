@@ -9,6 +9,9 @@
  *     copy carrying that send's Message-ID before sending again, and returns
  *     it when there is one: the customer gets one reply;
  *   - when there is none, it sends once more, with the same Message-ID;
+ *   - a retry that fails before it knows leaves the question open: the next
+ *     one asks again;
+ *   - an answer that is lost, unreadable or a server error is no refusal;
  *   - such a send is called unknown, never "not sent";
  *   - a definite refusal is retried for real;
  *   - a large reply goes to Gmail's upload endpoint, with time to upload it.
@@ -21,6 +24,7 @@ const gmail = vi.hoisted(() => ({
   next: [] as Array<() => never | void>,
   found: null as { gmailId: string; threadId: string } | null,
   lookups: [] as string[],
+  nextLookup: [] as Array<() => never | void>,
 }));
 
 vi.mock('../../../server/supabase.js', () => ({
@@ -53,6 +57,7 @@ vi.mock('../../../channels/mail/gmail/client.js', async (importOriginal) => ({
     },
     findMessageByRfc822Id: async (_token: string, id: string) => {
       gmail.lookups.push(id);
+      gmail.nextLookup.shift()?.();
       return gmail.found;
     },
   }),
@@ -87,6 +92,7 @@ describe('live Gmail sends', () => {
     gmail.next = [];
     gmail.found = null;
     gmail.lookups = [];
+    gmail.nextLookup = [];
   });
 
   it('go out under the mailbox\'s name', async () => {
@@ -115,6 +121,40 @@ describe('live Gmail sends', () => {
     expect(gmail.sends).toHaveLength(2);
     expect(gmail.sends[1].outbound.messageId).toBe(gmail.sends[0].outbound.messageId);
     expect(gmail.sends[0].outbound.messageId).toMatch(/^<[0-9a-f]{40}@acme\.test>$/);
+  });
+
+  it('a retry whose question to Gmail fails leaves it open: the next one asks again', async () => {
+    const reply = input();
+    gmail.next = [timeout];
+    await expect(sendGmail({} as any, integration, reply, subject)).rejects.toBeTruthy();
+    gmail.nextLookup = [() => { throw new GmailError('gmail_rate_limited'); }];
+    await expect(sendGmail({} as any, integration, reply, subject)).rejects.toMatchObject({ code: 'email_rate_limited' });
+    gmail.found = { gmailId: 'gm-already', threadId: 'th-9' };
+    await expect(sendGmail({} as any, integration, reply, subject)).resolves.toEqual({ messageId: 'gm-already', threadId: 'th-9' });
+    expect(gmail.sends).toHaveLength(1);
+    expect(gmail.lookups).toHaveLength(2);
+  });
+
+  it('a retry Gmail refuses does not settle the send before it', async () => {
+    const reply = input();
+    gmail.next = [timeout, () => { throw new GmailError('gmail_rate_limited'); }];
+    await expect(sendGmail({} as any, integration, reply, subject)).rejects.toBeTruthy();
+    await expect(sendGmail({} as any, integration, reply, subject)).rejects.toBeTruthy();
+    gmail.found = { gmailId: 'gm-already', threadId: 'th-9' };
+    await expect(sendGmail({} as any, integration, reply, subject)).resolves.toMatchObject({ messageId: 'gm-already' });
+    expect(gmail.sends).toHaveLength(2);
+  });
+
+  it.each([
+    ['a server error', 'Gmail 503 @ x — backend error'],
+    ['an answer that cannot be read', 'Gmail returned a response that could not be parsed as JSON'],
+  ])('%s is no refusal: the retry asks Gmail first', async (_name, detail) => {
+    const reply = input();
+    gmail.next = [() => { throw new GmailError('gmail_provider_error', undefined, detail); }];
+    await expect(sendGmail({} as any, integration, reply, subject)).rejects.toBeTruthy();
+    gmail.found = { gmailId: 'gm-already', threadId: 'th-9' };
+    await expect(sendGmail({} as any, integration, reply, subject)).resolves.toMatchObject({ messageId: 'gm-already' });
+    expect(gmail.sends).toHaveLength(1);
   });
 
   it.each(['gmail_timeout', 'gmail_network_error'] as const)('no answer from Google (%s) is not called a refusal', async (code) => {

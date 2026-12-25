@@ -57,6 +57,13 @@ export const WIDGET_ORIGIN = 'https://widget.test';
 export const SITE_HOST = 'nilufar.store';
 export const WORKSPACE_ID = 'ws-call-harness';
 export const CALL_ID = 'call-harness-1';
+/** Where a browser tab keeps the session of the call it is in (l.js): a page with it goes on with that call at once. */
+export const ACTIVE_SESSION_KEY = `ccw_active_call_session:${WORKSPACE_ID}:${WIDGET_ORIGIN}`;
+/** The sessionStorage of a page whose bootstrap resumes a call: that call was this tab's own. */
+export function resumedCallStorage(boot?: JsonObject): Record<string, string> {
+  const call = boot?.active_call as { session?: string } | null | undefined;
+  return call?.session ? { [ACTIVE_SESSION_KEY]: call.session } : {};
+}
 /** First 8 characters, upper-cased, are the board's reference code (screen 19). */
 export const CALLBACK_ID = 'a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 export const CALLBACK_CODE = 'A1B2C3D4';

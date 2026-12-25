@@ -27,6 +27,7 @@ import type {
 } from '../../../shared/ai/types.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
 import { readBoundedEnvInt } from '../../../shared/ai/policy.js';
+import { wholeJson } from '../../../shared/wholeJson.js';
 
 /** Wall clock for the Core→Runtime hop. Must exceed the runtime's own budget. */
 const RUNTIME_TIMEOUT_MS = readBoundedEnvInt('AI_RUNTIME_TIMEOUT_MS', 45000, 1000, 180000);
@@ -82,9 +83,20 @@ export function toWireConfig(aiConfig: AIConfig): AIConfig {
 export interface RuntimeCallOptions {
   /**
    * Per-call wall clock (the failover loop's per-attempt timeout), capped at
-   * AI_RUNTIME_TIMEOUT_MS. Core-side only: nothing changes on the wire.
+   * AI_RUNTIME_TIMEOUT_MS. Core-side only, unless `longRequest` is set.
    */
   timeoutMs?: number;
+  /**
+   * One provider request may take that whole wall clock (background calls,
+   * which write long texts): it is sent along. Unset, the runtime keeps its
+   * realtime limits (12 s a request, 28 s in all), which leave an
+   * interactive call time for the next model.
+   */
+  longRequest?: boolean;
+}
+
+function wallClock(options: RuntimeCallOptions): number {
+  return options.timeoutMs && options.timeoutMs > 0 ? Math.min(Math.trunc(options.timeoutMs), RUNTIME_TIMEOUT_MS) : RUNTIME_TIMEOUT_MS;
 }
 
 type RuntimePayload = {
@@ -120,8 +132,7 @@ async function callRuntime<T>(
   options: RuntimeCallOptions = {},
 ): Promise<T> {
   const { baseUrl, secret } = runtimeTarget(config);
-  const timeoutMs =
-    options.timeoutMs && options.timeoutMs > 0 ? Math.min(Math.trunc(options.timeoutMs), RUNTIME_TIMEOUT_MS) : RUNTIME_TIMEOUT_MS;
+  const timeoutMs = wallClock(options);
   const ctrl = new AbortController();
   // The deadline covers the whole call, the body included: a runtime that
   // sends its headers and then stalls must not hold the request forever
@@ -141,7 +152,9 @@ async function callRuntime<T>(
           [AI_RUNTIME_SECRET_HEADER]: secret,
           [AI_RUNTIME_CONTRACT_HEADER]: AI_RUNTIME_CONTRACT_VERSION,
         },
-        body: JSON.stringify(body),
+        // A prompt quotes customers' text and cuts it to length: half a
+        // character in it would have the provider refuse the request.
+        body: wholeJson(body),
         signal: ctrl.signal,
       });
     } catch (err: unknown) {
@@ -196,6 +209,12 @@ async function callRuntime<T>(
   return payload as T;
 }
 
+/**
+ * The longest answer Core reads, many times what it asks for (4,096 tokens by
+ * default): a workspace's own endpoint decides what it sends back.
+ */
+const MAX_ANSWER_CHARS = 100_000;
+
 /** Execute a completion on the remote runtime. */
 export async function runtimeComplete(
   config: ServerConfig,
@@ -206,10 +225,14 @@ export async function runtimeComplete(
   const payload = await callRuntime<{ response: AIResponse }>(
     config,
     AI_RUNTIME_ROUTES.complete,
-    { config: toWireConfig(aiConfig), request },
+    // An older runtime ignores timeoutMs.
+    { config: toWireConfig(aiConfig), request, ...(options.longRequest ? { timeoutMs: wallClock(options) } : {}) },
     options,
   );
-  return payload.response;
+  const { response } = payload;
+  return typeof response?.text === 'string' && response.text.length > MAX_ANSWER_CHARS
+    ? { ...response, text: response.text.slice(0, MAX_ANSWER_CHARS) }
+    : response;
 }
 
 /** Operator-triggered provider connection test on the remote runtime. */

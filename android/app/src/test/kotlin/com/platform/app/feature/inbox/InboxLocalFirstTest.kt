@@ -173,6 +173,31 @@ class InboxLocalFirstTest {
         assertEquals(listOf("b-1"), ids(inbox.state.value))
     }
 
+    /** Removed from the last workspace they had: what this phone saved of it leaves the screen. */
+    @Test
+    fun `an operator left with no workspace has no rows, and none arrive`() = runTest(dispatcher) {
+        api.put(InboxFilter.OPEN, api.row("c-1", unread = 2))
+        val graph = SyncGraph.inMemory(api, store, appScope, clock = { api.now })
+        val inbox = InboxViewModel(api, graph) { Language.EN }
+        assertEquals("nothing to leave yet", false, inbox.unbind())
+        inbox.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("c-1"), ids(inbox.state.value))
+        inbox.showColleagues()
+
+        assertTrue(inbox.unbind())
+        cache("c-1", "c-2")
+        testScheduler.advanceUntilIdle()
+        assertEquals(InboxState.Loading, inbox.state.value)
+        assertEquals(OpenUnread(), inbox.openUnread.value)
+        assertEquals(false, inbox.colleaguesShown.value)
+
+        // Added again.
+        inbox.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertTrue("c-1" in ids(inbox.state.value))
+    }
+
     @Test
     fun `switching to the needs-human queue reads that queue`() = runTest(dispatcher) {
         val inbox = model()

@@ -63,6 +63,16 @@ const DEFAULT_DISPLAY_NAMES: Record<string, Record<string, string>> = {
     fa: 'زیبال (تست)',
     tr: 'Zibal (test)',
   },
+  idpay_test: {
+    en: 'IDPay (test)',
+    fa: 'آیدی‌پی (تست)',
+    tr: 'IDPay (test)',
+  },
+  iranpardakht_sandbox: {
+    en: 'IranPardakht (test)',
+    fa: 'ایران‌پرداخت (تست)',
+    tr: 'IranPardakht (test)',
+  },
   apirone: {
     en: 'Crypto (USDT on TRON)',
     fa: 'پرداخت با تتر (ترون)',
@@ -140,6 +150,14 @@ export async function listPayableGateways(
   );
 }
 
+/** One gateway's row as it is stored, or null before its first save. */
+export async function getStoredGateway(config: ServerConfig, providerName: string): Promise<Gateway | null> {
+  return ok(
+    await db(config).from('billing_gateways').select('*').eq('provider_name', providerName).maybeSingle(),
+    'gateways_read_failed',
+  ) as Gateway | null;
+}
+
 /**
  * Finance -> Gateways owns only OPERATIONAL state (enabled/disabled, test
  * marker, currencies, display, order) — never credentials. `config` is
@@ -157,7 +175,7 @@ export async function upsertGateway(
   for (const k of ['display_name', 'is_active', 'is_test', 'currencies', 'countries', 'sort_order'] as const) {
     if (input[k] !== undefined) payload[k] = input[k];
   }
-  // A gateway shipped without a seeded row (zibal_test, paddle_sandbox) gets
+  // A gateway shipped without a seeded row (zibal_test, paddle_sandbox, ...) gets
   // one on its first switch or currency change. It stores the name the list
   // showed, since a receipt copies the STORED name (the settle SQL), and
   // takes a place after the others (the column default 0 would put a test

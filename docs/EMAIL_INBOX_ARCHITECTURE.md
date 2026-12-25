@@ -40,6 +40,12 @@ still passes through our API on its way to the user.
 9. **Watch renewal is scheduled and staggered**, under the cluster-wide ticker
    lease. Shared coordination (Redis) is added only if the multi-server setup
    actually needs it.
+10. **An owner/admin section.** The connected mailbox is the workspace's
+    owner's and admins' only: every `/api/email-inbox` route answers 403 to
+    any other member, a new-mail push goes to nobody else, and the panel and
+    the apps do not show the section to them. The realtime signal shares the
+    workspace's inbox channel with the chat team, and says only that a mailbox
+    changed (rule 7).
 
 Providers without push or incremental sync (Yahoo IMAP today) use bounded,
 adaptive polling only while a client needs fresh data, and follow rules 2–8.
@@ -68,6 +74,8 @@ Flow:
    a consent link sent to someone else connects nothing).
 2. **List:** `threads.list` (25 per page) + `threads.get?format=metadata` per
    row. The response carries `nextPageToken` and a `historyId` cursor.
+   Snippets are plain text: the server decodes Gmail's HTML entities once, for
+   the list and for a thread, and no client decodes them.
 3. **Open:** `threads.get?format=full` (drafts are left out). Attachments are
    named by their MIME part id (Gmail's attachmentId changes on every read)
    and listed with `url` = `downloadPath` = a signed-in API path; bytes are
@@ -83,6 +91,8 @@ Flow:
    inline (base64, 20 MB total) and are not stored. Apps that stage first
    (`POST /attachments`) get their bytes back as an `inline:` key and return
    it with `/send`; nothing is written in between.
+   The subject may be empty, new mail or answer: it is sent without one, and a
+   thread without a subject is answered without one (no bare `Re:`).
 7. **Errors:** a revoked grant (invalid_grant, 401, missing scope) answers
    409 `email_not_connected` and marks the integration errored, so every app
    shows it disconnected and drops its cache. Quota/rate limits answer 429
@@ -91,6 +101,63 @@ Flow:
    thread id, `data.provider` = `gmail`, `dedupeKey` from the history cursor
    (no uuid row exists).
 
+## Yahoo — how it is read
+
+The Channels Worker polls IMAP (`yahoo_poll_inbox`, every 75 s;
+`channels/mail/yahoo/client.ts`) and Core stores what it finds
+(`/internal/channels/yahoo/upsert-thread-message`).
+
+- **A bounded poll.** One poll reads at most 25 new mails and 40 MB, oldest
+  first (a mail larger than that is read alone), and the checkpoint moves with
+  every mail read. When newer mail is still waiting, the next poll follows
+  after 5 s, so a backlog is worked off in turns with every other channel's
+  jobs. A connection lost half-way keeps what was read before it.
+- **One mail never stops a mailbox.** A mail that could not be stored for a
+  passing reason (Core or the storage did not answer, a 5xx) holds its folder's
+  checkpoint back, and the next poll reads it again: 12 polls at most
+  (`worker/channels/yahooMail.ts`), counted per mail in the job, next to the
+  checkpoint. One the database refuses for what it says (`mail_not_storable`,
+  422), one the parser refuses and one that ran out of tries are passed; a row
+  without content stands in the thread for each, and the Worker's log names the
+  mailbox and the UID, never what is in the mail. Few mails come to that: NULs
+  leave the texts, ids and addresses, a time later than now is now, and a
+  message id over 1,000 bytes is stored as one made from it
+  (`<sha256@long-id.invalid>`), wherever it is named, because the unique
+  indexes take no longer ones.
+- **The spam folder** has its own checkpoint. Only replies are read from it;
+  the headers of up to 250 mails are looked at in one poll.
+- **A checkpoint is two numbers:** the folder's last UID and the UIDVALIDITY it
+  was read under (`yahoo_last_uid` with `yahoo_uid_validity`, and the spam
+  folder's pair). They only move together. When the server numbers a folder
+  anew, its old checkpoint says nothing and the folder is read as at the first
+  poll: its newest 25 mails, those already stored recognised by their
+  Message-ID.
+- **Files** follow the mail one by one, once per message, name and content id
+  (`/internal/channels/yahoo/attachment-ingest`), also when Core knew the mail
+  already. A file that ran out of tries, that Core refuses or that the plan's
+  storage has no room for keeps a row without a `storage_key` (migration 414),
+  and the thread shows its name as not saved.
+- **A mail's files** are kept whatever their type, received or attached to a
+  mail being written (Word, Excel, HEIC, an unknown one). In the storage a type
+  outside its own list, and an SVG, is `application/octet-stream`, and a page,
+  a script or an SVG is stored under a name that does not say so; the file's own name and type stay
+  on its `email_attachments` row, and it is served as a download. Every other
+  upload of the platform keeps the storage's list (`ALLOWED_TYPES`).
+- **A mail's time** is when Yahoo received it (INTERNALDATE), as Gmail's is,
+  and never later than now. A thread's `last_message_at` only moves forward.
+- **One row, one address.** The stored mail belongs to the
+  `channel_integrations` row it was read for (`email_threads.integration_id`),
+  and a row is one address. Connecting another address makes (or finds) that
+  address's own row and disconnects the one before; its mail stays stored
+  under its own row, is not shown while another address is connected, and is
+  back when that address is connected again. Lists, reads, changes, files and
+  replies name the connected row, with or without `?provider=`.
+- **A reply is queued once per request and content.** `client_request_id`
+  holds the app's request id with a fingerprint of the mail (recipients,
+  subject, body, files). A retry returns the reply already queued; one the
+  operator changed before trying again is sent as a mail of its own, as on
+  the live Gmail path.
+
 ## More than one mailbox (Gmail and Yahoo connected together)
 
 A workspace may have a connected Gmail and a connected Yahoo at once.
@@ -98,11 +165,10 @@ A workspace may have a connected Gmail and a connected Yahoo at once.
 - **Pick one:** every `/api/email-inbox/:workspaceId/*` route (POSTs
   included) takes an optional query parameter `provider=gmail|yahoo`. Named,
   only that mailbox is used: not connected, switched off in Plugins or not in
-  the plan → the usual `email_not_connected` (409); a Yahoo list is then
-  limited to that mailbox's own rows. Any other non-empty value → 400
-  `invalid_provider`. Without it, nothing changes: Gmail first, then Yahoo,
-  and `GET threads` answers an empty list when neither is open (the Mac and
-  Windows apps name none).
+  the plan → the usual `email_not_connected` (409). Any other non-empty value
+  → 400 `invalid_provider`. Without it: Gmail first, then Yahoo, and
+  `GET threads` answers an empty list with `connected: false` when neither is
+  open (the Mac and Windows apps name none).
 - **List them:** `GET /api/email-inbox/:workspaceId/mailboxes` →
   `{ "mailboxes": [{ "provider": "gmail", "address": "me@gmail.com",
   "status": "connected", "unread": 12 }, { "provider": "yahoo", … }] }` —
@@ -150,13 +216,24 @@ the names are the same for every mailbox (`server/services/email/folders.ts`).
     `includeSpamTrash`). Rows in `sent` and `drafts` name the recipients
     (`participants` = the To of the latest sent message or draft), as mail
     clients do there.
+    In the other folders a row names who wrote last, or, in a thread nobody
+    answered, whom our last mail was to.
   - Yahoo `sent` is the threads with an outbound message (the newest 500
     outbound messages are scanned); `starred` is `is_starred`.
 - **A thread from a folder:** `GET threads/:id?folder=<id>`. Gmail shows the
   messages that folder holds: `spam` and `trash` only those, `drafts` the
   thread with its draft (`deliveryStatus: "draft"`, `direction: "outbound"`),
   every other folder the thread without drafts, spam or trash — as before.
-  A thread with nothing in that folder is 404 there.
+  A thread with nothing in that folder is 404 there. With no `folder`, a
+  thread that has nothing in the inbox is shown from Spam or Trash, and
+  `POST send` answers its last message there: `/send` names no folder.
+
+- **Whom a reply goes to:** each message carries `replyToAddresses`
+  (`[{ email }]`, its Reply-To; empty when it names nowhere else; for Yahoo
+  stored in `email_messages.reply_to_addresses`, migration 383). A client
+  answers the last received message at those addresses, else at its
+  `fromAddress`; in a thread nobody answered, whom our last message was to;
+  never the connected mailbox itself (web: `src/lib/emailReply.ts`).
 
 ## Clients
 
@@ -175,6 +252,25 @@ the names are the same for every mailbox (`server/services/email/folders.ts`).
   realtime connection, the same ids-only `/changes` check runs once a minute
   while the page is visible. A fetch that started before a clear never writes
   back. The Yahoo inbox keeps its server polling and no device cache.
+- **Room:** the list stands beside the mail by the Inbox's rule
+  (`useInboxColumns`: the mail keeps 380px); below 768px, or with less room
+  than that, the open mail covers the list. The address carries the mail, so
+  the browser's Back closes it; the header's own way back goes over every
+  mail opened since the list. The mail's frame is a new one for each document
+  it shows: a frame loading a second document would take a Back of its own.
+- **What is written and not sent** (`src/hooks/useMailDraft.ts`, kept by
+  `src/lib/composerDrafts.ts`): a reply per mail and the new mail, text and
+  files, for this member and workspace, in memory only. It goes when it was
+  sent and with the session; its request id stays until it went out.
+- **A mailbox that is gone:** `email_not_connected` from any request (or
+  `connected: false` in the list) shows the page's "no longer connected" card
+  with that provider's connect button (a lone Yahoo one offers Gmail too).
+  With something unsent the provider's page opens in a new tab, or not at all
+  where the browser opens none. Any other failure keeps the list on screen.
+- **A mail that did not go out:** `delivery_error` is for support. The panel
+  words the reason from it (`shared/channels/mailFailure.ts`), and a text it
+  does not know gets the general sentence. A new fixed sentence in
+  `YAHOO_ERROR_MESSAGES` or `GMAIL_ERROR_MESSAGES` belongs there too.
 
 ### Android
 

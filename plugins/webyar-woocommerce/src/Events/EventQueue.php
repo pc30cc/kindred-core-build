@@ -1,6 +1,9 @@
 <?php
 namespace WebYar\WooCommerce\Events;
 
+use WebYar\WooCommerce\Auth\CredentialStore;
+use WebYar\WooCommerce\Support\Logger;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -17,16 +20,16 @@ final class EventQueue {
 	public const GROUP = 'webyar-wc';
 
 	/**
-	 * @param string               $type      e.g. 'product.updated'
-	 * @param string               $entity_id
-	 * @param string               $entity_version ISO-8601 UTC — used for out-of-order protection on the Web Yar side
-	 * @param array<string,mixed>  $payload   bounded, normalized — never raw postmeta
+	 * @param string                   $type      e.g. 'product.updated'
+	 * @param string                   $entity_id
+	 * @param string                   $entity_version ISO-8601 UTC — used for out-of-order protection on the Web Yar side
+	 * @param array<string,mixed>|null $payload   a few fields at most, never raw postmeta. Null for what the shop
+	 *                                            shows of a product: a queued job has room for 8,000 characters and
+	 *                                            a product can need more, so EventDelivery reads it when it sends.
 	 */
-	public static function enqueue( string $type, string $entity_id, string $entity_version, array $payload ): void {
-		if ( ! function_exists( 'as_schedule_single_action' ) ) {
-			// Action Scheduler ships inside WooCommerce; this should never
-			// happen, but never fatal a save/checkout hook if it does.
-			return;
+	public static function enqueue( string $type, string $entity_id, string $entity_version, ?array $payload = null ): void {
+		if ( null === CredentialStore::get() ) {
+			return; // not connected, or a copy of the connected shop: nobody to tell
 		}
 
 		$event = array(
@@ -36,26 +39,31 @@ final class EventQueue {
 			'entity_version'    => $entity_version,
 			'occurred_at'       => gmdate( 'c' ),
 			'protocol_version'  => defined( 'WEBYAR_WC_PROTOCOL_VERSION' ) ? WEBYAR_WC_PROTOCOL_VERSION : 'webyar-commerce/1',
-			'payload'           => self::bound_payload( $payload ),
 		);
-
-		as_schedule_single_action( time(), self::HOOK, array( 'event' => $event, 'attempt' => 1 ), self::GROUP );
+		if ( null !== $payload ) {
+			$event['payload'] = $payload;
+		}
+		self::schedule( $event, 1 );
 	}
 
-	/** Bounds payload size before it ever reaches the queue (spec §66). */
-	private static function bound_payload( array $payload ): array {
-		$json = wp_json_encode( $payload );
-		if ( strlen( (string) $json ) <= 16_000 ) {
-			return $payload;
+	/**
+	 * Hands one delivery to Action Scheduler, which ships inside WooCommerce.
+	 * Whatever it says (a refusal throws in some versions and answers 0 in
+	 * others), it never reaches the save or the checkout this runs in.
+	 */
+	public static function schedule( array $event, int $attempt, int $delay = 0 ): void {
+		if ( ! function_exists( 'as_schedule_single_action' ) ) {
+			return;
 		}
-		// Truncate the largest known offender rather than dropping the event.
-		if ( isset( $payload['shortDescription'] ) && is_string( $payload['shortDescription'] ) ) {
-			$payload['shortDescription'] = mb_substr( $payload['shortDescription'], 0, 200 );
+		$refusal = 'not stored';
+		try {
+			if ( as_schedule_single_action( time() + $delay, self::HOOK, array( 'event' => $event, 'attempt' => $attempt ), self::GROUP ) ) {
+				return;
+			}
+		} catch ( \Throwable $e ) {
+			$refusal = $e->getMessage();
 		}
-		if ( isset( $payload['variants'] ) && is_array( $payload['variants'] ) ) {
-			$payload['variants'] = array_slice( $payload['variants'], 0, 20 );
-		}
-		return $payload;
+		Logger::error( 'event not queued', array( 'event_id' => $event['event_id'] ?? null, 'type' => $event['type'] ?? null, 'reason' => $refusal ) );
 	}
 
 	public static function cancel_all(): void {

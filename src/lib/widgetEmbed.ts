@@ -12,6 +12,8 @@
  * those columns are deprecated.
  */
 
+import { isWebAddress } from '../../shared/platformFields';
+
 export interface WidgetUrlSources {
   widget_loader_base_url: string | null;
   widget_asset_base_url: string | null;
@@ -31,14 +33,17 @@ export interface ResolvedWidgetUrls {
   bootstrapUrl: string;
   /** True when one of the base URLs is missing/falling back to a default. */
   hasMissing: boolean;
+  /** True when `apiBase` is only the placeholder: a snippet with it works on no site. */
+  apiMissing: boolean;
   /** Origins that disagree (e.g. loader vs asset on different hosts). */
   mismatches: WidgetMismatch[];
 }
 
 export interface WidgetMismatch {
-  kind: 'loader_vs_asset' | 'asset_vs_public' | 'api_same_host';
-  message: string;
-  detail: string;
+  kind: 'loader_vs_asset' | 'asset_vs_public';
+  /** The two origins, in the order of the kind's name; the page has the words. */
+  first: string;
+  second: string;
 }
 
 const FALLBACK_PLACEHOLDER = 'https://widget.example.com';
@@ -46,6 +51,12 @@ const FALLBACK_API = 'https://api.example.com';
 
 function trim(value: string | null | undefined) {
   return (value || '').trim().replace(/\/+$/, '');
+}
+
+/** A stored base address without its last slash; '' when it is no web address, so the snippet falls back as if it were empty. */
+function base(value: string | null | undefined) {
+  const address = trim(value);
+  return isWebAddress(address) ? address : '';
 }
 
 function originOf(url: string): string | null {
@@ -66,10 +77,10 @@ export function resolveWidgetUrls(
   sources: Partial<WidgetUrlSources> | null | undefined,
   fallbackOrigin?: string,
 ): ResolvedWidgetUrls {
-  const loader = trim(sources?.widget_loader_base_url);
-  const asset = trim(sources?.widget_asset_base_url);
-  const pub = trim(sources?.widget_public_base_url);
-  const api = trim(sources?.widget_api_base_url);
+  const loader = base(sources?.widget_loader_base_url);
+  const asset = base(sources?.widget_asset_base_url);
+  const pub = base(sources?.widget_public_base_url);
+  const api = base(sources?.widget_api_base_url);
   const fb = trim(fallbackOrigin) || FALLBACK_PLACEHOLDER;
 
   // Resolution order: explicit field → next most-specific field → fallback.
@@ -84,11 +95,7 @@ export function resolveWidgetUrls(
   const stylesheetUrl = `${assetBase}/widget/runtime.css`;
   const bootstrapUrl = `${apiBase}/api/widget/bootstrap`;
 
-  const hasMissing =
-    !sources?.widget_loader_base_url ||
-    !sources?.widget_asset_base_url ||
-    !sources?.widget_public_base_url ||
-    !sources?.widget_api_base_url;
+  const hasMissing = !loader || !asset || !pub || !api;
 
   const mismatches: WidgetMismatch[] = [];
   const loaderOrigin = originOf(loaderBase);
@@ -97,18 +104,10 @@ export function resolveWidgetUrls(
   const apiOrigin = originOf(apiBase);
 
   if (loaderOrigin && assetOrigin && loaderOrigin !== assetOrigin) {
-    mismatches.push({
-      kind: 'loader_vs_asset',
-      message: 'Loader and asset origins do not match',
-      detail: `Loader: ${loaderOrigin} · Asset: ${assetOrigin}. The loader will load runtime assets from a different origin — make sure CORS and CDN are configured.`,
-    });
+    mismatches.push({ kind: 'loader_vs_asset', first: loaderOrigin, second: assetOrigin });
   }
   if (assetOrigin && publicOrigin && assetOrigin !== publicOrigin) {
-    mismatches.push({
-      kind: 'asset_vs_public',
-      message: 'Asset and public origins do not match',
-      detail: `Asset: ${assetOrigin} · Public: ${publicOrigin}. Embed previews will show ${publicOrigin} but assets are served from ${assetOrigin}.`,
-    });
+    mismatches.push({ kind: 'asset_vs_public', first: assetOrigin, second: publicOrigin });
   }
   if (apiOrigin && assetOrigin && apiOrigin === assetOrigin && apiBase !== FALLBACK_API) {
     // Not strictly an error — same-origin API+asset is a common single-host setup.
@@ -126,8 +125,31 @@ export function resolveWidgetUrls(
     stylesheetUrl,
     bootstrapUrl,
     hasMissing,
+    apiMissing: !api,
     mismatches,
   };
+}
+
+/**
+ * What a site with a Content-Security-Policy adds to it for the chat widget,
+ * one directive a line, from the platform's own addresses. The launcher's
+ * rules are inline styles ('unsafe-inline'); pictures and voice notes come
+ * from the platform's storage; the live chat's socket is on another host of
+ * the API's domain.
+ */
+export function widgetCspLines(urls: Pick<ResolvedWidgetUrls, 'loaderBase' | 'assetBase' | 'apiBase'>): string {
+  const files = [...new Set([originOf(urls.loaderBase), originOf(urls.assetBase)].filter(Boolean))].join(' ');
+  const api = originOf(urls.apiBase) ?? '';
+  const host = api ? new URL(api).hostname : '';
+  const domain = host.split('.').length > 2 ? host.slice(host.indexOf('.') + 1) : host;
+  return [
+    `script-src ${files};`,
+    `style-src ${files} 'unsafe-inline';`,
+    `font-src ${files};`,
+    'img-src https: data: blob:;',
+    'media-src https: blob:;',
+    `connect-src ${files} ${api} wss://*.${domain};`,
+  ].join('\n');
 }
 
 export interface BuildEmbedOptions {

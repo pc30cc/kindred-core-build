@@ -1,5 +1,10 @@
 package com.platform.app.feature.email
 
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebView
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -11,7 +16,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import com.platform.app.core.model.EmailAddress
+import com.platform.app.core.model.EmailFolder
+import com.platform.app.core.model.EmailMailFolder
+import com.platform.app.core.model.EmailMailbox
+import com.platform.app.core.model.EmailMessageView
+import com.platform.app.core.model.EmailThreadResponse
+import com.platform.app.core.model.EmailThreadSummary
+import com.platform.app.core.model.EmailThreadsResponse
+import com.platform.app.core.net.ApiError
 import com.platform.app.core.net.SampleApi
+import com.platform.app.core.net.ServerApi
 import com.platform.app.i18n.Format
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
@@ -33,6 +48,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -48,7 +64,7 @@ class EmailTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private fun inbox(api: SampleApi = SampleApi()) = EmailInboxViewModel(api) { Language.FA }
-    private fun thread(api: SampleApi = SampleApi()) = EmailThreadViewModel(api) { Language.FA }
+    private fun thread(api: ServerApi = SampleApi()) = EmailThreadViewModel(api) { Language.FA }
 
     private fun ids(state: EmailInboxState) =
         (state as EmailInboxState.Loaded).threads.map { it.id }
@@ -133,6 +149,52 @@ class EmailTest {
         assertEquals(listOf("billing@example.com"), model.recipients("support@example.org"))
     }
 
+    /** A thread nobody has answered: the server names only its sender, the mailbox. */
+    @Test
+    fun `a reply in a thread we only sent to goes to whoever the mail went to`() = runTest(dispatcher) {
+        val own = "support@example.org"
+        val real = SampleApi()
+        val api = object : ServerApi by real {
+            override suspend fun emailThread(workspaceId: String, threadId: String, mailbox: String?, mailFolder: String?) =
+                EmailThreadResponse(
+                    thread = EmailThreadSummary(threadId, participants = listOf(EmailAddress(own)), isRead = true),
+                    messages = listOf(
+                        EmailMessageView("m-1", direction = "outbound", fromAddress = own, toAddresses = listOf(EmailAddress("deniz@example.com"))),
+                    ),
+                )
+        }
+        val model = thread(api)
+        model.open("ws-1", "t-1", known = null)
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(listOf("deniz@example.com"), model.recipients(own))
+    }
+
+    /** On an unsteady network the mail being read stays; a first read that fails still says so. */
+    @Test
+    fun `a mail on screen stays when it cannot be read again`() = runTest(dispatcher) {
+        var offline = false
+        val real = SampleApi()
+        val api = object : ServerApi by real {
+            override suspend fun emailThread(workspaceId: String, threadId: String, mailbox: String?, mailFolder: String?) =
+                if (offline) throw ApiError.Server(503, null) else real.emailThread(workspaceId, threadId, mailbox, mailFolder)
+        }
+        val model = thread(api)
+        model.open("ws-1", "t-1", known = null)
+        testScheduler.advanceUntilIdle()
+        val read = model.state.value
+        assertTrue(read is EmailThreadState.Loaded)
+
+        offline = true
+        model.reloadQuietly()
+        testScheduler.advanceUntilIdle()
+        assertEquals(read, model.state.value)
+
+        model.retry()
+        testScheduler.advanceUntilIdle()
+        assertTrue(model.state.value is EmailThreadState.Failed)
+    }
+
     @Test
     fun `a draft of only whitespace is never sent`() = runTest(dispatcher) {
         val api = SampleApi()
@@ -150,6 +212,20 @@ class EmailTest {
     }
 
     @Test
+    fun `words typed while a reply is on its way are the next one`() = runTest(dispatcher) {
+        val api = SampleApi()
+        val model = thread(api)
+        model.open("ws-1", "t-1", api.emailThreads("ws-1").first())
+        testScheduler.advanceUntilIdle()
+
+        model.setDraft("Done")
+        model.send(mailbox = "support@example.org")
+        model.setDraft("Done, and Friday?")
+        testScheduler.advanceUntilIdle()
+        assertEquals(", and Friday?", model.draft.value)
+    }
+
+    @Test
     fun `sending clears the draft`() = runTest(dispatcher) {
         val api = SampleApi()
         val model = thread(api)
@@ -162,6 +238,53 @@ class EmailTest {
 
         assertEquals("", model.draft.value)
         assertFalse(model.sendFailed.value)
+    }
+
+    /**
+     * A thread read before and marked unread since: its kept copy is shown
+     * without asking for it again, and the server still learns it was read.
+     */
+    @Test
+    fun `opening an unread thread from its kept copy tells the server it was read`() = runTest(dispatcher) {
+        val real = SampleApi()
+        val read = mutableListOf<Pair<String, Boolean>>()
+        val api = object : ServerApi by real {
+            override suspend fun setEmailThreadRead(workspaceId: String, threadId: String, isRead: Boolean, mailbox: String?) {
+                read += threadId to isRead
+            }
+        }
+        val email = EmailInboxViewModel(api) { Language.EN }
+        email.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        email.rememberThread(null, real.emailThread("ws-1", "t-1").let { it.copy(thread = email.thread("t-1")!!) })
+        assertEquals(false, email.thread("t-1")?.isRead)
+
+        // As the thread's screen opens it.
+        val known = email.openRow("t-1")
+        assertEquals(true, email.thread("t-1")?.isRead)
+        val cached = email.cachedThread("t-1", null, known?.version)
+        assertTrue(cached != null)
+        val model = thread(api)
+        model.open("ws-1", "t-1", known, cached = cached)
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(model.state.value is EmailThreadState.Loaded)
+        assertEquals(listOf("t-1" to true), read)
+    }
+
+    /** The quoted date is read by somebody else, on another day. */
+    @Test
+    fun `a forwarded mail says its date in full, never as today or yesterday`() {
+        val thread = com.platform.app.core.model.EmailThreadSummary(id = "t-9", subject = "Invoice")
+        val now = java.time.Instant.now()
+        for (language in listOf(Language.EN, Language.FA, Language.TR)) {
+            for (sentAt in listOf(now, now.minusSeconds(86_400))) {
+                val mail = com.platform.app.core.model.EmailMessageView(id = "m", fromAddress = "a@b.c", textBody = "Text", sentAt = sentAt)
+                val body = EmailComposeViewModel.prefill(EmailReplyMode.FORWARD, thread, listOf(mail), null, language).body
+                assertTrue(body, body.contains("${StrEmail.date(language)}: ${Format.fullDate(sentAt, language)}"))
+                assertFalse(body, body.contains(Format.dayHeader(sentAt, language)))
+            }
+        }
     }
 
     /** The star flips under the thumb; the request follows. */
@@ -219,6 +342,85 @@ class EmailTest {
         }
         compose.onNodeWithTag(A11y.EMAIL_NOT_CONNECTED).assertIsDisplayed()
         compose.onNodeWithText(Str.emailNotConnectedTitle(Language.FA)).assertIsDisplayed()
+    }
+
+    /**
+     * A workspace whose mailboxes come and go, the way the server says it:
+     * with none connected its thread list is an empty page, not a refusal.
+     */
+    private class MailboxesApi(var connected: Boolean, private val real: SampleApi = SampleApi()) : ServerApi by real {
+        var threads = listOf(EmailThreadSummary("t-1"))
+        override suspend fun emailMailboxes(workspaceId: String) =
+            if (connected) listOf(EmailMailbox("gmail", "support@example.org", "connected", 0)) else emptyList()
+        override suspend fun emailThreadsPage(
+            workspaceId: String,
+            folder: EmailFolder,
+            search: String?,
+            before: String?,
+            mailbox: String?,
+            mailFolder: String?,
+        ) = EmailThreadsResponse(if (connected) threads else emptyList())
+        override suspend fun emailFolders(workspaceId: String, mailbox: String?): List<EmailMailFolder> =
+            if (connected) EmailMailFolder.FALLBACK else throw ApiError.Server(409, "email_not_connected")
+    }
+
+    @Test
+    fun `with no mailbox connected the set-up step is shown, and the mail once one is`() = runTest(dispatcher) {
+        val api = MailboxesApi(connected = false)
+        val email = EmailInboxViewModel(api) { Language.FA }
+        email.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertTrue(email.notConnected.value)
+        assertEquals(emptyList<String>(), ids(email.state.value))
+
+        // Asked again, it is still so.
+        email.refresh()
+        testScheduler.advanceUntilIdle()
+        assertTrue(email.notConnected.value)
+        assertFalse(email.refreshing.value)
+
+        // Connected on the web, and back in the app.
+        api.connected = true
+        email.refreshMailboxes()
+        testScheduler.advanceUntilIdle()
+        assertFalse(email.notConnected.value)
+        assertEquals("gmail", email.provider.value)
+        assertEquals(listOf("t-1"), ids(email.state.value))
+
+        // Disconnected: nothing read from it stays.
+        email.rememberThread("gmail", api.emailThread("ws-1", "t-1", null, null))
+        api.connected = false
+        email.refreshMailboxes()
+        testScheduler.advanceUntilIdle()
+        assertTrue(email.notConnected.value)
+        assertEquals(emptyList<String>(), ids(email.state.value))
+        assertEquals(null, email.cachedThread("t-1", "gmail", api.emailThread("ws-1", "t-1", null, null).thread.version))
+
+        // The same mailbox again.
+        api.connected = true
+        email.refreshMailboxes()
+        testScheduler.advanceUntilIdle()
+        assertFalse(email.notConnected.value)
+        assertEquals(listOf("t-1"), ids(email.state.value))
+    }
+
+    /** The inbox's menu counts the mailboxes before the mailbox is opened. */
+    @Test
+    fun `mailboxes counted before the list is opened decide the empty state`() = runTest(dispatcher) {
+        val none = EmailInboxViewModel(MailboxesApi(connected = false)) { Language.FA }
+        none.track("ws-1")
+        testScheduler.advanceUntilIdle()
+        none.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertTrue(none.notConnected.value)
+
+        val empty = EmailInboxViewModel(MailboxesApi(connected = true).apply { threads = emptyList() }) { Language.FA }
+        empty.track("ws-1")
+        testScheduler.advanceUntilIdle()
+        empty.bind("ws-1")
+        testScheduler.advanceUntilIdle()
+        assertFalse(empty.notConnected.value)
+        assertEquals(emptyList<String>(), ids(empty.state.value))
     }
 
     @Test
@@ -316,10 +518,60 @@ class EmailTest {
             )
         }
 
+        // The page is built off the main thread.
+        compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodesWithTag(A11y.EMAIL_THREAD).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag(A11y.EMAIL_THREAD).assertIsDisplayed()
         val page = EmailReader.document(response.thread.subject, response.messages, mailbox = null, language = Language.FA)
         assertTrue(page.contains("Please find attached the invoice for September."))
         assertTrue(page.contains("We&#39;ll process it today."))
+    }
+
+    /**
+     * Android ends a page's renderer when it is short of memory; the view
+     * left behind never draws again, so another takes its place.
+     */
+    @Test
+    fun `a page whose renderer is gone is drawn again in a new view`() {
+        lateinit var root: View
+        compose.setContent {
+            root = LocalView.current
+            EmailReaderView("<p>Hello</p>", Language.FA, onAttachment = {}, loadInline = { null })
+        }
+        fun page(): WebView {
+            compose.waitForIdle()
+            return webView(root)!!
+        }
+        val first = page()
+
+        repeat(3) {
+            val gone = page()
+            compose.runOnUiThread { assertTrue(gone.webViewClient.onRenderProcessGone(gone, rendererGone(crashed = false))) }
+            assertTrue(gone !== page())
+            assertTrue(shadowOf(gone).wasDestroyCalled())
+            assertEquals("<p>Hello</p>", shadowOf(page()).lastLoadDataWithBaseURL.data)
+        }
+        assertTrue(first !== page())
+
+        // A page that brings its renderer down is tried once more, then only when asked.
+        repeat(2) {
+            val gone = page()
+            compose.runOnUiThread { assertTrue(gone.webViewClient.onRenderProcessGone(gone, rendererGone(crashed = true))) }
+        }
+        compose.onNodeWithText(StrEmail.pageFailed(Language.FA)).assertIsDisplayed()
+        assertEquals(null, webView(root))
+        compose.onNodeWithText(Str.retry(Language.FA)).performClick()
+        assertEquals("<p>Hello</p>", shadowOf(page()).lastLoadDataWithBaseURL.data)
+    }
+
+    private fun rendererGone(crashed: Boolean) = object : RenderProcessGoneDetail() {
+        override fun didCrash() = crashed
+        override fun rendererPriorityAtExit() = 0
+    }
+
+    private fun webView(view: View): WebView? = when (view) {
+        is WebView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { webView(view.getChildAt(it)) }
+        else -> null
     }
 
     /**

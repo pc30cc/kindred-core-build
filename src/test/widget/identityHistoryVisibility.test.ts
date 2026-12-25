@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Focused behavioral regression coverage for a P1 visitor-visibility bug:
  * GET /api/widget/identity/history returned internal staffing/system
@@ -49,7 +50,7 @@ function seedMessage(
     body,
     metadata: opts.metadata || {},
     reply_to_message_id: opts.replyTo || null,
-    // Strictly increasing so /identity/history's ascending order is stable.
+    // Strictly increasing so the thread's order is stable.
     created_at: new Date(Date.now() + seq * 1000).toISOString(),
     seen_at: null,
   });
@@ -58,7 +59,15 @@ function seedMessage(
 
 function makeFakeSupabase() {
   function conversationMessagesBuilder() {
-    let filters: Array<(m: FakeMessage) => boolean> = [];
+    const filters: Array<(m: FakeMessage) => boolean> = [];
+    const orders: Array<{ col: keyof FakeMessage; asc: boolean }> = [];
+    let max = Infinity;
+    const rows = () => messages.filter((m) => filters.every((f) => f(m))).sort((x, y) => {
+      for (const { col, asc } of orders) {
+        if (x[col] !== y[col]) return (x[col] < y[col] ? -1 : 1) * (asc ? 1 : -1);
+      }
+      return 0;
+    }).slice(0, max);
     const b: any = {
       select: () => b,
       eq: (col: string, val: any) => {
@@ -69,10 +78,9 @@ function makeFakeSupabase() {
         filters.push((m: any) => vals.includes(m[col]));
         return b;
       },
-      order: () => b,
-      limit: () => b,
-      then: (resolve: any) =>
-        Promise.resolve({ data: messages.filter((m) => filters.every((f) => f(m))), error: null }).then(resolve),
+      order: (col: keyof FakeMessage, opts?: { ascending?: boolean }) => { orders.push({ col, asc: opts?.ascending !== false }); return b; },
+      limit: (n: number) => { max = n; return b; },
+      then: (resolve: (answer: unknown) => unknown) => Promise.resolve({ data: rows(), error: null }).then(resolve),
     };
     return b;
   }
@@ -224,5 +232,17 @@ describe('GET /api/widget/identity/history — visitor visibility (P1 regression
     }
     expect(JSON.stringify(res.body)).not.toContain('secret in another conversation');
     expect(JSON.stringify(res.body)).not.toContain(foreignId);
+  });
+});
+
+describe('GET /api/widget/identity/history — a long thread', () => {
+  it('returns its newest 200 messages, oldest first', async () => {
+    for (let i = 1; i <= 230; i += 1) seedMessage(`message ${i}`, i % 2 ? 'contact' : 'agent');
+
+    const res = await get(`/api/widget/identity/history?workspace_id=${WS_ID}`);
+    const texts = res.body.messages.map((m: { text: string }) => m.text);
+    expect(texts).toHaveLength(200);
+    expect(texts[0]).toBe('message 31');
+    expect(texts[199]).toBe('message 230');
   });
 });

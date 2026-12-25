@@ -36,6 +36,7 @@ vi.mock('@/hooks/usePlatformRegion', async () => {
 });
 // The AI model card has its own tests (aiModelChoiceCard.test.tsx) and its own query.
 vi.mock('@/pages/app/ai-agent/persona/ModelChoiceSection', () => ({ ModelChoiceSection: () => null }));
+vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => false }));
 vi.mock('@/hooks/useAiAgent', async () => {
   const React = await import('react');
   const h = await import('./helpers/personaPage');
@@ -267,5 +268,8 @@ describe('operators online, for "only when no operator is online"', () => {
     fireEvent.click(modeRadio(enText('aiAgent.persona.behavior.modeOffline')));
     expect(screen.getByText(enText('aiAgent.persona.behavior.operatorsNow', { online: '0', total: '3' }))).toBeInTheDocument();
     expect(screen.getByText(enText('aiAgent.persona.behavior.answersNow'))).toBeInTheDocument();
+    // The status people chose counts, not whether their panel is open.
+    expect(modeRadio(enText('aiAgent.persona.behavior.modeOffline'))).toHaveAccessibleDescription(/even while their panel is closed/);
+    expect(screen.getByRole('link', { name: enText('nav.availability') }).getAttribute('href')).toMatch(/\/settings\/availability$/);
   });
 });

@@ -210,6 +210,25 @@ compose file does exactly that. A dedicated role is the safer choice.
    the schema is already there; see §5.
 3. Set `DATABASE_URL` and `PLATFORM_SIGNING_SECRET` on the backend and workers.
    `SUPABASE_URL` and `SUPABASE_*_KEY` are then optional (§7).
+4. **Close the project's own API.** The server reaches the database through
+   `DATABASE_URL` as `service_role` and needs none of it, and access rules live
+   in the server, not in row level security. In the dashboard: turn off the
+   **Data API**, turn off new sign-ups and the sign-in providers, and disable
+   the legacy `anon` and `service_role` keys. (`PLATFORM_SIGNING_SECRET` keeps
+   its value.) An install that uses Supabase Realtime (§7) needs its URL and
+   key; it keeps those and closes the tables instead, as `postgres`:
+
+   ```sql
+   REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+   REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+   REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;
+   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM anon, authenticated;
+   -- Everyone's right to run a new function is a built-in default, which only
+   -- this form (no IN SCHEMA) takes back, for what this role creates later:
+   ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+   ```
 
 ---
 
@@ -476,7 +495,8 @@ project's connection string. A brand-new, empty project is the simple case,
 since the script builds its schema. An existing project that was built from
 `supabase/migrations` must first have its ledger baselined with
 `scripts/db/baseline-verify.sh` (§5). Otherwise the script would replay the
-whole chain on it.
+whole chain on it. Close the project's own API (§3c, step 4) before any data
+arrives.
 
 ### Moving the file storage
 
@@ -516,6 +536,9 @@ Inspected read-only. Nothing has been deleted.
   target depends on it. Remove it there only once the project is retired.
 - **Storage** buckets are empty. Files live in the providers configured in
   Super Admin.
+- **Its own API** has no caller left. Plan: close it as in §3c, step 4. That is
+  a dashboard setting and leaves the data, which stays as the fallback, as it
+  is.
 
 ## 8. Environment reference
 
@@ -600,6 +623,7 @@ Two more sources of database load were looked at:
 | `DATABASE_ROLE: role "service_role" does not exist` | The migrations have not run on this database: `scripts/migrate-database.sh`. |
 | `self-signed certificate` / `unable to verify` | `DATABASE_SSL=require` (encrypted, not verified), or `verify-full` with `DATABASE_SSL_CA`. |
 | `no pg_hba.conf entry … no encryption` | The server requires TLS but `sslmode=disable` (or a local host name) turned it off. Set `DATABASE_SSL=require`. |
+| `[db] connection error: …` in a log | One database connection was lost (a PostgreSQL restart, a cut line). Only the query running on it failed; the process keeps running and the next query opens a new connection. Repeated lines mean the database or the network needs a look. |
 | AI knowledge answers fail with `column "embedding" does not exist` | The server has no pgvector. Install it (or use `pgvector/pgvector:pg17`), then apply `database/migrations/250_postgres_portability.sql` once more by hand. Its ledger entry stops the script from doing so. |
 | `move-data.sh`: "These source columns do not exist on the target" | The source has columns no migration creates. Add them with a migration, then run it again. Nothing was written. |
 | `move-data.sh`: "The target's schema does not match the source's" | `schema-diff.sh` lists each difference. A function, trigger or constraint the target lacks would change what the application does there. Bring the schemas together with a migration, or, after review, add the difference to `scripts/db/schema-parity-allowlist.txt`: the object's kind and key, its two definitions (the hashes `schema-fingerprint.sql` prints, `-` where it is absent) and the reason. An entry covers that object between exactly those two definitions; anything else still fails. Function bodies are compared as written — string literals, comments and whitespace included — so a comment-only edit is a difference too. The content checksum still catches a reviewed difference that changes data. |

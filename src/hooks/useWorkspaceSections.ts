@@ -28,19 +28,22 @@ export function useWorkspaceSections(): WorkspaceSections {
   const { workspace } = useActiveWorkspace();
   const workspaceId = workspace?.id ?? null;
   const plan = usePlanAccess(workspaceId);
-  const { data: role, isSuccess: roleKnown } = useWorkspaceRole(workspaceId ?? undefined);
+  const { data: role } = useWorkspaceRole(workspaceId ?? undefined);
+  // Read once (null: not a member); a refresh that fails keeps it.
+  const roleKnown = role !== undefined;
   const { data: ai, isError: aiError } = useAiAgentCapabilities(workspaceId);
   const { data: callCenter, isError: callCenterError } = useCallCenterCapabilities(workspaceId);
 
   return useMemo(() => {
-    // Fail closed: an unreadable switch is off; an unread one is unknown (null).
+    // Fail closed: a switch that cannot be read is off; an unread one is unknown
+    // (null). A refresh that fails keeps the last value read.
     const ctx: SectionContext = {
       plan,
       isAdmin: isWorkspaceAdmin(role),
-      inboxAllowed: inboxAllowed(roleKnown ? role ?? null : undefined),
-      aiSurface: aiError ? false : ai ? ai.ai_agent_enabled === true && ai.customer_ai_agent_visible === true : null,
-      aiAutoAnswer: aiError ? false : ai ? ai.auto_answer_enabled === true : null,
-      callCenterEnabled: callCenterError ? false : callCenter ? callCenter.workspace_call_center_visible === true : null,
+      inboxAllowed: inboxAllowed(role),
+      aiSurface: ai ? ai.ai_agent_enabled === true && ai.customer_ai_agent_visible === true : aiError ? false : null,
+      aiAutoAnswer: ai ? ai.auto_answer_enabled === true : aiError ? false : null,
+      callCenterEnabled: callCenter ? callCenter.workspace_call_center_visible === true : callCenterError ? false : null,
     };
     return {
       ...ctx,

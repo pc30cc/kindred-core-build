@@ -12,7 +12,18 @@ import { pluginsErrorsEn } from './en/errors';
 
 export { commerceAuthorizeEn } from './en/stores';
 
+/** The plugins still to come, by the names people know them by (Messenger's is with the texts of the messengers). */
+const upcomingEn = {
+  slack: { name: 'Slack' },
+  discord: { name: 'Discord' },
+  sms: { name: 'SMS' },
+  shopify: { name: 'Shopify' },
+  hubspot: { name: 'HubSpot' },
+  webhooks: { name: 'Webhooks' },
+};
+
 export const pluginsEn = {
+  ...upcomingEn,
   ...pluginsShellEn,
   ...pluginsChannelsEn,
   ...pluginsMailEn,

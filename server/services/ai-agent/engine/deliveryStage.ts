@@ -13,12 +13,14 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { logRun, finalizeRun } from '../logs.js';
+import { articleIdsOf } from '../runSources.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { markAiManaged } from '../handoffState.js';
 import { checkGenerationFreshness, freshnessMeta } from '../freshness.js';
 import { persistWorkingMemory } from '../workingMemory.js';
 import { markGuidanceConsumed } from '../guidance.js';
 import { publishOperatorEvent } from '../../realtime/publish.js';
+import { undeliveredReplyOutcome } from './helpers.js';
 import type { MaybeRunInput, MaybeRunResult } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
@@ -58,7 +60,9 @@ export async function runDeliveryStage(
    * vNext bug fix — a handoff executed by the action pipeline must NOT be
    * silently reverted to `ai_managed` after delivery. Previously this stage
    * always called markAiManaged(), which pulled a conversation that the AI
-   * had just escalated back out of the human queue.
+   * had just escalated back out of the human queue. markAiManaged() itself
+   * takes only a chat nobody has, so an operator who stepped in while the
+   * reply was being written keeps theirs.
    */
   const handoffExecuted = !!generation.actionHandoffExecuted;
   const keepAiOwnership = async () => {
@@ -83,7 +87,10 @@ export async function runDeliveryStage(
     ...(vnextMeta || {}),
   } as Record<string, unknown>);
 
-  const kbIds = sources.filter((s) => s.kind === 'kb_article').map((s) => s.id);
+  const kbIds = articleIdsOf(sources);
+  // The message's own list (jsonb) names every source but the Q&A pairs: the
+  // next turn reads from it that this one stood on the business's knowledge.
+  const messageSourceIds = sources.filter((s) => s.kind === 'kb_article').map((s) => s.id);
   const qnaIds = sources.filter((s) => s.kind === 'qna').map((s) => s.id);
 
   // ─── AUTO REPLY → insert visitor-facing message ────────────────────────
@@ -94,23 +101,20 @@ export async function runDeliveryStage(
     // talked over by an answer written for an older state.
     const freshDelivery = await checkGenerationFreshness(config, {
       workspaceId, conversationId, visitorMessageId, checkpoint: 'pre_delivery',
+      settings, assignedTo: ctxStage.state?.assignedTo,
     });
     if (!freshDelivery.fresh) {
       decisionTimeline.push(`stale_${freshDelivery.reason}`);
+      const outcome = undeliveredReplyOutcome(freshDelivery.reason, { modelHandedOff: handoffExecuted, canAutoReply: true });
       const staleRunId = await logRun(config, {
         workspaceId, conversationId, visitorMessageId,
-        runType: 'auto_reply', mode: settings.mode, status: 'skipped',
+        ...outcome.row, mode: settings.mode,
         inputText: question, outputText: aiResult.text,
-        skipReason: `stale_${freshDelivery.reason || 'superseded'}`,
         provider: aiResult.provider, model: aiResult.model,
         kbArticleIds: kbIds, confidence: strategy.confidence,
-        metadata: { ...baseRuntimeMeta(), ...freshnessMeta(freshDelivery), locale, language: languageMeta },
+        metadata: { ...baseRuntimeMeta(), ...freshnessMeta(freshDelivery), ...outcome.metadata, locale, language: languageMeta, retrieval: queryMeta },
       });
-      return {
-        ran: false, action: 'skipped',
-        reason: `stale_${freshDelivery.reason || 'superseded'}`,
-        runId: staleRunId || undefined,
-      };
+      return { ...outcome.result, runId: staleRunId || undefined };
     }
     // The run row is created in a provisional `failed` state with zero credits.
     // It is promoted to `replied` (and billed) ONLY after the visitor-facing
@@ -157,7 +161,7 @@ export async function runDeliveryStage(
       source: 'ai_agent',
       runId,
       mode: settings.mode,
-      kbArticleIds: kbIds,
+      kbArticleIds: messageSourceIds,
       qnaIds,
       confidence: strategy.confidence,
       provider: aiResult.provider,
@@ -166,6 +170,7 @@ export async function runDeliveryStage(
       agentName: display.agentName,
       agentLogoUrl: display.agentLogoUrl,
       decisionType: strategy.decisionType,
+      requiresBusinessKnowledge: strategy.requiresBusinessKnowledge,
       // Only this insert (the auto reply) carries the order card; handoff,
       // intro, limit and suggestion messages never do.
       orderCard: generation.orderCard ?? null,

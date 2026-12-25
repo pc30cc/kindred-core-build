@@ -95,6 +95,9 @@ export interface ProviderRow {
   updated_by: string | null;
 }
 
+/** A provider no test has spoken of since its key or address changed. */
+const NOT_TESTED = { last_test_at: null, last_test_ok: null, last_test_error: null, last_test_latency_ms: null };
+
 const COLUMNS = 'provider, enabled, api_key_enc, api_key_fingerprint, base_url, org_id, options, last_test_at, last_test_ok, last_test_error, last_test_latency_ms, models_synced_at, updated_at, updated_by';
 
 /** What a browser may see of a provider: never a key, encrypted or not. */
@@ -354,6 +357,11 @@ export async function saveProvider(
     if (meta.requiresBaseUrl && !baseUrl) return { ok: false, error: 'missing_field', field: 'baseUrl', status: 400 };
   }
 
+  // The last test spoke of the former key or address.
+  if (changed.some((column) => column !== 'enabled')) {
+    Object.assign(patch, NOT_TESTED);
+  }
+
   const row = { provider, ...patch, updated_at: new Date().toISOString(), updated_by: actor.userId };
   const { error } = before
     ? await sb.from(AI_PROVIDERS_TABLE).update(row).eq('provider', provider)
@@ -372,7 +380,7 @@ export async function removeProviderKey(config: ServerConfig, provider: string, 
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from(AI_PROVIDERS_TABLE)
-    .update({ api_key_enc: null, api_key_fingerprint: null, enabled: false, updated_at: new Date().toISOString(), updated_by: actor.userId })
+    .update({ api_key_enc: null, api_key_fingerprint: null, enabled: false, ...NOT_TESTED, updated_at: new Date().toISOString(), updated_by: actor.userId })
     .eq('provider', provider)
     .select('provider');
   if (error) {
@@ -420,24 +428,37 @@ export interface LegacyProvider {
   fallbackModels: unknown;
 }
 
-/** The legacy plaintext row, read as resolveAIConfig reads it (both shapes); null when it has no key. */
+/**
+ * The legacy plaintext row, read as resolveAIConfig reads it (both shapes);
+ * null when it has no key. A failed read throws: it is never "no row".
+ */
 export async function readLegacyDefaultProvider(config: ServerConfig): Promise<LegacyProvider | null> {
-  const { data } = await getServiceClient(config)
+  return (await readLegacyRow(config))?.legacy ?? null;
+}
+
+/** The same with the row itself, for a write that must keep the rest of it. */
+export async function readLegacyRow(
+  config: ServerConfig,
+): Promise<{ legacy: LegacyProvider; raw: Record<string, unknown>; updatedAt: string | null } | null> {
+  const { data, error } = await getServiceClient(config)
     .from('app_runtime_config')
-    .select('value')
+    .select('value, updated_at')
     .eq('key', 'default_ai_provider')
     .maybeSingle();
-  const raw = asObject((data as { value?: unknown } | null)?.value);
+  if (error) throw new Error(`legacy_provider_read_failed: ${error.message}`);
+  const row = data as { value?: unknown; updated_at?: string | null } | null;
+  const raw = asObject(row?.value);
   const nested = !!raw.config && typeof raw.config === 'object';
   const c = nested ? asObject(raw.config) : raw;
   const apiKey = typeof c.api_key === 'string' ? c.api_key.trim() : '';
   if (!apiKey) return null;
   const provider = String(raw.provider || raw.provider_name || 'openai').trim().toLowerCase();
   const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-  return {
+  const legacy: LegacyProvider = {
     provider, apiKey, model: str(c.model), baseUrl: str(c.base_url) ?? str(c.endpoint), orgId: str(c.org_id), nested,
     fallbackModels: c.fallback_models ?? raw.fallback_models ?? null,
   };
+  return { legacy, raw, updatedAt: row?.updated_at ?? null };
 }
 
 /**

@@ -1,5 +1,5 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, PaymentVerification, WebhookEvent } from '../types.js';
-import { asRecord, errorText, missingSettings, probeCallbackUrl, providerFetch, readProviderJson, settingText } from './providerHttp.js';
+import { asRecord, checkoutTitle, errorText, missingSettings, probeCallbackUrl, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 
 // PayPing (api.payping.ir, REST v3; v2 is retired). Amounts are TOMAN in
 // every PayPing service: the Rial amount is divided by 10, so it must be a
@@ -55,6 +55,12 @@ export function paypingSettingsProblem(config: BillingProviderConfig | null | un
   return missingSettings('PayPing', config, [['bearer_token', 'Bearer token']]);
 }
 
+/**
+ * HTTP answers about the call, not about the payment: the token (401, 403), a
+ * timeout (408), the rate limit (429). They settle nothing and end nothing.
+ */
+const PAYPING_CALL_REFUSED: ReadonlySet<number> = new Set([401, 403, 408, 429]);
+
 /** Whole Toman for a Rial amount, or an error when it is not a multiple of 10. */
 export function paypingToman(amountIrr: number): number {
   if (!Number.isInteger(amountIrr) || amountIrr <= 0) throw new Error('PayPing error: the amount must be a positive whole number of Rial');
@@ -84,7 +90,7 @@ export const paypingProvider: BillingProviderHandler = {
         returnUrl: req.callbackUrl,
         ...(req.customerEmail ? { payerIdentity: req.customerEmail } : {}),
         ...(req.customerName ? { payerName: req.customerName } : {}),
-        description: `Plan ${req.planId}`,
+        description: checkoutTitle(req),
         clientRefId: req.intentId || `${req.workspaceId}_${req.planId}`,
       }),
     });
@@ -142,9 +148,12 @@ export const paypingProvider: BillingProviderHandler = {
         status: 'already_verified',
       };
     }
-    // 202 / 502: PayPing is still settling; 5xx: try again later. Nothing ends.
-    if (res.status === 202 || res.status >= 500) return { verified: false, providerRef: paymentCode, status: 'pending' };
-    // 4xx: refused (wrong reference, unpaid, rolled back after 10 minutes).
+    // 202 / 502: PayPing is still settling; 5xx: try again later; a refused
+    // call (PAYPING_CALL_REFUSED) says nothing about the payment. Nothing ends.
+    if (res.status === 202 || res.status >= 500 || PAYPING_CALL_REFUSED.has(res.status)) {
+      return { verified: false, providerRef: paymentCode, status: 'pending' };
+    }
+    // Any other 4xx: refused (wrong reference, unpaid, rolled back after 10 minutes).
     return { verified: false, providerRef: paymentCode, status: 'failed' };
   },
 

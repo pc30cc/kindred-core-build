@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
@@ -25,32 +25,48 @@ import {
 import {
   Plus, Search, Filter, Download, Upload, MoreHorizontal, Star, Eye,
   Mail, Phone, Users, ChevronDown, Trash2, Loader2, FileDown, X, Lock,
-  MessageSquare, PhoneCall,
+  MessageSquare, PhoneCall, AlertCircle,
 } from 'lucide-react';
 import { usePlanAccess } from '@/hooks/useEntitlements';
+import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
+import { isReadOnlyRole } from '../../../shared/readOnlyRole';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { cn } from '@/lib/utils';
+import { downloadCsvText } from '@/lib/csvDownload';
 import { toast } from '@/hooks/use-toast';
+import { useRowWindow, WHOLE_LIST } from '@/features/contacts/useRowWindow';
 import { ContactImportWizard } from '@/features/contacts/ContactImportWizard';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { ChannelBadge, resolveChannelKey } from '@/components/inbox/ChannelBadge';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  getDisplayName, timeAgo,
+  contactSaveError, getDisplayName, timeAgo,
   getCompanyFromMetadata, getLocalizedLocation, getScoreFromMetadata,
-  exportContactsToCSV, downloadFile,
+  exportContactsToCSV, matchContacts, phoneRefused,
 } from '@/features/contacts/utils';
 
-import { useVisitorNetworkBatchByContact } from '@/hooks/useVisitorNetwork';
+import { NETWORK_BATCH_MAX, useVisitorNetworkBatchByContact } from '@/hooks/useVisitorNetwork';
 
 type SortKey = 'name' | 'email' | 'company' | 'last_active' | 'score';
 
+/**
+ * The list as it stood when a contact was opened from it: coming back finds
+ * the same search, filters, order and place.
+ */
+interface ListView {
+  search: string; filterTag: string | null; filterHasEmail: boolean; filterHasPhone: boolean;
+  sortBy: SortKey; sortDir: 'asc' | 'desc';
+}
+let leftAt: { slug: string | undefined; contact: string; view: ListView } | null = null;
+
 export default function ContactsPage() {
   const { t, dir, locale } = useTranslation();
+  const phone = useIsMobile();
   const navigate = useNavigate();
   const { slug: wsSlug } = useParams();
   const workspace = useCurrentWorkspace();
-  const { data: contacts, isLoading } = useContacts(workspace?.id);
+  const { data: contacts, isLoading, isError, refetch } = useContacts(workspace?.id);
   const { data: channels } = useContactChannels(workspace?.id);
   const createContact = useCreateContact(workspace?.id);
   const bulkDelete = useBulkDeleteContacts();
@@ -58,8 +74,11 @@ export default function ContactsPage() {
   // (src/lib/planAccess.ts): offered only when the plan says yes.
   const plan = usePlanAccess(workspace?.id);
   const can = (key: string) => plan.feature(key);
+  // A read-only member (viewer) sees the list and no button that changes it.
+  const { data: role } = useWorkspaceRole(workspace?.id);
+  const readOnly = isReadOnlyRole(role);
   const canCreate = can('contact_create');
-  const canBulk = can('bulk_contact_actions');
+  const canBulk = !readOnly && can('bulk_contact_actions');
   const canTags = can('contact_tags');
   const canImport = can('contact_import');
   const canExport = can('contact_export');
@@ -68,17 +87,22 @@ export default function ContactsPage() {
     toast({ title: t('contacts.featureLockedTitle'), description: t('contacts.featureLockedDesc'), variant: 'destructive' });
   };
 
+  const openCreate = () => (canCreate ? setCreateOpen(true) : (lockedToast(), goBilling()));
+  const openImport = () => (canImport ? setImportOpen(true) : (lockedToast(), goBilling()));
+
   const [importOpen, setImportOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [filterTag, setFilterTag] = useState<string | null>(null);
-  const [filterHasEmail, setFilterHasEmail] = useState(false);
-  const [filterHasPhone, setFilterHasPhone] = useState(false);
-  const [sortBy, setSortBy] = useState<SortKey>('last_active');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [came] = useState(() => (leftAt?.slug === wsSlug ? leftAt : null));
+  const [search, setSearch] = useState(came?.view.search ?? '');
+  const [filterTag, setFilterTag] = useState(came?.view.filterTag ?? null);
+  const [filterHasEmail, setFilterHasEmail] = useState(came?.view.filterHasEmail ?? false);
+  const [filterHasPhone, setFilterHasPhone] = useState(came?.view.filterHasPhone ?? false);
+  const [sortBy, setSortBy] = useState<SortKey>(came?.view.sortBy ?? 'last_active');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>(came?.view.sortDir ?? 'desc');
+  const [picked, setSelected] = useState<Set<string>>(new Set());
   const [createForm, setCreateForm] = useState({ name: '', email: '', phone: '' });
+  const [createPressed, setCreatePressed] = useState(false);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -90,19 +114,21 @@ export default function ContactsPage() {
   // listed in place, blurred, not clickable, never selected or exported.
   // (A locked row has no name, email or tags, so any filter or search leaves it out.)
   const lockedCount = useMemo(() => (contacts ?? []).filter((c) => c.locked).length, [contacts]);
+  // Only contacts still in the list count as selected: one deleted elsewhere
+  // (or locked meanwhile) leaves the selection with its row.
+  const selected = useMemo(
+    () => new Set((contacts ?? []).filter((c) => !c.locked && picked.has(c.id)).map((c) => c.id)),
+    [contacts, picked],
+  );
 
   const filtered = useMemo(() => {
     if (!contacts) return [];
+    const matches = search.trim() ? matchContacts(search) : null;
     let list = contacts.filter((c) => {
       if (filterHasEmail && !c.email) return false;
       if (filterHasPhone && !c.phone) return false;
       if (filterTag && !(c.tags ?? []).includes(filterTag)) return false;
-      if (search) {
-        const q = search.toLowerCase();
-        const haystack = [c.name, c.email, c.phone, getCompanyFromMetadata(c)]
-          .filter(Boolean).join(' ').toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
+      if (matches && !matches(c)) return false;
       return true;
     });
 
@@ -130,20 +156,82 @@ export default function ContactsPage() {
   // metadata.city is only written once a visitor self-identifies, so the list
   // showed no location for most rows while the detail page (which resolves
   // the session profile) did. Resolve the SAME network profile for every row
-  // on screen — one batched request, never one per row.
-  const visibleContactIds = useMemo(
-    () => filtered.slice(0, 500).filter((c) => !c.locked).map((c) => c.id),
-    [filtered],
-  );
-  const { data: networkByContact, isPending: networkPending } = useVisitorNetworkBatchByContact(
-    workspace?.id,
-    visibleContactIds,
-  );
+  // on screen — one batched request, never one per row. A list that fits in
+  // one request is asked for whole, so searching it asks for nothing; of a
+  // longer one, the rows around those on the screen, once the typing and the
+  // scrolling rest.
+  const [rested, setRested] = useState(filtered);
+  useEffect(() => {
+    const timer = setTimeout(() => setRested(filtered), 400);
+    return () => clearTimeout(timer);
+  }, [filtered]);
+  const rowsRef = useRef<HTMLTableSectionElement>(null);
+  const [firstAsked, setFirstAsked] = useState(0);
+  const long = (contacts?.length ?? 0) > NETWORK_BATCH_MAX;
+  useEffect(() => {
+    if (!long) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const measure = () => {
+      const box = rowsRef.current?.getBoundingClientRect();
+      const first = box?.height ? Math.floor((Math.max(0, -box.top) / box.height) * rested.length) : 0;
+      // Half a batch at a time: the rows below the first one are in it too.
+      const step = Math.ceil(NETWORK_BATCH_MAX / 2);
+      setFirstAsked(Math.floor(first / step) * step);
+    };
+    const onScroll = () => {
+      clearTimeout(timer);
+      timer = setTimeout(measure, 200);
+    };
+    measure();
+    // Captured: whichever box scrolls the table.
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('scroll', onScroll, { capture: true });
+    };
+  }, [long, rested]);
+  const visibleContactIds = useMemo(() => {
+    const open = (contacts ?? []).filter((c) => !c.locked);
+    if (open.length <= NETWORK_BATCH_MAX) return open.map((c) => c.id);
+    return (rested.length ? rested : filtered).slice(firstAsked, firstAsked + NETWORK_BATCH_MAX).filter((c) => !c.locked).map((c) => c.id);
+  }, [contacts, filtered, rested, firstAsked]);
+  const asked = useMemo(() => new Set(visibleContactIds), [visibleContactIds]);
+  const {
+    data: networkByContact, isPending: networkPending, isPlaceholderData: networkStale,
+  } = useVisitorNetworkBatchByContact(workspace?.id, visibleContactIds);
   // Identity (avatar + name + location) is derived from the geo/device profile.
   // Rendering rows before that batch resolves makes names and avatars visibly
   // swap on every load, so hold those cells in a skeleton until it settles.
-  const identityLoading = visibleContactIds.length > 0 && networkPending;
+  // While another batch is on its way, only the rows not known yet wait.
+  const identityLoading = (id: string) =>
+    asked.has(id) && (networkPending || (networkStale && !networkByContact?.[id]));
 
+  // A long list draws the rows near the window. The row with the keyboard's
+  // focus is one of them, wherever the page is scrolled to; so is the one
+  // the person comes back from.
+  const [focusedId, setFocusedId] = useState<string | null>(came?.contact ?? null);
+  const rows = useRowWindow({
+    count: filtered.length,
+    body: rowsRef,
+    focused: useMemo(() => (focusedId ? filtered.findIndex((c) => c.id === focusedId) : -1), [filtered, focusedId]),
+    columnsOf: [locale, canBulk, canTags, networkPending].join(),
+  });
+  const windowed = filtered.length > WHOLE_LIST;
+
+  // Back from a contact: its row stands in the window again.
+  const listed = !!contacts?.length;
+  useEffect(() => {
+    if (!listed) return;
+    leftAt = null;
+    if (!came) return;
+    // In the next frame: the rows drawn first say how tall the others are.
+    const frame = requestAnimationFrame(() => {
+      const row = Array.from(rowsRef.current?.children ?? []).find((r) => r instanceof HTMLElement && r.dataset.contact === came.contact);
+      const box = row?.getBoundingClientRect();
+      if (box && (box.top < 0 || box.bottom > window.innerHeight)) row.scrollIntoView({ block: 'center', inline: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [listed, came]);
 
   const toggleSort = (key: SortKey) => {
     if (sortBy === key) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -166,17 +254,22 @@ export default function ContactsPage() {
 
   const openContact = (id: string) => {
     if (contacts?.find((c) => c.id === id)?.locked) return;
+    leftAt = { slug: wsSlug, contact: id, view: { search, filterTag, filterHasEmail, filterHasPhone, sortBy, sortDir } };
     navigate(`/${wsSlug}/contacts/${id}`);
   };
 
+  // A phone the server would refuse is said once the button was pressed.
+  const badPhone = phoneRefused(createForm.phone);
   const handleCreate = async () => {
+    setCreatePressed(badPhone);
+    if (badPhone) return;
     try {
       await createContact.mutateAsync(createForm);
       setCreateForm({ name: '', email: '', phone: '' });
       setCreateOpen(false);
       toast({ title: t('contacts.toastCreated') });
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 
@@ -187,8 +280,7 @@ export default function ContactsPage() {
       toast({ title: t('contacts.toastNothingToExport'), variant: 'destructive' });
       return;
     }
-    const csv = exportContactsToCSV(selectable);
-    downloadFile(`contacts-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+    downloadCsvText(`contacts-${new Date().toISOString().slice(0, 10)}.csv`, exportContactsToCSV(selectable));
     const exported = t('contacts.toastExportedDesc', { count: String(selectable.length) });
     toast({
       title: t('contacts.toastExported'),
@@ -203,13 +295,13 @@ export default function ContactsPage() {
       setSelected(new Set());
       setBulkDeleteOpen(false);
     } catch (e) {
-      toast({ title: t('contacts.toastError'), description: e instanceof Error ? e.message : undefined, variant: 'destructive' });
+      toast({ title: t('contacts.toastError'), description: contactSaveError(e, t), variant: 'destructive' });
     }
   };
 
   const activeFilters = (filterTag ? 1 : 0) + (filterHasEmail ? 1 : 0) + (filterHasPhone ? 1 : 0);
-  const withEmail = contacts?.filter((c) => c.email).length || 0;
-  const withPhone = contacts?.filter((c) => c.phone).length || 0;
+  const withEmail = contacts?.filter((c) => c.email).length ?? '—';
+  const withPhone = contacts?.filter((c) => c.phone).length ?? '—';
 
   return (
     <div data-page="contacts" className="flex flex-col h-full bg-background" dir={dir}>
@@ -223,7 +315,7 @@ export default function ContactsPage() {
                 {t('contacts.title')}
               </h1>
             </div>
-            <Badge variant="secondary" className="text-xs">{filtered.length}</Badge>
+            <Badge variant="secondary" className="text-xs">{contacts ? filtered.length : '—'}</Badge>
           </div>
 
           <div data-page-actions className="flex items-center gap-2 flex-wrap">
@@ -295,19 +387,19 @@ export default function ContactsPage() {
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Button
+            {!readOnly && <Button
               data-page-action="import"
               variant="outline"
               size="sm"
               className={cn('h-9 text-xs gap-1.5', !canImport && 'opacity-60')}
-              onClick={() => (canImport ? setImportOpen(true) : (lockedToast(), goBilling()))}
+              onClick={openImport}
               title={canImport ? undefined : t('contacts.featureLockedDesc')}
             >
               {canImport ? <Upload className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
               {t('contacts.import')}
-            </Button>
+            </Button>}
 
-            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+            {!readOnly && <Dialog open={createOpen} onOpenChange={setCreateOpen}>
               {canCreate ? (
                 <DialogTrigger asChild>
                   <Button data-page-action="new" size="sm" className="h-9 text-xs gap-1.5">
@@ -319,7 +411,7 @@ export default function ContactsPage() {
                   data-page-action="new"
                   size="sm"
                   className="h-9 text-xs gap-1.5 opacity-60"
-                  onClick={() => { lockedToast(); goBilling(); }}
+                  onClick={openCreate}
                   title={t('contacts.featureLockedDesc')}
                 >
                   <Lock className="w-3.5 h-3.5" />{t('contacts.newContact')}
@@ -340,17 +432,22 @@ export default function ContactsPage() {
                   </div>
                   <div className="space-y-1.5">
                     <Label className="text-xs">{t('contacts.phone')}</Label>
-                    <Input value={createForm.phone} onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))} />
+                    <Input value={createForm.phone} aria-invalid={(createPressed && badPhone) || undefined} onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))} />
+                    {createPressed && badPhone && <p role="alert" className="text-xs text-destructive">{t('contacts.phoneInvalid')}</p>}
                   </div>
                 </div>
                 <DialogFooter>
                   <Button variant="outline" onClick={() => setCreateOpen(false)}>{t('contacts.cancel')}</Button>
-                  <Button onClick={handleCreate} disabled={createContact.isPending}>
+                  {/* A contact needs a name, an e-mail or a phone (as the CSV import asks). */}
+                  <Button
+                    onClick={handleCreate}
+                    disabled={createContact.isPending || !Object.values(createForm).some((v) => v.trim())}
+                  >
                     {createContact.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : t('contacts.create')}
                   </Button>
                 </DialogFooter>
               </DialogContent>
-            </Dialog>
+            </Dialog>}
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -381,7 +478,7 @@ export default function ContactsPage() {
         {/* Stat strip */}
         <div data-page-stats className="flex items-center gap-4 mt-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5" /><span>{t('contacts.statTotal', { count: String(contacts?.length || 0) })}</span>
+            <Users className="w-3.5 h-3.5" /><span>{t('contacts.statTotal', { count: String(contacts?.length ?? '—') })}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <Mail className="w-3.5 h-3.5" /><span>{t('contacts.statWithEmail', { count: String(withEmail) })}</span>
@@ -428,15 +525,32 @@ export default function ContactsPage() {
           <div className="flex items-center justify-center py-24">
             <Loader2 className="w-6 h-6 animate-spin text-primary" />
           </div>
+        ) : isError && !contacts ? (
+          // The list could not be read: it says so, never that it is empty.
+          <div data-page-error="contacts" role="alert" className="flex flex-col items-center gap-3 py-24 px-6 text-center">
+            <AlertCircle className="w-6 h-6 text-destructive" />
+            <p className="text-sm text-muted-foreground">{t('contacts.listFailed')}</p>
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>
+          </div>
         ) : !filtered.length ? (
           <EmptyState
             t={t}
             hasContacts={!!contacts?.length}
-            onAdd={() => setCreateOpen(true)}
-            onImport={() => setImportOpen(true)}
+            readOnly={readOnly}
+            canCreate={canCreate}
+            canImport={canImport}
+            onAdd={openCreate}
+            onImport={openImport}
           />
         ) : (
-          <table className="w-full text-sm">
+          // The whole table fits a laptop; narrower screens keep the columns that
+          // say who a contact is; on a phone the address is under the name.
+          <table
+            className="w-full text-sm max-md:table-fixed max-2xl:[&_td]:px-2 max-2xl:[&_th]:px-2"
+            style={rows.columns ? { tableLayout: 'fixed' } : undefined}
+            aria-rowcount={windowed ? filtered.length + 1 : undefined}
+          >
+            {rows.columns && <colgroup>{rows.columns.map((width, i) => <col key={i} style={{ width }} />)}</colgroup>}
             <thead className="bg-card sticky top-0 z-10 border-b border-border">
               <tr className="text-[11px] uppercase tracking-wide text-muted-foreground font-semibold">
                 {canBulk && (
@@ -448,23 +562,33 @@ export default function ContactsPage() {
                   </th>
                 )}
                 <Th col="name" label={t('contacts.colName')} sortKey="name" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Users} />
-                <Th col="email" label={t('contacts.colEmail')} sortKey="email" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Mail} />
-                <th data-col="source" className="text-start p-3 font-semibold">{t('contacts.colSource')}</th>
-                <th data-col="location" className="text-start p-3 font-semibold">{t('contacts.colLocation')}</th>
-                <Th col="company" label={t('contacts.colCompany')} sortKey="company" current={sortBy} dir={sortDir} onClick={toggleSort} />
-                {canTags && <th data-col="segments" className="text-start p-3 font-semibold">{t('contacts.colSegments')}</th>}
-                <Th col="last-active" label={t('contacts.colLastActive')} sortKey="last_active" current={sortBy} dir={sortDir} onClick={toggleSort} />
-                <Th col="score" label={t('contacts.colScore')} sortKey="score" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Star} />
-                <th data-col="preview" className="w-16 text-center p-3 font-semibold">{t('contacts.colPreview')}</th>
+                <Th col="email" className="max-md:hidden" label={t('contacts.colEmail')} sortKey="email" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Mail} />
+                <th data-col="source" className="max-lg:hidden text-start p-3 font-semibold">{t('contacts.colSource')}</th>
+                <th data-col="location" className="max-md:hidden text-start p-3 font-semibold">{t('contacts.colLocation')}</th>
+                <Th col="company" className="max-lg:hidden" label={t('contacts.colCompany')} sortKey="company" current={sortBy} dir={sortDir} onClick={toggleSort} />
+                {canTags && <th data-col="segments" className="max-md:hidden text-start p-3 font-semibold">{t('contacts.colSegments')}</th>}
+                <Th col="last-active" className="max-md:w-28" label={t('contacts.colLastActive')} sortKey="last_active" current={sortBy} dir={sortDir} onClick={toggleSort} />
+                <Th col="score" className="max-xl:hidden" label={t('contacts.colScore')} sortKey="score" current={sortBy} dir={sortDir} onClick={toggleSort} icon={Star} />
+                <th data-col="preview" className="max-md:hidden w-16 text-center p-3 font-semibold">{t('contacts.colPreview')}</th>
               </tr>
             </thead>
-            <tbody>
-              {filtered.map((c) => {
+            <tbody
+              ref={rowsRef}
+              onFocus={windowed ? (e) => setFocusedId(e.target.closest('tr')?.dataset.contact ?? null) : undefined}
+              onBlur={windowed ? () => setFocusedId(null) : undefined}
+            >
+              {rows.parts.flatMap((part) => ('space' in part ? [
+                <tr key={`space-${part.from}`} aria-hidden data-row-space style={{ height: part.space, padding: 0, background: 'none', boxShadow: 'none' }}>
+                  <td style={{ height: part.space, padding: 0, border: 0, background: 'none' }} />
+                </tr>,
+              ] : filtered.slice(part.from, part.to).map((c, i) => {
+                const rowIndex = windowed ? part.from + i + 2 : undefined;
                 if (c.locked) {
                   return (
                     <LockedContactRow
                       key={c.id}
                       id={c.id}
+                      rowIndex={rowIndex}
                       canBulk={canBulk}
                       canTags={canTags}
                       label={t('contacts.locked.name')}
@@ -483,6 +607,8 @@ export default function ContactsPage() {
                 return (
                   <tr
                     key={c.id}
+                    data-contact={c.id}
+                    aria-rowindex={rowIndex}
                     className={cn(
                       'border-b border-border/50 transition-colors cursor-pointer',
                       isSel ? 'bg-primary/5' : 'hover:bg-secondary/30',
@@ -496,7 +622,7 @@ export default function ContactsPage() {
                     )}
                     <td data-col="name" className="p-3">
                       <div className="flex items-center gap-2.5">
-                        {identityLoading ? (
+                        {identityLoading(c.id) ? (
                           <>
                             <Skeleton className="h-8 w-8 rounded-full shrink-0" />
                             <Skeleton className="h-4 w-32" />
@@ -513,33 +639,44 @@ export default function ContactsPage() {
                               countryName={net?.geo?.country}
                               size="sm"
                             />
-                            <span className="font-medium text-foreground truncate">{name}</span>
+                            <span className="min-w-0 md:max-w-[155px] 2xl:max-w-[260px]">
+                              <span dir="auto" className="block truncate font-medium text-foreground ltr:text-left rtl:text-right">{name}</span>
+                              {phone && c.email && (
+                                <span data-phone-email dir="ltr" className="block truncate text-xs text-muted-foreground rtl:text-right" data-latin-digits="">{c.email}</span>
+                              )}
+                            </span>
                           </>
                         )}
                       </div>
                     </td>
-                    <td data-col="email" className="p-3 text-muted-foreground truncate max-w-[200px]">{c.email || '—'}</td>
-                    <td data-col="source" className="p-3">
-                      <SourceBadge info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
+                    <td data-col="email" className="max-md:hidden p-3 text-muted-foreground max-w-[150px] 2xl:max-w-[220px]">
+                      {/* Left to right: a long address is cut at its end. */}
+                      <span dir="ltr" className="block truncate rtl:text-right" data-latin-digits="">{c.email || '—'}</span>
                     </td>
-                    <td data-col="location" className="p-3 text-muted-foreground">
-                      {identityLoading ? (
+                    <td data-col="source" className="max-lg:hidden p-3">
+                      <SourceBadge read={!!channels} info={channels?.[c.id]} metadata={(c as { metadata?: Record<string, unknown> | null }).metadata} t={t} />
+                    </td>
+                    <td data-col="location" className="max-md:hidden p-3 text-muted-foreground">
+                      {identityLoading(c.id) ? (
                         <Skeleton className="h-4 w-24" />
                       ) : loc.label ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex max-w-[140px] items-center 2xl:max-w-[240px] gap-1.5" title={loc.label}>
                           {loc.flag && <span>{loc.flag}</span>}
-                          <span className="truncate">{loc.label}</span>
+                          <span className="min-w-0 truncate">{loc.label}</span>
                         </div>
-                      ) : (
+                      ) : asked.has(c.id) || net ? (
                         <span className="text-muted-foreground/50 italic text-xs">{t('contacts.unknown')}</span>
+                      ) : (
+                        // Not asked yet: unknown to the list, not to the server.
+                        <span className="text-muted-foreground/50">…</span>
                       )}
                     </td>
 
-                    <td data-col="company" className="p-3 text-muted-foreground">
+                    <td data-col="company" className="max-lg:hidden p-3 text-muted-foreground break-words">
                       {company || <span className="text-muted-foreground/50 italic text-xs">{t('contacts.unknown')}</span>}
                     </td>
                     {canTags && (
-                    <td data-col="segments" className="p-3">
+                    <td data-col="segments" className="max-md:hidden p-3">
                       {(c.tags ?? []).length === 0 ? (
                         <span className="text-muted-foreground/50 italic text-xs">{t('contacts.noSegments')}</span>
                       ) : (
@@ -555,7 +692,7 @@ export default function ContactsPage() {
                     </td>
                     )}
                     <td data-col="last-active" className="p-3 text-muted-foreground text-xs">{timeAgo(c.updated_at ?? c.created_at)}</td>
-                    <td data-col="score" className="p-3">
+                    <td data-col="score" className="max-xl:hidden p-3">
                       <div className="flex items-center gap-0.5">
                         {[1, 2, 3, 4, 5].map((n) => (
                           <Star
@@ -568,14 +705,14 @@ export default function ContactsPage() {
                         ))}
                       </div>
                     </td>
-                    <td data-col="preview" className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
-                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs gap-1" onClick={() => openContact(c.id)}>
+                    <td data-col="preview" className="max-md:hidden p-3 text-center" onClick={(e) => e.stopPropagation()}>
+                      <Button size="sm" variant="ghost" className="h-7 px-1 text-xs gap-1 2xl:px-2" onClick={() => openContact(c.id)}>
                         <Eye className="w-3 h-3" />{t('contacts.preview')}
                       </Button>
                     </td>
                   </tr>
                 );
-              })}
+              })))}
             </tbody>
           </table>
         )}
@@ -611,8 +748,10 @@ export default function ContactsPage() {
  * clickable and has no checkbox. Deleting older contacts or upgrading
  * unlocks it.
  */
-function LockedContactRow({ id, canBulk, canTags, label, badge, tooltip, since }: {
+function LockedContactRow({ id, rowIndex, canBulk, canTags, label, badge, tooltip, since }: {
   id: string;
+  /** Its place in a list that is not drawn whole. */
+  rowIndex: number | undefined;
   canBulk: boolean;
   canTags: boolean;
   label: string;
@@ -624,6 +763,7 @@ function LockedContactRow({ id, canBulk, canTags, label, badge, tooltip, since }
   return (
     <tr
       data-contact-locked={id}
+      aria-rowindex={rowIndex}
       aria-disabled="true"
       title={tooltip}
       className="border-b border-border/50 cursor-not-allowed select-none"
@@ -640,26 +780,27 @@ function LockedContactRow({ id, canBulk, canTags, label, badge, tooltip, since }
           </Badge>
         </div>
       </td>
-      <td data-col="email" className="p-3 pointer-events-none">{blurred}</td>
-      <td data-col="source" className="p-3 pointer-events-none">{blurred}</td>
-      <td data-col="location" className="p-3 pointer-events-none">{blurred}</td>
-      <td data-col="company" className="p-3 pointer-events-none">{blurred}</td>
-      {canTags && <td data-col="segments" className="p-3 pointer-events-none">{blurred}</td>}
+      <td data-col="email" className="max-md:hidden p-3 pointer-events-none">{blurred}</td>
+      <td data-col="source" className="max-lg:hidden p-3 pointer-events-none">{blurred}</td>
+      <td data-col="location" className="max-md:hidden p-3 pointer-events-none">{blurred}</td>
+      <td data-col="company" className="max-lg:hidden p-3 pointer-events-none">{blurred}</td>
+      {canTags && <td data-col="segments" className="max-md:hidden p-3 pointer-events-none">{blurred}</td>}
       <td data-col="last-active" className="p-3 text-muted-foreground text-xs">{since}</td>
-      <td data-col="score" className="p-3 pointer-events-none">{blurred}</td>
-      <td data-col="preview" className="p-3" />
+      <td data-col="score" className="max-xl:hidden p-3 pointer-events-none">{blurred}</td>
+      <td data-col="preview" className="max-md:hidden p-3" />
     </tr>
   );
 }
 
-function Th({ col, label, sortKey, current, dir, onClick, icon: Icon }: {
+function Th({ col, className, label, sortKey, current, dir, onClick, icon: Icon }: {
   /** A hook for the Art theme's narrow layouts (which columns a phone shows). */
   col?: string;
+  className?: string;
   label: string; sortKey: SortKey; current: SortKey; dir: 'asc' | 'desc'; onClick: (k: SortKey) => void; icon?: React.ElementType;
 }) {
   const active = current === sortKey;
   return (
-    <th data-col={col} className="text-start p-3 font-semibold">
+    <th data-col={col} className={cn('text-start p-3 font-semibold', className)}>
       <button
         className={cn(
           'flex items-center gap-1.5 hover:text-foreground transition-colors',
@@ -675,7 +816,17 @@ function Th({ col, label, sortKey, current, dir, onClick, icon: Icon }: {
   );
 }
 
-function EmptyState({ t, hasContacts, onAdd, onImport }: { t: (k: TranslationKey, p?: Record<string, string>) => string; hasContacts: boolean; onAdd: () => void; onImport: () => void }) {
+function EmptyState({ t, hasContacts, readOnly, canCreate, canImport, onAdd, onImport }: {
+  t: (k: TranslationKey, p?: Record<string, string>) => string;
+  hasContacts: boolean;
+  /** A member who only reads: no buttons, and no text that asks for contacts. */
+  readOnly: boolean;
+  /** The plan includes adding / importing; when false the button is the header's locked one. */
+  canCreate: boolean;
+  canImport: boolean;
+  onAdd: () => void;
+  onImport: () => void;
+}) {
   return (
     <div className="flex flex-col items-center justify-center py-24 px-6 text-center">
       <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center mb-4">
@@ -684,16 +835,27 @@ function EmptyState({ t, hasContacts, onAdd, onImport }: { t: (k: TranslationKey
       <h3 className="text-base font-semibold text-foreground">
         {hasContacts ? t('contacts.emptyFilteredTitle') : t('contacts.emptyTitle')}
       </h3>
-      <p className="text-sm text-muted-foreground mt-1 max-w-sm">
-        {hasContacts ? t('contacts.emptyFilteredDesc') : t('contacts.emptyDesc')}
-      </p>
-      {!hasContacts && (
+      {(hasContacts || !readOnly) && (
+        <p className="text-sm text-muted-foreground mt-1 max-w-sm">
+          {hasContacts ? t('contacts.emptyFilteredDesc') : t('contacts.emptyDesc')}
+        </p>
+      )}
+      {!hasContacts && !readOnly && (
         <div className="flex gap-2 mt-5">
-          <Button onClick={onAdd} className="gap-1.5">
-            <Plus className="w-4 h-4" />{t('contacts.addContact')}
+          <Button
+            onClick={onAdd}
+            className={cn('gap-1.5', !canCreate && 'opacity-60')}
+            title={canCreate ? undefined : t('contacts.featureLockedDesc')}
+          >
+            {canCreate ? <Plus className="w-4 h-4" /> : <Lock className="w-4 h-4" />}{t('contacts.addContact')}
           </Button>
-          <Button variant="outline" onClick={onImport} className="gap-1.5">
-            <Upload className="w-4 h-4" />{t('contacts.importCsv')}
+          <Button
+            variant="outline"
+            onClick={onImport}
+            className={cn('gap-1.5', !canImport && 'opacity-60')}
+            title={canImport ? undefined : t('contacts.featureLockedDesc')}
+          >
+            {canImport ? <Upload className="w-4 h-4" /> : <Lock className="w-4 h-4" />}{t('contacts.importCsv')}
           </Button>
         </div>
       )}
@@ -702,10 +864,13 @@ function EmptyState({ t, hasContacts, onAdd, onImport }: { t: (k: TranslationKey
 }
 
 function SourceBadge({
+  read,
   info,
   metadata,
   t,
 }: {
+  /** Whether the origins are read: until then none is called unknown. */
+  read: boolean;
   info?: { chat: boolean; call: boolean; calls: number };
   metadata?: Record<string, unknown> | null;
   t: (k: TranslationKey, v?: Record<string, string | number>) => string;
@@ -716,6 +881,7 @@ function SourceBadge({
   if (channel !== 'widget') {
     return <ChannelBadge channel={channel} t={t as (k: string) => string} clientPlatform={resolveClientPlatform(metadata)} />;
   }
+  if (!read) return <span className="text-muted-foreground/50 text-xs">—</span>;
   if (!info || (!info.chat && !info.call)) {
     return <span className="text-muted-foreground/50 italic text-xs">{t('contacts.sourceUnknown')}</span>;
   }

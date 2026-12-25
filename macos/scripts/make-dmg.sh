@@ -26,6 +26,7 @@ else
   SIGNING=(CODE_SIGN_IDENTITY="$SIGN" DEVELOPMENT_TEAM="${WEBYAR_TEAM_ID:-}" OTHER_CODE_SIGN_FLAGS=--timestamp)
 fi
 xcodebuild -project Webyar.xcodeproj -scheme "$SCHEME" -configuration Release \
+  -disableAutomaticPackageResolution \
   -derivedDataPath build/universal ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" "${SIGNING[@]}" \
   build -quiet
@@ -54,10 +55,12 @@ BRAND="$BRAND" swift scripts/dmg/background.swift "$OUT"
 tiffutil -cathidpicheck "$OUT/background.png" "$OUT/background@2x.png" -out "$OUT/background.tiff" >/dev/null
 
 # 3. The DMG (dmgbuild writes the window layout without driving Finder).
-# In a venv of its own under build/: nothing is installed into the Mac's Python.
+# In a venv of its own under build/: nothing is installed into the Mac's Python. The packages
+# are the ones requirements.txt names, checked by hash (Python 3.11 or later).
 PY="build/dmgenv/bin/python3"
 [[ -x "$PY" ]] || python3 -m venv build/dmgenv
-"$PY" -c "import dmgbuild" 2>/dev/null || "$PY" -m pip install --quiet dmgbuild
+"$PY" -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary :all: \
+  -r scripts/dmg/requirements.txt
 DMG="$OUT/$FILE_PREFIX-$VERSION.dmg"
 ICON=()
 [[ -f "$APP/Contents/Resources/AppIcon.icns" ]] && ICON=(-D icon="$APP/Contents/Resources/AppIcon.icns")

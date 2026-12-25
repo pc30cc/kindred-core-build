@@ -39,6 +39,12 @@ enum CallOutcome: Equatable {
         case .transferred: return "callTransferredOut"
         }
     }
+
+    /// Whether the server is told to end the call. Once it was handed on (`handedOn`) it is the
+    /// colleague's, whatever ended this page: a lost connection here must not end it for them.
+    func endsCall(handedOn: Bool) -> Bool {
+        self != .transferred && !handedOn
+    }
 }
 
 /// A note shown beside the call: the call's own notes on the desk, the
@@ -114,11 +120,19 @@ final class LiveCall {
         guard let notes else { return outbox.isEmpty ? nil : outbox }
         return notes + outbox
     }
-    @ObservationIgnored private var transferTargetId: String?
+    @ObservationIgnored private var transferTarget: CallTransferTarget?
     @ObservationIgnored private var notesTask: Task<Void, Never>?
     @ObservationIgnored private var handoverTask: Task<Void, Never>?
     @ObservationIgnored private var remoteVideoGone: Task<Void, Never>?
     @ObservationIgnored private var lastRoomLine = ""
+
+    /// The call is a colleague's now: this operator leaves it, and never ends it. A department's
+    /// routing can also pick this operator again, and then it is still theirs.
+    var isHandedOn: Bool {
+        guard transferredTo != nil else { return false }
+        guard let agentId = transferTarget?.assignedAgentId else { return true }
+        return agentId != app.user?.id
+    }
 
     /// Only a call-center call can be handed on (the server's transfer is the desk's).
     var canTransfer: Bool { desk != nil }
@@ -408,7 +422,7 @@ final class LiveCall {
     fileprivate func roomDisconnected() {
         // Any live call whose room is gone is over — including one still finishing its connect.
         guard !ended, room != nil, phase == .connected || phase == .connecting else { return }
-        finish(.visitorLeft, nil)
+        finish(isHandedOn ? .transferred : .visitorLeft, nil)
     }
 
     /// Re-reads which cameras are actually sending. A muted publication counts as no picture.
@@ -456,7 +470,7 @@ final class LiveCall {
     private func logRoom(_ room: Room) {
         let people = room.remoteParticipants.values.map { p -> String in
             let id = p.identity?.stringValue ?? "?"
-            let who = id.hasPrefix("operator:") ? "operator" : String(id.prefix(while: { $0 != ":" }))
+            let who = id.hasPrefix(CallTransferTarget.operatorPrefix) ? "operator" : String(id.prefix(while: { $0 != ":" }))
             let video = p.videoTracks.map { "\($0.isSubscribed ? "sub" : "unsub")\($0.isMuted ? "/muted" : "")" }.joined(separator: ",")
             let audio = p.audioTracks.isEmpty ? "" : " audio"
             return "\(who)[\(video)\(audio)]"
@@ -467,9 +481,9 @@ final class LiveCall {
         Log.write("[call] \(line)")
     }
 
-    /// Operators join as `operator:<user id>` (the server's LiveKit identity); visitors as something else.
+    /// Whether the server's LiveKit identity is an operator's; visitors join as something else.
     private static func isOperator(_ p: Participant) -> Bool {
-        p.identity?.stringValue.hasPrefix("operator:") == true
+        p.identity?.stringValue.hasPrefix(CallTransferTarget.operatorPrefix) == true
     }
 
     #if DEBUG
@@ -492,7 +506,7 @@ final class LiveCall {
                                                           toDepartmentId: departmentId, reason: reason)
             Log.write("[call] transferred \(callId) to \(agentId ?? departmentId ?? "?")")
             // Whoever the server gave it to — not just any other operator who happens to be in the room.
-            transferTargetId = assigned
+            transferTarget = assigned
             transferredTo = name
             checkHandover()
             return true
@@ -514,7 +528,7 @@ final class LiveCall {
         let me = room.localParticipant.identity?.stringValue
         let joined = room.remoteParticipants.values.contains { p in
             guard Self.isOperator(p), let id = p.identity?.stringValue, id != me else { return false }
-            return transferTargetId.map { id == "operator:\($0)" } ?? true
+            return transferTarget?.isColleague(id) ?? true
         }
         guard joined else { return }
         handoverJoined = true
@@ -655,7 +669,7 @@ final class LiveCall {
     private func tellServer(_ outcome: CallOutcome) async {
         // Ending is idempotent server-side, so a race with the visitor's own hang-up is harmless.
         do {
-            if outcome == .transferred {
+            if !outcome.endsCall(handedOn: isHandedOn) {
                 // Handed on: the call is the colleague's now, and it goes on without this operator.
             } else if let desk {
                 try await app.api.endCall(workspaceId: workspaceId, callId: desk.callId)

@@ -7,6 +7,10 @@
  * manager could script runs back to back and the platform's provider spend
  * had no bound.
  *
+ * The SEO runs' cooldowns are checked in the database, in the step that
+ * starts the run (startRun.ts, migration 390c); this is the same rule for the
+ * Brand Radar and rank checks.
+ *
  * A cooldown of 0 or less (-1 is "unlimited" in the plan editor) waits for
  * nothing, and no earlier run waits for nothing.
  */

@@ -21,7 +21,7 @@ import { usePluginCatalog } from '@/features/plugins/usePlugins';
 import { useEdition } from '@/hooks/useEdition';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useTranslation } from '@/i18n';
-import { foldForSearch } from '@/lib/foldForSearch';
+import { foldForSearch } from '@/lib/searchText';
 import type { PluginCatalogItem } from '@/lib/plugins-api';
 import { cn } from '@/lib/utils';
 import { ErrorState } from './billing/shared';

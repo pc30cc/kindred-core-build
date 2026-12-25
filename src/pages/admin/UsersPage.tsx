@@ -16,7 +16,11 @@ import type { ElementType, ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
+import { canonicalPassword } from '@/lib/latinKeyboard';
 import { AdminPhoneVerificationCard } from '@/features/phone-verification/AdminPhoneVerificationCard';
+import { AdminPhoneField } from '@/features/phone-verification/AdminPhoneField';
+import { WHOLE_NUMBER, phoneSaveError } from '@/features/phone-verification/status';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Button } from '@/components/ui/button';
@@ -36,7 +40,9 @@ import {
   useAdminProfiles, useAdminProfileCount, useAdminUserDetail,
   useAdminUserRoles, useAssignRole, useRemoveRole, adminFetch } from '@/hooks/useAdmin';
 import type { AdminPhoneStatusFilter } from '@/hooks/useAdmin';
-import { useAdminPlans, useAssignPlan, useRevokePlan, useWorkspacePlan } from '@/hooks/usePlans';
+import {
+  isSubscriptionChanged, useAdminPlans, useAdminSubscriptions, useAssignPlan, useRevokePlan, useWorkspacePlan, type SubscriptionRow,
+} from '@/hooks/usePlans';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import {
   adminSendResetLink, adminChangePassword, adminBlockUser, adminGetUserStatus, adminImpersonateUser,
@@ -46,7 +52,7 @@ import {
   adminDeleteUser,
 } from '@/lib/api';
 import { adminGetUserDeletionStatus, waitForUserDeletion } from '@/lib/adminUserDeletion';
-import { PHONE_COUNTRIES, countryFromE164, defaultPhoneCountry, phoneCountryLabel } from '@/lib/phone-countries';
+import { countryFromE164, defaultPhoneCountry } from '@/lib/phone-countries';
 import { useEdition } from '@/hooks/useEdition';
 import { Avatar, AvatarImage } from '@/components/ui/avatar';
 import { OperatorAvatarFallback } from '@/components/ui/operator-avatar-fallback';
@@ -55,9 +61,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { formatPattern as format, formatRelative } from '@/lib/date';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isolateLtr } from '@/lib/bidi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import UserBillingAccountsCard from '@/components/admin/UserBillingAccountsCard';
-import { assignExpiresAt, assignExpiryPrefill, type ExpiryPrefill } from './assignPlanExpiry';
+import {
+  assignExpiresAt, assignExpiryPrefill, assignmentQuestion, paidPeriodWarnings, planName, runningPeriod, runningPeriodText, type ExpiryPrefill,
+} from './assignPlanExpiry';
+import { adminAssignmentEnd, subscriptionMark } from '../../../shared/planAssignment';
 import {
   ConfirmDialog, Field, HeaderFigure, PlanFigure, Section, SettingRow, StatusPill, SummaryCard,
   WorkspaceBadge, type Tone,
@@ -69,8 +81,20 @@ import {
   MessageSquare, Trash2, Pencil, X, ChevronRight, ChevronLeft, MoreHorizontal,
   ShieldCheck, UserX, ImageOff, Fingerprint, Plus, SearchX, AlertTriangle, ArrowUpDown, PhoneOff,
 } from 'lucide-react';
+import { refusedFieldsText } from '@/lib/refusedFields';
 
 type AppRole = 'admin' | 'moderator' | 'user';
+
+/** What is never done to one's own account, or to the last platform admin, in words. */
+const ACCOUNT_REFUSALS: Record<string, TranslationKey> = {
+  cannot_block_self: 'admin.users.cannotBlockSelf',
+  cannot_delete_self: 'admin.users.cannotDeleteSelf',
+  cannot_remove_own_admin: 'admin.users.cannotRemoveOwnAdmin',
+  last_platform_admin: 'admin.users.lastPlatformAdmin',
+};
+function accountRefusal(err: { code?: unknown; body?: { code?: unknown } } | null): TranslationKey | undefined {
+  return ACCOUNT_REFUSALS[String(err?.code ?? err?.body?.code)];
+}
 type BadgeVariant = 'secondary' | 'destructive' | 'outline';
 interface LoginAttempt {
   id: string;
@@ -185,32 +209,38 @@ export default function AdminUsersPage() {
   }, [selectedUserId]);
 
   // Filtering happens server-side so the count and pagination stay truthful.
-  const { data: profiles, isLoading, isFetching } = useAdminProfiles(limit, page * limit, deferredSearch, sort, phoneStatus);
+  const { data: profiles, isLoading, isFetching, isError: listFailed, refetch: readList } = useAdminProfiles(limit, page * limit, deferredSearch, sort, phoneStatus);
   // One count per phone state, for the summary cards (they follow the search).
-  const { data: countAll } = useAdminProfileCount(deferredSearch, 'all');
-  const { data: countVerified } = useAdminProfileCount(deferredSearch, 'verified');
-  const { data: countUnverified } = useAdminProfileCount(deferredSearch, 'unverified');
-  const { data: countNoPhone } = useAdminProfileCount(deferredSearch, 'no_phone');
-  const counts: Record<AdminPhoneStatusFilter, number | undefined> = {
-    all: countAll, verified: countVerified, unverified: countUnverified, no_phone: countNoPhone,
+  const allCount = useAdminProfileCount(deferredSearch, 'all');
+  const verifiedCount = useAdminProfileCount(deferredSearch, 'verified');
+  const unverifiedCount = useAdminProfileCount(deferredSearch, 'unverified');
+  const noPhoneCount = useAdminProfileCount(deferredSearch, 'no_phone');
+  /** Not here yet is `undefined`; could not be read is `null`, a dash. */
+  const figure = (q: { data?: number; isError: boolean }) => q.data ?? (q.isError ? null : undefined);
+  const countAll = allCount.data;
+  const counts: Record<AdminPhoneStatusFilter, number | null | undefined> = {
+    all: figure(allCount), verified: figure(verifiedCount), unverified: figure(unverifiedCount), no_phone: figure(noPhoneCount),
   };
-  const total = counts[phoneStatus] ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / limit));
-  const hasNextPage = (page + 1) * limit < total;
-  const from = total === 0 ? 0 : page * limit + 1;
-  const to = Math.min(total, (page + 1) * limit);
+  // Without the total the rows still page: a full page may have a next one.
+  const total = counts[phoneStatus] ?? null;
+  const rowCount = profiles?.length;
+  const totalPages = total === null ? '—' : Math.max(1, Math.ceil(total / limit));
+  const hasNextPage = total === null ? rowCount === limit : (page + 1) * limit < total;
+  const from = total === 0 || rowCount === 0 ? 0 : total === null && !rowCount ? '—' : page * limit + 1;
+  const to = total === null ? (rowCount === undefined ? '—' : page * limit + rowCount) : Math.min(total, (page + 1) * limit);
   const filtered = search.trim() !== '' || phoneStatus !== 'all';
 
   const clearFilters = () => update({ q: null, phone: null });
 
-  const copyEmail = (email: string) => {
-    navigator.clipboard.writeText(email);
-    toast.success(t('admin.users.copied'));
+  const copyEmail = async (email: string) => {
+    if (await copyText(email)) toast.success(t('admin.users.copied'));
+    else toast.error(t('common.copyFailed'));
   };
 
   if (selectedUserId) {
     return (
       <UserDetailView
+        key={selectedUserId}
         userId={selectedUserId}
         onBack={closeUser}
       />
@@ -308,7 +338,7 @@ export default function AdminUsersPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading && Array.from({ length: 6 }).map((_, i) => (
+              {!profiles && !listFailed && Array.from({ length: 6 }).map((_, i) => (
                 <TableRow key={`sk${i}`} className="hover:bg-transparent">
                   <TableCell>
                     <div className="flex items-center gap-3">
@@ -326,7 +356,12 @@ export default function AdminUsersPage() {
                   <TableCell />
                 </TableRow>
               ))}
-              {!isLoading && (!profiles || profiles.length === 0) && (
+              {listFailed && !profiles && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={6}><LoadFailed onRetry={() => void readList()} /></TableCell>
+                </TableRow>
+              )}
+              {profiles?.length === 0 && (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={6}>
                     <div className="flex flex-col items-center gap-2 py-12 text-center">
@@ -346,7 +381,7 @@ export default function AdminUsersPage() {
                   </TableCell>
                 </TableRow>
               )}
-              {!isLoading && profiles?.map(p => {
+              {profiles?.map(p => {
                 const staffRoles = (p.roles ?? []).filter((r: string) => r !== 'user');
                 return (
                   <TableRow
@@ -354,7 +389,7 @@ export default function AdminUsersPage() {
                     tabIndex={0}
                     className="group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none"
                     onClick={() => openUser(p.id)}
-                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openUser(p.id); } }}
+                    onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openUser(p.id); } }}
                   >
                     <TableCell className="py-3">
                       <div className="flex items-center gap-3">
@@ -429,7 +464,7 @@ export default function AdminUsersPage() {
         <div className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             <span className="tabular-nums">
-              {t('admin.users.showing', { from: String(from), to: String(to), total: String(total) })}
+              {t('admin.users.showing', { from: String(from), to: String(to), total: total === null ? '—' : String(total) })}
             </span>
             <Select value={String(limit)} onValueChange={v => update({ size: v === '30' ? null : v })}>
               <SelectTrigger className="h-8 w-[120px] text-xs">
@@ -461,6 +496,18 @@ export default function AdminUsersPage() {
   );
 }
 
+/**
+ * The edit form's phone, as read. `opened_phone` is the number it started
+ * from, null while that is not known: the field is not editable until it is.
+ */
+function phoneFields(read: { phone: string | null; country: string | null } | undefined, fallbackCountry: string) {
+  return {
+    phone: read?.phone || '',
+    phone_country: countryFromE164(read?.phone) || read?.country || fallbackCountry,
+    opened_phone: read ? read.phone || '' : null,
+  };
+}
+
 /* ─── User Detail View ─── */
 function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void }) {
   const { t, dir } = useTranslation();
@@ -468,7 +515,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
   const label = useLabel();
   // A member's preferred language is a panel language (shared/panelLanguages.ts).
   const { locales: allowedLocales, switcher: canSwitchLanguage } = usePanelLanguages();
-  const { data: detail, isLoading, refetch } = useAdminUserDetail(userId);
+  const { data: detail, isLoading, isError, refetch } = useAdminUserDetail(userId);
   // The website is registered (server/services/ownerWebsite.ts): fixed for good.
   const websiteFixed = !!(detail as { website_fixed?: boolean } | undefined)?.website_fixed;
   const { data: roles } = useAdminUserRoles(userId);
@@ -498,16 +545,22 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
   const uiLocale = (useTranslation() as { locale?: string }).locale ?? 'en';
   // The phone country: Iran in the Iranian edition whatever the dashboard's
   // language, never Iran outside it (src/lib/phone-countries.ts).
-  const { edition } = useEdition();
+  const { edition, isInternational } = useEdition();
+  const phoneCountry = defaultPhoneCountry(uiLocale, edition);
   const [editForm, setEditForm] = useState({
     full_name: '',
     email: '',
     company_name: '',
     website_domain: '',
     preferred_locale: '',
-    phone: '',
-    phone_country: defaultPhoneCountry(uiLocale, edition),
+    ...phoneFields(undefined, phoneCountry),
   });
+  // The deletion is waited for minutes: only a page still open is left at its end.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const qc = useQueryClient();
 
@@ -525,12 +578,15 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       company_name: pr?.company_name || '',
       website_domain: pr?.website_domain || '',
       preferred_locale: pr?.preferred_locale || '',
-      phone: phoneState?.phone || '',
-      phone_country:
-        countryFromE164(phoneState?.phone) || phoneState?.country || defaultPhoneCountry(uiLocale, edition),
+      ...phoneFields(phoneState, phoneCountry),
     });
     setEditDialog(true);
   };
+  // A number read while the form is open fills its field: nobody could type there before.
+  useEffect(() => {
+    if (!editDialog || !phoneState) return;
+    setEditForm(f => (f.opened_phone === null ? { ...f, ...phoneFields(phoneState, phoneCountry) } : f));
+  }, [editDialog, phoneState, phoneCountry]);
 
   // Get auth status (banned, etc.)
   const { data: authStatus, refetch: refetchStatus } = useQuery({
@@ -542,9 +598,9 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
 
   const isBanned = !!(authStatus?.banned_until && new Date(authStatus.banned_until) > new Date());
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    toast.success(t('admin.users.copied'));
+  const copyToClipboard = async (text: string) => {
+    if (await copyText(text)) toast.success(t('admin.users.copied'));
+    else toast.error(t('common.copyFailed'));
   };
 
   const handleSendResetLink = async () => {
@@ -587,7 +643,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       toast.success(result.blocked ? t('admin.users.userBlocked') : t('admin.users.userUnblocked'));
       refetchStatus();
     } catch (err) {
-      toast.error(err.message || t('admin.users.blockFailed'));
+      const refusal = accountRefusal(err);
+      toast.error(refusal ? t(refusal) : err.message || t('admin.users.blockFailed'));
     } finally {
       setBlockLoading(false);
     }
@@ -631,12 +688,20 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         preferred_locale: (editForm.preferred_locale as 'fa' | 'en' | 'tr') || null,
         ...(editForm.email && editForm.email !== detail?.profile?.email ? { email: editForm.email } : {}),
       });
-      // Phone lives in its own store; only touch it when the admin changed it.
+      // Phone lives in its own store; only touch it when the admin changed it
+      // from what the form opened with. The rest is saved by now, so a refused
+      // number is said to be only that.
       const nextPhone = editForm.phone.trim();
-      const currentPhone = phoneState?.phone || '';
-      if (nextPhone !== currentPhone) {
-        if (nextPhone) await adminSetUserPhone(userId, nextPhone, editForm.phone_country);
-        else if (currentPhone) await adminRemoveUserPhone(userId);
+      if (editForm.opened_phone !== null && nextPhone !== editForm.opened_phone) {
+        try {
+          if (nextPhone) await adminSetUserPhone(userId, nextPhone, isInternational ? WHOLE_NUMBER : editForm.phone_country);
+          else await adminRemoveUserPhone(userId);
+        } catch (err) {
+          refetch();
+          refetchStatus();
+          toast.error(t('admin.users.phoneNotSaved', { reason: phoneSaveError(err, t) }));
+          return;
+        }
         qc.invalidateQueries({ queryKey: ['admin-phone-verification', userId] });
       }
       toast.success(t('admin.users.userUpdated'));
@@ -644,7 +709,16 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       refetch();
       refetchStatus();
     } catch (err) {
-      toast.error(err.message || t('admin.users.userUpdateFailed'));
+      toast.error(
+        err.code === 'email_in_use' ? t('admin.users.emailInUse')
+          : err.code === 'invalid_email' ? t('auth.emailInvalid')
+            : refusedFieldsText(err, t, {
+              full_name: t('admin.users.fullNameLabel'),
+              company_name: t('admin.users.company'),
+              website_domain: t('admin.users.website'),
+              preferred_locale: t('admin.users.preferredLocale'),
+            }) ?? settingsErrorMessage(err, t),
+      );
     } finally {
       setEditLoading(false);
     }
@@ -662,8 +736,10 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       qc.invalidateQueries({ queryKey: ['admin-workspaces'] });
       if (outcome.state === 'deleted') {
         toast.success(t('admin.users.deleteUserSuccess'));
-        setDeleteDialog(false);
-        onBack();
+        if (mountedRef.current) {
+          setDeleteDialog(false);
+          onBack();
+        }
       } else if (outcome.state === 'failed') {
         toast.error(
           outcome.reason
@@ -675,7 +751,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         setDeleteDialog(false);
       }
     } catch (err) {
-      toast.error(err.message || t('admin.users.deleteUserFailed'));
+      const refusal = accountRefusal(err);
+      toast.error(refusal ? t(refusal) : err.message || t('admin.users.deleteUserFailed'));
     } finally {
       setDeleteLoading(false);
     }
@@ -702,7 +779,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
       await removeRole.mutateAsync({ userId, role: role as AppRole });
       toast.success(t('admin.users.roleRemoved'));
     } catch (err) {
-      toast.error(err.message || t('admin.users.blockFailed'));
+      const refusal = accountRefusal(err);
+      toast.error(refusal ? t(refusal) : err.message || t('admin.users.blockFailed'));
     }
   };
 
@@ -738,6 +816,10 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         <Skeleton className="h-64 w-full" />
       </div>
     );
+  }
+
+  if (!detail && isError) {
+    return <div className="space-y-6" dir={dir}>{backButton}<LoadFailed onRetry={() => void refetch()} /></div>;
   }
 
   if (!detail) {
@@ -811,7 +893,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
                 {p.created_at && (
                   <span className="inline-flex items-center gap-1.5" title={format(new Date(p.created_at), 'yyyy-MM-dd HH:mm')}>
                     <Calendar className="h-3.5 w-3.5" />
-                    {t('admin.users.joinedOn', { date: format(new Date(p.created_at), 'yyyy-MM-dd') })}
+                    {t('admin.users.joinedOn', { date: isolateLtr(format(new Date(p.created_at), 'yyyy-MM-dd')) })}
                   </span>
                 )}
                 {authStatus && (
@@ -862,7 +944,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   className={cn('gap-2', !isBanned && 'text-destructive focus:text-destructive')}
-                  disabled={blockLoading}
+                  // Which of the two it would do is not known without the status.
+                  disabled={blockLoading || !authStatus}
                   onSelect={() => setBlockConfirm(true)}
                 >
                   <Ban className="h-4 w-4" /> {isBanned ? t('admin.users.unblockUser') : t('admin.users.blockUser')}
@@ -882,7 +965,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
         {/* Key figures */}
         <div className="grid grid-cols-2 divide-x divide-y border-t bg-muted/20 rtl:divide-x-reverse sm:grid-cols-4 sm:divide-y-0">
           <HeaderFigure label={t('admin.users.statWorkspaces')} value={String(workspaces.length)} />
-          <HeaderFigure label={t('admin.users.colPhone')} value={<PhoneStatusCell masked={phoneState?.phoneMasked ?? null} verified={phoneState?.verified ?? null} />} />
+          <HeaderFigure label={t('admin.users.colPhone')} value={phoneState ? <PhoneStatusCell masked={phoneState.phoneMasked ?? null} verified={phoneState.verified ?? null} /> : '—'} />
           <HeaderFigure label={t('admin.users.preferredLocale')} value={localeName(p.preferred_locale) || '—'} />
           <HeaderFigure label={t('admin.users.company')} value={p.company_name || '—'} />
         </div>
@@ -990,8 +1073,8 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
               <div className="divide-y">
                 <SettingRow
                   label={t('admin.users.status')}
-                  hint={isBanned ? t('admin.users.blockConfirmDesc') : t('admin.users.activeHint')}
-                  value={isBanned
+                  hint={!authStatus ? undefined : isBanned ? t('admin.users.blockConfirmDesc') : t('admin.users.activeHint')}
+                  value={!authStatus ? '—' : isBanned
                     ? <StatusPill tone="danger" icon={Ban}>{t('admin.users.blocked')}</StatusPill>
                     : <StatusPill tone="success" icon={CheckCircle2}>{t('admin.users.active')}</StatusPill>}
                   action={(
@@ -1009,7 +1092,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
                 />
                 <SettingRow
                   label={t('admin.users.emailVerified')}
-                  value={emailVerified
+                  value={!authStatus ? '—' : emailVerified
                     ? <StatusPill tone="success" icon={CheckCircle2}>{t('admin.users.yes')}</StatusPill>
                     : <StatusPill tone="warning" icon={XCircle}>{t('admin.users.no')}</StatusPill>}
                   action={(
@@ -1187,6 +1270,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.email')}</label>
               <Input dir="ltr" value={editForm.email} onChange={e => setEditForm(f => ({ ...f, email: e.target.value }))} />
+              <p className="text-[11px] text-muted-foreground">{t('admin.users.emailEditHint')}</p>
             </div>
             <div className="space-y-1.5">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.company')}</label>
@@ -1205,30 +1289,20 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
             </div>
             <div className="space-y-1.5 sm:col-span-2">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.phoneNumber')}</label>
-              <div className="flex gap-2">
-                <Select value={editForm.phone_country} onValueChange={v => setEditForm(f => ({ ...f, phone_country: v }))}>
-                  <SelectTrigger className="w-[170px]"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {PHONE_COUNTRIES.map(c => (
-                      <SelectItem key={c.code} value={c.code}>{phoneCountryLabel(c.code, uiLocale)}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Input
-                  dir="ltr"
-                  className="font-mono flex-1"
-                  placeholder={editForm.phone_country === 'IR' ? '09121234567' : '5xxxxxxxxx'}
-                  value={editForm.phone}
-                  onChange={e => setEditForm(f => ({ ...f, phone: e.target.value }))}
-                />
-              </div>
+              <AdminPhoneField
+                phone={editForm.phone}
+                country={editForm.phone_country}
+                disabled={editForm.opened_phone === null}
+                onPhoneChange={v => setEditForm(f => ({ ...f, phone: v }))}
+                onCountryChange={v => setEditForm(f => ({ ...f, phone_country: v }))}
+              />
               <p className="text-[11px] text-muted-foreground">{t('admin.users.phoneEditHint')}</p>
             </div>
             {canSwitchLanguage && (
             <div className="space-y-1.5 sm:col-span-2">
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.preferredLocale')}</label>
-              <Select value={editForm.preferred_locale || allowedLocales[0] || 'en'} onValueChange={v => setEditForm(f => ({ ...f, preferred_locale: v }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
+              <Select value={editForm.preferred_locale} onValueChange={v => setEditForm(f => ({ ...f, preferred_locale: v }))}>
+                <SelectTrigger aria-label={t('admin.users.preferredLocale')}><SelectValue placeholder={t('admin.users.localeNotSet')} /></SelectTrigger>
                 <SelectContent>
                   {allowedLocales.map((loc) => (
                     <SelectItem key={loc} value={loc}>{localeName(loc)}</SelectItem>
@@ -1265,7 +1339,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
             dir="ltr"
             placeholder={t('admin.users.newPasswordPlaceholder')}
             value={newPassword}
-            onChange={e => setNewPassword(e.target.value)}
+            onChange={e => setNewPassword(canonicalPassword(e.target.value))}
             onKeyDown={e => { if (e.key === 'Enter' && newPassword.length >= 8) handleChangePassword(); }}
             autoFocus
             autoComplete="new-password"
@@ -1349,7 +1423,7 @@ function UserDetailView({ userId, onBack }: { userId: string; onBack: () => void
 /* ─── Recent sign-ins ─── */
 function LoginHistoryCard({ email, className }: { email: string; className?: string }) {
   const { t } = useTranslation();
-  const { data: logs, isLoading } = useQuery({
+  const { data: logs, isError, refetch } = useQuery({
     queryKey: ['admin-login-logs', email],
     queryFn: async () => {
       const body = await adminFetch<{ attempts: LoginAttempt[] }>(
@@ -1373,11 +1447,11 @@ function LoginHistoryCard({ email, className }: { email: string; className?: str
         </span>
       ) : undefined}
     >
-      {isLoading ? (
+      {!logs && isError ? <LoadFailed onRetry={() => void refetch()} /> : !logs && email ? (
         <div className="space-y-2">
           {Array.from({ length: 3 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}
         </div>
-      ) : !logs || logs.length === 0 ? (
+      ) : !logs?.length ? (
         <p className="py-6 text-center text-sm text-muted-foreground">{t('admin.users.noLoginAttempts')}</p>
       ) : (
         <div className="max-h-[360px] overflow-y-auto rounded-md border">
@@ -1413,22 +1487,44 @@ function LoginHistoryCard({ email, className }: { email: string; className?: str
 
 /* ─── One workspace with its plan ─── */
 function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: string; slug: string; role: string; logo_url?: string | null } }) {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const label = useLabel();
-  const { data: planData, isLoading } = useWorkspacePlan(workspace.id);
+  const { data: planData, isLoading, isError, refetch } = useWorkspacePlan(workspace.id);
   const { data: allPlans } = useAdminPlans();
   const assignPlan = useAssignPlan();
   const revokePlan = useRevokePlan();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
+  /** A revoke was refused: another plan runs than the one asked about. */
+  const [revokeChanged, setRevokeChanged] = useState(false);
   const [selectedPlanId, setSelectedPlanId] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [expiryPrefill, setExpiryPrefill] = useState<ExpiryPrefill | null>(null);
+  /** An assignment waiting for the admin's answer; `asking` false keeps the text while the dialog closes. */
+  const [ask, setAsk] = useState({ asking: false, question: '', warnings: [] as string[], seen: undefined as string | undefined });
 
   const sub = planData?.subscription;
   const plan = planData?.plan;
   const hasActiveSub = !!sub && ['active', 'trialing'].includes(sub.status || '');
+
+  // What an assignment or a revoke replaces, as on Super Admin → Plans: the
+  // admin list says whether the period was paid for, which the card's own
+  // read (a member may see it) does not.
+  const { data: subscriptions, isLoading: subscriptionsLoading, refetch: readSubscriptions } = useAdminSubscriptions({ enabled: dialogOpen || revokeOpen });
+  const subIn = (rows: SubscriptionRow[] | undefined) => rows?.find((row) => row.workspace_id === workspace.id);
+  /** What an answer is about: sent along, so another plan that runs by then is asked about again. */
+  const seenIn = (rows: SubscriptionRow[] | undefined) => (rows ? subscriptionMark(subIn(rows)) : undefined);
+  const planById = (id: string | null | undefined) => allPlans?.find((pl) => pl.id === id);
+  const runningIn = (row: SubscriptionRow | undefined) => {
+    const runningIsFree = Boolean(planById(row?.plan_id)?.is_free);
+    return { running: runningPeriod(row, runningIsFree), runningIsFree, runningPlan: planName(planById(row?.plan_id) ?? row?.billing_plans, locale) };
+  };
+  const { running, runningPlan } = runningIn(subIn(subscriptions));
+  const chosenEnd = assignExpiresAt(expiresAt, expiryPrefill);
+  // Without a date, the server's default: one month on.
+  const newEnd = chosenEnd ? new Date(chosenEnd) : adminAssignmentEnd(new Date(), 'monthly');
+  const newEndPassed = !(newEnd.getTime() > Date.now());
 
   const openDialog = () => {
     setSelectedPlanId(plan?.id || '');
@@ -1441,17 +1537,35 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
     setDialogOpen(true);
   };
 
-  const handleSave = async () => {
-    if (!selectedPlanId) return;
+  /** Asks first when the assignment would cut a running period, or replace one the customer paid for. */
+  const handleSave = () => {
+    if (!selectedPlanId || newEndPassed) return;
+    askAssign(subscriptions, false);
+  };
+
+  const askAssign = (rows: SubscriptionRow[] | undefined, changed: boolean) => {
+    const seen = seenIn(rows);
+    const question = assignmentQuestion(t, locale, {
+      known: rows !== undefined, changed, ...runningIn(subIn(rows)),
+      newPlan: planName(planById(selectedPlanId), locale), newEnd,
+    });
+    if (question) setAsk({ asking: true, seen, ...question });
+    else void runAssign(seen);
+  };
+
+  /** The list as it is now, or undefined when it cannot be read. */
+  const freshSubscriptions = async () => {
+    const read = await readSubscriptions();
+    return read.isSuccess ? read.data : undefined;
+  };
+
+  const runAssign = async (seen: string | undefined) => {
     try {
-      await assignPlan.mutateAsync({
-        workspaceId: workspace.id,
-        planId: selectedPlanId,
-        expiresAt: assignExpiresAt(expiresAt, expiryPrefill),
-      });
+      await assignPlan.mutateAsync({ workspaceId: workspace.id, planId: selectedPlanId, expiresAt: chosenEnd, seen });
       toast.success(t('admin.users.planAssigned'));
       setDialogOpen(false);
     } catch (err) {
+      if (isSubscriptionChanged(err)) return askAssign(await freshSubscriptions(), true);
       toast.error(err.message || t('admin.users.planAssignFailed'));
     }
   };
@@ -1459,9 +1573,20 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
   const handleRevoke = async () => {
     setRevokeOpen(false);
     try {
-      await revokePlan.mutateAsync(workspace.id);
+      await revokePlan.mutateAsync({ workspaceId: workspace.id, seen: seenIn(subscriptions) });
       toast.success(t('admin.users.planRevoked'));
     } catch (err) {
+      if (isSubscriptionChanged(err)) {
+        const rows = await freshSubscriptions();
+        void refetch();
+        if (rows && !subIn(rows)) {
+          toast.error(t('admin.plans.assign.changed'));
+          return;
+        }
+        setRevokeChanged(true);
+        setRevokeOpen(true);
+        return;
+      }
       toast.error(err.message || t('admin.users.planRevokeFailed'));
     }
   };
@@ -1495,19 +1620,25 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
                 size="sm"
                 variant="ghost"
                 className="h-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                onClick={() => setRevokeOpen(true)}
+                onClick={() => { setRevokeChanged(false); setRevokeOpen(true); }}
                 disabled={revokePlan.isPending}
               >
                 {t('admin.users.revokePlan')}
               </Button>
             )}
-            <Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={openDialog} disabled={isLoading}>
+            <Button size="sm" variant="outline" className="h-8 gap-1.5" onClick={openDialog} disabled={!planData}>
               <CreditCard className="h-3.5 w-3.5" />
               {t('admin.users.changePlan')}
             </Button>
           </div>
         </div>
 
+        {isError && !planData ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-sm" role="alert">
+            <span className="text-destructive">{t('admin.users.planLoadFailed')}</span>
+            <Button size="sm" variant="outline" className="h-8" onClick={() => refetch()}>{t('common.retry')}</Button>
+          </div>
+        ) : (
         <div className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4">
           {isLoading ? (
             Array.from({ length: 4 }).map((_, i) => (
@@ -1529,19 +1660,20 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
                   ? <StatusPill tone={hasActiveSub ? 'success' : 'neutral'}>{statusText}</StatusPill>
                   : '—'}
               />
-              <PlanFigure label={sub?.trial_end ? t('admin.users.trialEnd') : t('admin.users.periodStart')} value={<span className="tabular-nums">{fmt(sub?.trial_end || sub?.current_period_start)}</span>} />
+              {/* A bought plan keeps the date its trial ended: only a running trial shows it. */}
+              {sub?.status === 'trialing'
+                ? <PlanFigure label={t('admin.users.trialEnd')} value={<span className="tabular-nums">{fmt(sub.trial_end)}</span>} />
+                : <PlanFigure label={t('admin.users.periodStart')} value={<span className="tabular-nums">{fmt(sub?.current_period_start)}</span>} />}
               <PlanFigure label={t('admin.users.periodEnd')} value={<span className="tabular-nums">{fmt(sub?.current_period_end)}</span>} />
             </>
           )}
         </div>
-        {sub && (sub.provider_name || sub.cancel_at_period_end) && (
+        )}
+        {sub?.cancel_at_period_end && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-xs text-muted-foreground">
-            {sub.provider_name && <span>{t('admin.users.provider')}: <span className="text-foreground">{sub.provider_name}</span></span>}
-            {sub.cancel_at_period_end && (
-              <span className="inline-flex items-center gap-1 text-warning">
-                <AlertTriangle className="h-3 w-3" /> {t('admin.users.cancelAtPeriodEnd')}
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1 text-warning">
+              <AlertTriangle className="h-3 w-3" /> {t('admin.users.cancelAtPeriodEnd')}
+            </span>
           </div>
         )}
       </CardContent>
@@ -1551,8 +1683,23 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
         onOpenChange={setRevokeOpen}
         title={t('admin.users.revokeConfirmTitle')}
         description={t('admin.users.revokeConfirm')}
+        warnings={[
+          ...(revokeChanged ? [t('admin.plans.assign.changed')] : []),
+          ...(!subscriptions && !subscriptionsLoading ? [t('admin.plans.assign.unknown')] : paidPeriodWarnings(t, running)),
+        ]}
         destructive
+        checking={subscriptionsLoading}
         onConfirm={handleRevoke}
+      />
+
+      <ConfirmDialog
+        open={ask.asking}
+        onOpenChange={(open) => { if (!open) setAsk((a) => ({ ...a, asking: false })); }}
+        title={t('admin.plans.assign.confirmTitle')}
+        description={ask.question}
+        warnings={ask.warnings}
+        destructive
+        onConfirm={() => void runAssign(ask.seen)}
       />
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -1579,10 +1726,18 @@ function WorkspacePlanCard({ workspace }: { workspace: { id: string; name: strin
               <label className="text-xs font-medium text-muted-foreground">{t('admin.users.expiresAt')}</label>
               <Input type="date" dir="ltr" value={expiresAt} onChange={e => setExpiresAt(e.target.value)} />
             </div>
+            <div className="space-y-1 text-xs text-muted-foreground">
+              {subscriptions
+                ? <p>{runningPeriodText(t, locale, running, runningPlan)}</p>
+                : !subscriptionsLoading && <p className="text-destructive">{t('admin.plans.assign.unknown')}</p>}
+              {newEndPassed
+                ? <p className="text-destructive">{t('admin.plans.assign.endPassed')}</p>
+                : <p>{t('admin.plans.assign.newEnd', { end: newEnd.toLocaleDateString(locale) })}</p>}
+            </div>
           </div>
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setDialogOpen(false)}>{t('admin.users.cancel')}</Button>
-            <Button onClick={handleSave} disabled={!selectedPlanId || assignPlan.isPending}>
+            <Button onClick={handleSave} disabled={!selectedPlanId || newEndPassed || subscriptionsLoading || assignPlan.isPending}>
               {assignPlan.isPending && <Loader2 className="h-4 w-4 animate-spin me-2" />}
               {t('admin.users.save')}
             </Button>
@@ -1637,7 +1792,8 @@ function UserMessagesCard({ userId }: { userId: string }) {
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="emails" className="mt-3">
+            <TabsContent value="emails" className="mt-3 space-y-3">
+              <p className="text-xs text-muted-foreground">{t('admin.users.messagesEmailsNote')}</p>
               {data.emails.length === 0 ? (
                 <p className="py-6 text-center text-sm text-muted-foreground">{t('admin.users.messagesNoEmails')}</p>
               ) : (

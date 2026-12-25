@@ -18,6 +18,9 @@
  *   - plan actions wait for a card that is past_due or about to be charged,
  *     and sync the card after; renewing goes through the card's ordering;
  *   - a card charge is never expired by the return route;
+ *   - the money and the billing profile are for the workspace's owner and
+ *     admins: any other member reads the plan alone, and is refused the
+ *     history, a receipt and a payment;
  *   - a plan bought online (with or without a card) waits for the lock
  *     acknowledgement as POST /plan does: 409 LOCKS_NOT_ACKNOWLEDGED with
  *     the report and no payment row while the quote's report lists
@@ -257,6 +260,36 @@ describe('GET /account: the card part of the view', () => {
     const res = await call('GET', '');
     expect(res.json).toMatchObject({ card: null, card_available: false, card_providers: [], can_manage: false });
     expect(h.card.cardView).not.toHaveBeenCalled();
+  });
+
+  it("a member who cannot manage billing reads the plan, not the balance, a prepayment or the billing profile", async () => {
+    const profile = { company: 'Acme Ltd', national_id: '0000000000', address: '1 Main St', phone: '+15550100', invoice_email: 'books@acme.test' };
+    h.account.getAccountView.mockResolvedValue({
+      edition: 'international', currency: 'USD', balance_minor: 4200, auto_renew: true, billing_profile: profile, has_account: true,
+      plan: { plan_id: PLAN, name: 'Pro' },
+    });
+    h.plans.accountPlanState.mockResolvedValue({ paid_period: { plan_id: PLAN }, next_period_prepaid_minor: 2900, next_period_paid: true, days_left: 3 });
+    expect((await call('GET', '')).json).toMatchObject({ balance_minor: 4200, billing_profile: profile, next_period_prepaid_minor: 2900, can_manage: true });
+
+    h.role = 'agent';
+    const res = await call('GET', '');
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({
+      can_manage: false, balance_minor: 0, billing_profile: {}, next_period_prepaid_minor: null,
+      plan: { plan_id: PLAN, name: 'Pro' }, paid_period: { plan_id: PLAN }, next_period_paid: true, days_left: 3,
+    });
+    expect(JSON.stringify(res.json)).not.toMatch(/4200|2900|0000000000|Main St|15550100|books@/);
+  });
+
+  it('the history, a receipt and a payment are for managers', async () => {
+    h.account.readAccountPayment.mockResolvedValue({ id: PAY, workspace_id: WS, status: 'succeeded', amount_minor: 2900 });
+    const paths = ['/ledger', `/receipts/${PAY}`, `/payments/${PAY}`];
+    // The owner is answered (the stubbed receipt does not exist).
+    expect(await Promise.all(paths.map(async (p) => (await call('GET', p)).status))).toEqual([200, 404, 200]);
+    h.account.readAccountPayment.mockClear();
+    h.role = 'agent';
+    expect(await Promise.all(paths.map(async (p) => (await call('GET', p)).status))).toEqual([403, 403, 403]);
+    expect(h.account.readAccountPayment).not.toHaveBeenCalled();
   });
 
   it('the card is chargeable only on a gateway still offered to this viewer with card renewal on', async () => {

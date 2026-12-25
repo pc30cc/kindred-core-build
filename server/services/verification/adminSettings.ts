@@ -8,12 +8,14 @@
  * grant to do so; see 099's own verify block). Reads go straight to the
  * table via a plain SELECT (service_role has SELECT there).
  *
- * NOTHING here can activate a purpose: `effectiveEnabled` is always
- * computed by the database's own `gv_admin_effective_enabled`, which ANDs
- * in `gv_admin_consumer_implemented`/`gv_admin_deployment_allowlisted`
- * (both hardcoded empty in 099) and `gv_is_purpose_enabled` (hardcoded
- * empty in 098) — this file cannot make it return anything but false in
- * this pass, no matter what admin_enabled is set to.
+ * What is saved here is what service.ts sends with: the switch decides
+ * whether a code goes out and the numbers replace the shipped policy's
+ * (`default_locale` is stored and not applied: a code goes out in the
+ * person's own language). The switch alone cannot activate a purpose:
+ * `effectiveEnabled` is always computed by the database's own
+ * `gv_admin_effective_enabled`, which ANDs in
+ * `gv_admin_consumer_implemented`/`gv_admin_deployment_allowlisted` and
+ * `gv_is_purpose_enabled`, each naming the purposes a migration opened.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
@@ -290,6 +292,9 @@ export interface AuditRow {
   previousSettings: Record<string, unknown>;
   newSettings: Record<string, unknown>;
   actorProfileId: string | null;
+  /** Who that is, while the account exists. */
+  actorName: string | null;
+  actorEmail: string | null;
   requestId: string;
   locale: string | null;
   createdAt: string;
@@ -311,6 +316,9 @@ export async function getAuditHistory(config: ServerConfig, query: AuditQuery): 
   if (query.before) q = q.lt('created_at', query.before);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
+  const ids = [...new Set((data ?? []).map((r: Record<string, unknown>) => r.actor_profile_id).filter(Boolean))];
+  const people = ids.length ? await sb.from('profiles').select('id, full_name, email').in('id', ids) : null;
+  const byId = new Map(((people?.data ?? []) as Array<{ id: string; full_name: string | null; email: string | null }>).map((p) => [p.id, p]));
   return (data ?? []).map((r: Record<string, unknown>) => ({
     id: r.id as string,
     purpose: r.purpose as string,
@@ -318,6 +326,8 @@ export async function getAuditHistory(config: ServerConfig, query: AuditQuery): 
     previousSettings: r.previous_settings as Record<string, unknown>,
     newSettings: r.new_settings as Record<string, unknown>,
     actorProfileId: (r.actor_profile_id as string) ?? null,
+    actorName: byId.get(r.actor_profile_id as string)?.full_name || null,
+    actorEmail: byId.get(r.actor_profile_id as string)?.email || null,
     requestId: r.request_id as string,
     // ip_hash/user_agent are deliberately NOT selected/returned here — the
     // audit page needs actor/purpose/changed-fields/timestamp/locale, not

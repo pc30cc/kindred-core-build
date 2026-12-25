@@ -82,7 +82,10 @@ vi.mock('@supabase/supabase-js', () => ({ createClient: () => client }));
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => client }));
 vi.mock('../../../server/services/geo/index.js', () => ({ enrichVisitorSessionGeo: async () => {} }));
 vi.mock('../../../server/services/calls/entitlementComposer.js', () => ({
-  loadEffectiveCallEntitlements: async () => ({ callbacks_enabled: true, visitor_voice_enabled: true, visitor_video_enabled: true }),
+  loadEffectiveCallEntitlements: async () => ({
+    callbacks_enabled: true, visitor_voice_enabled: true, visitor_video_enabled: true,
+    plan: { voice_video: true, voice: true, video: true, call_center: true, call_callbacks: true },
+  }),
 }));
 vi.mock('../../../server/services/callCenter/realtime.js', () => ({ publishQueueEvent: async () => {}, publishCallEvent: async () => {} }));
 vi.mock('../../../server/services/push/index.js', () => ({ notifyCallbackRequest: async () => {} }));
@@ -543,17 +546,16 @@ describe('callback slots: dashboard → bootstrap → widget → POST /callbacks
     m.click('[data-action="seg"][data-field="callback_when"][data-value="later"]');
     expect(m.qa('[data-screen="callback"] [data-action="slot"]')).toHaveLength(0);
     const picker = m.q<HTMLInputElement>('[data-screen="callback"] input[type="datetime-local"]')!;
-    // Tomorrow at 10:07 (off any 30-minute grid) in the page's own zone.
-    const local = new Date(NOW + 86_400_000);
-    const value = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')}T10:07`;
-    picker.value = value;
+    // Tomorrow at 10:07 (off any 30-minute grid) on the widget's clock: Tehran's.
+    const at = '2026-10-20T10:07:00+03:30';
+    picker.value = at.slice(0, 16);
     picker.dispatchEvent(new m.win.Event('input', { bubbles: true }));
     submitStep2(m);
     await until(() => m.ctrl.state === 'ended' && !!m.ctrl.callbackId, 'the booking');
     const sentAt = String(relayLog(m).find((r) => r.path.endsWith('/callbacks/request'))!.body!.scheduled_for);
-    expect(new Date(sentAt).getTime()).toBe(new Date(value).getTime());
+    expect(Date.parse(sentAt)).toBe(Date.parse(at));
     expect(db.callback_requests).toHaveLength(1);
-    expect((m.ctrl.callbackBooking as Dict).scheduled_for).toBe(new Date(value).toISOString());
+    expect((m.ctrl.callbackBooking as Dict).scheduled_for).toBe(new Date(at).toISOString());
   });
 });
 
@@ -569,7 +571,8 @@ describe('settings chain (International edition)', () => {
       await choose(document.querySelector<HTMLElement>('[data-call-position]')!, S.positionOptions.top_left);
     });
     expect(status).toBe(200);
-    expect(sent).toMatchObject({ launcher_style: 'pill', widget_position: 'top_left', widget_template_id: 'intl' });
+    // Only what was changed is sent; the bootstrap below still wears the edition's template.
+    expect(sent).toEqual({ launcher_style: 'pill', widget_position: 'top_left' });
 
     const body = await bootstrap();
     expect(body.config).toMatchObject({ launcher_style: 'pill', widget_position: 'top_left', widget_template_id: 'intl', logoDirection: 'open' });
@@ -749,7 +752,7 @@ function expectPrivate(statuses: Dict[]) {
     const call = body.call as Dict;
     // What RT and the presentation read, nothing more (no provider, room, workspace or entry source).
     for (const key of Object.keys(call)) {
-      expect(['assigned_agent_id', 'call_type', 'duration_seconds', 'end_reason', 'ended_at', 'id', 'recording_enabled', 'recording_state', 'started_at', 'state']).toContain(key);
+      expect(['assigned_agent_id', 'call_type', 'connected_at', 'duration_seconds', 'end_reason', 'ended_at', 'id', 'recording_enabled', 'recording_state', 'started_at', 'state']).toContain(key);
     }
     expect(call.assigned_agent_id === null || /^[0-9a-f]{16}$/.test(String(call.assigned_agent_id))).toBe(true);
   }
@@ -974,8 +977,8 @@ describe('rolling deploy: dashboards, backends and widgets of either release', (
     }, backend6f8af41(row));
     expect(quiet.status).toBe(200);
     expect(PUT_6F8AF41.safeParse(quiet.sent).success).toBe(true);
-    // The stored older spelling goes back as loaded (that backend's widget reads it).
-    expect(quiet.sent.widget_position).toBe('bottom-left');
+    // The stored older spelling is left as it is (that backend's widget reads it).
+    expect(quiet.sent).toEqual({ display_name: 'Help desk' });
     cleanup();
     vi.unstubAllGlobals();
 
@@ -998,8 +1001,8 @@ describe('rolling deploy: dashboards, backends and widgets of either release', (
     });
     expect(status).toBe(200);
     for (const k of ['launcher_style', 'callback_slots_enabled', 'callback_slot_minutes', 'callback_days_ahead', 'callback_slot_capacity', 'business_hours']) expect(sent).not.toHaveProperty(k);
-    // The placement goes back canonical (the new GET normalises it): what both widgets read the same way.
-    expect(db.call_center_settings[0]).toMatchObject({ display_name: 'Help desk', widget_position: 'left' });
+    // An untouched older placement stays stored; the bootstrap reads it as the new spelling.
+    expect(db.call_center_settings[0]).toMatchObject({ display_name: 'Help desk', widget_position: 'bottom-left' });
     const body = await bootstrap();
     expect(body.config).toMatchObject({ launcher_style: 'round_label', widget_position: 'left', logoDirection: 'thread' });
     expect((body.callback_policy as Dict).slots).toBeUndefined();

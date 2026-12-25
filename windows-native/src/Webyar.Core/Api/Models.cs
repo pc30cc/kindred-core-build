@@ -28,7 +28,9 @@ public sealed record MessagePreview(
     string? SystemKind = null,
     // The notice's whole metadata, so the list writes it in the operator's
     // language (Inbox/SystemText) rather than print its English body.
-    JsonElement? SystemMeta = null);
+    JsonElement? SystemMeta = null,
+    // Which operator wrote it. SenderName is that operator's name: the server fills it for the team's messages only.
+    string? SenderId = null);
 
 public sealed record Conversation(
     string Id,
@@ -75,6 +77,15 @@ public sealed record Conversation(
     /// <summary>The AI is answering this visitor: the operator steers it instead of writing directly.</summary>
     [JsonIgnore]
     public bool IsAiManaged => AiStateValue == "ai_managed";
+
+    /// <summary>This conversation with another AI state and everything else its metadata says (its channel) as it was.</summary>
+    public Conversation WithAiState(string? state)
+    {
+        var metadata = Metadata;
+        if (metadata is { ValueKind: JsonValueKind.Object } m && m.TryGetProperty("ai_state", out _))
+            metadata = JsonSerializer.SerializeToElement(m.EnumerateObject().Where(p => p.Name != "ai_state").ToDictionary(p => p.Name, p => p.Value));
+        return this with { AiState = state, Metadata = metadata };
+    }
 
     private static readonly string[] Channels = ["telegram", "bale", "whatsapp", "instagram", "x", "email", "phone", "widget", "platform_support"];
 

@@ -22,62 +22,24 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { TimeZoneSelect } from '@/components/common/TimeZoneSelect';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/hooks/use-toast';
+import { timeZoneSelectLabels } from '@/lib/timeZones';
+import { weekOrder } from '@/lib/weekOrder';
 import type { BusinessHoursConfig } from '@/types/models';
-import { DAY_KEYS as SUNDAY_FIRST, isValidTimeZone } from '../../../../shared/callbackSlots';
-import { intervalsProblem } from './businessHoursProblems';
+import { DAY_KEYS as SUNDAY_FIRST, dateKey, isValidTimeZone, partsInTz } from '../../../../shared/callbackSlots';
+import { intervalsProblem, isOverrideDate, overrideProblem } from './businessHoursProblems';
 
 type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 type Interval = { from: string; to: string };
 type Override = NonNullable<BusinessHoursConfig['overrides']>[number];
 
-/** The week from Monday (the chat, as always) or from Saturday (the Iranian week). */
-const WEEKS: Record<'mon' | 'sat', readonly DayKey[]> = {
-  mon: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'],
-  sat: ['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri'],
+/** The working week, the days the copy button fills: Monday to Friday, or Saturday to Wednesday (Iran). */
+const WORK_WEEKS: Record<'mon' | 'sat', readonly DayKey[]> = {
+  mon: ['mon', 'tue', 'wed', 'thu', 'fri'],
+  sat: ['sat', 'sun', 'mon', 'tue', 'wed'],
 };
-
-// Common IANA timezones — extend later if needed.
-const TIMEZONES = [
-  'UTC',
-  'Europe/Istanbul',
-  'Europe/London',
-  'Europe/Berlin',
-  'Europe/Paris',
-  'America/New_York',
-  'America/Chicago',
-  'America/Los_Angeles',
-  'Asia/Tehran',
-  'Asia/Dubai',
-  'Asia/Tokyo',
-  'Asia/Singapore',
-  'Australia/Sydney',
-];
-
-function tzLabel(tz: string, locale: string): string {
-  try {
-    const parts = new Intl.DateTimeFormat(locale, { timeZone: tz, timeZoneName: 'long' }).formatToParts(new Date());
-    const name = parts.find((p) => p.type === 'timeZoneName')?.value;
-    if (name && name !== tz) return name;
-  } catch {
-    /* ignore */
-  }
-  return tz;
-}
-
-function tzOffset(tz: string): string {
-  try {
-    const part = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'shortOffset' })
-      .formatToParts(new Date())
-      .find((p) => p.type === 'timeZoneName');
-    // ICU builds differ on UTC itself ("GMT" or "GMT+0"): both read "UTC".
-    return part?.value?.replace('GMT', 'UTC').replace(/^UTC[+-]0$/, 'UTC') || 'UTC';
-  } catch {
-    return 'UTC';
-  }
-}
 
 /** The weekday of a YYYY-MM-DD date, or null. */
 function weekdayOf(date: string): DayKey | null {
@@ -92,8 +54,8 @@ export interface WeeklyHoursEditorProps {
   onChange: (next: BusinessHoursConfig) => void;
   /** Every control off (the chat while its hours are off, the call center while slots are off). */
   disabled?: boolean;
-  /** The first day of the week the days are listed from. */
-  firstDay?: 'mon' | 'sat';
+  /** The first day of the working week the copy button fills; the days are listed in the language's order. */
+  workWeekFrom?: 'mon' | 'sat';
   /**
    * Caps for hours that must pass a strict shape (the call center's callback
    * hours: 6 intervals a day, 60 overrides, 120-character labels); the chat
@@ -102,13 +64,11 @@ export interface WeeklyHoursEditorProps {
   limits?: { intervalsPerDay?: number; overrides?: number; labelLength?: number };
 }
 
-export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay = 'mon', limits }: WeeklyHoursEditorProps) {
+export function WeeklyHoursEditor({ hours, onChange, disabled = false, workWeekFrom = 'mon', limits }: WeeklyHoursEditorProps) {
   const { t, locale } = useTranslation();
-  const days = WEEKS[firstDay];
+  const days = weekOrder(locale);
   // The copy button fills the rest of the working week from its first day.
-  const copyFrom = days[0];
-  const copyTo = days.slice(1, 5);
-  const zones = TIMEZONES.includes(hours.timezone) || !hours.timezone ? TIMEZONES : [...TIMEZONES, hours.timezone];
+  const [copyFrom, ...copyTo] = WORK_WEEKS[workWeekFrom];
 
   const setDayIntervals = (day: DayKey, list: Interval[]) =>
     onChange({ ...hours, weekly: { ...hours.weekly, [day]: list } });
@@ -124,12 +84,13 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
     const weekly = { ...hours.weekly };
     for (const day of copyTo) weekly[day] = [...src];
     onChange({ ...hours, weekly });
-    toast({ title: t(firstDay === 'sat' ? 'widgetPage.availability.copiedSatWed' : 'widgetPage.availability.copied') });
+    toast({ title: t(workWeekFrom === 'sat' ? 'widgetPage.availability.copiedSatWed' : 'widgetPage.availability.copied') });
   };
 
   const addOverride = () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const next = [...(hours.overrides || []), { date: today, closed: true }];
+    // Today where the hours are, not in UTC.
+    const today = partsInTz(new Date(), hours.timezone || 'UTC');
+    const next = [...(hours.overrides || []), { date: dateKey(today.y, today.mo, today.d), closed: true }];
     onChange({ ...hours, overrides: next });
   };
   const updateOverride = (idx: number, patch: Partial<Override>) => {
@@ -163,22 +124,15 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
         <Label className="text-xs font-medium flex items-center gap-1.5">
           <Globe2 className="h-3.5 w-3.5" /> {t('widgetPage.availability.timezone')}
         </Label>
-        <Select
-          value={hours.timezone}
-          onValueChange={(v) => onChange({ ...hours, timezone: v })}
-          disabled={disabled}
-        >
-          <SelectTrigger className="max-w-xs" data-hours-timezone>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {zones.map((tz) => (
-              <SelectItem key={tz} value={tz}>
-                {tzLabel(tz, locale)} <span dir="ltr">({tzOffset(tz)})</span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="max-w-sm" data-hours-timezone>
+          <TimeZoneSelect
+            value={hours.timezone}
+            onChange={(timezone) => onChange({ ...hours, timezone })}
+            locale={locale}
+            labels={timeZoneSelectLabels(t)}
+            disabled={disabled}
+          />
+        </div>
         {timezoneProblem && <p className="text-xs text-destructive">{t('widgetPage.availability.invalidTimezone')}</p>}
       </div>
 
@@ -193,7 +147,7 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
             disabled={disabled}
             className="h-7 text-xs"
           >
-            <Copy className="h-3 w-3 me-1" /> {t(firstDay === 'sat' ? 'widgetPage.availability.copySatWed' : 'widgetPage.availability.copyMonFri')}
+            <Copy className="h-3 w-3 me-1" /> {t(workWeekFrom === 'sat' ? 'widgetPage.availability.copySatWed' : 'widgetPage.availability.copyMonFri')}
           </Button>
         </div>
 
@@ -254,7 +208,7 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
         </div>
         <div className="space-y-2">
           {(hours.overrides || []).map((ov, idx) => {
-            const problem = ov.closed ? null : intervalsProblem(ov.intervals);
+            const problem = overrideProblem(ov);
             return (
               <div
                 key={idx}
@@ -265,6 +219,7 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
                   <Input
                     type="date"
                     value={ov.date}
+                    aria-invalid={isOverrideDate(ov.date) ? undefined : true}
                     onChange={(e) => updateOverride(idx, { date: e.target.value })}
                     disabled={disabled}
                     className="w-44"
@@ -318,10 +273,10 @@ export function WeeklyHoursEditor({ hours, onChange, disabled = false, firstDay 
                       disabled={disabled}
                       onChange={(next) => setOverrideIntervals(idx, next)}
                     />
-                    {problem && (
-                      <p className="text-xs text-destructive" role="alert">{t(`widgetPage.availability.${problem}`)}</p>
-                    )}
                   </div>
+                )}
+                {problem && (
+                  <p className="text-xs text-destructive" role="alert">{t(`widgetPage.availability.${problem}`)}</p>
                 )}
               </div>
             );

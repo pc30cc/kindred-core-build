@@ -17,11 +17,23 @@ import type { Request } from 'express';
 /** Symbol-keyed so no JSON body / query string can forge it. */
 const TRUSTED_GATE_WORKSPACE_ID = Symbol('featureGating.trustedWorkspaceId');
 
-/** A request carrying (or about to carry) the trusted pin. */
-type PinnedRequest = Request & { [TRUSTED_GATE_WORKSPACE_ID]?: unknown };
+const GATE_CALLER_IS_VISITOR = Symbol('featureGating.callerIsVisitor');
 
-export function setTrustedGateWorkspaceId(req: Request, workspaceId: string): void {
+/** A request carrying (or about to carry) the trusted pin. */
+type PinnedRequest = Request & { [TRUSTED_GATE_WORKSPACE_ID]?: unknown; [GATE_CALLER_IS_VISITOR]?: boolean };
+
+/**
+ * `visitor: true` when the caller is a visitor of the workspace's site (the
+ * widget), not one of its members: a denial then says which limit it was,
+ * never the workspace's plan or its numbers.
+ */
+export function setTrustedGateWorkspaceId(req: Request, workspaceId: string, opts: { visitor?: boolean } = {}): void {
   (req as PinnedRequest)[TRUSTED_GATE_WORKSPACE_ID] = workspaceId;
+  (req as PinnedRequest)[GATE_CALLER_IS_VISITOR] = opts.visitor === true;
+}
+
+export function isVisitorGateCaller(req: Request): boolean {
+  return (req as PinnedRequest | null | undefined)?.[GATE_CALLER_IS_VISITOR] === true;
 }
 
 export function getTrustedGateWorkspaceId(req: Request): string | undefined {

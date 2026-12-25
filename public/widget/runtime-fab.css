@@ -77,8 +77,8 @@
   /* Online: green, or the brand kit's own live colour where it has one (RESPOK's Signal). */
   background: var(--rpk-kit-accent, #16A34A);
 }
-/* Away: no dot. */
-.launcher.fx-avatar.fx-off::after { display: none; }
+/* Away: no dot (on the pill ::after is the text). */
+.launcher.fx-avatar.fx-off:not(.fx-pill)::after { display: none; }
 
 /* ─── The pill: the glyph at the inline start, the text after it ─── */
 .launcher.fx-pill {

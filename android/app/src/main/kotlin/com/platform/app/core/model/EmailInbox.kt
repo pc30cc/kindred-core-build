@@ -221,6 +221,11 @@ data class EmailDraft(
     val subject: String,
     val body: String,
     val attachments: List<StagedEmailAttachment> = emptyList(),
+    /**
+     * This mail's own id. The server sends one id once, so the same mail
+     * tried again after a lost answer does not reach the customer twice.
+     */
+    val requestId: String? = null,
 )
 
 /**
@@ -249,16 +254,10 @@ data class GmailConnectionResponse(
  */
 object EmailBody {
 
-    private val BLOCKS = Regex(
-        // DOT_MATCHES_ALL so a block spanning several lines is still one match.
-        "<(script|style|head)[^>]*>.*?</\\1>",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
-    )
-    private val LINE_ENDING_TAGS = Regex(
-        "<(br|/p|/div|/tr|/li|/h[1-6])[^>]*>",
-        RegexOption.IGNORE_CASE,
-    )
-    private val ANY_TAG = Regex("<[^>]+>")
+    /** Elements whose content is never part of the text. */
+    private val BLOCKS = listOf("script", "style", "head")
+    /** Tags that end a line, by how they start. */
+    private val LINE_ENDINGS = listOf("br", "/p", "/div", "/tr", "/li", "/h1", "/h2", "/h3", "/h4", "/h5", "/h6")
     private val RUNS_OF_SPACE = Regex("[ \\t]+")
     private val RUNS_OF_BLANK_LINES = Regex("\n{3,}")
 
@@ -270,7 +269,7 @@ object EmailBody {
      * substitutes, the ellipsis. Leaving them shows the operator
      * «Thanks &mdash; received.» instead of «Thanks — received.»
      */
-    private val ENTITIES = listOf(
+    private val ENTITIES = mapOf(
         "&nbsp;" to " ", "&lt;" to "<", "&gt;" to ">",
         "&quot;" to "\"", "&apos;" to "'", "&zwnj;" to "‌",
         "&mdash;" to "—", "&ndash;" to "–", "&hellip;" to "…",
@@ -282,17 +281,25 @@ object EmailBody {
         "&euro;" to "€", "&pound;" to "£", "&deg;" to "°",
     )
 
+    /** Any of [ENTITIES], found in one pass over the mail. */
+    private val NAMED_ENTITY = Regex(ENTITIES.keys.joinToString("|", "&(?:", ");") { it.trim('&', ';') }, RegexOption.IGNORE_CASE)
+
     /** `&#8212;` and `&#x2014;`, which is how much of the world's mail writes a dash. */
     private val NUMERIC_ENTITY = Regex("&#(x[0-9a-f]+|[0-9]+);", RegexOption.IGNORE_CASE)
 
     fun plainText(html: String): String {
-        var text = BLOCKS.replace(html, " ")
-        // Tags that end a line, before the ones that do not.
-        text = LINE_ENDING_TAGS.replace(text, "\n")
-        text = ANY_TAG.replace(text, "")
-        for ((entity, character) in ENTITIES) {
-            text = text.replace(entity, character, ignoreCase = true)
-        }
+        var text = withoutEntities(withoutTags(html))
+        // Three blank lines in a row are an artefact of the markup, not of
+        // what anybody wrote.
+        text = RUNS_OF_SPACE.replace(text, " ")
+        text = RUNS_OF_BLANK_LINES.replace(text, "\n\n")
+        return text.trim()
+    }
+
+    /** [escaped] with its entities as the characters they stand for; what is in angle brackets stays. */
+    fun withoutEntities(escaped: String): String {
+        var text = escaped
+        text = NAMED_ENTITY.replace(text) { ENTITIES[it.value.lowercase()] ?: it.value }
         text = NUMERIC_ENTITY.replace(text) { match ->
             val digits = match.groupValues[1]
             val code = if (digits.startsWith("x", ignoreCase = true)) {
@@ -313,12 +320,59 @@ object EmailBody {
         // show the text "&mdash;" writes "&amp;mdash;", and decoding the
         // ampersand first would turn it into an em dash — quietly changing
         // what somebody wrote.
-        text = text.replace("&amp;", "&", ignoreCase = true)
-        // Three blank lines in a row are an artefact of the markup, not of
-        // what anybody wrote.
-        text = RUNS_OF_SPACE.replace(text, " ")
-        text = RUNS_OF_BLANK_LINES.replace(text, "\n\n")
-        return text.trim()
+        return text.replace("&amp;", "&", ignoreCase = true)
+    }
+
+    /**
+     * [html] without its tags: a line's end for one that ends a line, a space
+     * for a script or stylesheet with all it holds, nothing for the rest.
+     *
+     * One pass: where the next `>` is, and that a name has no closing tag
+     * left, is remembered, so the work grows with the length of the mail and
+     * no faster.
+     */
+    private fun withoutTags(html: String): String {
+        val out = StringBuilder(html.length)
+        val unclosed = HashSet<String>()
+        var i = 0
+        while (true) {
+            val open = html.indexOf('<', i)
+            val close = if (open < 0) -1 else html.indexOf('>', open + 1)
+            // No tag ends after this: what is left is text.
+            if (close < 0) return out.append(html, i, html.length).toString()
+            out.append(html, i, open)
+            i = close + 1
+            if (close == open + 1) {
+                out.append("<>")
+                continue
+            }
+            val block = BLOCKS.firstOrNull { it !in unclosed && isTag(html, open + 1, it) }
+            if (block != null) {
+                val end = closingTag(html, block, i)
+                if (end >= 0) {
+                    out.append(' ')
+                    i = end
+                    continue
+                }
+                unclosed += block
+            }
+            if (LINE_ENDINGS.any { html.startsWith(it, open + 1, ignoreCase = true) }) out.append('\n')
+        }
+    }
+
+    private fun isTag(html: String, at: Int, name: String): Boolean {
+        val after = html.getOrNull(at + name.length) ?: return false
+        return !after.isLetterOrDigit() && html.startsWith(name, at, ignoreCase = true)
+    }
+
+    /** Just past `</name …>` at or after [from], or -1. */
+    private fun closingTag(html: String, name: String, from: Int): Int {
+        var i = html.indexOf("</", from)
+        while (i >= 0) {
+            if (isTag(html, i + 2, name)) return html.indexOf('>', i).let { if (it < 0) html.length else it + 1 }
+            i = html.indexOf("</", i + 2)
+        }
+        return -1
     }
 
     private val QUOTE_OPENERS = listOf(
@@ -341,7 +395,9 @@ object EmailBody {
     fun splitQuoted(text: String): Pair<String, String?> {
         val lines = text.lines()
         val start = lines.indexOfFirst { line ->
-            line.trimStart().startsWith(">") || QUOTE_OPENERS.any { it.matches(line) }
+            // Trimmed first: a line of blanks alone must not be tried at every blank.
+            val words = line.trim()
+            words.startsWith(">") || QUOTE_OPENERS.any { it.matches(words) }
         }
         if (start <= 0) return text to null
         val fresh = lines.take(start).joinToString("\n").trimEnd()

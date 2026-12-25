@@ -10,14 +10,19 @@ import type { ServerConfig } from '../../config.js';
 import { resolveVisitorGeo } from '../geo/index.js';
 import { countryNameFromCode, flagEmojiFromCountryCode, precisionRank } from '../geo/countryNames.js';
 import { insertContactWithVisitorCode, backfillVisitorCode } from './visitorCode.js';
-import { toAsciiDigits } from '../phoneVerification/phone.js';
-import { findLiveVisitorConversation } from './visitorConversations.js';
+import { findLiveVisitorConversation, resolveVisitorConversationScope } from './visitorConversations.js';
+import { findVisitorContact } from './visitorContact.js';
 import {
-  findContactByProvenIdentifiers,
+  claimChanges,
+  claimsOnly,
   isContactIdentityConflict,
+  normalizeEmail,
+  normalizePhone,
   placeUnverifiedIdentifiers,
-  unverifiedKey,
-  type IdentifierColumn,
+  provenChanges,
+  resolveProvenIdentifiers,
+  type IdentifierChanges,
+  type UnverifiedIdentifierPlacement,
 } from './claimedIdentity.js';
 
 export interface PreChatIdentityInput {
@@ -26,17 +31,34 @@ export interface PreChatIdentityInput {
   phone?: string | null;
 }
 
+export interface StoreCustomerContact {
+  /** The customer's contact (the visitor's own one included); null: a new one is made. */
+  contactId: string | null;
+  /** What the customer is found by next time, written on the contact. */
+  metadata: Record<string, string>;
+  /** The store confirmed `identity.email`: that address is proven. */
+  emailVerified: boolean;
+  /** The visitor's contact so far is another customer's: its conversations stay with it. */
+  keepConversations: boolean;
+  /** The customer's contact asked for again: another page may have made it meanwhile. */
+  find: () => Promise<{ id: string } | null>;
+}
+
 export interface MergeOptions {
   workspaceId: string;
   visitorId: string;
   identity: PreChatIdentityInput;
-  /** Only for server-verified store assertions; reuse an existing customer across devices. */
-  verifiedStoreIdentity?: boolean;
+  /**
+   * Only for a verified store assertion (commerce/storeContact.ts). It proves
+   * which customer of the store is here, so the contact was found by that,
+   * never by `identity.email` / `identity.phone`, which stay claims.
+   */
+  storeCustomer?: StoreCustomerContact;
   /**
    * Only after the visitor PROVED control of `identity.email` / `identity.phone`
-   * (POST /identity/verify/confirm with the delivered code). Without this (or
-   * `verifiedStoreIdentity`) the identifiers are treated as unverified claims:
-   * they never select or link an existing contact — see claimedIdentity.ts.
+   * (POST /identity/verify/confirm with the delivered code). Without this the
+   * identifiers are treated as unverified claims: they never select or link an
+   * existing contact — see claimedIdentity.ts.
    */
   verifiedIdentifiers?: boolean;
   method: 'cookie' | 'email' | 'phone' | 'token' | 'prechat' | 'manual';
@@ -55,59 +77,14 @@ export interface MergeResult {
   isNewContact: boolean;
 }
 
-function normalizeEmail(v?: string | null): string | null {
-  if (!v) return null;
-  const s = v.trim().toLowerCase();
-  return s.length > 0 ? s : null;
-}
-
-function normalizePhone(v?: string | null): string | null {
-  if (!v) return null;
-  // Persian and Arabic-Indic digits as ASCII (a Persian keyboard types
-  // them), then keep + and digits only.
-  const s = toAsciiDigits(v).trim().replace(/[^\d+]/g, '');
-  return s.length >= 4 ? s : null;
-}
-
-/**
- * Find a contact previously linked to this visitor_id (via metadata or visitor_sessions).
- */
-async function findContactByVisitorId(
-  supabase: SupabaseClient,
-  workspaceId: string,
-  visitorId: string
-): Promise<{ id: string } | null> {
-  // Path 1: visitor_sessions.contact_id
-  const { data: session } = await supabase
-    .from('visitor_sessions')
-    .select('contact_id')
-    .eq('workspace_id', workspaceId)
-    .eq('visitor_id', visitorId)
-    .not('contact_id', 'is', null)
-    .order('last_seen_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (session?.contact_id) return { id: session.contact_id };
-
-  // Path 2: contacts.metadata.visitor_id
-  const { data: contact } = await supabase
-    .from('contacts')
-    .select('id')
-    .eq('workspace_id', workspaceId)
-    .contains('metadata', { visitor_id: visitorId })
-    .limit(1)
-    .maybeSingle();
-  return contact || null;
-}
-
 /**
  * Best-effort location for `contacts.metadata` (city/country/country_flag —
  * the fields ContactDetailPage's getLocationFromMetadata() already reads).
  *
  * Two independent signals, both optional, either can supply a result:
  *   1. The visitor's own session ip_hash → resolveVisitorGeo's cache
- *      (visitor_geo_cache / geo_ip_cache, warmed by the widget's own
- *      /track ingest endpoint) — precise (city-level) when a real
+ *      (geo_ip_cache, warmed by the widget's own /track ingest endpoint)
+ *      — precise (city-level) when a real
  *      geo_enrichment provider or maxmind_local is configured.
  *   2. `cfCountry` — Cloudflare's CF-IPCountry header on THIS request —
  *      drives resolveVisitorGeo's country-centroid fallback. This is the
@@ -190,9 +167,9 @@ export async function mergeVisitorIdentity(
   // both branches below can fold it into whichever metadata write they
   // already do, instead of a second read/update pass.
   // Privacy gate (Phase 10): the raw IP may only be persisted when the
-  // workspace opted in via widget_settings.store_raw_ip. Without this,
-  // `contacts.metadata.first_ip` and the identity_merges audit row stored a
-  // raw IP for every workspace regardless of the toggle.
+  // workspace opted in via widget_settings.store_raw_ip, and then in the
+  // identity_merges row. The contact itself holds none: its visitor's session
+  // does.
   let mayStoreRawIp = false;
   try {
     const { data: wsRow } = await supabase
@@ -209,29 +186,36 @@ export async function mergeVisitorIdentity(
   );
 
   // SECURITY: an email/phone is only allowed to resolve an EXISTING contact
-  // when it is proven (verify/confirm code, or a signed store assertion).
+  // when it is proven (verify/confirm code, or an e-mail the store confirmed).
   // Visitor-typed values (pre-chat, call-widget pre-call form) are claims:
   // matching them to an existing contact linked the attacker's visitor to the
   // victim's contact, which then exposed the victim's PII (/identity/me),
   // conversation history (/identity/history) and continuity cookie.
-  const proven = opts.verifiedStoreIdentity === true || opts.verifiedIdentifiers === true;
+  const store = opts.storeCustomer;
+  const verified = {
+    email: opts.verifiedIdentifiers || store?.emailVerified ? email : null,
+    phone: opts.verifiedIdentifiers ? phone : null,
+  };
 
-  // 1. The visitor's own contact (visitor history — most accurate continuation).
-  const ownContact = await findContactByVisitorId(supabase, opts.workspaceId, opts.visitorId);
+  // 1. The visitor's own contact (visitor history — most accurate continuation),
+  //    or the one the store's customer id found.
+  const ownContact = await findVisitorContact<{ id: string }>(supabase, opts.workspaceId, opts.visitorId);
+  const known: { id: string } | null = !store ? ownContact : store.contactId ? { id: store.contactId } : null;
 
   // 2. Proven identity: the contact that owns the identifier wins (the same
   //    person on another device). A contact that only CLAIMED it is released.
-  let contact: { id: string } | null = proven
-    ? await findContactByProvenIdentifiers(supabase, opts.workspaceId, email, phone, ownContact?.id ?? null)
-    : null;
-  if (!contact) contact = ownContact;
+  const resolveProven = () => resolveProvenIdentifiers(
+    supabase, opts.workspaceId, verified.email, verified.phone, known?.id ?? null,
+  );
+  let resolution = verified.email || verified.phone ? await resolveProven() : null;
+  let contact: { id: string } | null = resolution?.contact ?? known;
   let isNewContact = false;
 
   // Where unproven identifiers may be written (own/new contact only; a value
   // another contact holds is kept as a metadata claim, never linked).
-  const placement = proven
-    ? { email, phone, metadata: {} as Record<string, string> }
-    : await placeUnverifiedIdentifiers(supabase, opts.workspaceId, email, phone, contact?.id ?? null);
+  const placement: UnverifiedIdentifierPlacement = await placeUnverifiedIdentifiers(
+    supabase, opts.workspaceId, verified.email ? null : email, verified.phone ? null : phone, contact?.id ?? null,
+  );
 
   // 3. Create new contact if none exists
   if (!contact) {
@@ -246,33 +230,51 @@ export async function mergeVisitorIdentity(
           visitor_id: opts.visitorId,
           source: 'widget',
           first_method: opts.method,
-          first_ip: persistableIp,
           ...placement.metadata,
+          ...store?.metadata,
           ...geoPatch,
         },
       });
     let { data: created, error } = await insertContactWithVisitorCode(
-      supabase, buildPayloadWith({ email: placement.email, phone: placement.phone }), 'id',
+      supabase,
+      buildPayloadWith({ email: resolution?.email ?? placement.email, phone: resolution?.phone ?? placement.phone }),
+      'id',
     );
-    if (error && !proven && isContactIdentityConflict(error)) {
-      // Another request took the address after our check — keep the claim in
-      // metadata only; never fall back to that contact.
-      ({ data: created, error } = await insertContactWithVisitorCode(
-        supabase, buildPayloadWith({ email: null, phone: null }), 'id',
-      ));
+    if (error && isContactIdentityConflict(error)) {
+      // A concurrent request of the same person made their contact first: the
+      // proof, or the store's customer id, resolves it now.
+      if (resolution) {
+        resolution = await resolveProven();
+        contact = resolution.contact;
+      }
+      if (!contact && store) contact = await store.find();
+      if (!contact && !resolution) {
+        // Another request took the address after our check — keep the claim in
+        // metadata only; never fall back to that contact.
+        ({ data: created, error } = await insertContactWithVisitorCode(
+          supabase, buildPayloadWith({ email: null, phone: null }), 'id',
+        ));
+      }
     }
-    if (error || !created) {
-      throw new Error(`contact_insert_failed: ${(error as { message?: string } | null)?.message || 'unknown'}`);
+    if (!contact) {
+      if (error || !created) {
+        throw new Error(`contact_insert_failed: ${(error as { message?: string } | null)?.message || 'unknown'}`);
+      }
+      contact = created as { id: string };
+      isNewContact = true;
     }
-    contact = created as { id: string };
-    isNewContact = true;
-  } else {
+  }
+  if (!isNewContact) {
     // Update only fields that are currently empty (never overwrite verified data)
-    const { data: existing } = await supabase
+    const { data: existing, error: readError } = await supabase
       .from('contacts')
       .select('name, email, phone, metadata, visitor_code')
       .eq('id', contact.id)
       .maybeSingle();
+    // `metadata` is written whole below: on a row that was not read, that
+    // would replace everything the contact holds. The caller answers an error
+    // and the next try finds the same contact.
+    if (readError || !existing) throw new Error(`contact_read_failed: ${readError?.message || 'not found'}`);
 
     // A contact touched before any name was known (e.g. identified by
     // email/phone alone on an earlier visit) has `name: null` — a plain
@@ -280,24 +282,22 @@ export async function mergeVisitorIdentity(
     // typed into pre-chat later gets saved correctly. The `!== 'Visitor'`
     // half of this check only matters for LEGACY rows that still carry the
     // literal placeholder string from before this module wrote null.
-    const hasRealName = !!existing?.name && existing.name !== 'Visitor';
+    const hasRealName = !!existing.name && existing.name !== 'Visitor';
     const updates: Record<string, unknown> = {};
-    if (existing && !hasRealName && name) updates.name = name;
-    if (existing && !existing.email && placement.email) updates.email = placement.email;
-    if (existing && !existing.phone && placement.phone) updates.phone = placement.phone;
+    if (!hasRealName && name) updates.name = name;
 
-    const meta = (existing?.metadata as Record<string, unknown>) || {};
-    // Claim bookkeeping: record what an unverified visitor typed, and clear
-    // the claim marker once the same value is proven.
-    const claimPatch: Record<string, unknown> = { ...placement.metadata };
-    if (proven) {
-      const provenPairs: Array<[IdentifierColumn, string | null]> = [['email', email], ['phone', phone]];
-      for (const [column, value] of provenPairs) {
-        const key = unverifiedKey(column);
-        if (value && meta[key] === value) claimPatch[key] = null;
-      }
-    }
-    const claimChanged = Object.entries(claimPatch).some(([k, v]) => (meta[k] ?? null) !== v);
+    const meta = (existing.metadata as Record<string, unknown>) || {};
+    // The email/phone columns and the claim markers that speak for them
+    // change together (claimedIdentity.ts): what an unverified visitor typed,
+    // or a proven value, which clears the marker.
+    const identifiersFor = (taken: boolean): IdentifierChanges => {
+      const proofs = provenChanges(existing, verified, { email: null, phone: null, ...(taken ? null : resolution) });
+      const claims = claimChanges(existing, taken ? claimsOnly(placement) : placement);
+      return { columns: { ...proofs.columns, ...claims.columns }, metadata: { ...proofs.metadata, ...claims.metadata } };
+    };
+    let identifiers = identifiersFor(false);
+    const metadataChanged = () => Object.entries({ ...identifiers.metadata, ...store?.metadata })
+      .some(([k, v]) => (meta[k] ?? null) !== v);
     // Never overwrite a location the contact already has (could be
     // manually edited, or simply more precise than this pass's guess) —
     // only fill in whatever's still blank.
@@ -320,35 +320,44 @@ export async function mergeVisitorIdentity(
     // The visitor just identified themselves — the placeholder contact
     // created at conversation start is no longer anonymous.
     const identified = !!(name || email || phone);
-    if (!meta.visitor_id || Object.keys(metaGeoFill).length || (identified && meta.anonymous) || claimChanged) {
-      updates.metadata = {
-        ...meta,
-        visitor_id: opts.visitorId,
-        ...metaGeoFill,
-        ...claimPatch,
-        ...(identified ? { anonymous: false } : {}),
-      };
-    }
+    const withIdentifiers = () => {
+      const row: Record<string, unknown> = { ...updates, ...identifiers.columns };
+      if (!meta.visitor_id || Object.keys(metaGeoFill).length || (identified && meta.anonymous) || metadataChanged()) {
+        row.metadata = {
+          ...meta,
+          visitor_id: opts.visitorId,
+          ...metaGeoFill,
+          ...identifiers.metadata,
+          ...store?.metadata,
+          ...(identified ? { anonymous: false } : {}),
+        };
+      }
+      return row;
+    };
 
-    if (Object.keys(updates).length > 0) {
-      updates.updated_at = new Date().toISOString();
-      let { error: updateError } = await supabase.from('contacts').update(updates).eq('id', contact.id);
-      if (updateError && !proven && isContactIdentityConflict(updateError)) {
-        // Another contact took the address after our check: keep the claim
-        // in metadata (already in `updates.metadata`) and drop the column.
-        const { email: _droppedEmail, phone: _droppedPhone, ...rest } = updates;
-        ({ error: updateError } = await supabase.from('contacts').update(rest).eq('id', contact.id));
+    let row = withIdentifiers();
+    if (Object.keys(row).length > 0) {
+      const contactId = contact.id;
+      const write = () => supabase
+        .from('contacts').update({ ...row, updated_at: new Date().toISOString() }).eq('id', contactId);
+      let { error: updateError } = await write();
+      if (updateError && isContactIdentityConflict(updateError)) {
+        // Another contact took the address after our check: it is kept in
+        // metadata, and the columns stay as they are.
+        identifiers = identifiersFor(true);
+        row = withIdentifiers();
+        ({ error: updateError } = await write());
       }
       if (updateError) throw new Error(`contact_update_failed: ${updateError.message}`);
     }
 
     // Legacy contact (predates the 021 migration) or one whose earlier
     // insert exhausted its collision-retry budget — backfill lazily, race-
-    // safe, same as ensureVisitorContact's identifier-lookup branches. Kept
+    // safe, same as ensureVisitorContact's lookup of an existing one. Kept
     // as its own statement (not folded into `updates` above) so its
     // `WHERE visitor_code IS NULL` guard never gates the unrelated
     // name/email/phone/metadata fields in the combined update.
-    if (!existing?.visitor_code) {
+    if (!existing.visitor_code) {
       await backfillVisitorCode(supabase, contact.id);
     }
   }
@@ -358,8 +367,10 @@ export async function mergeVisitorIdentity(
   // (merge_visitor_into_contact only claims sessions/conversations whose
   // contact_id is null or already the target, so without this the visitor
   // would stay pinned to the placeholder.) Unproven input never reaches here.
-  if (proven && ownContact && ownContact.id !== contact.id) {
-    await repointVisitorToContact(supabase, opts.workspaceId, opts.visitorId, ownContact.id, contact.id);
+  if ((resolution || store) && ownContact && ownContact.id !== contact.id) {
+    await repointVisitorToContact(
+      supabase, opts.workspaceId, opts.visitorId, ownContact.id, contact.id, { conversations: !store?.keepConversations },
+    );
   }
 
   // 4. Atomic merge via SQL function (links sessions + re-links conversations + audit)
@@ -382,11 +393,37 @@ export async function mergeVisitorIdentity(
 }
 
 /**
+ * Link a visitor to the contact a continuity token of ours names: a proof,
+ * as a delivered code is, so a contact this device had before (a guest's) is
+ * left and its thread comes along. Their session row must exist. Makes no
+ * contact and changes none; throws when the link could not be written.
+ */
+export async function attachVisitorToContact(
+  supabase: SupabaseClient,
+  opts: { workspaceId: string; visitorId: string; contactId: string },
+): Promise<void> {
+  const { workspaceId, visitorId, contactId } = opts;
+  const own = await findVisitorContact<{ id: string }>(supabase, workspaceId, visitorId);
+  if (own && own.id !== contactId) {
+    await repointVisitorToContact(supabase, workspaceId, visitorId, own.id, contactId);
+  }
+  const { error } = await supabase.rpc('merge_visitor_into_contact', {
+    _workspace_id: workspaceId,
+    _visitor_id: visitorId,
+    _contact_id: contactId,
+    _method: 'token',
+    _metadata: { reattach: true },
+  });
+  if (error) throw new Error(`merge_failed: ${error.message}`);
+}
+
+/**
  * Move a visitor from `fromContactId` (their placeholder) to `toContactId`
  * (the contact a PROVEN identity resolved to): their own sessions, and the
  * conversations started from those sessions that still point at the
- * placeholder. Scoped to this visitor's sessions so no other visitor's data
- * moves.
+ * placeholder (`move`: not when that contact is another customer's), each
+ * with its last activity (updated_at) as it was. Scoped to this visitor's
+ * sessions so no other visitor's data moves.
  */
 async function repointVisitorToContact(
   supabase: SupabaseClient,
@@ -394,12 +431,15 @@ async function repointVisitorToContact(
   visitorId: string,
   fromContactId: string,
   toContactId: string,
+  move: { conversations: boolean } = { conversations: true },
 ): Promise<void> {
-  const { data: sessions } = await supabase
+  const { data: sessions, error: readErr } = await supabase
     .from('visitor_sessions')
     .select('id')
     .eq('workspace_id', workspaceId)
     .eq('visitor_id', visitorId);
+  // Unread, their conversations would stay behind without a word.
+  if (readErr) throw new Error(`session_read_failed: ${readErr.message}`);
   const sessionIds = ((sessions || []) as Array<{ id: string }>).map((s) => s.id);
   const { error: sessErr } = await supabase
     .from('visitor_sessions')
@@ -408,10 +448,10 @@ async function repointVisitorToContact(
     .eq('visitor_id', visitorId)
     .eq('contact_id', fromContactId);
   if (sessErr) throw new Error(`session_repoint_failed: ${sessErr.message}`);
-  if (sessionIds.length === 0) return;
+  if (sessionIds.length === 0 || !move.conversations) return;
   const { error: convErr } = await supabase
     .from('conversations')
-    .update({ contact_id: toContactId, updated_at: new Date().toISOString() })
+    .update({ contact_id: toContactId })
     .eq('workspace_id', workspaceId)
     .eq('contact_id', fromContactId)
     .in('visitor_session_id', sessionIds);
@@ -421,13 +461,14 @@ async function repointVisitorToContact(
 /**
  * Smart history continuation (GET /identity/history): the visitor's live
  * conversation — open, pending or resolved (one current conversation per
- * visitor, owner 2026-10-24: visitorConversations.ts) — of the contact their
- * sessions are linked to (a proven one included, so a verified visitor goes
- * on in their open thread on another device) or of the sessions themselves,
- * the newest by updated_at, whatever its age. Never a closed one, another
- * channel's conversation or an unanswered greeting: a visitor whose thread
- * has ended starts afresh, and the widget lists the old one under «گفتگوهای
- * قبلی». Null when there is none.
+ * visitor, owner 2026-10-24: visitorConversations.ts) — in the scope every
+ * widget request keeps (resolveVisitorConversationScope): of the contact
+ * their sessions are linked to (a proven one included, so a verified visitor
+ * goes on in their open thread on another device), of their own contact or
+ * of the sessions themselves, the newest by updated_at, whatever its age.
+ * Never a closed one, another channel's conversation or an unanswered
+ * greeting: a visitor whose thread has ended starts afresh, and the widget
+ * lists the old one under «گفتگوهای قبلی». Null when there is none.
  */
 export async function findContinuableConversation(
   supabase: SupabaseClient,
@@ -435,13 +476,9 @@ export async function findContinuableConversation(
   visitorId: string,
   contactId: string | null,
 ): Promise<{ id: string; updatedAt: string } | null> {
-  const { data: sessions } = await supabase
-    .from('visitor_sessions')
-    .select('id')
-    .eq('workspace_id', workspaceId)
-    .eq('visitor_id', visitorId)
-    .limit(50);
-  const sessionIds = ((sessions || []) as Array<{ id: string }>).map((s) => s.id).filter(Boolean);
-  const live = await findLiveVisitorConversation(supabase, workspaceId, { visitorId, sessionIds, contactId });
+  const scope = await resolveVisitorConversationScope(supabase, workspaceId, visitorId);
+  const live = await findLiveVisitorConversation(supabase, workspaceId, {
+    ...scope, linkedContactIds: [...(scope.linkedContactIds || []), ...(contactId ? [contactId] : [])],
+  });
   return live ? { id: live.id, updatedAt: live.updatedAt || '' } : null;
 }

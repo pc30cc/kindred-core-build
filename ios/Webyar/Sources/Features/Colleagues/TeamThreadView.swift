@@ -18,12 +18,16 @@ final class TeamThreadViewModel {
     /// thing that can drift.
     private(set) var me: String?
     private(set) var isSending = false
-    private(set) var sendFailed = false
+    /// Why the last send did not go, for the alert that says so.
+    private(set) var sendFailure: SendFailure?
+    var sendFailed: Bool { sendFailure != nil }
     /// The photo waiting in the composer, if any.
     let photos = PhotoStager()
     /// Goes up each time the operator sends something, so the transcript
     /// follows it down.
     private(set) var sentCount = 0
+    /// Why a reply typed on a banner did not go; its words are in the composer.
+    var unsentReplyFailure: APIError?
     var draft = ""
 
     /// The file whose send just failed — a voice note exists nowhere else once
@@ -36,6 +40,9 @@ final class TeamThreadViewModel {
     /// thread, so a timer poll that left before a send cannot land after the
     /// send's reload and take the message just sent off the screen.
     @ObservationIgnored private var readSeq = 0
+    /// The last message that failed, and the key it went out with: it may
+    /// have arrived with only its answer lost, and then it is not sent twice.
+    @ObservationIgnored private var lastFailedSend: (body: String, clientID: String, attachmentID: String?)?
 
     init(api: any WebyarAPI = Backend.current) {
         self.api = api
@@ -80,19 +87,27 @@ final class TeamThreadViewModel {
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
         } catch let error as APIError {
+            // Gone with its screen, not failed: the next visit reads again.
+            guard !Task.isCancelled else { return }
             state = .failed(error)
         } catch {
+            guard !Task.isCancelled else { return }
             state = .failed(.transport)
         }
     }
 
     /// Quietly, without blanking the thread — this runs on a timer.
+    ///
+    /// While a send is in flight too: an upload can take minutes, and what the
+    /// colleague writes meanwhile is read as it arrives. The read after the
+    /// send is newer than any of these, so none of them can take the message
+    /// just sent off the screen.
     func poll(workspaceID: String?, peerID: String) async {
-        guard let workspaceID, !isSending else { return }
+        guard let workspaceID else { return }
         readSeq += 1
         let mine = readSeq
         guard let response = try? await api.teamThread(workspaceID: workspaceID, peerID: peerID),
-              mine == readSeq, !isSending
+              mine == readSeq
         else { return }
         me = response.me
         state = .loaded(response.messages)
@@ -126,14 +141,27 @@ final class TeamThreadViewModel {
         let photo = photos.takeForSending()
         let attachmentID = photo?.attachmentID
 
+        // The same words (and photo) after a failure are the same message:
+        // same key.
+        let clientID: String
+        if let failed = lastFailedSend, failed.body == body, failed.attachmentID == attachmentID {
+            clientID = failed.clientID
+        } else {
+            clientID = UUID().uuidString
+        }
+        lastFailedSend = nil
+
         isSending = true
-        sendFailed = false
+        sendFailure = nil
+        // Cleared at once, as in the visitor chat: what is typed while this
+        // one is on its way is the next message, not this one.
+        draft = ""
         defer { isSending = false }
         do {
             try await api.sendTeamMessage(
-                workspaceID: workspaceID, recipientID: peerID, body: body, attachmentID: attachmentID
+                workspaceID: workspaceID, recipientID: peerID, body: body,
+                clientMessageID: clientID, attachmentID: attachmentID
             )
-            draft = ""
             if let photo, let attachmentID {
                 // Drawn from this phone's copy the moment the row arrives.
                 AttachmentPreviews.store(photo.preview, for: attachmentID)
@@ -144,9 +172,21 @@ final class TeamThreadViewModel {
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
         } catch {
+            draft = ChatViewModel.handedBack(body, to: draft)
             if let photo { photos.putBack(photo) }
-            sendFailed = true
+            lastFailedSend = (body, clientID, attachmentID)
+            sendFailure = SendFailure(error)
         }
+    }
+
+    /// A reply typed on this colleague's banner that did not go: back in the
+    /// composer, above anything already being written.
+    func takeBack(_ reply: UnsentReply) {
+        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        draft = isEmpty ? reply.body : reply.body + "\n" + draft
+        // Sent again as it stands, it goes with the key the banner used.
+        lastFailedSend = (reply.body, reply.clientID, nil)
+        unsentReplyFailure = reply.error
     }
 
     /// Puts a picked photo in the composer and starts uploading it.
@@ -162,7 +202,7 @@ final class TeamThreadViewModel {
                 fileName: fileName, mimeType: mimeType, data: data, onProgress: onProgress
             )
         }
-        if !staged { sendFailed = true }
+        if !staged { sendFailure = .unreadablePhoto }
     }
 
     /// A photo, a document or a voice note.
@@ -196,7 +236,7 @@ final class TeamThreadViewModel {
         guard !isSending else { return }
         var pending = pending
         isSending = true
-        sendFailed = false
+        sendFailure = nil
         failedAttachment = nil
         defer { isSending = false }
         do {
@@ -214,7 +254,8 @@ final class TeamThreadViewModel {
                 pending.attachmentID = attachmentID
             }
             try await api.sendTeamMessage(
-                workspaceID: workspaceID, recipientID: peerID, body: "", attachmentID: attachmentID
+                workspaceID: workspaceID, recipientID: peerID, body: "",
+                clientMessageID: pending.clientID, attachmentID: attachmentID
             )
             await reload(workspaceID: workspaceID, peerID: peerID, appState: appState)
             sentCount += 1
@@ -222,7 +263,7 @@ final class TeamThreadViewModel {
             await appState.handleUnauthorized()
         } catch {
             failedAttachment = (pending, workspaceID, peerID)
-            sendFailed = true
+            sendFailure = SendFailure(error)
         }
     }
 
@@ -248,7 +289,7 @@ final class TeamThreadViewModel {
     }
 
     func dismissSendError() {
-        sendFailed = false
+        sendFailure = nil
         failedAttachment = nil
     }
 }
@@ -302,6 +343,10 @@ struct TeamThreadView: View {
                 guard PushController.shared.viewingColleague == colleague.userId else { return }
                 PushController.shared.viewingColleague = nil
             }
+            .takesUnsentReplies(
+                for: workspaceID.map { .colleague(workspaceID: $0, peerID: colleague.userId) },
+                language: language, failure: $model.unsentReplyFailure, take: model.takeBack
+            )
             .task(id: colleague.userId) {
                 await model.load(
                     workspaceID: workspaceID, peerID: colleague.userId, appState: appState
@@ -337,7 +382,7 @@ struct TeamThreadView: View {
                 }
             }
             .alert(
-                Str.offlineTitle(language),
+                model.sendFailure?.title(language) ?? "",
                 isPresented: Binding(
                     get: { model.sendFailed },
                     set: { if !$0 { model.dismissSendError() } }
@@ -348,7 +393,7 @@ struct TeamThreadView: View {
                 }
                 Button(Str.cancel(language), role: .cancel) { model.dismissSendError() }
             } message: {
-                Text(Str.offlineBody(language))
+                if let message = model.sendFailure?.message(language) { Text(message) }
             }
     }
 

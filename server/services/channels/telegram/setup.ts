@@ -15,7 +15,8 @@
  *   Core   2. create a `connect` operation + job
  *   Worker 3. getMe (identity)
  *   Core   4. ownership reservation (DB RPC + unique index) — BEFORE any
- *             provider mutation, via /connect-preflight
+ *             provider mutation, via /connect-preflight. A disconnect that is
+ *             still open is named there, and the Worker finishes it first.
  *   Worker 5. setWebhook(secret_token)
  *   Worker 6. getWebhookInfo — the provider CONFIRMS the exact URL
  *   Core   7. atomic promotion (ciphertext copy) + `connected`
@@ -66,6 +67,7 @@ import {
 import {
   InFlightOperationError,
   completeOperation,
+  getOpenOperation,
   getOperation,
   isOperationAbandoned,
   latestOperation,
@@ -223,6 +225,8 @@ export async function requestTelegramConnect(
   const { installation_id: installationId, provider } = integration;
   const current = (await getIntegrationById(config, integration.id)) ?? integration;
   const slots = keys(provider);
+  // An unreadable credential is not a missing one: a rollback decided on that
+  // would take a working channel down.
   const hadToken = await hasPluginSecret(config, installationId, slots.live);
   const installation = await getInstallationById(config, installationId).catch(() => null);
   const snapshot: ConnectSnapshot = {
@@ -231,55 +235,53 @@ export async function requestTelegramConnect(
     had_working_integration: hadToken && isChannelLinked(current),
     ...(installation ? { was_off: installation.status === 'disabled' } : {}),
   };
-
-  // Stage the credential: write-only slots, the live one is untouched.
-  try {
-    await storePluginSecret(config, installationId, slots.pending, botToken);
-    if (options.registrationPin) await storePluginSecret(config, installationId, slots.registrationPin!, options.registrationPin);
-  } catch (err) {
-    await dropStagedSecrets(config, installationId, provider);
-    throw new TelegramConnectError(
-      'credential_store_failed',
-      redactToken(err instanceof Error ? err.message : String(err)).slice(0, 300),
-    );
-  }
-
   // The Worker resolves no credential for a disconnected integration, so the
   // row is reopened first. What it was connected to, or tried with, may still
   // know its address.
-  const reopened = !snapshot.had_working_integration && snapshot.previous_status !== 'pending';
-  if (reopened) {
-    await updateIntegration(config, integration.id, {
-      status: 'pending',
-      last_error_code: null,
-      last_error_at: null,
-      ...anotherAddress(provider),
-    });
-  }
+  const reopens = !snapshot.had_working_integration && snapshot.previous_status !== 'pending';
 
-  try {
-    return await requestProviderOperation(config, {
-      provider,
-      operation: 'connect',
-      workspaceId: integration.workspace_id,
-      integrationId: integration.id,
-      installationId,
-      requestedBy: requestedBy ?? null,
-      // The credential and the PIN are NOT here: only the state a rollback
-      // needs, and whether there is a PIN to read.
-      request: { snapshot, has_registration_pin: !!options.registrationPin },
-      // A connect must not be silently retried against the provider: the
-      // operator sees the failure and decides.
-      maxAttempts: 1,
-    });
-  } catch (err) {
-    // Lost to a connect that began in the same instant: what is staged is its own.
-    if (!(err instanceof InFlightOperationError)) {
-      await dropStagedSecrets(config, installationId, provider);
-      if (reopened) await updateIntegration(config, integration.id, { status: snapshot.previous_status }).catch(() => {});
-    }
-    throw err;
-  }
+  return requestProviderOperation(config, {
+    provider,
+    operation: 'connect',
+    workspaceId: integration.workspace_id,
+    integrationId: integration.id,
+    installationId,
+    requestedBy: requestedBy ?? null,
+    // The credential and the PIN are NOT here: only the state a rollback
+    // needs, and whether there is a PIN to read.
+    request: { snapshot, has_registration_pin: !!options.registrationPin },
+    // A connect must not be silently retried against the provider: the
+    // operator sees the failure and decides.
+    maxAttempts: 1,
+    // What is staged belongs to THIS operation: it is written once the
+    // operation exists, so a second Connect that is refused while one is open
+    // leaves the first one's alone. Write-only slots, the live one is untouched.
+    staging: {
+      stage: async () => {
+        try {
+          await storePluginSecret(config, installationId, slots.pending, botToken);
+          if (options.registrationPin) await storePluginSecret(config, installationId, slots.registrationPin!, options.registrationPin);
+        } catch (err) {
+          throw new TelegramConnectError(
+            'credential_store_failed',
+            redactToken(err instanceof Error ? err.message : String(err)).slice(0, 300),
+          );
+        }
+        if (reopens) {
+          await updateIntegration(config, integration.id, {
+            status: 'pending',
+            last_error_code: null,
+            last_error_at: null,
+            ...anotherAddress(provider),
+          });
+        }
+      },
+      discard: async () => {
+        await dropStagedSecrets(config, installationId, provider);
+        if (reopens) await updateIntegration(config, integration.id, { status: snapshot.previous_status }).catch(() => {});
+      },
+    },
+  });
 }
 
 // ── 2. Preflight: ownership is decided by the DB, before any mutation ──
@@ -288,6 +290,12 @@ export type ConnectPreflight = {
   webhookUrl: string;
   secretToken: string;
   hasPreviousToken: boolean;
+  /**
+   * A disconnect the Worker has not carried out yet. It comes first: it still
+   * needs the old credential, and until it is done the old bot's webhook
+   * posts to this integration.
+   */
+  openDisconnectId: string | null;
 };
 
 /**
@@ -355,6 +363,7 @@ export async function connectPreflight(
       integration.public_integration_id,
     ),
     hasPreviousToken: snapshot.had_working_integration,
+    openDisconnectId: (await getOpenOperation(config, integration.id, 'disconnect'))?.id ?? null,
   };
 }
 
@@ -538,6 +547,7 @@ export async function applyConnectSuccess(
   const hadLiveToken = await hasPluginSecret(config, installationId, slots.live);
 
   try {
+    if (!report.botId) throw new Error('the provider reported no account id');
     if (hadLiveToken) {
       await copyPluginSecret(config, installationId, slots.live, slots.previous);
     }
@@ -629,7 +639,7 @@ export function connectResultOf(operation: ProviderOperation): TelegramConnectRe
   const result = operation.result as ConnectOperationResult | null;
   if (operation.status !== 'succeeded' || !result?.bot) return null;
   return {
-    bot: { id: result.bot.id, username: result.bot.username ?? null, name: result.bot.name ?? null },
+    bot: { id: String(result.bot.id), username: result.bot.username ?? null, name: result.bot.name ?? null },
     webhookUrl: String(result.webhook_url ?? ''),
     verifiedAt: String(result.verified_at ?? ''),
     replacedPreviousToken: result.replaced_previous_token === true,
@@ -699,8 +709,9 @@ export async function requestTelegramDisconnect(
     await stopPollLoop(getServiceClient(config), integration.id, 'x_poll_dm_events').catch(() => {});
   }
 
-  const hasToken = await hasPluginSecret(config, installationId, slots.live).catch(() => false);
-  if (!hasToken) return { integration: true, operation: null };
+  // A credential that cannot be looked for may well be there: the request
+  // fails, and asking again finishes it.
+  if (!(await hasPluginSecret(config, installationId, slots.live))) return { integration: true, operation: null };
 
   const operation = await requestProviderOperation(config, {
     provider: integration.provider,
@@ -717,11 +728,14 @@ export async function requestTelegramDisconnect(
 
   // A disconnect is running already: it still needs the credential, and
   // destroys it when it is done.
-  if (operation === 'in_flight') return { integration: true, operation: null };
+  if (operation === 'in_flight') {
+    return { integration: true, operation: await getOpenOperation(config, integration.id, 'disconnect') };
+  }
   if (!operation) {
     // Could not even queue the cleanup: destroy the credential now rather
     // than leaving a usable one behind.
     await deletePluginSecret(config, installationId, slots.live).catch(() => {});
+    return { integration: true, operation: null };
   }
   return { integration: true, operation };
 }
@@ -739,11 +753,11 @@ export async function applyDisconnectResult(
   operation: ProviderOperation,
   report: { webhookRemoved: boolean; errorCode?: string | null; errorMessage?: string | null },
 ): Promise<void> {
-  const integration = operation.integration_id
-    ? await getIntegrationById(config, operation.integration_id).catch(() => null)
-    : null;
+  // Unread or not deleted: the report fails, and is made again. A credential
+  // is not left behind for a passing trouble.
+  const integration = operation.integration_id ? await getIntegrationById(config, operation.integration_id) : null;
   if (operation.installation_id && !(integration && isChannelLinked(integration))) {
-    await deletePluginSecret(config, operation.installation_id, keys(operation.provider).live).catch(() => {});
+    await deletePluginSecret(config, operation.installation_id, keys(operation.provider).live);
     if (!integration || integration.status === 'disconnected') {
       await dropStagedSecrets(config, operation.installation_id, operation.provider);
     }

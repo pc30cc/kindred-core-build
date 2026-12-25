@@ -11,7 +11,9 @@ import { PrivacyJobStatusBadge } from './PrivacyJobStatusBadge';
 import { useCancelPrivacyJob, downloadExport } from '@/hooks/usePrivacyJobs';
 import { toast } from '@/hooks/use-toast';
 import type { PrivacyJob } from '@/lib/privacy-api';
-import { useTranslation } from '@/i18n';
+import { useTranslation, type TranslationKey } from '@/i18n';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
+import { generalErrorText } from '@/lib/errorText';
 
 function maskEmail(email?: string | null): string {
   if (!email) return '—';
@@ -21,10 +23,6 @@ function maskEmail(email?: string | null): string {
   return `${head}***@${d}`;
 }
 
-function maskHash(hash?: string | null): string {
-  return hash ? `subject:${hash.slice(0, 8)}…` : '—';
-}
-
 function fmt(dt?: string | null): string {
   return dt ? new Date(dt).toLocaleString() : '—';
 }
@@ -32,10 +30,12 @@ function fmt(dt?: string | null): string {
 export interface PrivacyJobsTableProps {
   jobs: PrivacyJob[];
   isLoading?: boolean;
+  /** The list could not be read: said instead of "no requests". */
+  isError?: boolean;
   showActor?: boolean;
 }
 
-export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: PrivacyJobsTableProps) {
+export function PrivacyJobsTable({ jobs, isLoading, isError, showActor = false }: PrivacyJobsTableProps) {
   const { t } = useTranslation();
   const cancel = useCancelPrivacyJob();
 
@@ -43,6 +43,13 @@ export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: Privacy
     return (
       <div className="flex items-center justify-center py-10">
         <Loader2 className="w-5 h-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  if (isError && !jobs.length) {
+    return (
+      <div role="alert" className="text-center py-10 text-sm text-destructive">
+        {t('privacy.requests.loadFailed')}
       </div>
     );
   }
@@ -54,12 +61,27 @@ export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: Privacy
     );
   }
 
+  /** A job's stored reason is the worker's own note: the one a person can act on is said, the rest is one sentence. */
+  const jobErrorText = (stored: string) => (stored.includes('belongs to more than one contact')
+    ? t('privacy.requests.severalContacts')
+    : generalErrorText(null));
+
   const handleDownload = async (id: string) => {
     try { await downloadExport(id); }
-    catch (e: any) {
-      toast({ title: t('privacy.download.failed'), description: e?.message, variant: 'destructive' });
+    catch (e) {
+      toast({ title: t('privacy.download.failed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
     }
   };
+
+  const handleCancel = (id: string) => cancel.mutate(id, {
+    onError: (e) => toast({
+      title: t('privacy.requests.cancelFailed'),
+      description: (e as { status?: number }).status === 409
+        ? t('privacy.requests.cancelTooLate')
+        : settingsErrorMessage(e, t),
+      variant: 'destructive',
+    }),
+  });
 
   return (
     <Table>
@@ -71,25 +93,27 @@ export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: Privacy
           <TableHead>{t('privacy.table.requestedAt')}</TableHead>
           <TableHead>{t('privacy.table.completedAt')}</TableHead>
           <TableHead>{t('common.status')}</TableHead>
-          <TableHead className="text-end">{t('common.actions')}</TableHead>
+          <TableHead className="text-end">{t('privacy.table.take')}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
         {jobs.map((j) => {
-          const subject = j.resolved_identity?.emails?.[0]
-            ? maskEmail(j.resolved_identity.emails[0])
-            : maskHash(j.subject_email_hash);
+          const email = j.resolved_identity?.emails?.[0];
           return (
             <TableRow key={j.id}>
               <TableCell className="font-medium capitalize">
-                {t(`privacy.action.${j.action}` as any)}
-                <span className="ms-1 text-xs text-muted-foreground">({j.subject_type})</span>
+                {t(`privacy.action.${j.action}` as TranslationKey)}
+                {' '}
+                <span className="text-xs text-muted-foreground">({t(`privacy.subjectType.${j.subject_type}` as TranslationKey)})</span>
               </TableCell>
-              <TableCell className="text-sm">{subject}</TableCell>
+              <TableCell className="text-sm">
+                {/* An erased person has no name or address left: the start of the code their requests share. */}
+                {email ? <bdi dir="ltr">{maskEmail(email)}</bdi>
+                  : j.subject_email_hash ? <bdi dir="ltr" data-latin-digits="" className="font-mono text-xs text-muted-foreground">{j.subject_email_hash.slice(0, 8)}…</bdi>
+                    : '—'}
+              </TableCell>
               {showActor && (
-                <TableCell className="text-xs text-muted-foreground font-mono">
-                  {j.actor_user_id.slice(0, 8)}…
-                </TableCell>
+                <TableCell className="text-xs text-muted-foreground"><bdi>{j.actor_name || '—'}</bdi></TableCell>
               )}
               <TableCell className="text-xs text-muted-foreground">{fmt(j.requested_at)}</TableCell>
               <TableCell className="text-xs text-muted-foreground">{fmt(j.completed_at)}</TableCell>
@@ -98,13 +122,11 @@ export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: Privacy
                 {j.status === 'failed' && j.error_message && (
                   <div className="flex items-center gap-1 text-xs text-destructive mt-1">
                     <AlertCircle className="w-3 h-3" />
-                    <span className="truncate max-w-[200px]" title={j.error_message}>
-                      {j.error_message}
-                    </span>
+                    <span className="max-w-[260px]">{jobErrorText(j.error_message)}</span>
                   </div>
                 )}
               </TableCell>
-              <TableCell className="text-end space-x-1.5">
+              <TableCell className="text-end">
                 {j.action === 'export' && j.status === 'completed' && j.artifact_path && (
                   <Button size="sm" variant="outline" onClick={() => handleDownload(j.id)} className="gap-1.5">
                     <Download className="w-3.5 h-3.5" />
@@ -115,7 +137,7 @@ export function PrivacyJobsTable({ jobs, isLoading, showActor = false }: Privacy
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => cancel.mutate(j.id)}
+                    onClick={() => handleCancel(j.id)}
                     disabled={cancel.isPending}
                     className="gap-1.5"
                   >

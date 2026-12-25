@@ -11,6 +11,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { getServiceClient } from '../supabase.js';
+import { likeLiteral } from '../utils/ilike.js';
 import { requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import {
   loadPlatformSupportSettings,
@@ -99,7 +100,7 @@ adminPlatformSupportRouter.get('/workspaces', async (req, res) => {
     let query = getServiceClient(serverConfigOf(req)).from('workspaces').select('id, name, slug').order('name').limit(20);
     if (search) {
       // `%` and `_` typed by the admin are literal characters, not wildcards.
-      const pattern = `%${search.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const pattern = `%${likeLiteral(search)}%`;
       query = query.or(`name.ilike.${pattern},slug.ilike.${pattern}`);
     }
     const { data, error } = await query;

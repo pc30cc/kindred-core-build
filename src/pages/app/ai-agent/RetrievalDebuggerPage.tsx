@@ -43,12 +43,12 @@ interface DebugRetrievalResult {
 const RECOMMENDATIONS = ['answer_possible', 'needs_clarification', 'handoff_likely', 'no_answer_likely'] as const;
 
 export default function RetrievalDebuggerPage() {
-  const { t } = useTranslation();
+  const { t, locale: panelLocale } = useTranslation();
   const labels = useTestRunLabels();
   const { workspace } = useActiveWorkspace();
   const [params] = useSearchParams();
   const [message, setMessage] = useState(params.get('message') || '');
-  const [locale, setLocale] = useState(params.get('locale') || 'en');
+  const [locale, setLocale] = useState(params.get('locale') || panelLocale);
   const [pageUrl, setPageUrl] = useState(params.get('pageUrl') || '');
   const [pagePath, setPagePath] = useState(params.get('pagePath') || '');
   const [pageTitle, setPageTitle] = useState(params.get('pageTitle') || '');
@@ -102,11 +102,11 @@ export default function RetrievalDebuggerPage() {
             placeholder={t('aiAgent.adv.retrievalDebug.form.messagePlaceholder')}
             rows={3}
           />
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input dir="ltr" aria-label={localePlaceholder} value={locale} onChange={(e) => setLocale(e.target.value)} placeholder={localePlaceholder} />
             <Input dir="ltr" aria-label={t('aiAgent.adv.retrievalDebug.form.pageUrl')} value={pageUrl} onChange={(e) => setPageUrl(e.target.value)} placeholder={t('aiAgent.adv.retrievalDebug.form.pageUrl')} />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input dir="ltr" aria-label={t('aiAgent.adv.retrievalDebug.form.pagePath')} value={pagePath} onChange={(e) => setPagePath(e.target.value)} placeholder={t('aiAgent.adv.retrievalDebug.form.pagePath')} />
             <Input dir="auto" aria-label={t('aiAgent.adv.retrievalDebug.form.pageTitle')} value={pageTitle} onChange={(e) => setPageTitle(e.target.value)} placeholder={t('aiAgent.adv.retrievalDebug.form.pageTitle')} />
           </div>

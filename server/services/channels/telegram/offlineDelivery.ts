@@ -6,6 +6,7 @@ import { hasPluginSecret } from '../../plugins/secrets.js';
 import { botProvider, isBotProvider } from '../../../../shared/channels/botProviders.js';
 import { resolveAvailability } from '../../widget/availability.js';
 import { anyCustomerAvailableOperator } from '../../widget/customerAvailability.js';
+import { patchConversationMetadata } from '../../conversationMetadata.js';
 import { enqueueProviderActions } from '../providerActions.js';
 import { getIntegrationForInstallation } from '../integrations.js';
 import { buildOfflineScreen } from './menu.js';
@@ -132,55 +133,48 @@ export async function maybeQueueTelegramOfflineScreen(
 
   const sb = getServiceClient(config);
   const cooldown = locked ? OFFLINE_LOCK_COOLDOWN_MS : OFFLINE_NOTICE_COOLDOWN_MS;
-  const claimId = crypto.randomUUID();
+  let chatId = '';
   let claimed = false;
 
   // Optimistic compare-and-swap: only one concurrent request can replace the
   // exact metadata snapshot it read. Retry when an unrelated metadata writer
   // wins; stop when another offline sender has already claimed the window.
   for (let attempt = 0; attempt < 3 && !claimed; attempt += 1) {
-    const { data } = await sb
+    const { data, error } = await sb
       .from('conversations')
       .select('metadata')
       .eq('id', args.conversationId)
       .eq('workspace_id', args.workspaceId)
       .maybeSingle();
+    if (error) console.warn('[telegram] offline screen: conversation read failed:', error.message);
     if (!data) return false;
     const metadata = (data as MetadataRow).metadata || {};
+    // Nowhere to send it: the window stays open for a send that can go out.
+    chatId = String(metadata.channel_chat_id ?? '');
+    if (!chatId) return false;
     const lastAt = Date.parse(String(metadata.telegram_offline_notice_at || '')) || 0;
     // Another concurrent path already owns this visitor-facing response.
     // Return true so callers suppress their plain-text channel fallback;
     // false would incorrectly mean "not handled" and create a duplicate job.
     if (Date.now() - lastAt < cooldown) return true;
 
-    const now = new Date().toISOString();
-    const nextMetadata = {
-      ...metadata,
-      telegram_offline_notice_at: now,
-      telegram_offline_notice_claim: claimId,
-    };
-    const { data: updated, error } = await sb
+    const { data: updated, error: claimError } = await sb
       .from('conversations')
-      .update({ metadata: nextMetadata })
+      .update({ metadata: { ...metadata, telegram_offline_notice_at: new Date().toISOString() } })
       .eq('id', args.conversationId)
       .eq('workspace_id', args.workspaceId)
-      // As JSON: an object reaches the database as "[object Object]", which it refuses.
+      // A filter's value is text: the document itself, which the database
+      // compares as jsonb. An object here would read "[object Object]".
       .eq('metadata', JSON.stringify(metadata))
       .select('id')
       .maybeSingle();
-    if (error) console.warn('[channels] the away screen could not be claimed:', error.message);
+    if (claimError) {
+      console.warn('[telegram] offline screen claim failed:', claimError.message);
+      return false;
+    }
     claimed = Boolean(updated);
   }
   if (!claimed) return false;
-
-  const metadataResult = await sb
-    .from('conversations')
-    .select('metadata')
-    .eq('id', args.conversationId)
-    .maybeSingle();
-  const conversationMetadata = (metadataResult.data as MetadataRow)?.metadata || {};
-  const chatId = String(conversationMetadata.channel_chat_id ?? '');
-  if (!chatId) return false;
 
   const queued = await enqueueProviderActions(config, {
     provider,
@@ -197,18 +191,9 @@ export async function maybeQueueTelegramOfflineScreen(
     }],
   });
 
+  // Not queued: the window is open again for the next message.
   if (!queued) {
-    await sb
-      .from('conversations')
-      .update({
-        metadata: {
-          ...conversationMetadata,
-          telegram_offline_notice_at: null,
-          telegram_offline_notice_claim: null,
-        },
-      })
-      .eq('id', args.conversationId)
-      .contains('metadata', { telegram_offline_notice_claim: claimId });
+    await patchConversationMetadata(config, args.conversationId, { telegram_offline_notice_at: null }, args.workspaceId);
   }
   return queued;
 }

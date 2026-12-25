@@ -15,23 +15,31 @@ import type {
   ServerRealtimePublisher,
 } from './types.js';
 
+/** The first endpoint and one stand-in. */
+const MAX_ENDPOINTS = 2;
+
 export class CentrifugoPublisher implements ServerRealtimePublisher {
   readonly vendor = 'centrifugo' as const;
 
-  constructor(private readonly driver: CentrifugoDriver) {}
+  /**
+   * `endpoints`: the cluster's API endpoints in order (apiEndpoints.ts), read
+   * at each publish so a node known to be down is not asked. The nodes share
+   * one broker, so any of them reaches every client.
+   */
+  constructor(private readonly endpoints: () => Promise<Array<Pick<CentrifugoDriver, 'publish'>>>) {}
 
   async publish(channel: string, envelope: ConversationEventEnvelope): Promise<PublishResult> {
     try {
-      const result = await this.driver.publish(
-        channel,
-        envelope as unknown as Record<string, unknown>,
-      );
-      if (!result.ok) {
-        return { ok: false, reason: result.error || 'centrifugo_publish_failed' };
+      let reason = 'centrifugo_not_configured';
+      for (const driver of (await this.endpoints()).slice(0, MAX_ENDPOINTS)) {
+        const result = await driver.publish(channel, envelope as unknown as Record<string, unknown>);
+        if (result.ok) return { ok: true };
+        reason = result.error || 'centrifugo_publish_failed';
+        if (!result.nodeDown) break;
       }
-      return { ok: true };
-    } catch (err: any) {
-      return { ok: false, reason: err?.message || 'centrifugo_publish_error' };
+      return { ok: false, reason };
+    } catch (err) {
+      return { ok: false, reason: (err as Error)?.message || 'centrifugo_publish_error' };
     }
   }
 }

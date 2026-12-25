@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 import {
+  SMART_LIMITS,
   smartRuleSchema,
   validateSmartRuleForPublish,
   type SmartRuleRow,
@@ -22,17 +23,31 @@ function rulesUrl(workspaceId: string, suffix = ''): string {
   return `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/smart-rules${suffix}`;
 }
 
-async function callApi(url: string, init?: RequestInit): Promise<any> {
+type SmartRuleStats = Record<
+  string,
+  { shown: number; opened: number; dismissed: number; cta: number; conversations: number }
+>;
+
+/** What the smart rule routes answer: each route fills its own part. */
+interface SmartRuleAnswer {
+  rule?: SmartRuleRow;
+  rules?: SmartRuleRow[];
+  stats?: SmartRuleStats;
+  error?: string;
+  issues?: unknown[];
+}
+
+async function callApi(url: string, init?: RequestInit): Promise<SmartRuleAnswer> {
   const res = await fetch(url, { credentials: 'include', ...init });
   const raw = await res.text();
-  let json: any = null;
+  let json: SmartRuleAnswer | null = null;
   try {
     json = raw ? JSON.parse(raw) : null;
   } catch {
     throw new Error(`Unexpected response (HTTP ${res.status}): ${raw.slice(0, 160)}`);
   }
   if (!res.ok) {
-    const err: any = new Error(json?.error || `Request failed: ${res.status}`);
+    const err: Error & { issues?: unknown[] } = new Error(json?.error || `Request failed: ${res.status}`);
     err.issues = json?.issues;
     throw err;
   }
@@ -73,10 +88,7 @@ export function useSmartRuleStats(workspaceId: string | undefined) {
     queryKey: ['widget-smart-rule-stats', workspaceId],
     queryFn: async () => {
       const json = await callApi(rulesUrl(workspaceId!, '/stats'));
-      return (json.stats || {}) as Record<
-        string,
-        { shown: number; opened: number; dismissed: number; cta: number; conversations: number }
-      >;
+      return json.stats || {};
     },
     enabled: !!workspaceId,
     staleTime: 60_000,
@@ -84,21 +96,24 @@ export function useSmartRuleStats(workspaceId: string | undefined) {
 }
 
 function stripDraft(draft: SmartRuleDraft) {
-  const { id, workspace_id, created_at, updated_at, published_at, ...rest } = draft as any;
+  const { id, workspace_id, created_at, updated_at, published_at, ...rest } = draft;
   return rest;
 }
+
+/** A failed save; `savedId` names the new rule when it was written and only its publishing failed. */
+export type SmartRuleSaveError = Error & { issues?: unknown[]; savedId?: string };
 
 export function useSaveSmartRule(workspaceId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (draft: SmartRuleDraft) => {
       if (!workspaceId) throw new Error('workspace_required');
-      const payload = stripDraft(draft);
-      const wantsPublish = payload.status === 'active';
-      // Draft writes never set the rule live directly — `active` is only
-      // reachable through the server-side publish endpoint below, which
-      // re-validates and owns published_version.
-      if (wantsPublish) payload.status = draft.id ? 'paused' : 'draft';
+      // Saving writes what the rule says, never whether visitors get it: a
+      // live rule goes on with its published version. Only the server's
+      // publish (it re-validates and owns published_version) and unpublish
+      // change that. A new rule starts as a draft.
+      const { status, ...payload } = stripDraft(draft);
+      const wantsPublish = status === 'active';
 
       const json = draft.id
         ? await callApi(rulesUrl(workspaceId, `/${encodeURIComponent(draft.id)}`), {
@@ -109,13 +124,20 @@ export function useSaveSmartRule(workspaceId: string | undefined) {
         : await callApi(rulesUrl(workspaceId), {
             method: 'POST',
             headers: JSON_HEADERS,
-            body: JSON.stringify(payload),
+            body: JSON.stringify({ ...payload, status: 'draft' }),
           });
       let saved = json.rule as SmartRuleRow;
-      if (wantsPublish) saved = await publishSmartRule(workspaceId, saved.id);
+      if (wantsPublish) {
+        const { id } = saved;
+        saved = await publishSmartRule(workspaceId, id).catch((err: SmartRuleSaveError) => {
+          err.savedId = id;
+          throw err;
+        });
+      }
       return saved;
     },
-    onSuccess: () => {
+    // After a failure too: what was written may be in, unpublished.
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ['widget-smart-rules', workspaceId] });
     },
   });
@@ -160,11 +182,11 @@ export function useDuplicateSmartRule(workspaceId: string | undefined) {
   return useMutation({
     mutationFn: async (rule: SmartRuleRow) => {
       if (!workspaceId) throw new Error('workspace_required');
-      const { id, workspace_id, created_at, updated_at, published_at, status, ...rest } = rule as any;
+      const { id, workspace_id, created_at, updated_at, published_at, status, ...rest } = rule;
       await callApi(rulesUrl(workspaceId), {
         method: 'POST',
         headers: JSON_HEADERS,
-        body: JSON.stringify({ ...rest, name: `${rule.name} (copy)`, status: 'draft' }),
+        body: JSON.stringify({ ...rest, name: `${Array.from(rule.name).slice(0, SMART_LIMITS.maxNameLength - 7).join('')} (copy)`, status: 'draft' }),
       });
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['widget-smart-rules', workspaceId] }),

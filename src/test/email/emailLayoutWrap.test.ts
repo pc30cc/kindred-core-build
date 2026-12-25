@@ -191,6 +191,20 @@ describe('the caller\'s closing line sits inside the designed footer', () => {
   });
 });
 
+describe('the caller\'s own words (addendum) end the mail\'s content', () => {
+  const addendum = { html: '<p>They left:</p><ul><li>a@b.example</li></ul>', text: 'They left:\n- a@b.example' };
+  it('inside the card, above the footer; in the derived text part and under a row\'s own', async () => {
+    await receipt({ addendum });
+    const { html, text } = sent();
+    expect(html.indexOf('a@b.example')).toBeGreaterThan(html.indexOf('View receipt'));
+    expect(html.indexOf('a@b.example')).toBeLessThan(html.indexOf('This is a service email'));
+    expect(text).toMatch(/View receipt[^]*They left:\s+[^]*a@b\.example[^]*This is a service email/);
+    db.templates[0].text_body = 'Receipt {receipt_number}';
+    await receipt({ addendum, footer: { html: '<p>F</p>', text: 'F' } });
+    expect(sent(1).text).toBe('Receipt R-7001\n\nThey left:\n- a@b.example\n\nF');
+  });
+});
+
 describe('a visitor\'s message keeps its lines', () => {
   it('in the HTML part (a <br>) and in the text part derived from it (a line break), as the offline notice sends it', async () => {
     // offline_message_received as 291 writes it: no text part of its own, the message in a quote.
@@ -369,6 +383,9 @@ describe('every compiled fallback wears the layout, as the row it stands in for 
     expect(html).toMatch(/^<!DOCTYPE html>/);
     expect(html).toContain('class="x-card x-ink x-line x-pad"');
     expect(html).toContain('this is a test message confirming your offline notification pipeline works.');
+    // The sample number is the edition's: none of Iran's abroad.
+    expect(html).toContain('447700900123');
+    expect(html).not.toContain('9121234567');
   });
 });
 

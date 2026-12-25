@@ -9,6 +9,7 @@
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { getCrawlLinks, getCrawlPages } from '../canonicalRepository.js';
+import { mustSucceed } from '../everyRow.js';
 import { runAllRules } from './checks.js';
 import type { RawIssue, RuleContext, SeoLinkForRules, SeoPageForRules, SeoSitemapForRules } from './types.js';
 
@@ -41,7 +42,7 @@ type LegacyPageRecord = {
   has_mixed_content: boolean;
   is_nofollow: boolean;
   discovered_via: SeoPageForRules['discoveredVia'];
-  incoming_internal_links_count: number;
+  incoming_internal_links_count: number | null;
   fetch_error: string;
   response_time_ms: number;
 };
@@ -85,7 +86,8 @@ async function fetchAllPages(config: ServerConfig, crawlId: string): Promise<(Se
         hasMixedContent: row.has_mixed_content,
         isNofollow: row.is_nofollow,
         discoveredVia: row.discovered_via,
-        incomingInternalLinksCount: row.incoming_internal_links_count,
+        depth: row.depth ?? null,
+        incomingInternalLinksCount: row.incoming_internal_links_count ?? null,
         fetchError: row.fetch_error,
         responseTimeMs: row.response_time_ms,
       });
@@ -102,6 +104,7 @@ async function fetchAllLinks(
   return edges.map((e) => ({
     sourceUrl: e.sourceUrl,
     targetUrl: e.targetUrl,
+    targetNormalizedUrl: e.targetNormalizedUrl,
     isExternal: e.isExternal,
     isBroken: e.isBroken,
     httpStatus: e.httpStatus,
@@ -109,12 +112,13 @@ async function fetchAllLinks(
 }
 
 async function fetchSitemaps(sb: ReturnType<typeof getServiceClient>, crawlId: string): Promise<SeoSitemapForRules[]> {
-  const { data } = await sb.from('seo_sitemaps').select('url, status, error_message').eq('crawl_id', crawlId);
+  const { data, error } = await sb.from('seo_sitemaps').select('url, status, error_message').eq('crawl_id', crawlId);
+  mustSucceed('seo_sitemaps', error);
   return ((data || []) as Record<string, unknown>[]).map((r) => ({ url: r.url as string, status: r.status as SeoSitemapForRules['status'], errorMessage: (r.error_message as string | null) ?? null }));
 }
 
 async function previousIssueTypes(sb: ReturnType<typeof getServiceClient>, workspaceId: string, websiteId: string, crawlId: string, crawlCreatedAt: string): Promise<Set<string>> {
-  const { data: prev } = await sb
+  const { data: prev, error } = await sb
     .from('seo_crawls')
     .select('id')
     .eq('workspace_id', workspaceId)
@@ -125,8 +129,10 @@ async function previousIssueTypes(sb: ReturnType<typeof getServiceClient>, works
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle();
+  mustSucceed('seo_crawls', error);
   if (!prev) return new Set();
-  const { data: issues } = await sb.from('seo_issues').select('issue_type').eq('crawl_id', (prev as { id: string }).id);
+  const { data: issues, error: issuesError } = await sb.from('seo_issues').select('issue_type').eq('crawl_id', (prev as { id: string }).id);
+  mustSucceed('seo_issues', issuesError);
   return new Set(((issues || []) as { issue_type: string }[]).map((i) => i.issue_type));
 }
 
@@ -138,7 +144,7 @@ export interface EvaluateResult {
 
 export async function evaluateAndPersistIssues(
   config: ServerConfig,
-  args: { crawlId: string; workspaceId: string; websiteId: string; crawlCreatedAt: string; sitemapSampleUrls: string[]; crawledButMissingFromSitemapCount: number; sitemapUrlsNotCrawledCount: number },
+  args: { crawlId: string; workspaceId: string; websiteId: string; crawlCreatedAt: string; sitemapSampleUrls: string[]; crawledButMissingFromSitemap: string[]; sitemapUrlsNotCrawledCount: number },
 ): Promise<EvaluateResult> {
   const sb = getServiceClient(config);
 
@@ -154,12 +160,16 @@ export async function evaluateAndPersistIssues(
     links,
     sitemaps,
     sitemapUrls: args.sitemapSampleUrls,
-    crawledButMissingFromSitemapCount: args.crawledButMissingFromSitemapCount,
+    crawledButMissingFromSitemap: args.crawledButMissingFromSitemap,
     sitemapUrlsNotCrawledCount: args.sitemapUrlsNotCrawledCount,
   };
 
   const rawIssues: RawIssue[] = runAllRules(ctx);
   const now = new Date().toISOString();
+
+  // What an earlier attempt at this crawl wrote is replaced, not added to.
+  const { error: clearError } = await sb.from('seo_issues').delete().eq('crawl_id', args.crawlId);
+  if (clearError) throw new Error(`seo_issues_clear_failed: ${clearError.message}`);
 
   for (const raw of rawIssues) {
     const status = prevTypes.has(raw.issueType) ? 'persistent' : 'new';
@@ -182,7 +192,8 @@ export async function evaluateAndPersistIssues(
       })
       .select('id')
       .single();
-    if (error || !inserted) continue;
+    // The score counts every issue, so the report has every one.
+    mustSucceed('seo_issues', error);
     const issueId = (inserted as { id: string }).id;
 
     // Canonical identity is authoritative; legacy page_id only survives when a
@@ -195,7 +206,8 @@ export async function evaluateAndPersistIssues(
       url,
     }));
     for (let i = 0; i < urlRows.length; i += ISSUE_PAGE_INSERT_CHUNK) {
-      await sb.from('seo_issue_pages').insert(urlRows.slice(i, i + ISSUE_PAGE_INSERT_CHUNK));
+      const { error: pagesError } = await sb.from('seo_issue_pages').insert(urlRows.slice(i, i + ISSUE_PAGE_INSERT_CHUNK));
+      mustSucceed('seo_issue_pages', pagesError);
     }
   }
 

@@ -22,7 +22,7 @@
  * bucket. Known consumers, all fixed to use this resolver:
  *   - server/routes/recordingPlayback.ts (ranged streaming playback)
  *   - server/routes/adminCalls.ts (admin ranged streaming playback)
- *   - server/routes/callCenter.ts (operator zip-archive export, x2)
+ *   - server/services/calls/recordingArchive.ts (operator zip-archive export)
  *   - server/services/recordings/retentionJanitor.ts (sole deletion path)
  *   - server/services/storage/legacyMigration/categories.ts (migration tool)
  *   - server/services/workspaceDeletion/worker.ts (workspace deletion)
@@ -50,8 +50,13 @@ export function mapLiveKitRecordingStorage(rs: LiveKitRecordingStorage): Storage
   };
 }
 
-/** Resolves the current LiveKit recording_storage config as a StorageConfig. Throws RecordingStorageNotConfigured if unset. */
+/**
+ * Resolves the current LiveKit recording_storage config as a StorageConfig.
+ * Throws RecordingStorageNotConfigured if unset, and another error when the
+ * settings could not be read: a file is never looked for, or taken as gone,
+ * on a guess.
+ */
 export async function resolveRecordingStorageConfig(config: ServerConfig): Promise<StorageConfig> {
-  const lk = await loadLiveKitConfig(config);
+  const lk = await loadLiveKitConfig(config, false, { strict: true });
   return mapLiveKitRecordingStorage(lk.recording_storage);
 }

@@ -16,7 +16,9 @@ import { Router, raw, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
+import { readBody } from '../middleware/bodyParsers.js';
 import { enforceModule } from '../middleware/featureGating.js';
+import { storageUploadAllowed } from '../services/billing/planStops.js';
 import {
   EmailInboxError,
   listThreads,
@@ -24,6 +26,7 @@ import {
   setThreadRead,
   setThreadStarred,
   stageComposeAttachment,
+  composeAttachmentName,
   composeReply,
   getAttachmentFile,
   listChanges,
@@ -42,7 +45,10 @@ export const emailInboxRouter = Router();
 const MAX_INLINE_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 const INLINE_KEY_PREFIX = 'inline:';
 
-// Every route below also answers to the workspace plan: the Email Inbox is the
+// The connected mailbox is an owner/admin section: every route below asks for
+// `manage`, as the panel and the apps show the section to nobody else.
+//
+// Every route also answers to the workspace plan: the Email Inbox is the
 // `email_inbox` module, and a plan without it gets a 403 here exactly as the
 // app hides the section.
 
@@ -99,7 +105,7 @@ emailInboxRouter.get('/:workspaceId/mailboxes', async (req, res) => {
   const { workspaceId } = req.params;
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -119,7 +125,7 @@ emailInboxRouter.get('/:workspaceId/folders', async (req, res) => {
   const { workspaceId } = req.params;
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -136,7 +142,7 @@ emailInboxRouter.get('/:workspaceId/threads', async (req, res) => {
   if (provider === null) return;
   const folder = folderOf(req, res);
   if (folder === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -161,11 +167,11 @@ emailInboxRouter.get('/:workspaceId/threads/:threadId', async (req, res) => {
   if (provider === null) return;
   const folder = folderOf(req, res);
   if (folder === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
-    const result = await getThread(serverConfigOf(req), workspaceId, threadId, provider, folder);
+    const result = await getThread(serverConfigOf(req), workspaceId, threadId, provider, folder, auth.userId);
     res.json(result);
   } catch (err) {
     sendEmailInboxError(res, err);
@@ -182,7 +188,7 @@ emailInboxRouter.get('/:workspaceId/changes', async (req, res) => {
   if (!since) return res.status(400).json({ error: 'invalid_since' });
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -200,7 +206,7 @@ emailInboxRouter.post('/:workspaceId/threads/:threadId/read', async (req, res) =
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -218,7 +224,7 @@ emailInboxRouter.post('/:workspaceId/threads/:threadId/star', async (req, res) =
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
@@ -228,6 +234,11 @@ emailInboxRouter.post('/:workspaceId/threads/:threadId/star', async (req, res) =
     sendEmailInboxError(res, err);
   }
 });
+
+/** A file's own type, when a header can carry it: a mail may name any type, or none. */
+function headerContentType(value: string): string {
+  return /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(value) ? value : 'application/octet-stream';
+}
 
 /**
  * GET /:workspaceId/attachments/:attachmentId/file — a received or sent
@@ -240,13 +251,13 @@ emailInboxRouter.get('/:workspaceId/attachments/:attachmentId/file', async (req,
   const { workspaceId, attachmentId } = req.params;
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   try {
     const file = await getAttachmentFile(serverConfigOf(req), workspaceId, attachmentId, provider);
     if (!file) return res.status(404).json({ error: 'attachment_not_found' });
-    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Type', headerContentType(file.contentType));
     res.setHeader('Content-Length', String(file.data.byteLength));
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
     res.setHeader('Cache-Control', 'private, max-age=300');
@@ -257,6 +268,8 @@ emailInboxRouter.get('/:workspaceId/attachments/:attachmentId/file', async (req,
   }
 });
 
+const stagedFileParser = raw({ type: '*/*', limit: '25mb' });
+
 /**
  * POST /:workspaceId/attachments?filename=&content_type= — raw bytes,
  * staged under a fresh storage key. The returned `storageKey` is passed back
@@ -264,13 +277,16 @@ emailInboxRouter.get('/:workspaceId/attachments/:attachmentId/file', async (req,
  * `email_attachments` row (that table's `message_id` is NOT NULL, so an
  * attachment cannot be persisted before the message it belongs to exists).
  */
-emailInboxRouter.post('/:workspaceId/attachments', raw({ type: '*/*', limit: '25mb' }), async (req, res) => {
+emailInboxRouter.post('/:workspaceId/attachments', async (req, res, next) => {
   const { workspaceId } = req.params;
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
+  // The file's bytes are read only now, for a caller who may stage one.
+  const unread = await readBody(stagedFileParser, req, res);
+  if (unread) return next(unread);
   try {
     const filename = typeof req.query.filename === 'string' ? req.query.filename : 'attachment';
     const contentType = typeof req.query.content_type === 'string' ? req.query.content_type : 'application/octet-stream';
@@ -281,15 +297,17 @@ emailInboxRouter.post('/:workspaceId/attachments', raw({ type: '*/*', limit: '25
     // return it with /send; nothing is written anywhere in between.
     if (await isLiveInbox(serverConfigOf(req), workspaceId, provider)) {
       if (bytes.byteLength > MAX_INLINE_ATTACHMENT_BYTES) return res.status(413).json({ error: 'attachments_too_large' });
-      const safeName = filename.replace(/[^\w.-]+/g, '_').slice(0, 150) || 'attachment';
       const inline: StagedAttachment = {
         storageKey: `${INLINE_KEY_PREFIX}${bytes.toString('base64')}`,
-        filename: safeName,
+        filename: composeAttachmentName(filename),
         contentType,
         sizeBytes: bytes.byteLength,
       };
       return res.json(inline);
     }
+    // A staged file counts toward storage_mb: over the plan's limit no new
+    // one is stored (simple billing phase 4; only while billing locks are on).
+    if (!(await storageUploadAllowed(serverConfigOf(req), workspaceId, res))) return;
     const staged = await stageComposeAttachment(serverConfigOf(req), workspaceId, filename, contentType, bytes);
     res.json(staged);
   } catch (err) {
@@ -303,7 +321,8 @@ const sendSchema = z.object({
   to: boundedArray(z.string().email(), 100, 1),
   cc: boundedArray(z.string().email(), 100).optional(),
   bcc: boundedArray(z.string().email(), 100).optional(),
-  subject: z.string().min(1).max(500),
+  // May be empty: a mail without a subject is a legal one, new or answered.
+  subject: z.string().max(500),
   text_body: z.string().min(1).max(200_000),
   html_body: z.string().max(500_000).nullable().optional(),
   attachments: boundedArray(z.object({
@@ -330,7 +349,7 @@ emailInboxRouter.post('/:workspaceId/send', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload', details: parsed.error.flatten() });
   const provider = mailboxOf(req, res);
   if (provider === null) return;
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
+  const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   if (!(await enforceModule(req, res, workspaceId, 'email_inbox'))) return;
   const config = serverConfigOf(req);

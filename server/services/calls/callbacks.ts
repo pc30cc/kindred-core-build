@@ -4,8 +4,9 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { resolvePublisher } from '../realtime/resolvePublisher.js';
+import { publishQueueEvent } from '../callCenter/realtime.js';
 import { notifyCallbackRequest } from '../push/index.js';
+import { toAsciiDigits } from '../phoneVerification/phone.js';
 
 export type CallbackChannel = 'audio' | 'video';
 export type CallbackStatus =
@@ -52,22 +53,15 @@ export interface CreateCallbackInput {
   scheduledFor?: string | null;
 }
 
-function channelName(workspaceId: string): string {
-  return `ws:${workspaceId}:queue`;
-}
-
-async function publishCallbackEvent(
-  config: ServerConfig,
-  workspaceId: string,
-  payload: Record<string, unknown>,
-): Promise<void> {
-  try {
-    const publisher = await resolvePublisher(config, workspaceId);
-    await publisher.publish(channelName(workspaceId), {
-      type: 'event',
-      payload: { kind: 'call_callback', ...payload },
-    } as Parameters<typeof publisher.publish>[1]);
-  } catch {/* best-effort */}
+/**
+ * A callback request as a member may read it: `metadata.ip_hash`, which the
+ * per-address limit counts on, stays on the server.
+ */
+export function callbackForPanel<T extends { metadata?: unknown }>(row: T): T {
+  const metadata = row.metadata;
+  if (!metadata || typeof metadata !== 'object' || !('ip_hash' in metadata)) return row;
+  const { ip_hash: _ipHash, ...rest } = metadata as Record<string, unknown>;
+  return { ...row, metadata: rest };
 }
 
 export async function createCallbackRequest(
@@ -103,7 +97,7 @@ export async function createCallbackRequest(
       conversation_id: input.conversationId ?? null,
       contact_id: input.contactId ?? null,
       visitor_session_id: input.visitorSessionId ?? null,
-      contact_phone: input.contactPhone ?? null,
+      contact_phone: input.contactPhone ? toAsciiDigits(input.contactPhone) : null,
       contact_email: input.contactEmail ?? null,
       notes: input.notes ?? null,
       metadata: input.metadata ?? {},
@@ -112,11 +106,7 @@ export async function createCallbackRequest(
     .select('*')
     .single();
   if (error || !data) throw new Error(error?.message || 'callback_create_failed');
-  await publishCallbackEvent(config, input.workspaceId, {
-    type: 'requested',
-    callback_id: data.id,
-    channel: input.channel,
-  });
+  await publishQueueEvent(config, input.workspaceId, 'callback_requested', { callback_id: data.id });
   const meta = (input.metadata ?? {}) as Record<string, unknown>;
   void notifyCallbackRequest(config, {
     workspaceId: input.workspaceId,
@@ -141,7 +131,7 @@ export async function listCallbacks(
   if (status === 'open') q = q.in('status', ['requested', 'scheduled', 'in_progress']);
   else if (status) q = q.eq('status', status);
   const { data } = await q;
-  return (data ?? []) as CallbackRequestRow[];
+  return ((data ?? []) as CallbackRequestRow[]).map(callbackForPanel);
 }
 
 export async function updateCallbackStatus(
@@ -169,12 +159,8 @@ export async function updateCallbackStatus(
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
-  await publishCallbackEvent(config, workspaceId, {
-    type: 'status_changed',
-    callback_id: callbackId,
-    status: next,
-  });
-  return data as CallbackRequestRow;
+  await publishQueueEvent(config, workspaceId, 'callback_changed', { callback_id: callbackId });
+  return callbackForPanel(data as CallbackRequestRow);
 }
 
 export async function getCallbackCounts(

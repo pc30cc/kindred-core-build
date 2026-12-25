@@ -57,7 +57,15 @@ function notify(session: AuthSession | null) {
   for (const l of listeners) l(session);
 }
 
-async function postJson(path: string, body: unknown): Promise<{ ok: boolean; status: number; json: any }> {
+/** What is read of an auth route's answer. */
+interface AuthAnswer {
+  error?: string;
+  passwordSetupRequired?: boolean;
+  sessionToken?: string;
+  user?: BackendUser | null;
+}
+
+async function postJson(path: string, body: unknown): Promise<{ ok: boolean; status: number; json: AuthAnswer }> {
   const res = await authFetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -90,14 +98,15 @@ export const selfHostedAuthProvider: AuthProvider = {
       // session; the server runs the identical security flow and returns the
       // opaque token in the body instead of a cookie.
       const native = isNativePlatform();
-      const { ok, json } = await postJson('/api/auth/login', {
+      const { ok, status, json } = await postJson('/api/auth/login', {
         email,
         password,
         ...(native ? { client: 'mobile' as const } : {}),
       });
       if (!ok) {
         const message = json?.error || 'Login failed';
-        const err = new Error(message) as Error & { passwordSetupRequired?: boolean };
+        const err: Error & { status?: number; passwordSetupRequired?: boolean } = new Error(message);
+        err.status = status;
         if (json?.passwordSetupRequired) err.passwordSetupRequired = true;
         return { session: null, error: err };
       }
@@ -126,7 +135,7 @@ export const selfHostedAuthProvider: AuthProvider = {
   async signOut() {
     let ok: boolean;
     let status: number;
-    let json: any;
+    let json: AuthAnswer;
     try {
       const res = await authFetch(`${API_BASE}/api/auth/logout`, { method: 'POST' });
       ok = res.ok;
@@ -149,19 +158,27 @@ export const selfHostedAuthProvider: AuthProvider = {
     return { error: null };
   },
 
+  // Null only when the server answered that nobody is signed in. A failure
+  // (no network, a restart, a rate limit) throws: it says nothing about the
+  // session, and AuthContext asks again. The stored token stays put.
   async getSession() {
+    // Native: make sure the Keychain token is loaded before the first
+    // authenticated request of the launch.
+    await hydrateMobileSession();
+    const res = await authFetch(`${API_BASE}/api/auth/session`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Session check failed (HTTP ${res.status})`);
+    const body = await res.json();
+    return mapSession(body?.user);
+  },
+
+  async currentUserId() {
     try {
-      // Native: make sure the Keychain token is loaded before the first
-      // authenticated request of the launch.
-      await hydrateMobileSession();
       const res = await authFetch(`${API_BASE}/api/auth/session`, { cache: 'no-store' });
-      // A transport/HTTP failure is NOT a logout: the stored token stays put
-      // and the next attempt (or a later app launch) can succeed.
-      if (!res.ok) return null;
+      if (!res.ok) return undefined;
       const body = await res.json();
-      return mapSession(body?.user);
+      return typeof body?.user?.id === 'string' ? body.user.id : null;
     } catch {
-      return null;
+      return undefined;
     }
   },
 

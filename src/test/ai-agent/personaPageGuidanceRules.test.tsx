@@ -10,7 +10,7 @@
  * their own calls, at once, never through the page's Save.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { I18nProvider } from '@/i18n';
 import en from '@/i18n/locales/en';
@@ -31,6 +31,7 @@ vi.mock('@/hooks/usePlatformRegion', async () => {
 });
 // The AI model card has its own tests (aiModelChoiceCard.test.tsx) and its own query.
 vi.mock('@/pages/app/ai-agent/persona/ModelChoiceSection', () => ({ ModelChoiceSection: () => null }));
+vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => false }));
 vi.mock('@/hooks/useAiAgent', async () => {
   const React = await import('react');
   const h = await import('./helpers/personaPage');
@@ -98,6 +99,39 @@ describe('default rules follow the dashboard language', () => {
         expect(text).not.toMatch(/[A-Za-z]/);
       }
     }
+  });
+});
+
+describe('the starter rules are offered only to a workspace known to have none', () => {
+  const RULE = { id: 'r-1', title: 'Offer a person', rule_type: 'tone', instruction: 'x', priority: 100, enabled: true };
+
+  it('a first read that fails offers to read again, not to add them', async () => {
+    api.listGuidance.mockRejectedValueOnce(new Error('bad gateway'));
+    const messages = renderIn('en');
+    expect(await screen.findByText(messages.aiAgent.guidance.loadFailed)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: messages.aiAgent.guidance.addDefaults })).toBeNull();
+    api.listGuidance.mockResolvedValueOnce({ items: [RULE] });
+    fireEvent.click(screen.getByRole('button', { name: messages.common.retry }));
+    expect(await screen.findByText(RULE.title)).toBeInTheDocument();
+  });
+
+  it('two clicks at once add them once', async () => {
+    const messages = renderIn('en');
+    const add = await screen.findByRole('button', { name: messages.aiAgent.guidance.addDefaults });
+    act(() => { add.click(); add.click(); });
+    await waitFor(() => expect(api.listGuidance).toHaveBeenCalledTimes(2));
+    expect(api.createGuidance).toHaveBeenCalledTimes(5);
+  });
+
+  it('when adding them stops half way, the list shows the ones added and they are not offered again', async () => {
+    const messages = renderIn('en');
+    const add = await screen.findByRole('button', { name: messages.aiAgent.guidance.addDefaults });
+    api.createGuidance.mockResolvedValueOnce({ item: {} }).mockRejectedValueOnce(new Error('bad gateway'));
+    api.listGuidance.mockResolvedValueOnce({ items: [RULE] });
+    fireEvent.click(add);
+    expect(await screen.findByText(RULE.title)).toBeInTheDocument();
+    expect(api.createGuidance).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: messages.aiAgent.guidance.addDefaults })).toBeNull();
   });
 });
 

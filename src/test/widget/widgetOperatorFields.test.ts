@@ -7,7 +7,9 @@
  *    the whole list and the cached workspace snapshot's availability (no
  *    query per row);
  *  - GET /history: `assigned_operator` ({ name, avatar, online } or null);
- *  - both only on request (`operator=1`, which runtime.js sends for a
+ *  - GET /history and /poll: `with_team`, whether the team has the chat (the
+ *    AI's "thinking" row waits for nothing there);
+ *  - the operator's fields only on request (`operator=1`, which runtime.js sends for a
  *    renderer that draws who answers): without it (the default template)
  *    the routes read and answer exactly what they did before, with no
  *    profile read and no workspace snapshot lookup of their own;
@@ -32,12 +34,14 @@ const db = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   reads: [] as Array<{ table: string; select: string }>,
   failInsert: null as null | { code: string; message: string },
+  /** The table whose list reads fail. */
+  failRead: null as null | string,
 }));
 
 /** The fake's query chain: every PostgREST-style call returns the chain. */
 interface FakeQuery {
   [method: string]: unknown;
-  then: <T>(resolve: (r: { data: Row[]; error: null }) => T) => Promise<T>;
+  then: <T>(resolve: (r: { data: Row[] | null; error: null | { message: string } }) => T) => Promise<T>;
 }
 
 function builder(table: string): FakeQuery {
@@ -63,7 +67,9 @@ function builder(table: string): FakeQuery {
       return u;
     },
     insert: async () => ({ error: db.failInsert }),
-    then: (resolve) => Promise.resolve({ data: rows(), error: null as null }).then(resolve),
+    then: (resolve) => Promise.resolve(db.failRead === table
+      ? { data: null, error: { message: 'statement timeout' } }
+      : { data: rows(), error: null }).then(resolve),
   };
   return b;
 }
@@ -82,6 +88,7 @@ vi.mock('../../../server/services/widget/security.js', async (importOriginal) =>
   widgetRateLimit: () => (_req: unknown, _res: unknown, next: Next) => next(),
   resolveWorkspaceId: (_req: unknown, _res: unknown, wsId: string) => wsId || WS,
   verifyConversationOwnership: async (_c: unknown, conversationId: string) => {
+    if (db.failRead === 'conversations') return { valid: false, conversation: null, failed: true };
     const conv = (db.tables.conversations || []).find((c) => c.id === conversationId);
     return conv ? { valid: true, conversation: conv } : { valid: false, conversation: null };
   },
@@ -150,6 +157,7 @@ function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Ans
 beforeEach(() => {
   db.reads.length = 0;
   db.failInsert = null;
+  db.failRead = null;
   db.tables = {
     visitor_sessions: [{ id: '99999999-9999-4999-8999-999999999999', workspace_id: WS, visitor_id: 'visitor-1' }],
     contacts: [],
@@ -225,10 +233,59 @@ describe('GET /api/widget/history — assigned_operator', () => {
     ];
     const res = await call('GET', `/api/widget/history?workspace_id=${WS}&conversation_id=c-online`);
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body)).toEqual(['messages']);
+    // (That the team has the chat comes from the row already read.)
+    expect(Object.keys(res.body)).toEqual(['messages', 'with_team']);
+    expect(res.body.with_team).toBe(true);
     // The thread's own sender lookup only: one profile read, no snapshot.
     expect(db.reads.map((r) => r.table)).toEqual(['conversation_messages', 'profiles']);
     expect((res.body.messages as Array<Record<string, unknown>>)[0]).toMatchObject({ sender_name: 'سارا' });
+  });
+});
+
+describe('GET /api/widget/history and /poll — with_team', () => {
+  it.each([
+    ['assigned to somebody', { assigned_to: OP_AWAY }, true],
+    ['handed over, nobody has it yet', { assigned_to: null, metadata: { ai_state: 'needs_human' } }, true],
+    ['taken over from the AI', { assigned_to: null, metadata: { ai_state: 'human_active' } }, true],
+    ['the AI has it', { assigned_to: null, metadata: { ai_state: 'ai_managed' } }, false],
+    ['nobody has it', { assigned_to: null, metadata: {} }, false],
+  ])('%s', async (_what, chat, expected) => {
+    const row = db.tables.conversations.find((c) => c.id === 'c-none')!;
+    Object.assign(row, chat, { metadata: { ...(row.metadata as object || {}), ...(chat as Row).metadata as object } });
+    for (const path of ['history', 'poll']) {
+      const res = await call('GET', `/api/widget/${path}?workspace_id=${WS}&conversation_id=c-none`);
+      expect(res.status, path).toBe(200);
+      expect(res.body.with_team, path).toBe(expected);
+    }
+  });
+});
+
+describe('GET /api/widget/history — a read that failed', () => {
+  it('is an error, never an empty conversation', async () => {
+    for (const table of ['conversation_messages', 'conversations']) {
+      db.failRead = table;
+      const res = await call('GET', `/api/widget/history?workspace_id=${WS}&conversation_id=c-online`);
+      expect(res.status, table).toBe(500);
+      expect(res.body.messages).toBeUndefined();
+    }
+  });
+
+  it('and a conversation that is not the visitor\'s is refused as before', async () => {
+    const res = await call('GET', `/api/widget/history?workspace_id=${WS}&conversation_id=c-other`);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('CONVERSATION_ACCESS_DENIED');
+  });
+});
+
+describe('GET /api/widget/poll — a read that failed', () => {
+  it('is an error, never another conversation\'s answer nor an empty one', async () => {
+    for (const table of ['conversations', 'conversation_messages']) {
+      db.failRead = table;
+      const res = await call('GET', `/api/widget/poll?workspace_id=${WS}&conversation_id=c-online`);
+      expect(res.status, table).toBe(500);
+      expect(res.body.conversation_id).toBeUndefined();
+      expect(res.body.messages).toBeUndefined();
+    }
   });
 });
 

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * P0 — ACTUAL loader.js public-API behavioral tests.
  *
@@ -13,6 +14,8 @@
  *   - onOpen/onClose fire exactly once per real state transition
  *   - getState()/isOpen() callbacks receive the correct state before/after
  *     open()/close()/show()/hide()
+ *   - close()/hide() while the runtime is loading cancel the open it was
+ *     loading for; hide() hides the launcher's text card with the launcher
  *   - a second loader injection is a no-op (no duplicate listeners)
  *
  * @vitest-environment jsdom
@@ -98,7 +101,7 @@ interface Harness {
 /** Boots loader.js in the current jsdom window and waits for it to reach
  *  the "ready" (bootstrapped, config loaded, placeholder widgetApi live)
  *  state. */
-async function bootLoader(): Promise<void> {
+async function bootLoader(config: Record<string, unknown> = {}): Promise<void> {
   (window as any).__gs_id = 'ws-test';
   (window as any).__gs_api_base = 'https://api.test';
 
@@ -107,11 +110,11 @@ async function bootLoader(): Promise<void> {
   (window as any).fetch = vi.fn((url: string) => {
     const u = String(url);
     if (u.includes('/api/widget/bootstrap')) return Promise.resolve(jsonResponse(BOOTSTRAP_RESPONSE));
-    if (u.includes('/api/widget/config')) return Promise.resolve(jsonResponse(CONFIG_RESPONSE));
+    if (u.includes('/api/widget/config')) return Promise.resolve(jsonResponse({ ...CONFIG_RESPONSE, ...config }));
     return Promise.resolve(jsonResponse({}));
   });
 
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
+   
   new Function(LOADER_SRC).call(window);
   await flush();
 }
@@ -217,6 +220,48 @@ describe('loader.js public API — window.__gs queue + widgetApi', () => {
     expect(states[5].visible).toBe(true);
   });
 
+  /** A page of its own, ready, whose chat runtime loads when it is asked for. */
+  async function freshPage(config?: Record<string, unknown>) {
+    document.body.innerHTML = '';
+    for (const key of Object.keys(window)) if (key.indexOf('__gs') === 0) delete (window as unknown as Record<string, unknown>)[key];
+    vi.restoreAllMocks();
+    await bootLoader(config);
+    const runtime = installFakeRuntime();
+    const gs = (window as unknown as { __gs: { push: (c: unknown[]) => void } }).__gs;
+    return { runtime, push: (...c: unknown[]) => gs.push(c), state: () => new Promise((res) => gs.push(['getState', res])) };
+  }
+
+  it('close and hide while the chat is still loading: it ends mounted and closed; the last command wins', async () => {
+    for (const command of ['close', 'hide']) {
+      const page = await freshPage();
+      page.push('open');
+      page.push(command);
+      await flush();
+      await flush();
+      expect((window as unknown as { __gs_runtime: { init: unknown } }).__gs_runtime.init, command).toHaveBeenCalledTimes(1);
+      expect(page.runtime.open, command).not.toHaveBeenCalled();
+      expect(await page.state(), command).toEqual({ ready: true, open: false, visible: command === 'close', unread: 0 });
+    }
+
+    const page = await freshPage();
+    for (const command of ['open', 'close', 'open']) page.push(command);
+    await flush();
+    await flush();
+    expect(page.runtime.open).toHaveBeenCalledTimes(1);
+    expect(await page.state()).toMatchObject({ open: true });
+  });
+
+  it('hide takes the launcher\'s text card with it, show brings both back', async () => {
+    const page = await freshPage({ fab: { label: 'Chat with us', subLabel: 'We answer now' } });
+    const root = document.querySelector('gs-widget')!.shadowRoot!;
+    const shown = () => ['.launcher', '.gs-fab-label'].map((sel) => root.querySelector<HTMLElement>(sel)!.style.display !== 'none');
+    expect(shown()).toEqual([true, true]);
+    page.push('hide');
+    expect(shown()).toEqual([false, false]);
+    page.push('show');
+    expect(shown()).toEqual([true, true]);
+  });
+
   it('onOpen/onClose fire exactly once per real transition, never on no-ops', async () => {
     await bootLoader();
     const runtime = installFakeRuntime();
@@ -244,6 +289,33 @@ describe('loader.js public API — window.__gs queue + widgetApi', () => {
     expect(runtime.close).toHaveBeenCalled();
   });
 
+  it('an open of the runtime\'s own (an operator\'s first message) is an open like any other', async () => {
+    await bootLoader();
+    const runtime = installFakeRuntime();
+    const w = window as unknown as {
+      __gs: { push: (cmd: unknown[]) => void };
+      __gs_runtime: { init: { mock: { calls: Array<[unknown, { onOpenState: () => void; launcher: HTMLElement }]> } } };
+    };
+    let opens = 0;
+    w.__gs.push(['onOpen', () => { opens++; }]);
+    w.__gs.push(['open']);
+    await flush();
+    w.__gs.push(['close']);
+    await flush();
+    expect(opens).toBe(1);
+
+    const shell = w.__gs_runtime.init.mock.calls[0][1];
+    runtime._open = true;
+    shell.onOpenState();
+    expect(opens).toBe(2);
+    expect(shell.launcher.classList.contains('open')).toBe(true);
+    const state = await new Promise<{ open: boolean }>((res) => w.__gs.push(['getState', res]));
+    expect(state.open).toBe(true);
+    // Told again with nothing changed: no second event.
+    shell.onOpenState();
+    expect(opens).toBe(2);
+  });
+
   it('duplicate loader injection is a no-op and does not duplicate listeners', async () => {
     await bootLoader();
     const shellsAfterFirst = document.querySelectorAll('gs-widget').length;
@@ -255,7 +327,7 @@ describe('loader.js public API — window.__gs queue + widgetApi', () => {
 
     // Second injection: loader.js re-executed (e.g. a second <script> tag,
     // or an SPA re-mounting it). window.__gs_loaded guards this.
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+     
     new Function(LOADER_SRC).call(window);
     await flush();
 

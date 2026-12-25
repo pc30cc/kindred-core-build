@@ -30,10 +30,10 @@ import { resolveBrandAssets } from '../platformBrandAssets.js';
 import type { Edition } from '../../../shared/edition.js';
 import { IRAN_BRAND, brandContactFromDomains } from '../../../shared/brand.js';
 import { parseEmailAddress } from '../../../shared/emailProviders.js';
+import { decodeEntities } from '../../../shared/markupScan.js';
 import {
   baseLocale,
   contentProblems,
-  decodeEntities,
   documentBody,
   isWholeDocument,
   lastBodyClose,
@@ -168,6 +168,13 @@ export interface EmailRequest {
    * puts in it; `text` goes at the end of the text part.
    */
   footer?: { html: string; text: string };
+  /**
+   * Words of this one mail that its template has no place for, added in code
+   * at the end of the content (the offline summary's contact details), in the
+   * mail's language. The caller escapes what it puts in `html`; `text` goes
+   * at the end of a text part the row has of its own.
+   */
+  addendum?: { html: string; text: string };
 }
 
 /**
@@ -294,9 +301,10 @@ function listUnsubscribeHeaders(value: EmailRequest['listUnsubscribe']): Record<
 }
 
 /**
- * The caller's closing line (EmailRequest.footer) under the text of a row
- * that is a whole document of its own (the layout gives it a place in its
- * footer instead). A mail with no HTML part gets none from it: its text part
+ * The caller's words (EmailRequest.addendum) at the end of a mail's own, and
+ * its closing line (EmailRequest.footer) under the text of a row that is a
+ * whole document of its own (the layout gives it a place in its footer
+ * instead). A mail with no HTML part gets none from it: its text part
  * carries the line.
  */
 function withFooter(html: string, text: string, footer: EmailRequest['footer']): { html: string; text: string } {
@@ -477,16 +485,18 @@ export async function resolveEmailScope(
 /**
  * Resolve email template by slug, within ONE edition, trying each locale in
  * order (see resolveEmailScope). Templates are always global
- * (workspace_id IS NULL). Never falls back to the other edition.
+ * (workspace_id IS NULL). Never falls back to the other edition. A read that
+ * failed is `unreadable`, not a missing row: the answer is not known, so no
+ * other language stands in for it.
  */
 async function resolveTemplate(
   supabase: SupabaseClient,
   edition: Edition,
   slug: string,
   locales: string[],
-): Promise<{ subject: string; html_body: string; text_body: string | null; locale: string } | null> {
+): Promise<{ subject: string; html_body: string; text_body: string | null; locale: string } | 'unreadable' | null> {
   for (const locale of locales) {
-    const { data: template } = await supabase
+    const { data: template, error } = await supabase
       .from('email_templates')
       .select('subject, html_body, text_body')
       .is('workspace_id', null)
@@ -495,6 +505,10 @@ async function resolveTemplate(
       .eq('locale', locale)
       .eq('is_active', true)
       .maybeSingle();
+    if (error) {
+      console.warn(`[email] template ${slug} (${edition}, ${locale}) could not be read: ${error.message}`);
+      return 'unreadable';
+    }
     if (template) return { ...(template as { subject: string; html_body: string; text_body: string | null }), locale };
   }
   return null;
@@ -690,6 +704,7 @@ interface PreparedMessage {
 type Prepared =
   | { status: 'ok'; message: PreparedMessage }
   | { status: 'missing' }
+  | { status: 'unreadable' }
   | { status: 'edition_unavailable' };
 
 /** The core's own values, under the caller's: {brand}, {year} and {support_email}. */
@@ -709,7 +724,9 @@ function coreData(edition: Edition, locale: string, basics: BrandBasics): Record
  *
  * With no edition, nothing is sent (a transient failure, retried): which
  * brand's text and which brand's layout cannot be told, and a guess could
- * put one brand's logo on the other's mail.
+ * put one brand's logo on the other's mail. A template that could not be
+ * read is a transient failure too, unless the caller brought its own text: a
+ * code its person waits for goes out with that.
  */
 async function prepareMessage(
   config: ServerConfig,
@@ -728,10 +745,11 @@ async function prepareMessage(
 ): Promise<Prepared> {
   const scope = await resolveEmailScope(config, input.locale);
   if (!scope) return { status: 'edition_unavailable' };
-  const tpl = input.template
+  const row = input.template
     ? { ...input.template, locale: baseLocale(input.template.locale) }
     : input.templateSlug ? await resolveTemplate(supabase, scope.edition, input.templateSlug, scope.locales) : null;
-  if (!tpl && !input.subject && !input.html) return { status: 'missing' };
+  const tpl = row === 'unreadable' ? null : row;
+  if (!tpl && !input.subject && !input.html) return { status: row === 'unreadable' ? 'unreadable' : 'missing' };
   // The caller's own text is in the language it asked for, when that is one
   // the platform writes; the row is in its own.
   const asked = baseLocale(input.locale);
@@ -805,9 +823,9 @@ function logContentProblems(message: PreparedMessage, content: string, brand: Em
 async function composeMessage(
   config: ServerConfig,
   message: PreparedMessage,
-  opts: { category: EmailCategory; footer?: EmailRequest['footer']; scheme?: 'auto' | 'light' | 'dark'; check?: boolean },
+  opts: { category: EmailCategory; footer?: EmailRequest['footer']; addendum?: EmailRequest['addendum']; scheme?: 'auto' | 'light' | 'dark'; check?: boolean },
 ): Promise<{ html: string; text: string }> {
-  const { html, text } = message;
+  const { html, text } = withFooter(message.html, message.text, opts.addendum);
   if (message.fromRow && isWholeDocument(html)) {
     const out = withFooter(sendableDocument(html), text, opts.footer);
     return { html: out.html, text: out.text.trim() ? out.text : htmlToText(out.html) };
@@ -942,7 +960,8 @@ interface Delivery {
  *      held it back) is not mailed.
  *   3. The platform's provider (no provider: `stub`, as callers expect).
  *   4. The running edition's template, filled in (or the caller's own text
- *      when the row is missing); no edition, no mail (prepareMessage).
+ *      when the row is missing or cannot be read); no edition, no mail
+ *      (prepareMessage).
  *   5. The provider must be able to send: an adapter for its name, its
  *      required fields, a valid from_email (the same reading as readiness).
  *   6. The layout around it, with the brand as it is now (composeMessage):
@@ -975,6 +994,7 @@ async function deliver(
     category: EmailCategory;
     listUnsubscribe?: EmailRequest['listUnsubscribe'];
     footer?: EmailRequest['footer'];
+    addendum?: EmailRequest['addendum'];
     providerConfigKey?: string;
   },
 ): Promise<Delivery> {
@@ -1017,6 +1037,13 @@ async function deliver(
       providerName,
     };
   }
+  if (prepared.status === 'unreadable') {
+    return {
+      result: emailFailure(providerName, 'provider_error', 'the email template could not be read; try again', { permanent: false }),
+      subject,
+      providerName,
+    };
+  }
   if (prepared.status === 'missing') {
     return {
       result: input.templateSlug
@@ -1054,7 +1081,7 @@ async function deliver(
   // edited, or one language's row) is not checked here: its problems would
   // be logged under the stored row's name, and use up that row's one line
   // until a restart. The Super Admin sees them in the preview.
-  const { html, text } = await composeMessage(config, ready, { category: input.category, footer: input.footer, check: !input.template });
+  const { html, text } = await composeMessage(config, ready, { category: input.category, footer: input.footer, addendum: input.addendum, check: !input.template });
   const replyTo = parseEmailAddress(effective.config.reply_to);
   const message: OutboundMessage = {
     from: resolveFromAddress(effective, ready.basics.name),
@@ -1144,6 +1171,7 @@ export async function sendEmail(
     category,
     listUnsubscribe: request.listUnsubscribe,
     footer: request.footer,
+    addendum: request.addendum,
     providerConfigKey: request.providerConfigKey,
   });
 

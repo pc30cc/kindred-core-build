@@ -13,6 +13,8 @@
  * no parallel dark variants to keep in sync.
  */
 import * as React from 'react';
+import { Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 /** Semantic status vocabulary shared by every call-center surface. */
@@ -120,7 +122,7 @@ export function SectionHeading({
             </span>
           )}
         </div>
-        {hint && <p data-cc-heading-hint className={cn(fit, 'mt-0.5 text-[11px] text-muted-foreground')}>{hint}</p>}
+        {hint && <p data-cc-heading-hint className="mt-0.5 min-w-0 break-words text-[11px] text-muted-foreground">{hint}</p>}
       </div>
       {action && <div className="ms-auto flex shrink-0 items-center gap-1.5">{action}</div>}
     </div>
@@ -167,7 +169,7 @@ export function MetricTile({
     >
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <div data-metric-label className="truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+          <div data-metric-label className="line-clamp-2 text-[11px] font-medium leading-tight text-muted-foreground">
             {label}
           </div>
           <div data-metric-value className={cn('mt-1 font-semibold leading-none tabular-nums', valueSize, TONE_TEXT[tone])}>
@@ -208,7 +210,7 @@ export function StatusChip({
       )}
     >
       {dot && <LiveDot tone={tone} pulse={pulse} />}
-      {Icon && <Icon className={cn('h-3 w-3', pulse && 'animate-pulse')} />}
+      {Icon && <Icon className={cn('h-3 w-3 shrink-0', pulse && 'animate-pulse')} />}
       {children}
     </span>
   );
@@ -265,6 +267,35 @@ export function EmptyState({
       <p className="text-sm font-medium">{title}</p>
       {hint && <p className="mt-1 max-w-xs text-xs text-muted-foreground">{hint}</p>}
       {action && <div className="mt-4 flex flex-wrap items-center justify-center gap-2">{action}</div>}
+    </div>
+  );
+}
+
+/**
+ * The end of a list read page by page: how much of it is on screen and the way
+ * to the rest. Nothing once the whole list is loaded.
+ */
+export function LoadMoreRow({
+  hasMore,
+  loading,
+  onLoadMore,
+  note,
+  label,
+}: {
+  hasMore: boolean;
+  loading: boolean;
+  onLoadMore: () => void;
+  note: React.ReactNode;
+  label: React.ReactNode;
+}) {
+  if (!hasMore) return null;
+  return (
+    <div className="flex flex-col items-center gap-2 py-2">
+      <p className="text-xs text-muted-foreground">{note}</p>
+      <Button size="sm" variant="outline" onClick={onLoadMore} disabled={loading}>
+        {loading && <Loader2 className="me-1.5 h-3.5 w-3.5 animate-spin" />}
+        {label}
+      </Button>
     </div>
   );
 }

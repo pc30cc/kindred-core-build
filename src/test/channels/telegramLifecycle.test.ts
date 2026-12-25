@@ -52,6 +52,8 @@ vi.mock('../../../server/services/channels/operations.js', async (importOriginal
         error_message: null,
       } as ProviderOperation;
       ops.set(operation.id, operation);
+      // Like the real one: the credential is staged once the operation exists.
+      await input.staging?.stage();
       return operation;
     },
     getOperation: async (_config: unknown, id: string) => ops.get(id) ?? null,
@@ -157,7 +159,7 @@ async function runWorkerConnect(
   }
 
   const outcome = await setup.applyConnectSuccess(config, ops.get(operation.id), {
-    botId: Number(botId),
+    botId,
     username: `bot${botId}`,
     firstName: `Bot ${botId}`,
     webhookUrl: preflight.webhookUrl,

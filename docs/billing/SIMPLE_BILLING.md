@@ -73,7 +73,8 @@ below).
 ## Upgrade (immediate, no day counting)
 
 - Monthly plan: pay `new price - old price`.
-- Yearly plan: pay `(new yearly - old yearly) × remaining whole months / 12`.
+- Yearly plan: pay `(new yearly - old yearly) × remaining whole months / 12`,
+  for at least one month: the period's last, started month counts as one.
 - The AI credit difference is added at once; the due date does not move.
 - With fewer than 7 days left the page also offers "upgrade from next period".
 - Multi Region with a saved card: the difference (VAT on top) is charged to
@@ -137,8 +138,9 @@ Fixed packs bought with one click from the balance.
 
 ## Background work
 
-One job: due periods every 5 minutes; reminders, AI credit, trials,
-retention deletion and pruning of stale payment attempts hourly. Replaces
+One job: due periods, saved cards and open checkouts every 5 minutes;
+reminders, AI credit, trials, retention deletion and pruning of stale payment
+attempts hourly. Replaces
 billing v2's 5-minute ticker (see "The hourly job" below).
 
 ## Phases
@@ -219,6 +221,17 @@ templates.
   account currency, and able to confirm a payment (a `verifyPayment` or a
   signed webhook that carries our payment id).
 
+### Who reads the account
+
+The account's money and papers are for the workspace's owner and admins (and
+platform admins), as the billing page is: the balance, a prepayment, the
+billing profile, the history, receipts and payments, the saved card, the
+gateways. Any other member gets 403 on `ledger`, `receipts/:id` and
+`payments/:id`; `GET /account/:ws` (`can_manage: false`) and `quote` answer
+them the plan and its prices, with a balance of 0, no prepaid amount and an
+empty billing profile. The AI credit (`GET /account/:ws/ai`) stays readable by
+every member: the knowledge base shows it.
+
 ### Plans: buy, renew, upgrade, change (phase 3a, migration 261)
 
 Each rule is one SQL function (service_role only), one transaction, keyed so
@@ -228,7 +241,9 @@ that a retry does nothing twice; a replayed key must be the same charge
 which also writes `plan_change_log`. Super Admin plan assignments still
 write it directly; right after one (assign, revoke, grant) a prepayment for
 the old period's next one returns to the balance and a scheduled change is
-dropped (`billing_account_admin_replaced`), whatever the new end date. A
+dropped (`billing_account_admin_replaced`), whatever the new end date, and
+what is left of the replaced period's monthly AI credit ends (446, "AI
+credit" below). A
 prepayment made for a period replaced in any other way returns as soon as
 the page, a quote, a checkout or a billing action sees it
 (`billing_account_release_stale_prepaid`). Billing v2's customer endpoints
@@ -273,13 +288,17 @@ price, balance or period moved meanwhile the server answers 409
   first.
 - **Upgrade** (`billing_account_upgrade`): at once, same interval, same due
   date. Monthly: the price difference. Yearly: the difference x whole months
-  left / 12 (`billing_account_upgrade_cost`). The month's AI credit
+  left / 12, at least one (`billing_account_upgrade_cost`). The month's AI credit
   difference is granted under its own source (after the month of the old
-  plan, so it is never added on top of the new plan's full allowance). A
-  window longer than one interval (a Super Admin grant) pays the monthly
-  difference for each whole month left. A scheduled plan change is dropped;
-  a prepaid next period stays paid at the new plan's price (the difference
-  is taken with the upgrade, or returned first when it costs less).
+  plan, so it is never added on top of the new plan's full allowance). Since
+  311 this also holds when the old plan has no AI credit: the upgrade gives
+  the month the new plan's whole credit and the hourly job adds nothing to
+  it, and however many upgrades a month sees, its credit adds up to the last
+  plan's at most (or to what it already had). A window longer than one
+  interval (a Super Admin grant) pays the monthly difference for each whole
+  month left. A scheduled plan change is dropped; a prepaid next period
+  stays paid at the new plan's price (the difference is taken with the
+  upgrade, or returned first when it costs less).
 - **Change at the period end** (`billing_account_schedule_change`):
   downgrade, Free, monthly <-> yearly, or a higher plan "from the next
   period" (offered when fewer than 7 days are left). Choosing the current
@@ -313,10 +332,14 @@ price, balance or period moved meanwhile the server answers 409
   active yet) does not count; every attempt, refused ones included, stops at
   200 an hour (a loop would get the merchant blocked for too many requests).
   Platform admins are not limited. A gateway's refusal answers 424
-  `CHECKOUT_PROVIDER_ERROR` with the gateway's reason, never 502: Cloudflare
-  replaces an origin's 502 or 504 with its own page, and the customer then
-  read "something went wrong" instead of the reason (the same holds for
-  `CARD_PROVIDER_ERROR` and the card-to-card receipt errors).
+  `CHECKOUT_PROVIDER_ERROR`, never 502: Cloudflare replaces an origin's 502
+  or 504 with its own page (the same holds for `CARD_PROVIDER_ERROR` and the
+  card-to-card receipt errors). The gateway's own words are in the log, on
+  the payment (`failure_reason`, `checkout_failed: …`: Super Admin → Finance)
+  and in the answer to a platform admin; a customer reads a plain sentence.
+  What the payer reads on the gateway's page is the brand's name and the
+  purpose in the workspace's language (`checkoutDescription.ts`), never an id;
+  a card setup names the plan, since Paddle names every renewal after it.
 - **AI credit**: each month of a period (and of a trial) gets the plan's
   monthly allowance once (`billing_account_grant_month`, cycle id
   `cycle:account:<month start>`, expiring at that month's end). The amount
@@ -325,13 +348,21 @@ price, balance or period moved meanwhile the server answers 409
   (migration 271 wrote every plan's granted amount into `ai_allowance.IRR`
   and removed the legacy `ai_credits_per_month`, so each plan has one
   monthly AI credit; every screen shows that number, as money in the
-  account currency where a rate exists). A
+  account currency where a rate exists). It is 0 or more in both places:
+  `-1` does not mean unlimited here and is refused. A
   month another path already funded is not funded again: billing v2's own
   cycle, or the old calendar grant (`YYYY-MM`) made in that month of the
   same period. Granting a month retires what is left of older calendar lots
   (another plan's, such as a trial's, or an earlier month's), as billing v2
-  did, so the two never add up. The AI wallet counts in its own unit
-  (Rial).
+  did, so the two never add up. The same holds for a period a Super Admin
+  replaces (assign or revoke, migration 446): what is left of its own months'
+  credit, the plan's and an upgrade's, ends with it (ledger `EXPIRATION`,
+  reason `plan_period_replaced`), and an assignment then grants the new
+  plan's month in full. So several assignments in a row leave the last
+  plan's credit, and an extension at the end of a month gives a whole
+  month's. What a reply in flight has reserved stays until it settles; bought
+  packs, a Super Admin's credit and billing v2's lots stay the customer's.
+  The AI wallet counts in its own unit (Rial).
 - Billing v2's guard and lifecycle-mail triggers on `workspace_subscriptions`
   are dropped; its other triggers and functions went in 268, and its tables
   are in `billing_v2_archive` (see "Phase 7B (migration 268)").
@@ -340,8 +371,19 @@ price, balance or period moved meanwhile the server answers 409
 
 Due periods every 5 minutes (`simple_billing_due` lease), so a workspace
 moves to Free within minutes of its due moment. Beside it, every 5 minutes,
-the saved cards' step (`simple_billing_card` lease, 3b below). The rest once an hour
-(first two minutes after start), under the `simple_billing` ticker lease:
+the saved cards' step (`simple_billing_card` lease, 3b below) and the open
+checkouts (`simple_billing_recheck` lease, `recheck.ts`): a pending checkout
+of ZarinPal, Zibal, NextPay or IDPay that has a stored reference is asked
+about again, so a payment the gateway took while it did not answer the
+customer's return is booked without them. From 15 minutes to 1 hour after
+the checkout on every pass, then about once an hour until 24 hours; at most
+50 a pass, one after the other, and a gateway that does not answer is left
+alone for the rest of that pass. Only a confirmation has an effect, the same
+as on the return (`verifyAccountPayment`); "not paid" or silence changes
+nothing. A confirmation that is recorded but not booked yet is booked too,
+whatever its gateway. Never asked: SEP, PayPing, the card gateways, Apirone.
+The rest once an hour (first two minutes after start), under the
+`simple_billing` ticker lease:
 due periods again, the
 month's AI credit, renewal reminders (7, 3, 1 days before; not sent when
 auto-renew will pay or the next period is paid), trial reminders (3 and 1
@@ -349,10 +391,10 @@ days) and the end of a trial, pruning of unfinished payments (30 days), and
 the `locks` step of phase 4 (below: a paused member's open chats back to the
 queue, the deletion clock, the 30/7-day notices and the deletion; it acts
 only while the edition's billing locks are on, at most 200 workspaces an
-hour). A
+hour, a quarter of them kept for workspaces without an open clock). A
 reminder is recorded in `billing_accounts.notices_sent` before it is sent
 and taken back if the mail fails, so it goes out once. `SIMPLE_BILLING_JOB=off`
-stops both on that process (renewals, the move to Free, AI credit and
+stops all of it on that process (renewals, the move to Free, AI credit and
 reminders then wait for another process; only a workspace whose billing
 page is opened has its own ended period processed): for a second replica
 of a test install, never production.
@@ -377,7 +419,9 @@ error code, as the billing page reads it), `billing_card_removed`, and for
 phase 4 `billing_locked_data_deletion` (locked data is deleted on
 `{deletion_date}`, sent 30 and 7 days before with `{days_left}`; also
 `{plan_name}`, `{locked_summary}` such as "12 articles, 340 contacts", and
-`{export_url}`; migration 265, both editions). A card
+`{export_url}`; migration 265, both editions), and for card to card in the
+Iranian edition `billing_transfer_rejected` (`{amount}`, `{reference}`,
+`{reason}`; migration 440), which goes to the person who sent the transfer. A card
 Paddle names no type for is "Card •••• 4242" in English and only "•••• 4242"
 in Persian and Turkish, whose templates already say "card".
 The server fills the variables in the edition's way (Toman, Persian digits
@@ -502,13 +546,13 @@ permissions, events and the sandbox checks to run before switching it on:
 - **Customer actions.** Auto-renew off: Paddle cancels at its period end
   first, then the flag goes off (on again before then undoes it); refused
   (`CARD_RENEWAL_IN_PROGRESS`) once Paddle's charge time has passed and its
-  renewal is not recorded yet (its money would stay unspent). Remove
-  card: cancelled at Paddle first, then here; the plan runs to its end. A
-  cancel made in Paddle's own portal is followed (auto-renew off, mail),
-  never undone. "Renew from balance" with a card moves Paddle's charge one
-  period on first, so the card does not pay the period the balance paid.
-  Paying a renewal online is refused while a card is live
-  (`CARD_PAYS_RENEWAL`).
+  renewal is not recorded yet (its money would stay unspent). Remove card:
+  refused at that same moment (never for a past_due card), else cancelled at
+  Paddle first, then here; the plan runs to its end. A cancel made in
+  Paddle's own portal is followed (auto-renew off, mail), never undone.
+  "Renew from balance" with a card moves Paddle's charge one period on
+  first, so the card does not pay the period the balance paid. Paying a
+  renewal online is refused while a card is live (`CARD_PAYS_RENEWAL`).
 - **Routing Paddle's events.** A transaction Paddle made from a subscription
   (any origin but a checkout's) and the subscription's own events are card
   events: they act only through our own card row or our own card checkout,
@@ -607,8 +651,11 @@ at the next read, without writing anything to the locked rows.
     deleting stays allowed and unlocks the next article at once.
   - Contacts: listed blurred and redacted (only id and creation date leave
     the server), 403 `contact_locked` (with the plan's `limit`) on open,
-    its chats list and edit; delete stays allowed. A new visitor is never
+    its chats list, its place, device and IP (`/visitor-intel/network`; a
+    batch leaves it out) and edit; delete stays allowed. A new visitor is never
     blocked. In an unlocked chat a locked contact is redacted too (D4).
+    The iPhone and Android apps read the row's `locked` and draw a locked row
+    that opens nothing; the iPhone's text never mentions upgrading.
   - Chats: listed without subject or preview (`locked_by_retention`), 403
     `conversation_locked` (with `retention_days`) on messages, reply,
     change, claim and take-over.
@@ -626,7 +673,8 @@ at the next read, without writing anything to the locked rows.
     catalog shows it as stopped. An unreadable plan stops nothing.
   - Storage: only new operator uploads are blocked (AI files, workspace
     icon, call-center avatar; 403 at the limit, 503 when unreadable); an
-    inbound Yahoo Mail attachment is skipped and its message kept.
+    inbound Yahoo Mail attachment is skipped and its message kept, with the
+    file's name shown as not saved.
   - The monthly chat quota: the widget gets `availability.quota_full` and
     shows the leave-a-message form, and those messages are kept (tag
     `over_quota`).
@@ -647,12 +695,17 @@ at the next read, without writing anything to the locked rows.
 - **Export.** The owner (`workspaces.owner_id` only) can always export what
   is locked when the export runs, on every plan, whatever `contact_export`
   says: a ZIP (articles as JSON and Markdown, contacts as JSON and CSV,
-  chats with their messages and up to 500 MB of attachments; at most 50,000
-  rows per kind, the manifest says when more were left out), one at a time
+  chats with their messages, in parts of a bounded size, `conversations.json`,
+  `conversations-2.json` and so on, and up to 500 MB of attachments; at most
+  50,000 rows per kind, the manifest says when more were left out), one at a time
   per workspace (`billing_lock_exports`). It is stored in the privacy-export
   storage when one is set up, else the workspace's own (not counted against
-  its quota), and kept 7 days; each download link works once and for 15
-  minutes, and a new one can be asked for until then. Routes:
+  its quota nor held to its upload size limit), and kept 7 days; each
+  download link works once and for 15 minutes, and a new one can be asked for
+  until then. While the workspace's own export storage is refused (its address
+  is not public or does not resolve) an export fails and is tried again: it
+  never goes to another storage, and a download answers 503. The hourly sweep
+  looks at every expired file, whatever it could not delete before. Routes:
   `POST|GET /api/billing/account/:ws/locked-export`,
   `POST .../locked-export/:id/download-token`,
   `GET /api/billing/account/locked-export/download?token=`; a worker on
@@ -668,12 +721,20 @@ at the next read, without writing anything to the locked rows.
   minutes. It deletes only rows locked now and announced by the 30-day
   notice (`billing_locked_delete_targets`: created before it and past the
   cutoff it named, so a limit lowered later locks more rows that wait for
-  an episode, and notices, of their own), then the storage objects of the
-  rows that are gone. Chats go in monthly batches (the 1st, 00:00 UTC) with
-  the cutoff fixed when the 30-day notice goes out. Upgrading, deleting
-  rows or raising a limit removes the clock. Members are never deleted,
-  nor are modules or channels. Turning the switch off re-indexes the AI
-  knowledge of the workspaces whose articles were locked.
+  an episode, and notices, of their own; a contact that began to count
+  after the notice, `contacts.counted_since`, waits too), then the storage
+  objects of the rows that are gone. Chats go in monthly batches (the 1st,
+  00:00 UTC) with the cutoff fixed when the 30-day notice goes out, the
+  first batch no sooner than L days after chats were first seen locked (the
+  clock's row `start`). A clock runs on one plan (381): any change of plan
+  starts it again with new notices, an upgrade that still leaves rows over
+  the limit included, and a plan without L has none. Deleting rows or
+  raising a limit until nothing is locked removes it; rows a raised limit
+  unlocked are never deleted under a notice sent before. The report's
+  `first_deletion_not_before` is the earliest date the running clock
+  allows. Members are never deleted, nor are modules or channels. Turning
+  the switch off re-indexes the AI knowledge of the workspaces whose
+  articles were locked.
 - **Deploying.** On WebYar build the three indexes of 265's header with
   `CREATE INDEX CONCURRENTLY` first, then apply 265 by hand (after 264) as every
   migration. Nothing changes until the switch is turned on.
@@ -765,6 +826,13 @@ spent first.
 - **The old Rial top-up** (`/api/ai-billing/.../topup/config|preview|checkout`)
   and its verify callback were removed in phase 7A (404); 267 credited what
   an old intent had paid. Super Admin's manual AI credit stays.
+- **When it runs out.** While AI billing is `ENFORCED` and the assistant is on
+  (and the plan and the platform allow it), the owner and the admins get an
+  alert in the bell: critical when nothing is left, a warning when less than a
+  tenth of the last monthly credit or pack is left
+  (`server/services/billing/account/aiCreditLevel.ts`, the billing page's own
+  wallet, kept 30 s). The AI section says that the assistant is not answering,
+  and Activity names the reason of such a run. No e-mail is sent for it.
 - **Not in this phase.** The plan's monthly AI credit per currency
   (`billing_plans.ai_allowance.USD`) is still read as IRR; phase 6's plan
   screens take it up.
@@ -788,6 +856,24 @@ instead (below).
   `/admin/billing` redirects to `finance?tab=accounts`. Plans, prices and
   Billing settings stay in Plans (`/admin/plans`), whose tabs follow
   `?tab=`; `?tab=assign&workspace=<id>` preselects the workspace to assign.
+  The assign form shows the running plan and the new end, takes a length and
+  an end date, and asks first when the running period is cut or was paid for;
+  the plan dialog of Users asks the same (`src/pages/admin/assignPlanExpiry.ts`).
+  Both send what they asked about (`seen`, `subscriptionMark` in
+  `shared/planAssignment.ts`), for a revoke too: when another subscription is
+  stored by then (the owner bought a plan meanwhile) the server writes nothing
+  and answers 409 `SUBSCRIPTION_CHANGED`, and the page reads the list again and
+  asks with the fresh one. Without `seen` nothing is compared.
+- **Change trail.** The last tab lists who changed which money setting, with
+  the old and new value of the changed fields (`recordAdminChange`,
+  `server/services/auditLog.ts`): plans (`admin.plan.*`, assign and revoke
+  included), gateways and their credentials (`admin.gateway.updated`,
+  `admin.gateway_credentials.updated`; a credential only says `changed`), the
+  billing settings, card to card and the locks switch, the plan a new
+  workspace starts on (`admin.signup_plan.updated`) and the AI billing's mode,
+  rate, multiplier and model prices (`admin.ai_billing.*`; a price published
+  on Providers → AI: `admin.ai_model.price_published`). A row that cannot be
+  written never fails the change.
 - **API** (`/api/admin/simple-billing`, `server/routes/adminSimpleBilling.ts`,
   every input checked with zod; client `src/lib/adminSimpleBillingApi.ts`,
   types in `shared/simpleBillingAdmin.ts`): `GET accounts`,
@@ -857,9 +943,10 @@ instead (below).
   without it (without it only the quick read limits). Each change also
   writes an `audit_logs` row (`billing.admin_adjust`, shown in Finance →
   Audit), best effort and not on a replay. No mail goes to the customer; the
-  row shows in the customer's history with its admin label. A credit is not
-  spent by itself: it is used at the next due moment only if auto-renew pays
-  from the balance.
+  row shows in the customer's history with its admin label; the reason, the
+  category and who booked it are for admins only (`listLedger` and
+  `getReceipt` leave them out). A credit is not spent by itself: it is used
+  at the next due moment only if auto-renew pays from the balance.
 - **Revenue** (per currency, never added across currencies; months of the
   edition's calendar: Jalali and Toman for Iran, Gregorian for
   international; days are cut in `Asia/Tehran` or UTC). From succeeded
@@ -908,7 +995,11 @@ instead (below).
   `limits.included_ai_allowance_irr` (the server does too) and hides that
   limit; in the international edition there is no USD or TRY field (it would
   be stored but never granted): the limit `included_ai_allowance_irr` stays
-  in the limits editor and `ai_allowance.IRR` takes its value. A stored USD
+  in the limits editor and `ai_allowance.IRR` takes its value. It is shown and
+  typed there in US dollars at the published USD→IRR rate (its date beside the
+  field; the stored Rial moves only when the field is edited), and in Rial,
+  said so, while no rate is published (`src/lib/aiCreditLimit.ts`; Finance →
+  AI publishes the rate in both editions). A stored USD
   or TRY value is kept as it is, and plan cards show only the IRR credit.
   When the grant reads other currencies (a follow-up, not part of phase
   7), they join
@@ -1100,7 +1191,8 @@ a late one about an old v2 intent, is answered 200 and logged
 `[billing] REVIEW`), gateways and provider credentials. Super Admin → assign
 plan writes the subscription with `billing_account_write_subscription`
 (change `admin_assign`), returns a replaced prepayment
-(`billing_account_admin_replaced`) and grants the month's AI credit
+(`billing_account_admin_replaced`, which since 446 also ends what is left of
+the replaced period's AI credit) and grants the month's AI credit
 (`billing_account_grant_month`). The dashboard's AI card reads the account
 AI section. `src/test/ci/noV2References.test.ts` keeps v2 tables, the
 columns 268 drops, removed RPCs, modules and API paths out of the code.
@@ -1352,6 +1444,16 @@ from the balance as usual.
   a gateway payment. Approving again replays. Reject needs a reason, shown to
   the workspace. Both write an audit row (`billing.card_transfer_approved` /
   `billing.card_transfer_rejected`).
+- **Who is told** (migration 440). The Card to card tab of Finance carries the
+  number of requests awaiting review. Every platform admin gets the mail
+  `card_transfer_waiting` when a request arrives, at most once an hour
+  (`billing_settings.card_transfer_told_at`, taken with one conditional
+  UPDATE; `account/cardTransferMail.ts`): a request that comes inside the
+  hour is told after it by the billing job, and an hour with nothing new
+  sends none. The person who sent a request that is rejected gets
+  `billing_transfer_rejected` with the reason (the workspace's billing
+  recipient when that account has no address). Both templates are in
+  Branding → Email templates; only the Iranian edition sends them.
 
 ### Pricing-page tabs and the badge (migration 305)
 

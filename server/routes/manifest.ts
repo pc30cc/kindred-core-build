@@ -26,6 +26,11 @@
  * Branding → Visual identity; server/services/platformBrandAssets.ts) is the
  * icon, as its 192 and 512 px PNGs, over the kit and any icon URL. Without
  * one the icons are exactly as above.
+ *
+ * While the branding cannot be read the answer is 503, never a manifest with
+ * a generic name and icon: a browser keeps the manifest it already has. What
+ * is answered without knowing the edition, or with the kit's icons because the
+ * uploaded symbol could not be read, is not stored either.
  */
 import { Router } from 'express';
 import type { ServerConfig } from '../config.js';
@@ -63,12 +68,23 @@ manifestRouter.get('/', async (req, res) => {
   const asked = typeof req.query.locale === 'string' ? req.query.locale.trim().toLowerCase().split(/[-_]/)[0] : '';
   const effectiveLocale = isPanelLocale(asked) && panel.locales.includes(asked) ? asked : panel.defaultLocale;
 
-  const [{ data: branding }, { data: localizedRows }, edition, custom] = await Promise.all([
+  const [brandingRead, localizedRead, edition, custom] = await Promise.all([
     sb.from('platform_branding').select('*').limit(1).maybeSingle(),
     sb.from('platform_branding_localized').select('locale, platform_name, meta_description').in('locale', [effectiveLocale, 'en']),
     getPlatformEditionOrNull(config),
     readCustomBrandAssets(config),
   ]);
+
+  // Cross-origin manifests are fetched with CORS (the <link> carries
+  // crossorigin="anonymous"), so the response must opt in explicitly.
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Vary', 'Origin');
+  if (brandingRead.error || localizedRead.error) {
+    res.set('Cache-Control', 'no-store');
+    return res.status(503).json({ error: 'platform_branding_unavailable' });
+  }
+  const branding = brandingRead.data;
+  const localizedRows = localizedRead.data;
   const international = isInternationalMode(edition, effectiveLocale);
 
   const rows = (localizedRows || []) as { locale: string; platform_name: string | null; meta_description: string | null }[];
@@ -95,7 +111,7 @@ manifestRouter.get('/', async (req, res) => {
   if (rawOrigin) {
     try {
       const u = new URL(rawOrigin);
-      if ((u.protocol === 'https:' || u.protocol === 'http:') && u.origin === rawOrigin.replace(/\/+$/, '')) {
+      if ((u.protocol === 'https:' || u.protocol === 'http:') && u.origin === rawOrigin.replace(/(?<!\/)\/+$/, '')) {
         base = `${u.origin}/`;
       }
     } catch { /* ignore malformed origin */ }
@@ -143,14 +159,11 @@ manifestRouter.get('/', async (req, res) => {
     icons: uploadedIcons ?? icons,
   };
 
-  // Cross-origin manifests are fetched with CORS (the <link> carries
-  // crossorigin="anonymous"), so the response must opt in explicitly.
-  res.set('Access-Control-Allow-Origin', '*');
-  res.set('Vary', 'Origin');
   res.set('Content-Type', 'application/manifest+json; charset=utf-8');
   // Branding edits should propagate quickly without hammering the DB on
   // every page load — 5 minutes mirrors PlatformBrandingGate's own
   // client-side staleTime for the same underlying data.
-  res.set('Cache-Control', 'public, max-age=300');
-  res.json(manifest);
+  const symbolUnread = Boolean(b.symbol_storage_key) && !custom?.symbol;
+  res.set('Cache-Control', edition && !symbolUnread ? 'public, max-age=300' : 'no-store');
+  return res.json(manifest);
 });

@@ -26,7 +26,7 @@
  *     -stats / -bulkbar / -scroller, data-col on its cells);
  *   data-section-nav-wrap (SEO's two lists), data-section-title (the open
  *     report, Art only), data-section-crumbs (SEO), data-page-toolbar,
- *     data-figure-grid, data-chart-card, data-live-visitors (analytics);
+ *     data-chart-card, data-live-visitors (analytics);
  *   data-kb-tabs / -stats / -status, data-visitors-stats / -stat,
  *     data-list-title, data-gate / -strip / -halo / -icon and
  *     data-phone-field / -prefix (phone verification), data-banner-actions
@@ -1812,10 +1812,28 @@
   :root[data-panel-family="art"] [data-page="contacts"] [data-col="score"] {
     display: none;
   }
+}
 
+/* What still does not fit scrolls sideways, and a box that scrolls one way
+   is the captions' own page: between a phone's cards and a laptop's whole
+   table the list fills the rest of the page and scrolls inside it, with its
+   captions at its top edge. */
+@media (min-width: 768px) and (max-width: 1279px) {
   :root[data-panel-family="art"] [data-page="contacts"] > [data-page-scroller] {
-    overflow-x: auto;
+    flex: 1 1 0;
+    min-height: 20rem;
+    overflow: auto;
   }
+
+  :root[data-panel-family="art"] [data-page="contacts"] thead.sticky {
+    top: 0;
+    animation-range: 0 2rem;
+  }
+}
+
+/* Art's phone cards draw the address from its own cell. */
+:root[data-panel-family="art"] [data-page="contacts"] [data-phone-email] {
+  display: none;
 }
 
 @media (max-width: 1023px) {
@@ -1978,6 +1996,18 @@
   }
 }
 
+/* A table shown as cards on a phone (`table-cards`, src/index.css): Art's
+   corners, edges and padding of a row's cells are the table's, not a card
+   line's. */
+@media (max-width: 767px) {
+  :root[data-panel-family="art"] .table-cards table.admin-table-cards > tbody > tr > td {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    padding: 0;
+  }
+}
+
 /* ── 8. Analytics and SEO ──────────────────────────────────────────────── */
 
 /* The open report's title (WebAnalyticsPage.tsx renders it under Art), and
@@ -2037,14 +2067,7 @@
   display: none;
 }
 
-/* Stat tiles: three to a row beside the side list (six left each label
-   two or three letters), labels on up to two lines instead of cut off. */
-@media (min-width: 1024px) {
-  :root[data-panel-family="art"] [data-figure-grid].lg\:grid-cols-6 {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
+/* Stat tiles: labels on up to two lines instead of cut off. */
 :root[data-panel-family="art"] [data-figure] > .relative.flex > .min-w-0 > .truncate:last-child {
   display: -webkit-box;
   overflow: hidden;

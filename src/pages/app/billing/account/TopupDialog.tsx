@@ -4,7 +4,7 @@
  * VAT line and the total. The server recomputes all of it; this only shows
  * what will be charged.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Building2, CreditCard, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -69,11 +69,20 @@ export default function TopupDialog({
   // Online through a gateway, or card to card (Iranian edition, when on).
   const [method, setMethod] = useState<'online' | 'card'>(gateways.length || !cardTransfer ? 'online' : 'card');
   const [step, setStep] = useState<'amount' | 'transfer'>('amount');
+  // Afresh each time the dialog opens, and only then: the page behind it reads
+  // the account again while a transfer's details are being typed.
+  const wasOpen = useRef(false);
+  const hasGateways = gateways.length > 0;
+  const hasCardTransfer = Boolean(cardTransfer);
   useEffect(() => {
-    if (!open) return;
-    setStep('amount');
-    setMethod(gateways.length || !cardTransfer ? 'online' : 'card');
-  }, [open, gateways.length, cardTransfer]);
+    const opened = open && !wasOpen.current;
+    wasOpen.current = open;
+    if (opened) setStep('amount');
+    // A method that is no longer offered is not kept.
+    if (opened || !hasCardTransfer) setMethod(hasGateways || !hasCardTransfer ? 'online' : 'card');
+    else if (!hasGateways) setMethod('card');
+    if (!hasCardTransfer) setStep('amount');
+  }, [open, hasGateways, hasCardTransfer]);
 
   useEffect(() => {
     if (!open || !initialAmountMinor || initialAmountMinor <= 0) return;

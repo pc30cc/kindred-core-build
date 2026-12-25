@@ -3,10 +3,10 @@
  * dab91da, "Bound presence token refresh by the session token's own
  * TTL") against the canonical single-flight session bus.
  *
- * That fix only widened the Math.min() bound `scheduleRefresh()` uses to
- * decide WHEN to renew the presence Centrifugo socket in place — it reads
- * the session token's exp claim, it never refreshes the session token
- * itself. The actual network-refresh authority is, and remains,
+ * That fix bounds WHEN `scheduleRefresh()` renews the presence Centrifugo
+ * socket in place by the session token's exp claim; a renewal that finds that
+ * token about to end asks the bus for a new one first (loaderPresenceSocket
+ * .test.ts). The actual network-refresh authority is, and remains,
  * `window.__gs_token` (the canonical bus installed once by loader.js):
  * every layer (loader heartbeat, presence, runtime.js's TokenManager) that
  * needs a new token asks the SAME bus, which is documented to be
@@ -44,10 +44,13 @@ function jsonResponse(payload: unknown, ok = true, status = 200) {
 interface SessionBus {
   __canonicalSession?: boolean;
   refresh: () => Promise<unknown>;
-  recover: () => Promise<unknown>;
+  recover: (opts?: { discardToken?: boolean }) => Promise<unknown>;
+  discard: () => void;
   bootstrap: () => Promise<unknown>;
   configure: (opts: { apiBase: string; workspaceId: string; token: string }) => void;
   get: () => unknown;
+  now: () => number;
+  signedNow: (token: string) => void;
 }
 type LoaderWindow = Record<string, unknown> & { fetch: unknown; __gs_token?: SessionBus };
 const loaderWindow = () => window as unknown as LoaderWindow;
@@ -156,6 +159,41 @@ describe('canonical session bus — single-flight authority (no dual refresh eng
     expect(bus.get()).toBe('tok-rebootstrapped');
   });
 
+  it('a token the server refused is dropped: no later recovery sends it again', async () => {
+    const refreshedWith: unknown[] = [];
+    let bootstraps = 0;
+    let up = false;
+    const bus = bootBus((url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes('/api/widget/session/refresh')) {
+        refreshedWith.push((init?.headers as Record<string, string>)['X-Widget-Token']);
+        return Promise.resolve(jsonResponse({}, false, 401));
+      }
+      if (u.includes('/api/widget/boot')) {
+        bootstraps += 1;
+        return Promise.resolve(up ? jsonResponse({ session_token: 'tok-new', protocol: 2 }) : jsonResponse({}, false, 500));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    bus.configure({ apiBase: 'https://api.test', workspaceId: 'ws-test', token: 'tok-old' });
+
+    expect(await bus.recover()).toBeNull();
+    expect(bus.get()).toBe('');
+    expect(await bus.recover()).toBeNull();
+    expect(refreshedWith).toEqual(['tok-old']);
+
+    // The next bootstrap brings the new one, past the cooldown of the failed one.
+    up = true;
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 20_000);
+    expect(await bus.recover()).toBe('tok-new');
+    expect(bus.get()).toBe('tok-new');
+    expect(refreshedWith).toEqual(['tok-old']);
+    expect(bootstraps).toBeGreaterThan(0);
+
+    bus.discard();
+    expect(bus.get()).toBe('');
+  });
+
   it('runtime.js TokenManager delegates to the SAME bus instead of opening its own refresh engine when the bus is present', () => {
     // Source-contract guard, not a duplicate of the behavioral proof above:
     // this pins the ONE line that makes createTokenManager route through
@@ -167,14 +205,12 @@ describe('canonical session bus — single-flight authority (no dual refresh eng
     expect(runtimeSrc).toContain('if (!bus || !bus.recover) return Promise.resolve(null);');
   });
 
-  it('presence TTL fix: scheduleRefresh bounds its timer by the session token exp, but only READS the bus — it never calls refresh/recover/bootstrap itself', () => {
+  it('presence TTL fix: scheduleRefresh bounds its timer by the session token exp, and that token is renewed by the bus alone — presence has no refresh request of its own', () => {
     // The Phase-1 fix (commit dab91da) added readSessionTokenExpiry() into
-    // presence's own Math.min() schedule bound. Pin that it stays a pure
-    // read: presence must keep going through fetchConfig()'s existing
-    // mgr.recover() 401/403 path for actual token repair, never call
-    // window.__gs_token.refresh/.bootstrap directly from inside
-    // startVisitorPresence — that would be exactly the second engine this
-    // regression guards against.
+    // presence's own Math.min() schedule bound. Presence repairs a refused
+    // token through mgr.recover() and renews one about to end through the
+    // bus's single-flight refresh(): a request of its own, or a bootstrap,
+    // would be exactly the second engine this regression guards against.
     const loaderSrc = read('public/widget/loader.js');
     const presenceStart = loaderSrc.indexOf('function startVisitorPresence(');
     const presenceEnd = loaderSrc.indexOf('\n  // ─── Visitor tracking', presenceStart);
@@ -184,9 +220,44 @@ describe('canonical session bus — single-flight authority (no dual refresh eng
 
     expect(presenceBody).toContain('readSessionTokenExpiry(tokenNow())');
     expect(presenceBody).toContain("mgr.recover({ discardToken: r.status === 403 })");
-    // Never a direct proactive refresh/bootstrap call from inside presence —
-    // only the reactive 401/403 recover() path above.
-    expect(presenceBody).not.toContain('__gs_token.refresh(');
-    expect(presenceBody).not.toContain('__gs_token.bootstrap(');
+    expect(presenceBody).toContain('var bus = window.__gs_token;');
+    expect(presenceBody).toContain('bus.refresh()');
+    expect(presenceBody).not.toContain('/session/refresh');
+    expect(presenceBody).not.toContain('.bootstrap(');
+  });
+
+  it('the runtime\'s token timer runs on the server\'s clock too, which the bus keeps: one renewal a token on a device 35 minutes ahead', async () => {
+    vi.useFakeTimers();
+    try {
+      const AHEAD = 35 * 60_000;
+      const signed = () => {
+        const iat = Math.floor((Date.now() - AHEAD) / 1000);
+        return `wss_${btoa(JSON.stringify({ iat, exp: iat + 15 * 60 })).replace(/=+$/, '')}.sig`;
+      };
+      let refreshes = 0;
+      const bus = bootBus((url: string) => {
+        if (!String(url).includes('/api/widget/session/refresh')) return new Promise(() => {});
+        refreshes += 1;
+        return Promise.resolve(jsonResponse({ session_token: signed() }));
+      });
+      const first = signed();
+      bus.signedNow(first);
+      bus.configure({ apiBase: 'https://api.test', workspaceId: 'ws-test', token: first });
+      expect(Math.abs(bus.now() - (Date.now() - AHEAD))).toBeLessThan(1_000);
+
+      // The shipped createTokenManager, as runtime.js makes it.
+      const src = read('public/widget/runtime.js');
+      const body = src.slice(src.indexOf('  function createTokenManager('), src.indexOf('  // createStore — tiny domain store'));
+      const create = new Function('Util', `${body.slice(0, body.lastIndexOf('  // ═'))}\nreturn createTokenManager;`)({ log() {}, warn() {} }) as
+        (token: string, apiBase: string) => { destroy: () => void };
+      const manager = create(first, 'https://api.test');
+      await vi.advanceTimersByTimeAsync(13 * 60_000);
+      expect(refreshes).toBe(0);
+      await vi.advanceTimersByTimeAsync(47 * 60_000);
+      expect(refreshes).toBe(4);
+      manager.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -9,7 +9,8 @@
  * Hard rules:
  *  - Workspace-scoped. Never crosses workspaces.
  *  - Never auto-approves. Never indexes pending rows.
- *  - Skips spam, ack-only, secret-bearing, or too-short messages.
+ *  - Skips spam conversations and the team's own Playground tests, and
+ *    ack-only, secret-bearing or too-short messages.
  *  - Dedupes by (workspace_id, normalized_question) across pending/approved/
  *    converted_to_qna/converted_to_kb rows.
  *  - If a real human/operator replied AFTER the AI failure in the same
@@ -18,10 +19,13 @@
  */
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { isConversationSpam } from '../spamGuard.js';
 import { isAiAgentMessage, isHumanOperatorMessage } from '../handoffState.js';
 import { detectInputLanguage } from '../language.js';
+import { getPlatformAllowedLocales } from '../../platformRegion.js';
 import { normalizeQuestion } from './normalize.js';
 import { isAnswerLearnable, isQuestionLearnable } from './safety.js';
+import { cutText } from '../../../../shared/cutText.js';
 
 export type CandidateReason =
   | 'no_answer'
@@ -49,7 +53,18 @@ export interface GenerateCandidatesResult {
 
 const LOW_CONFIDENCE_FLOOR = 0.45;
 
-function detectReason(run: any): CandidateReason | null {
+/** What the scan reads of a run to say why the AI failed. */
+interface ScannedRun {
+  status: string | null;
+  confidence: number | null;
+  metadata: {
+    answer_strategy?: { decision_type?: string; clarification_attempt_count?: number };
+    page_context?: { intent_override?: string | null };
+    retrieval?: { previous_ai_asked_clarification?: boolean };
+  } | null;
+}
+
+function detectReason(run: ScannedRun): CandidateReason | null {
   const status = (run?.status || '').toLowerCase();
   const decision = run?.metadata?.answer_strategy?.decision_type || '';
   const intentOverride = run?.metadata?.page_context?.intent_override || '';
@@ -90,6 +105,8 @@ export async function generatePendingCandidates(
     .from('ai_agent_runs')
     .select('id, status, run_type, confidence, metadata, conversation_id, visitor_message_id, input_text, created_at')
     .eq('workspace_id', input.workspaceId)
+    // A test in the Playground is the team's question, not a visitor's.
+    .neq('run_type', 'playground')
     .gte('created_at', since)
     .order('created_at', { ascending: false })
     .limit(limit);
@@ -97,6 +114,12 @@ export async function generatePendingCandidates(
     console.warn('[learning.generator] runs query failed:', error.message);
     return out;
   }
+
+  const spam = new Map<string, boolean>();
+  const isSpam = async (conversationId: string) => {
+    if (!spam.has(conversationId)) spam.set(conversationId, await isConversationSpam(config, conversationId));
+    return spam.get(conversationId)!;
+  };
 
   for (const run of runs || []) {
     out.scanned += 1;
@@ -109,6 +132,8 @@ export async function generatePendingCandidates(
 
     const normalized = normalizeQuestion(question);
     if (!normalized) { out.skipped += 1; continue; }
+
+    if (run.conversation_id && await isSpam(run.conversation_id)) { out.skipped += 1; continue; }
 
     // Dedupe across all "live" statuses.
     const { data: dup } = await sb
@@ -152,7 +177,7 @@ export async function generatePendingCandidates(
       }
     }
 
-    const detected = detectInputLanguage(question);
+    const detected = detectInputLanguage(question, { allowedLocales: await getPlatformAllowedLocales(config) });
     const locale = detected !== 'unknown' ? detected : null;
     const pageCtx = run?.metadata?.page_context || null;
     const selectedSources = run?.metadata?.retrieval?.selected_sources
@@ -172,7 +197,7 @@ export async function generatePendingCandidates(
       locale,
       status: 'pending',
       confidence_score: confidence,
-      suggested_title: question.slice(0, 120),
+      suggested_title: cutText(question, 120),
       suggested_answer: suggestedAnswer,
       reason: effectiveReason,
       metadata: {

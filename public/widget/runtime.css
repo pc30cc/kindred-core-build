@@ -2,17 +2,13 @@
    These styles are injected INSIDE the <gs-widget> shadow root by loader.js.
    No host-page selectors. No global resets that leak out.
    Embed-safe: :host uses `all: initial` (set by shell CSS) so the host page
-   cannot push styles in. We re-establish only what we need.
+   cannot push styles in. No containment, transform or filter on :host: the
+   shell is fixed to the screen, and any of them would fix it to the host.
 
    TYPOGRAPHY-NEUTRAL: this Core stylesheet must NEVER declare a font-family
    or load a webfont. Typography belongs 100% to the Presentation layer
    (presentation-default.css). Only reset / layout / focus lives here.
 */
-
-:host {
-  /* Re-enable layout + style isolation */
-  contain: layout style;
-}
 
 /* The two avatar glyphs every template draws (owner, 2026-10-24): a person
    without a photo (an operator, a team member) is this silhouette and a
@@ -109,3 +105,59 @@ textarea:focus-visible{
   padding-right: env(safe-area-inset-right, 0px);
 }
 .shell.gs-mobile-open .panel.visible { transform: none; }
+
+/* A reply's (or a call invitation's) preview beside the closed launcher:
+   runtime.js showToast, the same card in every template, so its rules are
+   Core's. Always white with dark ink: it reads whatever the workspace's
+   colour is. It stands above the launcher on the launcher's side, and above
+   an open nudge (showToast sets `bottom`); an open panel holds what it says. */
+.gs-toast {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(var(--gs-fab-size, 56px) + 16px);
+  width: max-content;
+  min-width: 160px;
+  max-width: min(300px, calc(100vw - 48px));
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: #fff;
+  color: #1c2024;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, .06), 0 16px 36px -12px rgba(15, 23, 42, .32);
+  font-size: 13.5px;
+  line-height: 1.6;
+  text-align: left;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity .2s ease, transform .2s ease;
+}
+.gs-toast[dir='rtl'] { text-align: right; }
+/* What someone wrote (a name, a title, a line) reads by its own first letter,
+   so it is cut at its end; it stays on its row's side. In every template. */
+:is(b, div, em, h1, h2, small, span)[dir='auto'] { text-align: -webkit-match-parent; text-align: match-parent; }
+/* The owner's texts: each paragraph by its own first letter, on its box's
+   side; in the welcome bubble from its own side, as in a message. */
+.home-welcome, .smart-title, .smart-body, .smart-cta, .prechat-privacy__text { unicode-bidi: plaintext; }
+.home-welcome, .smart-title, .smart-body, .prechat-privacy__text { text-align: -webkit-match-parent; text-align: match-parent; }
+.welcome-bubble { unicode-bidi: plaintext; text-align: start; }
+.gs-toast.bottom-right { right: 0; }
+.gs-toast.bottom-left { left: 0; }
+.gs-toast.visible { opacity: 1; transform: none; }
+.launcher.open ~ .gs-toast { display: none !important; }
+.gs-toast-title {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-toast-body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: #4b5563;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gs-toast { transform: none; transition: none; }
+}

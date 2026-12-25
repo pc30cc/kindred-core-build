@@ -2,6 +2,7 @@ package com.platform.app.feature.email
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.platform.app.core.WorkspaceRows
 import com.platform.app.core.model.EmailFolder
 import com.platform.app.core.model.EmailMailFolder
 import com.platform.app.core.model.EmailMailbox
@@ -48,7 +49,7 @@ class EmailInboxViewModel(
     private val api: ServerApi,
     signals: Flow<EmailSignal>? = null,
     private val language: () -> Language,
-) : ViewModel() {
+) : ViewModel(), WorkspaceRows {
 
     private val _state = MutableStateFlow<EmailInboxState>(EmailInboxState.Loading)
     val state: StateFlow<EmailInboxState> = _state.asStateFlow()
@@ -121,6 +122,8 @@ class EmailInboxViewModel(
     private var workspaceId: String? = null
     /** The workspace whose mailboxes are counted — also before its list is ever opened. */
     private var tracked: String? = null
+    /** The workspace whose mailboxes were listed and were none; the thread list answers that with an empty page. */
+    private var withoutMailbox: String? = null
     private var loaded: List<EmailThreadSummary> = emptyList()
     /** Where the next page starts; null when this is all there is. */
     private var nextBefore: String? = null
@@ -180,7 +183,7 @@ class EmailInboxViewModel(
             this.workspaceId = workspaceId
             _query.value = ""
             // The last workspace's setup state and cached mail are not this one's.
-            _notConnected.value = false
+            _notConnected.value = withoutMailbox == workspaceId
             synchronized(bodies) { bodies.clear() }
         }
         _provider.value = provider ?: if (sameWorkspace) _provider.value else _mailboxes.value.firstOrNull()?.provider
@@ -195,6 +198,38 @@ class EmailInboxViewModel(
         refreshFolders()
     }
 
+    /** The mailboxes, their counts and the mail already read go with the rows. */
+    override fun unbind(): Boolean {
+        if (tracked == null && workspaceId == null) return false
+        tracked = null
+        workspaceId = null
+        withoutMailbox = null
+        listOf(mailboxJob, foldersJob, countsJob, signalJob).forEach { it?.cancel() }
+        synchronized(pendingProviders) { pendingProviders.clear() }
+        synchronized(staleThreads) {
+            staleThreads.clear()
+            allStale = false
+        }
+        synchronized(bodies) { bodies.clear() }
+        generation++
+        loaded = emptyList()
+        nextBefore = null
+        cursor = null
+        _mailboxes.value = emptyList()
+        _unread.value = 0
+        _provider.value = null
+        publishAddress()
+        _notConnected.value = false
+        _query.value = ""
+        _mailFolder.value = EmailMailFolder.INBOX
+        _folder.value = EmailFolder.INBOX
+        _folders.value = emptyList()
+        _refreshing.value = false
+        _syncing.value = false
+        _state.value = EmailInboxState.Loading
+        return true
+    }
+
     /** Shows another of the workspace's mailboxes. */
     fun selectMailbox(provider: String) {
         val workspace = workspaceId ?: tracked ?: return
@@ -204,6 +239,9 @@ class EmailInboxViewModel(
     fun selectFolder(folder: EmailFolder) {
         if (_folder.value == folder) return
         _folder.value = folder
+        // The rows of the last view are not this one's, nor is their next page.
+        loaded = emptyList()
+        nextBefore = null
         load()
     }
 
@@ -354,17 +392,21 @@ class EmailInboxViewModel(
             if (tracked != workspace) return@launch
             _mailboxes.value = list
             _unread.value = list.sumOf { it.unread ?: 0 }
+            withoutMailbox = workspace.takeIf { list.isEmpty() }
             if (workspaceId == workspace) {
                 val shown = _provider.value
                 when {
+                    list.isEmpty() -> showNotConnected()
                     // Null was the server's default, which is the first of these;
-                    // its menu is read again under its own name.
-                    shown == null -> {
-                        _provider.value = list.firstOrNull()?.provider
+                    // its menu is read again under its own name. And a mailbox
+                    // connected since the set-up step was shown takes its place.
+                    shown == null || (_notConnected.value && list.any { it.provider == shown }) -> {
+                        _provider.value = shown ?: list.first().provider
                         refreshFolders()
+                        if (_notConnected.value) load(showSkeleton = false)
                     }
                     // The one on screen was disconnected: the next one, from the top.
-                    list.isNotEmpty() && list.none { it.provider == shown } -> {
+                    list.none { it.provider == shown } -> {
                         _provider.value = list.first().provider
                         _mailFolder.value = EmailMailFolder.INBOX
                         loaded = emptyList()
@@ -451,7 +493,7 @@ class EmailInboxViewModel(
                     loaded = page.threads + tail
                     if (tail.isEmpty()) nextBefore = page.nextBefore
                     if ((folder == EmailFolder.INBOX && box == EmailMailFolder.INBOX) || cursor == null) cursor = page.historyId ?: cursor
-                    _notConnected.value = false
+                    _notConnected.value = withoutMailbox == workspace && page.threads.isEmpty()
                     publish()
                 }
                 .onFailure { error ->
@@ -460,14 +502,8 @@ class EmailInboxViewModel(
                     if (mine != generation) return@onFailure
                     if (error.isNotConnected) {
                         // 409 is the server saying the mailbox has never been
-                        // connected, or no longer is. Not a failure — a setup
-                        // step; and nothing read from it stays on the device.
-                        _notConnected.value = true
-                        loaded = emptyList()
-                        nextBefore = null
-                        cursor = null
-                        synchronized(bodies) { bodies.clear() }
-                        publish()
+                        // connected, or no longer is.
+                        showNotConnected()
                     } else if (showSkeleton || loaded.isEmpty()) {
                         _state.value = EmailInboxState.Failed(error.displayText(language()))
                     }
@@ -477,6 +513,23 @@ class EmailInboxViewModel(
             _refreshing.value = false
             _syncing.value = false
         }
+    }
+
+    /**
+     * No mailbox is connected. Not a failure but a setup step, and nothing
+     * read from one that was stays on the device: an answer still on its way
+     * is not waited for.
+     */
+    private fun showNotConnected() {
+        generation++
+        _refreshing.value = false
+        _syncing.value = false
+        _notConnected.value = true
+        loaded = emptyList()
+        nextBefore = null
+        cursor = null
+        synchronized(bodies) { bodies.clear() }
+        publish()
     }
 
     /**
@@ -497,6 +550,17 @@ class EmailInboxViewModel(
     }
 
     fun thread(id: String): EmailThreadSummary? = loaded.firstOrNull { it.id == id }
+
+    /**
+     * [threadId]'s row as it stood when its screen opened, unbolded in the
+     * list from now on. The row handed back still says whether the mail was
+     * unread, which is what decides that the server is told.
+     */
+    fun openRow(threadId: String): EmailThreadSummary? {
+        val row = thread(threadId)
+        markReadLocally(threadId)
+        return row
+    }
 
     // MARK: - Threads already read
 

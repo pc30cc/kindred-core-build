@@ -16,6 +16,7 @@
 import os from 'node:os';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
 import { workerDatabaseConfig } from '../../server/db/index.js';
+import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
 import { claimNextSyncJob, runSyncJobOnce, enqueueSyncJob, pruneFinishedSyncJobs, pruneLeftProducts } from '../../server/services/commerce/sync.js';
 import { runCapabilityHandshake } from '../../server/services/commerce/pairing.js';
 import { catalogIndexedProviders } from '../../server/services/commerce/connectors/registry.js';
@@ -40,7 +41,7 @@ function buildConfig(): ServerConfig {
     corsOrigins: [],
     rateLimitWindowMs: 60_000,
     rateLimitMax: 100,
-    selfHostBillingUnlimited: false,
+    selfHostBillingUnlimited: selfHostBillingUnlimited(),
     pluginSecretsMasterKey: process.env.PLUGIN_SECRETS_MASTER_KEY,
     // Logging switches. These workers build their ServerConfig by hand
     // instead of calling loadConfig(), so without these three lines the

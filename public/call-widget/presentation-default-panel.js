@@ -35,7 +35,8 @@
   var SVG_NS = 'http://www.w3.org/2000/svg';
   var SHORT = { en: 'EN', fa: 'فا', tr: 'TR' };
   var NAMES = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
-  var BUILT_IN = { name: 1, email: 1, phone: 1, subject: 1 };
+  /** The form's own fields, each with the most the server takes of it. */
+  var BUILT_IN = { name: 120, email: 200, phone: 40, subject: 500 };
   var FAIL = {
     operator_left: 1, media_disconnected: 1, token_expired: 1, room_connect_failed: 1, rtc_v1_unsupported: 1,
     media_client_missing: 1, media_client_invalid: 1, provider_client_not_configured: 1,
@@ -100,7 +101,9 @@
       return ch.toUpperCase();
     }
     function isVideo(ctrl) { return (ctrl.call && ctrl.call.call_type === 'video') || (ctrl.formData && ctrl.formData.call_type === 'video'); }
-    function identified() { return !!(C.identifiedContact && C.identifiedContact.id); }
+    /** The visitor's saved contact ({} for a visitor not known yet). */
+    function contact() { return C.identifiedContact || {}; }
+    function identified() { return !!contact().id; }
     function opName() { return C.operatorName || ui.lastOperatorName || null; }
     function focusInside(node) {
       var root = node.getRootNode && node.getRootNode();
@@ -369,18 +372,22 @@
         return btn;
       }
       var tiles = [cp.voice ? tile('voice') : null, cp.video ? tile('video') : null].filter(Boolean);
-      var cbr = cp.callback && pol().show_when_online !== false ? el('button', {
-        class: 'cbr cz', type: 'button', 'data-action': 'callback', style: { '--i': '4' },
-        on: { click: function () { C.openCallback(); } },
-      }, [
-        el('span', { class: 'it' }, [svg('phone-in', 20, 1.8)]),
-        el('span', { class: 'tx' }, [el('b', {}, [t('request_callback_instead')]), el('small', {}, [t('callback_intro')])]),
-        svg('chevron-forward', 18, 2, 'ch dirf'),
-      ]) : null;
+      function row(action, icon, title, sub, i, onClick) {
+        return el('button', { class: 'cbr cz', type: 'button', 'data-action': action, style: { '--i': i }, on: { click: onClick } }, [
+          el('span', { class: 'it' }, [svg(icon, 20, 1.8)]),
+          el('span', { class: 'tx' }, [el('b', {}, [t(title)]), el('small', {}, [t(sub)])]),
+          svg('chevron-forward', 18, 2, 'ch dirf'),
+        ]);
+      }
+      var cbr = cp.callback && pol().show_when_online !== false
+        ? row('callback', 'phone-in', 'request_callback_instead', 'callback_intro', '4', function () { C.openCallback(); }) : null;
+      // The visitor's call, open in another page of the site: continued here on a press.
+      var held = ctrl.heldCall ? row('take-call', 'phone', 'restore_call', 'call_elsewhere', '3', function () { H.stageOrigin(held); C.takeCall(); }) : null;
       var bd = el('div', { class: 'bd' }, [
         el('span', { class: 'badge cz', style: { '--i': '0' } }, [badgeDot, badgeTx].concat(badgeChn)),
         el('h2', { class: 'hh cz', style: { '--i': '1' } }, [t('talk_to_team')]),
         el('p', { class: 'hs cz', style: { '--i': '2' } }, [t('online_copy')]),
+        held,
         tiles.length ? el('div', { class: 'opts cz' + (tiles.length === 1 ? ' one' : ''), style: { '--i': '3' } }, tiles) : null,
         cbr,
         errSlot(ups),
@@ -407,7 +414,7 @@
       var fid = id('f');
       var input;
       if (f.type === 'textarea') {
-        input = el('textarea', { class: 'ta', id: fid, placeholder: f.placeholder || null });
+        input = el('textarea', { class: 'ta', id: fid, placeholder: f.placeholder || null, maxlength: f.max || null });
       } else if (f.type === 'select') {
         input = el('select', { class: 'v', id: fid }, [el('option', { value: '' }, [f.placeholder || '—'])].concat((f.options || []).map(function (o) {
           return el('option', { value: o.value }, [o.label]);
@@ -416,7 +423,7 @@
         var ltr = f.type === 'email' || f.type === 'tel';
         input = el('input', {
           class: 'v' + (ltr ? ' ltrv' : ''), id: fid, type: f.type || 'text', dir: ltr ? 'ltr' : null,
-          autocomplete: f.auto || null, placeholder: f.placeholder || null,
+          autocomplete: f.auto || null, placeholder: f.placeholder || null, maxlength: f.max || null,
           // Names, addresses and numbers are no words: no spelling marks under them.
           spellcheck: ltr || f.auto === 'name' ? 'false' : null,
         });
@@ -437,10 +444,11 @@
       var tid = id('c');
       var sw = el('button', { class: 'sw', type: 'button', role: 'switch', 'aria-checked': 'false', 'aria-labelledby': tid, 'data-action': 'consent' });
       function show(v) { toggle(sw, 'on', v); attr(sw, 'aria-checked', v ? 'true' : 'false'); }
-      sw.addEventListener('click', function () { var v = sw.getAttribute('aria-checked') !== 'true'; show(v); set(v); });
       show(!!get());
       sync(function () { show(!!get()); });
       var node = el('div', { class: 'cons' }, [icon ? svg(icon, 18, 1.8) : null, el('span', { class: 'tx', id: tid }, [text].concat(extra || [])), sw]);
+      // The whole row switches it, its sentence too (the switch's own click comes up here).
+      node.addEventListener('click', function () { var v = sw.getAttribute('aria-checked') !== 'true'; show(v); set(v); });
       return { el: node, sw: sw };
     }
 
@@ -469,14 +477,18 @@
         { id: 'phone', label: t('phone_field'), type: 'tel', auto: 'tel', required: required },
       ];
       return el('div', { class: 'grp' }, defs.map(function (d) {
+        d.max = BUILT_IN[d.id];
         var x = field(d, function () { return fd()[d.id]; }, function (v) { fd()[d.id] = v; }, true);
+        x.match = d.id === 'name' ? null : function (e) { return e === t('err_contact_required') || (d.id === 'email' && notEmail(e)); };
         fields.push(x);
         return x.el;
       }));
     }
 
+    function notEmail(e) { return e === t('err_email'); }
+
     function knownCard() {
-      var who = C.identifiedContact || {};
+      var who = contact();
       var name = who.name || fd().name || t('known_contact');
       return el('div', { class: 'known' }, [
         el('span', { class: 'av s44 c3', 'aria-hidden': 'true' }, [initial(name)]),
@@ -506,7 +518,8 @@
       // the department choice, so no contact or schema field is drawn.
       var formOn = !!c.pre_call_form_enabled;
       var schema = formOn && Array.isArray(c.pre_call_form_schema) ? c.pre_call_form_schema : [];
-      if (schema.length && known) schema = schema.filter(function (x) { return !BUILT_IN[x.id] || x.id === 'subject'; });
+      // Of the contact's own fields only a required one their saved contact lacks.
+      if (schema.length && known) schema = schema.filter(function (x) { return !BUILT_IN[x.id] || x.id === 'subject' || (x.required && !contact()[x.id]); });
       var fm = el('div', { class: 'fm' });
       if (list.length) fm.appendChild(deptChips(list));
       if (known) fm.appendChild(knownCard());
@@ -524,7 +537,8 @@
             return;
           }
           var row = s.type !== 'textarea' && s.type !== 'select';
-          var x = field({ label: s.label, type: s.type, required: s.required, placeholder: s.placeholder, options: s.options, auto: s.id === 'name' ? 'name' : s.type === 'email' ? 'email' : s.type === 'tel' ? 'tel' : null }, get, set, row);
+          var x = field({ max: BUILT_IN[s.id], label: s.label, type: s.type, required: s.required, placeholder: s.placeholder, options: s.options, auto: s.id === 'name' ? 'name' : s.type === 'email' ? 'email' : s.type === 'tel' ? 'tel' : null }, get, set, row);
+          if (s.id === 'email') x.match = notEmail;
           fields.push(x);
           // Consecutive one-line fields share a group, in the schema's order.
           if (row) {
@@ -537,7 +551,7 @@
         });
       } else if (formOn) {
         if (!known) fm.appendChild(contactGroup(false, fields));
-        var subj = field({ label: t('subject'), type: 'text' }, function () { return fd().subject; }, function (v) { fd().subject = v; }, false);
+        var subj = field({ label: t('subject'), type: 'text', max: BUILT_IN.subject }, function () { return fd().subject; }, function (v) { fd().subject = v; }, false);
         fields.push(subj);
         fm.appendChild(subj.el);
       }
@@ -598,7 +612,7 @@
       }
       sync(ready);
       ready();
-      var ta = el('textarea', { class: 'ta', 'aria-label': t('rate_comment_ph'), placeholder: t('rate_comment_ph') });
+      var ta = el('textarea', { class: 'ta', 'aria-label': t('rate_comment_ph'), placeholder: t('rate_comment_ph'), maxlength: 1000 });
       ta.value = ctrl.ratingComment || '';
       ta.addEventListener('input', function () { C.ratingComment = ta.value; });
       var bd = el('div', { class: 'bd' }, [
@@ -708,6 +722,24 @@
       return f.callback_when === 'later' && f.callback_scheduled_for && !isNaN(Date.parse(f.callback_scheduled_for)) ? f.callback_scheduled_for : null;
     }
 
+    // Every time is on the widget's clock (D19): the bootstrap's zone, or the
+    // device's when it has none. So is the one the browser's picker takes.
+    /** `x` on the clock of `zone` (none: the device's), as a datetime-local writes it. */
+    function wall(x, zone) {
+      var p = {};
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }).formatToParts(x).forEach(function (q) { p[q.type] = q.value; });
+      return ('000' + p.year).slice(-4) + '-' + p.month + '-' + p.day + 'T' + p.hour + ':' + p.minute;
+    }
+    /** The instant that clock shows `v` (twice: the first may land across a change of clocks); `v` itself while it is no date. */
+    function instant(v, zone) {
+      var want = Date.parse(v + 'Z');
+      var x = want;
+      for (var i = 0; i < 2 && !isNaN(x); i++) x += want - Date.parse(wall(x, zone) + 'Z');
+      return isNaN(x) ? v : new Date(x).toISOString();
+    }
+
     /** Step 1: channel, when (days and slots, or the browser's picker), priority. */
     function stepOne(fm) {
       if (caps().video) {
@@ -726,6 +758,15 @@
       sync(showLater);
       when.appendChild(later);
       var days = slotDays();
+      var zone = boot().time_zone || undefined;
+      var tz = null;
+      try {
+        // The device's clock is another one: the times' zone, by its name.
+        if (wall(Date.now(), zone) !== wall(Date.now())) {
+          tz = el('p', { class: 'note tz', id: id('d') }, [svg('clock', 14, 2), new Intl.DateTimeFormat(C.locale, { timeZone: zone, timeZoneName: 'long' })
+            .formatToParts(Date.now()).filter(function (q) { return q.type === 'timeZoneName'; })[0].value]);
+        }
+      } catch (_) { zone = undefined; /* a zone the browser does not know: the device's, as the texts (fmtIn) */ }
       if (days.length) {
         var slotBox = el('div');
         var shown = null;
@@ -767,19 +808,19 @@
         later.appendChild(slotBox);
       } else {
         // No slots offered: the browser's own picker, styled as a field.
-        var dt = el('input', { class: 'v ltrv', id: id('d'), type: 'datetime-local', dir: 'ltr', 'aria-label': t('schedule') });
-        var min = new Date(Date.now() + 5 * 60000);
-        dt.min = new Date(min.getTime() - min.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        var dt = el('input', { class: 'v ltrv', id: id('d'), type: 'datetime-local', dir: 'ltr', 'aria-label': t('schedule'), 'aria-describedby': tz && tz.id });
+        dt.min = wall(Date.now() + 5 * 60000, zone);
         var pull = function () {
-          var v = fd().callback_scheduled_for || '';
-          v = /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(v) ? v : '';
+          var at = Date.parse(fd().callback_scheduled_for);
+          var v = isNaN(at) ? '' : wall(at, zone);
           if (dt.value !== v && !focused(dt)) dt.value = v;
         };
         pull();
         sync(pull);
-        dt.addEventListener('input', function () { fd().callback_scheduled_for = dt.value; });
+        dt.addEventListener('input', function () { fd().callback_scheduled_for = instant(dt.value, zone); });
         later.appendChild(el('div', { class: 'inp dt' }, [dt]));
       }
+      if (tz) later.appendChild(tz);
       fm.appendChild(when);
       fm.appendChild(seg(t('priority'), [
         { value: 'normal', action: 'seg', field: 'callback_urgency', kids: [t('normal')] },
@@ -804,14 +845,14 @@
       ]));
       var list = (boot().departments || {}).callback || [];
       if (list.length) fm.appendChild(deptChips(list));
-      if (identified() && !ui.editingContact) fm.appendChild(knownCard());
+      // A saved contact with no way to reach them is asked for one.
+      if (identified() && !ui.editingContact && (contact().email || contact().phone)) fm.appendChild(knownCard());
       else {
         fm.appendChild(contactGroup(!!p.require_contact, fields));
-        fields.slice(1).forEach(function (x) { x.match = function (e) { return e === t('err_contact_required'); }; });
         if (p.require_contact) fm.appendChild(el('p', { class: 'note' }, [svg('info', 14, 2), t('contact_required_note')]));
       }
       var min = p.min_message_length > 0 ? p.min_message_length : 0;
-      var msg = field({ label: min ? t('message_min', { n: dig(min) }) : t('message_optional'), type: 'textarea', placeholder: t('message_placeholder') },
+      var msg = field({ label: min ? t('message_min', { n: dig(min) }) : t('message_optional'), type: 'textarea', placeholder: t('message_placeholder'), max: 2000 },
         function () { return fd().message; }, function (v) { fd().message = v; }, false);
       msg.match = function (e) { return !!min && (e === t('err_message_short', { n: min }) || e === t('err_message_short', { n: dig(min) })); };
       fields.push(msg);
@@ -836,6 +877,9 @@
       if (step === 1) stepOne(fm);
       else stepTwo(fm, fields, toStep);
       fm.appendChild(errSlot(ups, function (e, eid) { markInvalid(fields, e, eid); }));
+      // On its way: dimmed, not `disabled`, which would drop the keyboard's place.
+      var send = btn('pri', 'submit', [svg('check', 18, 2.4), t('send_request')], null, 'submit');
+      ups.push(function (c) { attr(send, 'aria-disabled', !!c.callbackSending); });
       var form = el('form', {
         class: 'frm', novalidate: true,
         on: { submit: function (e) { e.preventDefault(); if (ui.callbackStep === 2) C.submitCallback(); else toStep(2); } },
@@ -846,7 +890,7 @@
           btn('pri', 'continue', [t('continue'), svg('arrow-f', 18, 2.2, 'dirf')], function () { toStep(2); }),
         ] : [
           btn('gh', 'back', [t('back')], function () { toStep(1); }),
-          btn('pri', 'submit', [svg('check', 18, 2.4), t('send_request')], null, 'submit'),
+          send,
         ]),
       ]);
       S = null;
@@ -913,16 +957,41 @@
     function recording(c) { return !!(c.call && c.call.recording_state === 'recording'); }
     function micOff(c) { return c.micOn === false && !preLive(c); }
     function camOff(c) { return !c.camOn; }
-    /** The operator's video, as the engine attached it (the first video track). */
+    /** What the operators in the engine's room publish, each with its `isMuted` (read here, never listened to). */
+    function pubs(c) {
+      var out = [];
+      try {
+        c.lkRoom.remoteParticipants.forEach(function (p) { (p.trackPublications || p.tracks).forEach(function (b) { out.push(b); }); });
+      } catch (_) { /* no room */ }
+      return out;
+    }
+    /**
+     * The operator's microphone is off: every one there is, or none came
+     * within the 6 s it has to open (as in src/features/calls/remoteDevices.ts).
+     */
+    var opening = [];
+    function opMuted(c) {
+      var op = c.lkRoom && c.lkRoom.remoteParticipants.values().next().value;
+      var a = pubs(c).filter(function (b) { return b.kind === 'audio'; });
+      if (a.length || !op || opening[0] !== op) opening = [op, Date.now()];
+      return a.length ? a.every(function (b) { return b.isMuted; }) : Date.now() - opening[1] > 6e3;
+    }
+    /** The operator's crossed microphone, beside the call's time. */
+    function opMic(ups, size) {
+      var off = el('span', { role: 'img', 'aria-label': t('operator_muted') }, [svg('mic-off', size, 2)]);
+      ups.push(function (c) { off.hidden = !opMuted(c); });
+      return off;
+    }
+    /** The operator's video, as the engine attached it (the first that shows, else the first); `off`: their camera is. */
     function remote(c) {
       var tr = c._attachedTracks || {};
-      var keys = Object.keys(tr);
-      for (var i = 0; i < keys.length; i++) {
-        var m = tr[keys[i]];
-        if (m && String(m.tagName || '').toLowerCase() === 'video') return { el: m, sid: keys[i] };
-      }
-      return null;
+      var all = Object.keys(tr).filter(function (k) { return tr[k] && String(tr[k].tagName || '').toLowerCase() === 'video'; }).map(function (k) {
+        return { el: tr[k], sid: k, off: pubs(c).some(function (b) { return b.isMuted && b.track && b.track.sid === k; }) };
+      });
+      return all.filter(function (r) { return !r.off; })[0] || all[0] || null;
     }
+    /** Is there a picture of the operator to show? */
+    function picture(c) { var r = remote(c); return !!r && !r.off; }
     function failTitle(c) {
       // The room's failure names its error below the title, not in it.
       if (c.connectStatus === 'room_connect_failed') return t('room_failed', { error: '' }).replace(/[\s:،]+$/, '');
@@ -984,11 +1053,18 @@
     function soundBtn(cls, size, ups) {
       var b = el('button', { class: cls, type: 'button', 'data-action': 'sound' });
       var shown = null;
+      var pressed = null;
+      // The press itself may start the sound the browser held back (Ringback's
+      // own handlers): its click does what the button showed under the finger
+      // (a key's click, detail 0, what it shows now).
+      b.addEventListener('pointerdown', function () { pressed = shown; });
       b.addEventListener('click', function (e) {
         e.stopPropagation();
         var a = au();
+        var off = e.detail && pressed != null ? pressed : shown;
+        pressed = null;
         try {
-          if (aq('isMuted') || aq('needsGesture')) {
+          if (off) {
             a.setMuted(false);
             // In the click: a gesture may start what autoplay refused.
             if (aq('needsGesture')) a.startFromGesture(qx());
@@ -1054,8 +1130,16 @@
     /** Name (hidden without one, D34), role and the time chip. */
     function who(ups, ctm) {
       var nm = el('span', { class: 'nm' });
-      ups.push(function (c) { var n = c.operatorName; nm.hidden = !n; if (n) setText(nm, n); });
-      return el('div', { class: 'who-c', 'data-focus': '' }, [nm, el('span', { class: 'rl' }, [t('operator_label')]), ctw(ups, ctm)]);
+      var ic = svg('mic-off', 14, 2);
+      var rl = document.createTextNode('');
+      ups.push(function (c) {
+        var n = c.operatorName, off = opMuted(c);
+        nm.hidden = !n;
+        if (n) setText(nm, n);
+        attr(ic, 'hidden', off ? null : '');
+        setText(rl, t(off ? 'operator_muted' : 'operator_label'));
+      });
+      return el('div', { class: 'who-c', 'data-focus': '' }, [nm, el('span', { class: 'rl' }, [ic, rl]), ctw(ups, ctm)]);
     }
     function rnote(ups) {
       var n = el('p', { class: 'rnote' }, [svg('info', 16, 1.8), t('recording_may_start')]);
@@ -1203,7 +1287,12 @@
       });
       var sb = sbox([camBanner(ups, ''), pill, orbOf('op halo', [el('i', { class: 'halo' }), el('i', { class: 'halo' }), core]),
         who(ups, el('span', { class: 'ctm', role: 'timer' }, [el('i', { class: 'gd' }), tm, net])), rnote(ups)]);
-      return frame(ctrl, [sb, video ? pipBox(ups) : null, callDock(ups, video)], ups, 'stage');
+      // The operator's video waits here, out of sight, while their camera is
+      // off: a <video> taken off the page stops, and would come back still.
+      var feed = video ? el('div', { hidden: '' }) : null;
+      var s = frame(ctrl, [sb, feed, video ? pipBox(ups) : null, callDock(ups, video)], ups, 'stage');
+      s.feed = feed;
+      return s;
     }
 
     // 09: the operator's picture fills the panel
@@ -1229,7 +1318,7 @@
         setText(num, since(c.callStartedAt));
       });
       var s = frame(ctrl, [
-        el('div', { class: 'vtop', 'data-focus': '' }, [rd, rl, sep, el('span', {}, [nm]), el('i', { class: 'sep' }), el('span', { class: 'num' }, [num])]),
+        el('div', { class: 'vtop', 'data-focus': '' }, [rd, rl, sep, opMic(ups, 15), el('span', {}, [nm]), el('i', { class: 'sep' }), el('span', { class: 'num' }, [num])]),
         camBanner(ups, ' gl'),
         pipBox(ups),
         el('div', { class: 'vdock' }, [mic, cam, vbt('end', 'hangup', 26, 2, 'end_call', endCall, 'end'), vbt('minimize', 'mini', 20, 1.9, 'minimize', minimize)]),
@@ -1332,12 +1421,14 @@
         mbtn('mbt', 'restore', 'restore_call', 'expand', 17, 2, restore),
         mbtn('mbt end', 'cancel', 'cancel_call', 'hangup', 20, 2.1, endCall),
       ]);
+      var ups = [];
+      function run(c) { ups.forEach(function (u) { u(c); }); }
       // Sf: a call; the whole bar restores, but for its own buttons
       var av = el('span', { class: 'av c1', 'aria-hidden': 'true' });
       var face = faceOf(av, 20);
       var sfN = el('b');
       var sfW = document.createTextNode('');
-      var sfT = el('small', {}, [sfW]);
+      var sfT = el('small', {}, [opMic(ups, 13), sfW]);
       var wvs = el('span', { class: 'wvs', 'aria-hidden': 'true' }, [el('i'), el('i'), el('i'), el('i'), el('i')]);
       var sfMic = mbtn('mbt', 'mute', 'mute', 'mic', 18, 2, toggleMic);
       var sf = el('div', { class: 'mc stage-bg', role: 'group', 'aria-label': t('in_call') }, [
@@ -1349,7 +1440,7 @@
       var feed = el('div', { class: 'feed', 'aria-hidden': 'true' });
       var rd = el('i', { class: 'rd', 'aria-hidden': 'true' });
       var sgW = document.createTextNode('');
-      var sgT = el('span', { class: 't' }, [sgW]);
+      var sgT = el('span', { class: 't' }, [opMic(ups, 13), sgW]);
       var sgMic = mbtn(null, 'mute', 'mute', 'mic', 15, 2, toggleMic);
       var sg = el('div', { class: 'mvid', role: 'group', 'aria-label': t('video_minimized') }, [
         feed, rd, mbtn('exp', 'restore', 'restore_call', 'expand', 14, 2.2, restore),
@@ -1378,6 +1469,7 @@
             setText(sfN, c.operatorName ? String(c.operatorName).trim().split(/\s+/)[0] : t('operator_label'));
             setText(sfW, since(c.callStartedAt));
             sfMicUp(c);
+            run(c);
             // CSS moves the bars until the engine's meter really runs (E20).
             toggle(wvs, 'live', !!c.audioMeterLive);
           },
@@ -1389,6 +1481,7 @@
             rd.hidden = !recording(c);
             setText(sgW, since(c.callStartedAt));
             sgMicUp(c);
+            run(c);
             if (r) hold(feed, prep(r.el, false, r.sid));
           },
         },
@@ -1400,7 +1493,7 @@
       if (!mini || mini.base !== b) { mini = buildMini(); mini.base = b; }
       track(ctrl, false);
       var st = ctrl.state;
-      var m = !MINI[st] ? null : st !== 'in_call' ? mini.se : isVideo(ctrl) && remote(ctrl) ? mini.sg : mini.sf;
+      var m = !MINI[st] ? null : st !== 'in_call' ? mini.se : isVideo(ctrl) && picture(ctrl) ? mini.sg : mini.sf;
       // The engine draws its level meter on Sf's bars, handed over on every render (§2.5).
       ctrl._waveBars = m === mini.sf ? mini.sf.bars : null;
       var node = m ? m.el : null;
@@ -1472,10 +1565,10 @@
     }
 
     var SCREENS = {
-      home: [home, function () { return ''; }],
+      home: [home, function (c) { return c.heldCall ? 'held' : ''; }],
       precall: [precall, function (c) {
         var x = cfg();
-        return [c.formData && c.formData.call_type, identified(), ui.editingContact, JSON.stringify(x.pre_call_form_schema || []),
+        return [c.formData && c.formData.call_type, JSON.stringify(contact()), ui.editingContact, JSON.stringify(x.pre_call_form_schema || []),
           JSON.stringify(boot().departments || {}), JSON.stringify(rec())].join('|');
       }],
       rating: [rating, function (c) { return [c.endedCallId, c.endedDuration, opName()].join('|'); }],
@@ -1483,7 +1576,7 @@
       error: [error, function () { return ''; }],
       offline: [offline, function () { return cfg().offline_behavior || ''; }],
       callback: [callback, function () {
-        return [ui.callbackStep, ui.editingContact, identified(), JSON.stringify(pol()), JSON.stringify(boot().departments || {})].join('|');
+        return [ui.callbackStep, ui.editingContact, JSON.stringify(contact()), JSON.stringify(pol()), JSON.stringify(boot().departments || {})].join('|');
       }],
       scheduled: [scheduled, function (c) { var b = booking(c); return [b.id, b.at, b.channel, b.urgency].join('|'); }],
       connecting: [connecting, function (c) { var f = c.formData || {}; return [f.call_type, f.department_id, JSON.stringify(boot().departments || {})].join('|'); }],
@@ -1491,7 +1584,7 @@
       joining: [joining, function () { return ''; }],
       voice: [function (c) { return voice(c, false); }, function () { return ''; }],
       // With the operator's picture (09), or the voice layout until it comes (D32).
-      video: [function (c) { return remote(c) ? videoScr(c) : voice(c, true); }, function (c) { return remote(c) ? 'picture' : ''; }],
+      video: [function (c) { return picture(c) ? videoScr(c) : voice(c, true); }, function (c) { return picture(c) ? 'picture' : ''; }],
       transfer: [transfer, function () { return ''; }],
       reconnect: [reconnect, function () { return ''; }],
       mic: [micBlocked, function () { return ''; }],
@@ -1543,11 +1636,12 @@
      * The operator's picture lives in the video screen's feed while the panel
      * shows (shown or not: a transfer's screen is on top of it), in Sg's
      * window while minimised (launcherMini): one element, moved, never left
-     * out of the page.
+     * out of the page. With their camera off it stays in the video screen,
+     * hidden, minimised or not.
      */
     function media(ctrl, ctx) {
       var r = remote(ctrl);
-      if (!r || !ctx.open || ctrl.state !== 'in_call' || !isVideo(ctrl)) return;
+      if (!r || !(ctx.open || r.off) || ctrl.state !== 'in_call' || !isVideo(ctrl)) return;
       var v = ensure('video', ctrl, ctx);
       if (v.feed) hold(v.feed, prep(r.el, false, r.sid));
     }

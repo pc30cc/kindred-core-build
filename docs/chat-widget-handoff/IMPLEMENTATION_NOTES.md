@@ -433,7 +433,9 @@ same contact never counts). The widget section of these notes describes how Core
     the creation lock is `visitor:<id>`. Two first messages
     of a new thread at the very same instant (two fresh tabs, nothing live) can still make two conversations: the
     guard runs outside the RPC's lock. A live-only contact match inside `ensure_active_conversation` would close it
-    (SQL, for a later migration of its own; not 284).
+    (SQL, for a later migration of its own; not 284). One tab never does that: its first message goes alone, and what
+    is written before its answer follows in order, into the conversation it opened (`sendNext` in runtime.js; at most
+    30 s behind a first message that never answers).
   - With `ai_intro`, on the request that creates the conversation and only without `smart_rule` or `nudge_context`,
     the greeting passes the intro's own gates again (`resolveIntroGreeting`), the conversation is created with
     `p_metadata { channel_thread_key, ai_state: 'ai_managed', source: 'ai_agent_intro' }` (never `managed_by_ai`),
@@ -451,6 +453,17 @@ same contact never counts). The widget section of these notes describes how Core
   (never an ended one), with its `status`. **GET /identity/history** (`findContinuableConversation`) is live-only too,
   whatever its age; the 720 h window is gone (the setting `history_continue_window_hours` is marked retired by
   migration 284, no longer written, and dropped by a later one).
+  A 403 with `CONVERSATION_ACCESS_DENIED` takes the named conversation off the screen (a fresh thread, what was not
+  sent yet kept); any other 403 is about the session or the page and leaves it.
+- **Polling that stands in for realtime** (the connection failed, or `/api/realtime/connect` answered
+  `polling_builtin` with `source: 'fallback'`) is not for the rest of the visit: realtime is tried again when the
+  visitor comes back to the tab (a minute after the last try at the earliest) and by itself after about 4, 8, 16, then
+  30 minutes (±25%, only in a visible tab), one try and one socket at a time. The loop and every send go on until the
+  new connection is live on the conversation on screen, whose thread is then read once. Polling the platform chose
+  (`source: 'global_default'`) and the strict policy are left as they are (`retryRealtime` in runtime.js).
+- **A message does not wait for the live connection**: it is a plain request, sent over HTTP once the connection has
+  been in the making for 3 seconds, one at a time in the order written; its thread is polled beside the driver until the
+  driver is live (`docs/REALTIME_REGRESSION_CHECKLIST.md`, point 8).
 - **POST /api/widget/offline-messages**, the away thread's first message (`client_message_id`): while the visitor has
   a live conversation it is written there as that conversation's next visitor message (lifecycle, the platform-off
   restore, routing, the AI's turn, push, the owners' mail; routing posts no notice for it, `quiet`, since the away

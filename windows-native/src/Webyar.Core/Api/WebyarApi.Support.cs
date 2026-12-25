@@ -30,7 +30,7 @@ public sealed partial class WebyarApi : ISupportApi
         var payload = SupportBody(
             ("fileName", fileName), ("mimeType", mimeType), ("data", Convert.ToBase64String(data)),
             ("clientMessageId", clientMessageId), ("conversationId", conversationId), ("workspaceId", workspaceId));
-        return Posted(await _client.PostAsync<JsonElement>($"{SupportBase}/attachments", payload, ct).ConfigureAwait(false));
+        return Posted(await _client.PostAsync<JsonElement>($"{SupportBase}/attachments", payload, ct, ApiClient.TransferTimeout).ConfigureAwait(false));
     }
 
     public Task<byte[]> SupportAttachmentDataAsync(string attachmentId, CancellationToken ct = default) =>

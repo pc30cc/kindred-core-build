@@ -51,6 +51,21 @@ export function visitorPageUrl(raw: unknown, origin: unknown): URL | null {
   return url.protocol === site.protocol && url.host === site.host ? stripSensitiveUrlParts(url) : null;
 }
 
+/** The longest page address that is kept. */
+export const PAGE_URL_MAX = 2000;
+
+/**
+ * The page's address as it is, or, when it is longer than what is kept, the
+ * page alone (no query, no fragment); null when that is too long as well. The
+ * page is context: its length is never a reason to refuse a call.
+ */
+export function shortPageUrl(raw: string): string | null {
+  if (raw.length <= PAGE_URL_MAX) return raw;
+  const url = httpPageUrl(raw);
+  const page = url ? url.origin + url.pathname : '';
+  return page && page.length <= PAGE_URL_MAX ? page : null;
+}
+
 /** What a page link reads: where it really goes (its host), never the visitor's title. */
 export function pageLinkLabel(url: URL): string {
   return url.hostname;

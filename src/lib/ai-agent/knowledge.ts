@@ -76,6 +76,9 @@ export interface DataSource {
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+  pages_found: number;
+  chunks_created: number;
+  embedded_chunks: number;
 }
 
 
@@ -134,12 +137,18 @@ export interface KnowledgeIndexStatus {
 
 export interface KnowledgeIndexRebuildResult {
   ok: boolean;
+  terminalState?: 'completed' | 'deferred_provider_unavailable' | 'deferred_ai_credit' | 'failed';
+  errorCode?: string;
   chunksCreated: number;
   chunksUpdated: number;
   chunksSkipped: number;
   chunksDeleted: number;
   embeddingsGenerated: number;
   embeddingFailures: number;
+  /** Chunks the provider will not embed as they are: no later pass is planned for them. */
+  embeddingsRefused?: number;
+  /** Chunks without a vector that a later pass embeds. */
+  embeddingsPending?: number;
   embeddingProvider: string;
   embeddingModel: string;
   embeddingBudget: number;
@@ -148,17 +157,34 @@ export interface KnowledgeIndexRebuildResult {
 }
 
 
+/** An `ai_agent_qna` row. */
+export interface QnaEntry {
+  id: string;
+  workspace_id: string;
+  question: string;
+  answer: string;
+  locale: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+
 export const knowledgeApi = {
   knowledgeCustomerSummary: (workspaceId: string) =>
     jsonFetch(`/api/ai-agent/knowledge/customer-summary?workspaceId=${workspaceId}`) as Promise<{
-      items: Array<{ source_type: string; title: string; eligible: boolean; reason: string; updated_at: string | null }>;
+      items: Array<{ source_type: string; title: string; eligible: boolean; reason: string; updated_at: string | null; status?: string | null; last_error?: string | null }>;
     }>,
   // Q&A
-  listQna: (workspaceId: string) =>
-    jsonFetch(`/api/ai-agent/qna?workspaceId=${workspaceId}`) as Promise<{ items: any[] }>,
+  listQna: (workspaceId: string, page: { q?: string; locale?: string; offset?: number; limit?: number } = {}) => {
+    const query = new URLSearchParams({ workspaceId });
+    for (const [name, value] of Object.entries(page)) if (value) query.set(name, String(value));
+    // An older server answers `items` only, its newest 500.
+    return jsonFetch(`/api/ai-agent/qna?${query}`) as Promise<{ items: QnaEntry[]; total?: number; counts?: { all: number; enabled: number } }>;
+  },
   createQna: (workspaceId: string, q: { question: string; answer: string; locale?: string; enabled?: boolean }) =>
     jsonFetch(`/api/ai-agent/qna`, { method: 'POST', body: JSON.stringify({ workspaceId, ...q }) }),
-  updateQna: (id: string, patch: any) =>
+  updateQna: (id: string, patch: Partial<Pick<QnaEntry, 'question' | 'answer' | 'locale' | 'enabled'>>) =>
     jsonFetch(`/api/ai-agent/qna/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteQna: (id: string) =>
     jsonFetch(`/api/ai-agent/qna/${id}`, { method: 'DELETE' }),
@@ -209,7 +235,7 @@ export const knowledgeApi = {
   convertLearningCandidateToQna: (id: string, patch: { question?: string; answer?: string; locale?: string } = {}) =>
     jsonFetch(`/api/ai-agent/learning-candidates/${id}/convert-to-qna`, {
       method: 'POST', body: JSON.stringify(patch),
-    }) as Promise<{ ok: boolean; qna_id: string }>,
+    }) as Promise<{ ok: boolean; qna_id: string; deduped?: boolean; answer_replaced?: boolean }>,
   convertLearningCandidateToKbV2: (id: string, body: { title?: string; answer?: string; locale?: string; publish?: boolean } = {}) =>
     jsonFetch(`/api/ai-agent/learning-candidates/${id}/convert-to-kb`, {
       method: 'POST', body: JSON.stringify(body),
@@ -217,7 +243,7 @@ export const knowledgeApi = {
   bulkCreateQna: (workspaceId: string, items: Array<{ question: string; answer: string; locale?: string; enabled?: boolean }>) =>
     jsonFetch(`/api/ai-agent/qna/bulk`, {
       method: 'POST', body: JSON.stringify({ workspaceId, items }),
-    }) as Promise<{ created: number; skipped: number; errors: number; details: any }>,
+    }) as Promise<{ created: number; skipped: number; errors: number; details: { skipped: Array<{ question: string; reason: string }>; errors: Array<{ question: string; error: string }> } }>,
   reindexQna: (id: string) =>
     jsonFetch(`/api/ai-agent/qna/${id}/reindex`, { method: 'POST' }) as Promise<{ ok: boolean }>,
   getLearningCandidateStats: (workspaceId: string) =>
@@ -228,7 +254,7 @@ export const knowledgeApi = {
   listDataSources: (workspaceId: string, sourceType?: string) =>
     jsonFetch(`/api/ai-agent/data-sources?workspaceId=${workspaceId}${sourceType ? `&sourceType=${sourceType}` : ''}`) as Promise<{ items: DataSource[] }>,
   createWebsiteSource: (input: { workspaceId: string; base_url?: string; name?: string; crawl_depth?: number; max_pages?: number; refresh_interval?: 'manual'|'daily'|'weekly'|'monthly'; include_rules?: string[]; exclude_rules?: string[] }) =>
-    jsonFetch(`/api/ai-agent/data-sources/website`, { method: 'POST', body: JSON.stringify(input) }) as Promise<{ item: DataSource; registeredDomain: string | null }>,
+    jsonFetch(`/api/ai-agent/data-sources/website`, { method: 'POST', body: JSON.stringify(input) }) as Promise<{ item: DataSource; registeredDomain: string | null; sync?: { ok: boolean; error?: string } }>,
   updateDataSource: (id: string, patch: Partial<DataSource>) =>
     jsonFetch(`/api/ai-agent/data-sources/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }) as Promise<{ item: DataSource }>,
   deleteDataSource: (id: string) =>
@@ -246,13 +272,14 @@ export const knowledgeApi = {
   cancelSourceJob: (jobId: string) =>
     jsonFetch(`/api/ai-agent/data-sources/jobs/${jobId}/cancel`, { method: 'POST' }) as Promise<{ ok: boolean }>,
   getDataSourceLimits: (workspaceId: string) =>
-    jsonFetch(`/api/ai-agent/data-sources/limits?workspaceId=${workspaceId}`) as Promise<{ planSlug: string | null; planName: string | null; limits: { ai_kb_max_pages: number; ai_kb_max_depth: number; ai_kb_jobs_per_month: number; ai_kb_file_count: number; ai_kb_file_size_mb: number }; jobs_used_this_month: number; bypass?: boolean; bypassReason?: string | null; worker: { workerId: string; inProcess: boolean; started: boolean } }>,
+    jsonFetch(`/api/ai-agent/data-sources/limits?workspaceId=${workspaceId}`) as Promise<{ planSlug: string | null; planName: string | null; unlimited?: string[]; limits: { ai_kb_max_pages: number; ai_kb_max_depth: number; ai_kb_jobs_per_month: number; ai_kb_file_count: number; ai_kb_file_size_mb: number }; jobs_used_this_month: number; bypass?: boolean; bypassReason?: string | null; worker: { workerId: string; inProcess: boolean; started: boolean } }>,
   // Pass E4-A — AI Agent Files
   listAiFiles: (workspaceId: string) =>
     jsonFetch(`/api/ai-agent/files?workspaceId=${workspaceId}`) as Promise<{ items: DataSource[] }>,
   getAiFileLimits: (workspaceId: string) =>
     jsonFetch(`/api/ai-agent/files/limits?workspaceId=${workspaceId}`) as Promise<{
       maxFiles: number;
+      maxFilesUnlimited?: boolean;
       maxFileSizeMB: number;
       effectiveMaxFileSizeMB: number;
       storageProvider: string | null;
@@ -271,7 +298,7 @@ export const knowledgeApi = {
     let bin = '';
     const chunk = 0x8000;
     for (let i = 0; i < buf.length; i += chunk) {
-      bin += String.fromCharCode.apply(null, Array.from(buf.subarray(i, i + chunk)) as any);
+      bin += String.fromCharCode.apply(null, Array.from(buf.subarray(i, i + chunk)));
     }
     const dataBase64 = btoa(bin);
     return jsonFetch(`/api/ai-agent/files/upload`, {

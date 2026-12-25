@@ -9,6 +9,7 @@
  * Self-host only. No external API calls. No LLM calls.
  */
 import { resolveHumanRequestSignal } from '../humanRequest.js';
+import { asksNothing } from '../smallTalk.js';
 import type { RoutingRule } from '../runtimeConfig.js';
 import type { RuntimeEvaluationContext, RuntimeAction } from './types.js';
 import { readRuntimeFlags } from './conversationState.js';
@@ -128,7 +129,7 @@ function safeRuleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): Matc
 }
 
 function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchResult {
-  const cond = (rule.conditions_json as any) || {};
+  const cond = rule.conditions_json || {};
   switch (rule.trigger_type) {
     case 'human_request': {
       // Topic evidence is SUPPORTING only — it can no longer match by itself.
@@ -160,6 +161,8 @@ function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchRes
       // built for Message Trigger/Workflow ai_no_answer hooks).
       const unsupported = unsupportedKeysPresent(cond, NO_ANSWER_UNSUPPORTED_KEYS);
       if (unsupported.length) return dormant(`unsupported_condition:${unsupported.join(',')}`);
+      // The AI has not failed to answer a greeting or a thank-you.
+      if (asksNothing(ctx.visitorText)) return match(false);
       const r = ctx.answerStrategy?.reason;
       return match(
         r === 'no_kb_match' || r === 'no_kb_match_silent'
@@ -174,6 +177,8 @@ function ruleMatches(rule: RoutingRule, ctx: RuntimeEvaluationContext): MatchRes
     case 'low_confidence': {
       const unsupported = unsupportedKeysPresent(cond, LOW_CONFIDENCE_UNSUPPORTED_KEYS);
       if (unsupported.length) return dormant(`unsupported_condition:${unsupported.join(',')}`);
+      // Keeping the chat with the AI is right for such a turn, too.
+      if (rule.action_type !== 'keep_ai' && asksNothing(ctx.visitorText)) return match(false);
       // Deliberately NOT additionally gated on retrievalStrength==='weak' —
       // a conservative-style workspace can legitimately produce
       // reason='low_confidence' with retrievalStrength='medium'; `reason`
@@ -231,7 +236,7 @@ export function evaluateRoutingRules(ctx: RuntimeEvaluationContext): RoutingEval
   const rules = ctx.runtimeConfig?.routingRules || [];
   if (!rules.length) return { actions, matchedRuleIds, matchedRuleNames, hardHandoff, keepAi };
 
-  const flags = readRuntimeFlags((ctx.conversationState as any)?._metadata);
+  const flags = readRuntimeFlags(ctx.conversationState?._metadata);
 
   for (const rule of rules) {
     if (!rule.enabled) continue;
@@ -254,7 +259,7 @@ export function evaluateRoutingRules(ctx: RuntimeEvaluationContext): RoutingEval
     console.log('[ai-agent.runtime.routing] matched', { id: rule.id, name: rule.name, trigger: rule.trigger_type, action: rule.action_type });
 
     const action = rule.action_type;
-    const payload = (rule.action_json as any) || {};
+    const payload = rule.action_json || {};
 
     if (action === 'handoff') {
       // Skip duplicate hard handoff if already sent on this conversation.

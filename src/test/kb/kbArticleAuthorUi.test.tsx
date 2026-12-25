@@ -44,12 +44,14 @@ vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u
 vi.mock('@/hooks/useWorkspaceMembers', () => ({ useWorkspaceMembers: () => ({ data: h.members }) }));
 vi.mock('@/hooks/useKnowledgeBase', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useKnowledgeBase')>()),
-  useKBArticles: () => ({ data: h.articles, isLoading: false }),
+  useKBArticle: (_ws: string, id?: string) => ({ data: h.articles.find((a) => a.id === id), isLoading: false }),
+  useKBPermissions: () => ({ manage: true, publish: true, sources: true }),
   useCreateKBArticle: () => ({ mutateAsync: h.createMutate, isPending: false }),
   useUpdateKBArticle: () => ({ mutateAsync: h.updateMutate, isPending: false }),
 }));
 
 import ArticleEditorPage from '@/pages/app/knowledge/ArticleEditorPage';
+import { hasUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
 
 beforeAll(() => {
@@ -160,5 +162,27 @@ describe('the author select', () => {
     const { container } = render(<ArticleEditorPage />);
     expect(container.querySelector('label[for="kb-article-author"]')?.textContent).toBe(label);
     expect(trigger(container).textContent).toBe(none);
+  });
+});
+
+describe('leaving the editor', () => {
+  it('counts what was written until it is saved, and nothing before', async () => {
+    const { container } = render(<ArticleEditorPage />);
+    expect(hasUnsavedChanges()).toBe(false);
+    fireEvent.change(container.querySelector('input')!, { target: { value: 'New article' } });
+    expect(hasUnsavedChanges()).toBe(true);
+    save();
+    await vi.waitFor(() => expect(h.toast).toHaveBeenCalled());
+    expect(hasUnsavedChanges()).toBe(false);
+  });
+
+  it('an existing article opens with nothing unsaved, and so does one only read', () => {
+    h.params = { id: 'a-1' };
+    const { container, unmount } = render(<ArticleEditorPage />);
+    expect(hasUnsavedChanges()).toBe(false);
+    fireEvent.change(container.querySelector('input')!, { target: { value: 'Another title' } });
+    expect(hasUnsavedChanges()).toBe(true);
+    unmount();
+    expect(hasUnsavedChanges()).toBe(false);
   });
 });

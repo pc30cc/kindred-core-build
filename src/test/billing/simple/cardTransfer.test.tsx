@@ -52,7 +52,7 @@ describe('bank account checks', () => {
 
 // ─── The dialog ─────────────────────────────────────────────────────────────
 
-const api = { submit: vi.fn(), topup: vi.fn() };
+const api = { submit: vi.fn(), topup: vi.fn(), list: vi.fn(), cancel: vi.fn() };
 vi.mock('@/lib/accountBillingApi', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -60,6 +60,8 @@ vi.mock('@/lib/accountBillingApi', async (importOriginal) => {
     accountBillingApi: {
       submitCardTransfer: (ws: string, input: unknown) => api.submit(ws, input),
       topup: (ws: string, input: unknown) => api.topup(ws, input),
+      cardTransfers: (ws: string) => api.list(ws),
+      cancelCardTransfer: (ws: string, id: string) => api.cancel(ws, id),
     },
   };
 });
@@ -71,6 +73,8 @@ vi.mock('@/hooks/useAdmin', () => ({ useIsGlobalAdmin: () => ({ data: false }) }
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { default: TopupDialog } = await import('@/pages/app/billing/account/TopupDialog');
+
+const { default: CardTransfersCard } = await import('@/pages/app/billing/account/CardTransfersCard');
 
 const ACCOUNT = { holder_name: 'علی رضایی', card_number: CARD, iban: IBAN, bank: 'بلوبانک' };
 
@@ -101,6 +105,8 @@ beforeEach(() => {
   cleanup();
   api.submit.mockReset().mockResolvedValue({ item: { id: 'r1' } });
   api.topup.mockReset();
+  api.list.mockReset();
+  api.cancel.mockReset().mockResolvedValue({ ok: true });
 });
 
 describe('top-up dialog: card to card', () => {
@@ -152,5 +158,68 @@ describe('top-up dialog: card to card', () => {
     await act(async () => { fireEvent.change(screen.getByTestId('ct-file'), { target: { files: [file] } }); });
     expect(screen.getByRole('alert')).toHaveTextContent('billing.account.cardTransfer.err_receiptType');
     expect(api.submit).not.toHaveBeenCalled();
+  });
+
+  it('the transfer being filled in stays while the page behind reads the account again', async () => {
+    const gateways = [{ provider_name: 'zarinpal', display_name: { fa: 'زرین‌پال' }, is_test: false }];
+    const dialog = (open: boolean, account: typeof ACCOUNT | null = { ...ACCOUNT }) => (
+      <TopupDialog
+        open={open} onOpenChange={() => undefined} workspaceId="ws-1" slug="shop" currency="IRR" edition="iran"
+        vatPercent={10} gateways={gateways.map((g) => ({ ...g }))} cardTransfer={account}
+      />
+    );
+    const { rerender } = render(dialog(true));
+    await act(async () => { fireEvent.click(screen.getByTestId('topup-method-card')); });
+    fireEvent.change(screen.getByLabelText('billing.account.topup.amount'), { target: { value: '200000' } });
+    await act(async () => { fireEvent.click(screen.getByTestId('topup-card-next')); });
+    fireEvent.change(screen.getByTestId('ct-reference'), { target: { value: '123456789' } });
+
+    rerender(dialog(true));
+    expect(screen.getByTestId('ct-reference')).toHaveValue('123456789');
+
+    // Opened again it starts afresh.
+    rerender(dialog(false));
+    rerender(dialog(true));
+    expect(screen.queryByTestId('ct-reference')).toBeNull();
+    expect(screen.getByTestId('topup-method-online')).toHaveAttribute('aria-checked', 'true');
+
+    // Card to card was switched off meanwhile: back to the amount, online.
+    await act(async () => { fireEvent.click(screen.getByTestId('topup-method-card')); });
+    await act(async () => { fireEvent.click(screen.getByTestId('topup-card-next')); });
+    rerender(dialog(true, null));
+    expect(screen.queryByTestId('ct-reference')).toBeNull();
+    expect(screen.getByLabelText('billing.account.topup.amount')).toBeTruthy();
+  });
+});
+
+describe('the list of card-to-card top-ups', () => {
+  const item = {
+    id: 'r1', status: 'pending', amount_minor: 2_000_000, net_minor: 2_000_000, currency: 'IRR',
+    reference: '123456789', paid_at: null, created_at: '2026-12-20T10:00:00Z', review_note: null,
+  };
+  const list = (version: number) => <CardTransfersCard workspaceId="ws-1" version={version} />;
+
+  it('keeps the receipts it read when a later read fails, says so, and reads again on request', async () => {
+    api.list.mockResolvedValueOnce({ items: [item] }).mockRejectedValueOnce(new Error('bad gateway'));
+    const { rerender } = render(list(0));
+    await screen.findByTestId('card-transfer-pending');
+    rerender(list(1));
+    await screen.findByRole('alert');
+    expect(screen.getByTestId('card-transfer-pending')).toBeTruthy();
+    api.list.mockResolvedValueOnce({ items: [{ ...item, status: 'approved' }] });
+    await act(async () => { fireEvent.click(screen.getByText('billing.common.retry')); });
+    expect(await screen.findByTestId('card-transfer-approved')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('a first read that fails says so; no receipt at all shows nothing', async () => {
+    api.list.mockRejectedValueOnce(new Error('bad gateway'));
+    const { unmount } = render(list(0));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    unmount();
+    api.list.mockResolvedValueOnce({ items: [] });
+    render(list(0));
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId('card-transfers')).toBeNull();
   });
 });

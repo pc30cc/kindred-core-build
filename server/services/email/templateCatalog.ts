@@ -136,6 +136,8 @@ const OPERATOR_KEYS: Record<NotificationEmailType, readonly string[]> = {
 const BILLING = ['workspace', 'billing_url'];
 /** The saved card renews in the International edition only (migration 262). */
 const CARD_EDITIONS: readonly Edition[] = ['international'];
+/** Card to card is the Iranian edition's only (migrations 274 and 440). */
+const TRANSFER_EDITIONS: readonly Edition[] = ['iran'];
 
 export const EMAIL_TEMPLATE_CATALOG: readonly EmailTemplateCatalogEntry[] = [
   // auth-email.ts (both links: AUTH_LINKS), verification/service.ts.
@@ -152,6 +154,9 @@ export const EMAIL_TEMPLATE_CATALOG: readonly EmailTemplateCatalogEntry[] = [
   // ai/healthAlerts.ts: a dead AI model, a rejected key or an empty quota,
   // to the platform admins (owner decision 8; rows from migration 307b).
   sent('ai_model_alert', 'transactional', ['alert_title', 'what', 'todo', 'last_error', 'action_url']),
+  // billing/account/cardTransferMail.ts: card-to-card requests wait for a
+  // platform admin's review (rows from migration 440).
+  sent('card_transfer_waiting', 'transactional', ['count', 'action_url'], { editions: TRANSFER_EDITIONS }),
   // The operator notification emails, from their registry, then the
   // owners' offline-message notices (widget/offlineNotice.ts).
   ...NOTIFICATION_EMAIL_TYPES.map((type) => sent(NOTIFICATION_EMAILS[type].slug, 'notification', OPERATOR_KEYS[type], {
@@ -182,6 +187,7 @@ export const EMAIL_TEMPLATE_CATALOG: readonly EmailTemplateCatalogEntry[] = [
   sent('billing_card_removed', 'billing', [...BILLING, 'card', 'reason', 'plan_name', 'period_end'], { editions: CARD_EDITIONS }),
   sent('billing_locked_data_deletion', 'billing', [...BILLING, 'plan_name', 'days_left', 'deletion_date', 'locked_summary', 'export_url']),
   sent('billing_ai_pack_purchased', 'billing', [...BILLING, 'pack_name', 'credit', 'amount', 'balance', 'ai_balance']),
+  sent('billing_transfer_rejected', 'billing', [...BILLING, 'amount', 'reference', 'reason'], { editions: TRANSFER_EDITIONS }),
   // Nothing sends these. The hosted seed's placeholders (239)…
   legacy('magic_link', 'auth'),
   legacy('welcome', 'auth'),
@@ -217,6 +223,49 @@ export function isSentTemplate(slug: string): boolean {
 export function templateVariables(entry: EmailTemplateCatalogEntry): string[] {
   const wrap = (key: string) => (entry.braces === 'double' ? `{{${key}}}` : `{${key}}`);
   return [...entry.keys, ...CORE_TEMPLATE_KEYS].map(wrap);
+}
+
+/**
+ * What a mail is useless without: its link, its code, or the text it was
+ * asked for. A template cannot be saved without it, in the HTML or, for a
+ * code, in the subject (templateVariableProblems).
+ */
+export const REQUIRED_TEMPLATE_KEYS: Readonly<Record<string, string>> = {
+  email_verify: 'action_url',
+  verification_code: 'code',
+  password_reset: 'action_url',
+  invite_member: 'action_url',
+  invite_otp: 'code',
+  visitor_reply_notice: 'action_url',
+  visitor_conversation_transcript: 'transcript',
+  [NOTIFICATION_EMAILS.transcripts.slug]: 'transcript',
+  [NOTIFICATION_EMAILS.product_updates.slug]: 'body',
+  billing_payment_receipt: 'receipt_url',
+};
+
+/** The keys a text names, as the email core reads them (index.ts interpolate); CSS in braces is none. */
+function namedKeys(text: string): string[] {
+  return [...text.matchAll(/\{\{([^{}]+)\}\}|\{([^{}]+)\}/g)].map((m) => m[1] ?? m[2]).filter((key) => /^\s*[A-Za-z_][\w.-]*\s*$/.test(key));
+}
+
+/**
+ * The placeholders of a template being saved, as problem codes:
+ * `missing_variable:{key}` refuses the save, `unknown_variable:{key}` is
+ * shown in the preview (the mail would carry it as typed). Nothing is asked
+ * of a mail nothing sends.
+ */
+export function templateVariableProblems(
+  slug: string,
+  content: { subject: string; html_body: string; text_body?: string | null },
+): string[] {
+  const entry = catalogEntry(slug);
+  if (entry?.status !== 'sent') return [];
+  const required = REQUIRED_TEMPLATE_KEYS[slug];
+  const filled = new Set<string>([...entry.keys, ...CORE_TEMPLATE_KEYS]);
+  const where = required === 'code' ? `${content.subject}\n${content.html_body}` : content.html_body;
+  const missing = required && !namedKeys(where).includes(required) ? [`missing_variable:{${required}}`] : [];
+  const unknown = new Set(namedKeys(`${content.subject}\n${content.html_body}\n${content.text_body ?? ''}`).filter((key) => !filled.has(key)));
+  return [...missing, ...[...unknown].map((key) => `unknown_variable:{${key.trim()}}`)];
 }
 
 /** One template as Super Admin's tab reads it (GET …/email-templates/catalog). */
@@ -276,6 +325,8 @@ interface SampleWords {
   plan: string;
   newPlan: string;
   pack: string;
+  /** Why a Super Admin refused a card-to-card transfer. */
+  refusal: string;
   title: string;
   body: string;
 }
@@ -303,6 +354,7 @@ const WORDS: Record<SampleLocale, SampleWords> = {
     plan: 'Pro',
     newPlan: 'Business',
     pack: 'AI credit pack',
+    refusal: 'The amount has not reached our account.',
     title: 'A faster inbox',
     body: 'The inbox now opens conversations faster and keeps your place when you come back.\nThere is nothing you need to change.',
   },
@@ -328,6 +380,7 @@ const WORDS: Record<SampleLocale, SampleWords> = {
     plan: 'حرفه‌ای',
     newPlan: 'تجاری',
     pack: 'بستهٔ اعتبار هوش مصنوعی',
+    refusal: 'مبلغ به حساب ما واریز نشده است.',
     title: 'صندوق ورودی سریع‌تر',
     body: 'صندوق ورودی حالا گفتگوها را سریع‌تر باز می‌کند و وقتی برمی‌گردید، جای قبلی‌تان را نگه می‌دارد.\nلازم نیست چیزی را تغییر دهید.',
   },
@@ -353,6 +406,7 @@ const WORDS: Record<SampleLocale, SampleWords> = {
     plan: 'Pro',
     newPlan: 'İşletme',
     pack: 'Yapay zekâ kredi paketi',
+    refusal: 'Tutar hesabımıza ulaşmadı.',
     title: 'Daha hızlı gelen kutusu',
     body: 'Gelen kutusu artık konuşmaları daha hızlı açıyor ve geri döndüğünüzde kaldığınız yeri hatırlıyor.\nSizin bir şey değiştirmeniz gerekmiyor.',
   },
@@ -502,6 +556,9 @@ const SAMPLES: Record<string, Builder> = {
       ...aiAlertValues({ kind: 'model_dead', provider: 'openai', model: 'gpt-5-nano', lastError: 'The model gpt-5-nano does not exist or you do not have access to it.' }, locale),
     },
   }),
+  card_transfer_waiting: (_words, ctx, locale) => ({
+    data: { action_url: `${ctx.appUrl}/admin/finance?tab=cardTransfers`, ...localNumbers({ count: 2 })[locale] },
+  }),
   email_test: (_words, ctx, locale) => ({
     data: testMailRequest({ slot: 'default', provider: 'smtp', at: ctx.now, edition: ctx.edition, locale }).templateData,
   }),
@@ -644,6 +701,7 @@ const SAMPLES: Record<string, Builder> = {
     balance: f.money(2_400),
     ai_balance: f.money(1_250),
   })),
+  billing_transfer_rejected: billingSample((f, words) => ({ amount: f.money(5_500), reference: '140300125478', reason: words.refusal })),
 };
 
 /**

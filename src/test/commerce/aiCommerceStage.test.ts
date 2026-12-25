@@ -61,6 +61,13 @@ const CONNECTION = {
 };
 
 let connection: typeof CONNECTION = CONNECTION;
+/** The currency the catalogue is priced in, and the price limits each search carried. */
+let storeCurrency = 'IRT';
+const priceLimits: Array<{ min: number | null; max: number | null }> = [];
+/** The signed-in customer of the conversation, when there is one. */
+let signedIn = false;
+/** The deadline each call to the store was given. */
+const gatewayDeadlines: Array<number | undefined> = [];
 /** The plan has the stores module. */
 let entitled = true;
 
@@ -68,35 +75,45 @@ let entitled = true;
 // the ORing + re-ranking under test happen in searchIndexedProducts itself.
 type IndexRow = ReturnType<typeof row>;
 
-interface FakeQueryBuilder {
-  [method: string]: unknown;
-  _q: string | undefined;
-  _max: number | undefined;
-}
+type FakeQueryBuilder = Record<string, unknown>;
+
+const plain = (v: string) => v.replace(/\u200c/g, '');
+const holds = (r: IndexRow, term: string) => plain(`${r.title} ${r.short_description} ${r.sku}`).includes(plain(term));
 
 function fakeClient() {
+  let table = '';
   const builder: FakeQueryBuilder = {
     select: () => builder, eq: () => builder, is: () => builder, in: () => builder,
-    gte: () => builder, contains: () => builder,
-    textSearch: (_c: string, q: string) => { builder._q = q; return builder; },
-    lte: (_c: string, max: number) => { builder._max = max; return builder; },
-    _q: undefined as string | undefined,
-    _max: undefined as number | undefined,
+    gte: () => builder, lte: () => builder, contains: () => builder,
     order: () => builder, limit: () => builder,
-    maybeSingle: async () => ({ data: null, error: null }),
-    then: (resolve: (result: { data: IndexRow[]; error: null; count: number }) => unknown) => {
-      const q: string = builder._q ?? '';
-      const terms = q.split('|').map((t) => t.trim()).filter(Boolean);
-      const hay = (r: IndexRow) => `${r.title} ${r.short_description} ${r.sku}`;
-      const affordable = INDEX_ROWS.filter((r) => builder._max === undefined || (r.effective_price_minor ?? 0) <= builder._max);
-      const data = terms.length ? affordable.filter((r) => terms.some((t) => hay(r).includes(t))) : affordable;
-      return resolve({ data, error: null, count: data.length });
-    },
+    maybeSingle: async () => ({
+      data: table === 'commerce_products' ? { currency: storeCurrency }
+        : table === 'commerce_customer_links' && signedIn ? { external_customer_id: '7' }
+          : null,
+      error: null,
+    }),
+    then: (resolve: (result: { data: IndexRow[]; error: null; count: number }) => unknown) =>
+      resolve({ data: INDEX_ROWS, error: null, count: INDEX_ROWS.length }),
   };
-  return { from: () => builder, rpc: async () => ({ data: null, error: null }) };
+  return {
+    from: (name: string) => { table = name; return builder; },
+    // commerce_search_products: the rows holding any of the words.
+    rpc: (_fn: string, args: { p_words: string[]; p_compounds: string[]; p_min_price_minor: number | null; p_max_price_minor: number | null }) => ({
+      select: async () => ({
+        data: (priceLimits.push({ min: args.p_min_price_minor, max: args.p_max_price_minor }), INDEX_ROWS).filter((r) =>
+          (args.p_max_price_minor === null || (r.effective_price_minor ?? Infinity) <= args.p_max_price_minor)
+          && (args.p_min_price_minor === null || (r.effective_price_minor ?? 0) >= args.p_min_price_minor)
+          && [...args.p_words, ...args.p_compounds].some((term) => holds(r, term))),
+        error: null,
+      }),
+    }),
+  };
 }
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeClient() }));
+vi.mock('../../../server/services/commerce/conversationVisitor.js', () => ({
+  resolveConversationVisitor: async () => ({ visitorId: signedIn ? 'visitor-1' : null, metadata: {} }),
+}));
 vi.mock('../../../server/services/commerce/gateway.js', async (orig) => {
   const real = await orig<typeof import('../../../server/services/commerce/gateway.js')>();
   return {
@@ -108,7 +125,8 @@ vi.mock('../../../server/services/commerce/gateway.js', async (orig) => {
     },
     // Live revalidation: the store answers with the same figures the index
     // holds, which is the normal case for a catalogue nothing just changed.
-    withCommerceConnector: async (_c: unknown, _w: string, _id: string, opts: { correlationId?: string }, fn: (connector: unknown, ctx: unknown) => unknown) => {
+    withCommerceConnector: async (_c: unknown, _w: string, _id: string, opts: { correlationId?: string; deadlineAt?: number }, fn: (connector: unknown, ctx: unknown) => unknown) => {
+      gatewayDeadlines.push(opts.deadlineAt);
       const connector = {
         getProducts: async (_ctx: unknown, ids: string[]) =>
           INDEX_ROWS.filter((r) => ids.includes(r.external_id)).map((r) => ({
@@ -122,6 +140,9 @@ vi.mock('../../../server/services/commerce/gateway.js', async (orig) => {
             effectivePrice: r.effective_price_minor === null ? null : { amountMinor: String(r.effective_price_minor), currency: 'IRT' },
           };
         },
+        getCustomerOrders: async () => [{ externalId: '1234', status: 'processing', total: { amountMinor: '1980000', currency: 'IRT' }, createdAt: '2026-12-01T00:00:00Z', items: [] }],
+        getOrder: async () => ({ externalId: '1234', status: 'processing', total: { amountMinor: '1980000', currency: 'IRT' }, createdAt: '2026-12-01T00:00:00Z', items: [] }),
+        getTracking: async () => null,
         getStoreInfo: async () => ({ name: 'فروشگاه آزمایشی وب‌یار', currency: 'IRT', url: 'https://p.webyar.ai', catalogReady: true, productCount: 11 }),
         getProductReviews: async (_ctx: unknown, input: { productExternalId: string }) => ({
           productExternalId: input.productExternalId,
@@ -139,12 +160,13 @@ vi.mock('../../../server/services/commerce/gateway.js', async (orig) => {
 });
 
 const { runCommerceToolStage } = await import('../../../server/services/ai-agent/commerce-tools/runner.js');
+const { COMMERCE_TOOL_DEADLINE_MS } = await import('../../../server/services/ai-agent/commerce-tools/limits.js');
 const { renderToolResults } = await import('../../../server/services/ai-agent/actions/readOnly.js');
 
 const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as unknown as ServerConfig;
 const ask = (question: string) => runCommerceToolStage(CONFIG, { workspaceId: WS, conversationId: null, question });
 
-beforeEach(() => { connection = { ...CONNECTION }; entitled = true; });
+beforeEach(() => { connection = { ...CONNECTION }; gatewayDeadlines.length = 0; priceLimits.length = 0; storeCurrency = 'IRT'; signedIn = false; entitled = true; });
 
 const allow = (permissions: Partial<(typeof CONNECTION)['permissions']>) => {
   connection = { ...CONNECTION, permissions: { ...CONNECTION.permissions, ...permissions } };
@@ -217,6 +239,17 @@ describe('what the model receives for a store question', () => {
     // Every revalidated row carries a price — a null here is what the whole
     // toMoney defect looked like from the model's side.
     expect(live.every((r) => r.data.price !== null)).toBe(true);
+  });
+
+  it('gives a call to the store the deadline of the turn, not one of its own', async () => {
+    const before = Date.now();
+    await ask('قیمت ساعت هوشمند پالس چنده؟');
+    const latest = Date.now() + COMMERCE_TOOL_DEADLINE_MS;
+
+    expect(gatewayDeadlines.length).toBeGreaterThan(0);
+    expect(new Set(gatewayDeadlines).size).toBe(1);
+    expect(gatewayDeadlines[0]).toBeGreaterThanOrEqual(before + COMMERCE_TOOL_DEADLINE_MS);
+    expect(gatewayDeadlines[0]).toBeLessThanOrEqual(latest);
   });
 
   it('answers «چی دارید؟» with the catalogue instead of searching for the word "products"', async () => {
@@ -324,6 +357,79 @@ describe('what the model receives for a store question', () => {
     const { toolResults, toolsUsed } = await ask('سلام خوبی؟');
     expect(toolResults).toEqual([]);
     expect(toolsUsed).toEqual([]);
+  });
+});
+
+describe('a number in the question', () => {
+  const titles = (r: Awaited<ReturnType<typeof ask>>) => r.toolResults.filter((t) => t.name === 'commerce.search_products').map((t) => t.data.title);
+
+  it('that is a capacity leaves the product findable', async () => {
+    const r = await ask('قیمت پاوربانک ۲۰۰۰۰ میلی آمپر چنده؟');
+    expect(titles(r)[0]).toBe('پاوربانک ۲۰۰۰۰ میلی‌آمپر ولت‌مکس');
+    expect(priceLimits).toEqual([{ min: null, max: null }]);
+  });
+
+  it('that is a floor asks for dearer products only', async () => {
+    await ask('گوشی بالای ۲۰ میلیون دارید؟');
+    expect(priceLimits[0]).toEqual({ min: 20_000_000, max: null });
+  });
+
+  it('that is a Toman budget is compared in Rial in a shop priced in Rial', async () => {
+    storeCurrency = 'IRR';
+    await ask('گوشی زیر ۵ میلیون تومان میخوام');
+    expect(priceLimits[0]).toEqual({ min: null, max: 50_000_000 });
+  });
+
+  it('nothing in the range: the product is still told, and said to be outside it', async () => {
+    const r = await ask('تی شرت زیر ۱۰۰ هزار تومان دارید؟');
+    expect(priceLimits).toEqual([{ min: null, max: 100_000 }, { min: null, max: null }]);
+    expect(titles(r)).toContain('تی‌شرت نخی وب‌یار');
+    expect(r.toolResults.find((t) => t.name === 'commerce.search_meta')?.data.in_price_range).toBe(false);
+  });
+});
+
+describe('the owner’s switches', () => {
+  it.each(['قیمت پاوربانک چنده؟', 'پاوربانک دارید؟', 'محصولات الان چی دارید ؟', 'پاور بانک چی داشتی'])('prices off: no price reaches the model (%s)', async (q) => {
+    allow({ prices: false });
+    const { toolResults } = await ask(q);
+    expect(toolResults.length).toBeGreaterThan(0);
+    for (const r of toolResults) {
+      expect(r.data).not.toHaveProperty('price');
+      expect(r.data).not.toHaveProperty('currency');
+    }
+  });
+
+  it('prices off: a budget does not filter, which would tell the prices', async () => {
+    allow({ prices: false });
+    await ask('گوشی زیر ۵ میلیون تومان میخوام');
+    expect(priceLimits).toEqual([{ min: null, max: null }]);
+  });
+
+  it('stock off: neither the state nor the quantity reaches the model', async () => {
+    allow({ stock: false });
+    const { toolResults } = await ask('قیمت پاوربانک چنده؟');
+    const row = toolResults.find((r) => r.name === 'commerce.search_products')!;
+    expect(row.data.price).toBe('1250000');
+    expect(row.data).not.toHaveProperty('stock_state');
+    expect(row.data).not.toHaveProperty('stock_quantity');
+  });
+
+  it('products off: a stock question is refused too', async () => {
+    allow({ products: false });
+    expect((await ask('پاوربانک دارید؟')).toolResults).toEqual([{ name: 'commerce_status', data: { error_code: 'commerce_permission_denied' } }]);
+  });
+});
+
+describe('every amount carries its unit', () => {
+  it('the price beside a stock answer', async () => {
+    const { toolResults } = await ask('پاوربانک دارید؟');
+    expect(toolResults.find((r) => r.name === 'commerce.get_availability')!.data).toMatchObject({ price: '1250000', currency: 'IRT', currency_name: 'Toman' });
+  });
+
+  it.each([['سفارش آخرم کجاست؟', 'commerce.get_customer_orders'], ['سفارش 1234 کجاست؟', 'commerce.get_order_status']])('the total of an order: %s', async (q, name) => {
+    signedIn = true;
+    const { toolResults } = await runCommerceToolStage(CONFIG, { workspaceId: WS, conversationId: 'conv-1', question: q });
+    expect(toolResults.find((r) => r.name === name)!.data).toMatchObject({ total: '1980000', currency: 'IRT', currency_name: 'Toman' });
   });
 });
 

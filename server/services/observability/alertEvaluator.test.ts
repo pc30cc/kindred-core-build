@@ -10,14 +10,52 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { getMonitoringCollector, __resetMonitoringCollectorForTests } from './collector/index.js';
 import type { ServerConfig } from '../../config.js';
+import type { AlertRuleRow } from './alertEvaluator.js';
+
+/** The columns of an alert_events insert that the fake and the tests read. */
+interface AlertInsert {
+  rule_id: string;
+  rule_slug: string;
+  severity: string;
+  state: string;
+  metric_value: number;
+}
+
+/** What an update of alert_events writes: a transition sends the columns it changes. */
+interface AlertPatch {
+  state?: string;
+  severity?: string;
+  [column: string]: unknown;
+}
+
+interface FakeError {
+  message: string;
+}
+
+interface FakeResult {
+  data: unknown;
+  error: FakeError | null;
+}
+
+/** The supabase-js calls the evaluator makes, as far as it chains them. */
+interface FakeChain extends PromiseLike<FakeResult> {
+  select: () => FakeChain;
+  eq: (column: string, value: unknown) => FakeChain;
+  in: (column: string, values: unknown[]) => FakeChain;
+  order: () => FakeChain;
+  limit: () => FakeChain;
+  maybeSingle: () => Promise<FakeResult>;
+  insert: (payload: AlertInsert) => { select: () => { single: () => Promise<FakeResult> } };
+  update: (payload: AlertPatch) => { eq: (column: string, value: string) => Promise<{ error: FakeError | null }> };
+}
 
 type ForceError = 'rulesRead' | 'openRead' | 'insert' | 'update' | 'settingsRead' | undefined;
 
 interface FakeState {
-  rules: any[];
+  rules: AlertRuleRow[];
   openEventsByRule: Record<string, Array<{ id: string; severity: string }>>;
-  inserted: any[];
-  updated: Array<{ id: string; patch: any }>;
+  inserted: AlertInsert[];
+  updated: Array<{ id: string; patch: AlertPatch }>;
   combinedOpenSlugs: string[];
   budgetMb?: number;
   /** Fix 3 regression support: makes the next matching call return an error once, then clears itself. */
@@ -29,8 +67,8 @@ interface FakeState {
 
 function makeFakeSb(state: FakeState) {
   const from = (name: string) => {
-    const f: Record<string, any> = {};
-    const resolve = (): { data: any; error: any } => {
+    const f: Record<string, unknown> = {};
+    const resolve = (): FakeResult => {
       if (name === 'alert_rules') {
         if (state.forceError === 'rulesRead') {
           state.forceError = undefined;
@@ -48,7 +86,7 @@ function makeFakeSb(state: FakeState) {
           state.forceError = undefined;
           return { data: null, error: { message: 'boom-openRead' } };
         }
-        const rows: any[] = [];
+        const rows: Array<{ id: string; severity: string; rule_id: string; rule_slug: string | null }> = [];
         const slugsAlreadyCarried = new Set<string>();
         for (const [ruleId, evts] of Object.entries(state.openEventsByRule)) {
           const owning = state.rules.find((r) => r.id === ruleId);
@@ -77,13 +115,13 @@ function makeFakeSb(state: FakeState) {
       }
       return { data: [], error: null };
     };
-    const chain: any = {
+    const chain: FakeChain = {
       select: () => chain,
-      eq: (c: string, v: any) => {
+      eq: (c: string, v: unknown) => {
         f[c] = v;
         return chain;
       },
-      in: (c: string, v: any[]) => {
+      in: (c: string, v: unknown[]) => {
         f[c] = v;
         return chain;
       },
@@ -102,7 +140,7 @@ function makeFakeSb(state: FakeState) {
       // `.insert(row).select('id').single()` — the evaluator needs the new id
       // back so it can mirror the freshly opened incident into the pass-wide
       // index without paying for a re-read.
-      insert: (payload: any) => ({
+      insert: (payload: AlertInsert) => ({
         select: () => ({
           single: async () => {
             if (state.forceError === 'insert') {
@@ -126,8 +164,8 @@ function makeFakeSb(state: FakeState) {
           },
         }),
       }),
-      update: (payload: any) => ({
-        eq: async (_c: string, v: any) => {
+      update: (payload: AlertPatch) => ({
+        eq: async (_c: string, v: string) => {
           if (state.forceError === 'update') {
             state.forceError = undefined;
             return { error: { message: 'boom-update' } };
@@ -148,7 +186,7 @@ function makeFakeSb(state: FakeState) {
           return { error: null };
         },
       }),
-      then: (res: any, rej: any) => Promise.resolve(resolve()).then(res, rej),
+      then: (res, rej) => Promise.resolve(resolve()).then(res, rej),
     };
     return chain;
   };
@@ -158,7 +196,7 @@ function makeFakeSb(state: FakeState) {
 let fakeState: FakeState;
 vi.mock('../../supabase.js', () => ({ getServiceClient: () => makeFakeSb(fakeState) }));
 
-function rule(overrides: Partial<Record<string, any>>): any {
+function rule(overrides: Partial<AlertRuleRow>): AlertRuleRow {
   return {
     id: 'rule-1',
     slug: 'test-rule',
@@ -228,7 +266,12 @@ describe('alertEvaluator — count kind', () => {
 
     expect(result.state_changes).toBe(1);
     expect(fakeState.updated).toHaveLength(1);
-    expect(fakeState.updated[0]).toMatchObject({ id: 'evt-1', patch: { state: 'resolved', severity: 'resolved' } });
+    expect(fakeState.updated[0]).toMatchObject({ id: 'evt-1', patch: { state: 'resolved' } });
+    // How severe it was stays on the row: the hourly figures and the
+    // alert-rate rule count resolved alerts by it.
+    expect(fakeState.updated[0].patch).not.toHaveProperty('severity');
+    // Its webhook is a new message: the attempts of the one before are not its.
+    expect(fakeState.updated[0].patch).toMatchObject({ webhook_status: 'pending', webhook_attempts: 0, webhook_last_attempt_at: null });
   });
 });
 
@@ -355,6 +398,7 @@ describe('alertEvaluator — lifecycle edge cases', () => {
     expect(result.state_changes).toBe(1);
     expect(fakeState.inserted).toHaveLength(0);
     expect(fakeState.updated[0]).toMatchObject({ id: 'evt-1', patch: { severity: 'critical' } });
+    expect(fakeState.updated[0].patch).toMatchObject({ webhook_status: 'pending', webhook_attempts: 0, webhook_last_attempt_at: null });
   });
 
   it('same severity persisting writes NOTHING (alert_events is lifecycle-only, not a live metric store)', async () => {
@@ -375,11 +419,22 @@ describe('alertEvaluator — lifecycle edge cases', () => {
   });
 
 
-  it('disabled rules are never evaluated (excluded by the enabled=true filter)', async () => {
-    fakeState.rules = []; // the fake sb.from('alert_rules') query already only returns what the "DB" would for eq('enabled', true)
+  it('a disabled rule is not evaluated, and its open alert ends', async () => {
+    fakeState.openEventsByRule['r-off'] = [{ id: 'evt-off', severity: 'critical' }];
+    fakeState.openEventsByRule['r-both'] = [{ id: 'evt-both', severity: 'warn' }];
+    const collector = getMonitoringCollector();
+    for (let i = 0; i < 12; i++) collector.recordRealtimeMetric({ metric: 'realtime.subscribe_failed' });
+    fakeState.rules = [
+      rule({ id: 'r-off', slug: 'off', kind: 'count', metric: 'realtime.subscribe_failed', enabled: false }),
+      rule({ id: 'r-both', slug: 'both', kind: 'combined', subrules: ['off'], warn_threshold: 1, critical_threshold: 2 }),
+    ];
     const { evaluateAlertRulesInMemory } = await importEvaluator();
     const result = await evaluateAlertRulesInMemory({} as ServerConfig);
-    expect(result.evaluated).toBe(0);
+
+    expect(result).toMatchObject({ evaluated: 1, state_changes: 2 });
+    // The combined rule no longer counts it.
+    expect(fakeState.updated.map((u) => [u.id, u.patch.state])).toEqual([['evt-off', 'resolved'], ['evt-both', 'resolved']]);
+    expect(fakeState.updated[0].patch).toMatchObject({ details: { resolved: { reason: 'rule_disabled' } }, webhook_status: 'pending' });
   });
 });
 

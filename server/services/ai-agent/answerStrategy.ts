@@ -81,6 +81,14 @@ export interface StrategyInput {
    */
   businessSignalDetected?: boolean;
   /**
+   * The knowledge was searched though nothing says the message is about the
+   * business (retrievalDecision.ts, 'open_question'). A search by meaning
+   * always has a nearest passage: a weak one is then no evidence, neither
+   * that the turn is about the business nor that its answer is uncertain. The
+   * page the visitor is on is none either: it ranks first whatever they ask.
+   */
+  openSearch?: boolean;
+  /**
    * The workspace's own settings answer this turn (the business hours set in
    * its panel, for an hours question). That is verified business data even
    * with no knowledge-base entry; knowledge-base evidence still comes first.
@@ -177,6 +185,11 @@ function classifyRetrieval(
   return { strength: 'none', topScore };
 }
 
+/** The sources as the message alone finds them, best first. */
+function withoutPageShare(sources: RetrievedSource[]): RetrievedSource[] {
+  return sources.map((s) => ({ ...s, score: s.score - (s.page_share || 0) })).sort((a, b) => b.score - a.score);
+}
+
 /**
  * LLM-first architecture. This function answers exactly ONE question —
  * "how much trusted business evidence does this turn have?" — and then
@@ -198,7 +211,7 @@ function classifyRetrieval(
 export function decideStrategy(input: StrategyInput): StrategyDecision {
   const { settings, question, sources } = input;
   const sourceTypesUsed = Array.from(new Set(sources.map((s) => s.kind)));
-  const { strength, topScore } = classifyRetrieval(sources, input.hybridUsed);
+  const { strength, topScore } = classifyRetrieval(input.openSearch ? withoutPageShare(sources) : sources, input.hybridUsed);
   const conflictResult = detectSourceConflicts(
     sources.map((s) => ({ id: s.id, title: s.title, content: s.content, excerpt: s.excerpt })),
     question,
@@ -246,6 +259,8 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   //    to ASSERT depends on the grounding available for this turn.
   const { answerMin, caveatMin } = thresholdsForStyle(settings.escalation_style);
   const allowCaveat = settings.allow_answer_with_caveat !== false;
+  // A distant neighbour of an open search is no evidence, in any style.
+  const nearestOnly = input.openSearch === true && strength === 'weak';
 
   // 2. Conflicting sources must never yield a confidently stated value.
   if (conflictResult.conflictDetected && allowCaveat
@@ -282,7 +297,7 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   //    never reach the weak band (below 0.45), so they are unchanged. The
   //    weak case keeps its reason, so an owner's low_confidence routing rule
   //    (runtime/routingRuntime.ts) still sees it.
-  if ((strength === 'medium' || strength === 'weak') && topScore >= caveatMin && allowCaveat) {
+  if ((strength === 'medium' || strength === 'weak') && !nearestOnly && topScore >= caveatMin && allowCaveat) {
     return {
       decisionType: 'answer_with_caveat',
       reason: strength === 'medium' ? 'medium_kb_match' : 'weak_evidence_only',
@@ -313,7 +328,8 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   //
   // "Does this turn need trusted business knowledge?" is answered from
   // REAL EVIDENCE the system already produced — never from phrase lists:
-  //   * retrieval surfaced at least one trusted source, or
+  //   * retrieval surfaced at least one trusted source (after an open search,
+  //     one that is more than the nearest passage: StrategyInput.openSearch), or
   //   * a genuinely semantic business signal exists (owner-configured topic
   //     matched, the visitor explicitly referred to the page, or this is a
   //     follow-up to a previously business-grounded turn).
@@ -326,7 +342,7 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   // A retrieval ATTEMPT is an execution signal and is deliberately not used
   // here: retrieval may be speculative. Only real evidence counts.
   const requiresBusinessKnowledge =
-    sources.length > 0
+    (sources.length > 0 && !nearestOnly)
     || input.businessSignalDetected === true;
 
   // Escalation on missing evidence happens ONLY when the owner explicitly
@@ -370,7 +386,7 @@ export function decideStrategy(input: StrategyInput): StrategyDecision {
   // no verified information — without dragging in a human.
   return {
     decisionType: 'answer',
-    reason: strength === 'none' ? 'no_verified_evidence' : 'weak_evidence_only',
+    reason: strength === 'none' || nearestOnly ? 'no_verified_evidence' : 'weak_evidence_only',
     handoffRequired: false,
     handoffReason: null,
     requiresBusinessKnowledge,

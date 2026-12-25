@@ -30,12 +30,16 @@ final class ImageStore {
 
     private init() {
         memory.countLimit = CachePolicy.remoteImageMemoryCount
+        session = URLSession(configuration: Self.sessionConfiguration())
+    }
+
+    /// No URLCache: FileCache is the only copy on disk, the one Settings → Storage counts and clears.
+    nonisolated static func sessionConfiguration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.default
-        config.urlCache = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 80 * 1024 * 1024)
-        config.requestCachePolicy = .useProtocolCachePolicy
+        config.urlCache = nil
         config.timeoutIntervalForRequest = 30
         config.waitsForConnectivity = true
-        session = URLSession(configuration: config)
+        return config
     }
 
     /// Pictures whose disk copy has already been checked against the server this session.
@@ -114,6 +118,20 @@ final class ImageStore {
             return data
         } catch {
             return nil
+        }
+    }
+}
+
+/// The system's own URL cache, where downloads were kept a second time before FileCache was the only
+/// copy. Nothing in the app fills it now; what an earlier version left there goes at launch.
+enum SystemURLCache {
+    // Opened as that version opened it (the default folder), and held while its files are removed.
+    private static let earlier = URLCache(memoryCapacity: 0, diskCapacity: 80 * 1024 * 1024)
+
+    static func emptyInBackground() {
+        Task.detached(priority: .utility) {
+            earlier.removeAllCachedResponses()
+            URLCache.shared.removeAllCachedResponses()
         }
     }
 }

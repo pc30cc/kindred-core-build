@@ -3,36 +3,50 @@
  *
  * Hardened (CC-2D):
  *   - Explicit lifecycle: waiting_for_visitor / visitor_connected /
- *     visitor_disconnected / reconnecting / reconnect_failed /
- *     ended_by_operator / ended_by_visitor / backend_end_failed /
- *     token_expired.
+ *     visitor_away / visitor_disconnected / elsewhere / reconnecting /
+ *     reconnect_failed / ended_by_operator / ended_by_visitor /
+ *     backend_end_failed / token_expired.
+ *   - A visitor who drops out of the room (a page reload, another network)
+ *     is waited for (VISITOR_RETURN_MS); a colleague's coming and going
+ *     never moves the call. One who never comes is said to be missing
+ *     (VISITOR_JOIN_MS); ending the call then is the operator's to do.
  *   - Robust remote participant + track handling (existing participants,
  *     unsubscribe cleanup, no duplicate elements).
- *   - Compact device picker (mic / camera + refresh).
+ *   - Compact device picker (mic / camera / speaker + refresh), during the
+ *     call too.
+ *   - The visitor's muted microphone and their switched-off camera are said,
+ *     from the room itself.
  *   - Local Web-Audio mic level meter; remote speaking via active speakers.
  *   - End call calls backend first (with timeout), then disconnects;
  *     surfaces backend failure with Retry.
  *   - Token expiry → manual Reconnect (single safe retry via accept).
+ *   - Joining again keeps the operator's choice: a microphone or a camera
+ *     they switched off stays off until they turn it on, over a reload of the
+ *     page as well (deskCallMemory.ts).
+ *   - The time shown is the call's own (`connectedAt`), wherever and whenever
+ *     the operator joined it.
  *
  * STRICT:
  *   - Never renders or logs the operator token.
  *   - Never imports the chat-call runtime or chat-call hook.
  *   - Self-hosted SDK via loadLiveKitClient(); no CDN.
  */
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { loadLiveKitClient } from '@/lib/livekit-loader';
-import { callRoomOptions, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
+import { callRoomOptions, leaveWithPage, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
 import {
   Mic, MicOff, Video as VideoIcon, VideoOff, PhoneOff, Loader2,
   AlertTriangle, Wifi, WifiOff, RefreshCw, ShieldCheck, ChevronDown, ChevronUp,
 } from 'lucide-react';
-import type { LocalParticipant, Participant, Room, Track, TrackPublication } from 'livekit-client';
+import type { Participant, Room, Track, TrackPublication } from 'livekit-client';
 import { OperatorSilhouette } from '@/components/ui/avatar-glyphs';
 import { useTranslation } from '@/i18n';
 import { consoleErrorMessage } from '@/features/calls/callLabels';
-import { remoteTileFace } from '@/features/calls/remoteTileFace';
+import { deskCallMedia, keepDeskCallMedia } from '@/features/calls/deskCallMemory';
+import { DEVICES_UNKNOWN, remoteDevices, useDeviceOff, type RemoteDevices } from '@/features/calls/remoteDevices';
+import { isTeamIdentity, remoteTileFace } from '@/features/calls/remoteTileFace';
 
 export interface OperatorConnectInfo {
   supported: boolean;
@@ -75,15 +89,29 @@ export interface OperatorMediaConsoleProps {
   connect: OperatorConnectInfo;
   token: string | null;
   visitorName?: string | null;
+  /** When the call began, in ms of this device's clock; null while the server does not know. */
+  connectedAt?: number | null;
   /** Backend end. Should resolve when server-side end is acknowledged; reject on failure. */
   onEnd: () => Promise<void>;
   /** Re-call accept; return new token + connect, or throw. */
   onReconnect?: () => Promise<{ token: string; connect: OperatorConnectInfo } | null>;
-  /** External signal: backend reports the call has ended/cancelled/failed. */
-  externalEndedReason?: 'ended_by_visitor' | 'ended_by_operator' | 'cancelled' | 'failed' | null;
-  /** Called when the console has finished showing the post-end UX and is safe to unmount. */
-  onEndedConfirmed?: () => void;
+  /**
+   * External signal: backend reports the call has ended/cancelled/failed, or
+   * (`handed_over`) that a colleague took it: the console leaves the room once
+   * that colleague is in it.
+   */
+  externalEndedReason?: 'ended_by_visitor' | 'ended_by_operator' | 'cancelled' | 'failed' | 'handed_over' | null;
+  /**
+   * Called when the console has finished showing the post-end UX and is safe
+   * to unmount. `goesOn`: only this console is over, the operator has the
+   * call open in another tab or on their phone.
+   */
+  onEndedConfirmed?: (goesOn: boolean) => void;
+  /** At once when the operator opened the call in another tab or on their phone, while the console still says so. */
+  onElsewhere?: () => void;
   onError?: (error: string) => void;
+  /** Something here waits for the operator: an offer to join or end again, why the call could not be joined, a visitor who does not come. */
+  onAttention?: () => void;
   /**
    * Extra controls rendered inside the console's own control bar, between the
    * camera and end-call buttons — recording and transfer live here so an
@@ -102,7 +130,13 @@ type Phase =
   | 'connecting'
   | 'waiting_for_visitor'
   | 'visitor_connected'
+  /** The visitor dropped out while the room is up: they may be on their way back. */
+  | 'visitor_away'
   | 'visitor_disconnected'
+  /** This operator opened the call in another tab, or on their phone: it goes on there. */
+  | 'elsewhere'
+  /** A colleague this call was handed to is in it: it goes on with them. */
+  | 'handed_over'
   | 'reconnecting'
   | 'reconnect_failed'
   | 'ending'
@@ -111,6 +145,22 @@ type Phase =
   | 'backend_end_failed'
   | 'token_expired'
   | 'error';
+
+/**
+ * How long the console waits for a visitor who dropped out. The call widget
+ * rejoins by itself after a page reload or a network change.
+ */
+const VISITOR_RETURN_MS = 30_000;
+/**
+ * How long the console waits for a visitor who has not come into the call
+ * before it says so, as the panel's chat calls and the phone apps wait. It
+ * never ends the call: the server keeps one with somebody in its room.
+ */
+const VISITOR_JOIN_MS = 45_000;
+/** LiveKit's DisconnectReason for a room this identity joined again from somewhere else. */
+const DUPLICATE_IDENTITY = 2;
+/** How long "Try again" / "Reconnect" stays on screen before the console closes. */
+const RECONNECT_OFFER_MS = 30_000;
 
 function fmtDur(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -129,27 +179,39 @@ interface DeviceOpt { deviceId: string; label: string }
 type LiveKitModule = typeof import('livekit-client');
 type SdkTrack = Track & { trackSid?: string };
 type SdkParticipant = Participant & { tracks?: Map<string, TrackPublication> };
-type SdkLocalParticipant = LocalParticipant & { switchActiveDevice?: Room['switchActiveDevice'] };
+
+/** Whether this browser lets a page choose where a call is heard. */
+const canChooseSpeaker = () => typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
 
 /** What a thrown value says about itself (an Error, a DOMException or anything else). */
 function thrown(e: unknown): { name?: string; message?: string } {
   return e && typeof e === 'object' ? (e as { name?: string; message?: string }) : {};
 }
 
+/** Why the camera did not open, as a `callCenter.console.error` code. */
+function cameraNotice(e: unknown): string {
+  return thrown(e).name === 'NotAllowedError' ? 'camera_permission_denied' : 'camera_unavailable';
+}
+
 export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const {
-    callId, callType, connect, token, visitorName,
-    onEnd, onReconnect, externalEndedReason, onEndedConfirmed, onError,
+    callId, callType, connect, token, visitorName, connectedAt,
+    onEnd, onReconnect, externalEndedReason, onEndedConfirmed, onElsewhere, onError, onAttention,
     toolbarSlot, statusSlot,
   } = props;
   const { t } = useTranslation();
+  const fieldId = useId();
   const wantVideo = callType === 'video';
   const humanError = useCallback((code: string) => consoleErrorMessage(t, code), [t]);
 
   const [phase, setPhase] = useState<Phase>('idle');
   const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [micOn, setMicOn] = useState(true);
-  const [camOn, setCamOn] = useState(wantVideo);
+  const [kept] = useState(() => deskCallMedia(callId));
+  const [micOn, setMicOn] = useState(kept.mic);
+  const [camOn, setCamOn] = useState(wantVideo && kept.cam);
+  /** Why the microphone or the camera is off although it was asked for: the call goes on. */
+  const [micNotice, setMicNotice] = useState<string | null>(null);
+  const [camNotice, setCamNotice] = useState<string | null>(null);
   const [remoteIdentities, setRemoteIdentities] = useState<string[]>([]);
   const [hasRemoteVideo, setHasRemoteVideo] = useState(false);
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -159,12 +221,15 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const [micDevices, setMicDevices] = useState<DeviceOpt[]>([]);
   const [camDevices, setCamDevices] = useState<DeviceOpt[]>([]);
   const [selectedMic, setSelectedMic] = useState<string>('');
+  const [speakerDevices, setSpeakerDevices] = useState<DeviceOpt[]>([]);
   const [selectedCam, setSelectedCam] = useState<string>('');
+  const [selectedSpeaker, setSelectedSpeaker] = useState<string>('');
   const [deviceSwitchSupported, setDeviceSwitchSupported] = useState(true);
 
   // Audio levels
   const [localLevel, setLocalLevel] = useState(0);
   const [remoteSpeaking, setRemoteSpeaking] = useState(false);
+  const [visitorDevices, setVisitorDevices] = useState<RemoteDevices>(DEVICES_UNKNOWN);
 
   // Connection quality (best-effort from LiveKit)
   const [quality, setQuality] = useState<'excellent' | 'good' | 'poor' | 'unknown'>('unknown');
@@ -178,6 +243,10 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const [showDevices, setShowDevices] = useState(false);
   const [showDebug, setShowDebug] = useState(false);
 
+  // What the operator last chose for each device, over every room of the call.
+  // One that did not open is still wanted, and tried again.
+  const wantMicRef = useRef(kept.mic);
+  const wantCamRef = useRef(kept.cam);
   const roomRef = useRef<Room | null>(null);
   const lkRef = useRef<LiveKitModule | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -207,21 +276,48 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     onError?.(code);
   }, [onError]);
 
+  /** The visitor has not come into the call, and it is time to say so. */
+  const [visitorLate, setVisitorLate] = useState(false);
+  useEffect(() => {
+    if (phase !== 'waiting_for_visitor') return;
+    const timer = setTimeout(() => setVisitorLate(true), VISITOR_JOIN_MS);
+    return () => { clearTimeout(timer); setVisitorLate(false); };
+  }, [phase]);
+
+  const needsOperator = visitorLate || phase === 'error' || phase === 'reconnect_failed' || phase === 'token_expired' || phase === 'backend_end_failed';
+  useEffect(() => { if (needsOperator) onAttention?.(); }, [needsOperator, onAttention]);
+  useEffect(() => { if (phase === 'elsewhere') onElsewhere?.(); }, [phase, onElsewhere]);
+
+  // The call's time runs from when the visitor is in it, over reconnects: from
+  // here at first, and from the server's time once it says so.
+  useEffect(() => {
+    if (phase !== 'visitor_connected') return;
+    setNow(Date.now());
+    setStartedAt((cur) => cur ?? Date.now());
+  }, [phase]);
+  useEffect(() => {
+    // A moment's difference is the network's: the clock does not jump for it.
+    if (connectedAt) setStartedAt((cur) => (cur !== null && Math.abs(cur - connectedAt) < 2000 ? cur : connectedAt));
+  }, [connectedAt]);
+
   // External end signal
   useEffect(() => {
     if (!externalEndedReason) return;
     if (phase === 'ended_by_operator' || phase === 'backend_end_failed') return;
     const r = externalEndedReason;
+    if (r === 'handed_over' && !remoteIdentities.some(isTeamIdentity)) return;
     try { roomRef.current?.disconnect(); } catch { /* noop */ }
+    if (r !== 'failed') setErrorCode(null);
     if (r === 'ended_by_visitor') setPhase('ended_by_visitor');
     else if (r === 'ended_by_operator') setPhase('ended_by_operator');
     else if (r === 'cancelled') setPhase('ended_by_visitor');
+    else if (r === 'handed_over') setPhase('handed_over');
     else if (r === 'failed') { setPhase('error'); setErrorCode('room_disconnected'); }
-  }, [externalEndedReason, phase]);
+  }, [externalEndedReason, phase, remoteIdentities]);
 
   // Tick for call timer
   useEffect(() => {
-    if (phase !== 'visitor_connected' && phase !== 'waiting_for_visitor' && phase !== 'reconnecting') return;
+    if (phase !== 'visitor_connected' && phase !== 'visitor_away' && phase !== 'waiting_for_visitor' && phase !== 'reconnecting') return;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [phase]);
@@ -240,8 +336,14 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           deviceId: d.deviceId,
           label: d.label || t('callCenter.console.cameraFallback', { n: i + 1 }),
         }));
+      const speakers = !canChooseSpeaker() ? [] : all.filter((d) => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'default')
+        .map((d, i) => ({
+          deviceId: d.deviceId,
+          label: d.label || t('callCenter.console.speakerFallback', { n: i + 1 }),
+        }));
       setMicDevices(mics);
       setCamDevices(cams);
+      setSpeakerDevices(speakers);
     } catch { /* noop */ }
   }, [t]);
 
@@ -253,6 +355,30 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   }, [refreshDevices]);
 
   // ── Track helpers ─────────────────────────────────────────
+  /** Whether anyone's picture is on the stage: a camera that is off is a black one, and is taken off it. */
+  const syncRemoteVideo = useCallback(() => {
+    let shown = false;
+    attachedElsRef.current.forEach((els) => {
+      if (els.some((e) => e.tagName === 'VIDEO' && e.isConnected && e.style.display !== 'none')) shown = true;
+    });
+    setHasRemoteVideo(shown);
+  }, []);
+
+  /** Reads what everybody else in the room sends: on joining, and when any of it changes. */
+  const syncRemoteDevices = useCallback((room: Room, leaving?: SdkParticipant) => {
+    const others = Array.from<SdkParticipant>(room.remoteParticipants?.values?.() || []).filter((p) => p !== leaving);
+    others.forEach((p) => {
+      const { cam } = remoteDevices(p.trackPublications || p.tracks);
+      attachedElsRef.current.forEach((els) => {
+        if (els[0]?.dataset.participant !== p.identity) return;
+        els.forEach((el) => { if (el.tagName === 'VIDEO') el.style.display = cam === 'off' ? 'none' : ''; });
+      });
+    });
+    syncRemoteVideo();
+    const visitor = others.find((p) => !isTeamIdentity(p?.identity || ''));
+    setVisitorDevices(visitor ? remoteDevices(visitor.trackPublications || visitor.tracks) : DEVICES_UNKNOWN);
+  }, [syncRemoteVideo]);
+
   const detachTrack = useCallback((track: SdkTrack) => {
     try {
       const sid = track?.sid || track?.trackSid || '';
@@ -263,13 +389,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       }
       try { track.detach?.(); } catch { /* noop */ }
     } catch { /* noop */ }
-    // Recompute hasRemoteVideo
-    let stillVideo = false;
-    attachedElsRef.current.forEach((els) => {
-      if (els.some((e) => e.tagName === 'VIDEO' && e.isConnected)) stillVideo = true;
-    });
-    setHasRemoteVideo(stillVideo);
-  }, []);
+    syncRemoteVideo();
+  }, [syncRemoteVideo]);
 
   const attachTrack = useCallback((track: SdkTrack, participant: Participant) => {
     try {
@@ -331,6 +452,15 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     } catch { /* noop */ }
   }, [stopMicAnalyser]);
 
+  const meterMic = useCallback((room: Room) => {
+    try {
+      const pubs = Array.from(room.localParticipant.audioTrackPublications?.values?.() || []);
+      const t = pubs[0]?.track || pubs[0]?.audioTrack;
+      const ms = t?.mediaStream || (t?.mediaStreamTrack ? new MediaStream([t.mediaStreamTrack]) : null);
+      if (ms) startMicAnalyser(ms);
+    } catch { /* noop */ }
+  }, [startMicAnalyser]);
+
   // ── Connect lifecycle ─────────────────────────────────────
   // NOTE: connectKey must NOT include the raw token. We use a counter that bumps on reconnect.
   const connectKey = `${callId}|${activeConnect?.server_url || ''}|${activeConnect?.room_id || ''}|${connectAttempt}`;
@@ -342,6 +472,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
 
     setPhase('loading_sdk');
     setErrorCode(null);
+    setMicNotice(null);
+    setCamNotice(null);
 
     (async () => {
       let LK: LiveKitModule;
@@ -355,19 +487,31 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       if (cancelled) return;
 
       const room = new LK.Room(callRoomOptions());
+      leaveWithPage(room);
       roomRef.current = room;
+      // End pressed, or the console gone, while this is still on its way: no
+      // device opens after that.
+      const left = () => cancelled || roomRef.current !== room;
       // Open the devices while the room connects: one prompt, and the
       // handshake no longer waits for it. Untaken tracks are stopped below.
       const precaptured = precaptureLocalMedia(room, {
-        audio: selectedMic ? { deviceId: selectedMic } : true,
-        video: wantVideo ? (selectedCam ? { deviceId: selectedCam } : true) : false,
+        audio: wantMicRef.current && (selectedMic ? { deviceId: selectedMic } : true),
+        video: wantVideo && wantCamRef.current && (selectedCam ? { deviceId: selectedCam } : true),
       });
       const RoomEvent = LK.RoomEvent;
 
-      // Try to detect device-switch support
-      const lp: SdkLocalParticipant = room.localParticipant;
-      const supportsSwitch = !!(lp?.switchActiveDevice || (LK?.LocalParticipant?.prototype as SdkLocalParticipant | undefined)?.switchActiveDevice);
-      setDeviceSwitchSupported(!!supportsSwitch);
+      // The room switches devices; an SDK build too old for it cannot.
+      setDeviceSwitchSupported(typeof room.switchActiveDevice === 'function');
+
+      // Whether the visitor is in the room, whoever else is (a colleague
+      // after a transfer, a supervisor). `leaving` is on its way out.
+      let visitorSeen = false;
+      const phaseByVisitor = (leaving?: SdkParticipant): Phase => {
+        const here = Array.from<SdkParticipant>(room.remoteParticipants?.values?.() || [])
+          .some((p) => p !== leaving && !isTeamIdentity(p?.identity || ''));
+        if (here) visitorSeen = true;
+        return here ? 'visitor_connected' : visitorSeen ? 'visitor_away' : 'waiting_for_visitor';
+      };
 
       const handleParticipantTracks = (participant: SdkParticipant) => {
         try {
@@ -381,14 +525,24 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
 
       room.on(RoomEvent.TrackSubscribed, (track, _pub, participant) => {
         attachTrack(track, participant);
+        syncRemoteDevices(room);
       });
       room.on(RoomEvent.TrackUnsubscribed, (track) => {
         detachTrack(track);
       });
+      for (const changed of [RoomEvent.TrackMuted, RoomEvent.TrackUnmuted, RoomEvent.TrackPublished, RoomEvent.TrackUnpublished] as const) {
+        room.on(changed, () => syncRemoteDevices(room));
+      }
       room.on(RoomEvent.ParticipantConnected, (p) => {
         setRemoteIdentities((cur) => Array.from(new Set([...cur, p?.identity || 'remote'])));
-        setPhase((cur) => (cur === 'waiting_for_visitor' || cur === 'connecting' ? 'visitor_connected' : cur));
+        if (!isTeamIdentity(p?.identity || '')) {
+          visitorSeen = true;
+          setPhase((cur) => (
+            cur === 'waiting_for_visitor' || cur === 'connecting' || cur === 'visitor_away' || cur === 'visitor_disconnected'
+              ? 'visitor_connected' : cur));
+        }
         handleParticipantTracks(p);
+        syncRemoteDevices(room);
       });
       room.on(RoomEvent.ParticipantDisconnected, (p) => {
         // Detach any remaining tracks attached for this participant
@@ -399,15 +553,12 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
             attachedElsRef.current.delete(sid);
           }
         });
-        let stillVideo = false;
-        attachedElsRef.current.forEach((els) => {
-          if (els.some((e) => e.tagName === 'VIDEO' && e.isConnected)) stillVideo = true;
-        });
-        setHasRemoteVideo(stillVideo);
+        syncRemoteDevices(room, p);
         setRemoteIdentities((cur) => cur.filter((x) => x !== id));
-        // If room still connected but visitor left, mark visitor_disconnected
+        // The room is still up: the call goes on, or the visitor is waited for.
         if (room.state === 'connected' || room.state === 'reconnecting') {
-          setPhase((cur) => (cur === 'visitor_connected' ? 'visitor_disconnected' : cur));
+          const next = phaseByVisitor(p);
+          setPhase((cur) => (cur === 'visitor_connected' ? next : cur));
         }
       });
       room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
@@ -421,11 +572,15 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           setPhase('token_expired');
           setErrorCode('token_expired');
         } else {
-          setPhase((cur) =>
-            cur === 'ending' || cur === 'ended_by_operator' || cur === 'ended_by_visitor' || cur === 'backend_end_failed'
-              ? cur
-              : 'visitor_disconnected'
-          );
+          // No reason: nobody closed the room, this side's own connection was
+          // lost for good. The visitor may still be on the line, so the
+          // operator is offered to join again.
+          const lost = reason === undefined;
+          const next: Phase = lost ? 'reconnect_failed' : reason === DUPLICATE_IDENTITY ? 'elsewhere' : 'visitor_disconnected';
+          const over = (cur: Phase) =>
+            cur === 'ending' || cur === 'ended_by_operator' || cur === 'ended_by_visitor' || cur === 'backend_end_failed' || cur === 'handed_over' || cur === 'error';
+          if (lost) setErrorCode((cur) => cur ?? 'reconnect_failed');
+          setPhase((cur) => (over(cur) ? cur : next));
         }
         stopMicAnalyser();
       });
@@ -444,7 +599,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
             });
           } catch { /* noop */ }
         });
-        setPhase(ids.length > 0 ? 'visitor_connected' : 'waiting_for_visitor');
+        syncRemoteDevices(room);
+        setPhase(phaseByVisitor());
       });
       if (RoomEvent.ConnectionQualityChanged) {
         room.on(RoomEvent.ConnectionQualityChanged, (q, p) => {
@@ -461,7 +617,7 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         await room.connect(activeConnect.server_url!, activeToken!, relayConnectOptions(activeConnect));
       } catch (e: unknown) {
         precaptured.dispose();
-        if (cancelled) return;
+        if (left()) return;
         const msg = String(thrown(e).message || '').toLowerCase();
         if (msg.includes('expired') || msg.includes('invalid token') || msg.includes('unauthorized')) {
           setPhase('token_expired');
@@ -471,54 +627,58 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         }
         return;
       }
-      if (cancelled) { precaptured.dispose(); try { room.disconnect(); } catch { /* noop */ } return; }
+      // The browser's question about the devices may still be open: what it
+      // opens after End is closed again.
+      await precaptured.ready;
+      if (left()) { precaptured.dispose(); try { room.disconnect(); } catch { /* noop */ } return; }
 
       // Mic and camera publish together. A device the early capture could not
       // open falls back to the original call, which fails the way it always did.
       const micStep = async (): Promise<boolean> => {
+        if (!wantMicRef.current) { setMicOn(false); return true; }
         try {
           const pub = await publishPrecaptured(room, precaptured, 'audio', LK.Track.Source.Microphone);
-          if (!pub) await room.localParticipant.setMicrophoneEnabled(true, selectedMic ? { deviceId: selectedMic } : undefined);
+          if (!pub && !left()) await room.localParticipant.setMicrophoneEnabled(true, selectedMic ? { deviceId: selectedMic } : undefined);
           setMicOn(true);
-          // Start analyser on local mic mediaStream
-          try {
-            const pubs = Array.from(room.localParticipant.audioTrackPublications?.values?.() || []);
-            const t = pubs[0]?.track || pubs[0]?.audioTrack;
-            const ms = t?.mediaStream || (t?.mediaStreamTrack ? new MediaStream([t.mediaStreamTrack]) : null);
-            if (ms) startMicAnalyser(ms);
-          } catch { /* noop */ }
+          meterMic(room);
         } catch (e: unknown) {
           if (thrown(e).name === 'NotAllowedError') return false;
+          // None on this computer, or in use elsewhere: the operator hears the
+          // visitor, and is told that the visitor does not hear them.
+          setMicOn(false);
+          setMicNotice('microphone_unavailable');
         }
         return true;
       };
       const camStep = async (): Promise<void> => {
+        if (!wantCamRef.current) { setCamOn(false); return; }
         try {
           const pub = await publishPrecaptured(room, precaptured, 'video', LK.Track.Source.Camera);
-          if (!pub) await room.localParticipant.setCameraEnabled(true, selectedCam ? { deviceId: selectedCam } : undefined);
+          if (!pub && !left()) await room.localParticipant.setCameraEnabled(true, selectedCam ? { deviceId: selectedCam } : undefined);
           const vpub = Array.from(room.localParticipant.videoTrackPublications?.values?.() || [])[0];
           const t = vpub?.track || vpub?.videoTrack;
           if (t && localVideoRef.current) t.attach(localVideoRef.current);
           setCamOn(true);
         } catch (e: unknown) {
-          if (thrown(e).name === 'NotAllowedError') setCamOn(false);
+          setCamOn(false);
+          setCamNotice(cameraNotice(e));
         }
       };
       const [micOk] = await Promise.all([micStep(), wantVideo ? camStep() : Promise.resolve()]);
       precaptured.dispose();
+      if (left()) return;
       if (!micOk) { fail('microphone_permission_denied'); try { room.disconnect(); } catch { /* noop */ } return; }
 
       // Refresh device labels now that permissions exist
       refreshDevices();
 
-      if (cancelled) return;
-
       // Determine initial post-connect phase based on existing remotes
       const existingRemotes: SdkParticipant[] = Array.from(room.remoteParticipants?.values?.() || []);
       existingRemotes.forEach((p) => handleParticipantTracks(p));
+      syncRemoteDevices(room);
+      if (selectedSpeaker) void room.switchActiveDevice?.('audiooutput', selectedSpeaker).catch(() => { /* heard where the system says */ });
       setRemoteIdentities(existingRemotes.map((p) => p.identity).filter(Boolean));
-      setPhase(existingRemotes.length > 0 ? 'visitor_connected' : 'waiting_for_visitor');
-      setStartedAt(Date.now());
+      setPhase(phaseByVisitor());
     })();
 
     return () => {
@@ -539,18 +699,27 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const toggleMic = useCallback(async () => {
     const room = roomRef.current; if (!room) return;
     const next = !micOn;
+    wantMicRef.current = next;
+    keepDeskCallMedia(callId, { mic: next, cam: wantCamRef.current });
     try {
-      await room.localParticipant.setMicrophoneEnabled(next);
+      await room.localParticipant.setMicrophoneEnabled(next, next && selectedMic ? { deviceId: selectedMic } : undefined);
       setMicOn(next);
-    } catch { /* noop */ }
-  }, [micOn]);
+      setMicNotice(null);
+      if (next && !micAnalyserRef.current) meterMic(room);
+    } catch (e: unknown) {
+      if (next) setMicNotice(thrown(e).name === 'NotAllowedError' ? 'microphone_permission_denied' : 'microphone_unavailable');
+    }
+  }, [callId, micOn, meterMic, selectedMic]);
 
   const toggleCam = useCallback(async () => {
     const room = roomRef.current; if (!room) return;
     const next = !camOn;
+    wantCamRef.current = next;
+    keepDeskCallMedia(callId, { mic: wantMicRef.current, cam: next });
     try {
-      await room.localParticipant.setCameraEnabled(next);
+      await room.localParticipant.setCameraEnabled(next, next && selectedCam ? { deviceId: selectedCam } : undefined);
       setCamOn(next);
+      setCamNotice(null);
       if (next) {
         const pub = Array.from(room.localParticipant.videoTrackPublications?.values?.() || [])[0];
         const t = pub?.track || pub?.videoTrack;
@@ -559,28 +728,37 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         localVideoRef.current.srcObject = null;
       }
     } catch (e: unknown) {
-      if (thrown(e).name === 'NotAllowedError') fail('camera_permission_denied');
+      // The call goes on without the camera, as it does when it starts so.
+      if (next) setCamNotice(cameraNotice(e));
     }
-  }, [camOn, fail]);
+  }, [callId, camOn, selectedCam]);
 
-  const switchMic = useCallback(async (deviceId: string) => {
-    setSelectedMic(deviceId);
-    const room = roomRef.current; if (!room) return;
+  // Another device during the call. One that does not open gives the call back
+  // the one it had. '' is the system's own choice: no exact id to ask for.
+  const [switchFailed, setSwitchFailed] = useState(false);
+  const switchDevice = useCallback(async (
+    kind: 'audioinput' | 'videoinput' | 'audiooutput', deviceId: string, before: string, select: (id: string) => void,
+  ) => {
+    select(deviceId);
+    setSwitchFailed(false);
+    const room = roomRef.current;
+    if (!room?.switchActiveDevice) return;
+    const use = (id: string) => (id || kind === 'audiooutput'
+      ? room.switchActiveDevice(kind, id)
+      : room.switchActiveDevice(kind, 'default', false));
     try {
-      if (room.switchActiveDevice) await room.switchActiveDevice('audioinput', deviceId);
-      else if ((room.localParticipant as SdkLocalParticipant)?.switchActiveDevice) await (room.localParticipant as SdkLocalParticipant).switchActiveDevice('audioinput', deviceId);
-      else setDeviceSwitchSupported(false);
-    } catch { setDeviceSwitchSupported(false); }
-  }, []);
-  const switchCam = useCallback(async (deviceId: string) => {
-    setSelectedCam(deviceId);
-    const room = roomRef.current; if (!room) return;
-    try {
-      if (room.switchActiveDevice) await room.switchActiveDevice('videoinput', deviceId);
-      else if ((room.localParticipant as SdkLocalParticipant)?.switchActiveDevice) await (room.localParticipant as SdkLocalParticipant).switchActiveDevice('videoinput', deviceId);
-      else setDeviceSwitchSupported(false);
-    } catch { setDeviceSwitchSupported(false); }
-  }, []);
+      await use(deviceId);
+    } catch {
+      select(before);
+      setSwitchFailed(true);
+      try { await use(before); } catch (e: unknown) {
+        if (kind === 'audioinput') setMicNotice('microphone_unavailable');
+        else if (kind === 'videoinput') setCamNotice(cameraNotice(e));
+      }
+    }
+    // The meter follows the microphone that is open now.
+    if (kind === 'audioinput' && wantMicRef.current && roomRef.current === room) meterMic(room);
+  }, [meterMic]);
 
   // End call: backend first (with timeout), then disconnect.
   const [endRetrying, setEndRetrying] = useState(false);
@@ -646,6 +824,12 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
   const onEndedConfirmedRef = useRef(onEndedConfirmed);
   useEffect(() => { onEndedConfirmedRef.current = onEndedConfirmed; }, [onEndedConfirmed]);
   const firedEndedRef = useRef(false);
+  // The visitor's time to come back; then the call reads as left.
+  useEffect(() => {
+    if (phase !== 'visitor_away') return;
+    const t = setTimeout(() => setPhase('visitor_disconnected'), VISITOR_RETURN_MS);
+    return () => clearTimeout(t);
+  }, [phase]);
   useEffect(() => {
     const terminal =
       phase === 'ended_by_operator' ||
@@ -654,29 +838,37 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
       phase === 'reconnect_failed' ||
       phase === 'token_expired' ||
       phase === 'visitor_disconnected' ||
+      phase === 'elsewhere' ||
+      phase === 'handed_over' ||
       phase === 'error';
-    if (!terminal) return;
+    // Joining again: the console stays until that is answered.
+    if (!terminal || reconnecting) return;
     if (firedEndedRef.current) return;
-    // backend_end_failed gives the operator a chance to Retry — wait longer.
+    // A phase that offers a button gives the operator time to press it.
     const delay =
       phase === 'backend_end_failed' ? 6000
+      : phase === 'reconnect_failed' || phase === 'token_expired' ? RECONNECT_OFFER_MS
       : phase === 'visitor_disconnected' ? 2500
-      : phase === 'error' ? 4000
+      : phase === 'error' || phase === 'elsewhere' || phase === 'handed_over' ? 4000
       : 1600;
     const t = setTimeout(() => {
       firedEndedRef.current = true;
-      try { onEndedConfirmedRef.current?.(); } catch { /* noop */ }
+      try { onEndedConfirmedRef.current?.(phase === 'elsewhere'); } catch { /* noop */ }
     }, delay);
     return () => clearTimeout(t);
-  }, [phase]);
+  }, [phase, reconnecting]);
 
   // ── Derived UI bits ───────────────────────────────────────
-  const duration = startedAt ? Math.floor((now - startedAt) / 1000) : 0;
-  const isLive = phase === 'visitor_connected' || phase === 'waiting_for_visitor' || phase === 'reconnecting';
+  const duration = startedAt ? Math.max(0, Math.floor((now - startedAt) / 1000)) : 0;
+  const isLive = phase === 'visitor_connected' || phase === 'visitor_away' || phase === 'waiting_for_visitor' || phase === 'reconnecting';
   const showEndedOverlay =
     phase === 'ended_by_operator' || phase === 'ended_by_visitor' ||
     phase === 'backend_end_failed' || phase === 'token_expired' ||
-    phase === 'reconnect_failed' || phase === 'visitor_disconnected';
+    phase === 'reconnect_failed' || phase === 'visitor_disconnected' || phase === 'elsewhere' || phase === 'handed_over';
+
+  const visitorIn = phase === 'visitor_connected';
+  const visitorMuted = useDeviceOff(visitorIn ? visitorDevices.mic : 'unknown');
+  const visitorCameraOff = useDeviceOff(visitorIn && wantVideo ? visitorDevices.cam : 'unknown');
 
   const phaseLabel: string = t(`callCenter.console.phase.${phase}` as never);
   const qualityLabel: string = t(`callCenter.console.quality.${quality}` as never);
@@ -691,24 +883,25 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
     : quality === 'poor' ? 'text-warning' : 'text-call-stage-foreground/60';
 
   return (
-    <div className="rounded-lg overflow-hidden border bg-call-stage text-call-stage-foreground shadow-md" data-call-surface="">
+    // Clipped, not hidden: a box that hides its overflow holds its own sticky row.
+    <div className="rounded-lg overflow-clip border bg-call-stage text-call-stage-foreground shadow-md" data-call-surface="">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2 bg-call-stage/90 border-b border-call-stage-foreground/10">
-        <div className="flex items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 bg-call-stage/90 border-b border-call-stage-foreground/10">
+        <div className="flex min-w-0 items-center gap-2 text-xs">
           {phase === 'visitor_connected' ? <Wifi className="h-3.5 w-3.5 text-success" />
             : phase === 'reconnecting' || phase === 'connecting' || phase === 'loading_sdk'
               ? <Loader2 className="h-3.5 w-3.5 animate-spin text-warning" />
-            : phase === 'waiting_for_visitor' ? <Wifi className="h-3.5 w-3.5 text-warning/80" />
+            : phase === 'waiting_for_visitor' || phase === 'visitor_away' ? <Wifi className="h-3.5 w-3.5 text-warning/80" />
             : <WifiOff className="h-3.5 w-3.5 text-destructive" />}
           <span className="font-medium uppercase tracking-wide">{phaseLabel}</span>
-          {isLive && <span className="ms-2 tabular-nums text-call-stage-foreground/80">{fmtDur(duration)}</span>}
+          {isLive && startedAt && <span className="ms-2 tabular-nums text-call-stage-foreground/80">{fmtDur(duration)}</span>}
           <span className={cn('ms-2 inline-flex items-center gap-1', qualityColor)}>
             <ShieldCheck className="h-3 w-3" />
             <span className="text-[10px] uppercase">{t('callCenter.console.secure')}</span>
           </span>
         </div>
-        <div className="text-[10px] text-call-stage-foreground/60 flex items-center gap-2">
-          {visitorName && <span className="truncate max-w-[140px]" title={visitorName}>{visitorName}</span>}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[10px] text-call-stage-foreground/60">
+          {visitorName && <span dir="auto" className="truncate max-w-[140px]" title={visitorName}>{visitorName}</span>}
           {visitorName && <span>·</span>}
           <span>{wantVideo ? t('callCenter.console.video') : t('callCenter.console.voice')}</span>
           <span>·</span>
@@ -741,7 +934,10 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         {wantVideo ? (
           <>
             {!hasRemoteVideo && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-center gap-3 pointer-events-none">
+              // Beside the operator's own picture where the stage is narrow
+              // (under 40rem, whatever the window: the console floats too);
+              // on a wider one the picture is clear of the middle.
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center gap-3 pointer-events-none pl-3 pr-[clamp(0.75rem,calc((40rem-100%)*99),9.5rem)]">
                 <div data-console="remote-face" className={cn(
                   'h-20 w-20 rounded-full flex items-center justify-center text-2xl font-semibold transition-all',
                   remoteSpeaking ? 'bg-success/35 ring-2 ring-success/60 scale-105' : 'bg-call-stage-muted',
@@ -750,12 +946,21 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
                 </div>
                 <div className="text-sm text-call-stage-foreground/80">
                   {phase === 'waiting_for_visitor' && t('callCenter.console.waitingVisitorJoin')}
-                  {phase === 'visitor_connected' && t('callCenter.console.waitingVisitorVideo')}
+                  {phase === 'visitor_connected' && (visitorCameraOff
+                    ? t('callCenter.console.visitorCameraOff')
+                    : t('callCenter.console.waitingVisitorVideo'))}
+                  {phase === 'visitor_away' && t('callCenter.console.visitorAway')}
                   {phase === 'visitor_disconnected' && t('callCenter.console.visitorLeft')}
                   {(phase === 'connecting' || phase === 'loading_sdk') && t('callCenter.console.establishing')}
                   {phase === 'reconnecting' && t('callCenter.console.reconnecting')}
                 </div>
               </div>
+            )}
+            {visitorMuted && (
+              <span role="status" data-console="visitor-muted" className="absolute start-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs text-white">
+                <MicOff className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('callCenter.console.visitorMuted')}
+              </span>
             )}
             <div className="absolute bottom-3 right-3 w-32 h-24 rounded-md overflow-hidden border border-call-stage-foreground/20 bg-call-stage shadow-lg">
               <video ref={localVideoRef} autoPlay muted playsInline
@@ -787,25 +992,28 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
               <span className={cn(
                 'absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full border-2 border-call-stage',
                 phase === 'visitor_connected' ? 'bg-success'
-                  : phase === 'waiting_for_visitor' ? 'bg-warning'
+                  : phase === 'waiting_for_visitor' || phase === 'visitor_away' ? 'bg-warning'
                   : phase === 'reconnecting' ? 'bg-warning animate-pulse'
                   : 'bg-call-stage-foreground/35',
               )} />
             </div>
             <div className="flex-1 min-w-0">
-              <div className="text-base font-semibold truncate">
+              <div dir="auto" className="text-base font-semibold truncate">
                 {visitorName || remoteIdentities[0] || t('callCenter.console.visitor')}
               </div>
               <div className="text-xs text-call-stage-foreground/60 mt-0.5 flex items-center gap-2">
+                {visitorMuted && <MicOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
                 <span>{phase === 'visitor_connected'
-                  ? (remoteSpeaking ? t('callCenter.console.speaking') : t('callCenter.console.onTheLine'))
+                  ? (visitorMuted ? t('callCenter.console.visitorMuted')
+                    : remoteSpeaking ? t('callCenter.console.speaking') : t('callCenter.console.onTheLine'))
                   : phase === 'waiting_for_visitor' ? t('callCenter.console.waitingVisitorJoin')
+                  : phase === 'visitor_away' ? t('callCenter.console.visitorAway')
                   : phase === 'visitor_disconnected' ? t('callCenter.console.visitorLeft')
                   : phase === 'reconnecting' ? t('callCenter.console.reconnecting')
                   : (phase === 'connecting' || phase === 'loading_sdk') ? t('callCenter.console.establishing')
                   : phaseLabel}</span>
-                {isLive && <span className="text-call-stage-foreground/35">·</span>}
-                {isLive && <span className="tabular-nums font-mono text-call-stage-foreground/80">{fmtDur(duration)}</span>}
+                {isLive && startedAt && <span className="text-call-stage-foreground/35">·</span>}
+                {isLive && startedAt && <span className="tabular-nums font-mono text-call-stage-foreground/80">{fmtDur(duration)}</span>}
               </div>
               {/* Visitor speaking indicator bars */}
               <div className="mt-3 flex items-end gap-1 h-6">
@@ -835,7 +1043,9 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
               <AlertTriangle className={cn('h-5 w-5 mx-auto',
                 phase === 'backend_end_failed' || phase === 'reconnect_failed' || phase === 'token_expired' ? 'text-warning' : 'text-call-stage-foreground/80')} />
               <div className="text-sm font-medium">{phaseLabel}</div>
-              {errorCode && <div className="text-xs text-call-stage-foreground/80">{humanError(errorCode)}</div>}
+              {phase === 'elsewhere' || phase === 'handed_over'
+                ? <div className="text-xs text-call-stage-foreground/80">{t(`callCenter.console.${phase === 'elsewhere' ? 'elsewhere' : 'handedOver'}`)}</div>
+                : errorCode && <div className="text-xs text-call-stage-foreground/80">{humanError(errorCode)}</div>}
               <div className="flex flex-wrap justify-center gap-2">
                 {phase === 'backend_end_failed' && (
                   <Button size="sm" variant="secondary" onClick={retryBackendEnd} disabled={endRetrying}>
@@ -888,9 +1098,30 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
         </div>
       </div>
 
+      {isLive && (micNotice || camNotice) && (
+        <div role="alert" className="space-y-1 bg-call-stage/60 px-4 pt-2 text-xs text-warning">
+          {[micNotice, camNotice].map((code) => code && (
+            <p key={code} className="flex items-start gap-1.5">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {humanError(code)}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {visitorLate && (
+        <p role="status" className="flex items-start gap-1.5 bg-call-stage/60 px-4 pt-2 text-xs text-warning">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {t('callCenter.console.visitorLate')}
+        </p>
+      )}
+
       {/* Controls — ONE toolbar for the whole call: media, recording,
-          transfer and hang-up, in the order an operator reaches for them. */}
-      <div className="flex items-center justify-center gap-2 px-4 py-3 bg-call-stage/90 border-t border-call-stage-foreground/10 flex-wrap">
+          transfer and hang-up, in the order an operator reaches for them.
+          Where the console is taller than its place (the desk's column, the
+          floating window, a phone's page), the row stays at the bottom edge
+          of what is in sight. */}
+      <div data-console="controls" className="sticky bottom-0 z-10 flex items-center justify-center gap-x-1.5 gap-y-2 px-2 py-2.5 [&_button]:gap-0 [&_button]:px-2.5 bg-call-stage border-t border-call-stage-foreground/10 flex-wrap">
         <Button type="button" variant={micOn ? 'secondary' : 'destructive'} size="sm"
           onClick={toggleMic} disabled={!isLive}
           title={micOn ? t('callCenter.console.muteTitle') : t('callCenter.console.unmuteTitle')}>
@@ -898,6 +1129,8 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           <span className="ms-1.5">{micOn ? t('callCenter.console.mute') : t('callCenter.console.unmute')}</span>
         </Button>
         <Button type="button" variant={camOn ? 'secondary' : 'outline'} size="sm"
+          // The outline is a light button: here it is read on the dark stage.
+          className={cn(!camOn && 'border-call-stage-foreground/30 bg-transparent text-call-stage-foreground hover:bg-call-stage-foreground/10 hover:text-call-stage-foreground')}
           onClick={toggleCam} disabled={!wantVideo || !isLive}
           title={wantVideo
             ? (camOn ? t('callCenter.console.cameraOffTitle') : t('callCenter.console.cameraOnTitle'))
@@ -926,13 +1159,17 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           {!deviceSwitchSupported && (
             <div className="text-[11px] text-warning/80">{t('callCenter.console.deviceSwitchUnsupported')}</div>
           )}
+          {switchFailed && (
+            <div role="alert" className="text-[11px] text-warning">{t('callCenter.console.deviceSwitchFailed')}</div>
+          )}
           <div className="flex items-center gap-2">
-            <label className="w-20 text-call-stage-foreground/60">{t('callCenter.console.micLabel')}</label>
+            <label htmlFor={`${fieldId}-mic`} className="w-20 text-call-stage-foreground/60">{t('callCenter.console.micLabel')}</label>
             <select
-              className="flex-1 bg-call-stage border border-call-stage-foreground/10 rounded px-2 py-1 disabled:opacity-50"
+              id={`${fieldId}-mic`}
+              className="flex-1 min-w-0 bg-call-stage border border-call-stage-foreground/10 rounded px-2 py-1 disabled:opacity-50"
               value={selectedMic}
               disabled={!deviceSwitchSupported || !isLive}
-              onChange={(e) => switchMic(e.target.value)}
+              onChange={(e) => { void switchDevice('audioinput', e.target.value, selectedMic, setSelectedMic); }}
             >
               <option value="">{t('callCenter.console.defaultDevice')}</option>
               {micDevices.map((d) => (
@@ -942,15 +1179,33 @@ export function OperatorMediaConsole(props: OperatorMediaConsoleProps) {
           </div>
           {wantVideo && (
             <div className="flex items-center gap-2">
-              <label className="w-20 text-call-stage-foreground/60">{t('callCenter.console.cameraLabel')}</label>
+              <label htmlFor={`${fieldId}-camera`} className="w-20 text-call-stage-foreground/60">{t('callCenter.console.cameraLabel')}</label>
               <select
-                className="flex-1 bg-call-stage border border-call-stage-foreground/10 rounded px-2 py-1 disabled:opacity-50"
+                id={`${fieldId}-camera`}
+                className="flex-1 min-w-0 bg-call-stage border border-call-stage-foreground/10 rounded px-2 py-1 disabled:opacity-50"
                 value={selectedCam}
                 disabled={!deviceSwitchSupported || !isLive}
-                onChange={(e) => switchCam(e.target.value)}
+                onChange={(e) => { void switchDevice('videoinput', e.target.value, selectedCam, setSelectedCam); }}
               >
                 <option value="">{t('callCenter.console.defaultDevice')}</option>
                 {camDevices.map((d) => (
+                  <option key={d.deviceId} value={d.deviceId}>{d.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          {speakerDevices.length > 0 && (
+            <div className="flex items-center gap-2">
+              <label htmlFor={`${fieldId}-speaker`} className="w-20 text-call-stage-foreground/60">{t('callCenter.console.speakerLabel')}</label>
+              <select
+                id={`${fieldId}-speaker`}
+                className="flex-1 min-w-0 bg-call-stage border border-call-stage-foreground/10 rounded px-2 py-1 disabled:opacity-50"
+                value={selectedSpeaker}
+                disabled={!deviceSwitchSupported || !isLive}
+                onChange={(e) => { void switchDevice('audiooutput', e.target.value, selectedSpeaker, setSelectedSpeaker); }}
+              >
+                <option value="">{t('callCenter.console.defaultDevice')}</option>
+                {speakerDevices.map((d) => (
                   <option key={d.deviceId} value={d.deviceId}>{d.label}</option>
                 ))}
               </select>

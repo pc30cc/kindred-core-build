@@ -20,11 +20,12 @@ export const BOT_ANALYTICS_PLAN_KEYS = [
 
 export interface ResolvedBotAnalyticsLimits {
   limits: BotAnalyticsLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveBotAnalyticsLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedBotAnalyticsLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return { ...servicePlanIdentity(info), limits: registryLimits(info, BOT_ANALYTICS_PLAN_KEYS) };
+  return { ...servicePlanIdentity(info), ...registryLimits(info, BOT_ANALYTICS_PLAN_KEYS) };
 }

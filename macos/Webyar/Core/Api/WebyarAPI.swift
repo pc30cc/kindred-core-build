@@ -228,11 +228,16 @@ final class WebyarAPI {
     }
 
     /// The AI tells the visitor what the operator wrote, in the specialist's
-    /// voice or its own ("specialist" | "assistant").
-    func aiSayNow(_ id: String, body: String, attribution: String, locale: String? = nil) async throws {
-        var payload: [String: Any?] = ["body": body, "attribution": attribution]
+    /// voice or its own ("specialist" | "assistant"). One dictation keeps one
+    /// `clientMessageId` however often it is sent (see SendIds): the server answers
+    /// a repeated one with the message it already delivered. A conversation the AI
+    /// no longer holds is refused (`ApiError.isNotAiManaged`).
+    func aiSayNow(_ id: String, body: String, attribution: String, clientMessageId: String, locale: String? = nil) async throws {
+        var payload: [String: Any?] = ["body": body, "attribution": attribution, "client_message_id": clientMessageId]
         if let locale, !locale.isEmpty { payload["locale"] = locale }
-        try await client.call("POST", "/api/ai-agent/conversations/\(Self.e(id))/ai-say-now", body: payload)
+        try await client.call("POST", "/api/ai-agent/conversations/\(Self.e(id))/ai-say-now", body: payload,
+                              // Answered when the AI has written the message, and it may try a second model first.
+                              timeout: 90)
     }
 
     // MARK: Notifications, realtime, presence
@@ -398,17 +403,16 @@ final class WebyarAPI {
 
     /// Hands a live call to another operator or to a department. The call stays up: the new
     /// operator joins the same room, and the one handing it on leaves without ending it.
-    private struct TransferResult: Decodable { var assignedAgentId: String? }
-
-    /// Returns the colleague the call went to: the server picks one when handed to a department.
+    /// Returns whom it went to: the server picks a colleague when it is handed to a department.
     @discardableResult
-    func transferCall(workspaceId: String, callId: String, toAgentId: String?, toDepartmentId: String?, reason: String?) async throws -> String? {
+    func transferCall(workspaceId: String, callId: String, toAgentId: String?, toDepartmentId: String?, reason: String?) async throws -> CallTransferTarget {
         var body: [String: Any?] = ["workspaceId": workspaceId]
         if let toAgentId { body["to_agent_id"] = toAgentId }
         if let toDepartmentId { body["to_department_id"] = toDepartmentId }
         if let reason, !reason.isEmpty { body["reason"] = reason }
-        let r: TransferResult = try await client.post("/api/call-center/calls/\(Self.e(callId))/transfer", body: body, query: [("workspaceId", workspaceId)])
-        return r.assignedAgentId ?? toAgentId
+        var target: CallTransferTarget = try await client.post("/api/call-center/calls/\(Self.e(callId))/transfer", body: body, query: [("workspaceId", workspaceId)])
+        target.assignedAgentId = target.assignedAgentId ?? toAgentId
+        return target
     }
 
     // MARK: People and notes

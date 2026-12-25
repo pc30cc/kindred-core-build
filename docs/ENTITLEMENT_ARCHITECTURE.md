@@ -67,6 +67,8 @@ Migration is gentle. Existing pages keep working; new or rewritten screens shoul
 4. Add backend enforcement where the capability gates an action:
    - `requireFeature('<key>')` for booleans.
    - `requireModule('<key>')` / `requireChannel('<key>')` (also honours overrides).
+     `requireModule` asks for the caller's membership before it looks at the plan: a
+     denial names the plan, which only members are told.
    - `requireLimit('<key>', usageFn)` for numeric caps.
    - AI work is charged to the AI billing wallet (`server/services/ai-billing/`).
 5. UI surfaces read the new key via the catalog and effective state endpoints without code changes per capability.

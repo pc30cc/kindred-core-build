@@ -29,6 +29,9 @@ export interface AiNudgeEffectivePolicy {
   mode: AiProactiveMode;
   maxPerSession: number;
   cooldownSeconds: number;
+  /** What the workspace may choose, within the platform's limits. */
+  maxPerSessionCeiling: number;
+  minCooldownSeconds: number;
   maxEvaluationsPerSession: number;
   maxMessageLength: number;
   minConfidenceFloor: number;
@@ -39,17 +42,18 @@ export interface AiNudgeStats {
   nudgesGenerated: number;
   topTopics: { topic: string; count: number }[];
   topPages: { page: string; count: number }[];
-  aiUsage: { costUsd: number; chargeIrr: number; runs: number };
+  /** What the workspace was charged, in its account's currency (`IRR` reads as Toman); null when it cannot be told. */
+  aiUsage: { charge: number | null; currency: string | null; runs: number };
 }
 
 function url(workspaceId: string, suffix = ''): string {
   return `${API_BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/ai-nudge-settings${suffix}`;
 }
 
-async function callApi(u: string, init?: RequestInit): Promise<any> {
+async function callApi(u: string, init?: RequestInit): Promise<unknown> {
   const res = await fetch(u, { credentials: 'include', ...init });
   const raw = await res.text();
-  let json: any = null;
+  let json: { error?: string } | null = null;
   try {
     json = raw ? JSON.parse(raw) : null;
   } catch {

@@ -15,6 +15,8 @@
  *     (billing/account/receiptResend.ts);
  *   · the weekly summary counts every message (notificationEmail/producers.ts);
  *   · callback counts are exact (calls/callbacks.ts);
+ *   · Super Admin's subscriptions list holds every workspace's
+ *     (routes/plans.ts GET /admin/subscriptions);
  *   · a call is created within max_concurrent_calls under the workspace's
  *     lock (migration 302, calls/concurrencyLimit.ts).
  *
@@ -228,6 +230,36 @@ suite('server reads past DATABASE_MAX_ROWS (audit 2026-11-04)', () => {
     await q(`INSERT INTO public.callback_requests (workspace_id, status) VALUES ($1, 'completed')`, [ws]);
     const { getCallbackCounts } = await import('../../../server/services/calls/callbacks.js');
     expect(await getCallbackCounts(config, ws)).toMatchObject({ requested: 5, completed: 1, scheduled: 0 });
+  });
+
+  it('the subscriptions list of the Super Admin holds every workspace\'s, newest first', async () => {
+    const admin = randomUUID();
+    await q(`INSERT INTO public.profiles (id, email, full_name) VALUES ($1, $2, 'Admin')`, [admin, `a-${admin.slice(0, 8)}@test.local`]);
+    await q(`INSERT INTO public.user_roles (user_id, role) VALUES ($1, 'admin')`, [admin]);
+    const plan = await one(`SELECT id FROM public.billing_plans ORDER BY slug LIMIT 1`);
+    const shops: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const id = randomUUID();
+      shops.push(id);
+      await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, $2, $3, $4)`, [id, `Shop ${i}`, `shop-${id.slice(0, 8)}`, owner]);
+      await q(`DELETE FROM public.workspace_subscriptions WHERE workspace_id = $1`, [id]);
+      // The last four share one created_at: the pages still hold each once.
+      await q(`INSERT INTO public.workspace_subscriptions (workspace_id, plan_id, status, created_at)
+               VALUES ($1, $2, 'active', '2026-01-01T00:00:00Z'::timestamptz + make_interval(mins => $3))`, [id, plan.id, Math.min(i, 4)]);
+    }
+    const express = (await import('express')).default;
+    const request = (await import('supertest')).default;
+    const { plansRouter } = await import('../../../server/routes/plans.js');
+    const { createSession } = await import('../../../server/services/auth/sessions.js');
+    const { token } = await createSession(config, { userId: admin, email: `a-${admin.slice(0, 8)}@test.local` });
+    const app = express();
+    app.use((req, _res, next) => { Object.assign(req, { serverConfig: config }); next(); });
+    app.use('/api/plans', plansRouter);
+    const res = await request(app).get('/api/plans/admin/subscriptions').set({ Authorization: `Bearer ${token}` });
+    expect(res.status).toBe(200);
+    const listed = (res.body.subscriptions as Row[]).map((r) => String(r.workspace_id)).filter((id) => shops.includes(id));
+    expect([...listed].sort()).toEqual([...shops].sort());
+    expect(listed.slice(4)).toEqual([shops[3], shops[2], shops[1], shops[0]]);
   });
 
   it('a receipt resend plan reports truncated past its bound', async () => {

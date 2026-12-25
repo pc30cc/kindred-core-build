@@ -6,7 +6,9 @@
  *   GET  /api/call-invitations/:id          read invitation status
  *   GET  /api/call-invitations?conversation_id=...  list per conversation
  *
- * Auth: first-party session cookie + workspace membership. All writes go
+ * Auth: first-party session cookie + a role with an Inbox (an invitation is
+ * a line of a visitor's chat), and to send one the role's own permission to
+ * start that kind of call (services/calls/permissions.ts). All writes go
  * through the service-role-backed invitations service.
  */
 import { Router, type Request, type Response } from 'express';
@@ -23,7 +25,11 @@ import {
 } from '../services/calls/invitations.js';
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import { checkPlanConcurrencyCeiling, planConcurrencyDenialBody } from '../services/calls/concurrencyLimit.js';
-import { requireUser as requireSessionUser, authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
+import { checkPlanMonthlyMinutesCeiling, planMinutesDenialBody } from '../services/calls/monthlyMinutesLimit.js';
+import { CALL_PLAN_UNREADABLE_BODY, planCeilingStatus } from '../services/calls/planAnswers.js';
+import { requireUser as requireSessionUser } from '../lib/workspaceAuth.js';
+import { authorizeInboxAccess } from '../lib/inboxAccess.js';
+import { callActionRefusal } from '../services/calls/permissions.js';
 
 export const callInvitationsRouter = Router();
 
@@ -37,19 +43,6 @@ async function requireAuth(
   const userId = await requireSessionUser(req, res);
   if (!userId) return null;
   return { userId };
-}
-
-/**
- * Membership the way every workspace route checks it (audit 2026-11-04,
- * calls-11): a suspended member, or one past the plan's seats, is refused,
- * which `is_workspace_member` alone did not do. Writes the refusal itself.
- */
-async function assertWorkspaceMember(
-  req: Request,
-  res: Response,
-  workspaceId: string,
-): Promise<boolean> {
-  return !!(await authorizeWorkspaceAccess(req, res, workspaceId));
 }
 
 const createSchema = z.object({
@@ -74,7 +67,15 @@ callInvitationsRouter.post('/', async (req, res) => {
     return res.status(400).json({ error: 'invalid_payload', details: parsed.error.flatten() });
   }
   const { workspace_id, conversation_id, channel, ttl_seconds } = parsed.data;
-  if (!(await assertWorkspaceMember(req, res, workspace_id))) return;
+  const member = await authorizeInboxAccess(req, res, workspace_id);
+  if (!member) return;
+  if (!member.isAdmin) {
+    const refusal = await callActionRefusal(
+      config, workspace_id, member.userId,
+      channel === 'video' ? 'can_start_video_call' : 'can_start_audio_call',
+    );
+    if (refusal) return res.status(refusal.status).json(refusal.body);
+  }
   // Phase: Call Route Enforcement Rollout — strict deny-on-create only.
   // Composes plan (voice_video + voice/video channel) AND runtime
   // (loadEffectiveCallChannels) via the canonical composer. Cancel/get/list
@@ -83,6 +84,7 @@ callInvitationsRouter.post('/', async (req, res) => {
   const eff = await loadEffectiveCallEntitlements(config, workspace_id);
   const allowed = channel === 'audio' ? eff.voice_enabled : eff.video_enabled;
   if (!allowed) {
+    if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
     return res.status(403).json({
       error: 'plan_forbidden',
       capability: channel === 'audio' ? 'voice' : 'video',
@@ -95,7 +97,14 @@ callInvitationsRouter.post('/', async (req, res) => {
   // widgetCallInvitations.ts).
   const conc = await checkPlanConcurrencyCeiling(config, workspace_id);
   if (!conc.allowed) {
-    return res.status(conc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(conc));
+    return res.status(planCeilingStatus(conc.reason)).json(planConcurrencyDenialBody(conc));
+  }
+  // The plan's max_call_minutes_per_month too: an invitation starts a new
+  // call. The accept does not ask again: one already sent (ten minutes at
+  // most) is still answered.
+  const mins = await checkPlanMonthlyMinutesCeiling(config, workspace_id);
+  if (!mins.allowed) {
+    return res.status(planCeilingStatus(mins.reason)).json(planMinutesDenialBody(mins));
   }
   const result = await createInvitation(config, {
     workspaceId: workspace_id,
@@ -105,7 +114,8 @@ callInvitationsRouter.post('/', async (req, res) => {
     ttlSeconds: ttl_seconds ?? null,
   });
   if (!result.ok) {
-    return res.status(409).json({ error: (result as { ok: false; reason: string }).reason });
+    const refused = result as Extract<typeof result, { ok: false }>;
+    return refused.locked ? res.status(403).json(refused.locked) : res.status(409).json({ error: refused.reason });
   }
   return res.json({
     invitation: result.invitation,
@@ -119,7 +129,7 @@ callInvitationsRouter.post('/:id/cancel', async (req, res) => {
   if (!auth) return;
   const inv = await getInvitationById(config, req.params.id);
   if (!inv) return res.status(404).json({ error: 'not_found' });
-  if (!(await assertWorkspaceMember(req, res, inv.workspace_id))) return;
+  if (!(await authorizeInboxAccess(req, res, inv.workspace_id))) return;
   const result = await cancelInvitation(config, inv.id, auth.userId);
   if (!result.ok) return res.status(409).json({ error: result.reason });
   return res.json({ invitation: result.invitation });
@@ -131,7 +141,7 @@ callInvitationsRouter.get('/:id', async (req, res) => {
   if (!auth) return;
   const inv = await getInvitationById(config, req.params.id);
   if (!inv) return res.status(404).json({ error: 'not_found' });
-  if (!(await assertWorkspaceMember(req, res, inv.workspace_id))) return;
+  if (!(await authorizeInboxAccess(req, res, inv.workspace_id))) return;
   return res.json({ invitation: inv });
 });
 
@@ -143,6 +153,6 @@ callInvitationsRouter.get('/', async (req, res) => {
   if (!conversationId) return res.status(400).json({ error: 'conversation_id required' });
   const items = await listInvitationsForConversation(config, conversationId);
   if (items.length === 0) return res.json({ invitations: [] });
-  if (!(await assertWorkspaceMember(req, res, items[0].workspace_id))) return;
+  if (!(await authorizeInboxAccess(req, res, items[0].workspace_id))) return;
   return res.json({ invitations: items });
 });

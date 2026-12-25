@@ -190,6 +190,16 @@ export default function PlanPickerDialog({
     };
   }, [open, selected, interval, workspaceId, quoteNonce]);
 
+  // The amount stands under the plans, on a phone a screen or more below the
+  // one just chosen: it is brought into view once it is known.
+  const quoteBox = useRef<HTMLDivElement>(null);
+  const picked = useRef(false);
+  useEffect(() => {
+    if (!quote || !picked.current) return;
+    picked.current = false;
+    quoteBox.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [quote]);
+
   const yearlyOffered = useMemo(() => (plans ?? []).some((p) => !p.is_free && p.price_yearly_minor !== null), [plans]);
   // Opened on the current plan and interval: cancelling a change, which must
   // stay on that interval whatever is sold.
@@ -233,6 +243,7 @@ export default function PlanPickerDialog({
     if (cardCharge?.phase === 'charging' || cardCharge?.phase === 'processing') return;
     setActionError(null);
     setCardCharge(null);
+    picked.current = true;
     if (planId === selected) setQuoteNonce((n) => n + 1);
     else setSelected(planId);
   };
@@ -486,7 +497,7 @@ export default function PlanPickerDialog({
         )}
 
         {selected && (
-          <div className="space-y-3 rounded-lg border bg-muted/30 p-4" aria-live="polite" data-testid="plan-quote">
+          <div ref={quoteBox} className="space-y-3 rounded-lg border bg-muted/30 p-4" aria-live="polite" data-testid="plan-quote">
             {quote && blocked && view.can_manage && quote.kind !== 'current' && quote.kind !== 'unavailable' && (
               <p className="flex items-start gap-1.5 text-sm text-destructive" data-testid="plan-card-blocked">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -687,11 +698,14 @@ function QuoteSummary({
       return (
         <>
           <p className="text-sm">
-            {quote.billing_interval === 'yearly' && quote.months_left !== null
-              ? t('billing.account.picker.upgradeYearly', { plan: planName, amount: amount(cost), months: String(quote.months_left) })
-              : quote.months_left !== null && quote.months_left > 1
-                ? t('billing.account.picker.upgradeMonths', { plan: planName, amount: amount(cost), months: String(quote.months_left) })
-                : t('billing.account.picker.upgradeNow', { plan: planName, amount: amount(cost) })}
+            {/* The last, started month of a yearly period counts as one (migration 336). */}
+            {quote.billing_interval === 'yearly' && quote.months_left === 1
+              ? t('billing.account.picker.upgradeYearlyMonth', { plan: planName, amount: amount(cost) })
+              : quote.billing_interval === 'yearly' && quote.months_left !== null
+                ? t('billing.account.picker.upgradeYearly', { plan: planName, amount: amount(cost), months: String(quote.months_left) })
+                : quote.months_left !== null && quote.months_left > 1
+                  ? t('billing.account.picker.upgradeMonths', { plan: planName, amount: amount(cost), months: String(quote.months_left) })
+                  : t('billing.account.picker.upgradeNow', { plan: planName, amount: amount(cost) })}
           </p>
           {prepaidLines(quote.amount_minor - cost, quote.returned_minor)}
           {declined && (

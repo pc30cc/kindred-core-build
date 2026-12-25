@@ -11,14 +11,23 @@
  *   - duplicate settlement → replayed, charged once
  *   - concurrent reservations never over-reserve a lot
  *   - top-up, insufficient balance, no negative balance
+ *   - a settlement or a release gives back its own reservation only, and the
+ *     ledger adds up to the balance, credit that expired under a hold included;
+ *     an expiry waits for the settlement of its workspace
  *   - multi-lot ordering, expiration, refund routing and REFUND_COMPENSATION
- *   - duplicate commands/grants are idempotent
+ *   - duplicate commands/grants are idempotent; a manual credit is a positive
+ *     amount or an error, and the audit log tells what the ledger holds
  *   - rate card / FX / sell policy immutability (append-only)
  *   - ledger + usage events append-only
  *   - ACL: anon/authenticated cannot execute financial functions
  *   - wallet reconciliation and stale reservation release
  *   - the recovery pass, through the in-process engine, settles a run whose
  *     usage costs arrive in exponent notation once, and never charges twice
+ *   - the server's run boundary (beginAiRun / settleAiRun) under ENFORCED: a
+ *     finished run, or one with nothing reserved, never pays for more work
+ *   - a settlement that replays leaves the run SETTLED, and recovery reads the
+ *     longest waiting runs first, charges recorded usage whatever the run's
+ *     status says, and gives held credit back before it closes a row
  *
  * CI-MANDATORY: the ai-billing-db job sets REQUIRE_BILLING_DB=1, and in that
  * mode a missing TEST_DATABASE_URL FAILS the job instead of skipping — money
@@ -28,6 +37,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { normalizeUsage } from '../../../server/services/ai-billing/normalize';
 
 const DSN = process.env.TEST_DATABASE_URL;
 const REQUIRED = process.env.REQUIRE_BILLING_DB === '1';
@@ -45,6 +55,8 @@ const BILLING_MIGRATIONS = [
   'supabase/migrations/20260901094824_28a01e28-0db2-446d-9ca2-424187cd82dc.sql',
   'supabase/migrations/20260901103902_7a77e604-f85d-42c2-b0d9-94e51cff0dfb.sql',
   'supabase/migrations/20260901105630_5ba30ba4-19b7-4cc7-85fc-9aeb4a6bedc6.sql',
+  'database/migrations/381c_ai_adjust_balance_positive.sql',
+  'database/migrations/415b_ai_reservation_released_once.sql',
 ];
 
 let client: import('pg').Client;
@@ -266,6 +278,24 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
     expect(num(bal.b)).toBe(150000);
   });
 
+  it('a manual credit is a positive amount, else an error and nothing is written', async () => {
+    const ws = wsId();
+    const adjust = (amount: unknown, key: string) => one(`SELECT public.ai_adjust_balance($1,$2,$3,$4,$5) id`, [ws, amount, 'correction', `${key}:${ws}`, null]);
+    for (const amount of [-400, 0, null, '0.0000001', 'NaN']) {
+      await expect(adjust(amount, `bad-${amount}`), String(amount)).rejects.toThrow(/invalid_amount/);
+    }
+    const trace = () => one(
+      `SELECT (SELECT count(*)::int FROM public.workspace_ai_balance_lots WHERE workspace_id = $1) AS lots,
+              (SELECT array_agg(amount::float8) FROM public.workspace_ai_ledger WHERE workspace_id = $1) AS ledger,
+              (SELECT array_agg((details->>'amount')::float8) FROM public.ai_billing_audit_log WHERE workspace_id = $1 AND action = 'adjust_balance') AS audit,
+              public.ai_available_balance($1)::float8 AS balance`, [ws]);
+    expect(await trace()).toEqual({ lots: 0, ledger: null, audit: null, balance: 0 });
+
+    const first = await adjust(1000.5, 'good');
+    expect((await adjust(1000.5, 'good')).id).toBe(first.id);
+    expect(await trace()).toEqual({ lots: 1, ledger: [1000.5], audit: [1000.5], balance: 1000.5 });
+  });
+
   it('never over-reserves under concurrent reservations and never goes negative', async () => {
     const ws = wsId();
     await q(`SELECT public.ai_purchase_credit($1,$2,$3,$4)`, [ws, 1000, `buy:${ws}`, 'x']);
@@ -353,6 +383,107 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
       `SELECT customer_charge_irr, platform_absorbed_amount FROM public.ai_run_settlements WHERE run_id=$1`, [run.id]);
     expect(num(s.customer_charge_irr) + num(s.platform_absorbed_amount)).toBe(5000);
     expect(num(s.customer_charge_irr)).toBeLessThanOrEqual(500);
+  });
+
+  /** The first lot, what its reservations hold and what the ledger adds up to. */
+  const lotOf = async (ws: string) => one(
+    `SELECT l.remaining_amount::float8 AS remaining, l.reserved_amount::float8 AS reserved, l.state,
+            (SELECT COALESCE(SUM(ra.amount), 0)::float8 FROM public.workspace_ai_reservation_allocations ra WHERE ra.lot_id = l.id) AS held,
+            (SELECT COALESCE(SUM(e.amount), 0)::float8 FROM public.workspace_ai_ledger e WHERE e.workspace_id = l.workspace_id) AS ledger,
+            (SELECT COALESCE(SUM(CASE WHEN e.amount < 0 THEN -la.amount ELSE la.amount END), 0)::float8
+               FROM public.workspace_ai_ledger_allocations la JOIN public.workspace_ai_ledger e ON e.id = la.ledger_entry_id
+              WHERE la.lot_id = l.id) AS allocated,
+            (SELECT reserved_amount::float8 FROM public.workspace_ai_wallets w WHERE w.workspace_id = l.workspace_id) AS wallet_reserved
+       FROM public.workspace_ai_balance_lots l WHERE l.workspace_id = $1 ORDER BY l.created_at LIMIT 1`, [ws]);
+  const reserveRun = async (ws: string, name: string, amount: number) => {
+    const run = await beginRun(ws, `${name}:${ws}`, 'h', { mode: 'ENFORCED' });
+    const { r } = await one(`SELECT public.ai_reserve($1,$2,$3,$4) r`, [ws, run.id, amount, `res-${name}:${ws}`]);
+    return { id: run.id as string, reservation: r.reservation_id as string, reserved: num(r.reserved) };
+  };
+  const settle = async (runId: string, charge: number) =>
+    (await one(`SELECT public.ai_settle_run($1,$2,$3,$4,$5,$6) s`, [runId, `settle:${runId}`, 0.001, charge, charge, '2026-01'])).s;
+
+  it('a settlement gives back its own reservation only: what other runs hold of the lot stays held', async () => {
+    const ws = wsId();
+    await q(`SELECT public.ai_purchase_credit($1,$2,$3,$4)`, [ws, 1000, `buy:${ws}`, 'x']);
+    const a = await reserveRun(ws, 'a', 400);
+    const b = await reserveRun(ws, 'b', 500);
+    // A used 300 of its 400: 100 of it is free again, and B still holds 500.
+    expect(await settle(a.id, 300)).toMatchObject({ charged: 300, absorbed: 0, available_after: 200 });
+    expect(await lotOf(ws)).toMatchObject({ remaining: 700, reserved: 500, held: 500, wallet_reserved: 500, ledger: 700 });
+
+    // A third run can hold the free part only, so each of them is paid.
+    const c = await reserveRun(ws, 'c', 500);
+    expect(c.reserved).toBe(200);
+    expect(await settle(b.id, 500)).toMatchObject({ charged: 500, absorbed: 0 });
+    expect(await settle(c.id, 200)).toMatchObject({ charged: 200, absorbed: 0, available_after: 0 });
+    expect(await lotOf(ws)).toMatchObject({ remaining: 0, reserved: 0, held: 0, state: 'DEPLETED', ledger: 0 });
+  });
+
+  it('a settlement that needed a top-up leaves the other holds of both lots alone', async () => {
+    const ws = wsId();
+    await q(`SELECT public.ai_purchase_credit($1,$2,$3,$4)`, [ws, 1000, `buy:${ws}`, 'x']);
+    const a = await reserveRun(ws, 'a', 300);
+    const b = await reserveRun(ws, 'b', 600);
+    await q(`SELECT public.ai_purchase_credit($1,$2,$3,$4)`, [ws, 1000, `buy2:${ws}`, 'x']);
+    // 300 held, 100 more of the first lot, 200 of the second.
+    expect(await settle(a.id, 600)).toMatchObject({ charged: 600, absorbed: 0, available_after: 800 });
+    expect(await lotOf(ws)).toMatchObject({ remaining: 600, reserved: 600, held: 600 });
+    await q(`SELECT public.ai_release_reservation($1)`, [b.reservation]);
+    expect(await lotOf(ws)).toMatchObject({ remaining: 600, reserved: 0, held: 0, ledger: 1400 });
+    expect(num((await one(`SELECT public.ai_available_balance($1) b`, [ws])).b)).toBe(1400);
+  });
+
+  it('credit that expires with its last reservation is in the ledger', async () => {
+    for (const used of [null, 50, 400]) {
+      const ws = wsId();
+      await q(`SELECT public.ai_grant_allowance($1,$2,$3,$4,$5,$6)`,
+        [ws, 1000, '2026-01', 'plan', new Date(Date.now() + 3600_000), `grant:${ws}`]);
+      const a = await reserveRun(ws, 'a', 400);
+      const b = await reserveRun(ws, 'b', 100);
+      await q(`UPDATE public.workspace_ai_balance_lots SET expires_at = now() - interval '1 minute' WHERE workspace_id=$1`, [ws]);
+      await q(`SELECT public.ai_expire_lots()`);
+      expect(await lotOf(ws)).toMatchObject({ remaining: 500, reserved: 500, state: 'EXPIRING', ledger: 500 });
+
+      if (used === null) await q(`SELECT public.ai_release_reservation($1)`, [a.reservation]);
+      else expect(await settle(a.id, used)).toMatchObject({ charged: used, absorbed: 0 });
+      // B still holds its part of the lot.
+      expect(await lotOf(ws)).toMatchObject({ remaining: 500 - (used ?? 0), reserved: 100, state: 'EXPIRING' });
+      await q(`SELECT public.ai_release_reservation($1)`, [b.reservation]);
+      await q(`SELECT public.ai_release_reservation($1)`, [b.reservation]);
+      expect(await lotOf(ws)).toMatchObject({ remaining: 0, reserved: 0, held: 0, state: 'EXPIRED', ledger: 0, allocated: 0 });
+      const last = await one(
+        `SELECT entry_type, amount::float8 AS amount, billing_cycle_id, reason FROM public.workspace_ai_ledger
+          WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1`, [ws]);
+      expect(last).toEqual({ entry_type: 'EXPIRATION', amount: -(500 - (used ?? 0)), billing_cycle_id: '2026-01', reason: 'lot_expired' });
+    }
+  });
+
+  it('credit that expires during a settlement of its workspace waits for it', async () => {
+    const ws = wsId();
+    await q(`SELECT public.ai_grant_allowance($1,$2,$3,$4,$5,$6)`,
+      [ws, 1000, '2026-01', 'plan', new Date(Date.now() + 3600_000), `grant:${ws}`]);
+    const a = await reserveRun(ws, 'a', 400);
+    await q(`UPDATE public.workspace_ai_balance_lots SET expires_at = now() - interval '1 minute' WHERE workspace_id=$1`, [ws]);
+
+    const { Client } = await import('pg');
+    const other = new Client({ connectionString: DSN });
+    await other.connect();
+    try {
+      const { pid } = (await other.query(`SELECT pg_backend_pid() AS pid`)).rows[0];
+      await q('BEGIN');
+      await q(`SELECT public.ai_wallet_lock($1)`, [ws]); // what a settlement takes first
+      const expiry = other.query(`SELECT public.ai_expire_lots()`).catch((err: Error) => err);
+      await vi.waitFor(async () => expect(await q(`SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted`, [pid])).not.toEqual([]));
+      expect(await settle(a.id, 300)).toMatchObject({ charged: 300, absorbed: 0 });
+      await q('COMMIT');
+      expect(await expiry).not.toBeInstanceOf(Error);
+    } finally {
+      await q('ROLLBACK');
+      await other.end();
+    }
+    expect(await lotOf(ws)).toMatchObject({ remaining: 0, reserved: 0, held: 0, state: 'EXPIRED', ledger: 0, allocated: 0 });
+    expect(num((await one(`SELECT available_amount FROM public.workspace_ai_wallets WHERE workspace_id = $1`, [ws])).available_amount)).toBe(0);
   });
 
   // ── Refunds & expiration ────────────────────────────────────────────────
@@ -670,5 +801,213 @@ suite('AI billing financial invariants (PostgreSQL)', () => {
     });
   });
 
-});
+  // ── The run boundary of the server, ENFORCED ───────────────────────────
+  //
+  // Drives the real beginAiRun / recordStepUsage / settleAiRun / recovery
+  // through the in-process engine against this database. The mode and the
+  // prices are fixed here (their reads have unit tests of their own), so
+  // nothing platform-wide is left in a database other suites share.
+  describe('an operation repeated under ENFORCED', () => {
+    type RunContext = typeof import('../../../server/services/ai-billing/runContext');
+    type Recovery = typeof import('../../../server/services/ai-billing/recovery');
+    let runs: RunContext;
+    let recovery: Recovery;
+    let closeDataLayer: () => Promise<void>;
+    const config = {} as import('../../../server/config').ServerConfig;
 
+    beforeAll(async () => {
+      vi.stubEnv('DATABASE_URL', DSN!);
+      vi.stubEnv('DATABASE_MODE', 'postgres-only');
+      vi.stubEnv('DATABASE_POOL_MAX', '2');
+      vi.resetModules();
+      vi.doMock('../../../server/services/ai-billing/mode', () => ({ getBillingMode: async () => 'ENFORCED' }));
+      vi.doMock('../../../server/services/ai-billing/rates', async (original) => ({
+        ...(await original<typeof import('../../../server/services/ai-billing/rates')>()),
+        resolveSellPolicy: async () => ({ id: null, multiplier: '4', overage_policy: 'CAP_AND_ABSORB' }),
+        resolveFx: async () => ({ id: '', from_currency: 'USD', to_currency: 'IRR', rate: '1000000' }),
+        resolveRateCard: async () => ({
+          id: '', provider: 'openai', model_key: 'gpt-repeat', currency: 'USD', version: 1,
+          components: [
+            { component_type: 'INPUT_TOKENS', unit: 'TOKEN', unit_amount: '0.1', per_units: '1000000' },
+            { component_type: 'OUTPUT_TOKENS', unit: 'TOKEN', unit_amount: '0.5', per_units: '1000000' },
+          ],
+        }),
+      }));
+      runs = await import('../../../server/services/ai-billing/runContext');
+      recovery = await import('../../../server/services/ai-billing/recovery');
+      ({ closeDataLayer } = await import('../../../server/db/index'));
+    });
+
+    afterAll(async () => {
+      await closeDataLayer?.();
+      vi.doUnmock('../../../server/services/ai-billing/mode');
+      vi.doUnmock('../../../server/services/ai-billing/rates');
+      vi.unstubAllEnvs();
+    });
+
+    const begin = (ws: string, key: string) => runs.beginAiRunGuarded(config, {
+      workspaceId: ws,
+      operationKey: key,
+      payload: { ws, key },
+      entryPoint: 'agent_turn',
+      estimate: { promptChars: 400, maxTokens: 200, provider: 'openai', model: 'gpt-repeat' },
+    });
+    /** 1000 in + 200 out = 0.0002 USD = 200 IRR, x4 = 800 IRR for the customer. */
+    const answer = (ctx: import('../../../server/services/ai-billing/runContext').AiRunContext, promptTokens = 1000) =>
+      runs.recordStepUsage(config, ctx, {
+        stepKind: 'COMPLETION',
+        usage: normalizeUsage({
+          provider: 'openai', requestedModel: 'gpt-repeat', actualModel: 'gpt-repeat',
+          promptTokens, completionTokens: 200, kind: 'completion',
+        }),
+      });
+    const balance = async (ws: string) => num((await one(`SELECT public.ai_available_balance($1) b`, [ws])).b);
+    const statusOf = async (id: string) => (await one(`SELECT status FROM public.ai_runs WHERE id = $1`, [id])).status;
+    const buy = (ws: string, amount: number) => q(`SELECT public.ai_purchase_credit($1,$2,$3,$4)`, [ws, amount, `buy:${ws}`, 'x']);
+
+    it('charges the work done after the first run was settled, in a run of its own', async () => {
+      const ws = wsId();
+      await buy(ws, 10_000);
+      const first = (await begin(ws, `op:${ws}`))!;
+      await answer(first);
+      expect(await runs.settleAiRun(config, first)).toMatchObject({ charged: 800, replayed: false });
+      expect(await balance(ws)).toBe(9_200);
+
+      const second = (await begin(ws, `op:${ws}`))!;
+      expect(second.runId).not.toBe(first.runId);
+      expect(second.reservationId).toBeTruthy();
+      await answer(second);
+      expect(await runs.settleAiRun(config, second)).toMatchObject({ charged: 800, replayed: false });
+      expect(await balance(ws)).toBe(8_400);
+      expect([await statusOf(first.runId), await statusOf(second.runId)]).toEqual(['SETTLED', 'SETTLED']);
+    });
+
+    it('asks for credit again after a refusal: the empty reservation never pays', async () => {
+      const ws = wsId();
+      await expect(begin(ws, `op:${ws}`)).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
+      await expect(begin(ws, `op:${ws}`)).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
+      await expect(begin(ws, `op:${ws}`)).rejects.toMatchObject({ code: 'ai_allowance_exhausted' });
+      // A refused run is closed at once and holds nothing.
+      const left = await one(
+        `SELECT (SELECT count(*)::int FROM public.ai_runs WHERE workspace_id = $1 AND status <> 'FAILED') AS open_runs,
+                (SELECT count(*)::int FROM public.workspace_ai_reservations WHERE workspace_id = $1 AND state = 'ACTIVE') AS held`,
+        [ws],
+      );
+      expect(left).toEqual({ open_runs: 0, held: 0 });
+
+      // With credit the same operation is served, and paid.
+      await buy(ws, 5_000);
+      const ctx = (await begin(ws, `op:${ws}`))!;
+      await answer(ctx);
+      expect(await runs.settleAiRun(config, ctx)).toMatchObject({ charged: 800 });
+      expect(await balance(ws)).toBe(4_200);
+    });
+
+    it('a failed run is not reused either', async () => {
+      const ws = wsId();
+      await buy(ws, 5_000);
+      const first = (await begin(ws, `op:${ws}`))!;
+      await runs.failAiRun(config, first, 'provider down');
+      const second = (await begin(ws, `op:${ws}`))!;
+      expect(second.runId).not.toBe(first.runId);
+      await answer(second);
+      expect(await runs.settleAiRun(config, second)).toMatchObject({ charged: 800 });
+    });
+
+    it('a retry of an operation still in progress resumes the run and its reservation', async () => {
+      const ws = wsId();
+      await buy(ws, 5_000);
+      const first = (await begin(ws, `op:${ws}`))!;
+      const held = await balance(ws);
+      const again = (await begin(ws, `op:${ws}`))!;
+      expect(again).toMatchObject({ runId: first.runId, reservationId: first.reservationId, reused: true });
+      expect(await balance(ws)).toBe(held);
+    });
+
+    it('settling a settled run again charges nothing and leaves it SETTLED', async () => {
+      const ws = wsId();
+      await buy(ws, 5_000);
+      const ctx = (await begin(ws, `op:${ws}`))!;
+      await answer(ctx);
+      await runs.settleAiRun(config, ctx);
+      await answer(ctx, 900);
+      expect(await runs.settleAiRun(config, ctx)).toMatchObject({ replayed: true });
+      expect(await statusOf(ctx.runId)).toBe('SETTLED');
+      expect(await balance(ws)).toBe(4_200);
+      await runs.failAiRun(config, ctx, 'late failure');
+      expect(await statusOf(ctx.runId)).toBe('SETTLED');
+    });
+
+    it('recovery takes the longest waiting runs first and frees those that already have a settlement', async () => {
+      const ws = wsId();
+      await buy(ws, 100_000);
+      // More than a batch of settled runs still marked pending ...
+      await q(
+        `INSERT INTO public.ai_runs(workspace_id, operation_idempotency_key, operation_request_hash, mode, status, updated_at)
+         SELECT $1::uuid, 'stuck:' || $1::text || ':' || n, 'h', 'ENFORCED', 'SETTLEMENT_PENDING', now() - interval '1 hour'
+           FROM generate_series(1, 60) n`,
+        [ws],
+      );
+      await q(
+        `INSERT INTO public.ai_run_settlements(run_id, workspace_id, billing_cycle_id)
+         SELECT id, workspace_id, '2026-12' FROM public.ai_runs WHERE workspace_id = $1 AND status = 'SETTLEMENT_PENDING'`,
+        [ws],
+      );
+      // ... and one whose process died before it settled, waiting longest.
+      const lost = (await begin(ws, `lost:${ws}`))!;
+      await answer(lost);
+      await q(`UPDATE public.ai_runs SET updated_at = now() - interval '2 hours' WHERE id = $1`, [lost.runId]);
+
+      await recovery.runAiBillingRecovery(config);
+      expect(await statusOf(lost.runId)).toBe('SETTLED');
+      expect(await balance(ws)).toBe(99_200);
+      await recovery.runAiBillingRecovery(config);
+      const pending = await one(`SELECT count(*)::int c FROM public.ai_runs WHERE workspace_id = $1 AND status <> 'SETTLED'`, [ws]);
+      expect(pending.c).toBe(0);
+    });
+
+    it('recovery charges a run whose usage was recorded but whose status was not, and frees an unused one', async () => {
+      const ws = wsId();
+      await buy(ws, 10_000);
+      const used = (await begin(ws, `used:${ws}`))!;
+      await answer(used);
+      const unused = (await begin(ws, `unused:${ws}`))!;
+      const waits = (minutes: number) => q(
+        `UPDATE public.ai_runs SET status = CASE WHEN id = $2 THEN 'RUNNING' ELSE status END,
+                started_at = now() - make_interval(mins => $3), updated_at = now() - make_interval(mins => $3)
+          WHERE workspace_id = $1 AND status IN ('RUNNING', 'USAGE_RECORDED')`, [ws, minutes === 10 ? used.runId : null, minutes]);
+      await waits(10);
+      await recovery.runAiBillingRecovery(config);
+      expect([await statusOf(used.runId), await statusOf(unused.runId)]).toEqual(['USAGE_RECORDED', 'CANCELLED']);
+      await waits(6);
+      await recovery.runAiBillingRecovery(config);
+      expect(await statusOf(used.runId)).toBe('SETTLED');
+      expect(await balance(ws)).toBe(9_200);
+    });
+
+    it('a reservation past its time that cannot be released now is released by the next pass', async () => {
+      const ws = wsId();
+      await buy(ws, 10_000);
+      const ctx = (await begin(ws, `op:${ws}`))!;
+      const stateOf = async () => (await one(`SELECT state FROM public.workspace_ai_reservations WHERE id = $1`, [ctx.reservationId])).state;
+      await q(`UPDATE public.workspace_ai_reservations SET expires_at = now() - interval '1 minute' WHERE id = $1`, [ctx.reservationId]);
+      expect(await balance(ws)).toBeLessThan(10_000);
+
+      // This workspace's lots refuse the write for a moment.
+      await q(`CREATE FUNCTION public.test_lot_busy() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''busy''; END'`);
+      await q(`CREATE TRIGGER test_lot_busy BEFORE UPDATE ON public.workspace_ai_balance_lots
+                FOR EACH ROW WHEN (OLD.workspace_id = '${ws}') EXECUTE FUNCTION public.test_lot_busy()`);
+      try {
+        await recovery.runAiBillingRecovery(config);
+      } finally {
+        await q(`DROP TRIGGER test_lot_busy ON public.workspace_ai_balance_lots`);
+        await q(`DROP FUNCTION public.test_lot_busy()`);
+      }
+      expect(await stateOf()).toBe('ACTIVE');
+      await recovery.runAiBillingRecovery(config);
+      expect(await stateOf()).toBe('EXPIRED');
+      expect(await balance(ws)).toBe(10_000);
+    });
+  });
+
+});

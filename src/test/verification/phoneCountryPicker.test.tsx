@@ -16,7 +16,8 @@ import {
 } from '@/lib/dialCountries';
 import { countryOfLanguageTags, countryOfTimeZone, detectPhoneCountry } from '@/lib/phoneCountryDefault';
 import { PhoneNumberField } from '@/components/phone/PhoneNumberField';
-import { buildCountryEntries, filterCountryEntries, foldForSearch } from '@/lib/countrySearch';
+import { buildCountryEntries, filterCountryEntries } from '@/lib/countrySearch';
+import { foldForSearch } from '@/lib/searchText';
 
 const LABELS = { search: 'search', noResults: 'none', suggested: 'suggested', all: 'all', chooseCountry: 'choose' };
 
@@ -154,6 +155,39 @@ describe('the field', () => {
     expect(value).toBe('+905301234583');
   });
 
+  /** Key by key, as a keyboard does: each key is added to what the field shows. */
+  function type(keys: string) {
+    const input = () => screen.getByTestId('phone-national-input') as HTMLInputElement;
+    for (const key of keys) fireEvent.change(input(), { target: { value: input().value + key } });
+    return input().value;
+  }
+
+  it.each(['+905301234583', '00905301234583', '+۹۰۵۳۰۱۲۳۴۵۸۳', '۰۰۹۰۵۳۰۱۲۳۴۵۸۳'])('an international number typed key by key switches the country: %s', (keys) => {
+    let value = '';
+    render(<Harness initial="GB" onValue={(v) => { value = v; }} />);
+    type(keys);
+    expect(screen.getByTestId('phone-country-trigger')).toHaveTextContent('+90');
+    expect(value).toBe('+905301234583');
+  });
+
+  it('typed with the country already chosen, its code is there once', () => {
+    let value = '';
+    render(<Harness initial="TR" onValue={(v) => { value = v; }} />);
+    type('+905301234583');
+    expect(value).toBe('+905301234583');
+  });
+
+  it('a + with no country\'s code yet stays in the field and is no number', () => {
+    let value = 'x';
+    render(<Harness initial="TR" onValue={(v) => { value = v; }} />);
+    expect(type('+9')).toBe('+9');
+    expect(value).toBe('');
+    expect(type('9912345678')).toBe('+99912345678');
+    expect(value).toBe('');
+    expect(isPossibleNational(dialCountry('TR')!, '+9991234567')).toBe(false);
+    expect(isPossibleNational(dialCountry('TR')!, '009991234567')).toBe(false);
+  });
+
   it('opens a searchable list and picks a country', async () => {
     render(<Harness initial="GB" />);
     await act(async () => { fireEvent.click(screen.getByTestId('phone-country-trigger')); });
@@ -162,5 +196,26 @@ describe('the field', () => {
     await act(async () => { fireEvent.click(screen.getByTestId('phone-country-option-DE')); });
     expect(screen.getByTestId('phone-country-trigger')).toHaveTextContent('+49');
     expect(window.localStorage.getItem('phone-field-country')).toBe('DE');
+  });
+
+  it('Enter picks the first match, or the country the arrow keys lit', async () => {
+    render(<Harness initial="GB" />);
+    const options = () => Array.from(document.querySelectorAll<HTMLElement>('[cmdk-item]'));
+    const find = async (text: string) => {
+      await act(async () => { fireEvent.click(screen.getByTestId('phone-country-trigger')); });
+      const search = await screen.findByTestId('phone-country-search');
+      await act(async () => { fireEvent.change(search, { target: { value: text } }); });
+      return search;
+    };
+    let search = await find('germ');
+    await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }); });
+    expect(window.localStorage.getItem('phone-field-country')).toBe('DE');
+
+    search = await find('united');
+    await act(async () => { fireEvent.keyDown(search, { key: 'ArrowDown' }); });
+    const lit = options()[1];
+    expect(lit.dataset.selected).toBe('true');
+    await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }); });
+    expect(`phone-country-option-${window.localStorage.getItem('phone-field-country')}`).toBe(lit.dataset.testid);
   });
 });

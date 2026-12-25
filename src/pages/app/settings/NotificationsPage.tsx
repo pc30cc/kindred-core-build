@@ -31,12 +31,14 @@ import {
   type NotificationPrefs,
   type NotificationScope,
 } from '@/lib/notifications-api';
+import { setOperatorMessageSoundEnabled } from '@/features/notifications/operatorMessageSound';
 import { Card } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from '@/hooks/use-toast';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 import { cn } from '@/lib/utils';
 import {
   AlertTriangle,
@@ -48,6 +50,7 @@ import {
   Moon,
   Smartphone,
 } from 'lucide-react';
+import { ReadPending } from '@/components/common/ReadPending';
 import { SkeletonCard } from '@/components/common/Skeletons';
 
 type PermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
@@ -107,7 +110,7 @@ function ToggleRow({ label, description, checked, disabled, onChange }: ToggleRo
           </div>
         )}
       </div>
-      <Switch checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      <Switch aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   );
 }
@@ -208,21 +211,22 @@ function EmailSection() {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const { data } = useQuery({
+  const emailPrefs = useQuery({
     queryKey: ['notification-email-prefs'],
     queryFn: fetchNotificationEmailPrefs,
   });
+  const { data } = emailPrefs;
 
   const mutation = useMutation({
     mutationFn: updateNotificationEmailPrefs,
     onSuccess: (resp) => qc.setQueryData(['notification-email-prefs'], resp),
     onError: (err: Error) => {
       qc.invalidateQueries({ queryKey: ['notification-email-prefs'] });
-      toast({ title: t('notifications.saveFailed'), description: err.message, variant: 'destructive' });
+      toast({ title: t('notifications.saveFailed'), description: settingsErrorMessage(err, t), variant: 'destructive' });
     },
   });
 
-  if (!data) return null;
+  if (!data) return <ReadPending query={emailPrefs} skeleton={null} />;
 
   const LABELS: Record<NotificationEmailType, { label: string; description?: string }> = {
     unread_messages: {
@@ -278,7 +282,7 @@ export default function SettingsNotificationsPage() {
   // permission that means nothing inside a native app.
   const isNativeShell = notificationPlatform() === 'mobile';
 
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['notification-prefs'],
     queryFn: fetchNotificationPrefs,
   });
@@ -305,7 +309,7 @@ export default function SettingsNotificationsPage() {
       if (data?.prefs) setPrefs(data.prefs);
       toast({
         title: t('notifications.saveFailed'),
-        description: err.message,
+        description: settingsErrorMessage(err, t),
         variant: 'destructive',
       });
     },
@@ -330,13 +334,32 @@ export default function SettingsNotificationsPage() {
         </span>
       );
     }
+    if (!mutation.isSuccess) {
+      return (
+        <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
+          {t('account.savesItself')}
+        </span>
+      );
+    }
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">
         <CheckCircle2 className="h-3 w-3" />
         {t('notifications.autoSaved')}
       </span>
     );
-  }, [mutation.isPending, savingKey, t]);
+  }, [mutation.isPending, mutation.isSuccess, savingKey, t]);
+
+  // Only when there is nothing to show: a later read that fails leaves the form.
+  if (isError && !prefs) {
+    return (
+      <Card role="alert" className="flex flex-wrap items-center gap-3 border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
+        {t('notifications.loadFailed')}
+        <Button variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}>
+          {t('common.retry')}
+        </Button>
+      </Card>
+    );
+  }
 
   if (isLoading || !prefs) {
     return (
@@ -344,14 +367,6 @@ export default function SettingsNotificationsPage() {
         <SkeletonCard lines={4} />
         <SkeletonCard lines={4} />
       </div>
-    );
-  }
-
-  if (isError) {
-    return (
-      <Card className="border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
-        {(error as Error)?.message || t('notifications.loadFailed')}
-      </Card>
     );
   }
 
@@ -460,7 +475,11 @@ export default function SettingsNotificationsPage() {
             label={t('notifications.playSound')}
             checked={prefs.play_sound}
             disabled={masterDisabled}
-            onChange={(v) => save({ play_sound: v })}
+            onChange={(v) => {
+              // Said here last: the Inbox's speaker button follows it again.
+              setOperatorMessageSoundEnabled(null);
+              save({ play_sound: v });
+            }}
           />
         </div>
       </Card>

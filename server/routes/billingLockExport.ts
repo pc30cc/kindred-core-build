@@ -17,6 +17,7 @@
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { getServiceClient } from '../supabase.js';
 import {
@@ -26,6 +27,7 @@ import {
   readLockExportArtifact,
   type LockExportRow,
 } from '../services/billing/locks/exportWorker.js';
+import { PrivacyStorageRefused } from '../services/privacy/storageResolver.js';
 
 export const billingLockExportRouter = Router();
 
@@ -33,7 +35,7 @@ export const billingLockExportRouter = Router();
 const TOKEN_TTL_MS = 15 * 60_000;
 
 const startSchema = z.object({
-  kinds: z.array(z.enum(LOCK_EXPORT_KINDS)).min(1).max(LOCK_EXPORT_KINDS.length).optional(),
+  kinds: boundedArray(z.enum(LOCK_EXPORT_KINDS), LOCK_EXPORT_KINDS.length, 1).optional(),
 }).strict();
 
 const missingTable = (error: { code?: string; message?: string } | null | undefined) =>
@@ -72,6 +74,8 @@ async function latestJob(req: Request, workspaceId: string): Promise<LockExportR
 }
 
 function failed(res: Response, e: unknown) {
+  // The storage that holds the file may not be used now: the file is not gone.
+  if (e instanceof PrivacyStorageRefused) return res.status(503).json({ error: 'EXPORT_UNAVAILABLE' });
   if (missingTable(e as { code?: string; message?: string })) return res.status(503).json({ error: 'EXPORT_UNAVAILABLE' });
   console.error('[billing-lock-export]', e instanceof Error ? e.message : e);
   return res.status(500).json({ error: 'INTERNAL_ERROR' });

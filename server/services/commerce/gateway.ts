@@ -147,7 +147,7 @@ export async function assertCommerceModuleEntitled(config: ServerConfig, workspa
 }
 
 /** Plan entitlement gate — separate from, and in addition to, the owner permission toggle above. */
-async function assertEntitled(config: ServerConfig, workspaceId: string, permission: CommercePermissionKey | undefined): Promise<void> {
+export async function assertEntitled(config: ServerConfig, workspaceId: string, permission: CommercePermissionKey | undefined): Promise<void> {
   await assertCommerceModuleEntitled(config, workspaceId);
 
   if (permission) {

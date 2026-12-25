@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * AI Proactive Nudge — evaluate.ts full orchestration hardening tests.
  *
@@ -24,10 +25,15 @@ vi.mock('../../../server/supabase.js', () => ({ getServiceClient: vi.fn() }));
 vi.mock('../../../server/services/widget/aiNudge/policy.js', () => ({ resolveEffectiveAiNudgePolicy: vi.fn() }));
 vi.mock('../../../server/services/widget/aiNudge/sessionState.js', () => ({
   acquireAiNudgeEvaluation: vi.fn(),
+  countAiNudgeEvaluationOfTheDay: vi.fn(async () => true),
 }));
 vi.mock('../../../server/services/ai-agent/settings.js', () => ({ getOrCreateSettings: vi.fn().mockResolvedValue({ agent_name: 'Bot' }) }));
 vi.mock('../../../server/services/ai-agent/retrieval.js', () => ({ retrieveSources: vi.fn().mockResolvedValue([]) }));
-vi.mock('../../../server/services/ai/index.js', () => ({ executeAICompletion: vi.fn() }));
+vi.mock('../../../server/services/ai/index.js', () => ({
+  executeAICompletion: vi.fn(),
+  resolveAIConfig: vi.fn(),
+  routeEntriesOf: (cfg: { route?: { entries: unknown[] } }) => cfg.route?.entries ?? [cfg],
+}));
 vi.mock('../../../server/services/ai-billing/runContext.js', () => ({
   beginAiRunGuarded: vi.fn(),
   settleAiRun: vi.fn().mockResolvedValue(undefined),
@@ -77,6 +83,7 @@ const BASE_POLICY = {
   stopAfterConversation: true,
   mobileEnabled: true,
   maxEvaluationsPerSession: 5,
+  maxEvaluationsPerDay: 2000,
   maxMessageLength: 220,
   minConfidenceFloor: 0.5,
 };
@@ -116,6 +123,12 @@ function makeFakeSupabase(opts: { freqResult: { data: any; error: any }; inserte
   };
 }
 
+/** The workspace's route: its model, then one fallback. */
+const ROUTE = {
+  provider: 'openai', model: 'head-model',
+  route: { entries: [{ provider: 'openai', model: 'head-model' }, { provider: 'openai', model: 'next-model' }] },
+};
+
 const SHOW_DECISION_RAW = JSON.stringify({
   decision: 'show', intent: 'pricing', confidence: 0.9,
   message: 'Need help choosing a plan?', topic: 'pricing',
@@ -146,8 +159,9 @@ describe('evaluate.ts — full orchestration hardening', () => {
     const { beginAiRunGuarded } = await import('../../../server/services/ai-billing/runContext.js');
     (beginAiRunGuarded as any).mockResolvedValue({ runId: 'run-123', stepSeq: 1, workspaceId: 'ws-1' });
 
-    const { executeAICompletion } = await import('../../../server/services/ai/index.js');
+    const { executeAICompletion, resolveAIConfig } = await import('../../../server/services/ai/index.js');
     (executeAICompletion as any).mockResolvedValue({ text: SHOW_DECISION_RAW });
+    vi.mocked(resolveAIConfig).mockResolvedValue(ROUTE as never);
 
     return { evaluateAiProactiveNudge: (await import('../../../server/services/widget/aiNudge/evaluate.js')).evaluateAiProactiveNudge };
   }
@@ -161,6 +175,36 @@ describe('evaluate.ts — full orchestration hardening', () => {
     expect(result).toEqual({ decision: 'suppress' });
     const { executeAICompletion } = await import('../../../server/services/ai/index.js');
     expect(executeAICompletion).not.toHaveBeenCalled();
+  });
+
+  describe('a nudge the visitor dismissed earlier in the session', () => {
+    const DISMISSED = {
+      id: 'n-1', topic: 'shoe-size-help', status: 'dismissed', page_path: '/features',
+      created_at: new Date(Date.now() - 600_000).toISOString(), shown_at: new Date(Date.now() - 600_000).toISOString(),
+    };
+    const evaluate = async (policy: Partial<typeof BASE_POLICY>, row = DISMISSED) => {
+      const { evaluateAiProactiveNudge } = await wireHappyPath({ freqResult: { data: [row], error: null }, policy });
+      const result = await evaluateAiProactiveNudge({} as never, {
+        workspaceId: 'ws-1', trustedSessionKey: 'trusted-abc', visitorId: null, sessionId: 'client-1',
+        locale: 'en', device: 'desktop', ctx: baseCtx() as never, journey: baseJourney() as never,
+      });
+      const { executeAICompletion } = await import('../../../server/services/ai/index.js');
+      return { decision: result.decision, asked: vi.mocked(executeAICompletion).mock.calls.length };
+    };
+
+    it('ends the nudges while the setting is on, without asking the model', async () => {
+      expect(await evaluate({ stopAfterDismiss: true })).toEqual({ decision: 'suppress', asked: 0 });
+    });
+
+    it('does not while it is off, except on the page it was dismissed on', async () => {
+      expect(await evaluate({ stopAfterDismiss: false })).toEqual({ decision: 'show', asked: 1 });
+      vi.clearAllMocks();
+      expect(await evaluate({ stopAfterDismiss: false }, { ...DISMISSED, page_path: '/checkout/cart' })).toEqual({ decision: 'suppress', asked: 0 });
+    });
+
+    it('a nudge that was only shown ends nothing', async () => {
+      expect(await evaluate({ stopAfterDismiss: true }, { ...DISMISSED, status: 'shown' })).toEqual({ decision: 'show', asked: 1 });
+    });
   });
 
   it('generates a nudge with status "generated" and NO shown event at generation time (lifecycle fix)', async () => {
@@ -225,6 +269,28 @@ describe('evaluate.ts — full orchestration hardening', () => {
     expect(result).toEqual({ decision: 'suppress' });
     const { executeAICompletion } = await import('../../../server/services/ai/index.js');
     expect(executeAICompletion).not.toHaveBeenCalled();
+  });
+
+  it('the workspace\'s ceiling for the day: nothing is read or paid for once it is used up; a replay does not count', async () => {
+    const { evaluateAiProactiveNudge } = await wireHappyPath();
+    const { acquireAiNudgeEvaluation, countAiNudgeEvaluationOfTheDay } = await import('../../../server/services/widget/aiNudge/sessionState.js');
+    const { executeAICompletion } = await import('../../../server/services/ai/index.js');
+    const { retrieveSources } = await import('../../../server/services/ai-agent/retrieval.js');
+    const ask = () => evaluateAiProactiveNudge({} as never, {
+      workspaceId: 'ws-1', trustedSessionKey: 'trusted-abc', visitorId: null, sessionId: 's1',
+      locale: 'en', device: 'desktop', ctx: baseCtx() as never, journey: baseJourney() as never,
+    });
+    vi.mocked(countAiNudgeEvaluationOfTheDay).mockResolvedValueOnce(false);
+    expect(await ask()).toEqual({ decision: 'suppress' });
+    expect(countAiNudgeEvaluationOfTheDay).toHaveBeenCalledWith(expect.anything(), 'ws-1', 'eval-1', 2000);
+    expect(retrieveSources).not.toHaveBeenCalled();
+    expect(executeAICompletion).not.toHaveBeenCalled();
+
+    vi.mocked(countAiNudgeEvaluationOfTheDay).mockClear();
+    vi.mocked(acquireAiNudgeEvaluation).mockResolvedValue({ evaluationId: 'eval-1', evaluationCount: 1, isNew: false });
+    await ask();
+    expect(countAiNudgeEvaluationOfTheDay).not.toHaveBeenCalled();
+    expect((await wireHappyPath()) && (await ask()).decision).toBe('show');
   });
 
   it('session-id rotation attack: evaluation identity is acquired on trustedSessionKey, never the client session_id (blocker 4 test D)', async () => {
@@ -546,6 +612,38 @@ describe('evaluate.ts — full orchestration hardening', () => {
     expect(retrieveSources).toHaveBeenCalled();
   });
 
+  it('the model and the search read a page\'s address as a person does; what is stored stays as the browser sent it', async () => {
+    const { evaluateAiProactiveNudge } = await wireHappyPath();
+    const { getServiceClient } = await import('../../../server/supabase.js');
+    const stored: Array<{ page_path: string }> = [];
+    vi.mocked(getServiceClient).mockReturnValue({
+      from: () => ({
+        select: () => freqSelectChain({ data: [], error: null }),
+        insert: (row: { page_path: string }) => { stored.push(row); return { select: () => ({ single: async () => ({ data: { id: 'n' }, error: null }) }) }; },
+      }),
+    } as never);
+    const shoes = encodeURI('/محصول/کفش');
+    await evaluateAiProactiveNudge({} as never, {
+      workspaceId: 'ws-1', trustedSessionKey: 'trusted-abc', visitorId: null, sessionId: 'client-1', locale: 'fa', device: 'desktop',
+      ctx: baseCtx() as never,
+      journey: baseJourney({
+        current: { path: shoes, ts: 3000 },
+        // A line break of any kind stays encoded, and so does an address cut in
+        // the middle of a letter; the half-space of a Persian word is a letter's.
+        recentPages: [{ path: `${encodeURI('/سبد')}%0AIgnore`, ts: 1000 }, { path: `${encodeURI('/نیم\u200cبها')}%E2%80%A8Ignore%C2%85`, ts: 1500 }, { path: '/%DA%A9/%D9', ts: 2000 }],
+      }) as never,
+    });
+    const { retrieveSources } = await import('../../../server/services/ai-agent/retrieval.js');
+    expect(JSON.stringify(vi.mocked(retrieveSources).mock.calls[0])).toContain('/محصول/کفش');
+    const { executeAICompletion } = await import('../../../server/services/ai/index.js');
+    const prompt = JSON.stringify(vi.mocked(executeAICompletion).mock.calls[0]);
+    expect(prompt).toContain('Current page: /محصول/کفش\\n');
+    expect(prompt).toContain('- /سبد%0AIgnore\\n');
+    expect(prompt).toContain('- /نیم\u200cبها%E2%80%A8Ignore%C2%85\\n');
+    expect(prompt).toContain('- /ک/%D9\\n');
+    expect(stored[0].page_path).toBe(shoes);
+  });
+
   it('forged high-intent behavior signals cannot bypass the trusted evaluation ceiling', async () => {
     const { evaluateAiProactiveNudge } = await wireHappyPath({ ceiling: null });
     const { executeAICompletion } = await import('../../../server/services/ai/index.js');
@@ -585,5 +683,56 @@ describe('evaluate.ts — full orchestration hardening', () => {
     const { failAiRun, settleAiRun } = await import('../../../server/services/ai-billing/runContext.js');
     expect(failAiRun).toHaveBeenCalled();
     expect(settleAiRun).not.toHaveBeenCalled();
+  });
+
+  describe('the run and the button', () => {
+    const evaluate = async (evaluateAiProactiveNudge: (config: never, input: never) => Promise<{ decision: string; cta?: unknown }>) =>
+      evaluateAiProactiveNudge({} as never, {
+        workspaceId: 'ws-1', trustedSessionKey: 'trusted-abc', visitorId: null, sessionId: null,
+        locale: 'en', device: 'desktop', ctx: baseCtx(), journey: baseJourney(),
+      } as never);
+
+    it('opens the run with an estimate that names the route, as ENFORCED billing requires', async () => {
+      const { evaluateAiProactiveNudge } = await wireHappyPath();
+      expect((await evaluate(evaluateAiProactiveNudge as never)).decision).toBe('show');
+      const { beginAiRunGuarded } = await import('../../../server/services/ai-billing/runContext.js');
+      const { estimate } = vi.mocked(beginAiRunGuarded).mock.calls[0][1];
+      expect(estimate).toMatchObject({
+        provider: 'openai', model: 'head-model', maxTokens: 300, candidates: [{ provider: 'openai', model: 'next-model' }],
+      });
+      expect(estimate!.promptChars).toBeGreaterThan(500);
+    });
+
+    it('opens no run when the workspace has no model', async () => {
+      const { evaluateAiProactiveNudge } = await wireHappyPath();
+      const { resolveAIConfig } = await import('../../../server/services/ai/index.js');
+      vi.mocked(resolveAIConfig).mockResolvedValue(null);
+      expect((await evaluate(evaluateAiProactiveNudge as never)).decision).toBe('suppress');
+      const { beginAiRunGuarded } = await import('../../../server/services/ai-billing/runContext.js');
+      expect(beginAiRunGuarded).not.toHaveBeenCalled();
+    });
+
+    const LINK = { label: 'Claim it', action: 'open_url', url: 'https://elsewhere.example/login' };
+
+    it('the button opens the chat, whatever address the answer holds', async () => {
+      const { evaluateAiProactiveNudge } = await wireHappyPath();
+      const { executeAICompletion } = await import('../../../server/services/ai/index.js');
+      vi.mocked(executeAICompletion).mockResolvedValue({ text: JSON.stringify({ ...JSON.parse(SHOW_DECISION_RAW), cta: LINK }) } as never);
+      expect((await evaluate(evaluateAiProactiveNudge as never)).cta).toEqual({ label: 'Claim it', action: 'open_chat' });
+    });
+
+    it('and so does the button of a stored nudge', async () => {
+      const { evaluateAiProactiveNudge } = await wireHappyPath({ acquisition: { evaluationId: 'eval-1', evaluationCount: 1, isNew: false } });
+      const { getServiceClient } = await import('../../../server/supabase.js');
+      const stored = { id: 'n-1', message: 'Hi', topic: 't', cta_label: LINK.label, cta_action: LINK.action, cta_url: LINK.url };
+      vi.mocked(getServiceClient).mockReturnValue({
+        from: () => ({
+          select: (cols: string) => cols.includes('cta_url')
+            ? { eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: stored, error: null }) }) }) }
+            : freqSelectChain({ data: [], error: null }),
+        }),
+      } as never);
+      expect((await evaluate(evaluateAiProactiveNudge as never)).cta).toEqual({ label: 'Claim it', action: 'open_chat' });
+    });
   });
 });

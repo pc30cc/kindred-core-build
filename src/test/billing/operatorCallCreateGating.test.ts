@@ -39,6 +39,7 @@ interface Chain {
   select(): Chain;
   eq(): Chain;
   in(): Chain;
+  or(): Promise<{ data: unknown[]; error: null }>;
   maybeSingle(): Promise<{ data: Record<string, unknown>; error: null }>;
   single(): Promise<{ data: Record<string, unknown>; error: null }>;
   insert(row: unknown): Chain;
@@ -46,6 +47,10 @@ interface Chain {
 }
 
 const state: { effective: Record<string, unknown> | null } = { effective: null };
+const ceilings = vi.hoisted(() => ({
+  concurrency: { allowed: true, limit: -1 } as Record<string, unknown>,
+  minutes: { allowed: true, limit: -1 } as Record<string, unknown>,
+}));
 
 vi.mock("../../../server/services/calls/entitlementComposer.js", () => ({
   loadEffectiveCallEntitlements: async () => state.effective,
@@ -56,7 +61,7 @@ vi.mock("../../../server/services/calls/entitlementComposer.js", () => ({
 // concurrency ceiling helper. These tests target the composer gate,
 // not the concurrency gate, so we stub the helper to always allow.
 vi.mock("../../../server/services/calls/concurrencyLimit.js", () => ({
-  checkPlanConcurrencyCeiling: async () => ({ allowed: true, limit: -1 }),
+  checkPlanConcurrencyCeiling: async () => ceilings.concurrency,
   planConcurrencyDenialBody: (d: { reason?: string }) => ({ error: d.reason, capability: "max_concurrent_calls" }),
 }));
 
@@ -65,7 +70,7 @@ vi.mock("../../../server/services/calls/concurrencyLimit.js", () => ({
 // That gate has its own dedicated suite (maxCallMinutesPerMonth.test.ts);
 // here we stub it to allow so the composer gate is what is under test.
 vi.mock("../../../server/services/calls/monthlyMinutesLimit.js", () => ({
-  checkPlanMonthlyMinutesCeiling: async () => ({ allowed: true, limit: -1 }),
+  checkPlanMonthlyMinutesCeiling: async () => ceilings.minutes,
   planMinutesDenialBody: (d: { reason?: string }) => ({ error: d.reason, capability: "max_call_minutes_per_month" }),
 }));
 
@@ -83,6 +88,8 @@ const sbMock = {
       _row: {
         id: "call-1",
         workspace_id: "11111111-1111-1111-1111-111111111111",
+        // The member's own row, read from workspace_members.
+        role: "agent",
         provider: "livekit",
         provider_room_id: "room-1",
         call_type: "audio",
@@ -94,6 +101,8 @@ const sbMock = {
       select() { return chain; },
       eq() { return chain; },
       in() { return chain; },
+      // role_permissions: this workspace set nothing.
+      or: async () => ({ data: [], error: null }),
       maybeSingle: async () => ({ data: chain._row, error: null }),
       single: async () => ({ data: { ...chain._row, id: "call-new" }, error: null }),
       insert(row: unknown) { insertedRows.push(row); return chain; },
@@ -137,8 +146,12 @@ vi.mock("../../../server/services/calls/providerResolver.js", () => ({
   resolveCallProviderOrder: vi.fn(),
 }));
 
+const metrics = vi.hoisted(() => [] as string[]);
+vi.mock("../../../server/services/calls/metrics.js", () => ({
+  emitCallMetric: (_c: unknown, m: { metric: string }) => { metrics.push(m.metric); },
+}));
 vi.mock("../../../server/services/calls/availability.js", () => ({
-  markInCall: async () => {}, clearInCall: async () => {},
+  markInCall: async () => {}, clearInCallOf: async () => {},
 }));
 vi.mock("../../../server/services/calls/endSession.js", () => ({
   endCallSession: async () => ({ ok: true }),
@@ -188,14 +201,47 @@ const WS = "11111111-1111-1111-1111-111111111111";
 const baseBody = {
   workspace_id: WS,
   context_type: "conversation",
-  context_id: null,
+  context_id: "33333333-3333-3333-3333-333333333333",
 };
 
 describe("operator call /create gating — deny-on-create / allow-cleanup", () => {
   beforeEach(() => {
     state.effective = { ...fullEff };
+    ceilings.concurrency = { allowed: true, limit: -1 };
+    ceilings.minutes = { allowed: true, limit: -1 };
     insertedRows.length = 0;
+    metrics.length = 0;
     resolveProviderMock.mockClear();
+  });
+
+  it("a body that does not parse is the caller's 400, and is not counted as a call, token or recording that failed", async () => {
+    for (const [path, body] of [
+      ["/create", { ...baseBody, workspace_id: "nope", call_type: "audio" }],
+      ["/:id/invite", { participant_type: "nobody" }],
+      ["/:id/token", { ttl_seconds: 5 }],
+      ["/:id/recording/stop", {}],
+    ] as const) {
+      const { req, res, get } = makeReqRes(body);
+      await findHandler("post", path)(req, res, () => {});
+      expect([path, get().statusCode, get().jsonBody?.error]).toEqual([path, 400, "invalid_body"]);
+    }
+    expect(metrics).toEqual([]);
+  });
+
+  it("only a chat's call is made here: one between members is a colleague call (/api/team-calls), and one on no conversation has nobody to ring", async () => {
+    const handler = findHandler("post", "/create");
+    for (const body of [
+      { ...baseBody, context_type: "internal", context_id: null },
+      { ...baseBody, context_type: "verification", context_id: null },
+      { ...baseBody, context_id: null },
+    ]) {
+      const { req, res, get } = makeReqRes({ ...body, call_type: "audio" });
+      await handler(req, res, () => {});
+      expect(get().statusCode).toBe(400);
+      expect(get().jsonBody?.error).toBe("invalid_body");
+    }
+    expect(resolveProviderMock).not.toHaveBeenCalled();
+    expect(insertedRows).toHaveLength(0);
   });
 
   it("audio create: 403 plan_forbidden when voice_enabled=false", async () => {
@@ -206,6 +252,32 @@ describe("operator call /create gating — deny-on-create / allow-cleanup", () =
     expect(get().statusCode).toBe(403);
     expect(get().jsonBody?.error).toBe("plan_forbidden");
     expect(get().jsonBody?.capability).toBe("voice_video.voice");
+    expect(resolveProviderMock).not.toHaveBeenCalled();
+    expect(insertedRows).toHaveLength(0);
+  });
+
+  it("a plan that could not be read is a 503 to try again, never an upgrade: create, a new participant, a limit", async () => {
+    const answers: Array<{ statusCode?: number; jsonBody?: MockJsonBody }> = [];
+    const call = async (path: string, body: unknown) => {
+      const { req, res, get } = makeReqRes(body);
+      await findHandler("post", path)(req, res, () => {});
+      answers.push(get());
+    };
+    state.effective = { ...fullEff, voice_enabled: false, unreadable: true };
+    await call("/create", { ...baseBody, call_type: "audio" });
+    await call("/:id/invite", { participant_type: "operator", reason: "new" });
+    for (const answer of answers) {
+      expect(answer).toEqual({ statusCode: 503, jsonBody: { error: "entitlement_status_unavailable", retryable: true } });
+    }
+    state.effective = { ...fullEff };
+    ceilings.concurrency = { allowed: false, reason: "usage_unavailable" };
+    await call("/create", { ...baseBody, call_type: "audio" });
+    ceilings.concurrency = { allowed: true, limit: -1 };
+    ceilings.minutes = { allowed: false, reason: "usage_unavailable" };
+    await call("/create", { ...baseBody, call_type: "audio" });
+    expect(answers.slice(2).map((a) => [a.statusCode, a.jsonBody?.error])).toEqual([
+      [503, "usage_unavailable"], [503, "usage_unavailable"],
+    ]);
     expect(resolveProviderMock).not.toHaveBeenCalled();
     expect(insertedRows).toHaveLength(0);
   });

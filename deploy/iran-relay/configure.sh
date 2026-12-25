@@ -18,7 +18,7 @@
 #   MIN_PORT/MAX_PORT  relay port range (default 49160-49999)
 #   MAX_BPS      bytes per second per session, each direction (default 1000000)
 #   TOTAL_QUOTA  concurrent allocations on the server (default 3000)
-#   USER_QUOTA   concurrent allocations per username, that is per call token
+#   USER_QUOTA   concurrent allocations per username, that is per caller
 #                (default 32; never 0, see below)
 #
 # The shared secret is /etc/webyar-turn/secret (root, 0600): the same value as
@@ -79,13 +79,16 @@ chmod 640 "$tmp"
   echo "denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"
   for ip in $PEER_IPS; do echo "allowed-peer-ip=$ip"; done
   echo "max-bps=$MAX_BPS"
-  # Allocations per username. Each call token carries its own random username
-  # (`<expiry>:r<16 hex>`), valid for hours (Super Admin's credential
-  # lifetime, 6 h) and handed to anonymous widget visitors too. Without a cap
-  # (coturn's 0) one such credential could hold every relay port for all
-  # those hours, after its call has ended, and leave every caller in Iran
-  # without the relay: the peer rules above keep it from reaching anything
-  # but LiveKit, not from filling the port range. The cap is sized for a
+  # Allocations per username. coturn counts by the part after the expiry of
+  # `<expiry>:r<16 hex>`, and WebYar's backend gives every token of one caller
+  # the same part (a visitor on one call, a member on all theirs, for a day),
+  # so this is one caller's share however many tokens they are given. They
+  # are valid for hours (Super Admin's credential lifetime, 6 h) and handed to
+  # anonymous widget visitors too. Without a cap (coturn's 0) one caller could
+  # hold every relay port for all those hours, after the call has ended, and
+  # leave every other caller in Iran without the relay: the peer rules above
+  # keep it from reaching anything but LiveKit, not from filling the port
+  # range. The cap is sized for a
   # caller on a flaky network, the one the relay is for: a connect holds
   # about one allocation per TURN URL for each of LiveKit's two peer
   # connections (more on a phone with Wi-Fi and data both up), and each

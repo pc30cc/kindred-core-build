@@ -11,6 +11,7 @@
 
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import { authorizeWorkspaceAccess, requirePlatformAdmin, serverConfigOf } from '../lib/workspaceAuth.js';
 import { redactSecrets } from '../lib/redactSecrets.js';
 import { isProviderStopped, planLockedBody } from '../services/billing/planStops.js';
@@ -72,7 +73,8 @@ import {
 } from '../services/channels/telegram/setup.js';
 import { InFlightOperationError, awaitOperation, getOperation } from '../services/channels/operations.js';
 import { changeBotProfile, sendCommandList } from '../services/channels/telegram/profile.js';
-import { defaultTelegramSettings, parseTelegramSettings, sanitizeTelegramSettingsForSave, resolveTelegramHandlingMode } from '../services/channels/telegram/settings.js';
+import { buildTelegramCommandList, defaultTelegramSettings, parseTelegramSettings, sanitizeTelegramSettingsForSave, resolveTelegramHandlingMode } from '../services/channels/telegram/settings.js';
+import { resolveTelegramReplyLocale } from '../services/channels/telegram/runtime.js';
 
 import { isAutoAnswerAllowedForWorkspace } from '../services/ai-agent/platformGuards.js';
 import { getOrCreateSettings } from '../services/ai-agent/settings.js';
@@ -575,16 +577,16 @@ pluginsRouter.post(botPaths('disconnect'), async (req, res) => {
   }
 });
 
-/** Bot branding: name, descriptions and the /command menu. */
+/**
+ * Bot branding: name and descriptions, with the /command menu beside them.
+ * The menu is the saved settings' (as PUT /settings publishes it), never the
+ * caller's: older panels still send a list, which is not read.
+ */
 const telegramProfileSchema = z.object({
   workspace_id: z.string().uuid(),
   name: z.string().min(1).max(64).optional(),
   short_description: z.string().max(120).optional(),
   description: z.string().max(512).optional(),
-  commands: z
-    .array(z.object({ command: z.string().min(1).max(32), description: z.string().min(1).max(256) }))
-    .max(100)
-    .optional(),
 });
 
 pluginsRouter.post(botPaths('profile'), async (req, res) => {
@@ -602,14 +604,12 @@ pluginsRouter.post(botPaths('profile'), async (req, res) => {
     if (!installation || installation.status === 'uninstalled') return res.status(404).json({ error: 'not_installed' });
     if (await channelsWorkerOffline(config)) return res.status(503).json({ error: 'channels_worker_offline' });
 
+    const { fallbackLocale } = await resolveTelegramReplyLocale(config, null);
     const operation = await changeBotProfile(config, installation.id, {
       name: parsed.data.name,
       shortDescription: parsed.data.short_description,
       description: parsed.data.description,
-      commands: parsed.data.commands?.map((c) => ({
-        command: String(c.command),
-        description: String(c.description),
-      })),
+      commands: buildTelegramCommandList(parseTelegramSettings(installation.settings), fallbackLocale),
     }, auth.userId);
     const settled = await awaitOperation(config, operation.id, 15_000);
     if (settled?.status === 'failed') {
@@ -953,7 +953,7 @@ adminPluginsRouter.get('/channels/health', async (req, res) => {
 });
 
 const retryChannelJobsSchema = z.object({
-  job_ids: z.array(z.string().uuid()).min(1).max(100),
+  job_ids: boundedArray(z.string().uuid(), 100, 1),
 });
 
 /**
@@ -976,8 +976,8 @@ adminPluginsRouter.post('/channels/jobs/retry', async (req, res) => {
 });
 
 /**
- * Emergency stop: force-disconnects one integration (removes the provider
- * webhook and the credential). Kept admin-only and explicitly audited.
+ * Emergency stop: force-disconnects one integration, a bot or a mailbox
+ * (removes the provider webhook and the credential). Kept admin-only and explicitly audited.
  */
 adminPluginsRouter.post('/channels/integrations/:integrationId/disconnect', async (req, res) => {
   const integrationId = String(req.params.integrationId || '');
@@ -985,10 +985,12 @@ adminPluginsRouter.post('/channels/integrations/:integrationId/disconnect', asyn
     const config = serverConfigOf(req);
     const integration = await getIntegrationById(config, integrationId);
     if (!integration) return res.status(404).json({ error: 'Unknown integration' });
-    if (!isBotProvider(integration.provider)) return res.status(400).json({ error: 'Unsupported provider' });
 
     const adminId = (req as PlatformAdminRequest).platformAdminId;
-    await requestTelegramDisconnect(config, integration.installation_id, adminId ?? null);
+    if (integration.provider === 'gmail') await disconnectGmail(config, integration.workspace_id);
+    else if (integration.provider === 'yahoo') await disconnectYahoo(config, integration.workspace_id);
+    else if (isBotProvider(integration.provider)) await requestTelegramDisconnect(config, integration.installation_id, adminId ?? null);
+    else return res.status(400).json({ error: 'Unsupported provider' });
     console.warn(
       `[plugins] platform admin ${adminId} force-disconnected integration ${integrationId}`,
     );

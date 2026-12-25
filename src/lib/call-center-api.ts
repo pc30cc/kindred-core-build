@@ -47,7 +47,7 @@ async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     const code = String(body?.error || body?.message || `HTTP ${res.status}`);
     const friendly = FRIENDLY_API_ERRORS[String(body?.error || '')];
-    throw apiError(friendly || code, body?.error, res.status, body?.details);
+    throw Object.assign(apiError(friendly || code, body?.error, res.status, body?.details), { body });
   }
   return body as T;
 }
@@ -382,6 +382,8 @@ export interface CallCenterEffectiveCaps {
 export interface RecordingCapability {
   enabled_by_platform: boolean;
   enabled_by_plan: boolean;
+  /** The Voice & Video recording switches (Super Admin's and Settings → Providers). Absent from an older backend. */
+  enabled_by_channels?: boolean;
   enabled_by_workspace: boolean;
   consent_required: boolean;
   provider_supported: boolean;
@@ -416,8 +418,9 @@ export interface CallCenterRecordingStatus {
 export interface CallCenterRecordingStartResponse {
   ok: true;
   recording_state: 'recording' | 'pending';
-  recording_id_masked: string;
-  has_artifact: true;
+  /** Null while a recording already on its way (`idempotent`) has no id yet. */
+  recording_id_masked: string | null;
+  has_artifact: boolean;
   provider: string;
   started_at: string;
   idempotent?: boolean;
@@ -437,6 +440,12 @@ export interface CallCenterOverview {
   active_calls: number;
   missed_today: number;
   callbacks_pending: number;
+  /** Today's answered calls, their share (%) and their average length (server/services/callCenter/callDay.ts). Null: nothing to count. */
+  answered_today?: number | null;
+  answer_rate?: number | null;
+  avg_handle_seconds?: number | null;
+  /** The month's call minutes are used up, and no new call is taken: their number. Absent from an older server. */
+  minutes_used_up?: { limit: number } | null;
   provider: { provider: string; ready: boolean; error?: string };
   recording?: RecordingCapability;
 }
@@ -455,6 +464,8 @@ export interface CallSession {
   /** The site the widget ran on (the request's Origin); `page_url` is linked only on it. */
   origin?: string | null;
   created_at: string;
+  /** When the visitor was first in the call. Not on every projection. */
+  connected_at?: string | null;
   ended_at: string | null;
   duration_seconds: number | null;
   end_reason: string | null;
@@ -468,6 +479,8 @@ export interface CallSession {
   visitor_session_id?: string | null;
   contact_id?: string | null;
   assigned_agent_id?: string | null;
+  /** A call handed over: the operator who was on it, and stays until a colleague comes. */
+  transfer_from_agent_id?: string | null;
   department_id?: string | null;
   recording_enabled?: boolean;
   recording_state?: string;
@@ -493,7 +506,16 @@ export interface QueueEntry {
   channel: string;
   priority: number;
   created_at: string;
+  /** Set on a call in progress that was handed over: when it was first answered. */
+  accepted_at?: string | null;
+  /** When it was last routed: for a call handed over, when that was. */
+  last_routing_at?: string | null;
   call_session?: CallSession;
+}
+
+/** Since when a row of the line waits for an operator: a call handed over waits for the colleague from then. */
+export function waitingSince(entry: Pick<QueueEntry, 'created_at' | 'accepted_at' | 'last_routing_at'>): string {
+  return (entry.accepted_at && entry.last_routing_at) || entry.created_at;
 }
 
 export interface CallbackRequest {
@@ -520,6 +542,10 @@ export interface CallCenterCapabilities {
   workspace_enabled: boolean;
   workspace_call_center_visible: boolean;
   platform_callback_enabled: boolean;
+  /** This member may answer calls and be available for them (absent from an older backend). */
+  viewer_may_operate?: boolean;
+  /** Their Decline ends a waiting call for the whole team; without it a call is only put away on their own desk. */
+  viewer_may_decline_for_all?: boolean;
   settings_exists: boolean;
   effective: CallCenterEffectiveCaps;
   recording?: RecordingCapability;
@@ -611,6 +637,16 @@ export interface TransferCallPayload {
   reason?: string | null;
 }
 
+/** The call log's filters; the server applies them to every call, not to the page. */
+export interface CallLogFilters {
+  status?: string;
+  type?: string;
+  /** Text in the visitor's name, e-mail or phone. */
+  search?: string;
+  /** The other calls of this call's visitor. */
+  sameVisitorAs?: string;
+}
+
 // ── Workspace API ────────────────────────────────────────────────
 export const callCenterApi = {
   getCapabilities: (workspaceId: string) =>
@@ -622,6 +658,8 @@ export const callCenterApi = {
       settings: CallCenterWorkspaceSettings; platform: CallCenterPlatformSettings; effective: CallCenterEffectiveCaps; recording?: RecordingCapability;
       /** The registered website the call widget runs on beside allowed_domains (absent from an older backend). */
       registered_domains?: string[];
+      /** The call channels the plan includes; null when it could not be read (absent from an older backend). */
+      plan_channels?: { voice: boolean; video: boolean; callback: boolean } | null;
     }>(
       `/api/call-center/settings?workspaceId=${encodeURIComponent(workspaceId)}`,
     ),
@@ -633,10 +671,15 @@ export const callCenterApi = {
   getOverview: (workspaceId: string) =>
     jsonFetch<CallCenterOverview>(`/api/call-center/overview?workspaceId=${encodeURIComponent(workspaceId)}`),
   listQueue: (workspaceId: string) =>
-    jsonFetch<{ queue: QueueEntry[] }>(`/api/call-center/queue?workspaceId=${encodeURIComponent(workspaceId)}`),
-  listCalls: (workspaceId: string, filters?: { status?: string; limit?: number; offset?: number }) => {
+    // `handed_over`: calls in progress a colleague gave to this operator by name.
+    // `still_on`: those this operator handed over, until a colleague takes them.
+    jsonFetch<{ queue: QueueEntry[]; handed_over?: QueueEntry[]; still_on?: QueueEntry[] }>(`/api/call-center/queue?workspaceId=${encodeURIComponent(workspaceId)}`),
+  listCalls: (workspaceId: string, filters?: CallLogFilters & { limit?: number; offset?: number }) => {
     const p = new URLSearchParams({ workspaceId });
     if (filters?.status) p.set('status', filters.status);
+    if (filters?.type) p.set('type', filters.type);
+    if (filters?.search) p.set('search', filters.search);
+    if (filters?.sameVisitorAs) p.set('same_visitor_as', filters.sameVisitorAs);
     if (filters?.limit) p.set('limit', String(filters.limit));
     if (filters?.offset) p.set('offset', String(filters.offset));
     return jsonFetch<{ calls: CallSession[] }>(`/api/call-center/calls?${p}`);
@@ -646,10 +689,13 @@ export const callCenterApi = {
       call: CallSession;
       events: CallEvent[];
       rating: { rating: number; comment: string | null; created_at: string } | null;
+      /** The server's time of the answer (absent from an older backend). */
+      server_time?: string;
     }>(
       `/api/call-center/calls/${callId}?workspaceId=${encodeURIComponent(workspaceId)}`,
     ),
-  acceptCall: (workspaceId: string, callId: string) =>
+  /** `onlyMine`: never a call that has gone to a colleague (`call_already_accepted`). */
+  acceptCall: (workspaceId: string, callId: string, onlyMine = false) =>
     jsonFetch<{
       ok: boolean;
       provider: string;
@@ -666,17 +712,19 @@ export const callCenterApi = {
       };
     }>(
       `/api/call-center/calls/${callId}/accept?workspaceId=${encodeURIComponent(workspaceId)}`,
-      { method: 'POST', body: JSON.stringify({ workspaceId }) },
+      { method: 'POST', body: JSON.stringify({ workspaceId, ...(onlyMine ? { takeover: false } : {}) }) },
     ),
+  /** `offered_since`: a call a colleague handed to this member, refused, is everyone's from then (its row's `last_routing_at`). */
   rejectCall: (workspaceId: string, callId: string) =>
-    jsonFetch<{ ok: boolean }>(
+    jsonFetch<{ ok: boolean; offered_since?: string }>(
       `/api/call-center/calls/${callId}/reject?workspaceId=${encodeURIComponent(workspaceId)}`,
       { method: 'POST', body: JSON.stringify({ workspaceId }) },
     ),
-  endCall: (workspaceId: string, callId: string) =>
+  /** `onlyMine`: never a call that has gone to a colleague (`call_not_yours`). */
+  endCall: (workspaceId: string, callId: string, onlyMine = false) =>
     jsonFetch<{ ok: boolean }>(
       `/api/call-center/calls/${callId}/end?workspaceId=${encodeURIComponent(workspaceId)}`,
-      { method: 'POST', body: JSON.stringify({ workspaceId }) },
+      { method: 'POST', body: JSON.stringify({ workspaceId, ...(onlyMine ? { takeover: false } : {}) }) },
     ),
   getCallbacks: (workspaceId: string, status?: string) => {
     const p = new URLSearchParams({ workspaceId });

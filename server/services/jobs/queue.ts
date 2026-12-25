@@ -56,10 +56,18 @@ export async function enqueueJob(
  * read the same candidate would match too and run the job twice (for the SEO
  * worker, a second paid vendor call). Every claim bumps `attempts`, so it
  * doubles as the row's version.
+ *
+ * A process that runs several jobs at once gives a `workerId` of its own to
+ * every claim: with one id for all, a run that lost its lease to the same
+ * process would still pass for the holder.
+ *
+ * A job whose workers died on every attempt it has is not claimed but failed
+ * for good. No worker holds it, so `onGivenUp` gets it, once, to close what
+ * people see of it (the run's own row).
  */
 export async function claimNextJob(
   config: ServerConfig,
-  args: { jobTypes: string[]; workerId: string; lockTtlSeconds: number },
+  args: { jobTypes: string[]; workerId: string; lockTtlSeconds: number; onGivenUp?: (job: BackgroundJob) => Promise<void> },
 ): Promise<BackgroundJob | null> {
   const sb = getServiceClient(config);
   const nowIso = new Date().toISOString();
@@ -77,11 +85,16 @@ export async function claimNextJob(
 
   const candRow = cand as { id: string; status: JobStatus; attempts: number; max_attempts: number };
   if (candRow.attempts >= candRow.max_attempts) {
-    await sb
+    let giveUp = sb
       .from('background_jobs')
       .update({ status: 'failed', finished_at: nowIso, error_category: 'limit_exceeded', error_message: 'max_attempts_exceeded' })
       .eq('id', candRow.id)
-      .in('status', ['queued', 'running', 'processing']);
+      .eq('status', candRow.status)
+      .eq('attempts', candRow.attempts);
+    // Its worker may have come back and renewed the lease since the read.
+    if (candRow.status !== 'queued') giveUp = giveUp.lt('lock_expires_at', nowIso);
+    const { data: givenUp } = await giveUp.select('*').maybeSingle();
+    if (givenUp) await args.onGivenUp?.(givenUp as BackgroundJob);
     return null;
   }
 
@@ -108,10 +121,19 @@ export async function claimNextJob(
   return (claimed as BackgroundJob) || null;
 }
 
-/** Extends the lock and reports progress. Also the point where a worker learns cancellation was requested. */
+/**
+ * Extends the lock and reports progress. Also the point where a worker learns
+ * cancellation was requested. `run` is the job's own row (a crawl, a scan):
+ * the pages read that one, so the progress is written there too, with its
+ * figures, by the worker that holds the job. A run is not stopped for a
+ * progress that could not be written.
+ */
 export async function heartbeatJob(
   config: ServerConfig,
-  args: { jobId: string; workerId: string; lockTtlSeconds: number; progress?: number; progressStage?: string; status?: 'running' | 'processing' },
+  args: {
+    jobId: string; workerId: string; lockTtlSeconds: number; progress?: number; progressStage?: string; status?: 'running' | 'processing';
+    run?: { table: string; id: string; figures?: Record<string, number> };
+  },
 ): Promise<{ ok: boolean; cancelRequested: boolean; leaseLost?: boolean }> {
   const sb = getServiceClient(config);
   const update: Record<string, unknown> = {
@@ -126,13 +148,22 @@ export async function heartbeatJob(
     .update(update)
     .eq('id', args.jobId)
     .eq('locked_by', args.workerId)
+    // An ended job keeps its last holder: a late beat must not start it again.
+    .in('status', ['running', 'processing'])
     .select('cancel_requested')
     .maybeSingle();
-  // No row and no error: the job is no longer locked by this worker (its
-  // lease lapsed and another worker claimed it, or it was failed/re-queued).
+  // No row and no error: the job is no longer run by this worker (its lease
+  // lapsed and another worker claimed it, or it ended or was queued again).
   // A database error is not that — the next heartbeat tries again.
   if (!data) return { ok: false, cancelRequested: false, leaseLost: !error };
-  return { ok: true, cancelRequested: !!(data as { cancel_requested: boolean }).cancel_requested };
+  const cancelRequested = !!(data as { cancel_requested: boolean }).cancel_requested;
+  if (args.run && !cancelRequested) {
+    const shown: Record<string, unknown> = { ...args.run.figures };
+    if ('progress' in update) shown.progress = update.progress;
+    if ('progress_stage' in update) shown.progress_stage = update.progress_stage;
+    await sb.from(args.run.table).update(shown).eq('id', args.run.id).in('status', ['running', 'processing']);
+  }
+  return { ok: true, cancelRequested };
 }
 
 /**
@@ -219,6 +250,14 @@ export async function cancelQueuedJob(config: ServerConfig, jobId: string): Prom
     .update({ status: 'cancelled', finished_at: new Date().toISOString() })
     .eq('id', jobId)
     .eq('status', 'queued');
+}
+
+/**
+ * The job will not move any more. A run's row left open beside an ended job
+ * has no worker that would close it, so a cancel closes it itself.
+ */
+export function hasJobEnded(job: BackgroundJob): boolean {
+  return job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled';
 }
 
 export async function getJob(config: ServerConfig, jobId: string): Promise<BackgroundJob | null> {

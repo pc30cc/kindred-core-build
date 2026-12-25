@@ -61,13 +61,24 @@ public class AnalyticsTests
     }
 
     [Fact]
-    public void Ranges_end_today_in_utc_and_the_previous_one_ends_where_it_starts()
+    public void Ranges_end_today_and_the_previous_one_ends_where_it_starts()
     {
         var now = new DateTimeOffset(2026, 9, 25, 23, 30, 0, TimeSpan.FromHours(-5)); // 04:30 UTC on the 26th
         Assert.Equal(("2026-08-30", "2026-09-26"), AnalyticsRange.Month.Bounds(now));
         Assert.Equal(("2026-08-02", "2026-08-29"), AnalyticsRange.Month.PreviousBounds(now));
         Assert.Equal(("2026-09-20", "2026-09-26"), AnalyticsRange.Week.Bounds(now));
         Assert.Equal(("2026-06-29", "2026-09-26"), AnalyticsRange.Quarter.Bounds(now));
+    }
+
+    [Fact]
+    public void Today_is_the_brands_day_not_the_pcs()
+    {
+        var now = new DateTimeOffset(2026, 9, 25, 13, 0, 0, TimeSpan.FromHours(-8)); // 21:00 UTC, half past midnight in Tehran
+#if BRAND_RESPOK
+        Assert.Equal(("2026-09-19", "2026-09-25"), AnalyticsRange.Week.Bounds(now));
+#else
+        Assert.Equal(("2026-09-20", "2026-09-26"), AnalyticsRange.Week.Bounds(now));
+#endif
     }
 
     [Fact]
@@ -154,5 +165,25 @@ public class AnalyticsTests
         Assert.Equal((null, "Atlantis"), AnalyticsFormat.Country("Atlantis", En));
         Assert.Equal("Persian (Iran)", AnalyticsFormat.LanguageName("fa-IR", En));
         Assert.Equal("Farsça (İran)", AnalyticsFormat.LanguageName("fa-IR", Tr));
+    }
+
+    [Fact]
+    public void A_failed_report_shows_on_its_own_page_only()
+    {
+        var errors = new Dictionary<string, string> { ["sources.channel"] = "sources failed", ["tech.os"] = "os failed" };
+        string? Shown(AnalyticsSection section, string sources = "channel") => section.FirstError(sources, "top", "country", errors);
+
+        Assert.Equal("sources failed", Shown(AnalyticsSection.Sources));
+        Assert.Null(Shown(AnalyticsSection.Sources, "campaign"));
+        Assert.Equal("os failed", Shown(AnalyticsSection.Technology));
+        foreach (var other in new[] { AnalyticsSection.Overview, AnalyticsSection.Pages, AnalyticsSection.Geography, AnalyticsSection.Events })
+            Assert.Null(Shown(other));
+    }
+
+    [Fact]
+    public void Every_page_names_its_own_reports()
+    {
+        var all = AnalyticsSections.All.SelectMany(s => s.Reports("channel", "top", "country")).ToList();
+        Assert.Equal(["overview", "sources.channel", "pages.top", "geo.country", "tech.device", "tech.os", "tech.browser", "events"], all);
     }
 }

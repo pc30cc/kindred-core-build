@@ -18,7 +18,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import {
   SettingsSection, FieldGrid, SwitchField, SelectField, TextField, TextAreaField,
 } from '@/components/admin/settings/SettingsFields';
-import { fromLocalInput, isValidDateOrEmpty, toLocalInput } from '@/components/admin/macos/macosModel';
+import { fromLocalInput, toLocalInput } from '@/lib/localDateTime';
 import { MacosNote } from '@/components/admin/macos/MacosNote';
 import {
   ANDROID_LANGUAGES,
@@ -26,6 +26,7 @@ import {
   type AndroidLanguage,
   type MobileAppSettings,
 } from '@/hooks/useMobileApp';
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 export function AndroidInAppTab({
   draft,
@@ -35,6 +36,7 @@ export function AndroidInAppTab({
   set: (patch: Partial<MobileAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(mobileProblems(draft));
   const message = draft.android_maintenance_message;
   const until = draft.android_maintenance_until;
   const untilPassed = !!until && Date.parse(until) <= Date.now();
@@ -175,7 +177,7 @@ export function AndroidInAppTab({
               hint={t('admin.mobileApp.android.inApp.maintenanceUntilHint')}
               value={toLocalInput(until)}
               dir="ltr"
-              invalid={!isValidDateOrEmpty(until)}
+              invalid={words('android_maintenance_until')}
               onChange={(value) => set({ android_maintenance_until: fromLocalInput(value) })}
             />
             {until && (
@@ -213,7 +215,7 @@ export function AndroidInAppTab({
                 rows={4}
                 dir={language === 'fa' ? 'rtl' : 'ltr'}
                 counter={ANDROID_MAINTENANCE_MESSAGE_MAX}
-                invalid={(message[language] ?? '').trim().length > ANDROID_MAINTENANCE_MESSAGE_MAX}
+                invalid={words(`android_maintenance_message.${language}`)}
                 onChange={(value) => setMessage(language, value)}
               />
             ))}

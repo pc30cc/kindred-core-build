@@ -33,8 +33,8 @@
   var SENSITIVE_QS = ['token','access_token','refresh_token','id_token','code','otp','password','session','auth','key','secret','api_key','apikey','sig','signature','jwt','email','phone','mobile'];
   var SENSITIVE_QS_TAIL = /(^|[_-])(token|secret|password|passwd|pwd|apikey|jwt)$/;
   function sensitiveParam(name) {
-    var k = String(name).toLowerCase();
-    return SENSITIVE_QS.indexOf(k) !== -1 || SENSITIVE_QS_TAIL.test(k);
+    // `resetToken` ends in a word as `reset_token` does.
+    return SENSITIVE_QS.indexOf(name.toLowerCase()) !== -1 || SENSITIVE_QS_TAIL.test(name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase());
   }
   function sanitizeUrl(raw) {
     if (!raw || typeof raw !== 'string') return null;
@@ -133,6 +133,21 @@
     try { console.log.apply(console, arguments); } catch (_) {}
   }
 
+  // A history that did not come (no connection, a 5xx, too many requests) is
+  // no empty conversation: `failed`, beside the empty list, for the caller to
+  // ask again. One the server refuses (gone, not this visitor's) stays empty:
+  // asking again would not change it.
+  function readHistory(r) {
+    if (r.ok) return r.json();
+    var e = new Error('history_http_' + r.status);
+    e.status = r.status;
+    throw e;
+  }
+  function historyFailed(conversationId, err) {
+    var st = err && err.status;
+    return { conversationId: conversationId, messages: [], failed: st !== 400 && st !== 403 && st !== 404 };
+  }
+
   window.__gs_mod_chat = {
     sendMessage: function (opts) {
       var apiBase = opts.apiBase;
@@ -199,10 +214,11 @@
       } : null);
       dbg('[Widget Runtime] payload includes page_context', !!pageCtxOut);
 
-      // AI Proactive Nudge continuity — consumed exactly once, on the very
-      // next message send after a nudge's CTA opened the widget. The
-      // backend re-reads topic/message from widget_ai_nudges by this id;
-      // nothing here is trusted for content, only used as a lookup key.
+      // AI Proactive Nudge continuity — consumed exactly once, by the first
+      // message the server accepts after a nudge's CTA opened the widget (a
+      // failed send gives it back, below, for its retry). The backend
+      // re-reads topic/message from widget_ai_nudges by this id; nothing
+      // here is trusted for content, only used as a lookup key.
       var nudgeCtxOut;
       try {
         if (window.__gs_pending_nudge_context) {
@@ -267,6 +283,7 @@
           return r.json();
         })
         .then(function (data) {
+          nudgeCtxOut = null;
           if (data.conversation_id && onConversation) {
             onConversation(data.conversation_id);
           }
@@ -298,6 +315,8 @@
             code: (err && err.code) || null,
             conversation_present: !!conversationId,
           });
+          // Unless another nudge was clicked meanwhile: that one is newer.
+          if (nudgeCtxOut && !window.__gs_pending_nudge_context) window.__gs_pending_nudge_context = nudgeCtxOut;
           if (onError) onError(err);
         });
     },
@@ -315,12 +334,12 @@
         var h = init.headers || {}; h['X-Widget-Token'] = opts.sessionToken || '';
         init.headers = h; return fetch(url, init);
       };
-      var onResult = opts.onResult; // ({ conversationId, messages })
+      var onResult = opts.onResult; // ({ conversationId, messages, failed? })
 
       if (!apiBase || !workspaceId) return;
 
       fetchWith(buildUrl(apiBase, '/api/widget/identity/history', { workspace_id: workspaceId }), {})
-        .then(function (r) { return r.json(); })
+        .then(readHistory)
         .then(function (data) {
           if (onResult) {
             onResult({
@@ -329,8 +348,8 @@
             });
           }
         })
-        .catch(function () {
-          if (onResult) onResult({ conversationId: null, messages: [] });
+        .catch(function (err) {
+          if (onResult) onResult(historyFailed(null, err));
         });
     },
 
@@ -349,7 +368,7 @@
         var h = init.headers || {}; h['X-Widget-Token'] = opts.sessionToken || '';
         init.headers = h; return fetch(url, init);
       };
-      var onResult = opts.onResult; // ({ conversationId, messages })
+      var onResult = opts.onResult; // ({ conversationId, messages, failed? })
 
       if (!apiBase || !workspaceId || !conversationId) {
         if (onResult) onResult({ conversationId: conversationId || null, messages: [] });
@@ -363,10 +382,7 @@
         // leaves the parameter out, and the answer as it always was.
         operator: opts.operator,
       }), {})
-        .then(function (r) {
-          if (!r.ok) throw new Error('history_http_' + r.status);
-          return r.json();
-        })
+        .then(readHistory)
         .then(function (data) {
           if (onResult) {
             onResult({
@@ -376,11 +392,13 @@
               // { name, avatar, online } of the operator the thread is
               // assigned to, or null (an older backend sends none).
               assignedOperator: data.assigned_operator || null,
+              // Whether the team has the chat (an older backend does not say).
+              withTeam: data.with_team,
             });
           }
         })
-        .catch(function () {
-          if (onResult) onResult({ conversationId: conversationId, messages: [] });
+        .catch(function (err) {
+          if (onResult) onResult(historyFailed(conversationId, err));
         });
     },
 
@@ -453,23 +471,31 @@
           .then(function (r) {
             if (stopped) return null;
             if (!r.ok) {
-              // Stale conversation id (closed/deleted/foreign) → drop it so
-              // the next tick re-resolves via cookie identity. Prevents
-              // infinite 403 loops on a recycled cid.
-              if (r.status === 403 && cid && opts.onConversationDenied) {
-                try { opts.onConversationDenied(cid); } catch (_) {}
-              }
-              throw new Error('poll_http_' + r.status);
+              var failed = new Error('poll_http_' + r.status);
+              if (r.status !== 403 || !cid || !opts.onConversationDenied) throw failed;
+              // The server names a conversation it refuses: it is dropped, so
+              // the next tick asks for the visitor's own. Any other 403 (the
+              // session, the page) says nothing about the conversation.
+              return r.json().catch(function () {}).then(function (body) {
+                if (!stopped && body && body.code === 'CONVERSATION_ACCESS_DENIED') opts.onConversationDenied(cid);
+                throw failed;
+              });
             }
             return r.json();
           })
           .then(function (data) {
             if (stopped || !data) return;
-            if (data.conversation_id && onConversation) {
-              // With its status: a fresh thread adopts only a live one.
-              onConversation(data.conversation_id, data.status || null);
+            // The conversation may have changed while this answer was on its
+            // way (a message opened a new one, another was opened): what it
+            // says about the one before moves nothing, the next poll asks.
+            var now = typeof getConversationId === 'function' ? getConversationId() : null;
+            var late = (now || null) !== (cid || null) && data.conversation_id !== now;
+            if (!late && data.conversation_id && onConversation) {
+              // With its status: a fresh thread adopts only a live one; and
+              // whether the team has it.
+              onConversation(data.conversation_id, data.status || null, data.with_team);
             }
-            if (onMessages && data.messages && data.messages.length > 0) {
+            if (!late && onMessages && data.messages && data.messages.length > 0) {
               onMessages(data.messages);
             }
             // Phase 8B — polling-mode call detection. When realtime is down

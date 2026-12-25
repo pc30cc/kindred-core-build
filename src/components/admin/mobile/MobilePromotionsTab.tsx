@@ -26,6 +26,8 @@ import {
   SettingsSection, FieldGrid, TextField, TextAreaField, SwitchField,
 } from '@/components/admin/settings/SettingsFields';
 import type { MobileAppSettings } from '@/hooks/useMobileApp';
+import { isValidUrl, normalizeUrl } from '@/components/admin/settings/links';
+import { mobileProblems, useProblemWords } from '@/components/admin/settings/appProblems';
 
 const LOCALES = ['en', 'fa', 'tr'] as const;
 type Locale = (typeof LOCALES)[number];
@@ -46,11 +48,19 @@ export function MobilePromotionsTab({
   set: (patch: Partial<MobileAppSettings>) => void;
 }) {
   const { t } = useTranslation();
+  const words = useProblemWords(mobileProblems(draft));
 
   const creative = (slot: Slot): Creative => (draft[slot] ?? {}) as Creative;
 
   const setShared = (slot: Slot, key: 'cta_url' | 'image_url', value: string) => {
     set({ [slot]: { ...creative(slot), [key]: value } } as Partial<MobileAppSettings>);
+  };
+
+  /** The address as it will be saved: the app opens https links only. */
+  const completeUrl = (slot: Slot, key: 'cta_url' | 'image_url') => {
+    const typed = creative(slot)[key] ?? '';
+    const complete = normalizeUrl(typed) ?? '';
+    if (complete !== typed) setShared(slot, key, complete);
   };
 
   const setText = (
@@ -75,8 +85,8 @@ export function MobilePromotionsTab({
     creative(slot).text?.[locale]?.[key] ?? '';
 
   const hasExternalLink = LOCALES.length > 0 && (
-    /^https:\/\//i.test(creative('ads_banner').cta_url ?? '')
-    || /^https:\/\//i.test(creative('ads_fullscreen').cta_url ?? '')
+    /^https:\/\//i.test(normalizeUrl(creative('ads_banner').cta_url) ?? '')
+    || /^https:\/\//i.test(normalizeUrl(creative('ads_fullscreen').cta_url) ?? '')
   );
 
   const localeLabel: Record<Locale, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
@@ -88,6 +98,8 @@ export function MobilePromotionsTab({
         hint={t('admin.mobileApp.promotions.ctaUrlHint') as string}
         value={creative(slot).cta_url ?? ''}
         onChange={(v) => setShared(slot, 'cta_url', v)}
+        onBlur={() => completeUrl(slot, 'cta_url')}
+        invalid={words(`${slot}.cta_url`)}
         placeholder="https://"
         dir="ltr"
       />
@@ -96,6 +108,8 @@ export function MobilePromotionsTab({
         hint={t('admin.mobileApp.promotions.imageUrlHint') as string}
         value={creative(slot).image_url ?? ''}
         onChange={(v) => setShared(slot, 'image_url', v)}
+        onBlur={() => completeUrl(slot, 'image_url')}
+        invalid={words(`${slot}.image_url`)}
         placeholder="https://"
         dir="ltr"
       />
@@ -173,6 +187,7 @@ export function MobilePromotionsTab({
             hint={t('admin.mobileApp.promotions.intervalHint') as string}
             value={String(draft.ads_min_interval_minutes ?? 360)}
             onChange={(v) => set({ ads_min_interval_minutes: Number(v) || 0 })}
+            invalid={words('ads_min_interval_minutes')}
             type="number"
             dir="ltr"
           />
@@ -181,6 +196,7 @@ export function MobilePromotionsTab({
             hint={t('admin.mobileApp.promotions.perDayHint') as string}
             value={String(draft.ads_max_per_day ?? 3)}
             onChange={(v) => set({ ads_max_per_day: Number(v) || 0 })}
+            invalid={words('ads_max_per_day')}
             type="number"
             dir="ltr"
           />
@@ -189,6 +205,7 @@ export function MobilePromotionsTab({
             hint={t('admin.mobileApp.promotions.afterLaunchesHint') as string}
             value={String(draft.ads_start_after_launches ?? 2)}
             onChange={(v) => set({ ads_start_after_launches: Number(v) || 0 })}
+            invalid={words('ads_start_after_launches')}
             type="number"
             dir="ltr"
           />

@@ -15,6 +15,18 @@ import type { ServerConfig } from '../../config.js';
 import { expandQuery, type TopicKey } from './queryExpansion.js';
 import { loadConversationContext, type ContextTurn } from './conversationContext.js';
 
+/** A turn of the thread, as the rules below read it. */
+interface RecentMessage {
+  id?: string;
+  body: string;
+  sender_type: string;
+  metadata?: {
+    answer_strategy?: { decision_type?: string };
+    decision_type?: string;
+    source?: string;
+  } | null;
+}
+
 export interface BuildRetrievalQueryInput {
   config: ServerConfig;
   workspaceId: string;
@@ -59,19 +71,23 @@ const RECENT_LOOKBACK = 6;
  * A message is referential ONLY when it carries explicit evidence that it
  * depends on the previous turn. Shortness alone is NOT evidence: a short but
  * self-contained topic switch ("What is API access?") must keep its own topic.
+ *
+ * A Persian or Turkish word ends where a letter of any script ends: `\b` knows
+ * ASCII letters only, so those patterns say it themselves. The endings a
+ * Persian pronoun takes are written out, or «این» is found in «اینترنت».
  */
 
 /** Anaphora — pronouns / demonstratives pointing at an earlier topic. */
 const PRONOUN_PATTERNS: RegExp[] = [
   /\b(that|this|those|these|them|they|it|its|there)\b/i,
-  /\b(onu|bunu|şunu|onlar|bunlar|orada)\b/i,
-  /(اون|آن\b|این|همون|همان|آنها|اونها)/,
+  /(?<![\p{L}\p{N}])(onu|bunu|şunu|onlar|bunlar|orada)(?![\p{L}\p{N}])/iu,
+  /(?<![\p{L}\p{N}])(?:(?:این|اون|همون)(?:ها|جا|رو|ا|و|م|ی)?|(?:آن(?!\u200cلاین)|همان)(?:ها|جا|را)?)(?![\p{L}\p{N}])/u,
 ];
 
 /** Continuation prefixes — the message extends the previous question. */
 const CONTINUATION_PREFIXES: RegExp[] = [
   /^\s*(and|also|but|plus|then|what about|how about|and what about|what if|ok(?:ay)?,? and)\b/i,
-  /^\s*(peki|ya|ayrıca|ve|peki ya)\b/i,
+  /^\s*(peki|ya|ayrıca|ve|peki ya)(?![\p{L}\p{N}])/iu,
   /^\s*(و |پس |خب |چطور در مورد|و بعد|پس از اون)/,
 ];
 
@@ -79,7 +95,7 @@ const CONTINUATION_PREFIXES: RegExp[] = [
 const ELLIPSIS_PATTERNS: RegExp[] = [
   // starts with a preposition: "after 30 days?", "for 10 agents?"
   /^\s*(after|before|for|with|without|under|over|during|per|in case of)\b/i,
-  /^\s*(sonra|önce|için|ile)\b/i,
+  /^\s*(sonra|önce|için|ile)(?![\p{L}\p{N}])/iu,
   /^\s*(بعد از|قبل از|برای|با )/,
 ];
 
@@ -135,7 +151,7 @@ export async function buildRetrievalQuery(
     contextTurns = loaded.turns;
     conversationContextUsed = loaded.used;
     conversationTurnsUsed = loaded.turnsUsed;
-    const recent: Array<any> = loaded.allTurns.map((t: ContextTurn) => ({
+    const recent: RecentMessage[] = loaded.allTurns.map((t: ContextTurn) => ({
       id: t.id,
       body: t.text,
       sender_type: t.role === 'assistant' ? 'ai' : t.role,
@@ -144,29 +160,29 @@ export async function buildRetrievalQuery(
 
     // Look at the most recent assistant message — was it a clarifying question?
     const lastAssistant = [...recent].reverse().find(
-      (m: any) => m.sender_type === 'ai' || m.sender_type === 'agent' || m.sender_type === 'assistant' || m.sender_type === 'operator',
+      (m) => m.sender_type === 'ai' || m.sender_type === 'agent' || m.sender_type === 'assistant' || m.sender_type === 'operator',
     );
-    const lastAssistantMeta = (lastAssistant as any)?.metadata || {};
+    const lastAssistantMeta = lastAssistant?.metadata || {};
     const decisionType =
       lastAssistantMeta?.answer_strategy?.decision_type
       || lastAssistantMeta?.decision_type
       || lastAssistantMeta?.source;
     if (decisionType === 'ask_clarifying_question') {
       previousAiAskedClarification = true;
-      clarificationQuestion = ((lastAssistant as any)?.body || '').toString().trim() || null;
+      clarificationQuestion = (lastAssistant?.body || '').toString().trim() || null;
     }
 
     // Pull the previous visitor message if the AI just asked a clarifying
     // question — the current visitor message may only carry the missing
     // detail (e.g. "plan fiyat" after "Which pricing info?").
     const visitorMessages = recent.filter(
-      (m: any) => m.sender_type === 'visitor' || m.sender_type === 'contact' || m.sender_type === 'user',
+      (m) => m.sender_type === 'visitor' || m.sender_type === 'contact' || m.sender_type === 'user',
     );
     // The previous visitor message: `recent` may or may not already include
     // the current message depending on insert ordering, so match by text.
     const priorVisitor = [...visitorMessages]
       .reverse()
-      .map((m: any) => ((m?.body || '').toString().trim()))
+      .map((m) => ((m?.body || '').toString().trim()))
       .find((t: string) => t && t !== current) || null;
 
     if (previousAiAskedClarification && priorVisitor) {
@@ -188,7 +204,7 @@ export async function buildRetrievalQuery(
     // If the AI asked clarification, also fold its question text in — it
     // anchors the topic the visitor is now answering.
     if (previousAiAskedClarification && lastAssistant) {
-      const aiBody = ((lastAssistant as any).body || '').toString().trim();
+      const aiBody = (lastAssistant.body || '').toString().trim();
       if (aiBody) {
         augmented = `${augmented} ${aiBody}`.trim();
         contextMessagesUsed = Math.max(contextMessagesUsed, 1) + 1;

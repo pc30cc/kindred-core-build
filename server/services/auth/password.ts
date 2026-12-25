@@ -10,6 +10,7 @@
  * predates a future parameter bump.
  */
 import { hash as argon2Hash, verify as argon2Verify } from '@node-rs/argon2';
+import { canonicalPassword, passwordForms } from '../../../shared/latinKeyboard.js';
 
 // @node-rs/argon2 exports `Algorithm` as a `const enum`, which this
 // project's `isolatedModules` tsconfig setting forbids importing across
@@ -28,43 +29,66 @@ export const CURRENT_PARAMS = Object.freeze({
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 512; // reject unreasonable payloads before they ever reach argon2
 
-export class InvalidPasswordError extends Error {}
+/** `code` is the refusal for a client to put in its own words; `message` is the English sentence. */
+export class InvalidPasswordError extends Error {
+  constructor(message: string, readonly code: 'password_invalid' | 'password_too_short' | 'password_too_long') {
+    super(message);
+  }
+}
 
 function assertValidPassword(password: unknown): asserts password is string {
   if (typeof password !== 'string') {
-    throw new InvalidPasswordError('Password must be a string');
+    throw new InvalidPasswordError('Password must be a string', 'password_invalid');
   }
   if (password.length < MIN_PASSWORD_LENGTH) {
-    throw new InvalidPasswordError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+    throw new InvalidPasswordError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`, 'password_too_short');
   }
   if (password.length > MAX_PASSWORD_LENGTH) {
-    throw new InvalidPasswordError('Password is too long');
+    throw new InvalidPasswordError('Password is too long', 'password_too_long');
   }
-}
-
-/** Hash a plaintext password. Throws InvalidPasswordError for policy violations — never hashes an out-of-policy password. */
-export async function hashPassword(password: string): Promise<string> {
-  assertValidPassword(password);
-  return argon2Hash(password, { ...CURRENT_PARAMS });
 }
 
 /**
- * Verify a plaintext password against a stored Argon2 hash. Never throws on
- * a wrong password — returns false. Only throws for genuinely malformed
- * input (not a policy check; login callers should treat any throw as a
- * verification failure, not surface it to the client).
+ * Hash a plaintext password, in its canonical form (shared/latinKeyboard.ts):
+ * the one place that decides it, for every screen and app that sets one.
+ * Throws InvalidPasswordError for policy violations — never hashes an
+ * out-of-policy password.
  */
-export async function verifyPassword(hash: string, password: string): Promise<boolean> {
+export async function hashPassword(password: string): Promise<string> {
+  assertValidPassword(password);
+  const canonical = canonicalPassword(password);
+  assertValidPassword(canonical);
+  return argon2Hash(canonical, { ...CURRENT_PARAMS });
+}
+
+/**
+ * The form of a typed password that a stored Argon2 hash was made from, or
+ * null when it is wrong. A masked field hides what a keyboard really sent, so
+ * a password with characters outside ASCII is compared in each form it may
+ * have been stored in (passwordForms); a plain one is compared once. For the
+ * caller this is one attempt, whatever the number of forms.
+ *
+ * Never throws on a wrong password (not a policy check; callers treat null as
+ * a verification failure).
+ */
+export async function matchTypedPassword(hash: string, password: string): Promise<string | null> {
   if (typeof password !== 'string' || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
-    return false;
+    return null;
   }
   try {
-    return await argon2Verify(hash, password);
+    for (const form of passwordForms(password)) {
+      if (await argon2Verify(hash, form)) return form;
+    }
   } catch {
     // Malformed/foreign hash format (e.g. a legacy non-argon2 value) —
     // treat as a verification failure, not a crash.
-    return false;
   }
+  return null;
+}
+
+/** Whether a typed password is the one behind a stored hash (`matchTypedPassword`). */
+export async function verifyPassword(hash: string, password: string): Promise<boolean> {
+  return (await matchTypedPassword(hash, password)) !== null;
 }
 
 /**

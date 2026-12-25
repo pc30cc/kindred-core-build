@@ -36,9 +36,16 @@ export function placeText(place: { latitude?: unknown; longitude?: unknown; name
   ]);
 }
 
+/**
+ * U+200E before a number: its plus stays in front of it in a right-to-left
+ * text too. Not an isolate, which would end in a mark after the last digit,
+ * where a number picked up to be dialled must end.
+ */
+const LTR_MARK = '\u200E';
+
 /** A contact card: the name on it and its numbers. */
 export function contactCardText(card: { name?: unknown; phones?: unknown[] }): string | null {
-  const phones = listOf(card.phones).map(line).filter(Boolean);
+  const phones = listOf(card.phones).map(line).filter(Boolean).map((phone) => `${LTR_MARK}${phone}`);
   const name = line(card.name);
   if (!name && !phones.length) return null;
   return `👤 ${[name, phones.join(', ')].filter(Boolean).join(': ')}`;

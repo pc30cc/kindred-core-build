@@ -2,7 +2,12 @@
  * Phase 8C/8D — Periodic queue maintenance.
  *
  *   • expireStaleEntries  — entries past expires_at → 'expired'
+ *   • missLeftCalls       — a call whose visitor closed the page → 'missed'
  *   • reapStaleOffers     — offered too long → re-queue or 'missed'
+ *   • passOnUnansweredPicks — a call-centre call routed to one operator who
+ *     did not answer in time → everyone's (callCenter/routing.ts)
+ *   • moveOnHandedOverCalls — a call in progress handed over that nobody took:
+ *     everyone's, then the first operator's again or over (callCenter/handOvers.ts)
  *   • autoAssignQueued    — find an eligible operator for the oldest
  *     'queued' entry per workspace+channel and offer it.
  *
@@ -11,8 +16,10 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { expireStaleEntries, reapStaleOffers, offerEntry, sweepStalePendingCalls, type QueueEntry } from './queue.js';
+import { expireStaleEntries, missLeftCalls, reapStaleOffers, offerEntry, sweepStalePendingCalls, VISITOR_LEFT_MS, type QueueEntry } from './queue.js';
 import { pickOperatorForOffer } from './routing.js';
+import { passOnUnansweredPicks } from '../callCenter/routing.js';
+import { moveOnHandedOverCalls } from '../callCenter/handOvers.js';
 
 const INTERVAL_MS = 10_000;
 
@@ -23,6 +30,9 @@ async function autoAssignWorkspace(config: ServerConfig, workspaceId: string): P
     .select('*')
     .eq('workspace_id', workspaceId)
     .eq('state', 'queued')
+    // A call in progress handed to the whole team is not a new call to offer
+    // to one operator (callCenter/routing.ts updateEntryOfCall).
+    .is('accepted_at', null)
     .order('priority', { ascending: false })
     .order('created_at', { ascending: true })
     .limit(20);
@@ -73,6 +83,7 @@ async function autoAssignAllWorkspaces(config: ServerConfig): Promise<number> {
     .from('call_queue_entries')
     .select('workspace_id')
     .eq('state', 'queued')
+    .is('accepted_at', null)
     .limit(200);
   if (!data || data.length === 0) return 0;
   const workspaces = Array.from(new Set(data.map((d) => (d as { workspace_id: string }).workspace_id)));
@@ -142,8 +153,21 @@ export function startCallQueueTicker(config: ServerConfig): void {
       try { await expireStaleEntries(config); } catch (err) {
         console.warn('[callQueue] expiry sweep failed:', err?.message || err);
       }
+      // A server that has just started has heard no page yet: the last notes
+      // are from before it stopped.
+      if (process.uptime() * 1000 >= VISITOR_LEFT_MS) {
+        try { await missLeftCalls(config); } catch (err) {
+          console.warn('[callQueue] calls left by their visitor not ended:', err?.message || err);
+        }
+      }
       try { await reapStaleOffers(config); } catch (err) {
         console.warn('[callQueue] reap stale offers failed:', err?.message || err);
+      }
+      try { await passOnUnansweredPicks(config); } catch (err) {
+        console.warn('[callQueue] unanswered picks not passed on:', err?.message || err);
+      }
+      try { await moveOnHandedOverCalls(config); } catch (err) {
+        console.warn('[callQueue] calls handed over not moved on:', err?.message || err);
       }
       try { await autoAssignAllWorkspaces(config); } catch (err) {
         console.warn('[callQueue] auto-assign failed:', err?.message || err);

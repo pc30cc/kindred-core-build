@@ -27,8 +27,13 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { toast } from '@/lib/toast';
 import { API_BASE } from '@/lib/apiBase';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
-import { invitationErrorKey } from '@/features/invitations/errors';
+import { deliveryErrorKey, deliveryStatusKey, failedDeliveries } from '@/features/invitations/delivery';
+import { invitationEnd } from '@/features/invitations/expiry';
+import { invitationErrorCode, invitationErrorKey } from '@/features/invitations/errors';
 import { listDepartments } from '@/lib/workspace-departments-api';
+import { httpStatusOf } from '@/lib/queryRetry';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
+import { ReadPending } from '@/components/common/ReadPending';
 
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -99,11 +104,11 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(String((body as any)?.error || 'INTERNAL_ERROR')) as Error & {
+    const err = new Error(String((body as { error?: unknown } | null)?.error || 'INTERNAL_ERROR')) as Error & {
       fields?: string[]; status?: number;
     };
     err.status = res.status;
-    const fields = (body as any)?.fields;
+    const fields = (body as { fields?: unknown } | null)?.fields;
     if (Array.isArray(fields) && fields.length) err.fields = fields.map(String);
     throw err;
   }
@@ -141,15 +146,23 @@ export async function copyWithVerification(text: string): Promise<boolean> {
   }
 }
 
+const invitationDetailKey = (invitationId: string) => ['ws-invitation-detail', invitationId];
+const readInvitationDetail = (invitationId: string) =>
+  api<{ invitation: InvitationRow; deliveries: DeliveryRow[]; departmentIds: string[] }>(
+    `/api/workspace-invitations/${invitationId}`,
+  );
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /* ──────────────────────────── main component ───────────────────────────── */
 
 export function InvitationManagement({
-  workspaceId, mode,
+  workspaceId, mode, onCreateDepartment,
 }: {
   workspaceId: string;
   mode: InvitationMode;
+  /** Opens the page's own form for a department, over an invitation that needs the first one. */
+  onCreateDepartment?: () => void;
 }) {
   const { t, locale } = useTranslation();
   const { user } = useAuth();
@@ -163,22 +176,23 @@ export function InvitationManagement({
   const [expanded, setExpanded] = useState<string | null>(null);
   const [oneTimeLink, setOneTimeLink] = useState<string | null>(null);
 
-  const { data: members = [] } = useQuery({
+  const membersQuery = useQuery({
     queryKey: ['ws-members', workspaceId],
     queryFn: async () => {
-      const { members: rows } = await api<{ members: any[] }>(`/api/workspace-members?workspaceId=${workspaceId}`);
+      const { members: rows } = await api<{ members: Array<{ user_id: string; role: string }> }>(`/api/workspace-members?workspaceId=${workspaceId}`);
       return rows;
     },
     enabled: !!workspaceId,
   });
+  const members = membersQuery.data;
 
   const myRole = useMemo(
-    () => members.find((m: any) => m.user_id === user?.id)?.role as string | undefined,
+    () => members?.find((m) => m.user_id === user?.id)?.role,
     [members, user?.id],
   );
   const canManage = myRole === 'owner' || myRole === 'admin';
 
-  const { data: invitations = [], isLoading, isError } = useQuery({
+  const { data: invitations, isError, refetch } = useQuery({
     queryKey: ['ws-invitations', workspaceId],
     queryFn: async () => {
       const { invitations: rows } = await api<{ invitations: InvitationRow[] }>(
@@ -192,9 +206,13 @@ export function InvitationManagement({
   // Both settings pages show the complete invitation ledger. Previously each
   // page silently hid invitations created from the other page, making a
   // successfully-created customer-facing invitation look lost on Staff Access.
-  const scoped = invitations;
+  const scoped = invitations ?? [];
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ['ws-invitations', workspaceId] });
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ['ws-invitations', workspaceId] });
+    // The open row's deliveries change with a resend or an edit too.
+    qc.invalidateQueries({ queryKey: ['ws-invitation-detail'] });
+  };
   const fail = (e: unknown) => toast.error(t(invitationErrorKey(e)));
 
   const resend = useMutation({
@@ -216,6 +234,11 @@ export function InvitationManagement({
       const out = await api<{ manualLink: string }>(`/api/workspace-invitations/${inv.id}/rotate-link`, {
         method: 'POST',
         body: JSON.stringify({ requestId: requestIds.get(key) }),
+      }).catch((e: unknown) => {
+        // Rotated, but its answer was lost: the link is shown only once, so
+        // the next press is a new rotation, not a retry of this one.
+        if (invitationErrorCode(e) === 'OPERATION_COMMITTED_LINK_NOT_REPLAYABLE') requestIds.reset(key);
+        throw e;
       });
       requestIds.reset(key);
       return out.manualLink;
@@ -273,6 +296,22 @@ export function InvitationManagement({
     else toast.error(t('invitations.toastCopyFailed'));
   };
 
+  // Who may manage is known from the members only: a list that could not be read is no refusal.
+  if (!members && httpStatusOf(membersQuery.error) !== 403) {
+    return (
+      <Card className="border-border/60">
+        <ReadPending
+          query={membersQuery}
+          skeleton={(
+            <div className="p-8 text-center" role="status" aria-label={t('common.loading')}>
+              <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+            </div>
+          )}
+        />
+      </Card>
+    );
+  }
+
   if (!canManage) {
     return (
       <Card className="border-border/60 p-6" data-testid="invitations-forbidden">
@@ -306,12 +345,16 @@ export function InvitationManagement({
         </Button>
       </div>
 
-      {isLoading ? (
-        <div className="p-8 text-center" role="status" aria-label={t('invitations.loading')}>
-          <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
-        </div>
-      ) : isError ? (
-        <p className="p-8 text-center text-sm text-destructive">{t('invitations.errors.INTERNAL_ERROR')}</p>
+      {!invitations ? (
+        <ReadPending
+          query={{ isError, refetch }}
+          title={t('invitations.errors.INTERNAL_ERROR')}
+          skeleton={(
+            <div className="p-8 text-center" role="status" aria-label={t('invitations.loading')}>
+              <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+            </div>
+          )}
+        />
       ) : scoped.length === 0 ? (
         <div className="py-12 text-center" data-testid="invitations-empty">
           <Mail className="mx-auto mb-3 h-8 w-8 text-muted-foreground/50" />
@@ -347,8 +390,8 @@ export function InvitationManagement({
                 </div>
 
                 <div className="hidden text-xs text-muted-foreground md:block">
-                  {inv.expires_at
-                    ? `${t('invitations.expiresAt')}: ${new Date(inv.expires_at).toLocaleDateString(locale)}`
+                  {invitationEnd(inv.expires_at)
+                    ? `${t('invitations.expiresAt')}: ${invitationEnd(inv.expires_at)!.toLocaleDateString(locale)}`
                     : t('invitations.noExpiry')}
                 </div>
 
@@ -363,7 +406,8 @@ export function InvitationManagement({
                   {expanded === inv.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
                 </Button>
 
-                <DropdownMenu>
+                {/* As the database rules: another admin's invitation is the owner's to manage. */}
+                {(myRole === 'owner' || inv.role !== 'admin') && <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
@@ -412,7 +456,7 @@ export function InvitationManagement({
                     </DropdownMenuItem>
 
                   </DropdownMenuContent>
-                </DropdownMenu>
+                </DropdownMenu>}
               </div>
 
               {expanded === inv.id && (
@@ -428,9 +472,11 @@ export function InvitationManagement({
           workspaceId={workspaceId}
           mode={mode}
           invitation={editing}
+          grantsAdmin={myRole !== 'admin'}
           onClose={() => { setShowForm(false); setEditing(null); }}
           onCreated={(link) => { setOneTimeLink(link); invalidate(); }}
           onEdited={() => invalidate()}
+          onCreateDepartment={onCreateDepartment}
         />
       )}
 
@@ -516,15 +562,14 @@ function StatusBadge({ status, archived }: { status: string; archived: boolean }
 
 function InvitationDetail({ invitationId, invitation }: { invitationId: string; invitation: InvitationRow }) {
   const { t, locale } = useTranslation();
-  const { data, isLoading } = useQuery({
-    queryKey: ['ws-invitation-detail', invitationId],
-    queryFn: () => api<{ invitation: any; deliveries: DeliveryRow[]; departmentIds: string[] }>(
-      `/api/workspace-invitations/${invitationId}`,
-    ),
+  const { data, isError, refetch } = useQuery({
+    queryKey: invitationDetailKey(invitationId),
+    queryFn: () => readInvitationDetail(invitationId),
   });
 
-  if (isLoading) {
-    return (
+  // The departments and the deliveries come with this read: neither is "none" before it.
+  if (!data) {
+    return isError ? <LoadFailed title={t('common.loadFailed')} onRetry={refetch} /> : (
       <div className="mt-3 rounded-md border border-border/60 p-3 text-xs text-muted-foreground">
         {t('invitations.loading')}
       </div>
@@ -535,7 +580,7 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
   const latest = (channel: string) => deliveries.find((d) => d.channel === channel);
   const email = latest('email');
   const sms = latest('sms');
-  const failures = deliveries.filter((d) => d.status === 'failed');
+  const failures = failedDeliveries(deliveries);
 
   return (
     <div className="mt-3 grid gap-3 rounded-md border border-border/60 bg-muted/20 p-3 text-xs sm:grid-cols-2"
@@ -562,19 +607,17 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
       />
       <DetailRow
         label={t('invitations.fieldExpiry')}
-        value={invitation.expires_at
-          ? new Date(invitation.expires_at).toLocaleString(locale)
-          : t('invitations.noExpiry')}
+        value={invitationEnd(invitation.expires_at)?.toLocaleString(locale) ?? t('invitations.noExpiry')}
       />
       <DetailRow
         label={t('invitations.fieldEmailStatus')}
         icon={<Mail className="h-3 w-3" />}
-        value={t(`invitations.delivery.${email?.status || 'none'}` as TranslationKey)}
+        value={t(deliveryStatusKey(email?.status))}
       />
       <DetailRow
         label={t('invitations.fieldSmsStatus')}
         icon={<MessageSquare className="h-3 w-3" />}
-        value={t(`invitations.delivery.${sms?.status || 'none'}` as TranslationKey)}
+        value={t(deliveryStatusKey(sms?.status))}
       />
       {invitation.job_title ? (
         <DetailRow label={t('invitations.fieldJobTitle')} value={invitation.job_title} />
@@ -592,7 +635,7 @@ function InvitationDetail({ invitationId, invitation }: { invitationId: string; 
             {failures.map((f) => (
               <li key={f.id}>
                 {t(`invitations.channel.${f.channel}` as TranslationKey)} ·{' '}
-                {t(`invitations.deliveryError.${f.error_code || 'UNKNOWN'}` as TranslationKey)}
+                {t(deliveryErrorKey(f.channel, f.error_code))}
                 {f.attempt_number ? ` · ${t('invitations.attempt', { n: String(f.attempt_number) })}` : ''}
               </li>
             ))}
@@ -667,21 +710,34 @@ function RevokeDialog({ invitation, pending, onCancel, onConfirm }: {
 
 /* ─────────────────────────── create / edit form ────────────────────────── */
 
+/** The expiry choice that leaves an invitation's end as it is. */
+const KEEP_EXPIRY = 'keep';
+
 export function InvitationFormDialog({
-  workspaceId, mode, invitation, onClose, onCreated, onEdited,
+  workspaceId, mode: pageMode, invitation, grantsAdmin = true, onClose, onCreated, onEdited, onCreateDepartment,
 }: {
   workspaceId: string;
+  /** The page's kind of member: what a new invitation is for. */
   mode: InvitationMode;
+  /** Only the owner invites admins; the server refuses it to an admin. */
+  grantsAdmin?: boolean;
   invitation: InvitationRow | null;
   onClose: () => void;
   onCreated: (manualLink: string) => void;
   onEdited: () => void;
+  onCreateDepartment?: () => void;
 }) {
   const { t, locale } = useTranslation();
   const requestIds = useRequestIdBook();
   const isEdit = !!invitation;
+  // Both pages list every invitation: an edit keeps the kind it was made for.
+  const mode: InvitationMode = invitation
+    ? (invitation.member_type === 'staff' ? 'staff' : 'customer_facing')
+    : pageMode;
 
-  const roles = mode === 'staff' ? STAFF_INVITE_ROLES : CUSTOMER_FACING_INVITE_ROLES;
+  const roles = mode === 'staff'
+    ? STAFF_INVITE_ROLES.filter((r) => grantsAdmin || r !== 'admin' || invitation?.role === r)
+    : CUSTOMER_FACING_INVITE_ROLES;
 
   const [firstName, setFirstName] = useState(invitation?.first_name ?? '');
   const [lastName, setLastName] = useState(invitation?.last_name ?? '');
@@ -693,15 +749,30 @@ export function InvitationFormDialog({
   // containers are still in circulation. The explicit "no expiry" choice is
   // supported by the current server contract, but must never be submitted
   // accidentally merely by opening the form against an older container.
-  const [expiresInDays, setExpiresInDays] = useState('7');
-  const [departmentIds, setDepartmentIds] = useState<string[]>([]);
+  // An edit starts from the invitation's own end, sent only when changed.
+  const [expiresInDays, setExpiresInDays] = useState(isEdit ? KEEP_EXPIRY : '7');
+  const [pickedDepartments, setPickedDepartments] = useState<string[] | null>(null);
   const [touched, setTouched] = useState(false);
 
-  const { data: departments = [] } = useQuery({
+  const departmentList = useQuery({
     queryKey: ['ws-departments-list', workspaceId],
     queryFn: () => listDepartments(workspaceId),
     enabled: mode === 'customer_facing',
   });
+  const departments = departmentList.data ?? [];
+
+  // An edit starts from the invitation's departments, so it waits for them:
+  // what is saved replaces all of them. Read each time the form opens, never
+  // the copy an open row keeps.
+  const detail = useQuery({
+    queryKey: [...invitationDetailKey(invitation?.id ?? ''), 'edit'],
+    queryFn: () => readInvitationDetail(invitation!.id),
+    gcTime: 0,
+    enabled: isEdit && mode === 'customer_facing',
+  });
+  const departmentIds = pickedDepartments ?? detail.data?.departmentIds ?? [];
+  const departmentsUnread = isEdit && mode === 'customer_facing' && !detail.data;
+  const unreadError = (departmentsUnread && detail.error) || (!departmentList.data && departmentList.error);
 
   const errors = {
     firstName: firstName.trim() ? '' : 'invitations.validationFirstName',
@@ -729,7 +800,7 @@ export function InvitationFormDialog({
       // rejecting the former numeric 0 while the new server preserves it as a
       // non-expiring invitation.
       if (expiresInDays === '0') payload.neverExpires = true;
-      else payload.expiresInDays = Number(expiresInDays);
+      else if (expiresInDays !== KEEP_EXPIRY) payload.expiresInDays = Number(expiresInDays);
       // Omit empty optional values rather than serializing them as null. This
       // is accepted by both the original and current invitation API schemas.
       if (jobTitle.trim()) payload.jobTitle = jobTitle.trim();
@@ -764,6 +835,9 @@ export function InvitationFormDialog({
       toast.error(t(invitationErrorKey(e)), {
         description: fields?.length ? fields.join(', ') : undefined,
       });
+      // Created, but its answer was lost: the invitation is in the list, where
+      // its link is rotated.
+      if (invitationErrorCode(e) === 'OPERATION_COMMITTED_LINK_NOT_REPLAYABLE') { onEdited(); onClose(); }
     },
 
   });
@@ -852,15 +926,35 @@ export function InvitationFormDialog({
               <Label className="text-xs">{t('invitations.fieldDepartments')}</Label>
               <div className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border/60 p-2"
                    data-testid="invitation-departments">
-                {departments.length === 0 ? (
-                  <p className="p-2 text-xs text-muted-foreground">{t('invitations.noDepartmentsHint')}</p>
-                ) : departments.map((d: any) => (
+                {departmentsUnread || !departmentList.data ? (
+                  unreadError ? (
+                    <div className="flex items-center justify-between gap-2 p-2 text-xs text-destructive" role="alert">
+                      <span>{t(invitationErrorKey(unreadError))}</span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => { void (detail.isError ? detail : departmentList).refetch(); }}>
+                        {t('common.retry')}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="p-2 text-center" role="status" aria-label={t('common.loading')}>
+                      <Loader2 className="mx-auto h-4 w-4 animate-spin text-muted-foreground" />
+                    </div>
+                  )
+                ) : departments.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2">
+                    <p className="text-xs text-muted-foreground">{t('invitations.noDepartmentsHint')}</p>
+                    {onCreateDepartment && (
+                      <Button type="button" variant="outline" size="sm" onClick={onCreateDepartment}>
+                        {t('teamDept.dlgNewDept')}
+                      </Button>
+                    )}
+                  </div>
+                ) : departments.map((d) => (
                   <label key={d.id} className="flex items-center gap-2 rounded p-1.5 text-xs hover:bg-muted/40">
                     <Checkbox
                       checked={departmentIds.includes(d.id)}
                       aria-label={d.name}
-                      onCheckedChange={(checked) => setDepartmentIds((cur) =>
-                        checked ? [...cur, d.id] : cur.filter((id) => id !== d.id))}
+                      onCheckedChange={(checked) => setPickedDepartments(
+                        checked ? [...departmentIds, d.id] : departmentIds.filter((id) => id !== d.id))}
                     />
                     <span>{d.name}</span>
                   </label>
@@ -898,6 +992,13 @@ export function InvitationFormDialog({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
+                {invitation && (
+                  <SelectItem value={KEEP_EXPIRY}>
+                    {t('invitations.expiryKeep', {
+                      current: invitationEnd(invitation.expires_at)?.toLocaleDateString(locale) ?? t('invitations.noExpiry'),
+                    })}
+                  </SelectItem>
+                )}
                 <SelectItem value="0">{t('invitations.expiryUnlimited')}</SelectItem>
                 {['1', '3', '7', '14', '30'].map((d) => (
                   <SelectItem key={d} value={d}>{t('invitations.expiryDays', { days: d })}</SelectItem>
@@ -911,7 +1012,7 @@ export function InvitationFormDialog({
           <Button variant="ghost" onClick={onClose}>{t('invitations.cancel')}</Button>
           <Button
             data-testid="invitation-submit"
-            disabled={submit.isPending}
+            disabled={submit.isPending || departmentsUnread}
             onClick={() => {
               setTouched(true);
               if (hasErrors) return;

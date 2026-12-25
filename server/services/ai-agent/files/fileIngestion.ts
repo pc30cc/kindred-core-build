@@ -17,8 +17,10 @@ import {
 } from '../../storage/index.js';
 import { aiAgentFileKey } from '../../storage/keys.js';
 import { chunkText } from '../knowledgeIndex/chunker.js';
-import { indexSource, getEmbedderForWorkspace } from '../knowledgeIndex/indexer.js';
+import { indexSource, getEmbedderForWorkspace, type IndexSourceResult } from '../knowledgeIndex/indexer.js';
+import { enqueueKnowledgeBaseCatchup } from '../knowledgeIndex/kbEvents.js';
 import { resolveAiAgentDataLimits } from '../limits.js';
+import { ANSWERING_SOURCE_STATUSES } from '../sourcePolicy.js';
 import { checkStorageUpload } from '../../billing/planStops.js';
 import {
   parseAiFile, isSupportedMime, parserFor, ParseError, type ParseResult,
@@ -27,6 +29,8 @@ import {
   enqueueSourceSyncJob, cancelSourceSyncJob,
 } from '../sourceJobs.js';
 import { errorMessage } from '../../../lib/errorMessage.js';
+import { cutText } from '../../../../shared/cutText.js';
+import { underPlanLimit } from '../../../../shared/planLimits.js';
 
 const HARD_FILE_CAP_MB = 50;
 /**
@@ -69,6 +73,11 @@ export interface IngestResult {
   page_count?: number;
 }
 
+/** What ai_file_source_create (migration 387) answers. */
+type FileSourceCreation =
+  | { verdict: 'created'; source: AiDataSourceRow & { id: string } }
+  | { verdict: 'limit_reached'; used: number; max: number };
+
 export interface QueuedIngestResult {
   source: AiDataSourceRow;
   jobId: string;
@@ -79,6 +88,8 @@ export class IngestError extends Error {
   code: string;
   status: number;
   details?: unknown;
+  /** The same work may succeed when it is done again: its job is queued again. */
+  retryable = false;
   constructor(code: string, status = 400, message?: string, details?: unknown) {
     super(message || code);
     this.code = code;
@@ -87,33 +98,43 @@ export class IngestError extends Error {
   }
 }
 
+/** A row that could not be read or written says nothing about the file: the same work is done again. */
+function notAnswered(error: { message?: string }): IngestError {
+  const e = new IngestError('sync_interrupted', 503, error.message);
+  e.retryable = true;
+  return e;
+}
+
 /**
  * Race-safe guard. Throws IngestError with one of:
  *   source_deleted | source_paused | source_not_found | not_a_file_source |
  *   workspace_mismatch | job_cancelled
- * Caller must treat these as cancellation, not failure.
+ * Caller must treat these as cancellation, not failure. A row that cannot be
+ * read is neither: `sync_interrupted`, tried again.
  */
 export async function assertFileIngestStillAllowed(
   config: ServerConfig,
   args: { workspaceId: string; sourceId: string; jobId: string; workerId?: string; phase: string },
 ): Promise<void> {
   const sb = getServiceClient(config);
-  const { data: source } = await sb
+  const { data: source, error: sourceError } = await sb
     .from('ai_data_sources')
     .select('id, source_type, workspace_id, status')
     .eq('id', args.sourceId)
     .maybeSingle();
+  if (sourceError) throw notAnswered(sourceError);
   if (!source) throw new IngestError('source_not_found', 404);
   if (source.source_type !== 'file') throw new IngestError('not_a_file_source', 400);
   if (source.workspace_id !== args.workspaceId) throw new IngestError('workspace_mismatch', 400);
   if (source.status === 'deleted') throw new IngestError('source_deleted', 400, `phase=${args.phase}`);
   if (source.status === 'paused') throw new IngestError('source_paused', 400, `phase=${args.phase}`);
 
-  const { data: job } = await sb
+  const { data: job, error: jobError } = await sb
     .from('ai_source_sync_jobs')
     .select('id, status, job_type, locked_by')
     .eq('id', args.jobId)
     .maybeSingle();
+  if (jobError) throw notAnswered(jobError);
   if (!job) throw new IngestError('job_cancelled', 400, `phase=${args.phase}`);
   if (job.job_type !== 'file_ingest') throw new IngestError('job_cancelled', 400, 'wrong_job_type');
   if (job.status !== 'running') throw new IngestError('job_cancelled', 400, `phase=${args.phase}:status=${job.status}`);
@@ -161,13 +182,37 @@ export async function logFileEvent(
 }
 
 /**
- * Race-safe terminal failure updater. Only writes status='failed' if the
- * source is STILL in 'syncing'. If admin paused/deleted in the meantime, we
- * preserve that terminal status and surface a cancellation IngestError so the
- * worker wrapper cancels (not fails) the job.
+ * What the chunks of a file become when its ingest stops: they follow a
+ * deleted or a paused file; a file that was never indexed keeps none; one
+ * that was keeps answering from what it has (null: left as they are).
+ */
+function chunkStatusAfterStop(
+  source: { status?: string | null; last_synced_at?: string | null } | null,
+): 'deleted' | 'stale' | null {
+  if (source?.status === 'deleted') return 'deleted';
+  if (!source || source.status === 'paused') return 'stale';
+  return source.last_synced_at ? null : 'deleted';
+}
+
+async function retireFileChunks(
+  sb: ReturnType<typeof getServiceClient>, workspaceId: string, sourceId: string, status: 'deleted' | 'stale' | null,
+): Promise<void> {
+  if (!status) return;
+  const chunks = sb.from('ai_knowledge_chunks')
+    .update({ status })
+    .eq('workspace_id', workspaceId).eq('source_type', 'file').eq('source_id', sourceId);
+  await (status === 'stale' ? chunks.eq('status', 'active') : chunks.neq('status', 'deleted'));
+}
+
+/**
+ * Race-safe terminal failure updater. Only writes if the source is STILL in
+ * 'syncing'. If admin paused/deleted in the meantime, we preserve that
+ * terminal status and surface a cancellation IngestError so the worker
+ * wrapper cancels (not fails) the job.
  *
- * Always deactivates any chunks belonging to this file source on failure
- * (default chunkStatusOnFailure='deleted') so retrieval stays fail-closed.
+ * A file that was indexed before goes back to 'active' with last_error and
+ * keeps its chunks: they are the same stored file's. One that never was is
+ * 'failed' and keeps none.
  */
 async function markFileSourceFailedIfStillSyncing(
   config: ServerConfig,
@@ -176,16 +221,16 @@ async function markFileSourceFailedIfStillSyncing(
     sourceId: string;
     errorCode: string;
     metadataPatch?: Record<string, unknown>;
-    chunkStatusOnFailure?: 'deleted' | 'stale';
   },
 ): Promise<void> {
   const sb = getServiceClient(config);
-  const { data: cur } = await sb
+  const { data: cur, error: curError } = await sb
     .from('ai_data_sources')
-    .select('id, source_type, workspace_id, status, metadata')
+    .select('id, source_type, workspace_id, status, metadata, last_synced_at')
     .eq('id', args.sourceId)
     .eq('workspace_id', args.workspaceId)
     .maybeSingle();
+  if (curError) throw notAnswered(curError);
   if (!cur) throw new IngestError('source_not_found', 404);
   if (cur.source_type !== 'file') throw new IngestError('not_a_file_source', 400);
   const status = cur.status as string;
@@ -196,49 +241,34 @@ async function markFileSourceFailedIfStillSyncing(
   const baseMeta = (cur.metadata as Record<string, unknown>) || {};
   const merged = { ...baseMeta, ...(args.metadataPatch || {}), job_status: 'failed' };
   // Conditional update: still must be 'syncing' at write time.
-  const { data: updated } = await sb
+  const { data: updated, error: updateError } = await sb
     .from('ai_data_sources')
-    .update({ status: 'failed', last_error: args.errorCode, metadata: merged })
+    .update({ status: cur.last_synced_at ? 'active' : 'failed', last_error: args.errorCode, metadata: merged })
     .eq('id', args.sourceId)
     .eq('workspace_id', args.workspaceId)
     .eq('source_type', 'file')
     .eq('status', 'syncing')
     .select('id')
     .maybeSingle();
+  if (updateError) throw notAnswered(updateError);
   if (!updated) {
     // Lost the race between read and write.
-    const { data: re } = await sb
+    const { data: re, error: reError } = await sb
       .from('ai_data_sources').select('status').eq('id', args.sourceId).maybeSingle();
+    if (reError) throw notAnswered(reError);
     const s = re?.status as string | undefined;
     if (s === 'deleted') throw new IngestError('source_deleted', 400, args.errorCode);
     if (s === 'paused')  throw new IngestError('source_paused', 400, args.errorCode);
     throw new IngestError('job_cancelled', 400, `status=${s || 'unknown'}`);
   }
 
-  const chunkStatus = args.chunkStatusOnFailure || 'deleted';
-  await sb.from('ai_knowledge_chunks')
-    .update({ status: chunkStatus })
-    .eq('workspace_id', args.workspaceId)
-    .eq('source_type', 'file')
-    .eq('source_id', args.sourceId)
-    .neq('status', 'deleted');
-}
-
-export async function countActiveFileSources(
-  config: ServerConfig, workspaceId: string,
-): Promise<number> {
-  const sb = getServiceClient(config);
-  const { count } = await sb
-    .from('ai_data_sources')
-    .select('id', { count: 'exact', head: true })
-    .eq('workspace_id', workspaceId)
-    .eq('source_type', 'file')
-    .neq('status', 'deleted');
-  return count || 0;
+  await retireFileChunks(sb, args.workspaceId, args.sourceId, chunkStatusAfterStop(cur));
 }
 
 export interface ResolvedFileLimits {
   maxFiles: number;
+  /** The plan does not limit the number of files. */
+  maxFilesUnlimited: boolean;
   maxFileSizeMB: number;
   effectiveMaxFileSizeMB: number;
   storageProvider: string | null;
@@ -251,14 +281,15 @@ export interface ResolvedFileLimits {
 export async function resolveFileLimits(
   config: ServerConfig, workspaceId: string,
 ): Promise<ResolvedFileLimits> {
-  const { limits } = await resolveAiAgentDataLimits(config, workspaceId);
+  const { limits, unlimited } = await resolveAiAgentDataLimits(config, workspaceId);
   const storage = await resolveStorageConfig(config, workspaceId);
   const providerCap = storage?.maxFileSizeMB || HARD_FILE_CAP_MB;
-  const maxFileSizeMB = Math.min(limits.ai_kb_file_size_mb, providerCap, HARD_FILE_CAP_MB);
+  const maxFileSizeMB = underPlanLimit(Math.min(providerCap, HARD_FILE_CAP_MB), limits.ai_kb_file_size_mb);
   const effectiveMaxFileSizeMB = Math.min(maxFileSizeMB, JSON_TRANSPORT_MAX_FILE_MB);
   const readiness = checkStorageReadiness(storage);
   return {
     maxFiles: limits.ai_kb_file_count,
+    maxFilesUnlimited: unlimited.includes('ai_kb_file_count'),
     maxFileSizeMB,
     effectiveMaxFileSizeMB,
     storageProvider: storage?.provider || null,
@@ -354,44 +385,36 @@ export async function queueAiFileIngest(
       maxMB: limits.effectiveMaxFileSizeMB, actualMB: Math.round(sizeMB * 100) / 100,
     });
   }
-  if (!opts.bypassPlanLimits) {
-    const used = await countActiveFileSources(config, workspaceId);
-    if (used >= limits.maxFiles) {
-      throw new IngestError('file_count_limit_reached', 403, undefined, { used, limit: limits.maxFiles });
-    }
-  }
 
   const sb = getServiceClient(config);
   const safeName = safeFileName(fileName);
   const sha = sha256Hex(buffer);
 
-  // 1. Insert ai_data_sources (status='syncing'; ai_data_sources CHECK forbids 'queued').
-  const { data: source, error: insErr } = await sb
-    .from('ai_data_sources').insert({
-      workspace_id: workspaceId,
-      source_type: 'file',
-      name: fileName.slice(0, 240),
-      base_url: null,
-      status: 'syncing',
-      include_rules: [],
-      exclude_rules: [],
-      crawl_depth: 1,
-      max_pages: 1,
-      refresh_interval: 'manual',
-      metadata: {
-        original_file_name: fileName,
-        safe_file_name: safeName,
-        mime_type: mimeType,
-        size_bytes: buffer.length,
-        sha256: sha,
-        parser,
-        uploaded_by: userId,
-        uploaded_at: new Date().toISOString(),
-        storage_provider: limits.storageProvider,
-        job_status: 'queued',
-      },
-    }).select('*').single();
-  if (insErr || !source) throw new IngestError('source_create_failed', 500, insErr?.message);
+  // 1. The source's row (status 'syncing'), written with the plan's file count
+  // under one lock (migration 387): files sent together do not pass it.
+  const { data: added, error: insErr } = await sb.rpc('ai_file_source_create', {
+    p_workspace_id: workspaceId,
+    p_name: cutText(fileName, 240),
+    p_metadata: {
+      original_file_name: fileName,
+      safe_file_name: safeName,
+      mime_type: mimeType,
+      size_bytes: buffer.length,
+      sha256: sha,
+      parser,
+      uploaded_by: userId,
+      uploaded_at: new Date().toISOString(),
+      storage_provider: limits.storageProvider,
+      job_status: 'queued',
+    },
+    p_max_files: opts.bypassPlanLimits ? null : limits.maxFiles,
+  });
+  const creation = added as FileSourceCreation | null;
+  if (creation?.verdict === 'limit_reached') {
+    throw new IngestError('file_count_limit_reached', 403, undefined, { used: creation.used, limit: creation.max });
+  }
+  if (insErr || !creation) throw new IngestError('source_create_failed', 500, insErr?.message);
+  const source = creation.source;
 
   await logFileEvent(config, {
     workspaceId, sourceId: source.id, status: 'file_upload_received',
@@ -456,17 +479,22 @@ export async function runFileIngestJob(
 ): Promise<IngestResult> {
   const sb = getServiceClient(config);
   await assertFileIngestStillAllowed(config, { ...args, phase: 'pre_download' });
-  const { data: source } = await sb.from('ai_data_sources').select('*').eq('id', args.sourceId).maybeSingle();
+  const { data: source, error: sourceError } = await sb.from('ai_data_sources').select('*').eq('id', args.sourceId).maybeSingle();
+  if (sourceError) throw notAnswered(sourceError);
   if (!source) throw new IngestError('source_not_found', 404);
 
   const meta: FileSourceMeta = (source.metadata as FileSourceMeta | null) || {};
   const storagePath: string | undefined = meta.storage_path;
   if (!storagePath) throw new IngestError('storage_path_missing', 400);
 
-  await sb.from('ai_data_sources').update({
-    status: 'syncing', last_error: null,
+  // last_error stays until the file is indexed: a cancel must find it as it was.
+  const { data: begun, error: beginError } = await sb.from('ai_data_sources').update({
+    status: 'syncing',
     metadata: { ...meta, job_status: 'running', ingestion_job_id: args.jobId },
-  }).eq('id', args.sourceId);
+  }).eq('id', args.sourceId).in('status', [...ANSWERING_SOURCE_STATUSES]).select('id').maybeSingle();
+  if (beginError) throw notAnswered(beginError);
+  // Paused or deleted since it was read: says which.
+  if (!begun) await assertFileIngestStillAllowed(config, { ...args, phase: 'start' });
   await logFileEvent(config, {
     workspaceId: args.workspaceId, sourceId: args.sourceId,
     status: 'file_job_started', message: 'Worker started',
@@ -486,7 +514,6 @@ export async function runFileIngestJob(
       sourceId: args.sourceId,
       errorCode: code,
       metadataPatch: { download_error: dl.error || 'unknown' },
-      chunkStatusOnFailure: 'deleted',
     });
     await logFileEvent(config, {
       workspaceId: args.workspaceId, sourceId: args.sourceId,
@@ -550,7 +577,8 @@ export async function queueReindexAiFile(
   config: ServerConfig, sourceId: string, userId: string | null,
 ): Promise<QueuedIngestResult> {
   const sb = getServiceClient(config);
-  const { data: source } = await sb.from('ai_data_sources').select('*').eq('id', sourceId).maybeSingle();
+  const { data: source, error: sourceError } = await sb.from('ai_data_sources').select('*').eq('id', sourceId).maybeSingle();
+  if (sourceError) throw notAnswered(sourceError);
   if (!source) throw new IngestError('not_found', 404);
   if (source.source_type !== 'file') throw new IngestError('not_a_file_source', 400);
   if (source.status === 'deleted') throw new IngestError('source_deleted', 400);
@@ -562,7 +590,7 @@ export async function queueReindexAiFile(
     createdBy: userId, metadata: { trigger: 'reindex' },
   });
   await sb.from('ai_data_sources').update({
-    status: 'syncing', last_error: null,
+    status: 'syncing',
     metadata: { ...meta, ingestion_job_id: job.id, job_status: 'queued' },
   }).eq('id', sourceId);
   await logFileEvent(config, {
@@ -627,7 +655,6 @@ async function finalizeIndex(
         parse_error: code,
         parse_error_message: errorMessage(e) || null,
       },
-      chunkStatusOnFailure: 'deleted',
     });
     throw new IngestError(code, 422, errorMessage(e) || code);
   }
@@ -642,8 +669,9 @@ async function finalizeIndex(
   // Chunk + index.
   const chunks = chunkText(parsed.text);
   const embedder = await getEmbedderForWorkspace(config, workspaceId);
+  let indexed: IndexSourceResult | null = null;
   try {
-    await indexSource(config, {
+    indexed = await indexSource(config, {
       workspaceId,
       sourceType: 'file',
       sourceId,
@@ -660,14 +688,17 @@ async function finalizeIndex(
         parser: parsed.parser,
       },
     }, embedder);
+    // A chunk that could not be read, written or retired is answered, not thrown.
+    if (!indexed.ok) throw new Error(indexed.errorCode || 'index_failed');
   } catch (e) {
     // Race-safe: only mark failed if still 'syncing'.
     await markFileSourceFailedIfStillSyncing(config, {
       workspaceId, sourceId, errorCode: 'index_failed',
       metadataPatch: { ...baseMeta, index_error: errorMessage(e) || 'unknown' },
-      chunkStatusOnFailure: 'deleted',
     });
-    throw new IngestError('index_failed', 500, errorMessage(e));
+    const failed = new IngestError('index_failed', 500, errorMessage(e));
+    failed.retryable = !!indexed?.retryable;
+    throw failed;
   }
 
   // Race-safe: final guard before flipping source/chunks active.
@@ -677,14 +708,11 @@ async function finalizeIndex(
         workspaceId, sourceId, jobId: guard.jobId, workerId: guard.workerId, phase: 'pre_finalize',
       });
     } catch (e) {
-      // Source paused/deleted between index and finalize: do NOT activate.
-      // Fail-closed: mark new chunks stale (paused) or deleted (deleted).
-      const { data: cur } = await sb.from('ai_data_sources').select('status').eq('id', sourceId).maybeSingle();
-      const targetChunkStatus = cur?.status === 'deleted' ? 'deleted' : 'stale';
-      await sb.from('ai_knowledge_chunks')
-        .update({ status: targetChunkStatus })
-        .eq('workspace_id', workspaceId).eq('source_type', 'file').eq('source_id', sourceId)
-        .eq('status', 'active');
+      // Source paused/deleted, or its job cancelled, between index and
+      // finalize: do NOT activate; the new chunks follow it.
+      const { data: cur, error: curError } = await sb.from('ai_data_sources').select('status, last_synced_at').eq('id', sourceId).maybeSingle();
+      // Unknown: they are left as they are.
+      if (!curError) await retireFileChunks(sb, workspaceId, sourceId, chunkStatusAfterStop(cur));
       await logFileEvent(config, {
         workspaceId, sourceId, status: 'file_ingest_finalization_aborted',
         message: e instanceof IngestError ? e.code : 'finalization_aborted',
@@ -748,18 +776,16 @@ async function finalizeIndex(
     .eq('workspace_id', workspaceId)
     .eq('source_type', 'file')
     .eq('status', 'syncing');
-  const { data: updated } = await updateQuery.select('*').maybeSingle();
+  const { data: updated, error: updateError } = await updateQuery.select('*').maybeSingle();
+  if (updateError) throw notAnswered(updateError);
 
   if (!updated) {
     // Race lost. Reload to learn the actual terminal status.
-    const { data: cur } = await sb
-      .from('ai_data_sources').select('status, metadata').eq('id', sourceId).maybeSingle();
+    const { data: cur, error: curError } = await sb
+      .from('ai_data_sources').select('status, last_synced_at').eq('id', sourceId).maybeSingle();
+    if (curError) throw notAnswered(curError);
     const curStatus = cur?.status as string | undefined;
-    const targetChunkStatus = curStatus === 'deleted' ? 'deleted' : 'stale';
-    await sb.from('ai_knowledge_chunks')
-      .update({ status: targetChunkStatus })
-      .eq('workspace_id', workspaceId).eq('source_type', 'file').eq('source_id', sourceId)
-      .eq('status', 'active');
+    await retireFileChunks(sb, workspaceId, sourceId, chunkStatusAfterStop(cur));
     const code = curStatus === 'deleted' ? 'source_deleted'
                : curStatus === 'paused'  ? 'source_paused'
                : 'job_cancelled';
@@ -770,6 +796,10 @@ async function finalizeIndex(
     });
     throw new IngestError(code, 400, `final_update_lost_race:${curStatus || 'unknown'}`);
   }
+
+  // What the provider or the AI credit left without a vector is embedded from
+  // the stored text by the worker's next pass; the file is not read again.
+  if (indexed.embeddingFailures > 0) await enqueueKnowledgeBaseCatchup(config, workspaceId);
 
   return {
     source: updated,
@@ -785,8 +815,9 @@ export async function deleteAiFile(
   config: ServerConfig, sourceId: string,
 ): Promise<{ chunks_deleted: number; storage_deleted: boolean; storage_error?: string }> {
   const sb = getServiceClient(config);
-  const { data: source } = await sb
+  const { data: source, error: sourceError } = await sb
     .from('ai_data_sources').select('*').eq('id', sourceId).maybeSingle();
+  if (sourceError) throw notAnswered(sourceError);
   if (!source) throw new IngestError('not_found', 404);
   if (source.source_type !== 'file') throw new IngestError('not_a_file_source', 400);
 
@@ -852,8 +883,9 @@ export async function deleteAiFile(
 
 export async function pauseAiFile(config: ServerConfig, sourceId: string): Promise<void> {
   const sb = getServiceClient(config);
-  const { data: source } = await sb
+  const { data: source, error: sourceError } = await sb
     .from('ai_data_sources').select('workspace_id, source_type').eq('id', sourceId).maybeSingle();
+  if (sourceError) throw notAnswered(sourceError);
   if (!source) throw new IngestError('not_found', 404);
   if (source.source_type !== 'file') throw new IngestError('not_a_file_source', 400);
   await sb.from('ai_data_sources').update({ status: 'paused' }).eq('id', sourceId);
@@ -872,17 +904,29 @@ export async function pauseAiFile(config: ServerConfig, sourceId: string): Promi
   });
 }
 
-/** Resume by re-queuing a file_ingest job (worker re-parses from stored original). */
+/**
+ * Resume by re-queuing a file_ingest job (worker re-parses from stored
+ * original). What the pause set aside answers again at once, and stays when
+ * the new ingest fails.
+ */
 export async function resumeAiFile(
   config: ServerConfig, sourceId: string, userId: string | null,
 ): Promise<QueuedIngestResult> {
   const sb = getServiceClient(config);
-  const { data: source } = await sb.from('ai_data_sources').select('*').eq('id', sourceId).maybeSingle();
+  const { data: source, error: sourceError } = await sb.from('ai_data_sources').select('*').eq('id', sourceId).maybeSingle();
+  if (sourceError) throw notAnswered(sourceError);
   if (!source) throw new IngestError('not_found', 404);
   if (source.source_type !== 'file') throw new IngestError('not_a_file_source', 400);
   if (source.status === 'deleted') throw new IngestError('source_deleted', 400);
   await logFileEvent(config, {
     workspaceId: source.workspace_id, sourceId, status: 'file_resumed', message: 'Source resumed',
   });
-  return queueReindexAiFile(config, sourceId, userId);
+  const queued = await queueReindexAiFile(config, sourceId, userId);
+  await sb.from('ai_knowledge_chunks')
+    .update({ status: 'active' })
+    .eq('workspace_id', source.workspace_id)
+    .eq('source_type', 'file')
+    .eq('source_id', sourceId)
+    .eq('status', 'stale');
+  return queued;
 }

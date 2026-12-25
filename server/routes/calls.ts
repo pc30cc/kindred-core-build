@@ -40,15 +40,16 @@ import {
   checkPlanMonthlyMinutesCeiling,
   planMinutesDenialBody,
 } from '../services/calls/monthlyMinutesLimit.js';
+import { CALL_PLAN_UNREADABLE_BODY, planCeilingStatus } from '../services/calls/planAnswers.js';
 import { resolveConversationSessionId } from '../services/visitors/networkProfile.js';
 import {
   getCallNetworkBundle,
   normalizeClientWsUrl,
 } from '../services/calls/rtcResolver.js';
-import { CallProviderNotReadyError, type CallProviderId } from '../services/calls/providers/types.js';
+import { CallProviderNotReadyError, type CallProviderId, type CreateRoomResult } from '../services/calls/providers/types.js';
 import { emitCallMetric } from '../services/calls/metrics.js';
 import { publishConversationEvent } from '../services/realtime/publish.js';
-import { markInCall, clearInCall } from '../services/calls/availability.js';
+import { markInCall, clearInCallOf } from '../services/calls/availability.js';
 import {
   CALL_ERROR_CODES,
   CALL_ERROR_HTTP_STATUS,
@@ -64,9 +65,19 @@ import { endCallSession, type EndCallReason } from '../services/calls/endSession
 import { buildTokenNetworkBundle, issueParticipantToken } from '../services/calls/participantToken.js';
 import { TEAM_CALL_ENTRY_SOURCE } from '../services/calls/teamCall.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
+import { authorizeInboxAccess } from '../lib/inboxAccess.js';
+import { callActionRefusal } from '../services/calls/permissions.js';
+import type { CallActionKey } from '../../shared/callPermissions.js';
 import { mustDb } from '../utils/mustDb.js';
 import { isMemberParticipantType, publicMemberName } from '../services/calls/operatorIdentity.js';
-import { LIVE_CALL_STATES, isTerminalCallState } from '../services/calls/callStateGuards.js';
+import {
+  RECORDING_RUNNING_STATES,
+  RecordingStartRefused,
+  claimRecordingStart,
+  isRecordingRunning,
+  recordingIdOf,
+} from '../services/calls/recordingStart.js';
+import { LIVE_CALL_STATES, closeQueueEntryOfEndedCall, isTerminalCallState } from '../services/calls/callStateGuards.js';
 import {
   OPERATOR_ROLES,
   canOperateCall,
@@ -101,16 +112,23 @@ function errMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-// ─── auth helper — delegates to the central first-party session helper ────
-async function requireWorkspaceMember(
-  req: Request,
+/**
+ * Whether the member may take a call action (services/calls/permissions.ts: the
+ * workspace's own setting for their role). A platform admin always may. False
+ * when the refusal has been written.
+ */
+async function mayTakeCallAction(
   res: Response,
-  _config: ServerConfig,
+  config: ServerConfig,
   workspaceId: string,
-): Promise<{ userId: string } | null> {
-  const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
-  if (!auth) return null;
-  return { userId: auth.userId };
+  member: { userId: string; isAdmin: boolean },
+  action: CallActionKey,
+): Promise<boolean> {
+  if (member.isAdmin) return true;
+  const refusal = await callActionRefusal(config, workspaceId, member.userId, action);
+  if (!refusal) return true;
+  res.status(refusal.status).json(refusal.body);
+  return false;
 }
 
 /**
@@ -173,7 +191,7 @@ async function loadSessionWithMembership(
       }
     }
   }
-  return { session, userId: auth.userId, sb };
+  return { session, userId: auth.userId, isAdmin: auth.isAdmin, sb };
 }
 
 /** A call that is over takes no token, accept or invite (it would come back, and bill again). */
@@ -210,6 +228,8 @@ function handleProviderError(res: Response, err: unknown) {
       ),
     );
   }
+  // The body did not parse: the caller's, not the provider's.
+  if (err instanceof z.ZodError) return res.status(400).json({ error: 'invalid_body' });
   console.error('[calls] provider error:', err instanceof Error ? err.message : err);
   return res.status(500).json({ error: 'internal_error' });
 }
@@ -235,27 +255,21 @@ async function emitVisitorIncomingEnvelope(
       .from('conversations')
       .select('visitor_session_id, contact_id')
       .eq('id', session.context_id)
+      .eq('workspace_id', session.workspace_id)
       .maybeSingle();
     if (conv?.visitor_session_id) {
       const { data: vs } = await sb
         .from('visitor_sessions')
         .select('visitor_id')
         .eq('id', conv.visitor_session_id)
+        .eq('workspace_id', session.workspace_id)
         .maybeSingle();
       if (vs?.visitor_id) visitorIdentity = 'visitor:' + vs.visitor_id;
     }
   } catch { /* fall through with conversation-based identity */ }
 
-  // Operator display name (best-effort; non-blocking).
-  let operatorName: string | null = null;
-  try {
-    const { data: prof } = await sb
-      .from('profiles')
-      .select('full_name')
-      .eq('id', inviterUserId)
-      .maybeSingle();
-    operatorName = (prof as { full_name: string | null } | null)?.full_name || null;
-  } catch { /* */ }
+  // The operator's name as a visitor may see it (best-effort).
+  const operatorName = (await publicMemberName(config, inviterUserId)) || null;
 
   // Mint a fresh visitor participant token.
   let visitorToken: { token: string; expiresAt: number } | null = null;
@@ -314,21 +328,39 @@ async function emitVisitorIncomingEnvelope(
 }
 
 // ─── POST /api/calls/create ───────────────────────────────────────────────
+// A call with a chat's visitor. One between members is a colleague call:
+// POST /api/team-calls, with its own plan feature and its minutes counted.
 const createSchema = z.object({
   workspace_id: z.string().uuid(),
   call_type: z.enum(['audio', 'video', 'screenshare', 'meeting']),
-  context_type: z.enum(['conversation', 'internal', 'verification']),
-  context_id: z.string().uuid().nullable().optional(),
+  context_type: z.literal('conversation'),
+  context_id: z.string().uuid(),
   recording_enabled: z.boolean().optional(),
   metadata: z.record(z.unknown()).optional(),
 });
+
+/** What only the server writes in a call's metadata: whose call it is, and the recording it runs. */
+const SERVER_CALL_METADATA_KEYS = ['workspace_id', 'call_session_id', 'call_type', 'recording_enabled', 'recording'];
+
+/** The caller's own metadata, without the keys the server speaks for. */
+function callerCallMetadata(metadata: Record<string, unknown> | undefined): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(metadata ?? {}).filter(([key]) => !SERVER_CALL_METADATA_KEYS.includes(key)),
+  );
+}
 
 callsRouter.post('/create', async (req, res) => {
   try {
     const body = createSchema.parse(req.body);
     const config: ServerConfig = (req as ReqWithConfig).serverConfig;
-    const auth = await requireWorkspaceMember(req, res, config, body.workspace_id);
+    // A chat's call is made by a role that answers chats, allowed to start
+    // this kind of call.
+    const auth = await authorizeInboxAccess(req, res, body.workspace_id);
     if (!auth) return;
+    if (!(await mayTakeCallAction(
+      res, config, body.workspace_id, auth,
+      body.call_type === 'video' ? 'can_start_video_call' : 'can_start_audio_call',
+    ))) return;
 
     const cp = await loadCallControlPlane(config);
     if (!cp.enabled) {
@@ -358,6 +390,7 @@ callsRouter.post('/create', async (req, res) => {
     const callTypeAllowed =
       body.call_type === 'video' ? eff.video_enabled : eff.voice_enabled;
     if (!callTypeAllowed) {
+      if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
       return res.status(403).json({
         error: 'plan_forbidden',
         capability: body.call_type === 'video' ? 'voice_video.video' : 'voice_video.voice',
@@ -373,7 +406,7 @@ callsRouter.post('/create', async (req, res) => {
     // half-created call_sessions row behind.
     const conc = await checkPlanConcurrencyCeiling(config, body.workspace_id);
     if (!conc.allowed) {
-      return res.status(conc.reason === 'plan_limit_reached' ? 429 : 403).json(planConcurrencyDenialBody(conc));
+      return res.status(planCeilingStatus(conc.reason)).json(planConcurrencyDenialBody(conc));
     }
 
     // Phase: max_call_minutes_per_month — Final Activation.
@@ -385,23 +418,29 @@ callsRouter.post('/create', async (req, res) => {
     // exclusively by the DB trigger tg_call_sessions_bill_minutes.
     const mins = await checkPlanMonthlyMinutesCeiling(config, body.workspace_id);
     if (!mins.allowed) {
-      return res.status(mins.reason === 'plan_limit_reached' ? 429 : 403).json(planMinutesDenialBody(mins));
+      return res.status(planCeilingStatus(mins.reason)).json(planMinutesDenialBody(mins));
     }
+
+    const sb = getServiceClient(config);
+    // The chat is this workspace's own: the call rings its visitor and
+    // leaves its lines in it.
+    const chat = await mustDb(
+      await sb.from('conversations').select('id').eq('id', body.context_id).eq('workspace_id', body.workspace_id).maybeSingle(),
+      'conversations.select:create',
+    );
+    if (!chat) return res.status(404).json({ error: 'conversation_not_found' });
 
     const { id: providerId, provider } = await resolveEffectiveCallProvider(
       config,
       body.workspace_id,
     );
 
-    const sb = getServiceClient(config);
+    const metadata = callerCallMetadata(body.metadata);
     // Canonical visitor-session link. Operator-initiated calls always start
     // from a conversation, so the exact session that produced that thread is
     // the same one Inbox/Visitors resolve — reuse that helper instead of
     // picking "the contact's newest session" here.
-    const visitorSessionId =
-      body.context_type === 'conversation' && body.context_id
-        ? await resolveConversationSessionId(config, body.workspace_id, body.context_id)
-        : null;
+    const visitorSessionId = await resolveConversationSessionId(config, body.workspace_id, body.context_id);
     // The plan ceiling again, race-free: counted and written under the
     // workspace's lock (migration 302), so two creations at limit − 1 do not
     // both pass the check above.
@@ -410,14 +449,15 @@ callsRouter.post('/create', async (req, res) => {
       provider: providerId,
       call_type: body.call_type,
       context_type: body.context_type,
-      context_id: body.context_id ?? null,
+      context_id: body.context_id,
       visitor_session_id: visitorSessionId,
       state: 'pending',
       initiated_by: auth.userId,
       initiated_by_type: 'operator',
       recording_enabled: recordingRequested,
-      recording_state: recordingRequested ? 'pending' : 'disabled',
-      metadata: body.metadata ?? {},
+      // Nothing is recorded until a start claims it (recording/start).
+      recording_state: 'disabled',
+      metadata,
     }, conc.limit);
     if (created.verdict === 'limit_reached') {
       return res.status(429).json(planConcurrencyDenialBody(planConcurrencyLimitReached(conc, created)));
@@ -427,19 +467,29 @@ callsRouter.post('/create', async (req, res) => {
     }
     const inserted = created.call;
 
-    const room = await provider.createRoom(config, {
-      workspaceId: body.workspace_id,
-      callSessionId: inserted.id,
-      callType: body.call_type,
-      maxParticipants: cp.max_participants,
-      recordingEnabled: recordingRequested,
-      metadata: body.metadata,
-    });
-
-    await sb
-      .from('call_sessions')
-      .update({ provider_room_id: room.providerRoomId })
-      .eq('id', inserted.id);
+    let room: CreateRoomResult;
+    try {
+      room = await provider.createRoom(config, {
+        workspaceId: body.workspace_id,
+        callSessionId: inserted.id,
+        callType: body.call_type,
+        maxParticipants: cp.max_participants,
+        recordingEnabled: recordingRequested,
+        metadata,
+      });
+      await mustDb(
+        await sb.from('call_sessions').update({ provider_room_id: room.providerRoomId }).eq('id', inserted.id),
+        'call_sessions.update:create.room',
+      );
+    } catch (roomErr) {
+      // Without a room of its own nobody can join the call: it is over, and
+      // no longer counts among the workspace's live calls.
+      await sb.from('call_sessions')
+        .update({ state: 'failed', ended_at: new Date().toISOString(), end_reason: 'failed', ended_by: 'system' })
+        .eq('id', inserted.id)
+        .in('state', LIVE_CALL_STATES as unknown as string[]);
+      throw roomErr;
+    }
 
     await recordEvent(sb, inserted.id, 'created', 'operator', auth.userId, {
       provider: providerId,
@@ -461,6 +511,7 @@ callsRouter.post('/create', async (req, res) => {
       state: inserted.state,
     });
   } catch (err) {
+    if (err instanceof z.ZodError) return handleProviderError(res, err);
     const reason = err?.message || 'unknown';
     try {
       const cfg: ServerConfig = (req as ReqWithConfig).serverConfig;
@@ -518,6 +569,7 @@ callsRouter.post('/:id/invite', async (req, res) => {
       const allowed =
         ctx.session.call_type === 'video' ? eff.video_enabled : eff.voice_enabled;
       if (!allowed) {
+        if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
         return res.status(403).json({
           error: 'plan_forbidden',
           capability:
@@ -605,9 +657,13 @@ callsRouter.post('/:id/reject', async (req, res) => {
     .maybeSingle();
   if (!rejected) return res.status(409).json({ error: 'call_not_active' });
   await recordEvent(ctx.sb, ctx.session.id, 'rejected', 'operator', ctx.userId);
+  // Nobody waits in the line for it any more, and nobody is in it.
+  const config = (req as unknown as ReqWithConfig).serverConfig;
+  await closeQueueEntryOfEndedCall(config, ctx.session.workspace_id, ctx.session.id);
+  void clearInCallOf(config, ctx.session.workspace_id, ctx.session.id);
   if (ctx.session.provider_room_id) {
     try {
-      await resolveCallProvider(ctx.session.provider).closeRoom((req as unknown as ReqWithConfig).serverConfig, ctx.session.provider_room_id);
+      await resolveCallProvider(ctx.session.provider).closeRoom(config, ctx.session.provider_room_id);
     } catch { /* best-effort */ }
   }
   res.json({ ok: true });
@@ -700,6 +756,7 @@ callsRouter.post('/:id/token', async (req, res) => {
     });
     res.status(answer.status).json(answer.body);
   } catch (err) {
+    if (err instanceof z.ZodError) return handleProviderError(res, err);
     try {
       emitCallMetric(config, {
         metric: 'call.token.failure',
@@ -729,7 +786,8 @@ callsRouter.get('/:id/state', async (req, res) => {
     }
     const { data: participants } = await ctx.sb
       .from('call_participants').select('*').eq('call_session_id', ctx.session.id);
-    res.json({ session: ctx.session, participants: participants ?? [], provider_state: providerState });
+    // `server_time`: a panel that comes back to the call counts from `connected_at` on its own clock.
+    res.json({ session: ctx.session, participants: participants ?? [], provider_state: providerState, server_time: new Date().toISOString() });
   } catch (err) {
     return handleProviderError(res, err);
   }
@@ -739,7 +797,18 @@ callsRouter.get('/:id/state', async (req, res) => {
 callsRouter.post('/:id/recording/start', async (req, res) => {
   const ctx = await loadSessionWithMembership(req, res, (req as unknown as ReqWithConfig).serverConfig, req.params.id);
   if (!ctx) return;
+  if (!(await mayTakeCallAction(
+    res, (req as unknown as ReqWithConfig).serverConfig, ctx.session.workspace_id, ctx, 'can_record_calls',
+  ))) return;
   if (refuseFinishedCall(res, ctx.session)) return;
+  // One recording at a time: asked again, the start answers with the one
+  // there is (and no limit is counted for it).
+  if (isRecordingRunning(ctx.session.recording_state) || ctx.session.recording_state === 'finalizing') {
+    return answerRecordingStartRefused(res, new RecordingStartRefused(
+      ctx.session.recording_state, recordingIdOf(ctx.session.metadata),
+    ));
+  }
+  let claimed = false;
   try {
     // Phase: Call Route Enforcement Expansion — strict deny-on-create.
     // Recording start is a pure new-action boundary; recording stop and
@@ -752,6 +821,12 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
       ctx.session.workspace_id,
     );
     if (!eff.recording_enabled) {
+      if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
+      // The plan has recording but a Voice & Video switch is off: nothing to
+      // upgrade, recording is off here (as the call center's route says it).
+      if (eff.plan.voice_video && eff.plan.call_recording) {
+        return res.status(409).json({ error: 'recording_disabled' });
+      }
       return res.status(403).json({
         error: 'plan_forbidden',
         capability: 'call_recording',
@@ -763,25 +838,33 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
     {
       const { checkEntitlementFromDB } = await import('../middleware/featureGating.js');
       const { resolveUsage } = await import('../services/billing/usageResolvers.js');
+      const { isUnreadableEntitlementReason } = await import('../services/billing/entitlementParse.js');
+      // A ceiling or a count that could not be read is not "no limit": try again.
+      const unreadable = (error: 'entitlement_status_unavailable' | 'usage_status_unavailable') =>
+        res.status(503).json({ error, retryable: true });
       const cfg = (req as unknown as ReqWithConfig).serverConfig;
       const wsId = ctx.session.workspace_id;
       try {
         const countEnt = await checkEntitlementFromDB(cfg.supabaseUrl, cfg.supabaseServiceRoleKey, wsId, 'max_call_recordings');
+        if (isUnreadableEntitlementReason(countEnt.reason)) return unreadable('entitlement_status_unavailable');
         if (countEnt.limit !== undefined && countEnt.limit !== -1) {
           const u = await resolveUsage(cfg, wsId, 'max_call_recordings');
-          if (u.supported && u.value >= countEnt.limit) {
+          if (!u.supported) return unreadable('usage_status_unavailable');
+          if (u.value >= countEnt.limit) {
             return res.status(403).json({ error: 'recording_count_limit_reached', limit: countEnt.limit, used: u.value, upgrade_required: true });
           }
         }
         const sizeEnt = await checkEntitlementFromDB(cfg.supabaseUrl, cfg.supabaseServiceRoleKey, wsId, 'max_call_recording_storage_mb');
+        if (isUnreadableEntitlementReason(sizeEnt.reason)) return unreadable('entitlement_status_unavailable');
         if (sizeEnt.limit !== undefined && sizeEnt.limit !== -1) {
           const u = await resolveUsage(cfg, wsId, 'max_call_recording_storage_mb');
-          if (u.supported && u.value >= sizeEnt.limit) {
+          if (!u.supported) return unreadable('usage_status_unavailable');
+          if (u.value >= sizeEnt.limit) {
             return res.status(403).json({ error: 'recording_storage_limit_reached', limit_mb: sizeEnt.limit, used_mb: u.value, upgrade_required: true });
           }
         }
-      } catch (e: unknown) {
-        return res.status(403).json({ error: 'recording_disabled', message: `entitlement_check_failed:${String(e instanceof Error ? e.message : e)}` });
+      } catch {
+        return unreadable('entitlement_status_unavailable');
       }
     }
     const overrides = await loadWorkspaceCallOverrides((req as unknown as ReqWithConfig).serverConfig, ctx.session.workspace_id);
@@ -849,11 +932,10 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
         // called. mustDb throws on a resolved `{error}` — livekitProvider.ts's
         // startRecording() awaits onStarting() sequentially before
         // issuing the Twirp call, so a thrown error here means Egress is
-        // never started with no durable intent on record.
-        await mustDb(
-          await ctx.sb.from('call_sessions').update({ recording_state: 'pending' }).eq('id', ctx.session.id),
-          'call_sessions.update:onStarting',
-        );
+        // never started with no durable intent on record. It is also the
+        // claim: of two starts at once, one goes on to the provider.
+        await claimRecordingStart(ctx.sb, ctx.session.id);
+        claimed = true;
       },
       onStarted: persistRecordingStart,
     });
@@ -867,6 +949,7 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
     });
     res.json({ recording_id: handle.recordingId, status: handle.status });
   } catch (err) {
+    if (err instanceof RecordingStartRefused) return answerRecordingStartRefused(res, err);
     // Fifth corrective pass: onStarting's 'pending' marker (above) must
     // never be left stuck if startRecording() throws before onStarted
     // ever runs (e.g. egress disabled, storage misconfigured) — clean it
@@ -877,10 +960,12 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
     // may still be running): clearing the marker there would hide a
     // genuinely unresolved recording from quiesceLiveKitEgress()'s
     // provider-side discovery. Best-effort either way: this is cleanup,
-    // not the write barrier itself.
-    if (!(err instanceof CallProviderNotReadyError && err.needsReconciliation)) {
+    // not the write barrier itself. Only this start's own claim is given
+    // back: a start that failed before it never touches the state.
+    if (claimed && !(err instanceof CallProviderNotReadyError && err.needsReconciliation)) {
       try {
-        await ctx.sb.from('call_sessions').update({ recording_state: 'failed' }).eq('id', ctx.session.id);
+        await ctx.sb.from('call_sessions').update({ recording_state: 'failed' }).eq('id', ctx.session.id)
+          .in('recording_state', [...RECORDING_RUNNING_STATES]);
       } catch { /* */ }
     }
     try {
@@ -896,14 +981,21 @@ callsRouter.post('/:id/recording/start', async (req, res) => {
   }
 });
 
+/** A start that found a recording already there: 200 with that one while it runs, 409 while it is being saved. */
+function answerRecordingStartRefused(res: Response, refused: RecordingStartRefused) {
+  if (isRecordingRunning(refused.state)) {
+    return res.json({ recording_id: refused.recordingId, status: refused.state, idempotent: true });
+  }
+  return res.status(409).json({ error: 'recording_finalizing' });
+}
+
 /** Whether `recordingId` is a recording of this call: the one its start stored, or one of its call_recordings rows. */
 async function isRecordingOfCall(
   sb: ReturnType<typeof getServiceClient>,
   session: { id: string; metadata?: Record<string, unknown> | null },
   recordingId: string,
 ): Promise<boolean> {
-  const stored = (session.metadata?.recording as { recording_id?: unknown } | undefined)?.recording_id;
-  if (typeof stored === 'string' && stored === recordingId) return true;
+  if (recordingIdOf(session.metadata) === recordingId) return true;
   const { data } = await sb
     .from('call_recordings')
     .select('id')
@@ -918,6 +1010,9 @@ const stopSchema = z.object({ recording_id: z.string().min(1) });
 callsRouter.post('/:id/recording/stop', async (req, res) => {
   const ctx = await loadSessionWithMembership(req, res, (req as unknown as ReqWithConfig).serverConfig, req.params.id);
   if (!ctx) return;
+  if (!(await mayTakeCallAction(
+    res, (req as unknown as ReqWithConfig).serverConfig, ctx.session.workspace_id, ctx, 'can_record_calls',
+  ))) return;
   try {
     const body = stopSchema.parse(req.body);
     // Only this call's recording (audit 2026-11-04, calls-10): the provider's
@@ -927,8 +1022,16 @@ callsRouter.post('/:id/recording/stop', async (req, res) => {
     }
     const provider = resolveCallProvider(ctx.session.provider);
     const handle = await provider.stopRecording((req as unknown as ReqWithConfig).serverConfig, body.recording_id);
-    await ctx.sb.from('call_sessions').update({ recording_state: 'finalizing' })
-      .eq('id', ctx.session.id);
+    // The call's own state follows its current recording: being saved from
+    // here on, unless its end was told already (LiveKit's webhook) or the
+    // provider has no such recording any more.
+    const current = recordingIdOf(ctx.session.metadata);
+    if (!current || current === body.recording_id) {
+      await ctx.sb.from('call_sessions')
+        .update({ recording_state: handle.status === 'available' ? 'available' : 'finalizing' })
+        .eq('id', ctx.session.id)
+        .in('recording_state', [...RECORDING_RUNNING_STATES]);
+    }
     await recordEvent(ctx.sb, ctx.session.id, 'recording_stop', 'operator', ctx.userId, { recording_id: body.recording_id });
     emitCallMetric((req as unknown as ReqWithConfig).serverConfig, {
       metric: 'call.recording.stop.success',
@@ -938,6 +1041,7 @@ callsRouter.post('/:id/recording/stop', async (req, res) => {
     });
     res.json({ recording_id: handle.recordingId, status: handle.status });
   } catch (err) {
+    if (err instanceof z.ZodError) return handleProviderError(res, err);
     try {
       emitCallMetric((req as unknown as ReqWithConfig).serverConfig, {
         metric: 'call.recording.stop.failure',

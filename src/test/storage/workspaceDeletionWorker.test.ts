@@ -101,6 +101,8 @@ let claimResponseOverride: RpcResponse | null = null;
 let renewResponseOverride: RpcResponse | null = null;
 let adminDeleteResponse: RpcResponse = { data: null, error: null };
 let claimTokenCounter = 0;
+/** Tables whose single-row reads answer an error. */
+const failingTables = new Set<string>();
 
 /**
  * `.from('workspace_deletion_jobs').update(patch).eq('id', x).eq('lease_token', y).select('id')`
@@ -136,6 +138,7 @@ function makeBuilder(table: string) {
         },
         limit: (_n: number) => chain,
         maybeSingle: async () => {
+          if (failingTables.has(table)) return { data: null, error: { message: `${table} unreadable` } };
           const matched = rows.filter((r) => filters.every((f) => f(r)));
           return { data: matched[0] ?? null, error: null };
         },
@@ -267,6 +270,7 @@ function currentJobRow(): Row {
 
 beforeEach(() => {
   for (const key of Object.keys(db)) delete db[key];
+  failingTables.clear();
   resolveOwnerCdnMock.mockClear();
   purgeOwnerFromCdnMock.mockClear();
   runScopeCleanupTickMock.mockReset();
@@ -480,6 +484,58 @@ describe('runStorageCleanup — LiveKit Egress quiescence (third corrective pass
     expect(stopRecordingMock).not.toHaveBeenCalled();
     expect(runScopeCleanupTickMock).not.toHaveBeenCalled();
     expect(currentJobRow().status).toBe('storage_cleanup');
+  });
+
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+
+  it('a recording finalizing for a long time is settled by asking LiveKit: nothing runs in its room, so it is over', async () => {
+    db.call_sessions = [callSessionRow({ recording_state: 'finalizing', updated_at: minutesAgo(16) })];
+    db.workspace_deletion_jobs = [baseJob()];
+
+    await runStorageCleanup({} as never, baseJob());
+
+    expect(findActiveEgressForRoomMock).toHaveBeenCalledWith(expect.anything(), 'room-1');
+    expect((db.call_sessions[0] as Row).recording_state).toBe('available');
+    expect(runScopeCleanupTickMock).not.toHaveBeenCalled(); // the next tick re-checks
+    expect(currentJobRow().attempt_count).toBe(0);
+  });
+
+  it('LiveKit is not asked about a recent one, and one it still runs keeps waiting (stopped again only if it is not ending)', async () => {
+    db.call_sessions = [
+      callSessionRow({ id: 'cs-recent', recording_state: 'finalizing', provider_room_id: 'room-recent', updated_at: minutesAgo(5) }),
+      callSessionRow({ id: 'cs-old', recording_state: 'finalizing', provider_room_id: 'room-old', updated_at: minutesAgo(60) }),
+    ];
+    db.workspace_deletion_jobs = [baseJob()];
+    findActiveEgressForRoomMock.mockResolvedValue([
+      { egressId: 'eg-ending', status: 'EGRESS_ENDING' },
+      { egressId: 'eg-active', status: 'EGRESS_ACTIVE' },
+    ]);
+    stopRecordingMock.mockResolvedValue({ recordingId: 'eg-active', status: 'finalizing' });
+
+    await runStorageCleanup({} as never, baseJob());
+
+    expect(findActiveEgressForRoomMock.mock.calls.map((c) => c[1])).toEqual(['room-old']);
+    expect(stopRecordingMock.mock.calls.map((c) => c[1])).toEqual(['eg-active']);
+    expect((db.call_sessions as Row[]).map((r) => r.recording_state)).toEqual(['finalizing', 'finalizing']);
+    expect(runScopeCleanupTickMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a running recording', () => { db.call_sessions = [callSessionRow({ recording_state: 'finalizing' })]; }],
+    ['an open write lease', () => {
+      db.owner_write_leases = [{ owner_kind: 'workspace', owner_id: WS_A, lease_expires_at: new Date(Date.now() + 60_000).toISOString() }];
+    }],
+  ])('a job waiting for %s lets the next job be claimed first', async (_what, seed) => {
+    seed();
+    for (const run of [runStorageCleanup, runDbCleanup]) {
+      db.workspace_deletion_jobs = [baseJob()];
+      await run({} as never, baseJob());
+      const wait = Date.parse(String(currentJobRow().next_retry_at)) - Date.now();
+      expect(wait).toBeGreaterThan(20_000);
+      expect(wait).toBeLessThanOrEqual(30_000);
+      expect(currentJobRow().attempt_count).toBe(0);
+      expect(currentJobRow().status).toBe('storage_cleanup');
+    }
   });
 
   it('once the webhook has already marked every recording terminal (available/failed/disabled), quiescence is immediate and storage cleanup runs — this is the "only trust final verification after quiescence" ordering', async () => {
@@ -834,6 +890,18 @@ describe('runDbCleanup', () => {
     expect(row.error_message).toMatch(/not authorized/);
   });
 
+  it('retries when the RPC errors and the workspace cannot be read: a failed read never means it is gone', async () => {
+    adminDeleteResponse = { data: null, error: { message: 'statement timeout' } };
+    db.workspace_deletion_jobs = [baseJob({ status: 'db_cleanup', attempt_count: 1 })];
+    db.workspaces = [{ id: WS_A }];
+    failingTables.add('workspaces');
+
+    await runDbCleanup({} as never, baseJob({ status: 'db_cleanup', attempt_count: 1 }));
+
+    expect(currentJobRow()).toMatchObject({ status: 'db_cleanup', attempt_count: 2 });
+    expect(purgeOwnerFromCdnMock).not.toHaveBeenCalled();
+  });
+
   it('terminally fails when the RPC errors, the workspace row still exists, and attempt_count is already exhausted', async () => {
     adminDeleteResponse = { data: null, error: { message: 'not authorized' } };
     db.workspace_deletion_jobs = [baseJob({ status: 'db_cleanup', attempt_count: 4 })];
@@ -855,6 +923,12 @@ describe('runDbCleanup', () => {
 
     const row = currentJobRow();
     expect(row.status).toBe('completed');
+  });
+
+  it('acts for the admin who retried the job', async () => {
+    db.workspace_deletion_jobs = [baseJob({ status: 'db_cleanup' })];
+    await runDbCleanup({} as never, baseJob({ status: 'db_cleanup', retried_by: 'admin-2' }));
+    expect(rpcCalls.find((c) => c.fn === 'admin_delete_workspace')?.args._actor_user_id).toBe('admin-2');
   });
 
   it('throws LeaseFencedError (and does not mark the job completed) when another worker has reclaimed the job before the completion write', async () => {

@@ -10,6 +10,9 @@ import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { z } from 'zod';
 import { issueRecoveryEmail } from '../services/auth-email.js';
+import { forgetLoginFailures } from '../middleware/security.js';
+import { blockedAccountsChanged } from '../services/auth/blockedAccounts.js';
+import { afterAccountBlocked } from '../services/auth/afterAccountBlocked.js';
 import { redactEmailLogRows } from '../services/email/redactLogMetadata.js';
 import { deleteFile, deleteForOwner } from '../services/storage/index.js';
 import { adminWidgetRouter } from './adminWidget.js';
@@ -48,12 +51,20 @@ import { adminNotificationsRouter } from './adminNotifications.js';
 import { adminNotificationEmailRouter } from './adminNotificationEmail.js';
 import { adminWidgetCatalogRouter } from './adminWidgetCatalog.js';
 import { adminAiModelsRouter } from './adminAiModels.js';
-import { normalizePhoneToE164 } from '../services/phoneVerification/phone.js';
+import { normalizePhoneForEdition } from '../services/phoneVerification/phone.js';
+import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
+import { ilikeExact } from '../utils/ilike.js';
 import { storeWebsite, websiteEdit } from '../services/ownerWebsite.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { hashPassword, InvalidPasswordError } from '../services/auth/password.js';
 import { issueImpersonationToken } from '../services/auth/impersonation.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
+import { takeMemberOutOfCalls } from '../services/calls/memberCalls.js';
+import { recordAudit } from '../services/auditLog.js';
+import { operatorLocaleOf } from '../services/operatorLocale.js';
+import { maskEmail } from '../services/visitorTranscript.js';
+import { refusedFieldsOf } from '../lib/refusedFields.js';
 
 export const adminRouter = Router();
 
@@ -70,9 +81,34 @@ function ctx(req: Request): AdminRequestContext {
   return req as Request & AdminRequestContext;
 }
 
-/** Message of an unknown throwable, for a JSON error body. */
+/** Message of an unknown throwable, for a JSON error body: a body that is not valid is no sentence (zod's is JSON). */
 function errorMessage(err: unknown, fallback: string): string {
+  if (err instanceof z.ZodError) return fallback;
   return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/**
+ * What a Super Admin did to somebody's account, for the audit log: who, whom
+ * and what. Never a password, a token or a whole e-mail address (the row
+ * outlives the account). The action has already happened, so a row that could
+ * not be written is logged and changes nothing.
+ */
+async function auditOnUser(
+  req: Request,
+  action: 'login_as' | 'blocked' | 'unblocked' | 'password_set' | 'email_changed' | 'email_verified' | 'email_unverified',
+  userId: string,
+  change: { old_value?: Record<string, unknown>; new_value?: Record<string, unknown> } = {},
+): Promise<void> {
+  const { serverConfig: config, adminUser } = ctx(req);
+  await recordAudit(config, getServiceClient(config), {
+    workspace_id: null,
+    user_id: adminUser?.id ?? null,
+    action: `admin.user.${action}`,
+    entity_type: 'user',
+    entity_id: userId,
+    ip_address: req.ip?.slice(0, 64) || null,
+    ...change,
+  });
 }
 
 /**
@@ -236,7 +272,7 @@ adminRouter.post('/send-reset-link', async (req, res) => {
 
     const { data: profile, error: profileError } = await sb
       .from('profiles')
-      .select('id, email, full_name, preferred_locale')
+      .select('id, email, full_name, preferred_locale, signup_locale')
       .eq('email', normalizedEmail)
       .maybeSingle();
 
@@ -251,7 +287,7 @@ adminRouter.post('/send-reset-link', async (req, res) => {
       userId: profile.id,
       email: profile.email || normalizedEmail,
       fullName: profile.full_name ?? null,
-      locale: profile.preferred_locale || 'en',
+      locale: await operatorLocaleOf(config, profile),
     });
 
     if (!result.success) {
@@ -298,6 +334,12 @@ adminRouter.post('/change-password', async (req, res) => {
     if (error) {
       return res.status(500).json({ error: error.message });
     }
+    void disconnectMember(config, userId);
+    // The person can use it at once. The password is saved already, so a
+    // failed look-up only leaves the lock to end by itself.
+    const person = await findIdentityById(config, userId).catch(() => null);
+    forgetLoginFailures(person?.email);
+    await auditOnUser(req, 'password_set', userId);
 
     res.json({ success: true });
   } catch (err: unknown) {
@@ -314,6 +356,10 @@ const blockSchema = z.object({
 adminRouter.post('/block-user', async (req, res) => {
   try {
     const { userId, blocked } = blockSchema.parse(req.body);
+    // Nobody blocks their own account: it would sign them out for good.
+    if (blocked && userId === ctx(req).adminUser?.id) {
+      return res.status(409).json({ error: 'cannot_block_self', code: 'cannot_block_self' });
+    }
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 
@@ -325,9 +371,22 @@ adminRouter.post('/block-user', async (req, res) => {
       _user_id: userId,
       _blocked: blocked,
     });
+    // The last admin who can sign in is never blocked (443b).
+    if (error?.message?.includes('last_platform_admin')) {
+      return res.status(409).json({ error: 'last_platform_admin', code: 'last_platform_admin' });
+    }
     if (error) {
       return res.status(500).json({ error: error.message });
     }
+    blockedAccountsChanged();
+    if (blocked) {
+      // Nobody waits on the workspaces: their chats go back to routing after
+      // the answer, as after a suspension.
+      void afterAccountBlocked(config, userId);
+      void disconnectMember(config, userId);
+      void takeMemberOutOfCalls(config, userId, null);
+    }
+    await auditOnUser(req, blocked ? 'blocked' : 'unblocked', userId);
 
     res.json({ success: true, blocked });
   } catch (err: unknown) {
@@ -403,6 +462,7 @@ adminRouter.post('/impersonate', async (req, res) => {
     const adminUserId = ctx(req).adminUser?.id as string;
     const rawToken = await issueImpersonationToken(config, userId, adminUserId);
     const url = `${redirectBase}/impersonate?token=${encodeURIComponent(rawToken)}`;
+    await auditOnUser(req, 'login_as', userId);
 
     res.json({ url });
   } catch (err: unknown) {
@@ -481,7 +541,12 @@ const adminProfilePatchSchema = z.object({
 adminRouter.patch('/users/:userId/profile', async (req, res) => {
   try {
     const userId = z.string().uuid().parse(req.params.userId);
-    const body = adminProfilePatchSchema.parse(req.body ?? {});
+    const parsed = adminProfilePatchSchema.safeParse(req.body ?? {});
+    if (parsed.success === false) {
+      const email = parsed.error.issues.some((issue) => issue.path[0] === 'email');
+      return res.status(400).json(email ? { error: 'invalid_email', code: 'invalid_email' } : { error: 'Failed to update user', fields: refusedFieldsOf(parsed.error) });
+    }
+    const body = parsed.data;
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 
@@ -520,11 +585,19 @@ adminRouter.patch('/users/:userId/profile', async (req, res) => {
         // already belongs to another profile (profiles_email_normalized_
         // unique_idx, 032/036) — a clean 409, not a raw DB error leak.
         if ((error as { code?: string }).code === '23505') {
-          return res.status(409).json({ error: 'An account with this email already exists' });
+          return res.status(409).json({ error: 'An account with this email already exists', code: 'email_in_use' });
         }
         return res.status(500).json({ error: error.message });
       }
       const result = Array.isArray(data) ? data[0] : data;
+      // A changed address revoked their sessions.
+      if (result?.changed) {
+        void disconnectMember(config, userId);
+        await auditOnUser(req, 'email_changed', userId, {
+          old_value: { email: maskEmail(String(result.old_email ?? '')) },
+          new_value: { email: maskEmail(String(result.new_email ?? '')) },
+        });
+      }
       return res.json({ success: true, email_changed: !!result?.changed });
     }
 
@@ -547,6 +620,7 @@ adminRouter.post('/users/:userId/email-verification', async (req, res) => {
       { onConflict: 'user_id' },
     );
     if (error) return res.status(400).json({ error: error.message });
+    await auditOnUser(req, verified ? 'email_verified' : 'email_unverified', userId);
 
     res.json({ success: true, verified });
   } catch (err: unknown) {
@@ -560,13 +634,16 @@ adminRouter.post('/users/:userId/email-verification', async (req, res) => {
 adminRouter.put('/users/:userId/phone', async (req, res) => {
   try {
     const userId = z.string().uuid().parse(req.params.userId);
-    const { phone, country } = z
+    const typed = z
       .object({ phone: z.string().trim().min(4).max(32), country: z.string().trim().min(2).max(2).default('IR') })
-      .parse(req.body ?? {});
+      .safeParse(req.body ?? {});
+    // As a number no country has: the panel has the words for it.
+    if (!typed.success) return res.status(400).json({ error: 'phone_invalid' });
+    const { phone, country } = typed.data;
     const config: ServerConfig = ctx(req).serverConfig;
     const sb = getServiceClient(config);
 
-    const normalized = normalizePhoneToE164(phone, country.toUpperCase());
+    const normalized = normalizePhoneForEdition(phone, await getPlatformEditionOrNull(config), country.toUpperCase());
     if (normalized.ok !== true) return res.status(400).json({ error: normalized.reason });
 
     const now = new Date().toISOString();
@@ -626,7 +703,7 @@ adminRouter.get('/users/:userId/messages', async (req, res) => {
       ? sb
           .from('email_logs')
           .select('id, template_slug, recipient_email, subject, status, provider_name, error_message, metadata, created_at, sent_at')
-          .ilike('recipient_email', email)
+          .ilike('recipient_email', ilikeExact(email))
           .order('created_at', { ascending: false })
           .limit(limit)
       : null;

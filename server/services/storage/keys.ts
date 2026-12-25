@@ -54,7 +54,9 @@ const MAX_SAFE_NAME_LENGTH = 150;
 export function safeFileName(name: string, fallback = 'file'): string {
   const base = String(name || '').normalize('NFKC');
   const lastSegment = base.split(/[\\/]/).pop() || '';
-  const cleaned = lastSegment.replace(/[^\w.-]+/g, '_').replace(/^\.+/, '_');
+  // A run of dots becomes one: assertSafeStorageKey refuses `..` anywhere in
+  // a key, so `report..pdf` could not be stored at all.
+  const cleaned = lastSegment.replace(/[^\w.-]+/g, '_').replace(/\.{2,}/g, '.').replace(/^\.+/, '_');
   const trimmed = cleaned.slice(0, MAX_SAFE_NAME_LENGTH);
   return trimmed || fallback;
 }
@@ -120,9 +122,19 @@ export function chatAttachmentKey(opts: { workspaceId: string; fileName: string;
   return `${workspaceRoot(opts.workspaceId)}/attachments/chat/${yyyy}/${mm}/${newUuid()}-${safeFileName(opts.fileName)}`;
 }
 
+/**
+ * A mail carries files of every type, and a CDN may tell a browser the type by
+ * the end of the key alone (Bunny does): a page, a script, a
+ * stylesheet or an SVG (which may hold scripts) is stored under a name that
+ * says none of them. The file keeps its own name on its
+ * `email_attachments` row.
+ */
+const PAGE_OR_SCRIPT_NAME = /\.(?:[a-z]?html?|xht|mht(?:ml)?|xml|xslt?|svgz?|[cm]?js|css)$/i;
+
 export function emailAttachmentKey(opts: { workspaceId: string; fileName: string; date?: Date }): string {
   const { yyyy, mm } = datePathParts(opts.date);
-  return `${workspaceRoot(opts.workspaceId)}/attachments/email/${yyyy}/${mm}/${newUuid()}-${safeFileName(opts.fileName)}`;
+  const name = safeFileName(opts.fileName);
+  return `${workspaceRoot(opts.workspaceId)}/attachments/email/${yyyy}/${mm}/${newUuid()}-${name}${PAGE_OR_SCRIPT_NAME.test(name) ? '.bin' : ''}`;
 }
 
 export function channelAttachmentKey(opts: {
@@ -230,10 +242,14 @@ export function workspaceBrandingKey(opts: { workspaceId: string; fileName: stri
 const MAX_KEY_LENGTH = 1024;
 
 /**
- * Structural safety only: no traversal, no absolute paths, no URL scheme,
- * no percent-encoded traversal, no backslash, no null byte. Does NOT check
- * ownership scoping — pair with assertWorkspaceScopedKey / assertUserScopedKey
- * / assertPlatformScopedKey / assertOwnerScopedKey for that.
+ * Structural safety only: the key must name one place under the storage root,
+ * and the same place to this check, to a URL parser and to a file system. So
+ * it holds no absolute path, URL scheme, backslash or dot segment, no `%` (no
+ * builder above makes one, and decoding it would name another object), no `?`
+ * or `#` (they end a URL's path), and no control character or outer space (a
+ * URL parser drops them). Does NOT check ownership scoping: pair it with
+ * assertWorkspaceScopedKey / assertUserScopedKey / assertPlatformScopedKey /
+ * assertOwnerScopedKey for that.
  */
 export function assertSafeStorageKey(key: unknown): asserts key is string {
   if (typeof key !== 'string' || key.length === 0) {
@@ -242,17 +258,14 @@ export function assertSafeStorageKey(key: unknown): asserts key is string {
   if (key.length > MAX_KEY_LENGTH) {
     throw new StorageKeyError('Storage key too long');
   }
-  const lowered = key.toLowerCase();
   if (
-    key.includes('..') ||
-    lowered.includes('%2e%2e') ||
-    lowered.includes('%2f') ||
-    lowered.includes('%5c') ||
-    lowered.includes('%00') ||
-    key.includes('\\') ||
-    key.includes('\0') ||
     key.startsWith('/') ||
-    lowered.includes('://')
+    key.includes('..') ||
+    key.includes('://') ||
+    key.split('/').includes('.') ||
+    key !== key.trim() ||
+    // eslint-disable-next-line no-control-regex -- control characters are exactly what is refused
+    /[\\%?#\u0000-\u001f\u007f]/.test(key)
   ) {
     throw new StorageKeyError('Storage key contains unsafe path segments');
   }

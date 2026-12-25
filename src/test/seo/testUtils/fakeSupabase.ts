@@ -10,8 +10,12 @@
  * Postgres instance.
  */
 import { vi } from 'vitest';
+import { fakeSeoRunStart } from './seoRunStart.js';
 
-export type FakeTables = Record<string, any[]>;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a row of any table, or a value of one, asserted on its shape
+type Loose = any;
+type Row = Record<string, Loose>;
+export type FakeTables = Record<string, Loose[]>;
 
 let idCounter = 0;
 function randomId(): string {
@@ -131,7 +135,7 @@ function parseSimpleClause(token: string): { col: string; op: string; val: strin
   return { col, op, val };
 }
 
-function matchClause(row: any, clause: { col: string; op: string; val: string }): boolean {
+function matchClause(row: Row, clause: { col: string; op: string; val: string }): boolean {
   const v = row[clause.col];
   switch (clause.op) {
     case 'eq': return String(v) === clause.val;
@@ -149,27 +153,30 @@ function matchClause(row: any, clause: { col: string; op: string; val: string })
 }
 
 /** Parses a PostgREST `.or("a.eq.b,and(c.in.(x,y),d.lt.<ts>)")` string into a predicate. */
-function parseOrExpression(expr: string): (row: any) => boolean {
+function parseOrExpression(expr: string): (row: Row) => boolean {
   const groups = splitTopLevel(expr).map((token) => {
     const trimmed = token.trim();
     if (trimmed.startsWith('and(') && trimmed.endsWith(')')) {
       const inner = trimmed.slice(4, -1);
       const clauses = splitTopLevel(inner).map(parseSimpleClause);
-      return (row: any) => clauses.every((c) => matchClause(row, c));
+      return (row: Row) => clauses.every((c) => matchClause(row, c));
     }
     const clause = parseSimpleClause(trimmed);
-    return (row: any) => matchClause(row, clause);
+    return (row: Row) => matchClause(row, clause);
   });
-  return (row: any) => groups.some((g) => g(row));
+  return (row: Row) => groups.some((g) => g(row));
 }
 
-function applyFilters(rows: any[], filters: Array<{ col: string; op: string; val: any }>): any[] {
+type Filter = { col: string; op: string; val: Loose };
+
+function applyFilters(rows: Row[], filters: Filter[]): Row[] {
   return rows.filter((r) =>
     filters.every((f) => {
       const v = r[f.col];
       switch (f.op) {
         case 'eq': return v === f.val;
         case 'neq': return v !== f.val;
+        case 'is': return (v ?? null) === f.val;
         case 'in': return Array.isArray(f.val) && f.val.includes(v);
         case 'gte': return v >= f.val;
         case 'gt': return v > f.val;
@@ -185,9 +192,14 @@ function applyFilters(rows: any[], filters: Array<{ col: string; op: string; val
   );
 }
 
-function projectJoins(row: any, selectCols: string | undefined): any {
+function projectJoins(row: Row, selectCols: string | undefined): Row {
   if (!selectCols) return row;
   const out = { ...row };
+  // `alias:column->>key` reads one key of a JSON column, as text.
+  for (const [, alias, column, key] of selectCols.matchAll(/(\w+):(\w+)->>(\w+)/g)) {
+    const value = row[column]?.[key];
+    out[alias] = value === null || value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value);
+  }
   const joinRe = /(\w+):(\w+)\(([^)]+)\)/g;
   let m: RegExpExecArray | null;
   while ((m = joinRe.exec(selectCols)) !== null) {
@@ -201,19 +213,23 @@ function projectJoins(row: any, selectCols: string | undefined): any {
   return out;
 }
 
-export function makeFakeSupabase(tables: FakeTables) {
+/** The rows one read returns at most, as the data layer has it (`DATABASE_MAX_ROWS`). */
+const MAX_ROWS = 1000;
+
+/** `failing` names the calls the database refuses, by table, kind and what they write: they change nothing and return an error. */
+export function makeFakeSupabase(tables: FakeTables, failing: (table: string, call: 'read' | 'insert' | 'update' | 'upsert' | 'delete', payload?: Row | Row[]) => boolean = () => false) {
   function from(name: string) {
     if (!tables[name]) tables[name] = [];
-    const filters: Array<{ col: string; op: string; val: any }> = [];
-    let orderSpecs: Array<{ col: string; ascending: boolean }> = [];
+    const filters: Filter[] = [];
+    const orderSpecs: Array<{ col: string; ascending: boolean }> = [];
     let rangeSpec: [number, number] | null = null;
     let limitSpec: number | null = null;
     let selectCols: string | undefined;
     let wantCount = false;
-    let pendingOp: { type: 'insert' | 'update' | 'upsert' | 'delete'; payload?: any; onConflict?: string } | null = null;
-    let orPredicate: ((row: any) => boolean) | null = null;
+    let pendingOp: { type: 'insert' | 'update' | 'upsert' | 'delete'; payload?: Row | Row[]; onConflict?: string } | null = null;
+    let orPredicate: ((row: Row) => boolean) | null = null;
 
-    function resolveJoins(row: any): any {
+    function resolveJoins(row: Row): Row {
       if (!row.__joins) return row;
       const out = { ...row };
       for (const j of row.__joins) {
@@ -225,12 +241,13 @@ export function makeFakeSupabase(tables: FakeTables) {
     }
 
     async function execute(mode: 'maybeSingle' | 'single' | 'bare') {
+      if (failing(name, pendingOp?.type ?? 'read', pendingOp?.payload)) return { data: null, error: { message: 'terminating connection' }, count: null };
       if (pendingOp) {
         if (pendingOp.type === 'insert') {
           const rows = Array.isArray(pendingOp.payload) ? pendingOp.payload : [pendingOp.payload];
           const now = new Date().toISOString();
           const defaults = TABLE_DEFAULTS[name] || {};
-          const inserted = rows.map((r: any) => ({ id: randomId(), created_at: now, updated_at: now, ...defaults, ...r }));
+          const inserted = rows.map((r) => ({ id: randomId(), created_at: now, updated_at: now, ...defaults, ...r }));
           tables[name].push(...inserted);
           return finish(inserted, mode);
         }
@@ -243,7 +260,7 @@ export function makeFakeSupabase(tables: FakeTables) {
           const rows = Array.isArray(pendingOp.payload) ? pendingOp.payload : [pendingOp.payload];
           const conflictCols = (pendingOp.onConflict || 'id').split(',');
           const defaults = TABLE_DEFAULTS[name] || {};
-          const out: any[] = [];
+          const out: Row[] = [];
           for (const r of rows) {
             const existing = tables[name].find((row) => conflictCols.every((c) => row[c] === r[c]));
             if (existing) {
@@ -279,11 +296,12 @@ export function makeFakeSupabase(tables: FakeTables) {
       }
       if (rangeSpec) rows = rows.slice(rangeSpec[0], rangeSpec[1] + 1);
       else if (limitSpec !== null) rows = rows.slice(0, limitSpec);
+      rows = rows.slice(0, MAX_ROWS);
       rows = rows.map((r) => resolveJoins(projectJoins(r, selectCols)));
       return finish(rows, mode, total);
     }
 
-    function finish(rows: any[], mode: 'maybeSingle' | 'single' | 'bare', total?: number) {
+    function finish(rows: Row[], mode: 'maybeSingle' | 'single' | 'bare', total?: number) {
       const count = wantCount ? (total ?? rows.length) : undefined;
       if (mode === 'single' || mode === 'maybeSingle') {
         if (rows.length === 0) return { data: null, error: mode === 'single' ? { message: 'no rows' } : null, count };
@@ -292,34 +310,52 @@ export function makeFakeSupabase(tables: FakeTables) {
       return { data: rows, error: null, count };
     }
 
-    const builder: any = {
+    const builder: Row = {
       select(cols: string, opts?: { count?: string; head?: boolean }) {
         selectCols = cols;
         if (opts?.count) wantCount = true;
         return builder;
       },
-      eq(c: string, v: any) { filters.push({ col: c, op: 'eq', val: v }); return builder; },
-      neq(c: string, v: any) { filters.push({ col: c, op: 'neq', val: v }); return builder; },
-      in(c: string, v: any[]) { filters.push({ col: c, op: 'in', val: v }); return builder; },
-      gte(c: string, v: any) { filters.push({ col: c, op: 'gte', val: v }); return builder; },
-      gt(c: string, v: any) { filters.push({ col: c, op: 'gt', val: v }); return builder; },
-      lt(c: string, v: any) { filters.push({ col: c, op: 'lt', val: v }); return builder; },
-      lte(c: string, v: any) { filters.push({ col: c, op: 'lte', val: v }); return builder; },
-      ilike(c: string, v: any) { filters.push({ col: c, op: 'ilike', val: v }); return builder; },
+      eq(c: string, v: unknown) { filters.push({ col: c, op: 'eq', val: v }); return builder; },
+      neq(c: string, v: unknown) { filters.push({ col: c, op: 'neq', val: v }); return builder; },
+      is(c: string, v: unknown) { filters.push({ col: c, op: 'is', val: v }); return builder; },
+      in(c: string, v: unknown[]) { filters.push({ col: c, op: 'in', val: v }); return builder; },
+      gte(c: string, v: unknown) { filters.push({ col: c, op: 'gte', val: v }); return builder; },
+      gt(c: string, v: unknown) { filters.push({ col: c, op: 'gt', val: v }); return builder; },
+      lt(c: string, v: unknown) { filters.push({ col: c, op: 'lt', val: v }); return builder; },
+      lte(c: string, v: unknown) { filters.push({ col: c, op: 'lte', val: v }); return builder; },
+      ilike(c: string, v: unknown) { filters.push({ col: c, op: 'ilike', val: v }); return builder; },
       or(expr: string) { orPredicate = parseOrExpression(expr); return builder; },
       order(c: string, opts?: { ascending?: boolean }) { orderSpecs.push({ col: c, ascending: opts?.ascending !== false }); return builder; },
       range(a: number, b: number) { rangeSpec = [a, b]; return builder; },
       limit(n: number) { limitSpec = n; return builder; },
-      insert(payload: any) { pendingOp = { type: 'insert', payload }; return builder; },
-      update(payload: any) { pendingOp = { type: 'update', payload }; return builder; },
-      upsert(payload: any, opts?: { onConflict?: string }) { pendingOp = { type: 'upsert', payload, onConflict: opts?.onConflict }; return builder; },
+      insert(payload: Row | Row[]) { pendingOp = { type: 'insert', payload }; return builder; },
+      update(payload: Row, opts?: { count?: string }) {
+        if (opts?.count) wantCount = true;
+        pendingOp = { type: 'update', payload };
+        return builder;
+      },
+      upsert(payload: Row | Row[], opts?: { onConflict?: string }) { pendingOp = { type: 'upsert', payload, onConflict: opts?.onConflict }; return builder; },
       delete() { pendingOp = { type: 'delete' }; return builder; },
       maybeSingle: () => execute('maybeSingle'),
       single: () => execute('single'),
-      then(resolve: any, reject: any) { return execute('bare').then(resolve, reject); },
+      then(resolve: Loose, reject: Loose) { return execute('bare').then(resolve, reject); },
     };
     return builder;
   }
 
-  return { from, rpc: vi.fn(async () => ({ data: null, error: null })) };
+  function insert(name: string, row: Record<string, unknown>) {
+    const now = new Date().toISOString();
+    const inserted = { id: randomId(), created_at: now, updated_at: now, ...TABLE_DEFAULTS[name], ...row };
+    (tables[name] ??= []).push(inserted);
+    return inserted;
+  }
+
+  return {
+    from,
+    rpc: vi.fn(async (fn: string, args: Record<string, unknown> = {}) => ({
+      data: fn === 'seo_run_start' ? fakeSeoRunStart(tables, args, insert) : null,
+      error: null,
+    })),
+  };
 }

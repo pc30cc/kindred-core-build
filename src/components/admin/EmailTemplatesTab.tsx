@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { toast } from '@/lib/toast';
+import { copyText } from '@/lib/clipboard';
 import { AlertTriangle, Copy, Info, Mail, Monitor, Moon, Save, Send, Smartphone, Sun, Trash2 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import {
@@ -24,6 +25,7 @@ import {
   type EmailTemplatePreview,
   type PlatformEmailTemplate,
 } from '@/features/emailTemplates/emailTemplatesApi';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /**
  * Super Admin → Branding → Email templates.
@@ -148,15 +150,7 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   // Closing or reloading the page with unsaved edits: the browser asks.
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  useUnsavedChanges(dirty);
 
   // The preview follows the editor: the text as it stands, rendered by the server.
   useEffect(() => {
@@ -281,6 +275,10 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
   const problemText = (code: string) => {
     const [base, element] = code.split(':');
     if (base === 'forbidden_element' && element) return t('admin.brandingPage.emailTemplates.problems.forbidden_element' as TranslationKey, { element });
+    if ((base === 'missing_variable' || base === 'unknown_variable') && element) {
+      // Kept left to right, and in one piece, inside Persian text.
+      return t(`admin.brandingPage.emailTemplates.problems.${base}` as TranslationKey, { variable: `\u2066${element}\u2069` });
+    }
     if (PROBLEM_CODES.has(base)) return t(`admin.brandingPage.emailTemplates.problems.${base}` as TranslationKey);
     return t('admin.brandingPage.emailTemplates.problems.unknown' as TranslationKey, { code });
   };
@@ -430,7 +428,10 @@ export default function EmailTemplatesTab({ onDirtyChange }: Props) {
               <div className="flex flex-wrap gap-1.5 mt-1" dir="ltr" data-testid="email-template-variables">
                 {variables.map((v) => (
                   <Badge key={v} variant="outline" className="text-xs cursor-pointer hover:bg-accent"
-                    onClick={() => navigator.clipboard.writeText(v).then(() => toast.info(t('admin.brandingPage.emailTemplates.toasts.copied' as TranslationKey, { variable: v })))}>{v}</Badge>
+                    onClick={async () => {
+                      if (await copyText(v)) toast.info(t('admin.brandingPage.emailTemplates.toasts.copied' as TranslationKey, { variable: v }));
+                      else toast.error(t('common.copyFailed'));
+                    }}>{v}</Badge>
                 ))}
               </div>
             </div>

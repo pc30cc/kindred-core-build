@@ -19,8 +19,10 @@
 
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
-import { botHtmlToPlainText, botProvider } from '../../../../shared/channels/botProviders.js';
+import { botProvider, decodeEntities } from '../../../../shared/channels/botProviders.js';
 import { applyKbUnlockedFilter, resolveKbLock } from '../../knowledge-base/locks.js';
+import { attributesOf, replaceMarkdownLinks, replaceStartTags, replaceTags, stripTags } from '../../../../shared/markupScan.js';
+import { cutPoint } from '../../../../shared/cutText.js';
 import {
   FORMER_LABELS,
   TELEGRAM_COMMAND_ICONS,
@@ -80,7 +82,13 @@ function labelFor(
   key: TelegramCommandKey,
   fallback?: string | null,
 ): string {
-  return `${TELEGRAM_COMMAND_ICONS[key]} ${resolveCommandLabel(settings, locale, key, fallback)}`.trim();
+  return withIcon(key, resolveCommandLabel(settings, locale, key, fallback));
+}
+
+/** The entry's icon before a text that does not already start with it. */
+function withIcon(key: TelegramCommandKey, text: string): string {
+  const icon = TELEGRAM_COMMAND_ICONS[key];
+  return text.trim().startsWith(icon) ? text.trim() : `${icon} ${text}`.trim();
 }
 
 /**
@@ -233,6 +241,25 @@ export function backKeyboard(
   return { inline_keyboard: [[{ text: menuStrings(settings, locale, fallback).back, callback_data: 'tg:menu' }]] };
 }
 
+// ── Lists longer than one screen ──────────────────────────────────────
+
+/** The row that turns the pages, as the article list has it; none for a single page. */
+export function pageButtons(
+  page: { current: number; pages: number },
+  callbackPrefix: string,
+  s: { prev: string; next: string },
+): Button[][] {
+  const nav: Button[] = [];
+  if (page.current > 0) nav.push({ text: s.prev, callback_data: `${callbackPrefix}${page.current - 1}` });
+  if (page.current < page.pages - 1) nav.push({ text: s.next, callback_data: `${callbackPrefix}${page.current + 1}` });
+  return nav.length ? [nav] : [];
+}
+
+/** A list's title, with its page when there is more than one. */
+export function pageTitle(title: string, page: { current: number; pages: number }): string {
+  return page.pages > 1 ? `${title} (${page.current + 1}/${page.pages})` : title;
+}
+
 // ── FAQ ───────────────────────────────────────────────────────────────
 //
 // FAQ answers come from the SAME `ai_agent_qna` rows as the AI assistant's
@@ -276,15 +303,9 @@ export async function listFaqItems(
 /** A Q&A or article row as selected (the service client is untyped). */
 type MenuRow = Record<string, unknown>;
 
-/** What one message holds: a longer screen is refused, and the button that asked for it does nothing. */
-const MESSAGE_LIMIT = 4096;
-
+/** The answer whole: one longer than a message goes out as several (worker/channels). */
 function toFaqEntry(row: MenuRow): FaqEntry {
-  const question = startOf(String(row.question ?? ''), 500);
-  const answer = String(row.answer ?? '');
-  // The question stands above its answer, with an empty line between them.
-  const room = MESSAGE_LIMIT - question.length - 2;
-  return { id: String(row.id), question, answer: answer.length > room ? `${startOf(answer, room - 1)}…` : answer };
+  return { id: String(row.id), question: startOf(String(row.question ?? ''), 500), answer: String(row.answer ?? '') };
 }
 
 /** Where a screen is shown. Without a provider, on Telegram. */
@@ -335,13 +356,10 @@ export function buildListScreen(settings: TelegramSettings, locale: string | nul
   const rows: Button[][] = shown.map(({ mark, title, data }, index) => [
     { text: `${numbered ? numberOf(index) : mark} ${shortLabel(title, 56)}`, callback_data: data },
   ]);
-  const turns: Button[] = [];
-  if (current > 0) turns.push({ text: s.prev, callback_data: `${list.pageData}${current - 1}` });
-  if (current < pages - 1) turns.push({ text: s.next, callback_data: `${list.pageData}${current + 1}` });
-  if (turns.length) rows.push(turns);
+  rows.push(...pageButtons({ current, pages }, list.pageData, s));
   if (list.back) rows.push([list.back]);
 
-  const heading = pages > 1 ? `${list.title} (${current + 1}/${pages})` : list.title;
+  const heading = pageTitle(list.title, { current, pages });
   const titles = numbered ? shown.map(({ title }, index) => `${numberOf(index)} ${shortLabel(title, 120)}`).join('\n') : '';
   return {
     text: [`<b>${escapeHtml(heading)}</b>`, escapeHtml(titles), escapeHtml(list.hint)].filter(Boolean).join('\n\n'),
@@ -381,6 +399,7 @@ export function buildFaqList(
   return buildListScreen(settings, locale, fallback, view, faqListOf(settings, items, locale, fallback));
 }
 
+/** One question and its answer, under it the way back to the page it stands on. One that is gone: the list. */
 export function buildFaqAnswer(
   settings: TelegramSettings,
   items: FaqEntry[],
@@ -397,7 +416,7 @@ export function buildFaqAnswer(
     text: `<b>${escapeHtml(item.question)}</b>\n\n${escapeHtml(item.answer)}`,
     replyMarkup: {
       inline_keyboard: [
-        [{ text: s.faqTitle, callback_data: page ? `tg:faq:p:${page}` : 'tg:faq' }],
+        [{ text: withIcon('faq', s.faqTitle), callback_data: page ? `tg:faq:p:${page}` : 'tg:faq' }],
         [{ text: s.back, callback_data: 'tg:menu' }],
       ],
     },
@@ -455,20 +474,105 @@ function toArticle(row: MenuRow): HelpArticle {
   };
 }
 
-/** Markdown, as articles from before the editor were written. */
-function withoutMarkdown(text: string): string {
-  return text
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
-    .replace(/[*_`#]{1,3}/g, '');
+/** The body is the editor's HTML; one without any of its tags is markdown (htmlNormalize.ts reads them the same way). */
+const ARTICLE_TAG = /<\/?(p|h[1-6]|ul|ol|li|strong|em|a|code|pre|blockquote|br)\b/i;
+
+/** What one screen holds of an article; the rest is on the next ones. */
+const ARTICLE_PAGE_SIZE = 3200;
+
+/** Where a link starts (its index between the first two) and ends, while the text around it is read. */
+const LINK_MARKS = /[\uE000-\uE002]/g;
+const LINK = /\uE000(\d+)\uE001|\uE002/g;
+
+/** A link a customer may open from the chat: an absolute http(s) address. */
+function webLink(target: string): string | null {
+  const href = target.trim().split(/\s/)[0];
+  return /^https?:\/\/[^/?#]/i.test(href) && URL.canParse(href) ? href : null;
 }
 
-/** An article's body as readable plain text. In HTML a star or an underline is one: a code to dial, an address. */
-export function articleToTelegramText(article: HelpArticle): string {
-  const isHtml = /<\/?[a-z][^>]*>/i.test(article.content);
-  const body = botHtmlToPlainText(isHtml ? article.content : withoutMarkdown(article.content));
-  const trimmed = body.length > 3200 ? `${startOf(body, 3200)}…` : body;
-  return `<b>${escapeHtml(article.title)}</b>\n\n${escapeHtml(trimmed || article.excerpt)}`;
+type ArticleLink = { start: number; end: number; href: string };
+
+/** HTML/markdown article body → readable plain text, and where its links are. */
+function readArticle(content: string): { text: string; links: ArticleLink[] } {
+  const hrefs: string[] = [];
+  const mark = (target: string) => {
+    const href = webLink(target);
+    return href ? `\uE000${hrefs.push(href) - 1}\uE001` : null;
+  };
+  const isHtml = ARTICLE_TAG.test(content);
+  const lines = content
+    .replace(LINK_MARKS, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n');
+  const marked = isHtml
+    ? replaceTags(replaceStartTags(lines, 'li', '• '), ({ name, attrs, closing }) => {
+      if (name !== 'a') return '';
+      return closing ? '\uE002' : mark(attributesOf(attrs).get('href') ?? '') ?? '\uE002';
+    })
+    : replaceStartTags(lines, 'li', '• ');
+  const decoded = decodeEntities(stripTags(marked, ''));
+  const plain = isHtml ? decoded : replaceMarkdownLinks(
+    replaceMarkdownLinks(decoded, () => '', { image: true }),
+    (label, target) => {
+      if (!label || !target) return null;
+      const start = mark(target);
+      return start ? `${start}${label}\uE002` : label;
+    },
+  ).replace(/[*_`#]{1,3}/g, '');
+
+  let text = '';
+  const links: ArticleLink[] = [];
+  let open: { start: number; href: string } | null = null;
+  const close = () => {
+    // An address written out is a link in every chat already.
+    if (open && text.slice(open.start).trim() && text.slice(open.start).trim() !== open.href) links.push({ ...open, end: text.length });
+    open = null;
+  };
+  let from = 0;
+  const body = plain.replace(/\n{3,}/g, '\n\n').trim();
+  for (const found of body.matchAll(LINK)) {
+    text += body.slice(from, found.index);
+    from = found.index + found[0].length;
+    close();
+    if (found[1] !== undefined) open = { start: text.length, href: hrefs[Number(found[1])] };
+  }
+  text += body.slice(from);
+  close();
+  return { text, links };
+}
+
+/** Where each page of a text starts and ends: at a line's or a word's end, in the page's last half. */
+function pagesOf(text: string): Array<[number, number]> {
+  const pages: Array<[number, number]> = [];
+  let start = 0;
+  while (text.length - start > ARTICLE_PAGE_SIZE) {
+    const last = start + ARTICLE_PAGE_SIZE;
+    const least = start + ARTICLE_PAGE_SIZE / 2;
+    const end = [text.lastIndexOf('\n', last), text.lastIndexOf(' ', last)].find((at) => at >= least) ?? cutPoint(text, last);
+    pages.push([start, end]);
+    start = end;
+  }
+  pages.push([start, text.length]);
+  return pages;
+}
+
+/** HTML/markdown article → a Telegram-safe screen: one page of it, with its links. */
+export function articleScreen(article: HelpArticle, page = 0): { text: string; current: number; pages: number } {
+  const { text, links } = readArticle(article.content);
+  const pages = pagesOf(text);
+  const current = Math.min(Math.max(Number.isFinite(page) ? page : 0, 0), pages.length - 1);
+  const [start, end] = pages[current];
+  let body = '';
+  let from = start;
+  for (const link of links) {
+    if (link.end <= start || link.start >= end) continue;
+    const [a, b] = [Math.max(link.start, start), Math.min(link.end, end)];
+    body += `${escapeHtml(text.slice(from, a))}<a href="${escapeHtml(link.href).replace(/"/g, '&quot;')}">${escapeHtml(text.slice(a, b))}</a>`;
+    from = b;
+  }
+  body += escapeHtml(text.slice(from, end));
+  const title = escapeHtml(pageTitle(article.title, { current, pages: pages.length }));
+  return { text: `<b>${title}</b>\n\n${body.trim() || escapeHtml(article.excerpt)}`, current, pages: pages.length };
 }
 
 export function buildArticleList(
@@ -501,13 +605,16 @@ export function buildArticleView(
   article: HelpArticle,
   locale: string | null | undefined,
   fallback?: string | null,
+  page = 0,
 ) {
   const s = menuStrings(settings, locale, fallback);
+  const { text, ...shown } = articleScreen(article, page);
   return {
-    text: articleToTelegramText(article),
+    text,
     replyMarkup: {
       inline_keyboard: [
-        [{ text: s.guidesTitle, callback_data: 'tg:kb' }],
+        ...pageButtons(shown, `tg:kb:a:${article.id}:p:`, s),
+        [{ text: withIcon('guides', s.guidesTitle), callback_data: 'tg:kb' }],
         [{ text: s.back, callback_data: 'tg:menu' }],
       ],
     },

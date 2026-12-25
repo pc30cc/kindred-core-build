@@ -8,7 +8,7 @@
  *  - GET  /identity/me              — Current visitor identity (cookie + linked contact)
  *  - GET  /identity/prechat         — Pre-chat field requirements
  *  - POST /identity/prechat         — Submit pre-chat info → merge into contact
- *  - POST /identity/verify/request  — Request email/phone verification
+ *  - POST /identity/verify/request  — Request email/phone verification (501: nothing delivers the code yet)
  *  - POST /identity/verify/confirm  — Confirm verification token
  *  - POST /identity/continuity/attach — Issue cross-device continuity token
  *  - POST /identity/continuity/use    — Restore session from continuity token
@@ -27,6 +27,7 @@ import {
   clearVisitorCookie,
 } from '../services/widget/visitorIdentity.js';
 import {
+  attachVisitorToContact,
   mergeVisitorIdentity,
   findContinuableConversation,
 } from '../services/widget/identityMerge.js';
@@ -354,18 +355,24 @@ widgetIdentityRouter.get('/history', widgetRateLimit('poll'), async (req: Reques
     return res.json({ conversation_id: null, messages: [], reason: 'window_expired_or_no_history' });
   }
 
-  const { data: msgs } = await supabase
+  // The newest 200, as /poll and /history: a long thread is resumed at its
+  // end, never at its beginning.
+  const { data: newestFirst, error: msgsError } = await supabase
     .from('conversation_messages')
     .select('id, body, sender_type, sender_id, created_at, metadata, seen_at, reply_to_message_id')
     .eq('conversation_id', conv.id)
-    .order('created_at', { ascending: true })
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
     .limit(200);
+  // A read that failed is no empty conversation (as GET /history).
+  if (msgsError) return res.status(500).json({ error: 'History failed' });
+  const msgs = (newestFirst || []).slice().reverse();
 
   // The visitor-visibility filter is applied here as well as inside
   // enrichMessagesWithSender below: it is idempotent, and keeping it adjacent
   // to the mapping makes it impossible to drop an internal staffing notice
   // into `messages[]` by reordering the steps.
-  const baseMessages = filterVisitorVisibleMessages((msgs || []).map((m) => ({
+  const baseMessages = filterVisitorVisibleMessages(msgs.map((m) => ({
     id: m.id,
     role: m.sender_type === 'contact' ? 'visitor' : m.sender_type === 'system' ? 'system' : 'agent',
     sender_type: m.sender_type,
@@ -514,6 +521,14 @@ widgetIdentityRouter.post('/verify/request', widgetRateLimit('message'), async (
   const cookie = readVisitorCookie(req, workspaceId);
   if (!cookie) return res.status(403).json({ error: 'no_visitor_cookie' });
 
+  // No channel delivers the code yet (visitors get no e-mail,
+  // shared/visitorEmail.ts), so none is made and the answer says so. Only the
+  // local test switch goes on. Whoever builds the delivery sends
+  // result.rawToken below.
+  if (!isWidgetIdentityDevTokenEnabled()) {
+    return res.status(501).json({ error: 'verification_delivery_unavailable' });
+  }
+
   const supabase = getServiceClient(config);
   const result = await requestContactVerification(supabase, {
     workspaceId,
@@ -527,8 +542,6 @@ widgetIdentityRouter.post('/verify/request', widgetRateLimit('message'), async (
     return res.status(500).json({ error: result.error || 'verify_request_failed' });
   }
 
-  // TODO: actually deliver result.rawToken via configured email/sms provider.
-  //
   // The raw verification code is the proof of ownership of the identifier —
   // returning it to the caller lets anyone "verify" any email/phone. It is
   // only echoed as `dev_token` behind an explicit, never-default opt-in
@@ -673,28 +686,14 @@ widgetIdentityRouter.post('/continuity/use', widgetRateLimit('default'), async (
     return res.status(403).json({ error: result.error || 'invalid_continuity_token' });
   }
 
-  // Ensure a visitor cookie exists then merge it onto this contact
+  // This device's visitor, with a session row to carry the link.
   const { visitorId } = resolveVisitorIdentity(req, res, workspaceId);
   try {
-    const merge = await mergeVisitorIdentity(config, supabase, {
-      workspaceId,
-      visitorId,
-      identity: {}, // no overrides — just attach
-      method: 'token',
-      ipAddress: getClientIp(req),
-      cfCountry: getClientCountry(req),
-    });
-    // Override the merged contact_id with the continuity-resolved one if different
-    if (merge.contactId !== result.contactId) {
-      await supabase.rpc('merge_visitor_into_contact', {
-        _workspace_id: workspaceId,
-        _visitor_id: visitorId,
-        _contact_id: result.contactId,
-        _method: 'token',
-        _metadata: { reattach: true },
-      });
-    }
-    void emitIdentifiedEvents(config, supabase, workspaceId, result.contactId!, 'token', false);
+    const netCtx = await resolveSessionNetworkContext(supabase, req, workspaceId);
+    const sessionId = await ensureVisitorSessionRow(supabase, workspaceId, visitorId, null, 'chat_widget', netCtx);
+    if (!sessionId) throw new Error('visitor_session_unavailable');
+    await attachVisitorToContact(supabase, { workspaceId, visitorId, contactId: result.contactId });
+    void emitIdentifiedEvents(config, supabase, workspaceId, result.contactId, 'token', false);
     return res.json({ success: true, contact_id: result.contactId, visitor_id: visitorId });
   } catch (err) {
     console.error('[identity-continuity-use] error:', err.message);

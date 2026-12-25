@@ -7,7 +7,7 @@
  *
  * Storage path scope is server-built via the central chatAttachmentKey()
  * builder (server/services/storage/keys.ts) and identical to the visitor
- * flow: workspace/{workspace_id}/attachments/chat/{yyyy}/{mm}/{uuid}-{safeFileName}
+ * flow: workspace/{workspace_id}/attachments/chat/{yyyy}/{mm}/{uuid}-{attachmentKeyName}
  *
  * The same `conversation_attachments` table is reused. The only difference:
  *   uploaded_by_type = 'agent'
@@ -37,12 +37,15 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { uploadFile, downloadFileRange, resolveStorageConfig } from '../services/storage/index.js';
 import { chatAttachmentKey } from '../services/storage/keys.js';
+import { markAttachmentUploaded, removeStoredFile } from '../services/attachmentStored.js';
+import { attachmentDisplayName, attachmentKeyName } from '../services/attachmentFileName.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { setTrustedGateWorkspaceId } from '../middleware/gateWorkspace.js';
 import { usageFnForLimit } from '../services/billing/usageResolvers.js';
 import { authorizeWorkspaceAccess, serverConfigOf, type WorkspaceAuth } from '../lib/workspaceAuth.js';
 import { INBOX_NOT_ALLOWED, mayUseInbox } from '../lib/inboxAccess.js';
 import { verifyAttachmentAccess } from '../services/channels/mediaOutbound.js';
+import { contentDisposition } from '../utils/contentDisposition.js';
 
 export const conversationAttachmentsRouter = Router();
 
@@ -51,7 +54,8 @@ export const conversationAttachmentsRouter = Router();
 //
 // ONLY used so messaging providers (Telegram / Bale / WhatsApp / Instagram)
 // can fetch an operator-sent file by URL: they cannot present our session
-// cookie. The signature is scoped to one attachment id and expires, so this
+// cookie; and for the customer, on a channel that is sent the link itself (X).
+// The signature is scoped to one attachment id and expires, so this
 // is not a general public bucket.
 // ═══════════════════════════════════════════════════════════════════
 conversationAttachmentsRouter.get('/:id/public', async (req, res) => {
@@ -85,10 +89,7 @@ conversationAttachmentsRouter.get('/:id/public', async (req, res) => {
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${String(row.file_name || 'file').replace(/"/g, '')}"`,
-    );
+    res.setHeader('Content-Disposition', contentDisposition('inline', row.file_name as string | null));
     return res.status(200).send(dl.data);
   } catch (err: unknown) {
     console.error('[conversationAttachments/public]', err);
@@ -106,35 +107,14 @@ const GLOBAL_ALLOWED_MIMES = new Set([
   // audio/webm, Safari audio/mp4 — mirrors the widget's allowed set.
   'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav',
 ]);
-const EXT_BY_MIME: Record<string, string> = {
-  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp',
-  'image/gif': 'gif', 'application/pdf': 'pdf', 'text/plain': 'txt',
-  'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a',
-  'audio/mpeg': 'mp3', 'audio/wav': 'wav',
-};
-
-/**
- * The extension is kept apart: a customer's phone opens the file by it, and
- * of «فاکتور.pdf» nothing else is left ("file.pdf").
- */
-function safeFileName(name: string, mime: string): string {
-  const [, typedStem, extension] = /^(.*)\.([a-z0-9]{1,8})$/is.exec(String(name || '').trim()) ?? [];
-  const stem = (typedStem ?? String(name || ''))
-    .replace(/[^\w.-]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^[._]+|[._]+$/g, '')
-    .slice(0, 71);
-  return `${stem || 'file'}.${extension ?? EXT_BY_MIME[mime] ?? 'bin'}`;
-}
 
 // Workspace-first storage finalization: delegates the actual key
 // construction (owner root, category folder, date partition, uuid) to the
 // single central builder in server/services/storage/keys.ts instead of
-// hand-rolling it here — this route's own safeFileName() above (with its
-// MIME-based extension fallback) is preserved and fed into the builder,
-// so behavior for a genuinely unsafe/empty filename is unchanged.
+// hand-rolling it here, from the ASCII form of the name
+// (services/attachmentFileName.ts).
 function buildStoragePath(workspaceId: string, fileName: string, mime: string): string {
-  return chatAttachmentKey({ workspaceId, fileName: safeFileName(fileName, mime) });
+  return chatAttachmentKey({ workspaceId, fileName: attachmentKeyName(fileName, mime) });
 }
 
 /** Authenticate caller as a workspace member. Sends 401/403 on failure. */
@@ -238,7 +218,7 @@ conversationAttachmentsRouter.post('/init', async (req, res) => {
         conversation_id: convId,
         storage_provider: providerName,
         storage_path: storagePath,
-        file_name: safeFileName(data.file_name, data.mime_type),
+        file_name: attachmentDisplayName(data.file_name, data.mime_type),
         mime_type: data.mime_type,
         size_bytes: data.size_bytes,
         uploaded_by_type: 'agent',
@@ -340,13 +320,11 @@ conversationAttachmentsRouter.post('/:id/upload', async (req, res) => {
       return res.status(502).json({ error: result.error || 'Upload failed' });
     }
 
-    await sb.from('conversation_attachments')
-      .update({
-        status: 'uploaded',
-        finalized_at: new Date().toISOString(),
-        ...(result.provider ? { storage_provider: result.provider } : {}),
-      })
-      .eq('id', row.id);
+    // Taken out of the composer (or its conversation deleted) while the file
+    // was on its way is no error: nobody waits for it.
+    if (await markAttachmentUploaded(config, row, result.provider) === 'failed') {
+      return res.status(500).json({ error: 'Upload failed' });
+    }
 
     return res.json({ attachment_id: row.id, status: 'uploaded' });
   } catch (err: unknown) {
@@ -356,7 +334,8 @@ conversationAttachmentsRouter.post('/:id/upload', async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════════════════════════
-// DELETE /:id  — soft-only DB delete by uploader (storage left to GC)
+// DELETE /:id  — the uploader takes back a file no message carries yet:
+// its row, then the file
 // Query: ?workspace_id=...
 // ═══════════════════════════════════════════════════════════════════
 conversationAttachmentsRouter.delete('/:id', async (req, res) => {
@@ -371,7 +350,7 @@ conversationAttachmentsRouter.delete('/:id', async (req, res) => {
     const sb = getServiceClient(config);
     const { data: row } = await sb
       .from('conversation_attachments')
-      .select('id, workspace_id, conversation_id, uploaded_by_id, uploaded_by_type, status')
+      .select('id, workspace_id, conversation_id, storage_path, uploaded_by_id, uploaded_by_type, status')
       .eq('id', req.params.id)
       .maybeSingle();
     if (!row) return res.status(404).json({ error: 'Not found' });
@@ -382,16 +361,14 @@ conversationAttachmentsRouter.delete('/:id', async (req, res) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    // Not one that left with a message: the customer has it, or is about to.
-    const { data: deleted, error } = await sb
-      .from('conversation_attachments')
-      .delete()
-      .eq('id', row.id)
-      .is('message_id', null)
-      .neq('status', 'attached')
-      .select('id');
-    if (error) throw new Error(error.message);
-    if (!deleted?.length) return res.status(409).json({ error: 'attachment_in_use' });
+    // A file a message carries stays with it: the customer has it, or is about
+    // to, and a composer whose send went through without the answer arriving
+    // may still offer to take it out.
+    const { data: gone, error: deleteError } = await sb.from('conversation_attachments')
+      .delete().eq('id', row.id).is('message_id', null).neq('status', 'attached').select('id');
+    if (deleteError) return res.status(500).json({ error: deleteError.message });
+    if (!gone?.length) return res.status(409).json({ error: 'attachment_in_use' });
+    await removeStoredFile(config, row);
     return res.json({ ok: true });
   } catch (err: unknown) {
     console.error('[conversationAttachments/delete]', err);
@@ -465,7 +442,7 @@ conversationAttachmentsRouter.get('/:id/file', async (req, res) => {
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader(
       'Content-Disposition',
-      `${wantAttachment ? 'attachment' : 'inline'}; filename="${String(row.file_name || 'file').replace(/"/g, '')}"`,
+      contentDisposition(wantAttachment ? 'attachment' : 'inline', row.file_name as string | null),
     );
     if (dl.contentLength != null) res.setHeader('Content-Length', String(dl.contentLength));
     if (dl.status === 206 && dl.contentRange) {

@@ -15,6 +15,7 @@
  */
 import { useState, useDeferredValue, useCallback, useEffect, useRef } from 'react';
 import type { ElementType, ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSearchParams, Link } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { Card, CardContent } from '@/components/ui/card';
@@ -32,14 +33,18 @@ import {
 import {
   useAdminWorkspaces, useAdminWorkspaceCount,
   useAdminWorkspaceDetail, useAdminDeleteWorkspace, useAdminUserDetail,
+  useAdminWorkspaceDeletion, useAdminRetryWorkspaceDeletion,
 } from '@/hooks/useAdmin';
+import { useRoleLabel } from '@/hooks/useRoleLabel';
 import type { AdminPhoneStatusFilter, AdminWorkspaceRow } from '@/hooks/useAdmin';
 import { PhoneStatusCell } from '@/features/phone-verification/PhoneStatusCell';
 import { AdminPhoneVerificationCard } from '@/features/phone-verification/AdminPhoneVerificationCard';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { formatRelative } from '@/lib/date';
 import WorkspaceBillingSummary from '@/components/admin/WorkspaceBillingSummary';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Field, HeaderFigure, Section, StatusPill, SummaryCard, type Tone } from '@/components/admin/AdminUi';
 import { OperatorAvatar } from '@/components/ui/operator-avatar';
 import { WorkspaceMark } from '@/components/ui/workspace-mark';
@@ -70,22 +75,11 @@ function localeName(loc: string | null | undefined): string | null {
   return loc === 'fa' ? 'فارسی' : loc === 'tr' ? 'Türkçe' : loc === 'en' ? 'English' : loc;
 }
 
-/** A workspace role in the admin's language, or as stored when unknown. */
-function useRoleLabel() {
-  const { t } = useTranslation();
-  return (role: string | null | undefined) => {
-    if (!role) return '—';
-    const key = `invitations.roles.${role}`;
-    const label = t(key as TranslationKey);
-    return label && label !== key ? label : role;
-  };
-}
-
 function useCopy() {
   const { t } = useTranslation();
-  return (text: string) => {
-    navigator.clipboard.writeText(text);
-    toast.success(t('admin.workspacesPage.member.copied'));
+  return async (text: string) => {
+    if (await copyText(text)) toast.success(t('admin.workspacesPage.member.copied'));
+    else toast.error(t('common.copyFailed'));
   };
 }
 
@@ -154,34 +148,46 @@ export default function AdminWorkspacesPage() {
   }, [selectedId]);
 
   // Server-side filtering — filtering after pagination would silently drop rows.
-  const { data: workspaces, isLoading, isFetching } = useAdminWorkspaces(limit, page * limit, deferredSearch, sort, phoneFilter);
-  const { data: countAll } = useAdminWorkspaceCount(deferredSearch, 'all');
-  const { data: countVerified } = useAdminWorkspaceCount(deferredSearch, 'verified');
-  const { data: countUnverified } = useAdminWorkspaceCount(deferredSearch, 'unverified');
-  const { data: countNoPhone } = useAdminWorkspaceCount(deferredSearch, 'no_phone');
-  const counts: Record<AdminPhoneStatusFilter, number | undefined> = {
-    all: countAll, verified: countVerified, unverified: countUnverified, no_phone: countNoPhone,
+  const { data: workspaces, isLoading, isFetching, isError: listFailed, refetch: readList } = useAdminWorkspaces(limit, page * limit, deferredSearch, sort, phoneFilter);
+  const allCount = useAdminWorkspaceCount(deferredSearch, 'all');
+  const verifiedCount = useAdminWorkspaceCount(deferredSearch, 'verified');
+  const unverifiedCount = useAdminWorkspaceCount(deferredSearch, 'unverified');
+  const noPhoneCount = useAdminWorkspaceCount(deferredSearch, 'no_phone');
+  /** Not here yet is `undefined`; could not be read is `null`, a dash. */
+  const figure = (q: { data?: number; isError: boolean }) => q.data ?? (q.isError ? null : undefined);
+  const countAll = allCount.data;
+  const counts: Record<AdminPhoneStatusFilter, number | null | undefined> = {
+    all: figure(allCount), verified: figure(verifiedCount), unverified: figure(unverifiedCount), no_phone: figure(noPhoneCount),
   };
-  const total = counts[phoneFilter] ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / limit));
-  const hasNextPage = (page + 1) * limit < total;
-  const from = total === 0 ? 0 : page * limit + 1;
-  const to = Math.min(total, (page + 1) * limit);
+  // Without the total the rows still page: a full page may have a next one.
+  const total = counts[phoneFilter] ?? null;
+  const rowCount = workspaces?.length;
+  const totalPages = total === null ? '—' : Math.max(1, Math.ceil(total / limit));
+  const hasNextPage = total === null ? rowCount === limit : (page + 1) * limit < total;
+  const from = total === 0 || rowCount === 0 ? 0 : total === null && !rowCount ? '—' : page * limit + 1;
+  const to = total === null ? (rowCount === undefined ? '—' : page * limit + rowCount) : Math.min(total, (page + 1) * limit);
   const filtered = search.trim() !== '' || phoneFilter !== 'all';
   const clearFilters = () => update({ q: null, phone: null });
 
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; slug: string } | null>(null);
-  const { data: detail, isLoading: detailLoading } = useAdminWorkspaceDetail(selectedId);
+  const { data: detail, isLoading: detailLoading, isError: detailFailed, refetch: readDetail } = useAdminWorkspaceDetail(selectedId);
   const deleteMutation = useAdminDeleteWorkspace();
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
       await deleteMutation.mutateAsync(deleteTarget.id);
-      toast.success(t('admin.workspacesPage.deleted'));
-      if (selectedId === deleteTarget.id) setSelectedId(null);
+      // Only queued: the workspace's page follows it to its end.
+      toast.success(t('admin.workspacesPage.ui.deletionStarted'));
       setDeleteTarget(null);
     } catch (err) {
+      // An earlier deletion failed for good: its page has the reason and the retry.
+      if ((err as { body?: { retry_endpoint?: string } } | null)?.body?.retry_endpoint) {
+        toast.error(t('admin.workspacesPage.ui.deletionFailed'));
+        setSelectedId(deleteTarget.id);
+        setDeleteTarget(null);
+        return;
+      }
       toast.error((err instanceof Error && err.message) || t('admin.workspacesPage.deleteFailed'));
     }
   };
@@ -201,6 +207,8 @@ export default function AdminWorkspacesPage() {
         <WorkspaceDetailView
           detail={detail}
           loading={detailLoading}
+          failed={detailFailed}
+          onRetry={() => void readDetail()}
           onBack={() => setSelectedId(null)}
           onDelete={(w) => setDeleteTarget(w)}
         />
@@ -305,7 +313,7 @@ export default function AdminWorkspacesPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {isLoading && Array.from({ length: 6 }).map((_, i) => (
+              {!workspaces && !listFailed && Array.from({ length: 6 }).map((_, i) => (
                 <TableRow key={`sk${i}`} className="hover:bg-transparent">
                   <TableCell>
                     <div className="flex items-center gap-3">
@@ -320,7 +328,12 @@ export default function AdminWorkspacesPage() {
                   <TableCell />
                 </TableRow>
               ))}
-              {!isLoading && (!workspaces || workspaces.length === 0) && (
+              {listFailed && !workspaces && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={6}><LoadFailed onRetry={() => void readList()} /></TableCell>
+                </TableRow>
+              )}
+              {workspaces?.length === 0 && (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={6}>
                     <div className="flex flex-col items-center gap-2 py-12 text-center">
@@ -340,7 +353,7 @@ export default function AdminWorkspacesPage() {
                   </TableCell>
                 </TableRow>
               )}
-              {!isLoading && workspaces?.map(w => (
+              {workspaces?.map(w => (
                 <WorkspaceRow
                   key={w.id}
                   w={w}
@@ -356,7 +369,7 @@ export default function AdminWorkspacesPage() {
         <div className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             <span className="tabular-nums">
-              {t('admin.workspacesPage.ui.showing', { from: String(from), to: String(to), total: String(total) })}
+              {t('admin.workspacesPage.ui.showing', { from: String(from), to: String(to), total: total === null ? '—' : String(total) })}
             </span>
             <Select value={String(limit)} onValueChange={v => update({ size: v === '30' ? null : v })}>
               <SelectTrigger className="h-8 w-[120px] text-xs"><SelectValue /></SelectTrigger>
@@ -407,7 +420,10 @@ function WorkspaceRow({ w, onOpen, onDelete }: { w: AdminWorkspaceRow; onOpen: (
             imageClassName="h-full w-full object-cover"
           />
           <div className="min-w-0">
-            <p className="truncate text-sm font-semibold">{w.name}</p>
+            <div className="flex min-w-0 items-center gap-2">
+              <p className="truncate text-sm font-semibold">{w.name}</p>
+              {w.status === 'deleting' && <StatusPill tone="danger" icon={Loader2}>{t('admin.workspacesPage.ui.deleting')}</StatusPill>}
+            </div>
             <code className="text-[11px] text-muted-foreground" dir="ltr" data-latin-digits="">{w.slug}</code>
           </div>
         </div>
@@ -479,10 +495,13 @@ function Metric({ icon: Icon, value, label }: { icon: ElementType; value: number
 
 /* ─── Workspace Detail (inline view) ─── */
 function WorkspaceDetailView({
-  detail, loading, onBack, onDelete,
+  detail, loading, failed, onRetry, onBack, onDelete,
 }: {
   detail: AdminWorkspaceDetail | undefined;
   loading: boolean;
+  /** The read failed: whether the workspace exists is not known. */
+  failed: boolean;
+  onRetry: () => void;
   onBack: () => void;
   onDelete: (w: { id: string; name: string; slug: string }) => void;
 }) {
@@ -492,6 +511,30 @@ function WorkspaceDetailView({
   const [selectedMember, setSelectedMember] = useState<WorkspaceMember | null>(null);
 
   const ws = detail?.workspace;
+  const qc = useQueryClient();
+  const { data: deletionJob } = useAdminWorkspaceDeletion(ws?.status === 'deleting' ? ws.id : null);
+  const retryDeletion = useAdminRetryWorkspaceDeletion();
+  const deletionFailed = ws?.status === 'deleting' && deletionJob?.status === 'failed';
+  const deletionDone = ws?.status === 'deleting' && deletionJob?.status === 'completed';
+  useEffect(() => {
+    if (!deletionDone) return;
+    toast.success(t('admin.workspacesPage.deleted'));
+    qc.invalidateQueries({ queryKey: ['admin-workspaces'] });
+    qc.invalidateQueries({ queryKey: ['admin-workspace-count'] });
+    qc.removeQueries({ queryKey: ['admin-workspace-detail', ws?.id] });
+    onBack();
+    // Once, when the deletion ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deletionDone]);
+  const handleRetryDeletion = async () => {
+    if (!ws) return;
+    try {
+      await retryDeletion.mutateAsync(ws.id);
+      toast.success(t('admin.workspacesPage.ui.deletionStarted'));
+    } catch (err) {
+      toast.error((err instanceof Error && err.message) || t('admin.workspacesPage.deleteFailed'));
+    }
+  };
   const backButton = (
     <nav className="flex items-center gap-1.5 text-sm text-muted-foreground">
       <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 -ms-1.5 hover:bg-muted hover:text-foreground">
@@ -521,6 +564,10 @@ function WorkspaceDetailView({
         <Skeleton className="h-64 w-full" />
       </div>
     );
+  }
+
+  if (!detail && failed) {
+    return <div className="space-y-6" dir={dir}>{backButton}<LoadFailed onRetry={onRetry} /></div>;
   }
 
   if (!detail || !ws) {
@@ -571,7 +618,9 @@ function WorkspaceDetailView({
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="truncate text-xl font-bold tracking-tight">{ws.name}</h1>
-                {deleting
+                {deletionFailed
+                  ? <StatusPill tone="danger" icon={XCircle}>{t('admin.workspacesPage.ui.deletionFailedShort')}</StatusPill>
+                  : deleting
                   ? <StatusPill tone="danger" icon={Loader2}>{t('admin.workspacesPage.ui.deleting')}</StatusPill>
                   : <StatusPill tone="success" icon={CheckCircle2}>{t('admin.workspacesPage.ui.active')}</StatusPill>}
               </div>
@@ -634,7 +683,22 @@ function WorkspaceDetailView({
         </div>
       </Card>
 
-      {deleting && (
+      {deletionFailed && (
+        <div role="alert" className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm sm:flex-row sm:items-start">
+          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-destructive">{t('admin.workspacesPage.ui.deletionFailed')}</p>
+            {deletionJob?.error_message && (
+              <p className="break-words font-mono text-xs text-muted-foreground" dir="ltr">{deletionJob.error_message}</p>
+            )}
+          </div>
+          <Button size="sm" variant="outline" onClick={handleRetryDeletion} disabled={retryDeletion.isPending}>
+            {retryDeletion.isPending && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
+            {t('admin.workspacesPage.ui.retryDeletion')}
+          </Button>
+        </div>
+      )}
+      {deleting && !deletionFailed && (
         <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm">
           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-destructive" />
           <p className="text-destructive">{t('admin.workspacesPage.ui.deletingBanner')}</p>
@@ -861,7 +925,7 @@ function DeleteDialog({
 function MemberDetailDialog({ member, onClose }: { member: WorkspaceMember | null; onClose: () => void }) {
   // Admin profile reads go through the backend admin API (service-role only).
   // The admin_* RPCs are no longer callable from the browser.
-  const { data: detail } = useAdminUserDetail(member?.user_id ?? null);
+  const { data: detail, isError, refetch } = useAdminUserDetail(member?.user_id ?? null);
   const { t, dir, locale } = useTranslation();
   const roleLabel = useRoleLabel();
   const copy = useCopy();
@@ -877,7 +941,7 @@ function MemberDetailDialog({ member, onClose }: { member: WorkspaceMember | nul
           </DialogTitle>
         </DialogHeader>
 
-        {!p ? (
+        {isError && !p ? <LoadFailed onRetry={() => void refetch()} /> : !p ? (
           <div className="flex items-center gap-4 py-2">
             <Skeleton className="h-14 w-14 rounded-full" />
             <div className="flex-1 space-y-2"><Skeleton className="h-4 w-40" /><Skeleton className="h-3 w-52" /></div>

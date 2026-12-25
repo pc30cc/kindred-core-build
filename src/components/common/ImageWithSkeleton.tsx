@@ -27,7 +27,9 @@ export function ImageWithSkeleton({
   onFail,
   ...rest
 }: ImageWithSkeletonProps) {
-  const [state, setState] = useState<'loading' | 'loaded' | 'error'>('loading');
+  // What became of which image: another one in the same slot starts over.
+  const [result, setResult] = useState<{ src: string | undefined; state: 'loaded' | 'error' } | null>(null);
+  const state = result && result.src === src ? result.state : 'loading';
 
   if (state === 'error' || !src) return null;
 
@@ -41,9 +43,9 @@ export function ImageWithSkeleton({
         src={src}
         alt={alt}
         className={cn(className, 'transition-opacity duration-200', state === 'loaded' ? 'opacity-100' : 'opacity-0')}
-        onLoad={() => setState('loaded')}
+        onLoad={() => setResult({ src, state: 'loaded' })}
         onError={() => {
-          setState('error');
+          setResult({ src, state: 'error' });
           onFail?.();
         }}
       />

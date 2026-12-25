@@ -39,6 +39,8 @@ export interface DetectedTopic {
   matchedExamples: string[];
   action: TopicAction;
   actionJson: Record<string, unknown>;
+  /** Found by one plain sign only: the off-topic check still runs, and a label ("question", "hello") changes nothing the visitor gets (topicEvidence). */
+  oneSign?: boolean;
 }
 
 export interface DetectionResult {

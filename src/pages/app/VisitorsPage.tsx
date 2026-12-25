@@ -1,7 +1,7 @@
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
-import { useWorkspaceRole } from '@/hooks/useWorkspaceRole';
+import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useLiveVisitors, useVisitorMap, useVisitorMapConfig } from '@/hooks/useVisitors';
 import { useVisitorsRealtime } from '@/hooks/useVisitorsRealtime';
 import { warmVisitorGeo } from '@/lib/visitors-api';
@@ -27,6 +27,7 @@ import { ContactAvatar } from '@/components/inbox/ContactAvatar';
 import { localizedCountryName } from '@/lib/geo/countryLocalization';
 import { localizedLocationLabel } from '@/lib/geo/localizedGeo';
 import { contactDisplayName } from '@/lib/contact-display';
+import { searchable, textMatcher } from '@/lib/searchText';
 
 function relativeTime(iso: string, t: (k: string, vars?: Record<string, string>) => string) {
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -39,8 +40,8 @@ export default function VisitorsPage() {
   const { t, locale } = useTranslation();
   const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
-  const { data: role } = useWorkspaceRole(wsId);
-  const isAdmin = role === 'owner' || role === 'admin';
+  // Filling the geo cache is the platform's own upkeep, not a customer's button.
+  const { data: isPlatformAdmin } = useIsGlobalAdmin();
   const qc = useQueryClient();
   const [warming, setWarming] = useState(false);
 
@@ -49,22 +50,15 @@ export default function VisitorsPage() {
     setWarming(true);
     try {
       const r = await warmVisitorGeo(wsId, { lookback_days: 7, limit: 100 });
-      if (r.status === 'noop') {
-        toast({
-          title: t('visitors.warmGeoCta'),
-          description: t('visitors.warmGeoNoop', { state: r.reason ?? 'unknown' }),
-        });
-      } else {
-        toast({
-          title: t('visitors.warmGeoCta'),
-          description: t('visitors.warmGeoDone', {
-            enriched: String(r.enriched), cached: String(r.cached),
-            centroid: String(r.centroid), skipped: String(r.skipped),
-          }),
-        });
-        qc.invalidateQueries({ queryKey: ['visitor-intel-live', wsId] });
-        qc.invalidateQueries({ queryKey: ['visitor-intel-map', wsId] });
-      }
+      toast({
+        title: t('visitors.warmGeoCta'),
+        description: t('visitors.warmGeoDone', {
+          enriched: String(r.enriched), cached: String(r.cached),
+          centroid: String(r.centroid), skipped: String(r.skipped),
+        }),
+      });
+      qc.invalidateQueries({ queryKey: ['visitor-intel-live', wsId] });
+      qc.invalidateQueries({ queryKey: ['visitor-intel-map', wsId] });
     } catch (err: unknown) {
       const msg = String((err as { message?: unknown } | null)?.message || '');
       toast({
@@ -150,22 +144,18 @@ export default function VisitorsPage() {
   }, [visitors, locale]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const inText = search.trim() ? textMatcher(search) : null;
     return visitors.filter((v) => {
       if (filterOnline && v.status !== 'online') return false;
       if (filterHasConv && !v.conversation) return false;
       if (filterCountry !== 'all' && v.geo.country_code !== filterCountry) return false;
-      if (!q) return true;
-      return (
-        (v.current_page || '').toLowerCase().includes(q) ||
-        (v.geo.country || '').toLowerCase().includes(q) ||
-        (v.geo.city || '').toLowerCase().includes(q) ||
-        (v.browser || '').toLowerCase().includes(q) ||
-        (v.contact?.name || '').toLowerCase().includes(q) ||
-        (v.contact?.email || '').toLowerCase().includes(q)
-      );
+      // A place is found by its own name and by the one the row shows for it.
+      return !inText || [
+        v.current_page, v.geo.country, v.geo.city, v.browser, v.contact?.name, v.contact?.email,
+        localizedLocationLabel(v.geo, locale, ['region', 'country']),
+      ].some((text) => !!text && inText(searchable(text)));
     });
-  }, [visitors, search, filterOnline, filterHasConv, filterCountry]);
+  }, [visitors, search, filterOnline, filterHasConv, filterCountry, locale]);
 
   // Keyboard navigation: ↑/↓ moves the focused row, Enter opens the drawer,
   // Esc closes it. Roving tabindex pattern keeps Tab order shallow.
@@ -380,7 +370,7 @@ export default function VisitorsPage() {
             </div>
             <div className="mt-2 flex items-center justify-between text-[11px] text-muted-foreground">
               <span>{t('visitors.activeSessions')}</span>
-              <span>{t('visitors.visitorsCount', { count: String(filtered.length) })}</span>
+              <span>{t('visitors.visitorsCount', { count: live.data ? String(filtered.length) : '—' })}</span>
             </div>
           </div>
 
@@ -397,7 +387,7 @@ export default function VisitorsPage() {
                   </div>
                 ))}
               </div>
-            ) : live.isError ? (
+            ) : live.isError && !live.data ? (
               <div className="p-8 text-center">
                 <AlertTriangle className="w-8 h-8 text-destructive/60 mx-auto mb-2" />
                 <p className="text-sm font-medium text-foreground mb-1">{t('visitors.errorTitle')}</p>
@@ -468,7 +458,7 @@ export default function VisitorsPage() {
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 mb-0.5">
-                            <span className="text-sm font-medium text-foreground truncate">{name}</span>
+                            <span dir="auto" className="text-sm font-medium text-foreground truncate">{name}</span>
                             {v.conversation && (
                               <Badge variant="outline" className="text-[10px] px-1.5 py-0 shrink-0">
                                 {t('inbox.title') /* generic chip */}
@@ -486,7 +476,7 @@ export default function VisitorsPage() {
                           {v.current_page && (
                             <div className="mt-1 text-[11px] text-muted-foreground/80 truncate flex items-center gap-1">
                               <Globe2 className="w-3 h-3 shrink-0" />
-                              <span className="truncate">{v.current_page}</span>
+                              <span dir="ltr" className="truncate" data-latin-digits="">{v.current_page}</span>
                             </div>
                           )}
                         </div>
@@ -516,7 +506,7 @@ export default function VisitorsPage() {
                 {t('visitors.refresh')}
               </Button>
             </div>
-            {isAdmin && (
+            {isPlatformAdmin && (
               <Button
                 size="sm" variant="outline"
                 className="w-full h-7 text-[11px]"
@@ -591,7 +581,7 @@ export default function VisitorsPage() {
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-lg font-bold text-foreground leading-none tabular-nums">{s.value}</span>
+                        <span className="text-lg font-bold text-foreground leading-none tabular-nums">{live.data ? s.value : '—'}</span>
                         {s.pulse && <span className="h-1.5 w-1.5 rounded-full bg-success animate-pulse" />}
                       </div>
                       <div className="text-[10px] text-muted-foreground mt-0.5 truncate">{s.label}</div>
@@ -599,7 +589,7 @@ export default function VisitorsPage() {
                   </div>
                 ))}
               </div>
-              {mapConfig.data?.enabled && !mapConfig.data?.fallback_no_map && filteredMarkers.length === 0 && !map.isLoading && (
+              {mapConfig.data?.enabled && !mapConfig.data?.fallback_no_map && filteredMarkers.length === 0 && map.data && (
                 <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
                   <div className="bg-card/90 border border-border rounded-lg px-4 py-3 text-center shadow-sm pointer-events-auto max-w-xs">
                     <Users className="w-6 h-6 text-muted-foreground/40 mx-auto mb-1" />

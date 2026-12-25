@@ -5,7 +5,7 @@
  * widget design B7), as well as by name, e-mail, phone and subject.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '@/i18n';
@@ -24,16 +24,18 @@ const CALLBACKS = [
 
 vi.mock('@/hooks/useWorkspace', () => ({ useActiveWorkspace: () => ({ workspace: { id: 'ws-1' }, notFound: false }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
+  useCallCenterCapabilities: () => ({ data: undefined }),
   useCallCenterCallbacks: () => ({ data: { callbacks: CALLBACKS }, isFetching: false, refetch: vi.fn(), dataUpdatedAt: 0 }),
 }));
 vi.mock('@/hooks/useVisitorNetwork', () => ({ useVisitorNetworkBatchBySession: () => ({ data: undefined }) }));
 vi.mock('@/hooks/useGeoEnrichmentRealtime', () => ({ useGeoEnrichmentRealtime: () => undefined }));
 vi.mock('@/features/visitors/VisitorNetworkCard', () => ({ VisitorNetworkInline: () => null }));
-vi.mock('@/hooks/use-toast', () => ({ toast: vi.fn() }));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/use-toast', () => ({ toast }));
 
 const CallbacksPage = (await import('@/pages/app/call-center/CallbacksPage')).default;
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); toast.mockClear(); });
 
 function mount() {
   render(
@@ -79,4 +81,16 @@ describe('the callbacks search', () => {
   it('the placeholder names the reference code', () => {
     expect(en.callCenter.callbacks.searchPlaceholder.toLowerCase()).toContain('reference');
   });
+});
+
+it('the reference is told as copied only when it was', async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>().mockRejectedValueOnce(new Error('denied')).mockResolvedValue();
+  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+  mount();
+  const reference = screen.getByText(/3FA85F64/);
+  fireEvent.click(reference);
+  await waitFor(() => expect(toast).toHaveBeenCalledWith({ title: en.common.copyFailed, variant: 'destructive' }));
+  expect(toast).toHaveBeenCalledTimes(1);
+  fireEvent.click(reference);
+  await waitFor(() => expect(toast).toHaveBeenLastCalledWith({ title: en.callCenter.callbacks.referenceCopied, description: <bdi data-latin-digits>3FA85F64</bdi> }));
 });

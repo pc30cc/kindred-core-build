@@ -3,8 +3,8 @@
  * Engagement tab with an AI-generated launcher_nudge surface. Additive to
  * the existing static rules above; does not replace or fork them.
  */
-import { useEffect, useState } from 'react';
-import { useTranslation } from '@/i18n';
+import { useEffect, useId, useState } from 'react';
+import { useTranslation, type TranslationKey } from '@/i18n';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
@@ -17,8 +17,12 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/
 import { Sparkles, Wand2 } from 'lucide-react';
 import {
   useAiNudgeSettings, useSaveAiNudgeSettings, useAiNudgeStats, useAiNudgePreview,
-  type AiProactiveMode,
+  type AiNudgeStats, type AiProactiveMode,
 } from '@/hooks/useAiNudgeSettings';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
+import { toast } from '@/hooks/use-toast';
+import { formatAmountForEdition } from '@/lib/money';
+import { isRialCurrency } from '../../../../../shared/edition';
 
 export interface AiProactiveNudgeCardProps {
   workspaceId: string | undefined;
@@ -27,9 +31,16 @@ export interface AiProactiveNudgeCardProps {
 
 const MODES: AiProactiveMode[] = ['conservative', 'balanced', 'active'];
 
+/** What the AI cost this workspace, as its bills read it: Toman in Iran, else the account's currency (a small sum keeps its decimals). */
+function chargeText({ charge, currency }: AiNudgeStats['aiUsage'], locale: string): string {
+  if (charge === null || !currency) return '—';
+  if (isRialCurrency(currency)) return formatAmountForEdition(charge, currency, locale);
+  return new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits: 4 }).format(charge);
+}
+
 export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: AiProactiveNudgeCardProps) {
-  const { t, dir } = useTranslation();
-  const { data, isLoading } = useAiNudgeSettings(workspaceId);
+  const { t, dir, locale } = useTranslation();
+  const { data, isError, refetch } = useAiNudgeSettings(workspaceId);
   const save = useSaveAiNudgeSettings(workspaceId);
   const { data: stats } = useAiNudgeStats(workspaceId);
   const preview = useAiNudgePreview(workspaceId);
@@ -53,7 +64,9 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
   const effective = data?.effective;
   const enabled = settings?.enabled === true;
 
-  const patch = (p: Partial<NonNullable<typeof settings>>) => save.mutate(p as any);
+  const patch = (p: Partial<NonNullable<typeof settings>>) => save.mutateAsync(p).then(() => undefined, () => {
+    toast({ variant: 'destructive', title: t('widgetPage.save.failedTitle'), description: t('widgetPage.save.errorGeneric') });
+  });
 
   return (
     <Card className="card-elevated overflow-hidden">
@@ -67,8 +80,11 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
             <p className="mt-1 max-w-xl text-xs leading-relaxed text-muted-foreground">{t('widgetPage.smart.ai.description')}</p>
           </div>
         </div>
-        <Switch checked={enabled} disabled={isLoading || save.isPending} onCheckedChange={(v) => patch({ enabled: v })} />
+        <Switch checked={enabled} disabled={!settings || save.isPending} onCheckedChange={(v) => patch({ enabled: v })} />
       </CardHeader>
+
+      {/* Not read: whether it is on is not known, so nothing here is switched. */}
+      {isError && !settings && <LoadFailed compact title={t('common.loadFailed')} onRetry={refetch} />}
 
       {enabled && settings && (
         <CardContent className="space-y-4 pt-0" dir={dir}>
@@ -94,10 +110,10 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold">{t(`widgetPage.smart.ai.mode.${m}.label` as any)}</span>
+                    <span className="text-xs font-semibold">{t(`widgetPage.smart.ai.mode.${m}.label` as TranslationKey)}</span>
                     {settings.mode === m && <Badge className="h-4 px-1.5 text-[9px]">{t('widgetPage.smart.ai.selected')}</Badge>}
                   </div>
-                  <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{t(`widgetPage.smart.ai.mode.${m}.hint` as any)}</p>
+                  <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{t(`widgetPage.smart.ai.mode.${m}.hint` as TranslationKey)}</p>
                 </button>
               ))}
             </div>
@@ -171,28 +187,20 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
               <AccordionTrigger className="text-xs font-semibold">{t('widgetPage.smart.ai.section.frequency')}</AccordionTrigger>
               <AccordionContent className="space-y-3 pt-1">
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium">{t('widgetPage.smart.ai.maxPerSession')}</label>
-                    <Input
-                      type="number" min={0} max={effective?.maxEvaluationsPerSession ?? 10}
-                      value={settings.max_per_session}
-                      onChange={(e) => patch({ max_per_session: Math.max(0, Number(e.target.value) || 0) })}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium">{t('widgetPage.smart.ai.cooldownSeconds')}</label>
-                    <Input
-                      type="number" min={0}
-                      value={settings.cooldown_seconds}
-                      onChange={(e) => patch({ cooldown_seconds: Math.max(0, Number(e.target.value) || 0) })}
-                      className="h-8 text-xs"
-                    />
-                  </div>
+                  <NumberField
+                    label={t('widgetPage.smart.ai.maxPerSession')}
+                    value={settings.max_per_session} min={0} max={effective?.maxPerSessionCeiling ?? 10}
+                    onSave={(v) => patch({ max_per_session: v })}
+                  />
+                  <NumberField
+                    label={t('widgetPage.smart.ai.cooldownSeconds')}
+                    value={settings.cooldown_seconds} min={effective?.minCooldownSeconds ?? 0} max={3600}
+                    onSave={(v) => patch({ cooldown_seconds: v })}
+                  />
                 </div>
                 {effective && (
                   <p className="text-[10px] text-muted-foreground">
-                    {t('widgetPage.smart.ai.effectiveHint')}: {t(`widgetPage.smart.ai.mode.${effective.mode}.label` as any)}
+                    {t('widgetPage.smart.ai.effectiveHint')}: {t(`widgetPage.smart.ai.mode.${effective.mode}.label` as TranslationKey)}
                     {' · '}{t('widgetPage.smart.ai.maxPerSession')} = {effective.maxPerSession}
                     {' · '}{t('widgetPage.smart.ai.cooldownSeconds')} = {effective.cooldownSeconds}s
                   </p>
@@ -243,7 +251,7 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
                     {typeof preview.data.score === 'number' && (
                       <p className="mt-1 text-muted-foreground">{t('widgetPage.smart.ai.previewScore')}: {preview.data.score} / {preview.data.threshold}</p>
                     )}
-                    <p className="mt-1 text-muted-foreground">{t('widgetPage.smart.ai.previewReason')}: {preview.data.reasons.join(', ')}</p>
+                    <p className="mt-1 text-muted-foreground">{t('widgetPage.smart.ai.previewReason')}: {preview.data.reasons.map((code) => t(`widgetPage.smart.studio.reason.${code}` as TranslationKey)).join(' · ')}</p>
                   </div>
                 )}
               </AccordionContent>
@@ -257,9 +265,9 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
                     <StatTile label={t('widgetPage.smart.stats.shown')} value={stats.counters.shown} />
                     <StatTile label={t('widgetPage.smart.ai.stats.ctaClicked')} value={stats.counters.cta_clicked} />
-                    <StatTile label={t('widgetPage.smart.stats.dismissed' as any)} value={stats.counters.dismissed} />
+                    <StatTile label={t('widgetPage.smart.stats.dismissed')} value={stats.counters.dismissed} />
                     <StatTile label={t('widgetPage.smart.stats.conversations')} value={stats.counters.conversation_started} />
-                    <StatTile label={t('widgetPage.smart.ai.stats.cost')} value={`$${stats.aiUsage.costUsd.toFixed(3)}`} />
+                    <StatTile label={t('widgetPage.smart.ai.stats.cost')} value={chargeText(stats.aiUsage, locale)} />
                   </div>
                   {stats.topTopics.length > 0 && (
                     <div className="mt-3 flex flex-wrap gap-1.5">
@@ -275,6 +283,42 @@ export function AiProactiveNudgeCard({ workspaceId, smartEngagementEnabled }: Ai
         </CardContent>
       )}
     </Card>
+  );
+}
+
+/** A whole number within its limits, saved once it is typed (on leaving the field or Enter), not at every key. */
+function NumberField({ label, value, min, max, onSave }: {
+  label: string; value: number; min: number; max: number; onSave: (value: number) => Promise<unknown>;
+}) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  const within = (n: number) => Math.min(max, Math.max(min, Math.round(n)));
+
+  const commit = () => {
+    if (draft === null) return;
+    const typed = draft.trim() === '' ? NaN : Number(draft);
+    if (!Number.isFinite(typed) || within(typed) === within(value)) return setDraft(null);
+    const sent = String(within(typed));
+    setDraft(sent);
+    // Shown until the save is settled: then the saved value, or on a failure the one before.
+    void onSave(within(typed)).finally(() => setDraft((now) => (now === sent ? null : now)));
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="text-xs font-medium">{label}</label>
+      <Input
+        id={id} type="number" min={min} max={max}
+        value={draft ?? within(value)}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        aria-describedby={`${id}-range`}
+        className="h-8 text-xs"
+      />
+      <p id={`${id}-range`} className="text-[10px] text-muted-foreground">{t('widgetPage.smart.ai.range', { min: String(min), max: String(max) })}</p>
+    </div>
   );
 }
 

@@ -39,6 +39,8 @@ export interface Workspace {
   slug: string;
   owner_id: string;
   account_id: string | null;
+  /** The site it serves, from its domains (GET /api/workspaces). */
+  website_domain?: string | null;
   default_locale: string;
   panel_locale: string;
   widget_locale: string;

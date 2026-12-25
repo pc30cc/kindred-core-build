@@ -73,6 +73,12 @@ describe('safeFileName', () => {
     expect(safeFileName('my report (final)!!.pdf')).toBe('my_report_final_.pdf');
   });
 
+  it('a name with several dots in a row still makes a key that can be stored', () => {
+    expect(safeFileName('report..final...pdf')).toBe('report.final.pdf');
+    const key = chatAttachmentKey({ workspaceId: WS_A, fileName: 'report..final...pdf' });
+    expect(() => assertSafeStorageKey(key)).not.toThrow();
+  });
+
   it('collapses unicode into a safe ascii-ish fragment without throwing', () => {
     const result = safeFileName('résumé—final 📎.docx');
     expect(typeof result).toBe('string');
@@ -183,6 +189,17 @@ describe('assertSafeStorageKey — structural traversal/injection defense', () =
     'workspace/%2e%2e%2f/x',
     'a'.repeat(2000),
     '',
+    // Every spelling a URL parser or a file system reads differently from the text.
+    `workspace/${WS_A}/.%2e/${WS_B}/file.png`,
+    `workspace/${WS_A}/%2E./${WS_B}/file.png`,
+    `workspace/${WS_A}/.\t./${WS_B}/file.png`,
+    `workspace/${WS_A}/.\n./${WS_B}/file.png`,
+    `workspace/${WS_A}/./file.png`,
+    `workspace/${WS_A}/folder/.`,
+    `workspace/${WS_A}/folder/#x`,
+    `workspace/${WS_A}/folder/?x`,
+    `workspace/${WS_A}/50%25.png`,
+    `workspace/${WS_A}/file.png `,
   ];
 
   it.each(unsafe)('rejects %s', (key) => {

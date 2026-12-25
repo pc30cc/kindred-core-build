@@ -86,7 +86,7 @@ export async function resolveAppBaseUrl(config: ServerConfig): Promise<string> {
     );
   }
 
-  return 'http://localhost:5173';
+  return 'http://localhost:8080';
 }
 
 

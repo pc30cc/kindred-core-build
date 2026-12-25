@@ -205,7 +205,7 @@ describe('an outage', () => {
     yahoo.looks = [{ lastUid: 12 }];
     await look();
     expect(rowOf(A)).toMatchObject({ status: 'connected', last_error_code: null });
-    expect(waiting()[0].payload).toEqual({ email_address: A, since_uid: 12, spam_since_uid: null });
+    expect(waiting()[0].payload).toEqual({ email_address: A, since_uid: 12, uid_validity: null, spam_since_uid: null, spam_uid_validity: null });
   });
 
   it('of Yahoo’s sign-in is one as well', async () => {

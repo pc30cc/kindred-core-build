@@ -20,17 +20,19 @@ const state = vi.hoisted(() => ({
   caps: { platform_enabled: true, workspace_enabled: false, workspace_call_center_visible: true } as Record<string, unknown>,
   planModules: { call_center: true } as Record<string, boolean>,
   planReady: true,
+  overviewRead: true,
   patches: [] as Array<Record<string, unknown>>,
+  toasts: [] as string[],
 }));
 
 vi.mock('@/hooks/useWorkspace', () => ({
   useActiveWorkspace: () => ({ workspace: { id: 'ws-1', slug: 'acme' } }),
 }));
 vi.mock('@/features/auth/AuthContext', () => ({ useAuth: () => ({ user: { id: 'me' } }) }));
-vi.mock('@/hooks/useWorkspaceRole', () => ({ useWorkspaceRole: () => ({ data: state.role }) }));
+vi.mock('@/hooks/useWorkspaceRole', async (importOriginal) => ({ ...(await importOriginal<object>()), useWorkspaceRole: () => ({ data: state.role }) }));
 vi.mock('@/hooks/useCallCenter', () => ({
   useCallCenterCapabilities: () => ({ data: state.caps }),
-  useCallCenterOverview: () => ({ data: { waiting_calls: 0, active_calls: 0, provider: { ready: true } } }),
+  useCallCenterOverview: () => ({ data: state.overviewRead ? { waiting_calls: 0, active_calls: 0, provider: { ready: true } } : undefined }),
   // The Overview page's other reads: nothing yet.
   useCallCenterSettings: () => ({ data: { platform: { call_center_enabled: true }, settings: { enabled: state.caps.workspace_enabled } } }),
   useCallCenterQueue: () => ({ data: undefined }),
@@ -52,9 +54,9 @@ vi.mock('@/hooks/useEntitlements', () => ({
   }),
 }));
 vi.mock('@/lib/call-center-api', () => ({
-  callCenterApi: { getAgentStatus: async () => ({ agents: [] }), updateAgentStatus: async () => ({}) },
+  callCenterApi: { getAgentStatus: async () => ({ agents: [] }), updateAgentStatus: async () => { throw new Error('forbidden'); } },
 }));
-vi.mock('@/hooks/use-toast', () => ({ toast: () => {} }));
+vi.mock('@/hooks/use-toast', () => ({ toast: (t: { title: string }) => { state.toasts.push(t.title); } }));
 // The plan gate around the module is tested with the gate; here the plan allows it.
 vi.mock('@/components/plan/PlanLockedOverlay', () => ({ PlanLockedOverlay: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 
@@ -85,7 +87,9 @@ afterEach(() => {
   state.caps = { platform_enabled: true, workspace_enabled: false, workspace_call_center_visible: true };
   state.planModules = { call_center: true };
   state.planReady = true;
+  state.overviewRead = true;
   state.patches = [];
+  state.toasts = [];
 });
 
 describe('the call center switch in the masthead', () => {
@@ -130,6 +134,29 @@ describe('the call center switch in the masthead', () => {
     state.caps = { ...state.caps, platform_enabled: false };
     mount();
     expect(masterSwitch()).toBeDisabled();
+  });
+});
+
+describe('the readiness pill in the masthead', () => {
+  it('says "ready" once the overview has answered, not before', () => {
+    state.caps = { ...state.caps, workspace_enabled: true };
+    state.overviewRead = false;
+    mount();
+    expect(screen.queryByText(fa.callCenter.layout.pill.ready)).toBeNull();
+    cleanup();
+    state.overviewRead = true;
+    mount();
+    expect(screen.getByText(fa.callCenter.layout.pill.ready)).toBeTruthy();
+  });
+});
+
+describe('the operator\'s own status in the masthead', () => {
+  it('says so when the server refuses the change', async () => {
+    mount();
+    // The button names a status once the server has said which.
+    fireEvent.keyDown(await screen.findByRole('button', { name: fa.callCenter.layout.presence.setAvailable }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: fa.callCenter.layout.presence.available }));
+    await waitFor(() => expect(state.toasts).toEqual([fa.callCenter.layout.presence.failed]));
   });
 });
 

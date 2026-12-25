@@ -19,31 +19,62 @@ import { authorizeWorkspaceAccess } from '../../lib/workspaceAuth.js';
 export async function resolveCurrentUserId(
   req: Request,
   config: ServerConfig,
-): Promise<{ userId: string | null; reason?: 'missing' | 'invalid' }> {
-  const token = readSessionToken(req as any).token;
+): Promise<{ userId: string | null; reason?: 'missing' | 'invalid' | 'unavailable' }> {
+  const token = readSessionToken(req).token;
   if (!token) return { userId: null, reason: 'missing' };
   try {
     const session = await validateSessionToken(config, token);
     if (!session) return { userId: null, reason: 'invalid' };
     return { userId: session.userId };
   } catch {
-    return { userId: null, reason: 'invalid' };
+    // The read failed: nothing is known about the session.
+    return { userId: null, reason: 'unavailable' };
   }
 }
 
+/** The answer when `resolveCurrentUserId` found nobody: a 401 only for a session that is really gone. */
+export function sendUnresolvedUser(res: Response, reason?: 'missing' | 'invalid' | 'unavailable') {
+  return reason === 'unavailable'
+    ? res.status(503).json({ error: 'Service temporarily unavailable', retryable: true })
+    : res.status(401).json({ error: 'unauthenticated' });
+}
+
 // ─── Auth: workspace member (or global admin) ───
+// `write: true` for a test that calls the AI (it spends the workspace's
+// credit) or a route that changes the shared knowledge: not by a read-only role.
 export async function authorizeMember(
   req: Request,
   res: Response,
   _config: ServerConfig,
   workspaceId: string,
+  opts: { write?: boolean } = {},
 ): Promise<{ userId: string; isAdmin: boolean; role: string | null } | null> {
-  return authorizeWorkspaceAccess(req, res, workspaceId);
+  return authorizeWorkspaceAccess(req, res, workspaceId, opts);
 }
 
 export function isOwnerOrAdmin(role: string | null, isGlobalAdmin: boolean): boolean {
   if (isGlobalAdmin) return true;
   return role === 'owner' || role === 'admin';
+}
+
+// ─── Auth: owner or admin (or global admin) ───
+// For the AI section's reads that carry what visitors wrote and what the AI
+// answered (the run log, the overview, the diagnostics, the learning list):
+// the panel shows the section to owners and admins only, and most staff roles
+// have no Inbox (docs/operations/CHAT_ROUTING.md).
+export async function authorizeOwnerOrAdmin(
+  req: Request,
+  res: Response,
+  config: ServerConfig,
+  workspaceId: string,
+): Promise<{ userId: string; isAdmin: boolean; role: string | null } | null> {
+  const auth = await authorizeMember(req, res, config, workspaceId);
+  if (!auth) return null;
+  if (!isOwnerOrAdmin(auth.role, auth.isAdmin)) {
+    res.status(403).json({ error: 'owner_or_admin_required' });
+    return null;
+  }
+  return auth;
 }
 
 export function requireWorkspace(req: Request): string | null {
@@ -60,11 +91,11 @@ export const SENSITIVE_KEY_PATTERNS = [
   'storage_path','storage_url','signed_url','signedurl','signature','token','secret',
   'password','credential','access_key','accesskey','api_key','apikey','authorization',
 ];
-export function redactDeep(obj: any, depth = 0): any {
+export function redactDeep(obj: unknown, depth = 0): unknown {
   if (obj == null || depth > 6) return obj;
   if (Array.isArray(obj)) return obj.map((v) => redactDeep(v, depth + 1));
   if (typeof obj === 'object') {
-    const out: any = {};
+    const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(obj)) {
       const lk = k.toLowerCase();
       if (SENSITIVE_KEY_PATTERNS.some((p) => lk.includes(p))) continue;

@@ -13,10 +13,10 @@ import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { issueRecoveryEmail, issueVerificationEmail } from '../services/auth-email.js';
 import { findIdentityByEmail, findIdentityById } from '../services/auth/identity.js';
-import { takeEmailQuota } from '../services/email/sendQuota.js';
+import { takeAuthLinkQuota } from '../services/auth/linkQuota.js';
 import { runInBackground } from '../services/jobs/background.js';
 import { hashPassword, InvalidPasswordError } from '../services/auth/password.js';
-import { logSecurityEvent } from '../middleware/security.js';
+import { forgetLoginFailures, logSecurityEvent } from '../middleware/security.js';
 import { requireUser } from '../lib/workspaceAuth.js';
 import {
   startEmailVerificationOtp,
@@ -24,8 +24,10 @@ import {
   confirmEmailVerificationOtp,
   EmailOtpUnavailableError,
   EmailOtpRateLimitedError,
+  EmailOtpChallengeGoneError,
 } from '../services/auth/emailOtp.js';
 import { getClientIp } from '../utils/clientIp.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 
 
 export const authEmailRouter = Router();
@@ -34,36 +36,10 @@ function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function getErrorMessage(error: unknown, fallback: string = 'Internal error'): string {
-  if (error instanceof Error && error.message.trim()) return error.message;
-  if (typeof error === 'string' && error.trim()) return error;
-  return fallback;
-}
-
+/** What went wrong is for the log; the caller reads a fixed sentence. */
 function handleRouteError(res: Response, scope: string, error: unknown) {
-  const message = getErrorMessage(error);
-  console.error(scope, message, error);
-  return res.status(500).json({ error: message });
-}
-
-/**
- * How often one account may be mailed a link of one kind from the public
- * forms: once a minute, five times an hour. Counted per account (the
- * recipient), not per caller, so a botnet cannot mail-bomb a person from
- * many addresses; the IP limit in front of this router still applies.
- */
-const AUTH_LINK_COOLDOWN_SECONDS = 60;
-const AUTH_LINKS_PER_HOUR = 5;
-
-async function mayMailAuthLink(config: ServerConfig, kind: 'reset' | 'verify', userId: string): Promise<boolean> {
-  const cooldown = await takeEmailQuota(config, {
-    scope: `auth_${kind}_cooldown`, key: userId, windowSeconds: AUTH_LINK_COOLDOWN_SECONDS, max: 1,
-  });
-  if (!cooldown.allowed) return false;
-  const hourly = await takeEmailQuota(config, {
-    scope: `auth_${kind}_hour`, key: userId, windowSeconds: 3600, max: AUTH_LINKS_PER_HOUR,
-  });
-  return hourly.allowed;
+  console.error(scope, error);
+  return res.status(500).json({ error: 'Internal error' });
 }
 
 /** The server config the app puts on every request. */
@@ -98,7 +74,7 @@ function publicAuthLinkRoute(kind: 'reset' | 'verify') {
       const identity = await findIdentityByEmail(config, email);
       if (!identity || identity.status === 'disabled') return;
       if (kind === 'verify' && identity.emailVerifiedAt) return;
-      if (!(await mayMailAuthLink(config, kind, identity.id))) return;
+      if (!(await takeAuthLinkQuota(config, kind, identity.id)).allowed) return;
       const options = {
         userId: identity.id,
         email: identity.email || email,
@@ -210,7 +186,7 @@ authEmailRouter.post('/reset-password', async (req, res) => {
       passwordHash = await hashPassword(newPassword);
     } catch (err) {
       if (err instanceof InvalidPasswordError) {
-        return res.status(400).json({ error: err.message });
+        return res.status(400).json({ error: err.message, code: err.code });
       }
       throw err;
     }
@@ -231,6 +207,10 @@ authEmailRouter.post('/reset-password', async (req, res) => {
     if (!redeemed?.redeemed_user_id) {
       return res.status(400).json({ error: 'Invalid or expired token' });
     }
+
+    void disconnectMember(config, redeemed.redeemed_user_id);
+    // The new password works at once, also where the old one was mistyped.
+    forgetLoginFailures(redeemed.redeemed_email);
 
     await logSecurityEvent(req, 'password_changed', 'info', {
       userId: redeemed.redeemed_user_id,
@@ -291,6 +271,9 @@ function otpFailure(res: Response, err: unknown) {
   }
   if (err instanceof EmailOtpRateLimitedError) {
     return res.status(429).json({ error: 'too_many_requests' });
+  }
+  if (err instanceof EmailOtpChallengeGoneError) {
+    return res.status(409).json({ error: 'not_found' });
   }
   console.error('[auth-email] OTP error:', err);
   return res.status(500).json({ error: 'internal_error' });

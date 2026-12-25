@@ -4,11 +4,16 @@
  *
  *   - `?provider=gmail|yahoo` on every `/api/email-inbox` route picks the
  *     mailbox; any other value is a 400; without it, Gmail first as before.
+ *   - A table-backed (Yahoo) mailbox is its own rows only, named or not: mail
+ *     stored under another mailbox's row (an address connected before, Gmail
+ *     from before it went live) is not listed, opened, changed or answered.
  *   - `GET mailboxes` lists the connected ones with their unread counts and
  *     nothing of their mail; a count that cannot be read is null, a Gmail
  *     grant found revoked is marked errored and left out.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import express from 'express';
 import request from 'supertest';
 import { createFakeDb, type FakeDb, type Row } from '../commerce/support/fakeSupabase';
@@ -27,7 +32,7 @@ const state = vi.hoisted(() => ({
   integrations: new Map<string, Record<string, unknown>>(),
   updates: [] as Array<{ id: string; patch: Record<string, unknown> }>,
   tokenError: null as Error | null,
-  jobs: [] as Array<{ jobType: string; integrationId: string }>,
+  jobs: [] as Array<{ jobType: string; integrationId: string; payload?: Record<string, unknown> }>,
   moduleAllowed: true,
 }));
 
@@ -84,7 +89,7 @@ vi.mock('../../../server/services/channels/jobs.js', () => ({
 vi.mock('../../../server/services/storage/index.js', () => ({
   uploadFile: async (_c: unknown, input: { fileKey: string }) => ({ success: true, fileKey: input.fileKey }),
   getFileUrl: async () => null,
-  downloadFile: async () => ({ success: false }),
+  downloadFile: async () => ({ success: true, data: Buffer.from('file') }),
 }));
 
 const { emailInboxRouter } = await import('../../../server/routes/emailInbox.js');
@@ -265,6 +270,29 @@ describe('with both mailboxes connected', () => {
     expect(gmail.calls).toEqual([]);
   });
 
+  it('staging a file: who may is decided before its bytes are read', async () => {
+    connect('yahoo');
+    state.moduleAllowed = false;
+    const server = http.createServer(app()).listen(0);
+    try {
+      // 20 MB are announced and never sent: only an answer that does not wait
+      // for them can arrive.
+      const status = await new Promise<number>((resolve, reject) => {
+        const req = http.request({
+          port: (server.address() as AddressInfo).port, method: 'POST', path: `/api/email-inbox/${WS}/attachments?filename=a.bin&provider=yahoo`,
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(20 * 1024 * 1024) },
+        }, (res) => { resolve(res.statusCode ?? 0); req.destroy(); });
+        req.on('error', reject);
+        req.setTimeout(3_000, () => { req.destroy(new Error('the route waited for the body')); });
+        req.flushHeaders();
+      });
+      expect(status).toBe(403);
+    } finally {
+      state.moduleAllowed = true;
+      server.close();
+    }
+  });
+
   it('staging and sending go to the named mailbox', async () => {
     const a = app();
     // Default (Gmail, live): the bytes come straight back as an inline key.
@@ -279,6 +307,71 @@ describe('with both mailboxes connected', () => {
     expect(sent.status).toBe(200);
     expect(state.jobs).toEqual([expect.objectContaining({ jobType: 'yahoo_outbound_message', integrationId: 'int-yahoo' })]);
     expect(gmail.calls).toEqual([]);
+  });
+
+  it.each([
+    ['gmail', 'فاکتور مهر.pdf'],
+    ['yahoo', 'فاکتور مهر.pdf'],
+    ['yahoo', 'Teklif ÇŞĞ (son).docx'],
+  ])('a file staged for %s keeps its own name: %s', async (provider, name) => {
+    const staged = await request(app())
+      .post(`/api/email-inbox/${WS}/attachments?provider=${provider}&filename=${encodeURIComponent(name)}`)
+      .set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
+    expect(staged.status).toBe(200);
+    expect(staged.body.filename).toBe(name);
+    // The storage key stays plain ASCII.
+    expect(staged.body.storageKey).toMatch(/^[\x21-\x7e]+$/);
+  });
+
+  it('a staged name holds no path, quote or line break', async () => {
+    const staged = await request(app())
+      .post(`/api/email-inbox/${WS}/attachments?filename=${encodeURIComponent('../../a"b\r\nc.txt')}`)
+      .set('Content-Type', 'application/octet-stream').send(Buffer.from('hi'));
+    expect(staged.body.filename).not.toMatch(/["\\/\r\n]/);
+    expect(staged.body.filename).toMatch(/c\.txt$/);
+  });
+});
+
+describe('a mail without a subject', () => {
+  const YAHOO_THREAD = '0b0f5a35-6a3e-4c0e-8f5e-0d6b1f0c7a11';
+  const answer = (over: Record<string, unknown> = {}) => ({ to: ['ali@example.com'], subject: '', text_body: 'Hi', ...over });
+
+  it('is answered, and a new one sent, without one in the queued mailbox', async () => {
+    connect('yahoo');
+    db.tables.email_threads.push({ ...thread(YAHOO_THREAD, 'int-yahoo', 'yahoo', true), subject: null });
+    const a = app();
+    const sent = await request(a).post(`/api/email-inbox/${WS}/send`).send(answer({ thread_id: YAHOO_THREAD }));
+    expect(sent.status).toBe(200);
+    expect((await request(a).post(`/api/email-inbox/${WS}/send`).send(answer())).status).toBe(200);
+    expect(state.jobs.map((j) => j.payload?.subject)).toEqual(['', '']);
+    // Kept as a received mail without a subject is.
+    expect(db.tables.email_threads.at(-1)).toMatchObject({ provider: 'yahoo', subject: null });
+  });
+
+  it('is answered without one in the live mailbox, in its thread', async () => {
+    connect('gmail');
+    let sent: { raw: string; threadId?: string } | undefined;
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const path = String(input).replace('https://gmail.googleapis.com/gmail/v1/users/me', '');
+      if (path.startsWith('/messages/send')) {
+        sent = JSON.parse(String(init?.body));
+        return json(200, { id: 'gm-1', threadId: GMAIL_THREAD });
+      }
+      const message = { ...rawThread.messages[0], payload: { headers: [{ name: 'From', value: 'ali@example.com' }] } };
+      return json(200, { ...rawThread, messages: [message] });
+    });
+    const res = await request(app()).post(`/api/email-inbox/${WS}/send`).send(answer({ thread_id: GMAIL_THREAD }));
+    expect(res.status).toBe(200);
+    expect(sent?.threadId).toBe(GMAIL_THREAD);
+    const mime = Buffer.from(sent!.raw, 'base64url').toString('utf8');
+    expect(mime.match(/^Subject:.*$/m)?.[0].trim()).toBe('Subject:');
+  });
+
+  it('a subject the thread has is answered with Re:, whatever was sent', async () => {
+    connect('yahoo');
+    db.tables.email_threads.push(thread(YAHOO_THREAD, 'int-yahoo', 'yahoo', true));
+    await request(app()).post(`/api/email-inbox/${WS}/send`).send(answer({ thread_id: YAHOO_THREAD }));
+    expect(state.jobs[0].payload?.subject).toBe(`Re: Subject ${YAHOO_THREAD}`);
   });
 });
 
@@ -319,8 +412,80 @@ describe('a named mailbox that is not connected', () => {
 
   it('without a provider, falls back to Yahoo as before', async () => {
     const res = await request(app()).get(`/api/email-inbox/${WS}/threads`);
-    // Unnamed, the table-backed list is what it was: every row of the workspace.
-    expect(res.body.threads.map((t: { id: string }) => t.id).sort()).toEqual(['legacy-gmail', 'y-read', 'y-unread-1', 'y-unread-2']);
+    expect(res.body.threads.map((t: { id: string }) => t.id).sort()).toEqual(['y-read', 'y-unread-1', 'y-unread-2']);
+  });
+
+  it('without a provider and with none connected, lists nothing and says so', async () => {
+    state.installations = {};
+    state.integrations.clear();
+    const res = await request(app()).get(`/api/email-inbox/${WS}/threads`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ threads: [], nextBefore: null, syncing: false, connected: false });
+  });
+});
+
+// ── Mail of an address connected before ─────────────────────────────────
+
+describe('mail stored under another mailbox of the workspace', () => {
+  const EARLIER = '7a1b7c57-8c7a-4a63-9f0b-0d7b8f6f1a11';
+  const OURS = '7a1b7c57-8c7a-4a63-9f0b-0d7b8f6f1a12';
+  const message = (id: string, threadId: string, extra: Row = {}): Row => ({
+    id, thread_id: threadId, workspace_id: WS, external_message_id: `<${id}@example.com>`, message_references: [],
+    direction: 'inbound', from_address: 'ali@example.com', snippet: id, is_read: false, delivery_status: 'sent',
+    sent_at: '2026-09-20T10:00:00Z', ...extra,
+  });
+  const file = (id: string, messageId: string): Row => ({
+    id, message_id: messageId, workspace_id: WS, filename: `${id}.txt`, content_type: 'text/plain',
+    storage_key: `workspace/${WS}/attachments/email/2026/09/${id}.txt`,
+  });
+
+  beforeEach(() => {
+    connect('yahoo');
+    db.tables.email_threads = [
+      { ...thread(EARLIER, 'int-yahoo-earlier', 'yahoo', false), subject: 'Order' },
+      { ...thread(OURS, 'int-yahoo', 'yahoo', false), subject: 'Order' },
+    ];
+    db.tables.email_messages = [
+      message('m-earlier', EARLIER), message('m-ours', OURS),
+      message('s-earlier', EARLIER, { direction: 'outbound', from_address: 'earlier@yahoo.com' }),
+      message('s-ours', OURS, { direction: 'outbound', from_address: 'me@yahoo.com' }),
+    ];
+    db.tables.email_attachments = [file('a-earlier', 'm-earlier'), file('a-ours', 'm-ours')];
+  });
+
+  it.each(['', 'provider=yahoo'])('is not listed (%s)', async (named) => {
+    const a = app();
+    for (const filter of ['', 'unread=true', 'folder=sent']) {
+      const res = await request(a).get(`/api/email-inbox/${WS}/threads?${[named, filter].filter(Boolean).join('&')}`);
+      expect(res.body.threads.map((t: { id: string }) => t.id), filter).toEqual([OURS]);
+    }
+  });
+
+  it.each(['', '?provider=yahoo'])('does not open, and cannot be answered (%s)', async (named) => {
+    const a = app();
+    expect((await request(a).get(`/api/email-inbox/${WS}/threads/${OURS}${named}`)).status).toBe(200);
+    expect((await request(a).get(`/api/email-inbox/${WS}/threads/${EARLIER}${named}`)).status).toBe(404);
+    const answer = (id: string) => request(a).post(`/api/email-inbox/${WS}/send${named}`).send({ thread_id: id, to: ['ali@example.com'], subject: 'Re: Order', text_body: 'Hi' });
+    expect((await answer(EARLIER)).status).toBe(404);
+    expect(state.jobs).toEqual([]);
+    expect((await answer(OURS)).status).toBe(200);
+    expect(state.jobs).toHaveLength(1);
+  });
+
+  it('is not marked read or starred', async () => {
+    const a = app();
+    for (const id of [EARLIER, OURS]) {
+      await request(a).post(`/api/email-inbox/${WS}/threads/${id}/read`).send({ is_read: true });
+      await request(a).post(`/api/email-inbox/${WS}/threads/${id}/star`).send({ starred: true });
+    }
+    expect(db.tables.email_threads.map((t) => [t.id, t.is_read, t.is_starred])).toEqual([[EARLIER, false, false], [OURS, true, true]]);
+    expect(db.tables.email_messages.filter((m) => m.is_read).map((m) => m.id)).toEqual(['m-ours', 's-ours']);
+  });
+
+  it('keeps its files to itself', async () => {
+    const a = app();
+    expect((await request(a).get(`/api/email-inbox/${WS}/attachments/a-ours/file`)).status).toBe(200);
+    expect((await request(a).get(`/api/email-inbox/${WS}/attachments/a-earlier/file`)).status).toBe(404);
   });
 });
 

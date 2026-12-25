@@ -173,7 +173,7 @@ const EN_LABELS: Record<string, string> = {
 
 const FA: Record<string, CapabilityText> = {
   chat: { label: 'گفتگوی زنده' },
-  knowledge_base: { label: 'پایگاه دانش' },
+  knowledge_base: { label: 'پایگاه دانش', description: 'بخش راهنما در ویجت گفتگو. صفحهٔ پایگاه دانش و مرکز راهنمای عمومی در همهٔ پلن‌ها هستند و باز می‌مانند.' },
   ai_assistant: { label: 'دستیار هوش مصنوعی' },
   visitor_tracking: { label: 'ردیابی بازدیدکنندگان' },
   email_campaigns: { label: 'کمپین‌های ایمیلی' },
@@ -634,7 +634,7 @@ const FA: Record<string, CapabilityText> = {
 
 const TR: Record<string, CapabilityText> = {
   chat: { label: 'Canlı Sohbet' },
-  knowledge_base: { label: 'Bilgi Bankası' },
+  knowledge_base: { label: 'Bilgi Bankası', description: 'Sohbet widget’ının yardım bölümü. Bilgi Bankası sayfası ve herkese açık yardım merkezi her plana dâhildir ve açık kalır.' },
   ai_assistant: { label: 'Yapay Zekâ Asistanı' },
   visitor_tracking: { label: 'Ziyaretçi Takibi' },
   email_campaigns: { label: 'E-posta Kampanyaları' },

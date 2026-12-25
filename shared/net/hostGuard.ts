@@ -19,7 +19,7 @@ const PRIVATE_HOST_RE =
 
 /** Lowercases and strips a trailing FQDN dot so `evil.internal.` cannot bypass the host rules. */
 export function normalizeHostname(host: string): string {
-  return host.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+  return host.replace(/^\[|\]$/g, '').replace(/(?<!\.)\.+$/, '').toLowerCase();
 }
 
 /** True when the hostname itself is a forbidden internal/metadata name. */

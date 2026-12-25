@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useAiAgentDiagnostics, useAiAgentSettings, useUpdateAiAgentSettings } from '@/hooks/useAiAgent';
+import { useAiCreditUsedUp } from '@/hooks/useWorkspaceAlerts';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import type { AgentSettings } from '@/lib/ai-agent-api';
 import type { Workspace } from '@/types/models';
@@ -8,6 +9,7 @@ import { toast } from '@/lib/toast';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { Loader2, Sparkles } from 'lucide-react';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { AiPageHeader } from '@/components/ai-agent/AiPageHeader';
 import { displayMode, primaryLocale, type PersonaContext } from './persona/personaForm';
 import { usePersonaForm } from './persona/usePersonaForm';
@@ -19,6 +21,7 @@ import { AdvancedSettings } from './persona/AdvancedSettings';
 import { ModelChoiceSection } from './persona/ModelChoiceSection';
 import { PersonaPreview } from './persona/PersonaPreview';
 import { SaveBar } from './persona/SaveBar';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /** Visitor languages when the platform's are not known yet (as the old settings page did). */
 const FALLBACK_LOCALES = ['fa', 'en', 'tr'];
@@ -34,9 +37,10 @@ const FALLBACK_LOCALES = ['fa', 'en', 'tr'];
  */
 export default function BehaviorPage() {
   const { workspace } = useActiveWorkspace();
-  const { data, isLoading, refetch } = useAiAgentSettings(workspace?.id);
-  const { dir } = useTranslation();
+  const { data, isLoading, isError, refetch } = useAiAgentSettings(workspace?.id);
+  const { t, dir } = useTranslation();
 
+  if (isError && !data?.settings) return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={refetch} />;
   if (!workspace || isLoading || !data?.settings) {
     return <div className="flex justify-center py-20" dir={dir}><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
@@ -55,6 +59,7 @@ function PersonaEditor({
   const wsPath = useWorkspacePath();
   const update = useUpdateAiAgentSettings(workspace.id);
   const { data: diag } = useAiAgentDiagnostics(workspace.id);
+  const creditUsedUp = useAiCreditUsedUp(workspace.id);
   const { allowedLocales } = usePlatformRegion();
   const localesKey = (allowedLocales.length ? allowedLocales : FALLBACK_LOCALES).join(',');
   const context = useMemo<PersonaContext>(() => ({ platformLocales: localesKey.split(',') }), [localesKey]);
@@ -73,16 +78,8 @@ function PersonaEditor({
   const blocked = Object.keys(form.errors).length > 0;
   const busy = saving || removing || update.isPending;
 
-  // Leaving the page (reload, closing the tab) with unsaved edits asks first.
-  useEffect(() => {
-    if (!form.dirty) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [form.dirty]);
+  // Leaving the page (the menu, Back, a reload, closing the tab) with unsaved edits asks first.
+  useUnsavedChanges(form.dirty);
 
   const onSave = async () => {
     if (!form.dirty || blocked || busy) return;
@@ -128,7 +125,7 @@ function PersonaEditor({
   };
 
   const savedMode = displayMode(settings);
-  const state = savedMode === 'off' ? 'off' : savedMode === 'suggest_only' ? 'suggest' : 'on';
+  const state = savedMode === 'off' ? 'off' : creditUsedUp ? 'no-credit' : savedMode === 'suggest_only' ? 'suggest' : 'on';
 
   return (
     <div className="space-y-6 animate-fade-in" dir={dir} data-page="ai-persona">
@@ -143,22 +140,22 @@ function PersonaEditor({
             className={cn(
               'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
               state === 'on' && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-              state === 'suggest' && 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
+              (state === 'suggest' || state === 'no-credit') && 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
               state === 'off' && 'border-border bg-muted text-muted-foreground',
             )}
           >
             <span className={cn(
               'h-1.5 w-1.5 rounded-full',
               state === 'on' && 'bg-emerald-500 animate-pulse',
-              state === 'suggest' && 'bg-amber-500',
+              (state === 'suggest' || state === 'no-credit') && 'bg-amber-500',
               state === 'off' && 'bg-muted-foreground/50',
             )} />
-            {state === 'on' ? t('aiAgent.menu.stateOn') : state === 'suggest' ? t('aiAgent.menu.stateSuggest') : t('aiAgent.menu.stateOff')}
+            {state === 'on' ? t('aiAgent.menu.stateOn') : state === 'no-credit' ? t('aiAgent.menu.stateNoCredit') : state === 'suggest' ? t('aiAgent.menu.stateSuggest') : t('aiAgent.menu.stateOff')}
           </span>
         )}
       />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 space-y-6">
           <IdentitySection
             form={form}
@@ -172,7 +169,9 @@ function PersonaEditor({
           <BehaviorSection
             form={form}
             diag={diag}
+            creditUsedUp={creditUsedUp}
             knowledgeBaseHref={wsPath('/knowledge-base')}
+            availabilityHref={wsPath('/settings/availability')}
             primary={primary}
             multiLanguage={multiLanguage}
           />

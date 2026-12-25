@@ -103,6 +103,7 @@ export const PLUGIN_ERROR_KEYS = [
   'store_catalog_syncing',
   'store_check_rate_limited',
   'store_sync_running',
+  'store_catalog_too_large',
 ] as const;
 export type PluginErrorKey = (typeof PLUGIN_ERROR_KEYS)[number];
 
@@ -132,6 +133,7 @@ const ALIASES: Readonly<Record<string, PluginErrorKey>> = {
   account_claim_failed: 'operation_abandoned',
   state_transition_failed: 'operation_abandoned',
   provider_operation_failed: 'operation_abandoned',
+  operation_not_queued: 'operation_abandoned',
   unknown_operation: 'operation_abandoned',
   set_webhook_failed: 'webhook_failed',
   webhook_url_mismatch: 'webhook_failed',
@@ -183,6 +185,9 @@ const ALIASES: Readonly<Record<string, PluginErrorKey>> = {
   catalog_syncing: 'store_catalog_syncing',
   check_rate_limited: 'store_check_rate_limited',
   sync_already_running: 'store_sync_running',
+  catalog_too_large: 'store_catalog_too_large',
+  // Its key is replaced by connecting it again from the shop.
+  repair_required: 'store_authentication_error',
 };
 
 /**
@@ -268,10 +273,21 @@ export function pluginErrorKeyOf(code: unknown): PluginErrorKey | null {
   if (alias) return alias;
   const provider = PROVIDER_CODE.exec(code);
   if (provider) return keyOfProviderCode(provider[1], Number(provider[2]));
+  const reply = REPLY_CODE.exec(code);
+  if (reply) return REPLY_KEYS[reply[1]];
   const mail = /^(?:gmail|yahoo)_(.+)$/.exec(code);
   if (mail) return pluginErrorKeyOf(`mail_${mail[1]}`);
   return null;
 }
+
+/** What the worker itself says of a reply that did not go out: `telegram_blocked`, `whatsapp_file`. */
+const REPLY_CODE = /^(?:telegram|bale|whatsapp|instagram|x)_(disconnected|blocked|window_closed|file)$/;
+const REPLY_KEYS: Readonly<Record<string, PluginErrorKey>> = {
+  disconnected: 'not_connected',
+  blocked: 'delivery_failed',
+  window_closed: 'delivery_failed',
+  file: 'file_not_accepted',
+};
 
 const CONNECTION_KEYS: ReadonlySet<PluginErrorKey> = new Set<PluginErrorKey>([
   'credential_rejected',

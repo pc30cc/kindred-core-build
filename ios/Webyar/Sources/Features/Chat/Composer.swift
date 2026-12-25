@@ -40,7 +40,7 @@ struct Composer: View {
     /// The saved replies this composer can reach, and what to fill their
     /// placeholders from. Nil where there is nothing sensible to fill them
     /// with — the internal thread has no visitor, so `{{contact.name}}` there
-    /// would only ever resolve to itself.
+    /// would never be filled in.
     var shortcuts: ShortcutSource?
     /// What may be attached, and how big. The chats take the workspace's
     /// attachments; the support chat takes fewer kinds and smaller files.
@@ -151,6 +151,20 @@ struct Composer: View {
         }
         usedShortcuts.append((id: id, snippet: expanded))
         isWriting = true
+    }
+
+    /// Whether the draft can go to the visitor as it stands.
+    ///
+    /// A placeholder nothing could fill — a typo, an unknown name — is said
+    /// here instead of being read by the visitor, with the draft left to be
+    /// put right. The web's composer has the same check. Only where replies
+    /// are offered: the other threads never fill a placeholder in.
+    private func hasNothingUnresolved() -> Bool {
+        guard shortcuts != nil else { return true }
+        let leftover = CannedText.unresolved(in: text)
+        guard !leftover.isEmpty else { return true }
+        problem = CannedStr.unresolvedPlaceholder(language, leftover)
+        return false
     }
 
     /// Records a use only for a reply whose text actually survived into the
@@ -356,6 +370,7 @@ struct Composer: View {
     /// Sends whatever this thread means by sending.
     private func performSend() {
         guard let active = activeSayNow else {
+            guard hasNothingUnresolved() else { return }
             // Before `onSend`, which clears the draft: the rule is "did this
             // reply's text survive into what went out", and after the clear
             // there is nothing left to ask that of.
@@ -373,7 +388,9 @@ struct Composer: View {
     private func sendWithAI(_ active: SayNowModel) {
         let body = text
         Task {
-            if await active.send(body, language: language) { text = "" }
+            // The answer can take a while: words typed meanwhile stay, as the
+            // next message.
+            if await active.send(body, language: language) { text = SayNowModel.typed(since: body, in: text) }
         }
     }
 
@@ -499,6 +516,9 @@ struct Composer: View {
                     Label(attachments.photosOnly ? Str.photo(language) : Str.sendPhoto(language), systemImage: "photo")
                 }
                 Button {
+                    // It goes the moment it is picked, with the draft as its
+                    // caption, so the draft is checked before the picker.
+                    guard hasNothingUnresolved() else { return }
                     isShowingDocuments = true
                 } label: {
                     Label(Str.sendDocument(language), systemImage: "doc")
@@ -539,6 +559,9 @@ struct Composer: View {
             // face beside it are all outlines, and a single solid glyph
             // among them reads as the one that is already switched on.
             ComposerGlyphButton(icon: "mic", label: Str.voiceNote(language)) {
+                // The draft goes with the note, so it is checked before there
+                // is a recording to lose.
+                guard hasNothingUnresolved() else { return }
                 Task { await recorder.start() }
             }
             .disabled(isSending)

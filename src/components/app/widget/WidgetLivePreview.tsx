@@ -348,6 +348,8 @@ export function WidgetLivePreview({
     // (runtime.js, after the chat frame is drawn).
     const placeholder = typeof s.placeholder_text === 'string' ? s.placeholder_text.trim() : '';
     const offlineMsg = previewOfflineMessage(s, locale);
+    // The status labels written for this language, as the server marks them.
+    const ownLabels = ((s.availability_labels || {}) as Record<string, { online?: string; offline?: string }>)[locale] || {};
 
     // Scale is stored as percent (80–140) or multiplier (0.8–1.4) — normalize
     // exactly like public/widget/loader.js does.
@@ -500,7 +502,7 @@ export function WidgetLivePreview({
       placeholderText: placeholder,
       // What /config says about now (availability.ts): the state, the
       // offline behaviour and the owner's offline message in this language.
-      availability: { state: away ? 'offline' : 'online', offline_mode: offlineMode, offline_message: offlineMsg },
+      availability: { state: away ? 'offline' : 'online', offline_mode: offlineMode, offline_message: offlineMsg, labels: { own: ownLabels } },
       // The AI agent's greeting replaces the welcome in every template.
       ...(aiGreets ? { aiAgent: { suppressGreeting: true } } : {}),
       logoUrl: logo || null,
@@ -653,7 +655,7 @@ export function WidgetLivePreview({
 
 <style>
   html,body{margin:0;height:100%;}
-  body{background:${stageBackground};overflow:hidden;font-family:'IRANSans','InterWY',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;}
+  body{background:${stageBackground};overflow:hidden;font-family:'IRANSansWY','InterWY',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;}
   .site{padding:22px;}
   .site .bar{height:12px;border-radius:6px;background:${stageBar};margin-bottom:10px;}
   .site .bar.w2{width:62%}.site .bar.w3{width:78%}.site .bar.w4{width:45%}
@@ -695,10 +697,11 @@ export function WidgetLivePreview({
   .gs-hidden-note{position:fixed;inset:auto 24px 24px 24px;padding:14px 16px;border-radius:14px;border:1px dashed #94A3B8;background:rgba(255,255,255,.86);color:#334155;font-size:13px;line-height:1.6;text-align:center;}
   .fab-label{position:absolute;bottom:0;z-index:2;display:flex;flex-direction:column;justify-content:center;
     --gs-fab-exit:calc(var(--gs-fab-size,56px) + 56px);
-    height:calc(var(--gs-fab-size,56px) - 4px);padding:0 16px;border-radius:.9rem;background:#fff;white-space:nowrap;
+    height:calc(var(--gs-fab-size,56px) - 4px);padding:0 16px;border-radius:14.4px;background:#fff;white-space:nowrap;
     box-shadow:0 8px 20px rgba(0,0,0,.12);pointer-events:none;
     ${pos === 'bottom-left' ? `left:${fabSize + 10}px` : `right:${fabSize + 10}px`};
     transition:transform .62s cubic-bezier(.33,1,.68,1);transform:translateY(0);}
+  .fab-label span{unicode-bidi:plaintext;}
   .fab-label .label-title{font-size:13px;font-weight:600;line-height:1.3;color:${esc(s.fab_text_color && readsOnWhite(s.fab_text_color) ? s.fab_text_color : '#1c2024')};}
   .fab-label .label-sub{font-size:11px;line-height:1.3;color:#60646c;}
   .fab-label.enter{transform:translateY(var(--gs-fab-exit,112px));}
@@ -859,13 +862,34 @@ export function WidgetLivePreview({
     // never a raw key.
     var words = window.__gs_runtime && typeof window.__gs_runtime.t === 'function' ? window.__gs_runtime.t : null;
     function t(key) {
-      return words ? words(GS_PREVIEW.locale, key) : '';
+      return (GS_PREVIEW.config.words || {})[key] || (words ? words(GS_PREVIEW.locale, key) : '');
+    }
+    // The owner's own words and texts, by Core's own rules (runtime.js
+    // ownWords, ownText).
+    var core = window.__gs_runtime || {};
+    if (typeof core.ownWords === 'function') core.ownWords(GS_PREVIEW.config, GS_PREVIEW.locale);
+    function own(text) {
+      return text && typeof core.ownText === 'function' ? core.ownText(text, GS_PREVIEW.locale) : text;
     }
     // A word this Core may not have yet: another of its words instead.
     function tOr(key, fallbackKey) {
       var v = t(key);
       return v && v !== key ? v : t(fallbackKey);
     }
+
+    // The workspace's privacy line, by the widget's own rule (runtime.js
+    // privacyLine) and where Core puts it: before 'before', or at the end.
+    function privacyInto(scope, before) {
+      var line = GS_PREVIEW.prechat.privacy;
+      var make = window.__gs_runtime && window.__gs_runtime.privacyLine;
+      if (line && scope && typeof make === 'function') scope.insertBefore(make(line, t), before || null);
+    }
+    // Its link opens nothing here (a middle click neither).
+    ['click', 'auxclick'].forEach(function (type) {
+      document.addEventListener(type, function (e) {
+        if (e.target && e.target.closest && e.target.closest('[data-prechat-privacy] a')) e.preventDefault();
+      });
+    });
 
     var R = mod.create({
       t: t,
@@ -906,6 +930,16 @@ export function WidgetLivePreview({
     }
     if (feat('visitorName')) GS_PREVIEW.homeVm.visitorName = '';
 
+    // The accent as Core puts it on the shell: readable, with its ink
+    // (runtime.js Util.readableAccent, the runtime's own function).
+    var shell = document.querySelector('.shell');
+    var accent = window.__gs_runtime && window.__gs_runtime.readableAccent
+      ? window.__gs_runtime.readableAccent(shell.style.getPropertyValue('--gs-primary') || getComputedStyle(shell).getPropertyValue('--gs-primary')) : null;
+    if (accent) {
+      shell.style.setProperty('--gs-primary-aa', accent.bg);
+      shell.style.setProperty('--gs-on-primary', accent.ink);
+    }
+
     var panel = document.querySelector('.panel');
     panel.innerHTML = R.shellHtml(GS_PREVIEW.shellVm);
     // The view the panel shows, as Core marks it (a template may style by it).
@@ -914,7 +948,15 @@ export function WidgetLivePreview({
     var body = panel.querySelector('[data-body]');
     var view = GS_PREVIEW.view;
     if (view === 'home') {
-      body.innerHTML = R.homeHtml(GS_PREVIEW.homeVm);
+      /* Away with "Show only the offline message" (and no AI greeting): that
+         message in the start button's place, as Core passes it. */
+      var homeVm = GS_PREVIEW.homeVm;
+      if (homeVm.chatEnabled && !homeVm.isOnline && GS_PREVIEW.offline.mode === 'show_offline_message' && !GS_PREVIEW.config.aiAgent) {
+        homeVm = Object.assign({}, homeVm, { chatEnabled: false });
+        homeVm.welcomeMessage = GS_PREVIEW.offline.message || tOr('offlineNotice', 'availOffline');
+        homeVm.notice = own(homeVm.welcomeMessage);
+      }
+      body.innerHTML = R.homeHtml(homeVm);
     } else if (view === 'list') {
       body.innerHTML = R.conversationListHtml ? R.conversationListHtml(GS_PREVIEW.listVm) : '';
     } else if (view === 'prechat') {
@@ -932,6 +974,8 @@ export function WidgetLivePreview({
         typeof R.prechatStepBoxHtml === 'function' && keys.length;
       if (!steps) {
         body.innerHTML = R.prechatFormHtml(identity, {}, GS_PREVIEW.locale);
+        var fieldsEl = body.querySelector('.prechat-fields');
+        if (fieldsEl) privacyInto(fieldsEl.parentNode, fieldsEl.nextSibling);
       } else {
         var open = keys[keys.length - 1];
         var log = [];
@@ -954,6 +998,7 @@ export function WidgetLivePreview({
             key: open, n: keys.length, total: keys.length, optional: !pc.required[open], value: '',
             prefix: open === 'phone' ? GS_PREVIEW.steps.phonePrefix : '', busy: false, error: false,
           }));
+          privacyInto(stepsBar.previousElementSibling, null);
         }
       }
     } else if (view === 'kb') {
@@ -971,13 +1016,18 @@ export function WidgetLivePreview({
       if (off.mode === 'show_offline_message' || off.mode === 'capture_message') {
         if (off.mode === 'capture_message' && !feat('awayThread')) {
           var form = GS_PREVIEW.prechat;
+          // The form says that message itself, once (as Core).
+          if (GS_PREVIEW.config.words) GS_PREVIEW.config.words.awayT = '';
           body.innerHTML = R.contactFallbackHtml({
             isAsked: function (k) { return !!form.asked[k]; },
             isRequired: function (k) { return !!form.required[k]; },
           }, {}, GS_PREVIEW.locale, {
             status: 'offline', offlineMode: off.mode, liveChatEnabled: true,
-            introLabel: off.message || undefined,
+            introLabel: own(off.message) || undefined,
           });
+          var fbBtn = body.querySelector('[data-fb-submit]');
+          var fbRow = fbBtn && (fbBtn.parentNode !== body && !fbBtn.parentNode.querySelector('[data-fb]') ? fbBtn.parentNode : fbBtn);
+          if (fbRow) privacyInto(fbRow.parentNode, fbRow);
         } else {
           body.innerHTML = R.chatFrameHtml(GS_PREVIEW.shellVm);
           var offHost = body.querySelector('[data-chat-messages]');
@@ -1025,7 +1075,7 @@ export function WidgetLivePreview({
     // only (runtime.js does it once the chat frame is drawn).
     var composer = panel.querySelector('[data-msg-input]');
     if (composer && GS_PREVIEW.placeholder) {
-      composer.setAttribute('placeholder', GS_PREVIEW.placeholder);
+      composer.setAttribute('placeholder', own(GS_PREVIEW.placeholder));
       if (composer.hasAttribute('aria-label')) composer.setAttribute('aria-label', GS_PREVIEW.placeholder);
     }
 

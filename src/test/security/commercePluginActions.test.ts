@@ -69,7 +69,7 @@ const SECRET_A = 'secret-for-store-a';
 let keyRead: (installationId: string) => string | null;
 let nonceError: { code: string; message: string } | null = null;
 const handshakes: string[] = [];
-let found: { health: string; error: string | null } | null = null;
+let found: { health: string; error: string | null } | null | Error = null;
 const syncs: Array<{ workspaceId: string; connectionId: string }> = [];
 let queued: () => { id: string } | null = () => ({ id: 'job-1' });
 const disconnected: string[] = [];
@@ -79,7 +79,11 @@ vi.mock('../../../server/services/commerce/credentials.js', () => ({
   readInstallationSecret: async (_c: unknown, installationId: string) => keyRead(installationId),
 }));
 vi.mock('../../../server/services/commerce/pairing.js', () => ({
-  runCapabilityHandshake: async (_c: unknown, connectionId: string) => { handshakes.push(connectionId); return found; },
+  runCapabilityHandshake: async (_c: unknown, connectionId: string) => {
+    handshakes.push(connectionId);
+    if (found instanceof Error) throw found;
+    return found;
+  },
 }));
 vi.mock('../../../server/services/commerce/sync.js', () => ({
   enqueueSyncJob: async (_c: unknown, workspaceId: string, connectionId: string) => {
@@ -167,7 +171,27 @@ describe('plugin-triggered connection actions', () => {
   it('runs the handshake for a correctly signed request', async () => {
     const r = await post('/api/commerce/connection/test', sign(SECRET_A, '/api/commerce/connection/test'));
     expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true });
     expect(handshakes).toEqual(['conn-a']);
+  });
+
+  it.each([['offline', 'commerce_timeout'], ['stale_origin', 'store_stale_origin']])(
+    'a check that finds the store %s is not a success, and says so',
+    async (health, error) => {
+      db.commerce_connections[0].provider_type = 'whmcs';
+      found = { health, error };
+      const r = await post('/api/commerce/connection/test', sign(SECRET_A, '/api/commerce/connection/test'));
+      // Not 401, 403 or 404: the plugins read those as a refused credential
+      // or an old server. Not 502: Cloudflare replaces its body.
+      expect(r).toEqual({ status: 424, body: { error } });
+    },
+  );
+
+  it.each([null, new Error('database away')])('a check that could not be made is no success either (%s)', async (outcome) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    found = outcome;
+    const r = await post('/api/commerce/connection/test', sign(SECRET_A, '/api/commerce/connection/test'));
+    expect(r).toEqual({ status: 500, body: { error: 'handshake_failed' } });
   });
 
   it('queues a sync scoped to the caller’s own connection', async () => {

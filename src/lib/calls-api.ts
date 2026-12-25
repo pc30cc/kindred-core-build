@@ -51,8 +51,32 @@ export interface CallSession {
   recording_enabled: boolean;
   recording_state: string;
   started_at: string | null;
+  connected_at?: string | null;
   ended_at: string | null;
   duration_seconds: number | null;
+}
+
+/** A `call_participants` row. */
+export interface CallParticipant {
+  id: string;
+  call_session_id: string;
+  participant_type: string;
+  participant_id: string | null;
+  provider_participant_id: string | null;
+  joined_at: string | null;
+  left_at: string | null;
+  media_state: unknown;
+  device_info: unknown;
+  created_at: string;
+}
+
+/** The room as the media server sees it; null when it could not be asked. */
+export interface CallRoomState {
+  providerRoomId: string;
+  active: boolean;
+  participantCount: number;
+  startedAt: string | null;
+  metadata?: Record<string, unknown>;
 }
 
 export interface CallTokenResponse {
@@ -78,8 +102,9 @@ export interface CallTokenResponse {
 export interface CreateCallInput {
   workspace_id: string;
   call_type: CallType;
-  context_type: CallContextType;
-  context_id?: string | null;
+  /** A chat's call. One between members goes through /api/team-calls. */
+  context_type: 'conversation';
+  context_id: string;
   recording_enabled?: boolean;
 }
 
@@ -154,12 +179,13 @@ export const callsApi = {
     });
   },
   state(callId: string) {
-    return jsonFetch<{ session: CallSession; participants: any[]; provider_state: any }>(
+    return jsonFetch<{ session: CallSession; participants: CallParticipant[]; provider_state: CallRoomState | null; server_time?: string }>(
       '/api/calls/' + callId + '/state',
     );
   },
   startRecording(callId: string) {
-    return jsonFetch<{ recording_id: string; status: string }>(
+    // Asked again while a recording runs: `idempotent`, with its id once known.
+    return jsonFetch<{ recording_id: string | null; status: string; idempotent?: boolean }>(
       '/api/calls/' + callId + '/recording/start',
       { method: 'POST' },
     );

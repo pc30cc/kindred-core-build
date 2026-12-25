@@ -29,16 +29,21 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
+
+// The card is loaded on the first ring: a busy machine takes over a second.
+configure({ asyncUtilTimeout: 10_000 });
 
 const h = vi.hoisted(() => ({
   channels: new Map<string, { onEvent?: (p: unknown) => void; onStatus?: (s: string) => void }>(),
   /** How many of the next subscribes fail on their way (they say 'error', then answer a handle). */
   failJoins: 0,
   subscribes: 0,
+  vendor: 'centrifugo',
   requests: [] as Array<{ method: string; path: string; body: Record<string, unknown> }>,
   planOn: true,
+  chatOn: false,
   route: (() => ({ status: 404, body: { error: 'not_found' } })) as (req: { method: string; path: string; body: Record<string, unknown> }) => { status: number; body: unknown },
 }));
 const ringtone = vi.hoisted(() => ({ playing: false, listeners: new Set<() => void>() }));
@@ -66,12 +71,12 @@ vi.mock('@/hooks/usePlatformRegion', () => ({
 }));
 vi.mock('@/realtime', () => ({
   resolveClientRealtimeProvider: async () => ({
-    vendor: 'centrifugo',
+    vendor: h.vendor,
     subscribe: async (channel: string, handlers: { onStatus?: (s: string) => void }) => {
       h.subscribes += 1;
       if (h.failJoins > 0) {
-        // As the Centrifugo provider does when no token comes: it says so,
-        // and answers with a handle all the same.
+        // As a provider does when no token comes: it says so, and answers
+        // with a handle all the same.
         h.failJoins -= 1;
         handlers.onStatus?.('error');
         return { unsubscribe: () => { /* nothing joined */ } };
@@ -84,7 +89,7 @@ vi.mock('@/realtime', () => ({
 }));
 vi.mock('@/features/calls/callSound', () => sound);
 vi.mock('@/hooks/useEntitlements', () => ({
-  usePlanAccess: () => ({ status: h.planOn ? 'ready' : 'loading', feature: (k: string) => h.planOn && k === 'team_calls', module: () => h.planOn, channel: () => h.planOn, limit: () => null }),
+  usePlanAccess: () => ({ status: h.planOn ? 'ready' : 'loading', feature: (k: string) => (k === 'team_calls' && h.planOn) || (k === 'inbox_team_chat' && h.chatOn), module: () => h.planOn, channel: () => h.planOn, limit: () => null }),
 }));
 vi.mock('@/lib/toast', () => ({ toast: toastSpy }));
 vi.mock('@/hooks/useLiveKitCall', () => ({
@@ -101,6 +106,7 @@ const { useTeamCall } = await import('@/features/teamCalls/teamCallState');
 const { teamCallDeviceId, __resetTeamCallDeviceIdForTests } = await import('@/features/teamCalls/deviceId');
 const { teamCallErrorKey } = await import('@/features/teamCalls/teamCallErrors');
 const { TeamCallApiError } = await import('@/lib/team-calls-api');
+const { runBeforeSignOut } = await import('@/features/auth/beforeSignOut');
 const { I18nProvider } = await import('@/i18n');
 const { default: en } = await import('@/i18n/locales/en');
 const { default: fa } = await import('@/i18n/locales/fa');
@@ -160,9 +166,11 @@ beforeEach(() => {
   h.channels.clear();
   h.failJoins = 0;
   h.subscribes = 0;
+  h.vendor = 'centrifugo';
   h.requests = [];
   h.route = () => ({ status: 404, body: { error: 'not_found' } });
   h.planOn = true;
+  h.chatOn = false;
   live.state = 'idle';
   live.opts = null;
   live.connect.mockClear();
@@ -210,6 +218,19 @@ describe('the ring', () => {
     mount();
     await new Promise((r) => setTimeout(r, 30));
     expect(h.channels.has(CHANNEL)).toBe(false);
+  });
+
+  it('listens for the team chat too, and passes a colleague\'s message on to the panel\'s notices', async () => {
+    h.planOn = false;
+    h.chatOn = true;
+    const heard = vi.fn();
+    const onMessage = (e: Event) => heard((e as CustomEvent).detail);
+    window.addEventListener('team-chat:message', onMessage);
+    mount();
+    await waitFor(() => expect(h.channels.has(CHANNEL)).toBe(true));
+    act(() => { h.channels.get(CHANNEL)!.onEvent?.({ kind: 'team_message', workspace_id: 'ws-1', message_id: 'm1', sender_id: 'u2', recipient_id: 'u1' }); });
+    window.removeEventListener('team-chat:message', onMessage);
+    expect(heard).toHaveBeenCalledWith(expect.objectContaining({ message_id: 'm1', sender_id: 'u2' }));
   });
 
   it('a video ring offers Answer with video and without', async () => {
@@ -304,6 +325,9 @@ describe('the ringing card and the listener', () => {
 
   it('joins the member\'s channel again when a join failed on its way', async () => {
     h.failJoins = 1;
+    // The Centrifugo provider joins again behind the same handle
+    // (centrifugoChannelLifecycle.test.ts); this one's handle stays silent.
+    h.vendor = 'supabase';
     h.route = () => ({ status: 200, body: { call: call() } });
     mount();
     // The first join said 'error' and answered a handle; the retry (2 s) joins.
@@ -651,6 +675,22 @@ describe('answer and decline', () => {
     await waitFor(() => expect(sent('POST', '/api/team-calls/c1/hangup')).toHaveLength(1));
   });
 
+  it('a member taken out of the room sees the call over at once, with nothing read or sent', async () => {
+    h.route = (r) => (r.path.endsWith('/token')
+      ? { status: 200, body: TOKEN }
+      : { status: 200, body: { call: r.path.endsWith('/accept') || live.connect.mock.calls.length ? call({ state: 'active' }) : call() } });
+    mount();
+    await emit('ringing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer' }));
+    const card = () => document.querySelector('[data-team-call="window"]');
+    await waitFor(() => expect(card()).toHaveAttribute('data-team-call-phase', 'active'));
+    const before = h.requests.length;
+    act(() => { (live.opts as { onRemoved(): void }).onRemoved(); });
+    expect(card()).toHaveAttribute('data-team-call-phase', 'ended');
+    expect(card()).toHaveTextContent('Call ended');
+    expect(h.requests).toHaveLength(before);
+  });
+
   it('Decline declines and stops the ring', async () => {
     h.route = (r) => (r.path.endsWith('/decline')
       ? { status: 200, body: { call: call({ state: 'ended', outcome: 'declined' }) } }
@@ -790,11 +830,150 @@ describe('placing a call', () => {
     expect(sound.stopRingback).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['refused because a colleague called at the same moment: their call rings instead', 'caller_busy'],
+    ['refused for another reason while a colleague calls: their call rings, and the reason is said', 'callee_not_found'],
+  ])('%s', async (_name, code) => {
+    let refuse: () => void = () => {};
+    const placed = new Promise<void>((r) => { refuse = r; });
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === 'POST' && String(input) === '/api/team-calls') await placed;
+      return answer(input, init);
+    });
+    h.route = (r) => (r.method === 'POST' && r.path === '/api/team-calls'
+      ? { status: code === 'caller_busy' ? 409 : 404, body: { error: code } }
+      : { status: 200, body: { call: call({ id: 'c2' }) } });
+    mount();
+    fireEvent.click(screen.getByTestId('place'));
+    await emit('ringing', 'c2');
+    expect(screen.getByTestId('place')).toHaveTextContent('placing');
+    act(() => refuse());
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Daniel Carter');
+    if (code === 'caller_busy') expect(toastSpy.error).not.toHaveBeenCalled();
+    else await waitFor(() => expect(toastSpy.error).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
+    await waitFor(() => expect(sent('POST', '/api/team-calls/c2/decline')).toHaveLength(1));
+  });
+
+  it('refused while the colleague\'s ring is already over: the words of the refusal', async () => {
+    h.route = (r) => (r.method === 'POST' && r.path === '/api/team-calls'
+      ? { status: 409, body: { error: 'caller_busy' } }
+      : { status: 200, body: { call: call({ id: 'c2', state: 'cancelled', outcome: 'cancelled' }) } });
+    mount();
+    await waitFor(() => expect(h.channels.has(CHANNEL)).toBe(true));
+    fireEvent.click(screen.getByTestId('place'));
+    await emit('ringing', 'c2');
+    await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith("You're already on a call."));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
   it('says a refusal in the panel\'s language', async () => {
     h.route = () => ({ status: 422, body: { error: 'limit_reached', limit: 'max_call_minutes_per_month', reason: 'limit', max: 100, used: 100 } });
     mount('fa');
     fireEvent.click(screen.getByTestId('place'));
     await waitFor(() => expect(toastSpy.error).toHaveBeenCalledWith('دقیقه‌های تماس این ماه پلن شما تمام شده است.'));
+  });
+});
+
+describe('leaving the panel while a call is on', () => {
+  const placedCall = () => {
+    h.route = (r) => (r.method === 'POST' && r.path === '/api/team-calls'
+      ? { status: 201, body: { call: call({ role: 'caller' }) } }
+      : { status: 200, body: { call: call({ role: 'caller' }) } });
+  };
+  const hangups = () => sent('POST', '/api/team-calls/c1/hangup');
+
+  it('the browser asks while a call is placed or on, not for a ring here nor once it is over', async () => {
+    const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    placedCall();
+    mount();
+    expect(asks()).toBe(false);
+    fireEvent.click(screen.getByTestId('place'));
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent('placing'));
+    expect(asks()).toBe(true);
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent('outgoing'));
+    expect(asks()).toBe(true);
+    expect(hangups(), 'asked is not left').toHaveLength(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hang up' }));
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent(/none|ended/));
+    expect(asks()).toBe(false);
+    h.route = () => ({ status: 200, body: { call: call({ id: 'c2' }) } });
+    await emit('ringing', 'c2');
+    await screen.findByRole('alertdialog');
+    expect(asks(), 'a ring goes on elsewhere').toBe(false);
+  });
+
+  it('hangs up a call that rings, so the colleague\'s phone stops', async () => {
+    placedCall();
+    const view = mount();
+    fireEvent.click(screen.getByTestId('place'));
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent('outgoing'));
+    view.unmount();
+    await waitFor(() => expect(hangups()).toHaveLength(1));
+  });
+
+  it('hangs up one still being placed once its answer comes', async () => {
+    placedCall();
+    const view = mount();
+    fireEvent.click(screen.getByTestId('place'));
+    expect(screen.getByTestId('place')).toHaveTextContent('placing');
+    view.unmount();
+    await waitFor(() => expect(hangups()).toHaveLength(1));
+  });
+
+  it('hangs up one whose answer from this tab was on its way', async () => {
+    h.route = (r) => (r.path.endsWith('/accept')
+      ? { status: 200, body: { call: call({ state: 'connecting', answered_device_id: teamCallDeviceId() }) } }
+      : { status: 200, body: { call: call() } });
+    const view = mount();
+    await emit('ringing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Answer' }));
+    expect(screen.getByTestId('place')).toHaveTextContent('answering');
+    view.unmount();
+    await waitFor(() => expect(hangups()).toHaveLength(1));
+  });
+
+  it('leaves a ring to the member\'s other tabs and phones', async () => {
+    h.route = () => ({ status: 200, body: { call: call() } });
+    const view = mount();
+    await emit('ringing');
+    await screen.findByRole('alertdialog');
+    view.unmount();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent('POST', '/api/team-calls/c1/decline')).toHaveLength(0);
+    expect(hangups()).toHaveLength(0);
+  });
+
+  it('a sign-out waits for the hang-up, which needs the session', async () => {
+    placedCall();
+    mount();
+    fireEvent.click(screen.getByTestId('place'));
+    await waitFor(() => expect(screen.getByTestId('place')).toHaveTextContent('outgoing'));
+    await act(async () => { await runBeforeSignOut(); });
+    expect(hangups()).toHaveLength(1);
+    expect(screen.getByTestId('place')).toHaveTextContent('none');
+  });
+
+  it('a sign-out also waits for a call hung up while it was being placed', async () => {
+    placedCall();
+    const HangUp = () => {
+      const ctx = useTeamCall();
+      return <button type="button" data-testid="hang-up" onClick={() => { void ctx?.hangUp(); }} />;
+    };
+    mount('en', <HangUp />);
+    // The server takes a moment to place it.
+    const answerNow = globalThis.fetch;
+    vi.stubGlobal('fetch', async (...args: Parameters<typeof fetch>) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return answerNow(...args);
+    });
+    fireEvent.click(screen.getByTestId('place'));
+    fireEvent.click(screen.getByTestId('hang-up'));
+    expect(screen.getByTestId('place')).toHaveTextContent('none');
+    let toldBeforeSignOut = 0;
+    await act(async () => { await runBeforeSignOut(); toldBeforeSignOut = hangups().length; });
+    expect(toldBeforeSignOut).toBe(1);
   });
 });
 
@@ -818,6 +997,7 @@ describe('the error words', () => {
     expect(words(err(403, { error: 'not_a_member' }))).toMatch(/active member/);
     expect(words(err(503, { error: 'entitlement_status_unavailable' }))).toMatch(/plan can't be checked/);
     expect(words(err(503, { error: 'provider_not_ready' }))).toMatch(/aren't set up/);
+    expect(words(err(503, { error: 'provider_unreachable' }))).toMatch(/aren't available right now/);
     expect(words(err(0, { error: 'network' }))).toMatch(/No connection/);
     expect(words(err(500, { error: 'internal_error' }))).toBe("The call couldn't be placed. Try again.");
     expect(words(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }))).toMatch(/microphone/);
@@ -886,6 +1066,12 @@ describe('the team chat on the member\'s channel', () => {
     // Nothing rings or is read from the calls API for it.
     expect(h.requests).toHaveLength(0);
     expect(sound.startRingtone).not.toHaveBeenCalled();
+    // What was written while the connection was down is read when it is back.
+    invalidate.mockClear();
+    act(() => { h.channels.get(CHANNEL)!.onStatus?.('open'); });
+    expect(invalidate).not.toHaveBeenCalled();
+    act(() => { h.channels.get(CHANNEL)!.onStatus?.('error'); h.channels.get(CHANNEL)!.onStatus?.('open'); });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['team-chat', 'colleagues', 'ws-1'] });
   });
 
   it('is harmless in a shell without a query client', async () => {

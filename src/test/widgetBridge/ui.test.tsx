@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { widgetBridgeEn } from '../../i18n/widgetBridge';
@@ -80,6 +80,28 @@ describe('Super Admin bridge UI', () => {
     await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/settings', 'PUT', {
       roundSize:1, intervalSeconds:30, allowedProviders: ['platform','crisp','raychat','goftino','gapify','chatwoot','muchat','tawk-to','smartsupp','custom'], enabled: false, identity: { name: 'My name', email: 'admin@example.com', phone: '+90555' },
     }));
+  });
+  it('keeps a setting changed while an earlier save is still running', async () => {
+    const original=state.request.getMockImplementation()!;
+    let finish=()=>{};
+    let stored: unknown=null;
+    state.request.mockImplementation((...args: unknown[]) => {
+      if (args[1]==='/settings' && args[2]==='PUT') return new Promise(resolve => { finish=()=>{ stored=args[3]; resolve({ settings: args[3] }); }; });
+      if (args[1]==='/settings' && stored) return Promise.resolve({ settings: stored });
+      return original(...args);
+    });
+    mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
+    fireEvent.change(await screen.findByLabelText('Default name'), { target: { value: 'My name' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/settings', 'PUT', expect.anything()));
+    fireEvent.click(screen.getByLabelText('Crisp'));
+    await act(async () => { finish(); await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect((screen.getByLabelText('Crisp') as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText('Default name') as HTMLInputElement).value).toBe('My name');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(state.request).toHaveBeenLastCalledWith('workspace-1', '/settings', 'PUT', expect.objectContaining({
+      allowedProviders: ['platform','raychat','goftino','gapify','chatwoot','muchat','tawk-to','smartsupp','custom'], identity: expect.objectContaining({ name: 'My name' }),
+    })));
   });
   it('saves the provider selection and starts a deduplicated ordered website batch', async () => {
     mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
@@ -214,6 +236,39 @@ it('sends a whole list, or its failed sites again, in one click and opens the se
   fireEvent.click(all);
   await waitFor(() => expect(state.request).toHaveBeenCalledWith('workspace-1', '/directory/goftino/send', 'POST', { mode: 'new', clientBatchId: expect.any(String) }));
   expect(await screen.findByText('Sending the message', { exact: false })).toBeTruthy();
+});
+
+it('keeps the request id of an unanswered send for its own list', async () => {
+  const original = state.request.getMockImplementation()!;
+  const sent: Array<{ path: string; id: string }> = [];
+  let made = 0;
+  vi.spyOn(crypto, 'randomUUID').mockImplementation(() => `00000000-0000-4000-8000-${String(++made).padStart(12, '0')}`);
+  state.request.mockImplementation(async (...args: unknown[]) => {
+    const path = String(args[1]);
+    if (path === '/directory') return { lists: ['goftino', 'crisp'].map(key => ({ key, label: key, total: 2, messaged: 1, failed: 0, provider: key, body: 'Default hello' })) };
+    if (path.startsWith('/directory/crisp?')) return { sites: [], total: 0, hasMore: false };
+    if (path.endsWith('/send')) { sent.push({ path, id: (args[3] as { clientBatchId: string }).clientBatchId }); throw new Error('Failed to fetch'); }
+    return original(...args);
+  });
+  mount(<WidgetBridgeSettingsPanel workspaceId="workspace-1" slug="admin" />);
+  const button = () => screen.findByRole('button', { name: 'Send to every site not messaged (1)' });
+  const send = async () => {
+    const before = sent.length;
+    fireEvent.click(await button());
+    await waitFor(() => expect(sent).toHaveLength(before + 1));
+    await screen.findByText(widgetBridgeEn.directory.sendError);
+  };
+  const pick = async (key: string) => fireEvent.change(await screen.findByLabelText(widgetBridgeEn.directory.list), { target: { value: key } });
+  await send();
+  await pick('crisp');
+  // The other list's failure is not this one's.
+  await waitFor(() => expect(screen.queryByText(widgetBridgeEn.directory.sendError)).toBeNull());
+  await send();
+  await pick('goftino');
+  await send();
+  expect(sent.map(value => value.path)).toEqual(['/directory/goftino/send', '/directory/crisp/send', '/directory/goftino/send']);
+  expect(sent[1].id).not.toBe(sent[0].id);
+  expect(sent[2].id).toBe(sent[0].id);
 });
 
 it('saves a list’s default message and blocks preparing until it is saved', async () => {

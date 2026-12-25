@@ -1,4 +1,5 @@
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import { SettingsRequestError } from '@/lib/settingsErrors';
 /**
  * Phase 8H Completion — Workspace department management client.
  */
@@ -67,8 +68,9 @@ async function jsonFetch(path: string, init?: RequestInit) {
     },
   });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(text || `HTTP ${res.status}`);
+    // The code and the status, for a sentence in the panel's language (settingsErrorMessage).
+    const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+    throw new SettingsRequestError(typeof body?.error === 'string' ? body.error : `HTTP ${res.status}`, res.status);
   }
   return res.json();
 }
@@ -142,20 +144,10 @@ export async function setDepartmentMembers(
   });
 }
 
+/** The platform's policy, read only (the Super Admin sets it). */
 export async function getFallbackPolicy(workspaceId: string): Promise<FallbackPolicy> {
   const { policy } = await jsonFetch(
     `/api/workspace-departments/${workspaceId}/fallback`,
-  );
-  return policy;
-}
-
-export async function updateFallbackPolicy(
-  workspaceId: string,
-  patch: Partial<FallbackPolicy>,
-): Promise<FallbackPolicy> {
-  const { policy } = await jsonFetch(
-    `/api/workspace-departments/${workspaceId}/fallback`,
-    { method: 'PUT', body: JSON.stringify(patch) },
   );
   return policy;
 }

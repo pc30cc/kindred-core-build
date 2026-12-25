@@ -305,6 +305,8 @@ describe('Accounts tab', () => {
       const pages = accountsCalls().filter((c) => c.url.searchParams.get('pageSize') === '100');
       expect(pages.map((c) => c.url.searchParams.get('page'))).toEqual(['1', '2', '3']);
       expect(pages.every((c) => c.url.searchParams.get('filter') === 'with_account' && c.url.searchParams.get('sort') === 'balance_desc')).toBe(true);
+      // The link is freed a moment after the click, not with it.
+      await waitFor(() => expect(urlApi.revokeObjectURL).toHaveBeenCalledWith('blob:csv'), { timeout: 3000 });
     } finally {
       urlApi.createObjectURL = saved.create;
       urlApi.revokeObjectURL = saved.revoke;
@@ -578,6 +580,12 @@ describe('Revenue tab', () => {
 // ─── Receipt document ──────────────────────────────────────────────────────
 
 describe('ReceiptDocument', () => {
+  it('names the plan the payment was for, in the reader\'s language', () => {
+    const receipt = { ...TOPUP_ROW, plan_name: 'Pro', plan_localized: { en: { name: 'Professional' } }, description: { purpose: 'plan' } };
+    render(<ReceiptDocument receipt={receipt as never} locale="en" dir="ltr" />);
+    expect(screen.getByText(/ · Professional$/)).toBeInTheDocument();
+  });
+
   it('prints seller, buyer, the item and the total from the frozen row', () => {
     render(<ReceiptDocument receipt={{ ...TOPUP_ROW, net_minor: 1000, tax_minor: 100, tax_percent: 10 } as never} locale="en" dir="ltr" />);
     expect(screen.getByText('RS2026-000042')).toBeInTheDocument();

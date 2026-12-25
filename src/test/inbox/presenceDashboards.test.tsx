@@ -21,6 +21,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cloneElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import en from '@/i18n/locales/en';
@@ -36,6 +37,8 @@ const state = vi.hoisted(() => ({
   updates: [] as unknown[],
   toasts: [] as Array<{ title?: string; description?: string }>,
   conversations: [] as unknown[],
+  sections: ['inbox'],
+  visitsToday: undefined as number | undefined,
 }));
 
 vi.mock('@/hooks/useWorkspace', () => ({
@@ -72,7 +75,7 @@ vi.mock('@/hooks/useConversations', async (orig) => ({
   useConversations: (ws: string | undefined) => ({ data: ws ? state.conversations : undefined, isPending: false }),
 }));
 vi.mock('@/hooks/useWorkspaceSections', () => ({
-  useWorkspaceSections: () => ({ visible: (section: string) => section === 'inbox', roleKnown: true, ready: true, workspaceId: 'ws-1' }),
+  useWorkspaceSections: () => ({ visible: (section: string) => state.sections.includes(section), roleKnown: true, ready: true, workspaceId: 'ws-1' }),
 }));
 vi.mock('@/hooks/useKnowledgeBase', async (orig) => ({
   ...(await orig<typeof import('@/hooks/useKnowledgeBase')>()),
@@ -85,11 +88,22 @@ vi.mock('@/hooks/useWorkspaceMembers', async (orig) => ({
 vi.mock('@/hooks/usePlans', async (orig) => ({ ...(await orig<typeof import('@/hooks/usePlans')>()), useWorkspaceUsage: () => ({ data: null }) }));
 vi.mock('@/hooks/useEntitlements', async (orig) => ({
   ...(await orig<typeof import('@/hooks/useEntitlements')>()),
-  useWorkspaceEffectiveEntitlements: () => ({ data: null }),
+  // Read, and naming no limit.
+  useWorkspaceEffectiveEntitlements: () => ({ data: { plan: null, entitlements: {} } }),
+}));
+vi.mock('@/hooks/useVisitors', () => ({
+  // The live list: who was here in the last half hour, this one since yesterday.
+  useOnlineVisitors: (ws: string | undefined) => ({ data: ws ? [{ status: 'offline', visitor_sessions: { id: 's-1', started_at: '2020-01-01T00:00:00Z' } }] : undefined }),
+  useVisitsToday: (ws: string | undefined) => ({ data: ws ? state.visitsToday : undefined }),
 }));
 vi.mock('@/hooks/useAiWalletSummary', () => ({ useAiWalletSummary: () => ({ data: null }) }));
 vi.mock('@/hooks/useEdition', async (orig) => ({ ...(await orig<typeof import('@/hooks/useEdition')>()), useEdition: () => ({ isIran: true }) }));
 vi.mock('@/themes/art/charts/useArtCharts', () => ({ useArtCharts: () => null }));
+// jsdom has no layout: the chart gets a size, so its axis is drawn.
+vi.mock('recharts', async (orig) => ({
+  ...(await orig<typeof import('recharts')>()),
+  ResponsiveContainer: ({ children }: { children: React.ReactElement }) => cloneElement(children, { width: 900, height: 240 }),
+}));
 vi.mock('@/components/magic/NumberTicker', () => ({
   NumberTicker: ({ value, format }: { value: number; format: (n: number) => string }) => <span>{format(value)}</span>,
 }));
@@ -97,12 +111,16 @@ vi.mock('@/components/magic/NumberTicker', () => ({
 const { default: OperatorActivityPage } = await import('@/pages/app/settings/OperatorActivityPage');
 const { default: OverviewPage } = await import('@/pages/app/OverviewPage');
 const { UserMenu } = await import('@/components/layout/UserMenu');
-const { I18nProvider } = await import('@/i18n');
+const { I18nProvider, useI18n } = await import('@/i18n');
 const { summaryRows } = await import('@/lib/operator-activity-export');
 const { operatorAvailabilityStatus } = await import('@/lib/ai-agent/assistant');
 const { myOperatorStatus, manualChoiceOf } = await import('@/lib/myOperatorStatus');
 
 afterEach(() => { cleanup(); state.updates = []; state.toasts = []; });
+
+/** The panel's words, as the page's `t` gives them. */
+const words = (messages: unknown) => (key: string) =>
+  String(key.split('.').reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], messages) ?? key);
 
 function mountWith(node: React.ReactNode, locale: 'en' | 'fa' = 'en') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -173,11 +191,12 @@ describe('Operator Activity', () => {
   });
 
   it('its CSV leaves the online-time columns out while they are not recorded', () => {
-    const [head, first] = summaryRows(report());
-    expect(head).not.toContain('online_minutes');
-    expect(head).toContain('presence_state');
-    expect(first[head.indexOf('presence_state')]).toBe('active');
-    expect(summaryRows(report({ online_time_tracked: true }))[0]).toContain('online_minutes');
+    const t = words(en);
+    const csv = en.operatorActivity.csv;
+    const [head, first] = summaryRows(report(), t);
+    expect(head).not.toContain(csv.onlineMinutes);
+    expect(first[head.indexOf(csv.presence)]).toBe(en.presenceState.active);
+    expect(summaryRows(report({ online_time_tracked: true }), t)[0]).toContain(csv.onlineMinutes);
   });
 });
 
@@ -279,6 +298,13 @@ describe('the operator\'s own status', () => {
     fireEvent.click(document.querySelector('button')!);
     expect(document.querySelector('[data-my-status-menu]')).toBeNull();
   });
+
+  it('has no "What\'s new?" entry: there is no such page to open', async () => {
+    mountWith(<UserMenu />);
+    fireEvent.click(screen.getAllByRole('button')[0]);
+    await screen.findByText(en.nav.manageAccount);
+    expect(screen.queryByText("What's new?")).toBeNull();
+  });
 });
 
 describe('the Overview\'s conversation pills', () => {
@@ -288,6 +314,14 @@ describe('the Overview\'s conversation pills', () => {
   // The activity chart measures its box.
   beforeAll(() => {
     (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+  });
+
+  it('the seats of the plan are the team\'s members, not who is online', () => {
+    state.role = 'owner';
+    mountWith(<OverviewPage />);
+    // The figure on top is who is online; the row with the plan's limit counts members.
+    expect(screen.getAllByText(en.dashboard.statTeamOnline)).toHaveLength(1);
+    expect(screen.getByText(en.dashboard.usageMembers).parentElement).toHaveTextContent(`${en.dashboard.usageMembers}${state.presence.length} / ∞`);
   });
 
   it('an automatic close of an open or pending conversation is no resolve; it has its own pill', async () => {
@@ -309,6 +343,15 @@ describe('the Overview\'s conversation pills', () => {
     expect(pill('data-auto-closed')!.getAttribute('title')).toContain('Not counted as resolved');
     // Every chat channel closes for quiet (migration 286), not only the widget.
     expect(pill('data-auto-closed')!.getAttribute('title')).toContain('Conversations (any channel) the system closed');
+  });
+
+  it('links only to what the member may open', async () => {
+    state.role = 'agent';
+    state.conversations = [];
+    mountWith(<OverviewPage />);
+    await waitFor(() => expect(pill('data-resolved')).not.toBeNull());
+    const links = [...document.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    expect(new Set(links)).toEqual(new Set(['/acme/inbox', '/acme/knowledge-base', '/acme/team']));
   });
 
   it('no automatic close: no pill', async () => {
@@ -359,5 +402,41 @@ describe('the dashboard\'s header', () => {
     expect(heading?.className).toContain('sr-only');
     expect(hero.querySelector('[data-hero-actions]')).not.toBeNull();
     expect(hero.querySelector('[data-hero-aside]') !== null).toBe(role === 'owner');
+  });
+});
+
+// The page stays mounted when the panel's language changes, so the days on
+// the chart's axis are written while it is drawn.
+describe('the conversations chart', () => {
+  it('names its days in the language of the moment', async () => {
+    const Switch = () => {
+      const { setLocale } = useI18n();
+      return <button type="button" onClick={() => setLocale('fa')}>fa</button>;
+    };
+    state.role = 'agent';
+    state.conversations = [];
+    mountWith(<><Switch /><OverviewPage /></>);
+    const days = () => [...document.querySelectorAll('.recharts-xAxis .recharts-cartesian-axis-tick-value')].map((d) => d.textContent ?? '');
+    await waitFor(() => expect(days().length).toBeGreaterThan(5));
+    expect(days().join(' ')).toMatch(/^[A-Za-z0-9 ]+$/);
+    fireEvent.click(screen.getByText('fa'));
+    await waitFor(() => expect(days().join(' ')).toMatch(/^[۰-۹\p{Script=Arabic}\u200c ]+$/u));
+  });
+});
+
+describe('the dashboard\'s visits today', () => {
+  const visits = () => [...document.querySelectorAll('[data-figure="kpi"]')].find((el) => el.textContent?.includes(en.dashboard.statVisitsToday))?.textContent;
+
+  it('is the server\'s count of the day, not of the visitors still here; unknown is not zero', async () => {
+    state.role = 'owner';
+    state.sections = ['inbox', 'visitors'];
+    state.visitsToday = 45;
+    mountWith(<OverviewPage />);
+    await waitFor(() => expect(visits()).toBe(`45${en.dashboard.statVisitsToday}`));
+    cleanup();
+    state.visitsToday = undefined;
+    mountWith(<OverviewPage />);
+    await waitFor(() => expect(visits()).toBe(`—${en.dashboard.statVisitsToday}`));
+    state.sections = ['inbox'];
   });
 });

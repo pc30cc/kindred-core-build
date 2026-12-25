@@ -32,7 +32,12 @@ answer when Web Yar's Commerce Gateway calls them, which happens off the
 customer's request path. Product/order mutations enqueue a bounded
 Action-Scheduler job (`WebYar\WooCommerce\Events\EventQueue`) and return
 immediately — delivery to Web Yar happens asynchronously, after the
-request completes. Checkout performs no Web Yar call, synchronous or
+request completes. A job names the product and no more (1.2.7+): Action
+Scheduler has room for 8,000 characters a job, which a variable product
+outgrows, so `EventDelivery` reads what the shop shows when it sends, and a
+product that left the shop meanwhile is told by its own removal alone. A job
+Action Scheduler refuses is logged and never stops the save or the checkout.
+Checkout performs no Web Yar call, synchronous or
 asynchronous, at all: cart/checkout/payment/order-creation are wired to
 zero Web Yar hooks.
 
@@ -44,6 +49,74 @@ dependencies beyond the autoloader — native PHP crypto
 (`hash_hmac`, `sodium_crypto_secretbox` where available, `openssl`
 fallback), WordPress APIs, WooCommerce CRUD, and Action Scheduler (already
 a WooCommerce dependency, not a new one).
+
+## Where the shop answers
+
+Connecting sends the shop's address (`storeBaseUrl`, 1.2.7+) beside its
+origin: the folder WordPress is installed in, and `/index.php` where the
+shop's links carry it. Web Yar keeps it as the connection's `store_id`, asks
+for every REST route there, and tells it as the shop's address. The folder
+comes from the `home` option, never from `home_url()`, to which a multilingual
+plugin adds its language. A shop connected by an older build is known by its
+origin: one installed in a folder was never reachable, and works once it is
+connected again with 1.2.7.
+
+With the permalink structure "Plain" WordPress answers nothing at `/wp-json/`,
+so the plugin does not start connecting and says what to change (Settings →
+Permalinks).
+
+## Which products leave the store
+
+Only what the shop shows every visitor: published, listed in the catalogue
+(catalogue visibility other than "Hidden") and open without a password; of a
+variable product, the enabled variations. `ProductReader::is_public()` is the
+one rule. The catalogue export, search, `products/resolve`, availability and
+reviews leave everything else out or answer as for a missing product (1.2.7+).
+The export and the search ask WooCommerce for such products only
+(`ProductReader::PUBLIC_ONLY`), so a page of the export that promises more is
+never empty.
+
+A product that stops being public (draft, private, pending, scheduled, hidden,
+password) is reported as `product.deleted` when it is saved, and comes back
+with its next save as a public one. A product is also reported when only its
+post status changes (the cron that publishes a scheduled product, `wp post
+update`, other plugins): once, at the end of that request, with that moment as
+its version. Rows an older build of the plugin left in the index for such
+products go with the next full sync ("Sync products").
+
+## Which price is told
+
+The one the product page shows (1.2.7+): regular, sale and effective prices,
+in the export, the events and the availability answer, go through
+WooCommerce's own `wc_get_price_to_display()`, so they carry tax or not by the
+shop's "Display prices in the shop" setting. The tax is that of a visitor from
+the shop's own country; the shopper whose request an event is sent from does
+not change it. A product without tax is sent exactly as its price is stored.
+
+Changing the tax settings, a tax rate or the currency changes every price and
+no product's modified date. The plugin keeps the moment
+(`webyar_wc_prices_since`): the next periodic sync (every 15 minutes), and at
+most the one after it, then gets the whole catalogue, with that moment as the
+products' version. A shop with taxes gets the same after updating from an
+older build.
+
+The settings are noticed when they are saved, the tax rates at the start of
+each export: what a round price is shown as, per tax class, is compared with
+the last time (`webyar_wc_taxes_shown`). A rate that changes nothing the
+shop's own country is shown changes no product, so a tax service that stores a
+rate per shopper's address during the checkout (TaxJar, WooCommerce Tax) costs
+neither the checkout nor the sync anything.
+
+## Order numbers
+
+A plugin may number the orders itself, so an order has two names (1.2.7+):
+`external_id`, WooCommerce's id, which every later call uses, and `number`,
+what `get_order_number()` shows the customer, which the assistant and the
+order card tell. A signed-in customer who asks for an order by its number is
+answered from their own latest 50 orders: the exact number first (with or
+without `#`), then a number that ends in the digits asked for (1042 for
+WC-1042), then the id. A guest's order is named, and their contact checked, by
+its id. A build that sends no `number` is told by id, as before.
 
 ## What the owner allows
 
@@ -68,7 +141,8 @@ without a Web Yar core change or a plugin fork.
 
 ## Auto widget install
 
-A single settings toggle injects the existing Web Yar loader snippet
+A single settings toggle, on for a shop that connects for the first time,
+injects the existing Web Yar loader snippet
 (the same one from `src/pages/app/settings/IntegrationsPage.tsx`'s
 copy-snippet flow) with this workspace's website id — it does not bundle
 a second widget runtime. If a loader script for the same website id is
@@ -96,11 +170,39 @@ replaced, disconnected").
 
 ## Staging / clone protection
 
-Web Yar only ever calls the origin approved at pairing
-(`commerce_connections.approved_origin`), so a cloned or staging site is never
-read. The WooCommerce plugin does not report its own address, so a copy that
-still holds the key can send events; clear the plugin's settings on a staging
-copy. Only OpenCart is checked for a changed address (`stale_origin`).
+A connection belongs to the address the store was connected at. The plugin
+keeps that address with the credential (`approved_origin`) and compares it
+with the site's own (`home`, or `WP_HOME`) every time it is about to use the
+credential (1.2.7+, `CredentialStore::get()`). Host and path have to match;
+http or https, a leading `www.` and a language folder in the recorded address
+do not matter. Staging tools and `wp search-replace` write a copy's address
+over the store's in every option, so the plugin compares with a second,
+base64 record of it (`address_b64`), which they leave as it is. A store that
+was connected before 1.2.7 gets that record the first time 1.2.7 uses its
+connection.
+
+On a site at another address (a staging copy made from the live database, or
+a store that moved) the plugin acts as not connected: it queues and sends no
+events, answers no signed request, issues no customer assertion, and asks for
+no sync. Administrators see both addresses, in a notice and on the plugin's
+page:
+
+- **a copy**: "Disconnect" removes the credential from that site only. Web Yar
+  is not told, and the live store stays connected. To test the connection
+  itself, connect the copy to a workspace of its own: a workspace has one
+  WooCommerce store, and connecting another replaces it;
+- **a store that moved**: connect it again from the same page.
+
+The chat bubble itself stays in both cases. It carries the public workspace
+id alone, so a store that changed its domain keeps its chat while it waits;
+disconnect on a copy that should not show it.
+
+A store that answers at several addresses of its own can say so with the
+filter `webyar_commerce_is_connected_site` (`$here, $connected, $current`).
+Web Yar does not compare addresses for WooCommerce itself (the clone guard in
+`pairing.ts` is for direct stores), so a copy running an older build of the
+plugin, or one made with such a tool before the store had 1.2.7, is not
+recognised.
 
 ## Updates and who may change the Web Yar URL (1.2.5+)
 
@@ -109,7 +211,8 @@ copy. Only OpenCart is checked for a changed address (`stale_origin`).
   over the exact manifest bytes that verifies against
   `Updater::UPDATE_PUBLIC_KEY` (the same release key as OpenCart and WHMCS).
   On download (`upgrader_pre_download`) the manifest is fetched and verified
-  again and the zip must match its signed `sha256` and `size`; otherwise
+  again, its version may not be older than the installed one (1.2.7+) and the
+  zip must match its signed `sha256` and `size`; otherwise
   WordPress gets a `WP_Error`, the installed version is kept, and the refusal
   is logged, shown under Technical details and, to users who can update
   plugins, as an admin notice. A staging site may define
@@ -121,6 +224,10 @@ copy. Only OpenCart is checked for a changed address (`stale_origin`).
   and commit the `.sig`. A signed version is frozen on rebuild. Stores on
   1.2.0–1.2.4 (unsigned-era updater) take 1.2.5 once; after that only signed
   releases install.
+- **1.2.7** is built for both editions and waits for its signatures: until the
+  `.sig` files are committed, connected stores keep the version they have. A
+  store presses "Sync products" once after taking it, which removes the
+  products a visitor cannot find in the shop that older builds had sent.
 - **Capabilities.** `manage_woocommerce` (shop managers) sees the screen,
   tests the connection, syncs and toggles the widget. Setting the Web Yar /
   API URL, connecting, the pairing callback and disconnecting require

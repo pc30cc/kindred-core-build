@@ -38,6 +38,9 @@ function makeBuilder(table: string) {
       const matched = rows.filter((r) => filters.every((f) => f(r)));
       return { data: matched[0] ?? null, error: null };
     },
+    then(resolve: (v: { data: Row[]; error: null }) => void) {
+      resolve({ data: rows.filter((r) => filters.every((f) => f(r))), error: null });
+    },
     insert: async (payload: Row) => {
       rows.push({ ...payload });
       return { data: null, error: null };
@@ -64,7 +67,7 @@ vi.mock('../../../server/supabase.js', () => ({
 
 vi.mock('../../../server/services/recordings/recordingRetention.js', () => ({
   resolveEffectiveRecordingRetentionDays: async () => ({ days: 30, source: 'platform_default' }),
-  computeRetentionExpiresAt: (createdAtIso: string) => new Date(new Date(createdAtIso).getTime() + 30 * 86400_000).toISOString(),
+  retentionStamp: (createdAtIso: string) => ({ retention_policy: '30d', retention_expires_at: new Date(new Date(createdAtIso).getTime() + 30 * 86400_000).toISOString() }),
 }));
 vi.mock('../../../server/services/storage/index.js', () => ({
   resolveStorageConfig: async () => ({ provider: 'local' }),
@@ -72,6 +75,7 @@ vi.mock('../../../server/services/storage/index.js', () => ({
 vi.mock('../../../server/services/calls/availability.js', () => ({
   markInCall: async () => undefined,
   clearInCall: async () => undefined,
+  clearInCallOf: async () => undefined,
 }));
 
 function callRecordingRow(): Row {
@@ -109,11 +113,13 @@ function egressEvent(filename: string | undefined, overrides: Partial<LiveKitWeb
   return {
     event: 'egress_ended',
     id: 'ev-1',
-    room: { name: 'gs_11111111_555555555555' },
+    // As LiveKit sends it: no `room`, the room's name in egressInfo, int64
+    // values as strings and the duration in nanoseconds.
     egressInfo: {
       egressId: 'egress-1',
+      roomName: 'gs_11111111_555555555555',
       status: 'EGRESS_COMPLETE',
-      fileResults: filename ? [{ filename, size: 1024, duration: 12 }] : [],
+      fileResults: filename ? [{ filename, size: '1024', duration: '65000000000' }] : [],
     },
     ...overrides,
   };
@@ -124,7 +130,7 @@ describe('applyEvent — egress_ended fail-closed filename validation', () => {
     const goodKey = callRecordingKey({ workspaceId: WS_A, callSessionId: SESSION_A, fileName: 'out.mp4' });
     const result = await applyEvent({} as never, egressEvent(goodKey));
     expect(result.applied).toBe(true);
-    expect(callRecordingRow().storage_path).toBe(goodKey);
+    expect(callRecordingRow()).toMatchObject({ storage_path: goodKey, size_bytes: 1024, duration_seconds: 65 });
     expect(callSessionRow().recording_state).toBe('available');
   });
 

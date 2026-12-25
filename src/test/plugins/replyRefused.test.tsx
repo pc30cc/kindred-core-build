@@ -93,6 +93,13 @@ vi.mock('@/hooks/useConversations', async (orig) => ({
   useInboxCounts: () => ({ data: undefined }),
   useMessageReaction: () => ({ mutate: () => undefined }),
 }));
+/** A chat opened by its id, whatever list it is in; none for one that is gone. */
+const linkedTo: Record<string, typeof CONVERSATIONS> = {};
+vi.mock('@/hooks/useLinkedConversation', () => ({
+  useLinkedConversation: (_workspace: unknown, id: string | null) => ({
+    data: id ? (linkedTo[id] ??= CONVERSATIONS.filter((one) => one.id === id)) : undefined, isPending: !id,
+  }),
+}));
 
 const { default: InboxPage } = await import('@/pages/app/InboxPage');
 const { default: MobileConversationPage } = await import('@/mobile/MobileConversationPage');

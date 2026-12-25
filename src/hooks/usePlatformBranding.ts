@@ -38,7 +38,11 @@ export function useUpdatePlatformBranding() {
       );
       return branding;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['platform_branding'] }),
+    onSuccess: (saved) => {
+      // What was stored is known: a failed re-read never brings the old row back.
+      if (saved) qc.setQueryData(['platform_branding'], saved);
+      return qc.invalidateQueries({ queryKey: ['platform_branding'] });
+    },
   });
 }
 
@@ -169,7 +173,6 @@ export interface PlatformDomains {
   // same URL keep looking legitimate.
   public_base_url: string | null;
   help_center_base_url: string | null;
-  email_base_url: string | null;
   created_at: string | null;
   updated_at: string | null;
 }
@@ -194,6 +197,9 @@ export function useUpdatePlatformDomains() {
       );
       return domains;
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['platform_domains'] }),
+    onSuccess: (saved) => {
+      if (saved) qc.setQueryData(['platform_domains'], saved);
+      return qc.invalidateQueries({ queryKey: ['platform_domains'] });
+    },
   });
 }

@@ -7,18 +7,21 @@ import { Request, Response, NextFunction } from 'express';
 import { type SupabaseClient } from '@supabase/supabase-js';
 import { serviceClientFor } from '../lib/serviceClient.js';
 import type { ServerConfig } from '../config.js';
+import { authorizeWorkspaceAccess } from '../lib/workspaceAuth.js';
 import {
   parseEntitlementResponse,
   parseNumericEntitlementResponse,
   isUnreadableEntitlementReason,
   isRelationMissing,
 } from '../services/billing/entitlementParse.js';
-import { getCapability } from '../services/billing/capabilityRegistry.js';
+import { CAPABILITY_REGISTRY, getCapability } from '../services/billing/capabilityRegistry.js';
 import { assignedPlanApplies, type SubscriptionPlanState } from '../services/billing/planSelection.js';
-import { getTrustedGateWorkspaceId } from './gateWorkspace.js';
+import { getTrustedGateWorkspaceId, isVisitorGateCaller } from './gateWorkspace.js';
+import { SELF_HOST_UNLIMITED_PLAN, UNLIMITED } from '../../shared/planLimits.js';
 import { invalidateLocal, onInvalidate } from '../lib/cacheBus.js';
+import { selfHostBillingUnlimited } from '../lib/selfHostMode.js';
 
-interface EntitlementResult {
+export interface EntitlementResult {
   allowed: boolean;
   limit?: number;
   plan?: string;
@@ -165,6 +168,9 @@ function registryDefault(feature: string, plan: string | undefined): Entitlement
 }
 
 // ─── Core entitlement check ───
+// An unlimited install is asked here, by every check below, so a caller
+// without a config at hand gets the same answer (selfHostMode.ts); the option
+// is for a caller whose config says so.
 export async function checkEntitlementFromDB(
   supabaseUrl: string,
   serviceRoleKey: string,
@@ -172,25 +178,26 @@ export async function checkEntitlementFromDB(
   feature: string,
   opts: { numeric?: boolean; selfHostBillingUnlimited?: boolean } = {}
 ): Promise<EntitlementResult> {
-  const key = `${cacheKey(workspaceId, feature)}:${opts.numeric ? 'num' : 'bool'}:${opts.selfHostBillingUnlimited ? 'shu' : 'std'}`;
+  const unlimited = opts.selfHostBillingUnlimited === true || selfHostBillingUnlimited();
+  const key = `${cacheKey(workspaceId, feature)}:${opts.numeric ? 'num' : 'bool'}:${unlimited ? 'shu' : 'std'}`;
   const cached = cache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.result;
 
   // SELF_HOST_BILLING_MODE=unlimited is an explicit, server-only deployment
-  // decision (ServerConfig.selfHostBillingUnlimited, read once from the
-  // environment, never from a request): this install runs without plan
-  // limits. It no longer depends on check_workspace_entitlement being absent
-  // — the migration chain installs the billing gate everywhere (251), so a
-  // database moved from the hosted service enforces plans exactly as it did
-  // there, and an unlimited install stays unlimited. Without the flag (the
-  // default, and every hosted deployment) any RPC failure below fails
-  // closed, a missing function included.
-  if (opts.selfHostBillingUnlimited) {
+  // decision (read from the process's environment, never from a request):
+  // this install runs without plan limits. It no longer depends on
+  // check_workspace_entitlement being absent: the migration chain installs
+  // the billing gate everywhere (251), so a database moved from the hosted
+  // service enforces plans exactly as it did there, and an unlimited install
+  // stays unlimited. Without the flag (the default, and every hosted
+  // deployment) any RPC failure below fails closed, a missing function
+  // included.
+  if (unlimited) {
     const result: EntitlementResult = {
       allowed: true,
-      limit: -1,
+      limit: UNLIMITED,
       limitValid: true,
-      plan: 'self-host-unlimited',
+      plan: SELF_HOST_UNLIMITED_PLAN,
       reason: SELF_HOST_UNLIMITED,
     };
     cache.set(key, { result, expiresAt: Date.now() + CACHE_TTL });
@@ -276,7 +283,7 @@ export async function checkModuleAccess(
   moduleKey: string,
   opts: { selfHostBillingUnlimited?: boolean } = {},
 ): Promise<EntitlementResult> {
-  if (opts.selfHostBillingUnlimited) {
+  if (opts.selfHostBillingUnlimited || selfHostBillingUnlimited()) {
     const unlimited = await selfHostUnlimited(supabaseUrl, serviceRoleKey, workspaceId, moduleKey);
     if (unlimited) return unlimited;
   }
@@ -309,7 +316,7 @@ export async function checkChannelAccess(
   channelKey: string,
   opts: { selfHostBillingUnlimited?: boolean } = {},
 ): Promise<EntitlementResult> {
-  if (opts.selfHostBillingUnlimited) {
+  if (opts.selfHostBillingUnlimited || selfHostBillingUnlimited()) {
     const unlimited = await selfHostUnlimited(supabaseUrl, serviceRoleKey, workspaceId, channelKey);
     if (unlimited) return unlimited;
   }
@@ -378,6 +385,11 @@ export function requireFeature(feature: string) {
 
 /**
  * Require a module to be enabled (plan + admin override).
+ *
+ * It stands in front of the handler, so it settles who is asking first: the
+ * denial names the workspace's plan, which only its members are told, and
+ * nobody else's request costs a plan lookup. The handler still authorizes
+ * for itself, with the role it needs.
  */
 export function requireModule(moduleKey: string) {
   return async (req: Request, res: Response, next: NextFunction) => {
@@ -387,14 +399,15 @@ export function requireModule(moduleKey: string) {
     const workspaceId = gateWorkspaceIdOrRespond(req, res, 'Missing workspaceId for module check');
     if (!workspaceId) return;
 
+    if (!(await authorizeWorkspaceAccess(req, res, workspaceId))) return;
     if (await enforceModule(req, res, workspaceId, moduleKey)) next();
   };
 }
 
 /**
- * The module check behind {@link requireModule}, for a handler that has to
- * authorize the caller first. Writes the 403/503 itself and returns false
- * when the caller must stop.
+ * The module check behind {@link requireModule}, for a handler that has
+ * authorized the caller already (never before: see there). Writes the
+ * 403/503 itself and returns false when the caller must stop.
  */
 export async function enforceModule(req: Request, res: Response, workspaceId: string, moduleKey: string): Promise<boolean> {
   const sb = getSupabaseClient(req);
@@ -450,7 +463,9 @@ export function requireChannel(channelKey: string) {
 }
 
 /**
- * Check a numeric limit (e.g., max agents) against current usage.
+ * Check a numeric limit (e.g., max agents) against current usage. Always run
+ * by a handler that has authorized the caller and pinned the workspace
+ * (gateWorkspace.ts); a visitor of the workspace's site is not told its plan.
  */
 export function requireLimit(
   feature: string,
@@ -481,10 +496,12 @@ export function requireLimit(
       });
     }
 
+    const visitor = isVisitorGateCaller(req);
+
     if (!result.allowed) {
       return res.status(403).json({
         error: 'Feature not available on your current plan',
-        feature, plan: result.plan, upgrade_required: true,
+        feature, ...(visitor ? {} : { plan: result.plan }), upgrade_required: true,
       });
     }
 
@@ -504,7 +521,7 @@ export function requireLimit(
       if (currentUsage >= result.limit) {
         return res.status(403).json({
           error: `Limit reached: ${feature}`,
-          feature, plan: result.plan, limit: result.limit, used: currentUsage,
+          feature, ...(visitor ? {} : { plan: result.plan, limit: result.limit, used: currentUsage }),
           upgrade_required: true,
         });
       }
@@ -531,6 +548,7 @@ export interface BillingPlanRow {
 export interface WorkspaceSubscriptionRow extends SubscriptionPlanState {
   workspace_id?: string;
   billing_interval?: string | null;
+  current_period_start?: string | null;
   past_due_since?: string | null;
   grace_period_ends_at?: string | null;
 }
@@ -548,6 +566,24 @@ export interface WorkspacePlanInfo {
   limitOverrides: Record<string, { value: number; note: string | null }>;
 }
 
+/** The plan of an install that runs without plan limits: everything on, every limit unlimited. */
+function selfHostPlanInfo(): WorkspacePlanInfo {
+  const entitlements: Record<string, boolean> = {};
+  const limits: Record<string, number> = {};
+  for (const cap of CAPABILITY_REGISTRY) {
+    if (cap.type === 'limit') limits[cap.key] = UNLIMITED;
+    else entitlements[cap.key] = true;
+  }
+  return {
+    plan: { id: SELF_HOST_UNLIMITED_PLAN, name: 'Unlimited', slug: SELF_HOST_UNLIMITED_PLAN, is_free: false },
+    subscription: null,
+    entitlements,
+    limits,
+    planLimits: limits,
+    limitOverrides: {},
+  };
+}
+
 /**
  * The plan a workspace is on, as every client is shown it and as
  * `check_workspace_entitlement` enforces it (see planSelection.ts).
@@ -558,6 +594,7 @@ export async function getWorkspacePlanInfo(
   serviceRoleKey: string,
   workspaceId: string
 ): Promise<WorkspacePlanInfo> {
+  if (selfHostBillingUnlimited()) return selfHostPlanInfo();
   return workspacePlanInfoFrom(serviceClientFor(supabaseUrl, serviceRoleKey), workspaceId);
 }
 

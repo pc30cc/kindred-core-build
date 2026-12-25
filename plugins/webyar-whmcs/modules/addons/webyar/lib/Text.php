@@ -10,12 +10,15 @@ namespace WebYar\Whmcs;
  */
 final class Text
 {
+    /** Elements a page shows inside the line: the text around them stays one word. */
+    const INLINE_ELEMENTS = 'a|abbr|b|bdi|bdo|big|cite|code|del|dfn|em|font|i|ins|kbd|label|mark|q|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr';
+
     public static function clean($value, $max)
     {
         if ($value === null) {
             return null;
         }
-        $text = html_entity_decode(strip_tags((string) $value), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = html_entity_decode(self::withoutTags((string) $value), ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $text = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $text);
         $text = trim(preg_replace('/\s+/u', ' ', (string) $text));
         if ($text === '') {
@@ -28,6 +31,18 @@ final class Text
             return substr($text, 0, $max) . '…';
         }
         return $text;
+    }
+
+    /**
+     * strip_tags() that keeps what the page shows: a line break, list item or
+     * table cell separates its text from the next ("2<br>4 GB" is "2 4 GB",
+     * never "24 GB"), and a "<" that starts no tag ("<10ms") stays text.
+     */
+    private static function withoutTags($html)
+    {
+        $html = preg_replace('#<(?!/?[a-z]|[!?])#i', '&lt;', $html);
+        $html = preg_replace('#<(?=/?[a-z])(?!/?(?:' . self::INLINE_ELEMENTS . ')\b)#i', ' <', (string) $html);
+        return strip_tags((string) $html);
     }
 
     /** A WHMCS DATE/DATETIME, or null for its "no date" 0000-00-00. */

@@ -103,8 +103,8 @@ export class CircuitBreaker {
 
   /**
    * Whether a call may go out now. An open breaker lets one probe through
-   * every `openMs`: one that never reports back (refused by another rule
-   * before it was sent) is followed by the next.
+   * every `openMs`: one that never reports back is followed by the next, and
+   * one that ended without reaching the host says so (`release`).
    */
   allow(key: string): boolean {
     const e = this.entries.get(key);
@@ -134,6 +134,12 @@ export class CircuitBreaker {
     // Never evict an open breaker to make room — that would re-admit traffic to a failing host.
     capKeys(this.entries, this.opts.maxKeys, (v) => v.state !== 'closed');
     return opened;
+  }
+
+  /** The probe ended without reaching the host: the next call may probe. */
+  release(key: string): void {
+    const e = this.entries.get(key);
+    if (e?.state === 'half_open') e.probeAt = 0;
   }
 
   state(key: string): BreakerState {

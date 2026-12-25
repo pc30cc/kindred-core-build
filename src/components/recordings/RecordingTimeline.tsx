@@ -17,7 +17,7 @@
  *   - degrades silently if duration is unknown / metadata fails
  *   - cleans up listeners and aborts in-flight decode on unmount
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 
 export type RecordingTimelineKind = 'audio' | 'video';
 
@@ -127,7 +127,7 @@ export function RecordingTimeline({
     const wantWave = (enableWaveform ?? kind === 'audio') && typeof window !== 'undefined';
     if (!wantWave) { setPeaks(null); return; }
     const AC: typeof AudioContext | undefined =
-      (window as any).AudioContext || (window as any).webkitAudioContext;
+      window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AC) return;
     const ctrl = new AbortController();
     let cancelled = false;
@@ -147,7 +147,7 @@ export function RecordingTimeline({
               (b) => resolve(b),
               (err) => reject(err),
             );
-            if (p && typeof (p as any).then === 'function') {
+            if (p && typeof p.then === 'function') {
               (p as unknown as Promise<AudioBuffer>).then(resolve, reject);
             }
           } catch (e) { reject(e); }
@@ -224,7 +224,8 @@ export function RecordingTimeline({
   }
 
   const mediaCommon = {
-    ref: mediaRef as any,
+    // A <video> or an <audio>, by `kind`.
+    ref: mediaRef as RefObject<HTMLVideoElement & HTMLAudioElement>,
     src,
     controls: true,
     preload: 'metadata' as const,
@@ -246,7 +247,9 @@ export function RecordingTimeline({
       ) : (
         <audio {...mediaCommon} />
       )}
-      <div className="mt-2 select-none">
+      {/* A recording runs from left to right in every language, as the
+          browser's own player above it does. */}
+      <div className="mt-2 select-none" dir="ltr">
         <div
           ref={barRef}
           role="slider"

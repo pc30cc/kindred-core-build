@@ -11,13 +11,16 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 import { useAuthedMediaSrc, openAuthedAttachment } from '@/lib/mediaObjectUrl';
+import { toast } from '@/hooks/use-toast';
 
 const API_BASE = RESOLVED_API_BASE || '';
 
-export function humanSize(n: number): string {
-  if (n < 1024) return n + ' B';
-  if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
-  return (n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' MB';
+/** A file's size, its unit in the page's language as storage amounts have it (src/lib/storageUnits.ts). */
+export function humanSize(n: number, locale: string): string {
+  const [byte, kilo, mega] = locale.startsWith('fa') ? ['بایت', 'کیلوبایت', 'مگابایت'] : ['B', 'KB', 'MB'];
+  if (n < 1024) return `${n} ${byte}`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} ${kilo}`;
+  return `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} ${mega}`;
 }
 
 /** Operator-side stream proxy — session auth + workspace membership. */
@@ -31,6 +34,11 @@ export function attachmentUrl(id: string, disposition?: 'attachment'): string {
 function label(t: (key: string) => string, key: string, fallback: string): string {
   const text = t(key);
   return text && text !== key ? text : fallback;
+}
+
+async function downloadAttachment(att: { id: string; file_name: string }, t: (key: string) => string): Promise<void> {
+  if (await openAuthedAttachment(attachmentUrl(att.id, 'attachment'), att.file_name)) return;
+  toast({ title: label(t, 'inbox.attachmentDownloadFailed', 'Could not download the file'), variant: 'destructive' });
 }
 
 function Receiving({ t, className }: { t: (key: string) => string; className?: string }) {
@@ -91,6 +99,28 @@ function AudioAttachmentPlayer({
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
   const [rate, setRate] = useState(1);
+  /** Looking for the length of a note whose file does not say it. */
+  const measuringRef = useRef(false);
+
+  /**
+   * Chrome records a voice note without writing its length in the file: the
+   * player then reports it as endless until it has been to the end. So go
+   * there once, before it is played, and come back to the start.
+   */
+  const readDuration = (el: HTMLAudioElement) => {
+    if (Number.isFinite(el.duration)) {
+      setDuration(el.duration);
+      endMeasuring(el);
+    } else if (el.duration === Infinity && !measuringRef.current) {
+      measuringRef.current = true;
+      el.currentTime = 1e9;
+    }
+  };
+  const endMeasuring = (el: HTMLAudioElement) => {
+    if (!measuringRef.current) return;
+    measuringRef.current = false;
+    el.currentTime = 0;
+  };
 
   const toggle = () => {
     const el = ref.current;
@@ -146,15 +176,20 @@ function AudioAttachmentPlayer({
         onWaiting={() => setLoading(true)}
         onCanPlay={() => setLoading(false)}
         onError={() => setLoading(false)}
+        onLoadStart={() => { measuringRef.current = false; setDuration(0); }}
         onLoadedMetadata={(e) => {
-          setDuration((e.target as HTMLAudioElement).duration || 0);
+          readDuration(e.currentTarget);
           setLoading(false);
         }}
+        onDurationChange={(e) => {
+          if (Number.isFinite(e.currentTarget.duration)) readDuration(e.currentTarget);
+        }}
+        onSeeked={(e) => endMeasuring(e.currentTarget)}
         onProgress={(e) => {
           const el = e.target as HTMLAudioElement;
           if (el.buffered.length) setBuffered(el.buffered.end(el.buffered.length - 1));
         }}
-        onTimeUpdate={(e) => setCurrent((e.target as HTMLAudioElement).currentTime || 0)}
+        onTimeUpdate={(e) => { if (!measuringRef.current) setCurrent(e.currentTarget.currentTime || 0); }}
         className="hidden"
       />
       <button
@@ -219,7 +254,7 @@ function AudioAttachmentPlayer({
 
       <button
         type="button"
-        onClick={() => void openAuthedAttachment(attachmentUrl(att.id, 'attachment'), att.file_name)}
+        onClick={() => void downloadAttachment(att, t)}
         className="shrink-0 opacity-60 hover:opacity-100 transition-opacity"
         aria-label={label(t, 'inbox.attachmentDownload', 'Download')}
       >
@@ -290,7 +325,7 @@ function ImageAttachment({ att }: { att: { id: string; file_name: string } }) {
       {open &&
         createPortal(
           <div
-            className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 backdrop-blur-sm p-6 animate-in fade-in duration-150"
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-sm p-6 animate-in fade-in duration-150"
             onClick={() => setOpen(false)}
             role="dialog"
             aria-modal="true"
@@ -305,7 +340,7 @@ function ImageAttachment({ att }: { att: { id: string; file_name: string } }) {
             <div className="absolute top-4 end-4 flex items-center gap-2">
               <button
                 type="button"
-                onClick={(e) => { e.stopPropagation(); void openAuthedAttachment(attachmentUrl(att.id, 'attachment'), att.file_name); }}
+                onClick={(e) => { e.stopPropagation(); void downloadAttachment(att, t); }}
                 className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
                 aria-label={label(t, 'inbox.attachmentDownload', 'Download')}
               >
@@ -366,6 +401,7 @@ export function MessageAttachmentView({
   t: (key: string) => string;
   isAgent?: boolean;
 }) {
+  const { locale } = useTranslation();
   const mime = att.mime_type || '';
   const isImage = att.kind === 'image' || /^image\//.test(mime);
   const isAudio = att.kind === 'audio' || /^audio\//.test(mime);
@@ -384,15 +420,15 @@ export function MessageAttachmentView({
   return (
     <button
       type="button"
-      onClick={() => void openAuthedAttachment(attachmentUrl(att.id, 'attachment'), att.file_name)}
+      onClick={() => void downloadAttachment(att, t)}
       className="w-full text-start flex items-center gap-2.5 rounded-lg border border-border bg-background/60 px-2.5 py-2 max-w-[280px] hover:bg-background transition-colors"
     >
       <div className="w-8 h-8 rounded-md bg-secondary flex items-center justify-center shrink-0 text-muted-foreground">
         <FileText className="w-4 h-4" />
       </div>
       <div className="flex-1 min-w-0">
-        <div className="text-[12px] font-medium text-foreground truncate">{att.file_name}</div>
-        <div className="text-[10px] text-muted-foreground">{humanSize(att.size_bytes)}</div>
+        <div dir="auto" className="text-[12px] font-medium text-foreground truncate">{att.file_name}</div>
+        <div className="text-[10px] text-muted-foreground">{humanSize(att.size_bytes, locale)}</div>
       </div>
       <Download className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
     </button>

@@ -90,7 +90,7 @@ const RECORDING_STATES = [
 
 /** `RecordingCapability.reason` codes from `services/callCenter/recording.ts`. */
 const RECORDING_REASONS = [
-  'platform_disabled', 'plan_forbidden', 'workspace_disabled',
+  'platform_disabled', 'plan_forbidden', 'channel_disabled', 'workspace_disabled',
   'provider_not_supported', 'provider_not_configured', 'consent_missing',
 ];
 
@@ -98,7 +98,7 @@ const RECORDING_REASONS = [
 const RECORDING_ERRORS = [
   'recording_disabled', 'recording_consent_missing', 'provider_not_supported',
   'provider_not_configured', 'room_not_ready', 'recording_not_active',
-  'recording_finalizing', 'recording_count_limit_reached',
+  'recording_finalizing', 'call_permission_denied', 'recording_count_limit_reached',
   'recording_storage_limit_reached',
 ];
 
@@ -107,7 +107,8 @@ const CONSOLE_ERRORS = [
   'livekit_client_load_failed', 'livekit_client_invalid',
   'provider_client_not_configured', 'provider_client_not_supported',
   'provider_client_not_ready', 'microphone_permission_denied',
-  'camera_permission_denied', 'room_connect_failed', 'room_disconnected',
+  'microphone_unavailable', 'camera_permission_denied', 'camera_unavailable',
+  'room_connect_failed', 'room_disconnected',
   'token_expired', 'livekit_url_missing', 'reconnect_failed',
   'backend_end_failed',
 ];

@@ -36,6 +36,7 @@
  */
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { authorizeWorkspaceAccessFor, isSeatLocked, requireUser, serverConfigOf } from '../lib/workspaceAuth.js';
@@ -88,14 +89,14 @@ function schemaMissing(error: unknown): boolean {
  * another person, a platform admin. A cookie left over from a lapsed
  * impersonation (the admin signed in as themselves since) is not one. Read
  * only when the cookie is there; a lookup that fails (a read error
- * included: both lookups are asked to throw then) counts as one (nothing
+ * included: both lookups throw then) counts as one (nothing
  * saved, no run by itself).
  */
 export async function isImpersonated(req: Request, config: ServerConfig, userId: string): Promise<boolean> {
   const raw = (req as Request & { cookies?: Record<string, unknown> }).cookies?.[IMPERSONATOR_COOKIE_NAME];
   if (typeof raw !== 'string' || raw.length === 0) return false;
   try {
-    const parked = await validateSessionToken(config, raw, { throwOnReadError: true });
+    const parked = await validateSessionToken(config, raw);
     if (!parked || parked.userId === userId) return false;
     return await isGlobalAdminOrThrow(config, parked.userId);
   } catch {
@@ -272,14 +273,14 @@ onboardingRouter.get('/', async (req: Request, res: Response) => {
   }
 });
 
-const goalsSchema = z.array(z.enum(ONBOARDING_GOALS)).max(ONBOARDING_GOALS.length);
+const goalsSchema = boundedArray(z.enum(ONBOARDING_GOALS), ONBOARDING_GOALS.length);
 
 const updateSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('tour'),
     outcome: z.enum(['completed', 'skipped']),
     goals: goalsSchema.optional(),
-    tips: z.array(z.enum(ONBOARDING_TIPS)).max(ONBOARDING_TIPS.length).optional(),
+    tips: boundedArray(z.enum(ONBOARDING_TIPS), ONBOARDING_TIPS.length).optional(),
   }),
   z.object({ action: z.literal('goals'), goals: goalsSchema }),
   z.object({ action: z.literal('tip'), tip: z.enum(ONBOARDING_TIPS) }),

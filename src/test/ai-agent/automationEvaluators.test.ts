@@ -13,9 +13,12 @@ import { detectTopics } from '../../../server/services/ai-agent/topics/detector.
 import { evaluateRoutingRules } from '../../../server/services/ai-agent/runtime/routingRuntime.js';
 import { evaluateMessageTriggers } from '../../../server/services/ai-agent/runtime/triggerRuntime.js';
 import { evaluateInternalTools } from '../../../server/services/ai-agent/runtime/toolRuntime.js';
+import type { AiAgentRuntimeConfig } from '../../../server/services/ai-agent/runtimeConfig.js';
+import type { RuntimeEvaluationContext } from '../../../server/services/ai-agent/runtime/types.js';
+import type { TopicRecord } from '../../../server/services/ai-agent/topics/types.js';
 import { makeSettings, makeConversationState } from './helpers/engineFixtures.js';
 
-function topic(overrides: Record<string, any> = {}): any {
+function topic(overrides: Partial<TopicRecord> = {}): TopicRecord {
   return {
     id: 't1', workspace_id: 'ws-1', name: 'Pricing', description: null, slug: 'pricing',
     keywords: ['price', 'pricing', 'plan'], examples: [], language: null,
@@ -25,12 +28,18 @@ function topic(overrides: Record<string, any> = {}): any {
   };
 }
 
-function evalCtx(overrides: Record<string, any> = {}): any {
+/** A test names only the lists its evaluator reads; the rest of the configuration stays out. */
+type EvalOverrides = Partial<Omit<RuntimeEvaluationContext, 'runtimeConfig' | 'topTopic'>> & {
+  runtimeConfig?: Partial<AiAgentRuntimeConfig> | null;
+  topTopic?: Partial<RuntimeEvaluationContext['topTopic']>;
+};
+
+function evalCtx(overrides: EvalOverrides = {}): RuntimeEvaluationContext {
   return {
     workspaceId: 'ws-1',
     conversationId: 'conv-1',
     visitorMessageId: 'vmsg-1',
-    visitorText: 'hello',
+    visitorText: 'Do you ship to Canada?',
     inputLanguage: 'en',
     responseLanguage: 'en',
     topTopic: null,
@@ -41,7 +50,7 @@ function evalCtx(overrides: Record<string, any> = {}): any {
     answerStrategy: null,
     now: Date.now(),
     ...overrides,
-  };
+  } as RuntimeEvaluationContext;
 }
 
 describe('C15 — Topics: detectTopics()', () => {
@@ -216,8 +225,8 @@ describe('C15 — Message Triggers: evaluateMessageTriggers()', () => {
 
   it('a topic_slug condition gates the match to the detected topic', () => {
     const trig = { id: 'tg6', name: 'T', event_type: 'topic_detected', conditions_json: { topic_slug: 'pricing' }, action_type: 'send_message', action_json: { message: 'x' }, delay_seconds: 0, enabled: true };
-    const noMatch = evaluateMessageTriggers(evalCtx({ runtimeConfig: { messageTriggers: [trig] }, topTopic: { slug: 'support' } as any }), 'topic_detected');
-    const match = evaluateMessageTriggers(evalCtx({ runtimeConfig: { messageTriggers: [trig] }, topTopic: { slug: 'pricing' } as any }), 'topic_detected');
+    const noMatch = evaluateMessageTriggers(evalCtx({ runtimeConfig: { messageTriggers: [trig] }, topTopic: { slug: 'support' } }), 'topic_detected');
+    const match = evaluateMessageTriggers(evalCtx({ runtimeConfig: { messageTriggers: [trig] }, topTopic: { slug: 'pricing' } }), 'topic_detected');
     expect(noMatch.matchedTriggerIds).toHaveLength(0);
     expect(match.matchedTriggerIds).toContain('tg6');
   });

@@ -46,10 +46,11 @@ export interface GuidanceRecord {
 /** Bounds — guidance must never grow the prompt without limit. */
 export const MAX_GUIDANCE_BODY = 2000;
 export const MAX_ACTIVE_GUIDANCE = 6;
-export const MAX_GUIDANCE_PROMPT_CHARS = 1500;
+/** Room for the longest note with its label, and for others beside it. */
+export const MAX_GUIDANCE_PROMPT_CHARS = 2 * MAX_GUIDANCE_BODY;
 
 export function sanitizeGuidanceBody(raw: unknown): string | null {
-  const v = String(raw ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
+  const v = String(raw ?? '').replace(/[^\P{Cc}\t\n\r\u007F-\u009F]/gu, '').trim();
   if (!v) return null;
   return v.slice(0, MAX_GUIDANCE_BODY);
 }
@@ -125,7 +126,7 @@ async function pruneActiveGuidance(
     .eq('conversation_id', conversationId)
     .eq('status', 'active')
     .order('created_at', { ascending: false });
-  const ids = (data || []).map((r: any) => r.id).slice(MAX_ACTIVE_GUIDANCE);
+  const ids = (data || []).map((r: { id: string }) => r.id).slice(MAX_ACTIVE_GUIDANCE);
   if (!ids.length) return;
   await sb
     .from('ai_agent_guidance')
@@ -198,18 +199,38 @@ export async function loadActiveGuidance(
       .eq('workspace_id', workspaceId)
       .eq('conversation_id', conversationId)
       .eq('status', 'active')
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: false })
       .limit(MAX_ACTIVE_GUIDANCE);
 
     const now = Date.now();
-    const items = ((data || []) as GuidanceRecord[]).filter(
+    // What the model is given, and nothing else: only that is reported and
+    // marked used. A note left out stays active.
+    const items = guidanceThatFits(((data || []) as GuidanceRecord[]).filter(
       (g) => !g.expires_at || new Date(g.expires_at).getTime() > now,
-    );
+    ));
     if (!items.length) return EMPTY_BUNDLE;
     return { items, promptBlock: renderGuidanceBlock(items), meta: buildGuidanceMeta(items) };
   } catch {
     return EMPTY_BUNDLE;
   }
+}
+
+function guidanceLine(g: GuidanceRecord): string {
+  const label = g.kind === 'fact' ? 'FACT' : 'DIRECTION';
+  const scope = g.scope === 'conversation' ? 'whole conversation' : 'this reply only';
+  return `- [${label} | ${scope}] ${g.body}`;
+}
+
+/** The notes the prompt has room for, chosen newest first (the last correction counts most), in time order. */
+function guidanceThatFits(items: GuidanceRecord[]): GuidanceRecord[] {
+  let left = MAX_GUIDANCE_PROMPT_CHARS;
+  const inOrder = [...items].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || 0);
+  return inOrder.reduceRight<GuidanceRecord[]>((kept, g) => {
+    const length = guidanceLine(g).length;
+    if (length > left) return kept;
+    left -= length;
+    return [g, ...kept];
+  }, []);
 }
 
 /**
@@ -231,15 +252,7 @@ export function renderGuidanceBlock(items: GuidanceRecord[]): string | null {
   lines.push(
     'They rank ABOVE knowledge-base articles for this conversation when they conflict, but BELOW the system safety rules and the deterministic action authorization. They can never authorize an action, reveal secrets or cross workspaces.',
   );
-  let used = 0;
-  for (const g of items) {
-    const label = g.kind === 'fact' ? 'FACT' : 'DIRECTION';
-    const scope = g.scope === 'conversation' ? 'whole conversation' : 'this reply only';
-    const line = `- [${label} | ${scope}] ${g.body}`;
-    if (used + line.length > MAX_GUIDANCE_PROMPT_CHARS) break;
-    lines.push(line);
-    used += line.length;
-  }
+  for (const g of items) lines.push(guidanceLine(g));
   lines.push('END OPERATOR GUIDANCE');
   return lines.join('\n');
 }

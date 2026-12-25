@@ -162,7 +162,7 @@ describe('t1: registration', () => {
       expect(asked).toEqual(['500 16px InterWY']);
       asked.length = 0;
       await w.__gs_presentation_t1.prepare({ locale: 'fa' });
-      expect(asked).toEqual(['400 16px IRANSans', '500 16px IRANSans', '600 16px IRANSans']);
+      expect(asked).toEqual(['400 16px IRANSansWY', '500 16px IRANSansWY', '600 16px IRANSansWY']);
     } finally {
       Object.defineProperty(document, 'fonts', { value: fonts, configurable: true });
     }
@@ -249,6 +249,7 @@ describe('t1: every hook the default renderer emits', () => {
       contactFallbackHtml: [[id, {}, 'fa', {}]],
       smartSurfaceHtml: [[{ title: 't', body: 'b', ctaLabel: 'c' }]],
       conversationListHtml: [[{ conversations: [conv], chatEnabled: true }], [{ conversations: [], error: true, chatEnabled: true }], [{ loading: true }]],
+      pageHtml: [['<p>x</p>']],
       conversationRowHtml: [[conv, true], [conv, false]],
       // One conversation: a past conversation's bar, with a current one and without (online, away).
       pastBarHtml: [[{ current: true, online: true }], [{ current: false, online: true }], [{ current: false, online: false }]],
@@ -711,7 +712,7 @@ describe('t1: the Core behaviours it declares are the ones it draws', () => {
     conversationOperator: () => {
       const row = parse(r().conversationRowHtml({ id: 'c', status: 'open', preview: 'ممنون', operatorName: 'سارا', operatorOnline: true, lastFromVisitor: true, unreadCount: 2 }, false));
       expect(row.querySelector('.l1 .nm')!.textContent).toBe('سارا · فروشگاه نیلوفر');
-      expect(row.querySelector('.l2 em')!.textContent).toBe('شما: ممنون');
+      expect(row.querySelector('.l2')!.textContent).toContain('شما: ممنون');
       expect(row.querySelector('.l2 .nb')!.textContent).toBe('۲');
       expect(row.querySelector('.av .pr')).not.toBeNull();
       expect(avatarFace(row.querySelector('.av'))).toBe('person');
@@ -2088,8 +2089,8 @@ describe('t1-intl: the International edition\'s skin over t1 (presentation-t1-in
   });
 
   it('Persian keeps IRANSans first; left-to-right text leads with Figtree', () => {
-    expect(SKIN).toContain(".panel { color: #16142B; font-family: 'IRANSans', 'Figtree',");
-    expect(SKIN).toContain(".panel[dir='ltr'], .smart-nudge[dir='ltr'] { font-family: 'Figtree', 'IRANSans',");
+    expect(SKIN).toContain(".panel { color: #16142B; font-family: 'IRANSansWY', 'FigtreeWY',");
+    expect(SKIN).toContain(".panel[dir='ltr'], .smart-nudge[dir='ltr'] { font-family: 'FigtreeWY', 'IRANSansWY',");
     expect(SKIN).not.toMatch(/@font-face|@import/);
   });
 

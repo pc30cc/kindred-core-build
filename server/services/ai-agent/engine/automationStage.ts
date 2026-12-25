@@ -21,9 +21,12 @@ import {
   PRE_STRATEGY_ROUTING_TRIGGER_TYPES,
 } from '../runtime/routingRuntime.js';
 import { evaluateMessageTriggers, type TriggerEvaluationResult } from '../runtime/triggerRuntime.js';
-import { evaluateWorkflows, buildWorkflowMetadata, type WorkflowEvaluationResult } from '../runtime/workflowRuntime.js';
+import { evaluateWorkflows, buildWorkflowMetadata, triggerMatchesEvent } from '../runtime/workflowRuntime.js';
 import { executeRuntimeActions } from '../runtime/actionExecutor.js';
 import { executeMatchedWorkflows, buildExecutedWorkflowMetadata } from '../runtime/workflowExecutor.js';
+import type { RuntimeAction, RuntimeEvaluationContext } from '../runtime/types.js';
+import { isFirstVisitorTurn, readVisitorContactEmail } from '../conversationState.js';
+import { stoodDownMessages } from '../coalescing.js';
 import { applySafeRoutingSideEffects } from './helpers.js';
 import type { MaybeRunInput } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
@@ -34,7 +37,7 @@ export interface AutomationStageResult {
   routingMeta: ContextStageResult['routingMeta'];
   triggerMeta: ContextStageResult['triggerMeta'];
   workflowMeta: ContextStageResult['workflowMeta'];
-  buildEvalCtx: (extra?: { answerStrategy?: any }) => any;
+  buildEvalCtx: (extra?: Pick<RuntimeEvaluationContext, 'answerStrategy'>) => RuntimeEvaluationContext;
   workflowStopAi: boolean;
   workflowHandoffExecuted: boolean;
   workflowMessageId: string | null;
@@ -60,8 +63,8 @@ export async function runAutomationStage(
   let routingResult: ReturnType<typeof evaluateRoutingRules> | null = null;
   if (runtimeCfg?.routingRules?.length) {
     try {
-      const topTopic = (detectedTopicsMeta as any)?.topTopic
-        ? { slug: (detectedTopicsMeta as any).topTopic.slug, name: (detectedTopicsMeta as any).topTopic.name } as any
+      const topTopic = detectedTopicsMeta?.topTopic
+        ? { slug: detectedTopicsMeta.topTopic.slug, name: detectedTopicsMeta.topTopic.name }
         : null;
       routingResult = evaluateRoutingRulesForTriggerTypes({
         workspaceId,
@@ -71,7 +74,7 @@ export async function runAutomationStage(
         inputLanguage,
         responseLanguage: locale,
         topTopic,
-        detectedTopics: ((detectedTopicsMeta as any)?.detectedTopics || []) as any,
+        detectedTopics: detectedTopicsMeta?.detectedTopics || [],
         settings,
         runtimeConfig: runtimeCfg,
         conversationState: state,
@@ -89,33 +92,42 @@ export async function runAutomationStage(
       // normal (non-handoff) path — see runtimeDecisionStage.ts for the
       // corresponding removal.
       await applySafeRoutingSideEffects(config, workspaceId, conversationId, routingResult).catch(() => {});
-    } catch (err: any) {
-      console.warn('[ai-agent.runtime.routing] evaluation failed:', err?.message || err);
+    } catch (err: unknown) {
+      console.warn('[ai-agent.runtime.routing] evaluation failed:', (err as Error)?.message || err);
     }
   }
 
   // ─── C2B — message triggers + workflow planned (pre-retrieval) ──────
+  // The contact is read only when a condition of the owner asks for its e-mail.
+  const conditions = JSON.stringify([
+    (runtimeCfg?.messageTriggers || []).filter((t) => t.enabled).map((t) => t.conditions_json),
+    (runtimeCfg?.workflows || []).filter((w) => w.enabled && w.status === 'active').map((w) => [w.trigger_json, w.steps_json]),
+  ]);
+  const prechat = /"(?:visitor_email_exists|has_email)"/.test(conditions)
+    ? await readVisitorContactEmail(config, { workspaceId, conversationId }).catch(() => null)
+    : null;
   // Build a shared evaluation context once.
-  const buildEvalCtx = (extra?: { answerStrategy?: any }) => ({
+  const buildEvalCtx = (extra?: Pick<RuntimeEvaluationContext, 'answerStrategy'>): RuntimeEvaluationContext => ({
     workspaceId,
     conversationId,
     visitorMessageId,
     visitorText: question,
     inputLanguage,
     responseLanguage: locale,
-    topTopic: (detectedTopicsMeta as any)?.topTopic
-      ? { slug: (detectedTopicsMeta as any).topTopic.slug, name: (detectedTopicsMeta as any).topTopic.name } as any
+    topTopic: detectedTopicsMeta?.topTopic
+      ? { slug: detectedTopicsMeta.topTopic.slug, name: detectedTopicsMeta.topTopic.name }
       : null,
-    detectedTopics: ((detectedTopicsMeta as any)?.detectedTopics || []) as any,
+    detectedTopics: detectedTopicsMeta?.detectedTopics || [],
     settings,
     runtimeConfig: runtimeCfg,
     conversationState: state,
+    currentPageUrl: pre.pageContext?.currentPageUrl ?? null,
+    prechat,
     answerStrategy: extra?.answerStrategy ?? null,
     now: Date.now(),
   });
 
   let triggerResult: TriggerEvaluationResult | null = null;
-  let workflowResult: WorkflowEvaluationResult | null = null;
   // Pass D — aggregated execution state across all workflow events fired pre-retrieval.
   let workflowStopAi = false;
   let workflowHandoffExecuted = false;
@@ -126,21 +138,27 @@ export async function runAutomationStage(
       // `aiRepliesCountInConversation === 0` stayed true for every turn of a
       // conversation the AI never answered, so first-message triggers and
       // workflows (including handoff ones) could re-fire on message #2, #3…
-      // The current visitor message is already persisted, so 1 means first.
+      // The current visitor message is already persisted, so 1 means first;
+      // with more, the earlier ones may have had no turn (isFirstVisitorTurn),
+      // which is read only for an automation that waits for it.
       const visitorTurns = state.visitorMessagesCountInConversation;
-      const isFirstVisitorMessage = visitorTurns > 0
-        ? visitorTurns <= 1
-        : state.aiRepliesCountInConversation === 0;
+      const firstMessageAwaited = runtimeCfg.messageTriggers?.some((t) => t.enabled && t.event_type === 'visitor_first_message')
+        || runtimeCfg.workflows?.some((w) => w.enabled && w.status === 'active' && triggerMatchesEvent(w, 'visitor_first_message'));
+      const isFirstVisitorMessage = visitorTurns > 1
+        ? !!firstMessageAwaited && await isFirstVisitorTurn(config, {
+            conversationId, visitorMessageId, stoodDown: stoodDownMessages(conversationId),
+          })
+        : visitorTurns === 1 || state.aiRepliesCountInConversation === 0;
       const triggerEvents: Array<'visitor_first_message' | 'topic_detected' | 'human_requested'> = [];
       if (isFirstVisitorMessage) triggerEvents.push('visitor_first_message');
-      if ((detectedTopicsMeta as any)?.topTopic) triggerEvents.push('topic_detected');
+      if (detectedTopicsMeta?.topTopic) triggerEvents.push('topic_detected');
       // P0-9 — only a proven explicit request fires `human_requested`
       // automations; topic evidence alone must not trigger a handoff rule.
       if (humanRequest.explicit) triggerEvents.push('human_requested');
 
-      const aggExec: any[] = [];
-      const aggPlan: any[] = [];
-      const aggSkip: any[] = [];
+      const aggExec: RuntimeAction[] = [];
+      const aggPlan: RuntimeAction[] = [];
+      const aggSkip: RuntimeAction[] = [];
       const matchedAll: Array<{ id: string; name: string }> = [];
       for (const ev of triggerEvents) {
         const r = evaluateMessageTriggers(buildEvalCtx(), ev);
@@ -155,10 +173,10 @@ export async function runAutomationStage(
       // Always considered (not gated by trigger matches).
       const wfEvents: Array<'visitor_first_message' | 'topic_detected' | 'human_requested'> = [];
       if (isFirstVisitorMessage) wfEvents.push('visitor_first_message');
-      if ((detectedTopicsMeta as any)?.topTopic) wfEvents.push('topic_detected');
+      if (detectedTopicsMeta?.topTopic) wfEvents.push('topic_detected');
       if (humanRequest.explicit) wfEvents.push('human_requested');
       for (const ev of wfEvents) {
-        const w = evaluateWorkflows(buildEvalCtx(), ev as any);
+        const w = evaluateWorkflows(buildEvalCtx(), ev);
         if (!w.matchedWorkflowIds.length) continue;
         decisionTimeline.push('workflow_matched');
         const planMeta = buildWorkflowMetadata(w);
@@ -206,7 +224,7 @@ export async function runAutomationStage(
       if (matchedAll.length) {
         triggerMeta = {
           matched: matchedAll,
-          executed: aggExec.map((a) => ({ id: a.sourceId, name: a.sourceName, action_type: a.type === 'reply_template' ? 'send_message' : a.type, messageId: (a.payload as any)?.messageId || null })),
+          executed: aggExec.map((a) => ({ id: a.sourceId, name: a.sourceName, action_type: a.type === 'reply_template' ? 'send_message' : a.type, messageId: a.payload?.messageId || null })),
           planned: aggPlan.map((a) => ({ id: a.sourceId, name: a.sourceName, action_type: a.type, reason: a.skippedReason || a.reason || null })),
           skipped: aggSkip.map((a) => ({ id: a.sourceId, name: a.sourceName, reason: a.skippedReason || a.reason || null })),
         };
@@ -219,8 +237,8 @@ export async function runAutomationStage(
           executed: aggExec, planned: aggPlan, skipped: aggSkip,
         };
       }
-    } catch (err: any) {
-      console.warn('[ai-agent.runtime.trigger] evaluation failed:', err?.message || err);
+    } catch (err: unknown) {
+      console.warn('[ai-agent.runtime.trigger] evaluation failed:', (err as Error)?.message || err);
     }
   }
 
@@ -234,6 +252,17 @@ export async function runAutomationStage(
       config, workspaceId, conversationId,
       responseLanguage: locale, settings, runId: null,
     }, triggerResult.executed);
+    // Not run after all: a person holds the chat (actionExecutor.ts).
+    const stoodBack = triggerResult.executed.filter((a) => !a.executed);
+    if (stoodBack.length) {
+      const ids = new Set(stoodBack.map((a) => a.sourceId));
+      triggerMeta = {
+        ...triggerMeta,
+        executed: triggerMeta.executed.filter((e) => !ids.has(e.id)),
+        skipped: [...triggerMeta.skipped, ...stoodBack.map((a) => ({ id: a.sourceId, name: a.sourceName, reason: a.skippedReason || null }))],
+      };
+      decisionTimeline.push('trigger_skipped_chat_held');
+    }
     if (exec.insertedMessageIds.length) {
       triggerMessageId = exec.insertedMessageIds[0];
       decisionTimeline.push('trigger_message_sent');
@@ -249,7 +278,7 @@ export async function runAutomationStage(
     }
     // continue_ai=false on any send_message stops further AI work.
     const blockingSend = triggerResult.executed.find(
-      (a) => a.type === 'reply_template' && (a.payload as any)?.continue_ai !== true,
+      (a) => a.executed && a.type === 'reply_template' && a.payload?.continue_ai !== true,
     );
     if (blockingSend) {
       stoppedByTrigger = true;

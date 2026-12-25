@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * POST /api/account/resend-verification checked
  * `user.user_metadata.app_email_verified === true` to decide "already
@@ -9,7 +10,7 @@
  * fresh verification token/email indefinitely. Fixed to read the
  * canonical `email_confirmed_at` field the middleware actually sets.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import cookieParser from 'cookie-parser';
@@ -53,6 +54,8 @@ vi.mock('../../../server/supabase.js', () => ({
 }));
 
 const { accountRouter } = await import('../../../server/routes/account.js');
+const { takeAuthLinkQuota } = await import('../../../server/services/auth/linkQuota.js');
+const { __resetEmailQuotaMemoryForTests } = await import('../../../server/services/email/sendQuota.js');
 
 const app = express();
 app.use((req, _res, next) => {
@@ -92,6 +95,7 @@ const RAW_TOKEN = 'resend-verification-token';
 beforeEach(() => {
   for (const key of Object.keys(db)) delete db[key];
   issueVerificationEmail.mockClear();
+  __resetEmailQuotaMemoryForTests();
 
   db.profiles = [{ id: USER_ID, email: 'resend@example.com', full_name: 'Resend User', phone: null, created_at: '2026-01-01' }];
   db.auth_sessions = [
@@ -134,5 +138,44 @@ describe('POST /api/account/resend-verification — canonical verification check
     expect(res.status).toBe(200);
     expect(res.json.already_verified).toBeUndefined();
     expect(issueVerificationEmail).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('POST /api/account/resend-verification: how often', () => {
+  const NOW = Date.parse('2026-12-01T09:00:00Z');
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) });
+    db.user_credentials = [{ user_id: USER_ID, email_verified_at: null, status: 'active' }];
+    db.auth_sessions[0].expires_at = new Date(NOW + 24 * 3600_000).toISOString();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('requests that arrive together send one mail', async () => {
+    const answers = await Promise.all(Array.from({ length: 10 }, () => post('/api/account/resend-verification', RAW_TOKEN)));
+    expect(issueVerificationEmail).toHaveBeenCalledTimes(1);
+    expect(answers.filter((a) => a.status === 200)).toHaveLength(1);
+    const refused = answers.filter((a) => a.status === 429);
+    expect(refused).toHaveLength(9);
+    for (const answer of refused) expect(answer.json).toEqual({ error: 'too_many_requests', retry_after_seconds: 60 });
+  });
+
+  it('five an hour, then the wait until the hour is over', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      vi.setSystemTime(NOW + i * 61_000);
+      expect((await post('/api/account/resend-verification', RAW_TOKEN)).status).toBe(200);
+    }
+    vi.setSystemTime(NOW + 10 * 60_000);
+    const sixth = await post('/api/account/resend-verification', RAW_TOKEN);
+    expect(sixth.status).toBe(429);
+    expect(sixth.json).toEqual({ error: 'too_many_requests', retry_after_seconds: 50 * 60 });
+    expect(issueVerificationEmail).toHaveBeenCalledTimes(5);
+    vi.setSystemTime(NOW + 61 * 60_000);
+    expect((await post('/api/account/resend-verification', RAW_TOKEN)).status).toBe(200);
+  });
+
+  it('counts with the public form and the sign-up mail, per account', async () => {
+    await takeAuthLinkQuota({} as never, 'verify', USER_ID);
+    expect((await post('/api/account/resend-verification', RAW_TOKEN)).status).toBe(429);
+    expect(issueVerificationEmail).not.toHaveBeenCalled();
   });
 });

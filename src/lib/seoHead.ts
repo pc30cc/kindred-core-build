@@ -24,6 +24,17 @@ export interface SeoHeadOptions {
   robots?: string; // e.g. 'index,follow' | 'noindex,nofollow'
 }
 
+/** The title of every page that does not manage its own (the platform's, from Super Admin). */
+let baseTitle = '';
+
+const managed = () => typeof document !== 'undefined' && document.head.querySelector('[data-managed="seo"]') !== null;
+
+/** Sets the platform's title. A page that manages its own keeps it, whichever comes first. */
+export function setBaseTitle(title: string): void {
+  baseTitle = title;
+  if (!managed()) document.title = title;
+}
+
 function clearManaged() {
   const existing = document.head.querySelectorAll('[data-managed="seo"]');
   existing.forEach((el) => el.parentNode?.removeChild(el));
@@ -84,6 +95,9 @@ export function applySeoHead(opts: SeoHeadOptions): void {
   }
 }
 
+/** When a page that manages its head is left: its tags go and the platform's title is back. */
 export function clearSeoHead(): void {
+  if (!managed()) return;
   clearManaged();
+  if (baseTitle) document.title = baseTitle;
 }

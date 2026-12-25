@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useCurrentWorkspace } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useTranslation } from '@/i18n';
@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import {
   MessageCircleQuestion, Loader2, Plus, Trash2, Pencil, Save, X, Search,
   GraduationCap, CheckCircle2, HelpCircle,
@@ -21,7 +22,8 @@ import {
  * Same `ai_agent_qna` data every consumer reads: the AI assistant's
  * retrieval, the Telegram plugin's FAQ menu, and (going forward) any other
  * channel. This is the ONE place operators author it — there is no
- * per-channel copy of this content anywhere else.
+ * per-channel copy of this content anywhere else. Writing is the owner's and
+ * the admins' (`readOnly`: everyone else reads the list).
  */
 type QnaItem = {
   id: string;
@@ -31,11 +33,19 @@ type QnaItem = {
   enabled: boolean;
 };
 
+/** A refused change; the server's reason is in its body. */
+type QnaApiError = Error & { body?: { error?: string } };
+
+/** Entries read at a time. */
+const PAGE = 100;
+/** The largest page the server gives. */
+const MAX_PAGE = 500;
+
 const LOCALE_LABELS: Record<string, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
 
-export default function KnowledgeQnaTab() {
+export default function KnowledgeQnaTab({ readOnly = false }: { readOnly?: boolean }) {
   const { t, dir } = useTranslation();
-  const workspace = useCurrentWorkspace() as any;
+  const workspace = useCurrentWorkspace();
   const wsId = workspace?.id;
   const { allowedLocales, canSwitchLanguage } = usePlatformRegion();
   const activeLocales = allowedLocales.length ? allowedLocales : ['en', 'fa', 'tr'];
@@ -46,9 +56,15 @@ export default function KnowledgeQnaTab() {
   };
 
   const [items, setItems] = useState<QnaItem[]>([]);
+  /** How many entries match the search, and what the workspace has in all. */
+  const [total, setTotal] = useState(0);
+  const [counts, setCounts] = useState({ all: 0, enabled: 0 });
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [pendingCount, setPendingCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  /** The search as it is asked of the server: what was typed, once the typing stops. */
+  const [search, setSearch] = useState('');
   const [localeFilter, setLocaleFilter] = useState('all');
 
   const [showAdd, setShowAdd] = useState(false);
@@ -65,34 +81,47 @@ export default function KnowledgeQnaTab() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  async function refresh() {
+  const edited = items.find((it) => it.id === editingId);
+  useUnsavedChanges(!!q.trim() || !!a.trim()
+    || (!!edited && !sameInput([editQ, editA, editLocale], [edited.question, edited.answer, edited.locale || 'en'])));
+
+  /** The latest read: an answer that comes after a newer question was asked is dropped. */
+  const latestRead = useRef(0);
+
+  /** The first page (`offset` 0), or the one after the entries that are shown. */
+  async function load(offset: number, limit: number) {
     if (!wsId) return;
-    setLoading(true);
+    const read = ++latestRead.current;
+    const busy = offset ? setLoadingMore : setLoading;
+    busy(true);
     try {
-      const [list, stats] = await Promise.all([
-        aiAgentApi.listQna(wsId),
-        aiAgentApi.getLearningCandidateStats(wsId).catch(() => null),
-      ]);
-      setItems(list.items || []);
-      setPendingCount((stats as any)?.pending || 0);
-    } catch (e: any) {
-      toast({ title: tr('loadFailed', 'Failed to load'), description: e?.message, variant: 'destructive' });
+      const list = await aiAgentApi.listQna(wsId, {
+        q: search, locale: localeFilter === 'all' ? '' : localeFilter, offset, limit,
+      });
+      if (read !== latestRead.current) return;
+      const page: QnaItem[] = list.items || [];
+      setItems((shown) => (offset ? [...shown, ...page.filter((it) => !shown.some((other) => other.id === it.id))] : page));
+      setTotal(list.total ?? page.length);
+      setCounts(list.counts ?? { all: page.length, enabled: page.filter((it) => it.enabled !== false).length });
+    } catch (e) {
+      if (read !== latestRead.current) return;
+      toast({ title: tr('loadFailed', 'Failed to load'), description: (e as Error)?.message, variant: 'destructive' });
     } finally {
-      setLoading(false);
+      if (read === latestRead.current) { setLoading(false); setLoadingMore(false); }
     }
   }
-  useEffect(() => { refresh(); /* eslint-disable-next-line */ }, [wsId]);
+  /** The list again after a change, as long as it is now. */
+  const refresh = () => load(0, Math.min(Math.max(items.length, PAGE), MAX_PAGE));
 
-  const filtered = useMemo(() => {
-    return items.filter((it) => {
-      if (localeFilter !== 'all' && (it.locale || 'en') !== localeFilter) return false;
-      if (!searchQuery) return true;
-      const needle = searchQuery.toLowerCase();
-      return it.question.toLowerCase().includes(needle) || it.answer.toLowerCase().includes(needle);
-    });
-  }, [items, localeFilter, searchQuery]);
-
-  const enabledCount = items.filter((it) => it.enabled !== false).length;
+  useEffect(() => {
+    const typed = setTimeout(() => setSearch(searchQuery.trim()), 300);
+    return () => clearTimeout(typed);
+  }, [searchQuery]);
+  useEffect(() => { load(0, PAGE); /* eslint-disable-next-line */ }, [wsId, search, localeFilter]);
+  useEffect(() => {
+    if (!wsId) return;
+    aiAgentApi.getLearningCandidateStats(wsId).then((stats) => setPendingCount(stats?.pending || 0), () => setPendingCount(0));
+  }, [wsId]);
 
   async function createQna() {
     if (!wsId) return;
@@ -106,8 +135,8 @@ export default function KnowledgeQnaTab() {
       setQ(''); setA(''); setShowAdd(false);
       toast({ title: tr('created', 'Q&A added') });
       refresh();
-    } catch (e: any) {
-      const code = e?.body?.error || e?.message;
+    } catch (e) {
+      const code = (e as QnaApiError)?.body?.error || (e as QnaApiError)?.message;
       toast({
         title: code === 'duplicate_qna' ? tr('duplicate', 'A similar question already exists') : tr('createFailed', 'Could not add the Q&A'),
         variant: 'destructive',
@@ -123,8 +152,8 @@ export default function KnowledgeQnaTab() {
     try {
       await aiAgentApi.deleteQna(id);
       refresh();
-    } catch (e: any) {
-      toast({ title: tr('deleteFailed', 'Could not delete the Q&A'), description: e?.message, variant: 'destructive' });
+    } catch (e) {
+      toast({ title: tr('deleteFailed', 'Could not delete the Q&A'), description: (e as Error)?.message, variant: 'destructive' });
     } finally {
       setDeletingId(null);
     }
@@ -135,9 +164,10 @@ export default function KnowledgeQnaTab() {
     setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, enabled: !it.enabled } : it)));
     try {
       await aiAgentApi.updateQna(item.id, { enabled: !item.enabled });
-    } catch (e: any) {
+      setCounts((all) => ({ ...all, enabled: all.enabled + (item.enabled ? -1 : 1) }));
+    } catch (e) {
       setItems((prev) => prev.map((it) => (it.id === item.id ? { ...it, enabled: item.enabled } : it)));
-      toast({ title: tr('updateFailed', 'Could not update the Q&A'), description: e?.message, variant: 'destructive' });
+      toast({ title: tr('updateFailed', 'Could not update the Q&A'), description: (e as Error)?.message, variant: 'destructive' });
     } finally {
       setTogglingId(null);
     }
@@ -164,8 +194,8 @@ export default function KnowledgeQnaTab() {
       toast({ title: tr('updated', 'Q&A updated') });
       cancelEdit();
       refresh();
-    } catch (e: any) {
-      const code = e?.body?.error || e?.message;
+    } catch (e) {
+      const code = (e as QnaApiError)?.body?.error || (e as QnaApiError)?.message;
       toast({
         title: code === 'duplicate_qna' ? tr('duplicate', 'A similar question already exists') : tr('updateFailed', 'Could not update the Q&A'),
         variant: 'destructive',
@@ -183,12 +213,12 @@ export default function KnowledgeQnaTab() {
       <div className="grid grid-cols-3 gap-2.5">
         <div className="stat-card flex flex-col items-center text-center px-2 py-3">
           <MessageCircleQuestion className="w-4 h-4 text-primary mb-1" />
-          <div className="text-lg font-bold text-foreground">{items.length}</div>
+          <div className="text-lg font-bold text-foreground">{counts.all}</div>
           <div className="text-[11px] text-muted-foreground">{tr('stats.total', 'Q&A pairs')}</div>
         </div>
         <div className="stat-card flex flex-col items-center text-center px-2 py-3">
           <CheckCircle2 className="w-4 h-4 text-success mb-1" />
-          <div className="text-lg font-bold text-foreground">{enabledCount}</div>
+          <div className="text-lg font-bold text-foreground">{counts.enabled}</div>
           <div className="text-[11px] text-muted-foreground">{tr('stats.enabled', 'Enabled')}</div>
         </div>
         <div className="stat-card flex flex-col items-center text-center px-2 py-3">
@@ -221,14 +251,15 @@ export default function KnowledgeQnaTab() {
           </Select>
         )}
         <div className="flex-1" />
-        <Button
+        {!readOnly && <Button
           size="sm"
           className="gap-2"
-          onClick={() => { setShowAdd((v) => !v); setQ(''); setA(''); setLocale(activeLocales[0] || 'en'); }}
+          aria-expanded={showAdd}
+          onClick={() => setShowAdd((v) => !v)}
         >
           <Plus className="w-4 h-4" />
           {tr('add', 'Add')}
-        </Button>
+        </Button>}
       </div>
 
       {/* Add form */}
@@ -251,7 +282,7 @@ export default function KnowledgeQnaTab() {
               </Select>
             ) : <span />}
             <div className="flex items-center gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setShowAdd(false)}>{tr('cancel', 'Cancel')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setShowAdd(false); setQ(''); setA(''); }}>{tr('cancel', 'Cancel')}</Button>
               <Button size="sm" onClick={createQna} disabled={creating || !q.trim() || !a.trim()}>
                 {creating ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Plus className="h-4 w-4 me-1" />} {tr('add', 'Add')}
               </Button>
@@ -277,19 +308,19 @@ export default function KnowledgeQnaTab() {
               </div>
             ))}
           </div>
-        ) : !filtered.length ? (
+        ) : !items.length ? (
           <div className="py-16 text-center">
             <HelpCircle className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
             <p className="text-sm font-medium text-foreground mb-1">
-              {items.length ? tr('noMatches', 'No Q&A matches your search.') : tr('empty', 'No Q&A pairs yet.')}
+              {counts.all ? tr('noMatches', 'No Q&A matches your search.') : tr('empty', 'No Q&A pairs yet.')}
             </p>
-            {!items.length && (
+            {!counts.all && !readOnly && (
               <p className="text-xs text-muted-foreground">{tr('emptyHint', 'Add the questions visitors ask most — the AI and every connected channel will use them.')}</p>
             )}
           </div>
         ) : (
           <div className="divide-y divide-border/50">
-            {filtered.map((qi) => (
+            {items.map((qi) => (
               <div key={qi.id} className="px-5 py-4 hover:bg-muted/30 transition-colors">
                 {editingId === qi.id ? (
                   <div className="space-y-2">
@@ -330,7 +361,7 @@ export default function KnowledgeQnaTab() {
                       </div>
                       <p className="text-xs text-muted-foreground whitespace-pre-wrap mt-1">{qi.answer}</p>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
+                    {!readOnly && <div className="flex items-center gap-1 shrink-0">
                       <Switch
                         checked={qi.enabled !== false}
                         disabled={togglingId === qi.id}
@@ -350,11 +381,19 @@ export default function KnowledgeQnaTab() {
                       >
                         {deletingId === qi.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5 text-destructive" />}
                       </Button>
-                    </div>
+                    </div>}
                   </div>
                 )}
               </div>
             ))}
+            {items.length < total && (
+              <div className="flex items-center justify-center gap-3 px-5 py-3 text-xs text-muted-foreground">
+                <span>{tr('shownOf', `${items.length} / ${total}`, { shown: String(items.length), total: String(total) })}</span>
+                <Button size="sm" variant="outline" onClick={() => load(items.length, PAGE)} disabled={loadingMore}>
+                  {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin me-1" />} {tr('loadMore', 'Load more')}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </div>

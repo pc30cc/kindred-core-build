@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 1 characterization tests — shared fixture builders for AI Agent
  * engine tests.
@@ -203,20 +204,36 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
     let mode: 'select' | 'insert' | 'update' = 'select';
     let insertedRow: any = null;
     let updatePatch: any = null;
+    let window: [number, number] | null = null;
     const builder: any = {
       select: () => builder,
       eq: (col: string, val: any) => {
-        filters.push((r) => r?.[col] === val);
+        // An array column is compared with the text PostgreSQL writes it as.
+        const text = (v: unknown) => (Array.isArray(v) ? `{${v.map((x) => JSON.stringify(x)).join(',')}}` : v);
+        filters.push((r) => text(r?.[col]) === val);
+        return builder;
+      },
+      is: (col: string, val: unknown) => {
+        filters.push((r) => (r?.[col] ?? null) === val);
+        return builder;
+      },
+      neq: (col: string, val: unknown) => {
+        filters.push((r) => r?.[col] !== val);
+        return builder;
+      },
+      gt: (col: string, val: string) => {
+        filters.push((r) => r?.[col] > val);
+        return builder;
+      },
+      gte: (col: string, val: string) => {
+        filters.push((r) => r?.[col] >= val);
         return builder;
       },
       order: () => builder,
       limit: () => builder,
-      // No-op passthrough, same as limit()/order() above -- this fake does
-      // not paginate, it always returns the full filtered set. Callers that
-      // loop on `.range(from, from + PAGE - 1)` until a short page is seen
-      // (e.g. sourceHealth.ts) terminate correctly after one iteration
-      // against small test fixtures, since the "full set" IS the short page.
-      range: () => builder,
+      // A real window (unlike limit()/order() above): readers that page until
+      // an empty page (server/lib/pagedRows.ts) must reach one.
+      range: (from: number, to: number) => { window = [from, to]; return builder; },
       in: (col: string, vals: any[]) => {
         filters.push((r) => vals.includes(r?.[col]));
         return builder;
@@ -227,6 +244,16 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
         }
         return builder;
       },
+      // jsonb containment, the value given as an object or as JSON text.
+      contains: (col: string, val: string | unknown[] | Record<string, unknown>) => {
+        const want = typeof val === 'string' ? JSON.parse(val) : val;
+        filters.push((r) => (Array.isArray(want)
+          ? want.every((w) => (r?.[col] ?? []).includes(w))
+          : Object.entries(want).every(([k, v]) => r?.[col]?.[k] === v)));
+        return builder;
+      },
+      // Not evaluated: a caller that depends on it needs a real database test.
+      or: () => builder,
       insert: (payload: any) => {
         mode = 'insert';
         const row = { id: `${table}-${(store[table]?.length || 0) + 1}`, ...payload };
@@ -268,7 +295,7 @@ export function makeFakeSupabase(seed: Record<string, any[]> = {}) {
         }
         const rows = store[table] || [];
         const found = rows.filter((r) => filters.every((f) => f(r)));
-        return resolve({ data: found, error: null });
+        return resolve({ data: window ? found.slice(window[0], window[1] + 1) : found, error: null });
       },
     };
     return builder;

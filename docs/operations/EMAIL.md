@@ -94,7 +94,9 @@ a code change or a deploy. The stored shape is
    `invalid_recipient`.
 2. A suppressed address (below) is not mailed: `suppressed`.
 3. The template of the running edition is filled in (the caller's own text
-   when the row is missing; no edition, no mail: `edition_unavailable`).
+   when the row is missing or cannot be read; with no text of its own, a
+   template that cannot be read is retried and a missing one is
+   `template_missing`; no edition, no mail: `edition_unavailable`).
 4. The provider must be ready (an adapter, its required fields, a valid From).
 5. The layout around it, with the brand as it is now (below, "The layout").
 6. One message: From as name and address, quoted by the adapter; a text part
@@ -300,6 +302,13 @@ Done 2026-10-30, with PR #375:
   289g): the highest rank under a key is the one sent. The offline-message
   summary is ranked by its count, so of a burst's summaries the one with the
   most messages goes, whichever reached the queue last.
+- The offline-message mails name how to reach the visitor. An address or
+  number that is not in the contact's own field (another contact holds it) is
+  marked "not confirmed" in the mail's language, as the contact page marks it.
+  The summary lists them for at most ten visitors of its window
+  (`EmailRequest.addendum`: words added in code at the end of the content, so
+  the stored templates need no new placeholder), never a name or a message,
+  and never a contact past the plan's limit.
 - `enqueueEmail`: the mail is queued and sent in the background. Receipts,
   plan mails, the trial's end and AI packs use it, each with a dedupe key (the
   ledger row), so the same mail is never sent twice.
@@ -382,9 +391,9 @@ codes that share them).
 
   | Report | Suppression |
   | --- | --- |
-  | Hard bounce with status 5.1.x (no such address; Resend's `NoEmail`, SendGrid's dropped `Invalid`) | for good |
+  | Hard bounce with status 5.1.x (no such address; not 5.1.7 and 5.1.8; Resend's `NoEmail`, SendGrid's dropped `Invalid`) | for good |
   | Hard bounce about the mailbox or its domain (5.2.x: disabled, full; 5.4.4: no mail route), or one without a status (Resend's `Permanent`, SendGrid's `bounce`, SendGrid's dropped `Bounced Address`) | 30 days |
-  | Hard bounce about our sending, not the address (5.7.x: IP reputation, SPF, DKIM, DMARC, a policy; 5.0.0, 5.3.x to 5.6.x) | nothing; the console names the statuses, and the relay's watcher alerts Telegram |
+  | Hard bounce about our sending, not the address (5.7.x: IP reputation, SPF, DKIM, DMARC, a policy; 5.1.7 and 5.1.8: our sender address or its domain; 5.2.3: the message's size; 5.0.0, 5.3.x to 5.6.x) | nothing; the console names the statuses, and the relay's watcher alerts Telegram |
   | Complaint (Resend `email.complained`, SendGrid `spamreport` or dropped `Spam Reporting Address`) | for good |
   | Soft bounce (4.x.x, Resend `Transient`, SendGrid `blocked`), deferral, delivery | nothing |
 
@@ -429,42 +438,62 @@ Telegram alert says so.
 
 ## The visitor's reply notice (owner, 2026-12-24)
 
-A visitor who left the site before the team answered is mailed that there is a
-reply, with a link to the site (`server/services/visitorReplyEmail.ts`,
-template `visitor_reply_notice`, migration 310). An operator's reply in a
-widget conversation notes the conversation in `visitor_reply_notices`; five
-minutes later the backend's ticker (every 30 s, each due row claimed once)
-mails the visitor only when:
+A visitor who did not see the team's answer in the widget (they left the site,
+or went on in it with the widget closed) is mailed that there is a reply, with
+a link to the site (`server/services/visitorReplyEmail.ts`, template
+`visitor_reply_notice`, migration 310). An operator's reply in a widget
+conversation notes the conversation in `visitor_reply_notices`; five minutes
+later the backend's ticker (every 30 s, each due row claimed once, when its
+turn comes) mails the visitor only when:
 
 - the workspace's switch is on (Widget → Behavior,
   `widget_settings.visitor_reply_email`; on by default, on every plan);
 - the visitor wrote in that conversation, and a person's reply (never the
-  AI's) is newer than all they read or wrote in it;
+  AI's) is newer than all they read or wrote in it and has waited five
+  minutes itself (a look noted for an earlier reply, seen since, is put off
+  until then) and is not older than a day;
 - they were not mailed about it since they were last there, unless a day has
   passed: a run of replies is one mail;
 - the contact has an address (not a reserved one such as `example.com`) that
   has not pressed "stop" for this workspace (`visitor_email_optouts`, the
-  address's SHA-256);
+  address's SHA-256). One the visitor typed in this chat is mailed also when
+  another contact of the workspace holds it, proven or not: it is mostly one
+  person on two devices, and the mail names only the workspace and its site,
+  carries no text of the chat and has the stop link. One the team took off the
+  contact is not mailed, and only the visitor typing it again, or a proof,
+  brings it back;
 - the workspace has a site: its verified domains or the widget's allowed
   domains. The page the visitor was on only picks which of them is named;
 - fewer than 5 such mails went to the address in a day (over the platform)
   and fewer than 300 from the workspace.
 
 A visitor's address is not verified, so the mail holds nothing the visitor or
-the operator typed: the workspace's name, the site and its address. It is in
+the operator typed: a name (60 characters at most), the site and its address.
+The name is the widget's brand name, else the workspace's name, else the site;
+one that a mail program would turn into a link (`t.me/…`, `name.com`) is passed
+over, a Persian acronym or `Ltd.Şti.` is not. A Persian domain is written in
+Persian letters; one with a vowel mark, with Turkish letters or in another
+script stays `xn--…`, and so does the address in the mail's text part. It is in
 the widget's fixed language, else the visitor's, else the workspace's, as far
 as the edition offers it. "Stop these emails" and the mailbox's one-click
 button open `/api/visitor-email/unsubscribe/:token` (GET asks, POST does it).
 The thread is tied to the visitor's browser: opened on another device, the
-site does not show it, which the mail says.
+site does not show it, which the mail says. One that cannot be read or queued
+just now is looked at again five minutes later, also when the database was
+away or the backend was stopped with it in hand (migration 436: a conversation
+is held for five minutes, not cleared, when its turn comes). A queued mail that
+no provider takes is tried at 0, 1, 6, 21, 81 and 261 minutes; after the last
+one, 4 h 21 min in, it is `failed` in `email_outbox` (the next would be past
+its limit of six hours).
 
 `VISITOR_EMAIL_FEATURES_ENABLED` (`shared/visitorEmail.ts`) stays off and is
 unrelated: the transcript by email and the away thread's email step.
 
 **Rollout.** Apply 310 by hand on WebYar before the merge (RESPOK: its
 migrator). Before it the backend notes nothing and saving the switch answers
-409. Only replies written after both are live are mailed. To stop it for one
-workspace use the switch; for all,
+409. Only replies written after both are live are mailed. 436 is applied before
+the deploy of its code; each works without the other, as before it. To stop it
+for one workspace use the switch; for all,
 `UPDATE widget_settings SET visitor_reply_email = false`.
 
 ## Headers and unsubscribe

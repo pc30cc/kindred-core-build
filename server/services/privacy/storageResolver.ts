@@ -11,6 +11,7 @@
  *
  * Resolution order (first match wins):
  *   1. Workspace privacy-export override         provider_configs(provider_type='privacy_export_storage', workspace_id=..., is_active=true)
+ *      (one without what its provider needs, shared/privacyStorage.ts, is no storage and is passed over)
  *   2. Platform privacy-export default           app_runtime_config(key='privacy_export_storage')  → { provider, config, allow_attachment_fallback }
  *   3. (only if allow_attachment_fallback)       active attachment storage provider for the workspace
  *   4. fail with a clear configuration error     — never silently write to /tmp
@@ -36,6 +37,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import type { StorageConfig } from '../storage/index.js';
 import { checkOutboundUrl } from '../../../shared/net/hostGuard.js';
+import { missingPrivacyStorageFields, type PrivacyStorageField } from '../../../shared/privacyStorage.js';
 
 /**
  * The providers a workspace may name for its OWN privacy-export storage
@@ -117,6 +119,17 @@ export class PrivacyStorageNotConfigured extends Error {
   }
 }
 
+/**
+ * The workspace has a storage of its own that may not be used (now): never a
+ * reason to put its export anywhere else, as "nothing configured" can be.
+ */
+export class PrivacyStorageRefused extends PrivacyStorageNotConfigured {}
+
+/** A setting that could not be read is unknown, never "not set". */
+function mustRead(error: { message?: string } | null | undefined): void {
+  if (error) throw new Error(`privacy-export storage not read: ${error.message || 'unknown error'}`);
+}
+
 function asString(v: unknown): string | undefined {
   return typeof v === 'string' ? v : undefined;
 }
@@ -143,10 +156,25 @@ function mapDBConfigToStorage(provider: string, c: Record<string, unknown>): Sto
   };
 }
 
+/** What a workspace's own storage still lacks, from its raw `config` (keys included, in any spelling a row may carry). */
+export function workspacePrivacyStorageMissing(provider: string, raw: Record<string, unknown>): PrivacyStorageField[] {
+  const c = mapDBConfigToStorage(provider, raw);
+  const value: Record<PrivacyStorageField, string | undefined> = {
+    bucket: c.bucket,
+    access_key_id: c.accessKeyId,
+    secret_access_key: c.secretAccessKey,
+    endpoint: c.endpoint,
+    storage_zone: c.storageZone,
+    api_key: c.apiKey,
+  };
+  return missingPrivacyStorageFields(provider, (field) => Boolean(value[field]?.trim()));
+}
+
 /**
  * Resolve the privacy-export storage policy for a given workspace.
  * Throws PrivacyStorageNotConfigured if no policy can be determined and
- * fallback is not allowed.
+ * fallback is not allowed, PrivacyStorageRefused if the workspace's own
+ * override may not be used, and a plain error if a setting cannot be read.
  */
 export async function resolvePrivacyStoragePolicy(
   serverConfig: ServerConfig,
@@ -156,7 +184,7 @@ export async function resolvePrivacyStoragePolicy(
 
   // 1. Workspace-level privacy-export override
   if (workspaceId) {
-    const { data: wsConfig } = await sb
+    const { data: wsConfig, error } = await sb
       .from('provider_configs')
       .select('*')
       .eq('workspace_id', workspaceId)
@@ -165,7 +193,8 @@ export async function resolvePrivacyStoragePolicy(
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
-    if (wsConfig?.config) {
+    mustRead(error);
+    if (wsConfig?.config && !workspacePrivacyStorageMissing(wsConfig.provider_name, wsConfig.config as Record<string, unknown>).length) {
       const overrideConfig = mapDBConfigToStorage(wsConfig.provider_name, wsConfig.config as Record<string, unknown>);
       // Fail closed: an override the workspace may not use is never quietly
       // swapped for the platform's storage (its exports would land somewhere
@@ -173,7 +202,7 @@ export async function resolvePrivacyStoragePolicy(
       const refusal = await workspacePrivacyStorageRefusal(wsConfig.provider_name, overrideConfig);
       if (refusal) {
         console.warn('[privacy-storage] workspace override refused', { workspaceId, provider: wsConfig.provider_name, refusal });
-        throw new PrivacyStorageNotConfigured(`Workspace privacy-export storage override refused (${refusal})`);
+        throw new PrivacyStorageRefused(`Workspace privacy-export storage override refused (${refusal})`);
       }
       return {
         provider: wsConfig.provider_name,
@@ -186,11 +215,12 @@ export async function resolvePrivacyStoragePolicy(
   }
 
   // 2. Platform-level privacy-export default
-  const { data: globalRow } = await sb
+  const { data: globalRow, error: globalError } = await sb
     .from('app_runtime_config')
     .select('value')
     .eq('key', 'privacy_export_storage')
     .maybeSingle();
+  mustRead(globalError);
 
   const platform = (globalRow?.value ?? null) as { provider?: string; config?: Record<string, unknown>; allow_attachment_fallback?: boolean } | null;
   const allowAttachmentFallback = Boolean(platform?.allow_attachment_fallback);
@@ -198,7 +228,7 @@ export async function resolvePrivacyStoragePolicy(
   if (platform?.provider && platform?.config) {
     return {
       provider: platform.provider,
-      config: mapDBConfigToStorage(platform.provider, platform.config),
+      config: { ...mapDBConfigToStorage(platform.provider, platform.config), privateOnly: true },
       source: 'platform_default',
       allowAttachmentFallback,
     };
@@ -206,7 +236,7 @@ export async function resolvePrivacyStoragePolicy(
 
   // 3. Attachment storage fallback (only if explicitly allowed)
   if (allowAttachmentFallback && workspaceId) {
-    const { data: attConfig } = await sb
+    const { data: attConfig, error } = await sb
       .from('provider_configs')
       .select('*')
       .eq('workspace_id', workspaceId)
@@ -215,6 +245,7 @@ export async function resolvePrivacyStoragePolicy(
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
+    mustRead(error);
     if (attConfig?.config) {
       return {
         provider: attConfig.provider_name,

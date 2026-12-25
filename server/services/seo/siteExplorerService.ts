@@ -11,18 +11,18 @@
  *
  * The frequency-limit check is keyed by (workspaceId, target_domain) instead
  * of a site id, since there is no persistent "site" row to key it by — the
- * scan history for a domain IS its own key.
+ * scan history for a domain IS its own key. Each kind of lookup has its own
+ * clock; the three share the workspace's number of open lookups.
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { randomUUID } from 'node:crypto';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { normalizeExplorerDomain } from './siteResolver.js';
-import {
-  resolveExplorerLimits, countActiveWorkspaceExplorerScans,
-  getMostRecentCompletedExplorerBacklinkScan, getMostRecentCompletedExplorerKeywordScan,
-  getMostRecentCompletedExplorerCompetitorScan,
-} from './explorerLimits.js';
+import { readRows } from '../../lib/pagedRows.js';
+import { resolveExplorerLimits, type SeoExplorerLimits } from './explorerLimits.js';
+import { startSeoRun, type SeoRunKind } from './startRun.js';
+import { readLatestRuns, type LatestRuns } from './latestRun.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 export type ExplorerScanLimitReason = 'invalid_domain' | 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available';
 
@@ -85,6 +85,33 @@ export interface SeoExplorerKeywordScanRow {
   updated_at: string;
 }
 
+/** A domain's newest lookup and the last one that completed; neither for what is no domain. */
+async function latestOfDomain<Row extends { status: string }>(config: ServerConfig, table: string, workspaceId: string, domain: string): Promise<LatestRuns<Row>> {
+  const resolved = normalizeExplorerDomain(domain);
+  if (!resolved) return { latest: null, completed: null };
+  return readLatestRuns<Row>(config, table, { workspace_id: workspaceId, target_domain: resolved.canonicalHost });
+}
+
+/** Starts a lookup within the plan's number of open lookups and the domain's cooldown (startRun.ts). */
+async function startExplorerScan<Row>(
+  config: ServerConfig,
+  limits: SeoExplorerLimits,
+  kind: SeoRunKind,
+  run: { workspace_id: string; created_by: string; target_domain: string } & Record<string, unknown>,
+): Promise<Row> {
+  const started = await startSeoRun<Row>(config, {
+    kind,
+    run: { ...run, provider: 'dataforseo' },
+    maxWorkspace: limits.seo_explorer_workspace_concurrent_scans,
+    cooldownHours: limits.seo_explorer_scan_frequency_hours,
+  });
+  if (started.verdict === 'started') return started.run;
+  if (started.verdict === 'frequency_limit') {
+    throw new ExplorerScanLimitError('frequency_limit', 'This domain was looked up too recently', started.retryAfterSeconds);
+  }
+  throw new ExplorerScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent Site Explorer lookup limit');
+}
+
 // ─── Backlinks by domain ────────────────────────────────────────────────
 
 export async function createExplorerBacklinkScan(
@@ -99,37 +126,13 @@ export async function createExplorerBacklinkScan(
     throw new ExplorerScanLimitError('module_not_available', 'Site Explorer is not available on this plan');
   }
 
-  const workspaceActive = await countActiveWorkspaceExplorerScans(config, args.workspaceId);
-  if (workspaceActive >= limits.seo_explorer_workspace_concurrent_scans) {
-    throw new ExplorerScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent Site Explorer lookup limit');
-  }
-
-  const sb = getServiceClient(config);
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_explorer_backlink_scan',
-    subjectType: 'seo_explorer_domain',
-    subjectId: randomUUID(),
-    createdBy: args.userId,
-    payload: { domain: resolved.canonicalHost },
+  return startExplorerScan<SeoExplorerBacklinkScanRow>(config, limits, 'seo_explorer_backlink_scan', {
+    workspace_id: args.workspaceId,
+    target_domain: resolved.canonicalHost,
+    target_url: resolved.canonicalUrl,
+    max_backlinks: limits.seo_explorer_max_backlinks_per_scan,
+    created_by: args.userId,
   });
-
-  const { data, error } = await sb
-    .from('seo_explorer_backlink_scans')
-    .insert({
-      job_id: job.id,
-      workspace_id: args.workspaceId,
-      target_domain: resolved.canonicalHost,
-      target_url: resolved.canonicalUrl,
-      provider: 'dataforseo',
-      max_backlinks: limits.seo_explorer_max_backlinks_per_scan,
-      created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_explorer_backlink_scan_failed: ${error?.message}`);
-
-  return data as SeoExplorerBacklinkScanRow;
 }
 
 export async function getExplorerBacklinkScan(config: ServerConfig, workspaceId: string, scanId: string): Promise<SeoExplorerBacklinkScanRow | null> {
@@ -138,19 +141,8 @@ export async function getExplorerBacklinkScan(config: ServerConfig, workspaceId:
   return (data as SeoExplorerBacklinkScanRow | null) ?? null;
 }
 
-export async function getLatestExplorerBacklinkScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<SeoExplorerBacklinkScanRow | null> {
-  const resolved = normalizeExplorerDomain(domain);
-  if (!resolved) return null;
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_explorer_backlink_scans')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('target_domain', resolved.canonicalHost)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoExplorerBacklinkScanRow | null) ?? null;
+export function getLatestExplorerBacklinkScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<LatestRuns<SeoExplorerBacklinkScanRow>> {
+  return latestOfDomain<SeoExplorerBacklinkScanRow>(config, 'seo_explorer_backlink_scans', workspaceId, domain);
 }
 
 export interface ExplorerBacklinkListFilters {
@@ -169,16 +161,16 @@ export async function listExplorerBacklinks(config: ServerConfig, workspaceId: s
   if (filters.dofollowOnly) query = query.eq('is_dofollow', true);
   if (typeof filters.isNew === 'boolean') query = query.eq('is_new', filters.isNew);
   if (filters.search) query = query.ilike('source_domain', `%${filters.search}%`);
-  const { data, count, error } = await query.order('domain_rank', { ascending: false, nullsFirst: false }).range(offset, offset + limit - 1);
+  const { data, count, error } = await readCountedPage(query.order('domain_rank', { ascending: false, nullsFirst: false }), offset, limit);
   if (error) throw new Error(`list_explorer_backlinks_failed: ${error.message}`);
   return { backlinks: data || [], total: count || 0 };
 }
 
 // Referring Domains / Top Pages are pure `GROUP BY` rollups over the same
 // seo_explorer_backlinks rows listExplorerBacklinks reads — one scan's rows
-// are already bounded by max_backlinks at scan time, so a single unfiltered
-// fetch + in-process aggregation (same convention as Web Analytics'
-// reportService.ts) needs no new provider call.
+// are already bounded by max_backlinks at scan time, so reading them all
+// (page by page, lib/pagedRows.ts) and aggregating in-process (same
+// convention as Web Analytics' reportService.ts) needs no new provider call.
 const EXPLORER_BACKLINKS_ROW_CAP = 20_000;
 
 export interface ExplorerReferringDomainRow {
@@ -194,16 +186,17 @@ export async function listExplorerReferringDomains(
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const offset = Math.max(opts.offset ?? 0, 0);
-  const { data, error } = await sb
+  const { data, error } = await readRows<{ id: string; source_domain: string; domain_rank: number | null; is_dofollow: boolean }>((from, to) => sb
     .from('seo_explorer_backlinks')
-    .select('source_domain, domain_rank, is_dofollow')
+    .select('id, source_domain, domain_rank, is_dofollow')
     .eq('workspace_id', workspaceId)
     .eq('scan_id', scanId)
-    .limit(EXPLORER_BACKLINKS_ROW_CAP);
+    .order('id', { ascending: true })
+    .range(from, to), EXPLORER_BACKLINKS_ROW_CAP);
   if (error) throw new Error(`list_explorer_referring_domains_failed: ${error.message}`);
 
   const byDomain = new Map<string, ExplorerReferringDomainRow>();
-  for (const row of (data || []) as Array<{ source_domain: string; domain_rank: number | null; is_dofollow: boolean }>) {
+  for (const row of data) {
     const bucket = byDomain.get(row.source_domain) || { domain: row.source_domain, backlinkCount: 0, dofollowCount: 0, topDomainRank: null };
     bucket.backlinkCount += 1;
     if (row.is_dofollow) bucket.dofollowCount += 1;
@@ -228,16 +221,17 @@ export async function listExplorerTopPages(
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const offset = Math.max(opts.offset ?? 0, 0);
-  const { data, error } = await sb
+  const { data, error } = await readRows<{ id: string; target_url: string; source_domain: string; page_rank: number | null }>((from, to) => sb
     .from('seo_explorer_backlinks')
-    .select('target_url, source_domain, page_rank')
+    .select('id, target_url, source_domain, page_rank')
     .eq('workspace_id', workspaceId)
     .eq('scan_id', scanId)
-    .limit(EXPLORER_BACKLINKS_ROW_CAP);
+    .order('id', { ascending: true })
+    .range(from, to), EXPLORER_BACKLINKS_ROW_CAP);
   if (error) throw new Error(`list_explorer_top_pages_failed: ${error.message}`);
 
   const byUrl = new Map<string, { url: string; backlinkCount: number; referringDomains: Set<string>; topPageRank: number | null }>();
-  for (const row of (data || []) as Array<{ target_url: string; source_domain: string; page_rank: number | null }>) {
+  for (const row of data) {
     const bucket = byUrl.get(row.target_url) || { url: row.target_url, backlinkCount: 0, referringDomains: new Set<string>(), topPageRank: null };
     bucket.backlinkCount += 1;
     bucket.referringDomains.add(row.source_domain);
@@ -259,7 +253,7 @@ export async function requestExplorerBacklinkScanCancel(config: ServerConfig, wo
   await requestJobCancel(config, scan.job_id);
   await cancelQueuedJob(config, scan.job_id);
   const job = await getJob(config, scan.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_explorer_backlink_scans').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', scanId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };
@@ -279,36 +273,12 @@ export async function createExplorerKeywordScan(
     throw new ExplorerScanLimitError('module_not_available', 'Site Explorer is not available on this plan');
   }
 
-  const workspaceActive = await countActiveWorkspaceExplorerScans(config, args.workspaceId);
-  if (workspaceActive >= limits.seo_explorer_workspace_concurrent_scans) {
-    throw new ExplorerScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent Site Explorer lookup limit');
-  }
-
-  const sb = getServiceClient(config);
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_explorer_keyword_scan',
-    subjectType: 'seo_explorer_domain',
-    subjectId: randomUUID(),
-    createdBy: args.userId,
-    payload: { domain: resolved.canonicalHost },
+  return startExplorerScan<SeoExplorerKeywordScanRow>(config, limits, 'seo_explorer_keyword_scan', {
+    workspace_id: args.workspaceId,
+    target_domain: resolved.canonicalHost,
+    max_keywords: limits.seo_explorer_max_keywords_per_scan,
+    created_by: args.userId,
   });
-
-  const { data, error } = await sb
-    .from('seo_explorer_keyword_scans')
-    .insert({
-      job_id: job.id,
-      workspace_id: args.workspaceId,
-      target_domain: resolved.canonicalHost,
-      provider: 'dataforseo',
-      max_keywords: limits.seo_explorer_max_keywords_per_scan,
-      created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_explorer_keyword_scan_failed: ${error?.message}`);
-
-  return data as SeoExplorerKeywordScanRow;
 }
 
 export async function getExplorerKeywordScan(config: ServerConfig, workspaceId: string, scanId: string): Promise<SeoExplorerKeywordScanRow | null> {
@@ -317,19 +287,8 @@ export async function getExplorerKeywordScan(config: ServerConfig, workspaceId: 
   return (data as SeoExplorerKeywordScanRow | null) ?? null;
 }
 
-export async function getLatestExplorerKeywordScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<SeoExplorerKeywordScanRow | null> {
-  const resolved = normalizeExplorerDomain(domain);
-  if (!resolved) return null;
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_explorer_keyword_scans')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('target_domain', resolved.canonicalHost)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoExplorerKeywordScanRow | null) ?? null;
+export function getLatestExplorerKeywordScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<LatestRuns<SeoExplorerKeywordScanRow>> {
+  return latestOfDomain<SeoExplorerKeywordScanRow>(config, 'seo_explorer_keyword_scans', workspaceId, domain);
 }
 
 export interface ExplorerKeywordResultFilters {
@@ -344,7 +303,7 @@ export async function listExplorerKeywords(config: ServerConfig, workspaceId: st
   const offset = Math.max(filters.offset ?? 0, 0);
   let query = sb.from('seo_explorer_keywords').select('*', { count: 'exact' }).eq('workspace_id', workspaceId).eq('scan_id', scanId);
   if (filters.search) query = query.ilike('keyword', `%${filters.search}%`);
-  const { data, count, error } = await query.order('search_volume', { ascending: false, nullsFirst: false }).range(offset, offset + limit - 1);
+  const { data, count, error } = await readCountedPage(query.order('search_volume', { ascending: false, nullsFirst: false }), offset, limit);
   if (error) throw new Error(`list_explorer_keywords_failed: ${error.message}`);
   return { results: data || [], total: count || 0 };
 }
@@ -357,7 +316,7 @@ export async function requestExplorerKeywordScanCancel(config: ServerConfig, wor
   await requestJobCancel(config, scan.job_id);
   await cancelQueuedJob(config, scan.job_id);
   const job = await getJob(config, scan.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_explorer_keyword_scans').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', scanId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };
@@ -401,45 +360,12 @@ export async function createExplorerCompetitorScan(
     throw new ExplorerScanLimitError('module_not_available', 'Site Explorer is not available on this plan');
   }
 
-  const workspaceActive = await countActiveWorkspaceExplorerScans(config, args.workspaceId);
-  if (workspaceActive >= limits.seo_explorer_workspace_concurrent_scans) {
-    throw new ExplorerScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent Site Explorer lookup limit');
-  }
-
-  const lastCompleted = await getMostRecentCompletedExplorerCompetitorScan(config, args.workspaceId, resolved.canonicalHost);
-  if (lastCompleted) {
-    const elapsedHours = (Date.now() - new Date(lastCompleted).getTime()) / 3_600_000;
-    if (elapsedHours < limits.seo_explorer_scan_frequency_hours) {
-      const retryAfterSeconds = Math.max(0, Math.round((limits.seo_explorer_scan_frequency_hours - elapsedHours) * 3600));
-      throw new ExplorerScanLimitError('frequency_limit', 'This domain was looked up too recently', retryAfterSeconds);
-    }
-  }
-
-  const sb = getServiceClient(config);
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_explorer_competitor_scan',
-    subjectType: 'seo_explorer_domain',
-    subjectId: randomUUID(),
-    createdBy: args.userId,
-    payload: { domain: resolved.canonicalHost },
+  return startExplorerScan<SeoExplorerCompetitorScanRow>(config, limits, 'seo_explorer_competitor_scan', {
+    workspace_id: args.workspaceId,
+    target_domain: resolved.canonicalHost,
+    max_domains: limits.seo_explorer_max_keywords_per_scan,
+    created_by: args.userId,
   });
-
-  const { data, error } = await sb
-    .from('seo_explorer_competitor_scans')
-    .insert({
-      job_id: job.id,
-      workspace_id: args.workspaceId,
-      target_domain: resolved.canonicalHost,
-      provider: 'dataforseo',
-      max_domains: limits.seo_explorer_max_keywords_per_scan,
-      created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_explorer_competitor_scan_failed: ${error?.message}`);
-
-  return data as SeoExplorerCompetitorScanRow;
 }
 
 export async function getExplorerCompetitorScan(config: ServerConfig, workspaceId: string, scanId: string): Promise<SeoExplorerCompetitorScanRow | null> {
@@ -448,19 +374,8 @@ export async function getExplorerCompetitorScan(config: ServerConfig, workspaceI
   return (data as SeoExplorerCompetitorScanRow | null) ?? null;
 }
 
-export async function getLatestExplorerCompetitorScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<SeoExplorerCompetitorScanRow | null> {
-  const resolved = normalizeExplorerDomain(domain);
-  if (!resolved) return null;
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_explorer_competitor_scans')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('target_domain', resolved.canonicalHost)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoExplorerCompetitorScanRow | null) ?? null;
+export function getLatestExplorerCompetitorScanForDomain(config: ServerConfig, workspaceId: string, domain: string): Promise<LatestRuns<SeoExplorerCompetitorScanRow>> {
+  return latestOfDomain<SeoExplorerCompetitorScanRow>(config, 'seo_explorer_competitor_scans', workspaceId, domain);
 }
 
 export interface ExplorerCompetitorResultFilters {
@@ -472,13 +387,12 @@ export async function listExplorerCompetitors(config: ServerConfig, workspaceId:
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(filters.limit ?? 100, 1), 500);
   const offset = Math.max(filters.offset ?? 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_explorer_competitors')
     .select('*', { count: 'exact' })
     .eq('workspace_id', workspaceId)
     .eq('scan_id', scanId)
-    .order('intersections', { ascending: false, nullsFirst: false })
-    .range(offset, offset + limit - 1);
+    .order('intersections', { ascending: false, nullsFirst: false }), offset, limit);
   if (error) throw new Error(`list_explorer_competitors_failed: ${error.message}`);
   return { results: data || [], total: count || 0 };
 }
@@ -491,7 +405,7 @@ export async function requestExplorerCompetitorScanCancel(config: ServerConfig, 
   await requestJobCancel(config, scan.job_id);
   await cancelQueuedJob(config, scan.job_id);
   const job = await getJob(config, scan.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_explorer_competitor_scans').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', scanId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };

@@ -18,6 +18,7 @@ import type { MessageTrigger } from '../runtimeConfig.js';
 import type { RuntimeEvaluationContext, RuntimeAction } from './types.js';
 import { readRuntimeFlags } from './conversationState.js';
 import { textMatchesLocale } from '../../platformRegion.js';
+import { pageAddressContains } from '../../../lib/pageAddress.js';
 
 export type TriggerEventType =
   | 'after_prechat'
@@ -43,18 +44,11 @@ const SUPPORTED_CONDITION_KEYS = new Set([
   'business_hours_open', 'has_email', 'visitor_email_exists',
 ]);
 
-function emailFromCtx(ctx: RuntimeEvaluationContext): string | null {
-  const p = (ctx.prechat || {}) as any;
-  const cs = ctx.conversationState as any;
-  const fromMeta = cs?._metadata?.contact_email || cs?._metadata?.visitor_email;
-  return p?.email || fromMeta || null;
-}
-
 function conditionsMatch(trigger: MessageTrigger, ctx: RuntimeEvaluationContext): {
   matched: boolean;
   unsupported: string[];
 } {
-  const cond = (trigger.conditions_json as any) || {};
+  const cond = trigger.conditions_json || {};
   const keys = Object.keys(cond);
   const unsupported: string[] = [];
   if (keys.length === 0) return { matched: true, unsupported };
@@ -72,7 +66,7 @@ function conditionsMatch(trigger: MessageTrigger, ctx: RuntimeEvaluationContext)
         if (!want) break;
         const top = ctx.topTopic?.slug?.toLowerCase();
         const any = (ctx.detectedTopics || []).some(
-          (t) => t.slug?.toLowerCase() === want || (t as any).name?.toLowerCase?.() === want,
+          (t) => t.slug?.toLowerCase() === want || t.name?.toLowerCase?.() === want,
         );
         if (top !== want && !any) return { matched: false, unsupported };
         break;
@@ -95,8 +89,7 @@ function conditionsMatch(trigger: MessageTrigger, ctx: RuntimeEvaluationContext)
       case 'page_url_contains': {
         const want = String(v || '');
         if (!want) break;
-        const url = ctx.currentPageUrl || '';
-        if (!url.toLowerCase().includes(want.toLowerCase())) return { matched: false, unsupported };
+        if (!pageAddressContains(ctx.currentPageUrl, want)) return { matched: false, unsupported };
         break;
       }
       case 'confidence_below': {
@@ -109,8 +102,8 @@ function conditionsMatch(trigger: MessageTrigger, ctx: RuntimeEvaluationContext)
       case 'has_email':
       case 'visitor_email_exists': {
         const want = v === undefined ? true : !!v;
-        const has = !!emailFromCtx(ctx);
-        if (has !== want) return { matched: false, unsupported };
+        // Not read: neither "has one" nor "has none" is met.
+        if (!ctx.prechat || !!ctx.prechat.email !== want) return { matched: false, unsupported };
         break;
       }
       case 'business_hours_open':
@@ -148,7 +141,7 @@ export function evaluateMessageTriggers(
   const triggers = ctx.runtimeConfig?.messageTriggers || [];
   if (!triggers.length) return out;
 
-  const flags = readRuntimeFlags((ctx.conversationState as any)?._metadata);
+  const flags = readRuntimeFlags(ctx.conversationState?._metadata);
 
   for (const trig of triggers) {
     if (!trig.enabled) continue;
@@ -164,7 +157,7 @@ export function evaluateMessageTriggers(
     out.matchedTriggerNames.push(trig.name);
     console.log('[ai-agent.runtime.trigger] matched', { id: trig.id, name: trig.name, event: eventType });
 
-    const payload = (trig.action_json as any) || {};
+    const payload = trig.action_json || {};
     const runOncePerConversation = payload.run_once_per_conversation !== false;
     const dedupePlanned = payload.dedupe_planned === true;
 
@@ -296,7 +289,7 @@ export function buildTriggerMetadata(result: TriggerEvaluationResult) {
     })),
     executed: result.executed.map((a) => ({
       id: a.sourceId, name: a.sourceName, action_type: actionTypeOf(a),
-      messageId: (a.payload as any)?.messageId || null,
+      messageId: a.payload?.messageId || null,
     })),
     planned: result.planned.map((a) => ({
       id: a.sourceId, name: a.sourceName, action_type: actionTypeOf(a),

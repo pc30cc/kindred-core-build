@@ -43,7 +43,10 @@ enum class RealtimeHealth {
     CONNECTING,
     CONNECTED,
 
-    /** Trying and failing, or the server has no socket to offer: polling carries the app. */
+    /**
+     * Trying and failing, the server has no socket to offer, or this member's
+     * socket carries no inbox (a role without one): polling carries the queue.
+     */
     DEGRADED,
 }
 
@@ -227,17 +230,7 @@ class SyncCoordinator(
                 // A different workspace or account: whatever was queued for the
                 // old one is the old one's, and a late answer for it could only
                 // write rows nobody is looking at.
-                pendingConversations.clear()
-                pendingReasons.clear()
-                pendingThreads.clear()
-                pendingThreadReasons.clear()
-                conversationFlush?.cancel()
-                threadFlush?.cancel()
-                conversationFlush = null
-                threadFlush = null
-                conversationFailures = 0
-                threadFailures = 0
-                openThreads.value = emptySet()
+                dropQueued()
             }
             focus.value = Focus(scope, filter)
             visitedScopes += scope
@@ -260,6 +253,35 @@ class SyncCoordinator(
     fun ensureFocus(scope: CacheScope) {
         val current = focus.value
         if (current == null || current.scope != scope) focusInbox(scope, InboxFilter.OPEN)
+    }
+
+    /**
+     * No inbox is in front any more: the operator was removed from the last
+     * workspace they had. Nothing is read for it until another is focused.
+     */
+    fun leaveInbox() {
+        synchronized(batchLock) {
+            focus.value?.let { visitedScopes -= it.scope }
+            focus.value = null
+            dropQueued()
+        }
+        _counts.value = null
+        _failure.value = null
+    }
+
+    /** Under [batchLock]. */
+    private fun dropQueued() {
+        pendingConversations.clear()
+        pendingReasons.clear()
+        pendingThreads.clear()
+        pendingThreadReasons.clear()
+        conversationFlush?.cancel()
+        threadFlush?.cancel()
+        conversationFlush = null
+        threadFlush = null
+        conversationFailures = 0
+        threadFailures = 0
+        openThreads.value = emptySet()
     }
 
     fun openThread(conversationId: String) {

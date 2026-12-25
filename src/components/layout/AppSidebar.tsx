@@ -24,6 +24,7 @@ import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useBrandingContext } from '@/features/branding/BrandingContext';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useProfile } from '@/hooks/useProfile';
+import { useWorkspaceSite } from '@/hooks/useWorkspaceSite';
 import { useState, useRef, useEffect } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { CreateWorkspaceDialog } from '@/features/workspace/CreateWorkspaceDialog';
@@ -31,7 +32,8 @@ import { useWorkspaceCapacity } from '@/features/workspace/useWorkspaceCapacity'
 import { useQuery } from '@tanstack/react-query';
 import { useBranding } from '@/hooks/useBranding';
 import { useInboxCounts, useInboxUnread } from '@/hooks/useConversations';
-import { useColleagues } from '@/hooks/useTeamChat';
+import { useColleagues, useTeamNews } from '@/hooks/useTeamChat';
+import { TeamNewsMark } from '@/components/layout/TeamNewsMark';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import {
   aiQueueVisible,
@@ -39,24 +41,27 @@ import {
   colleaguesQueueVisible,
   needsHumanQueueVisible,
   teamChatPageVisible,
+  teamNewsVisible,
 } from '@/lib/planAccess';
 import { PlanStatusBanner } from '@/components/layout/PlanStatusBanner';
+import { navItemActive } from '@/components/layout/navActive';
+import { artSubPath } from '@/themes/art/shell/layout';
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { AI_ACCENT, type AiAccent } from '@/components/ai-agent/AiPageHeader';
-import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
 import { pluginsApi } from '@/lib/plugins-api';
 import { channelLabel, type ChannelKey } from '@/components/inbox/ChannelBadge';
 import { useBridgeSettings } from '@/features/widget-bridge/hooks';
 
-/** Colorful icon chip shared by every sidebar entry; `dot` marks news on a collapsed rail. */
+/** Colorful icon chip shared by every sidebar entry; `dot` marks news on a collapsed rail, `teamDot` the colleagues'. */
 function NavChip({
   icon: Icon,
   accent,
   active,
   collapsed,
   dot = false,
-}: { icon: React.ElementType; accent: AiAccent; active: boolean; collapsed: boolean; dot?: boolean }) {
+  teamDot = false,
+}: { icon: React.ElementType; accent: AiAccent; active: boolean; collapsed: boolean; dot?: boolean; teamDot?: boolean }) {
   const a = AI_ACCENT[accent];
   return (
     <span
@@ -73,6 +78,7 @@ function NavChip({
       {active && <span aria-hidden data-shell-decor className={cn('absolute inset-0 -z-10 rounded-xl blur-md opacity-60', a.glow)} />}
       <Icon className={collapsed ? 'h-[19px] w-[19px]' : 'h-[17px] w-[17px]'} strokeWidth={2} />
       {dot && <span data-nav-dot aria-hidden className="absolute -top-0.5 -end-0.5 h-2.5 w-2.5 rounded-full bg-primary ring-2 ring-sidebar" />}
+      {teamDot && <span data-team-news aria-hidden className="absolute -bottom-0.5 -end-0.5 h-2.5 w-2.5 rounded-full bg-success ring-2 ring-sidebar" />}
     </span>
   );
 }
@@ -129,7 +135,11 @@ export function AppSidebar({
   // Inbox, a dot on its chip when the rail is collapsed.
   const { data: inboxUnread } = useInboxUnread(inboxData ? workspace?.id : undefined);
   const unreadChats = inboxUnread?.conversations ?? 0;
-  const inboxLabel = unreadChats > 0 ? `${t('nav.inbox')} (${unreadChats} ${t('inbox.unread')})` : t('nav.inbox');
+  const teamNews = useTeamNews(teamNewsVisible(sections) ? workspace?.id : undefined);
+  const inboxLabel = [
+    unreadChats > 0 ? `${t('nav.inbox')} (${unreadChats} ${t('inbox.unread')})` : t('nav.inbox'),
+    ...(teamNews ? [t('notifications.teamMessage')] : []),
+  ].join(' · ');
   const { plan } = sections;
   const entsReady = sections.ready;
   // The queues inside the inbox follow the same rules as the inbox's own tabs.
@@ -154,21 +164,8 @@ export function AppSidebar({
     .map((p) => ({ key: (p.slug || p.id).toLowerCase(), label: p.slug || p.id }));
 
 
-  // Primary domain for the active workspace (display under the workspace name).
-  // Backed by GET /api/workspaces/:workspaceId/primary-domain — direct
-  // supabase.from('workspace_domains') relied on RLS scoped to auth.uid(),
-  // which is NULL without a Supabase Auth session.
-  const { data: wsPrimaryDomain } = useQuery({
-    queryKey: ['workspace-primary-domain', workspace?.id],
-    enabled: !!workspace,
-    queryFn: async () => {
-      const res = await fetch(`${RESOLVED_API_BASE}/api/workspaces/${workspace!.id}/primary-domain`, { credentials: 'include' });
-      if (!res.ok) return null;
-      const { domain } = await res.json();
-      return domain as string | null;
-    },
-    staleTime: 60_000,
-  });
+  // Shown under the workspace's name and linked in its menu.
+  const workspaceSite = useWorkspaceSite(workspace);
   const [wsMenuOpen, setWsMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [createWsOpen, setCreateWsOpen] = useState(false);
@@ -246,14 +243,8 @@ export function AppSidebar({
   const [internalInboxOpen, setInternalInboxOpen] = useState(true);
   const [otherInboxesOpen, setOtherInboxesOpen] = useState(true);
 
-  const isActive = (subPath: string) => {
-    const fullPath = wsPath(subPath);
-    if (subPath === '') return location.pathname === fullPath;
-    if (subPath === '/settings') return location.pathname.includes('/settings');
-    if (subPath === '/inbox') return location.pathname.includes('/inbox');
-    if (subPath === '/ai-agent') return location.pathname.includes('/ai-agent');
-    return location.pathname.includes(subPath);
-  };
+  const sub = artSubPath(location.pathname, wsPath(''));
+  const isActive = (subPath: string) => navItemActive(sub, subPath);
 
   // Operators (agents/viewers) never see AI assistant, widget or plugins.
   const isWsAdmin = sections.isAdmin;
@@ -301,14 +292,13 @@ export function AppSidebar({
   const userName = (user?.metadata?.full_name as string) || user?.email?.split('@')[0] || '';
   const userEmail = user?.email || '';
   const companyName = workspace?.name || profile?.company_name || platformName || 'Workspace';
-  // Show the actual workspace domain (from workspace_domains), with sane fallbacks
-  // so newly-created workspaces still display something meaningful.
-  const workspaceDomain =
-    wsPrimaryDomain || profile?.website_domain || workspace?.slug || '';
   const workspaceIconUrl = (branding?.logo_url as string | null | undefined) || '';
 
   return (
     <>
+    {/* The aside clips its content while its width moves; the rail's toggle,
+        half outside its edge, stands beside it and over the page. */}
+    <div className={variant === 'rail' ? 'relative z-20 shrink-0' : 'contents'}>
     <aside
       data-shell="sidebar"
       data-collapsed={collapsed}
@@ -324,19 +314,6 @@ export function AppSidebar({
         <div className="animate-aurora absolute -top-24 -start-16 h-56 w-56 rounded-full bg-brand-teal/15 blur-3xl" />
         <div className="animate-aurora absolute bottom-10 -end-20 h-56 w-56 rounded-full bg-brand-violet/15 blur-3xl" style={{ animationDelay: '-8s' }} />
       </div>
-      {/* Collapse toggle — centered on the sidebar divider line. Rail only:
-          the drawer variant has no collapsed state to toggle into. */}
-      {variant === 'rail' && (
-        <button
-          onClick={toggleCollapsed}
-          data-shell="sidebar-toggle"
-          aria-label="toggle sidebar"
-          className="absolute top-1/2 end-0 z-30 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-sidebar-muted-foreground shadow-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground ltr:translate-x-1/2 rtl:-translate-x-1/2"
-        >
-          {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-        </button>
-      )}
-
       {/* Plan status notice — trial countdown / free-plan upgrade prompt. */}
       {!collapsed && <PlanStatusBanner workspaceId={workspace?.id} />}
 
@@ -346,6 +323,8 @@ export function AppSidebar({
           onClick={() =>
             collapsed ? toggleCollapsed() : setWsMenuOpen(!wsMenuOpen)
           }
+          aria-label={collapsed ? `${companyName}: ${t('artShell.expandSidebar')}` : undefined}
+          aria-expanded={collapsed ? undefined : wsMenuOpen}
           className={cn(
             'flex items-center gap-2.5 w-full rounded-lg px-2 py-2 transition-colors',
             'hover:bg-sidebar-accent/50',
@@ -360,7 +339,7 @@ export function AppSidebar({
             <>
               <div className="min-w-0 text-start flex-1">
                 <p className="text-sm font-semibold text-sidebar-foreground truncate">{companyName}</p>
-                <p className="text-[11px] text-sidebar-muted-foreground truncate">{workspaceDomain}</p>
+                <p className="text-[11px] text-sidebar-muted-foreground truncate">{workspaceSite || workspace?.slug}</p>
               </div>
               <ChevronDown className={cn('h-3.5 w-3.5 text-sidebar-muted-foreground shrink-0 transition-transform', wsMenuOpen && 'rotate-180')} />
             </>
@@ -462,16 +441,16 @@ export function AppSidebar({
             </div>
             )}
 
-            {workspaceDomain && (
+            {workspaceSite && (
               <div className="border-t border-border mt-1.5 pt-1.5">
                 <a
-                  href={`https://${workspaceDomain}`}
+                  href={`https://${workspaceSite}`}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-2.5 w-full px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground rounded-md transition-colors"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
-                  <span className="text-[13px]">{workspaceDomain}</span>
+                  <span className="text-[13px]" dir="ltr">{workspaceSite}</span>
                 </a>
               </div>
             )}
@@ -487,6 +466,7 @@ export function AppSidebar({
           data-nav-item
           data-active={isActive('')}
           title={collapsed ? undefined : t('nav.dashboard')}
+          aria-label={collapsed ? t('nav.dashboard') : undefined}
           className={cn(
             'flex items-center rounded-xl px-3 py-2 text-sm font-semibold transition-all',
             isActive('')
@@ -514,7 +494,7 @@ export function AppSidebar({
           data-tour="nav-inbox"
           data-active={isActive('/inbox')}
           title={collapsed ? undefined : t('nav.inbox')}
-          aria-label={unreadChats > 0 ? inboxLabel : undefined}
+          aria-label={collapsed || unreadChats > 0 || teamNews ? inboxLabel : undefined}
           className={cn(
             'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
             isActive('/inbox')
@@ -523,8 +503,9 @@ export function AppSidebar({
             collapsed && 'justify-center px-0'
           )}
         >
-          <NavChip icon={Inbox} accent="emerald" active={isActive('/inbox')} collapsed={collapsed} dot={collapsed && unreadChats > 0} />
-          {!collapsed && <span className="flex-1">{t('nav.inbox')}</span>}
+          <NavChip icon={Inbox} accent="emerald" active={isActive('/inbox')} collapsed={collapsed} dot={collapsed && unreadChats > 0} teamDot={collapsed && teamNews} />
+          {!collapsed && <span className="flex-1 whitespace-nowrap">{t('nav.inbox')}</span>}
+          {!collapsed && teamNews && <TeamNewsMark label={t('notifications.teamMessage')} className="-mx-1.5" />}
           {!collapsed && unreadChats > 0 && (
             <span data-nav-count className="ms-auto bg-primary text-primary-foreground text-[10px] font-bold rounded-full min-w-[18px] h-[18px] px-1 flex items-center justify-center tabular-nums">
               {unreadChats > 99 ? '99+' : unreadChats}
@@ -670,6 +651,7 @@ export function AppSidebar({
           data-tour="nav-teamChat"
           data-active={isActive('/team-chat')}
           title={collapsed ? undefined : t('nav.teamChat')}
+          aria-label={collapsed ? t('nav.teamChat') : undefined}
           className={cn(
             'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
             isActive('/team-chat')
@@ -710,6 +692,7 @@ export function AppSidebar({
             data-tour={`nav-${item.key}`}
             data-active={isActive(item.path)}
             title={collapsed ? undefined : t(`nav.${item.key}` as TranslationKey)}
+            aria-label={collapsed ? t(`nav.${item.key}` as TranslationKey) : undefined}
             className={cn(
               'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
               isActive(item.path)
@@ -730,31 +713,36 @@ export function AppSidebar({
 
       {/* Bottom section */}
       <div className="px-3 pb-2 space-y-0.5">
-        {bottomNav.map(item => (
+        {bottomNav.map(item => {
+          // Every settings page is Settings', whichever one the item opens.
+          const active = isActive(item.key === 'settings' ? '/settings' : item.path);
+          return (
           <NavTip key={item.key} label={t(`nav.${item.key}` as TranslationKey)} enabled={collapsed}>
           <Link
             to={item.path === '#' ? '#' : wsPath(item.path)}
             data-nav-item
             data-tour={`nav-${item.key}`}
-            data-active={isActive(item.path)}
+            data-active={active}
             title={collapsed ? undefined : t(`nav.${item.key}` as TranslationKey)}
+            aria-label={collapsed ? t(`nav.${item.key}` as TranslationKey) : undefined}
             onClick={item.key === 'search' ? (e) => {
               e.preventDefault();
               document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
             } : undefined}
             className={cn(
               'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-all',
-              isActive(item.path)
+              active
                 ? 'nav-glow text-sidebar-foreground font-semibold'
                 : 'text-sidebar-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground',
               collapsed && 'justify-center px-0'
             )}
           >
-            <NavChip icon={item.icon} accent={item.accent} active={isActive(item.path)} collapsed={collapsed} />
+            <NavChip icon={item.icon} accent={item.accent} active={active} collapsed={collapsed} />
             {!collapsed && <span>{t(`nav.${item.key}` as TranslationKey)}</span>}
           </Link>
           </NavTip>
-        ))}
+          );
+        })}
 
         {isAdmin && (
           <NavTip label="Super Admin" enabled={collapsed}>
@@ -762,6 +750,7 @@ export function AppSidebar({
             to="/admin"
             data-nav-item
             title={collapsed ? undefined : 'Super Admin'}
+            aria-label={collapsed ? 'Super Admin' : undefined}
             className={cn(
               'group flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-sidebar-primary hover:bg-sidebar-accent transition-all',
               collapsed && 'justify-center px-0'
@@ -775,6 +764,20 @@ export function AppSidebar({
       </div>
 
     </aside>
+    {/* Collapse toggle — centered on the sidebar divider line. Rail only:
+        the drawer variant has no collapsed state to toggle into. */}
+    {variant === 'rail' && (
+      <button
+        onClick={toggleCollapsed}
+        data-shell="sidebar-toggle"
+        aria-label={collapsed ? t('artShell.expandSidebar') : t('artShell.collapseSidebar')}
+        aria-expanded={!collapsed}
+        className="absolute top-1/2 end-0 z-30 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border border-sidebar-border bg-sidebar text-sidebar-muted-foreground shadow-sm transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground ltr:translate-x-1/2 rtl:-translate-x-1/2"
+      >
+        {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
+      </button>
+    )}
+    </div>
     <CreateWorkspaceDialog open={createWsOpen} onOpenChange={setCreateWsOpen} upgradeHref={wsPath('/billing')} />
     </>
   );

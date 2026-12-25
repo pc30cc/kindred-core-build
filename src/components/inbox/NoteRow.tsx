@@ -16,7 +16,8 @@ interface Props {
   canEdit: boolean;
   isDeleting: boolean;
   isUpdating: boolean;
-  onUpdate: (body: string) => Promise<unknown>;
+  /** Saves the edited text; false when it was not saved (already said), and the editor stays open. */
+  onUpdate: (body: string) => Promise<boolean>;
   onDelete: () => void;
   t: (key: string) => string;
 }
@@ -28,8 +29,7 @@ export function NoteRow({ note, canEdit, isDeleting, isUpdating, onUpdate, onDel
   const save = async () => {
     const body = draft.trim();
     if (!body || body === note.body) { setEditing(false); return; }
-    await onUpdate(body);
-    setEditing(false);
+    if (await onUpdate(body)) setEditing(false);
   };
 
   const cancel = () => { setDraft(note.body); setEditing(false); };
@@ -47,7 +47,7 @@ export function NoteRow({ note, canEdit, isDeleting, isUpdating, onUpdate, onDel
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-            <span className="font-semibold text-foreground truncate">
+            <span dir="auto" className="font-semibold text-foreground truncate">
               {author?.full_name || author?.email || t('inbox.timeline.agent') || 'Member'}
             </span>
             <span aria-hidden>·</span>

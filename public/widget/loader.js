@@ -212,8 +212,19 @@
     };
     bus.config = function () { return { apiBase: cfg.apiBase, workspaceId: cfg.workspaceId }; };
 
+    // The server's clock. Every expiry the page is told is on it, and a
+    // device's own may be wrong by hours: a session token says when it was
+    // signed (`iat`), and an answer brings one signed just now.
+    var clockAhead = 0;
+    bus.now = function () { return Date.now() + clockAhead; };
+    bus.signedNow = function (t) {
+      var iat = Number(sessionTokenClaims(t).iat);
+      clockAhead = iat > 0 ? iat * 1000 - Date.now() : 0;
+    };
+
     function adopt(data) {
       if (!data || !data.session_token) return null;
+      bus.signedNow(data.session_token);
       try { bus.set(data.session_token); } catch (_) {}
       try { if (data.effective_policy) window.__gs_policy = data.effective_policy; } catch (_) {}
       return data.session_token;
@@ -292,10 +303,12 @@
         .catch(function () { return null; });
     };
 
-    /** Drop an unusable credential so it can never be replayed or refreshed. */
-    bus.discard = function () {
-      try { bus.set(''); } catch (_) {}
-    };
+    /**
+     * Drop an unusable credential so it can never be replayed or refreshed.
+     * Written straight to the holder: `set()` takes new tokens only, and
+     * nobody has to hear about this one (they ask for the next).
+     */
+    bus.discard = function () { bus._value = ''; };
 
     /**
      * opts.discardToken — the current token is structurally unusable for this
@@ -436,7 +449,19 @@
     if (!lazyAssertion) _commerceSession = { apiBase: apiBase, workspaceId: workspaceId, token: token };
     if (_commerceBound) return;   // defence in depth; bootstrap() is not re-entered today
     var assertion = lazyAssertion || attr("data-commerce-assertion");
-    if (!assertion || !apiBase || !workspaceId || !token) return;
+    if (!apiBase || !workspaceId || !token) return;
+    // WooCommerce's page says "signed out" by carrying no assertion: a browser
+    // linked on an earlier page, in any tab, then has its link ended. A lazy
+    // store answers that itself (below), and WHMCS re-checks its session on
+    // every private read.
+    if (!lazyAssertion && !attr("data-commerce-context-url")) {
+      try {
+        var local = window.localStorage;
+        if (!assertion) { if (local.getItem(COMMERCE_LINKED_KEY + workspaceId)) endCommerceLink(local); }
+        else if (assertion.indexOf("whmcs1.") !== 0) local.setItem(COMMERCE_LINKED_KEY + workspaceId, "1");
+      } catch (_) {}
+    }
+    if (!assertion) return;
     // WHMCS profile data can change without a new grant. Reconcile each page;
     // the server writes only when data actually changed.
     var binding = assertion.indexOf("whmcs1.") === 0 ? null : attr("data-commerce-binding");
@@ -494,7 +519,20 @@
   // and now reports nobody signed in (logout) has its link ended, so the
   // previous customer's orders are not answered in this chat.
   var _commerceContextChecked = false;
+  // The mark of a browser that was linked, by workspace: in sessionStorage by
+  // a lazy store, in localStorage by a page that carries its assertion.
   var COMMERCE_LINKED_KEY = "gs:commerce-linked:";
+  function endCommerceLink(storage) {
+    var ws = _commerceSession.workspaceId;
+    // The mark goes only once the link is ended: a failed unlink is asked
+    // again on the next page, never forgotten.
+    recoverPost(_commerceSession.apiBase + "/api/widget/commerce/identity/unlink", { workspaceId: ws }, _commerceSession.token)
+      .then(function (r) {
+        // A storage that throws ends in the catch below.
+        if (r.ok) storage.removeItem(COMMERCE_LINKED_KEY + ws);
+      })
+      .catch(function () {});
+  }
   function commerceContextOnOpen() {
     if (_commerceContextChecked || !_commerceSession) return;
     var raw = attr("data-commerce-context-url");
@@ -519,38 +557,48 @@
           }
           var wasLinked = false;
           try { wasLinked = window.sessionStorage.getItem(storageKey) === "1"; } catch (_) {}
-          if (ctx.signed_in === false && wasLinked) {
-            // The mark goes only once the link is ended: a failed unlink is
-            // asked again on the next page, never forgotten.
-            recoverPost(_commerceSession.apiBase + "/api/widget/commerce/identity/unlink", { workspaceId: ws }, _commerceSession.token)
-              .then(function (r) {
-                // A storage that throws ends in the catch below.
-                if (r.ok) window.sessionStorage.removeItem(storageKey);
-              })
-              .catch(function () {});
-          }
+          if (ctx.signed_in === false && wasLinked) endCommerceLink(window.sessionStorage);
         })
         .catch(function () { /* offline or blocked — stay anonymous */ });
     } catch (_) { /* no fetch — stay anonymous */ }
   }
 
-  // WHMCS retains the conversation at logout; eager store contexts rotate
-  // on logout. Both commit the subject only after a successful bootstrap.
-  function commerceSubjectChanged(workspaceId) {
+  // Who is signed in, as this page says it. A shop whose page carries only an
+  // assertion (WooCommerce) names its customer inside it: read here to tell two
+  // people apart, never as proof. Anything unreadable says nothing. Its mark
+  // has a key of its own, since a shop and a WHMCS on one address number their
+  // people separately.
+  function commerceSubject() {
     var subject = attr("data-commerce-subject");
+    var assertion = attr("data-commerce-assertion");
+    if (subject || !assertion || attr("data-commerce-context-url")) return subject;
+    try {
+      var id = JSON.parse(atob(assertion.split(".")[0].replace(/-/g, "+").replace(/_/g, "/"))).external_customer_id;
+      return id ? "u" + id : null;
+    } catch (_) { return null; }
+  }
+  function commerceSubjectKey(workspaceId) {
+    return "gs:csub:" + workspaceId + (attr("data-commerce-subject") ? "" : ":store");
+  }
+
+  // WHMCS and WooCommerce retain the conversation at logout; eager store
+  // contexts rotate on logout. All commit the subject only after a successful
+  // bootstrap.
+  function commerceSubjectChanged(workspaceId) {
+    var subject = commerceSubject();
     var eager = attr("data-commerce-context-eager") === "true";
     if (!subject || !workspaceId || (!eager && subject.charAt(0) !== "u")) return false;
     var previous = null;
-    try { previous = window.localStorage.getItem("gs:csub:" + workspaceId); } catch (_) { return eager; }
+    try { previous = window.localStorage.getItem(commerceSubjectKey(workspaceId)); } catch (_) { return eager; }
     return (!previous && eager)
       || (!!previous && previous.charAt(0) === "u" && previous !== subject);
   }
 
   function rememberCommerceSubject(workspaceId) {
-    var subject = attr("data-commerce-subject");
+    var subject = commerceSubject();
     if (!subject || !workspaceId) return;
     if (subject.charAt(0) !== "u" && attr("data-commerce-context-eager") !== "true") return;
-    try { window.localStorage.setItem("gs:csub:" + workspaceId, subject); } catch (_) {}
+    try { window.localStorage.setItem(commerceSubjectKey(workspaceId), subject); } catch (_) {}
   }
 
   function getApiBase() {
@@ -566,7 +614,10 @@
   // This is the ONLY style emitted before runtime.css loads. It lives inside
   // the Shadow DOM so host-page CSS cannot leak in.
   var SHELL_CSS = [
-    ":host{all:initial;contain:layout style;}",
+    // The host element has no box: a flex or grid <body> would turn one into
+    // an item of the page, and with containment the shell would be fixed to
+    // that item instead of the screen (e2e/widgetHostLayout.spec.ts).
+    ":host{all:initial;display:contents;}",
     "*,*::before,*::after{box-sizing:border-box;}",
     /* ── Shared corner anchor ──
        The shell is a ZERO-SIZE fixed box pinned to the configured corner.
@@ -634,9 +685,10 @@
        slides down + fades out together when the panel opens. */
     ".gs-fab-label{position:absolute;bottom:0;z-index:2;display:flex;flex-direction:column;justify-content:center;",
     "--gs-fab-exit:calc(var(--gs-fab-size,56px) + 56px);",
-    "height:calc(var(--gs-fab-size,56px) - 4px);padding:0 16px;border-radius:.9rem;background:#fff;",
+    "height:calc(var(--gs-fab-size,56px) - 4px);padding:0 16px;border-radius:14.4px;background:#fff;",
     "box-shadow:0 8px 20px rgba(0,0,0,.12);white-space:nowrap;font-family:inherit;pointer-events:none;",
     "transition:transform .62s cubic-bezier(.33,1,.68,1);transform:translateY(0);}",
+    ".gs-fab-label span{unicode-bidi:plaintext;}",
     ".gs-fab-label .label-title{font-size:13px;font-weight:600;color:#1c2024;line-height:1.3;}",
     ".gs-fab-label .label-sub{font-size:11px;color:#60646c;line-height:1.3;}",
     ".gs-fab-label.enter{transform:translateY(var(--gs-fab-exit,112px));}",
@@ -690,7 +742,7 @@
   // operator preview's copy; src/test/widget/localKitLauncher.test.ts).
   // Injected as its own <style> only when worn, so other editions' shadow DOM
   // is unchanged.
-  var LOCAL_KIT_CSS = ".launcher.lk-kit.lk-kit-brand{background:linear-gradient(140deg,#22D3B4,#0B7D6C);box-shadow:0 12px 28px rgba(11,125,108,.36),0 3px 8px rgba(18,20,31,.16);--lk-kit-dot:#18AD94;--lk-kit-ring:#16C7A8;}.launcher.lk-kit:not(.open):not(.enter):hover{transform:translateY(-3px) scale(1.06);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s ease;}.launcher.lk-kit.lk-kit-brand:not(.open):not(.enter):hover{box-shadow:0 18px 36px rgba(11,125,108,.42),0 4px 10px rgba(18,20,31,.16);}.launcher.lk-kit svg.lk-kit-glyph{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:none;overflow:visible;transform-origin:50% 50%;transition:transform .2s cubic-bezier(.4,0,1,1),opacity .16s ease;}.launcher.lk-kit .lk-kit-body{fill:currentColor;transition:fill .25s ease;}.launcher.lk-kit .lk-kit-dot{fill:var(--lk-kit-dot,var(--gs-primary,#0B7D6C));transform-box:fill-box;transform-origin:50% 50%;transition:fill .25s ease;}.launcher.lk-kit .lk-kit-chev{fill:none;stroke:currentColor;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;}.launcher.lk-kit svg.close-icon.lk-kit-glyph{display:block;opacity:0;transform:rotate(45deg) scale(.6);transition:transform .2s ease,opacity .14s ease;}.launcher.lk-kit.open svg.chat-icon.lk-kit-glyph{display:block;opacity:0;transform:rotate(-35deg) scale(.3);}.launcher.lk-kit.open svg.close-icon.lk-kit-glyph{opacity:1;transform:none;transition:transform .26s cubic-bezier(.2,.9,.3,1.2) .06s,opacity .2s ease .06s;}.launcher.lk-kit.lk-kit-enter{animation:lk-kit-fab-in .62s cubic-bezier(.2,1.25,.4,1) backwards;}.launcher.lk-kit.lk-kit-enter .lk-kit-body{transform-box:fill-box;transform-origin:50% 50%;animation:lk-kit-body-in .5s cubic-bezier(.2,1.2,.4,1) .12s backwards;}.launcher.lk-kit.lk-kit-enter .lk-kit-dot{animation:lk-kit-dot-in .32s cubic-bezier(.3,1.45,.5,1) backwards;}.launcher.lk-kit.lk-kit-enter .lk-kit-d1{animation-delay:.45s;}.launcher.lk-kit.lk-kit-enter .lk-kit-d2{animation-delay:.65s;}.launcher.lk-kit.lk-kit-enter .lk-kit-d3{animation-delay:.85s;}.launcher.lk-kit:not(.open):hover .lk-kit-dot{animation:lk-kit-wave .62s ease-in-out;}.launcher.lk-kit:not(.open):hover .lk-kit-d2{animation-delay:.08s;}.launcher.lk-kit:not(.open):hover .lk-kit-d3{animation-delay:.16s;}.launcher.lk-kit.lk-kit-closing:not(.open) .lk-kit-dot{animation:lk-kit-dot-in .26s cubic-bezier(.3,1.45,.5,1) backwards;}.launcher.lk-kit.lk-kit-closing:not(.open) .lk-kit-d1{animation-delay:.12s;}.launcher.lk-kit.lk-kit-closing:not(.open) .lk-kit-d2{animation-delay:.2s;}.launcher.lk-kit.lk-kit-closing:not(.open) .lk-kit-d3{animation-delay:.28s;}.launcher.lk-kit.lk-kit-typing:not(.open) .lk-kit-dot,.launcher.lk-kit.lk-kit-typing:not(.open):hover .lk-kit-dot{animation:lk-kit-type 1.3s ease-in-out infinite;}.launcher.lk-kit.lk-kit-typing:not(.open) .lk-kit-d2,.launcher.lk-kit.lk-kit-typing:not(.open):hover .lk-kit-d2{animation-delay:.16s;}.launcher.lk-kit.lk-kit-typing:not(.open) .lk-kit-d3,.launcher.lk-kit.lk-kit-typing:not(.open):hover .lk-kit-d3{animation-delay:.32s;}.launcher.lk-kit .lk-kit-ping{position:absolute;inset:0;border-radius:inherit;border:2px solid var(--lk-kit-ring,var(--gs-primary,#16C7A8));opacity:0;pointer-events:none;}.launcher.lk-kit.lk-kit-pinging:not(.open) .lk-kit-ping{animation:lk-kit-ping 1.8s cubic-bezier(.2,.6,.3,1) 2;}.launcher.lk-kit .badge{top:-6px;right:-6px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;border:0;background:#FFB423;color:#12141F;font:800 13px/24px IRANSans,Tahoma,'Segoe UI',sans-serif;box-shadow:0 0 0 3px #fff;animation:lk-kit-badge-in .45s cubic-bezier(.3,1.6,.5,1);}.launcher.lk-kit.open .badge{display:none;}.launcher.lk-kit.lk-kit-nudge:not(.open){animation:lk-kit-nudge .6s ease-in-out;}.launcher.lk-kit.lk-kit-brand.lk-kit-offline{background:#12141F;--lk-kit-dot:#12141F;}.launcher.lk-kit.lk-kit-brand.lk-kit-offline .lk-kit-body{fill:#16C7A8;}@keyframes lk-kit-fab-in{0%{opacity:0;transform:translateY(18px) scale(.6);}100%{opacity:1;transform:none;}}@keyframes lk-kit-body-in{0%{opacity:0;transform:scale(.7);}100%{opacity:1;transform:none;}}@keyframes lk-kit-type{0%,60%,100%{transform:none;opacity:.55;}25%{transform:translateY(-2.5px);opacity:1;}}@keyframes lk-kit-ping{0%{opacity:.6;transform:scale(1);}100%{opacity:0;transform:scale(1.75);}}@keyframes lk-kit-dot-in{0%{opacity:0;transform:scale(.4);}100%{opacity:1;transform:none;}}@keyframes lk-kit-wave{0%,100%{transform:none;}35%{transform:translateY(-2.5px);}}@keyframes lk-kit-badge-in{0%{transform:scale(0);}60%{transform:scale(1.18);}100%{transform:scale(1);}}@keyframes lk-kit-nudge{0%,100%{transform:none;}20%{transform:rotate(-10deg);}45%{transform:rotate(8deg);}70%{transform:rotate(-4deg);}}@media(prefers-reduced-motion:reduce){.launcher.lk-kit,.launcher.lk-kit *{animation:none!important;}.launcher.lk-kit:not(.open):not(.enter):hover{transform:none;}.launcher.lk-kit svg.lk-kit-glyph,.launcher.lk-kit svg.close-icon.lk-kit-glyph,.launcher.lk-kit.open svg.close-icon.lk-kit-glyph{transition:opacity .15s ease;}.launcher.lk-kit.open svg.chat-icon.lk-kit-glyph,.launcher.lk-kit svg.close-icon.lk-kit-glyph{transform:none;}}.launcher.lk-kit.square{border-radius:18px;}";
+  var LOCAL_KIT_CSS = ".launcher.lk-kit.lk-kit-brand{background:linear-gradient(140deg,#22D3B4,#0B7D6C);box-shadow:0 12px 28px rgba(11,125,108,.36),0 3px 8px rgba(18,20,31,.16);--lk-kit-dot:#18AD94;--lk-kit-ring:#16C7A8;}.launcher.lk-kit:not(.open):not(.enter):hover{transform:translateY(-3px) scale(1.06);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s ease;}.launcher.lk-kit.lk-kit-brand:not(.open):not(.enter):hover{box-shadow:0 18px 36px rgba(11,125,108,.42),0 4px 10px rgba(18,20,31,.16);}.launcher.lk-kit svg.lk-kit-glyph{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:none;overflow:visible;transform-origin:50% 50%;transition:transform .2s cubic-bezier(.4,0,1,1),opacity .16s ease;}.launcher.lk-kit .lk-kit-body{fill:currentColor;transition:fill .25s ease;}.launcher.lk-kit .lk-kit-dot{fill:var(--lk-kit-dot,var(--gs-primary,#0B7D6C));transform-box:fill-box;transform-origin:50% 50%;transition:fill .25s ease;}.launcher.lk-kit .lk-kit-chev{fill:none;stroke:currentColor;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;}.launcher.lk-kit svg.close-icon.lk-kit-glyph{display:block;opacity:0;transform:rotate(45deg) scale(.6);transition:transform .2s ease,opacity .14s ease;}.launcher.lk-kit.open svg.chat-icon.lk-kit-glyph{display:block;opacity:0;transform:rotate(-35deg) scale(.3);}.launcher.lk-kit.open svg.close-icon.lk-kit-glyph{opacity:1;transform:none;transition:transform .26s cubic-bezier(.2,.9,.3,1.2) .06s,opacity .2s ease .06s;}.launcher.lk-kit.lk-kit-enter{animation:lk-kit-fab-in .62s cubic-bezier(.2,1.25,.4,1) backwards;}.launcher.lk-kit.lk-kit-enter .lk-kit-body{transform-box:fill-box;transform-origin:50% 50%;animation:lk-kit-body-in .5s cubic-bezier(.2,1.2,.4,1) .12s backwards;}.launcher.lk-kit.lk-kit-enter .lk-kit-dot{animation:lk-kit-dot-in .32s cubic-bezier(.3,1.45,.5,1) backwards;}.launcher.lk-kit.lk-kit-enter .lk-kit-d1{animation-delay:.45s;}.launcher.lk-kit.lk-kit-enter .lk-kit-d2{animation-delay:.65s;}.launcher.lk-kit.lk-kit-enter .lk-kit-d3{animation-delay:.85s;}.launcher.lk-kit:not(.open):hover .lk-kit-dot{animation:lk-kit-wave .62s ease-in-out;}.launcher.lk-kit:not(.open):hover .lk-kit-d2{animation-delay:.08s;}.launcher.lk-kit:not(.open):hover .lk-kit-d3{animation-delay:.16s;}.launcher.lk-kit.lk-kit-closing:not(.open) .lk-kit-dot{animation:lk-kit-dot-in .26s cubic-bezier(.3,1.45,.5,1) backwards;}.launcher.lk-kit.lk-kit-closing:not(.open) .lk-kit-d1{animation-delay:.12s;}.launcher.lk-kit.lk-kit-closing:not(.open) .lk-kit-d2{animation-delay:.2s;}.launcher.lk-kit.lk-kit-closing:not(.open) .lk-kit-d3{animation-delay:.28s;}.launcher.lk-kit.lk-kit-typing:not(.open) .lk-kit-dot,.launcher.lk-kit.lk-kit-typing:not(.open):hover .lk-kit-dot{animation:lk-kit-type 1.3s ease-in-out infinite;}.launcher.lk-kit.lk-kit-typing:not(.open) .lk-kit-d2,.launcher.lk-kit.lk-kit-typing:not(.open):hover .lk-kit-d2{animation-delay:.16s;}.launcher.lk-kit.lk-kit-typing:not(.open) .lk-kit-d3,.launcher.lk-kit.lk-kit-typing:not(.open):hover .lk-kit-d3{animation-delay:.32s;}.launcher.lk-kit .lk-kit-ping{position:absolute;inset:0;border-radius:inherit;border:2px solid var(--lk-kit-ring,var(--gs-primary,#16C7A8));opacity:0;pointer-events:none;}.launcher.lk-kit.lk-kit-pinging:not(.open) .lk-kit-ping{animation:lk-kit-ping 1.8s cubic-bezier(.2,.6,.3,1) 2;}.launcher.lk-kit .badge{top:-6px;right:-6px;min-width:24px;height:24px;padding:0 6px;border-radius:12px;border:0;background:#FFB423;color:#12141F;font:800 13px/24px IRANSansWY,IRANSans,Tahoma,'Segoe UI',sans-serif;box-shadow:0 0 0 3px #fff;animation:lk-kit-badge-in .45s cubic-bezier(.3,1.6,.5,1);}.launcher.lk-kit.open .badge{display:none;}.launcher.lk-kit.lk-kit-nudge:not(.open){animation:lk-kit-nudge .6s ease-in-out;}.launcher.lk-kit.lk-kit-brand.lk-kit-offline{background:#12141F;--lk-kit-dot:#12141F;}.launcher.lk-kit.lk-kit-brand.lk-kit-offline .lk-kit-body{fill:#16C7A8;}@keyframes lk-kit-fab-in{0%{opacity:0;transform:translateY(18px) scale(.6);}100%{opacity:1;transform:none;}}@keyframes lk-kit-body-in{0%{opacity:0;transform:scale(.7);}100%{opacity:1;transform:none;}}@keyframes lk-kit-type{0%,60%,100%{transform:none;opacity:.55;}25%{transform:translateY(-2.5px);opacity:1;}}@keyframes lk-kit-ping{0%{opacity:.6;transform:scale(1);}100%{opacity:0;transform:scale(1.75);}}@keyframes lk-kit-dot-in{0%{opacity:0;transform:scale(.4);}100%{opacity:1;transform:none;}}@keyframes lk-kit-wave{0%,100%{transform:none;}35%{transform:translateY(-2.5px);}}@keyframes lk-kit-badge-in{0%{transform:scale(0);}60%{transform:scale(1.18);}100%{transform:scale(1);}}@keyframes lk-kit-nudge{0%,100%{transform:none;}20%{transform:rotate(-10deg);}45%{transform:rotate(8deg);}70%{transform:rotate(-4deg);}}@media(prefers-reduced-motion:reduce){.launcher.lk-kit,.launcher.lk-kit *{animation:none!important;}.launcher.lk-kit:not(.open):not(.enter):hover{transform:none;}.launcher.lk-kit svg.lk-kit-glyph,.launcher.lk-kit svg.close-icon.lk-kit-glyph,.launcher.lk-kit.open svg.close-icon.lk-kit-glyph{transition:opacity .15s ease;}.launcher.lk-kit.open svg.chat-icon.lk-kit-glyph,.launcher.lk-kit svg.close-icon.lk-kit-glyph{transform:none;}}.launcher.lk-kit.square{border-radius:18px;}";
   var LOCAL_KIT_CHAT_GLYPH = "<svg class=\"chat-icon lk-kit-glyph\" viewBox=\"0 0 60 60\" aria-hidden=\"true\" focusable=\"false\"><path class=\"lk-kit-body\" d=\"M42.28 27.95A12.4 12.4 0 0 0 21.7 17.01A12.4 12.4 0 0 0 30.43 38.62A7.75 7.75 0 0 0 22.95 46.14A0.43 0.43 0 0 1 22.56 46.56A21.7 21.7 0 0 0 42.28 27.95Z\"/><path class=\"lk-kit-dot lk-kit-d1\" d=\"M35.21 24.12L37.32 26.23L35.21 28.34L33.1 26.23Z\"/><path class=\"lk-kit-dot lk-kit-d2\" d=\"M30 24.12L32.11 26.23L30 28.34L27.89 26.23Z\"/><path class=\"lk-kit-dot lk-kit-d3\" d=\"M24.79 24.12L26.9 26.23L24.79 28.34L22.69 26.23Z\"/></svg>";
   var LOCAL_KIT_CLOSE_GLYPH = "<svg class=\"close-icon lk-kit-glyph\" viewBox=\"0 0 60 60\" aria-hidden=\"true\" focusable=\"false\"><path class=\"lk-kit-chev\" d=\"M22 27l8 8 8-8\"/></svg>";
   var LOCAL_KIT_PING = "<span class=\"lk-kit-ping\" aria-hidden=\"true\"></span>";
@@ -810,6 +862,10 @@
   // sends Global Privacy Control; `consent` false holds or stops it. Never
   // stored: the page says it on each load (docs/WIDGET_PUBLIC_API.md).
   var consent = null;
+  // Opens the visitor's live presence, once the page view is recorded
+  // (startTracking): not while consent is withdrawn, and again when it is
+  // given back.
+  var resumePresence = null;
   function tracks() {
     return consent != null ? consent : !(navigator.globalPrivacyControl || (configData.privacy || {}).consent);
   }
@@ -822,19 +878,21 @@
   function beginTracking() {
     var config = configData;
     if (!tracks()) return;
+    if (resumePresence) resumePresence();
     if (config.features && config.features.visitorTracking) {
       scheduleDeferred(function () {
         if (trackingStarted || !tracks()) return;
         trackingStarted = true;
-        startTracking(config._apiBase, WORKSPACE_ID, config._sessionToken);
+        // The token in use now: a consent may come long after the bootstrap.
+        startTracking(config._apiBase, WORKSPACE_ID, window.__gs_token.get() || config._sessionToken);
       });
     }
     // Smart Engagement — proactive rules. Runs without the runtime, so a
     // nudge can appear before the heavy runtime bundle is fetched: its
     // visitor side arrives with its engine (startSmart).
     try {
-      if (config.smart && config.smart.enabled &&
-          config.smart.rules && config.smart.rules.length) {
+      var smart = config.smart;
+      if (smart && smart.enabled && ((smart.rules && smart.rules.length) || (smart.aiProactive && smart.aiProactive.enabled))) {
         startSmart(config);
       }
     } catch (e) { warn("smart init failed", e); }
@@ -843,6 +901,7 @@
   var visitorIsNew = null;
   var availabilityOnline = true;
   var smartStarted = false;
+  var smartHost = null;
 
   function mountShell() {
     if (shellEl) return; // singleton
@@ -1477,7 +1536,8 @@
   // DROPPED and the same body is sent once more as application/json to
   // /bootstrap; that answer is used, and 401/403/404 and a disabled widget
   // are final there, as they always were. An error from the current handler
-  // (it carries `protocol`) is final at once, and so is a 429 on /boot (both
+  // (it carries `protocol`) is final at once (its 404 `disabled`: no such
+  // workspace, so no button, as for a disabled widget), and so is a 429 on /boot (both
   // paths share the bootstrap budget; fetchWithRetry already waited once).
   // 5xx are retried by fetchWithRetry as before.
   function requestBootstrap(apiBase, payload) {
@@ -1486,8 +1546,12 @@
       if (r.status === 401 || r.status === 403) {
         throw new Error("unauthorized");
       }
-      if (!r.ok) throw new Error("bootstrap_failed_" + r.status);
-      return r.json();
+      if (!r.ok && r.status !== 404) throw new Error("bootstrap_failed_" + r.status);
+      return r.json().then(function (j) { return r.ok ? j : gone(j); });
+    }
+    function gone(j) {
+      if (j && j.disabled === true) return j;
+      throw new Error("bootstrap_failed_404");
     }
     function asJson() {
       return fetchWithRetry(apiBase + bootstrapPath(true), {
@@ -1502,7 +1566,7 @@
         if (r.status === 429) return parse(r);
         if (!r.ok) {
           return r.json().then(function (j) {
-            return isFinalBootstrapError(j) ? parse(r) : asJson();
+            return isFinalBootstrapError(j) ? (r.status === 404 ? gone(j) : parse(r)) : asJson();
           }, asJson);
         }
         return r.json().then(function (data) {
@@ -1600,6 +1664,7 @@
         // refresh / bounded re-bootstrap on behalf of every layer.
         try {
           if (window.__gs_token.configure) {
+            window.__gs_token.signedNow(sessionToken);
             window.__gs_token.configure({ apiBase: apiBase, workspaceId: WORKSPACE_ID, token: sessionToken, protocol: Number(data.protocol) || 0 });
           } else {
             window.__gs_token.set(sessionToken);
@@ -1966,6 +2031,9 @@
       }
       return;
     }
+    // Still loading for an open: that open is taken back, and the load ends
+    // mounted and closed.
+    wantRuntimeOpen = quietOpen = false;
     isOpen = false;
     if (launcherEl) launcherEl.classList.remove("open");
     if (fabLabelEl) fabLabelEl.classList.remove("open");
@@ -2180,12 +2248,15 @@
       runtimeLoading = false;
       if (window.__gs_runtime && window.__gs_runtime.init) {
         try {
+          // The token in use now: the bootstrap's may have been renewed since.
+          configData._sessionToken = window.__gs_token.get() || sessionToken;
           var instance = window.__gs_runtime.init(configData, {
             shadowRoot: shadowRoot,
             shellEl: shellEl,
             launcher: launcherEl,
             setUnread: setUnreadBadge,
             setOperatorTyping: setOperatorTyping,
+            onOpenState: syncOpenStateFromRuntime,
           });
           window.__gs_runtime._instance = instance;
           widgetApi = {
@@ -2487,13 +2558,16 @@
 
   // ─── Public API: show()/hide() — launcher-level visibility ───────────
   // Distinct from open()/close() (the CHAT PANEL): this controls whether
-  // the launcher bubble is on the page at all. hide() also closes the
-  // panel first (a widget with no launcher but an open panel would be
-  // unreachable/unclosable by the visitor).
+  // the launcher bubble is on the page at all, with what stands beside it:
+  // its text card, and Smart Engagement's bubble (smartHost). hide() also
+  // closes the panel first (a widget with no launcher but an open panel
+  // would be unreachable/unclosable by the visitor).
   var launcherHidden = false;
   function setLauncherHidden(hidden) {
     launcherHidden = !!hidden;
     if (launcherEl) launcherEl.style.display = launcherHidden ? "none" : "";
+    if (fabLabelEl) fabLabelEl.style.display = launcherHidden ? "none" : "";
+    if (launcherHidden && smartHost && smartHost.onHide) smartHost.onHide();
   }
 
   // ─── Public API: getState()/isOpen() — queue-compatible state query ──
@@ -2590,7 +2664,7 @@
   // surfaces, the AI proactive nudge) arrives with its engine: it is
   // src/lib/widget/smartClient.js, appended to smart-engine.js by
   // scripts/build-smart-engine.mjs, so only a site whose workspace has
-  // active rules downloads it, in the request it makes for the engine. It
+  // active rules or the AI nudge downloads it, in the request it makes for the engine. It
   // reads the loader's state through `host`.
   function startSmart(config) {
     if (smartStarted) return;
@@ -2598,11 +2672,12 @@
 
     var engineUrl = config.smart.engineUrl;
     if (!engineUrl) { warn("smart: no engine url"); return; }
-    var host = {
+    var host = smartHost = {
       startedAt: Date.now(),
       configData: configData,
       workspaceId: WORKSPACE_ID,
       isOpen: function () { return isOpen; },
+      hidden: function () { return launcherHidden; },
       runtimeLoaded: function () { return runtimeLoaded; },
       sessionToken: function () { return sessionToken; },
       shellContentEl: function () { return shellContentEl; },
@@ -2642,26 +2717,29 @@
 
 
   /**
-   * Decode the exp claim from an HMAC widget session token (same format
-   * read by runtime.js's TokenManager). Used so presence's own refresh
-   * schedule can be bounded by this token's TTL too — it is issued
-   * independently of, and is typically shorter-lived than, the realtime
-   * connection/subscription tokens, so scheduling refresh purely off the
-   * realtime TTL leaves a window where every refresh attempt starts with
-   * an already-expired session token.
+   * The claims of an HMAC widget session token (same format read by
+   * runtime.js's TokenManager): when it was signed (`iat`) and when it ends
+   * (`exp`), in seconds. {} for anything else.
    */
-  function readSessionTokenExpiry(t) {
+  function sessionTokenClaims(t) {
     try {
-      if (!t || typeof t !== 'string' || t.indexOf('wss_') !== 0) return 0;
+      if (!t || typeof t !== 'string' || t.indexOf('wss_') !== 0) return {};
       var raw = t.slice(4);
       var dot = raw.lastIndexOf('.');
-      if (dot < 1) return 0;
+      if (dot < 1) return {};
       var b64 = raw.slice(0, dot).replace(/-/g, '+').replace(/_/g, '/');
       while (b64.length % 4) b64 += '=';
-      var json = JSON.parse(atob(b64));
-      return (json && typeof json.exp === 'number') ? json.exp * 1000 : 0;
-    } catch (_) { return 0; }
+      return JSON.parse(atob(b64)) || {};
+    } catch (_) { return {}; }
   }
+  /**
+   * When it ends (ms, 0 unknown). Presence's own refresh schedule is bounded
+   * by it too: it is issued independently of, and is typically shorter-lived
+   * than, the realtime connection/subscription tokens, so scheduling refresh
+   * purely off the realtime TTL leaves a window where every refresh attempt
+   * starts with an already-expired session token.
+   */
+  function readSessionTokenExpiry(t) { return Number(sessionTokenClaims(t).exp) * 1000 || 0; }
 
   // ─── Visitor live presence (realtime-first) ──────────────────────────
   //
@@ -2677,6 +2755,7 @@
   // heartbeat, so a visitor is never shown as offline just because realtime
   // failed.
   function startVisitorPresence(apiBase, workspaceId, sessionId, tokenNow, onOwnershipChange) {
+    var bus = window.__gs_token;
     var ws = null;
     var closed = false;
     var owns = false;
@@ -2689,6 +2768,8 @@
     var currentWsUrl = null;
     /** Command id → reply handler (refresh / sub_refresh). */
     var pending = {};
+    var pingEveryMs = 0; // how often this socket's server pings
+    var silentTimer = null;
 
     // Per-session lease presented on every heartbeat. While it is valid AND
     // the subscription is open, the server performs no liveness write. It is
@@ -2724,28 +2805,40 @@
       // while presence owns liveness (the heartbeat is suppressed in that
       // state — see doPing below). Without this bound, refresh was scheduled
       // purely off the realtime TTL and every refresh attempt predictably
-      // opened with an already-expired session token.
+      // opened with an already-expired session token. The renewal renews
+      // that one first (freshSession), so each of them moves on.
       var soonest = Math.min(
         cfg.expires_at || Infinity,
         cfg.lease_expires_at || Infinity,
         readSessionTokenExpiry(tokenNow()) || Infinity
       );
       if (!isFinite(soonest)) return;
-      var delay = Math.max(15000, soonest - Date.now() - 60000);
+      renewIn(Math.max(15000, soonest - serverNow() - 60000));
+    }
+
+    function renewIn(ms) {
+      clearRefresh();
       refreshTimer = setTimeout(function () {
         refreshTimer = null;
         refreshNow();
-      }, delay);
+      }, ms);
+    }
+
+    /** Every expiry here is the server's, so it is read on the server's clock. */
+    function serverNow() { return bus.now(); }
+
+    // Bounded, jittered backoff — a broken realtime deployment must not turn
+    // into a reconnect storm across every embedded page.
+    function backoff() {
+      attempt = Math.min(attempt + 1, 6);
+      var base = Math.min(30000, 1000 * Math.pow(2, attempt));
+      return base / 2 + Math.random() * (base / 2);
     }
 
     function scheduleRetry(reason) {
       if (closed) return;
       if (retryTimer) return;
-      // Bounded, jittered backoff — a broken realtime deployment must not turn
-      // into a reconnect storm across every embedded page.
-      attempt = Math.min(attempt + 1, 6);
-      var base = Math.min(30000, 1000 * Math.pow(2, attempt));
-      var delay = base / 2 + Math.random() * (base / 2);
+      var delay = backoff();
       log('presence retry in', Math.round(delay), reason || '');
       retryTimer = setTimeout(function () {
         retryTimer = null;
@@ -2769,18 +2862,49 @@
       if (ws) { try { ws.close(); } catch (_) {} }
     }
 
+    /**
+     * The socket is over, or given up: nothing it says later is heard.
+     * Re-negotiate rather than reusing the old tokens: they may have
+     * expired, and in app-routed mode another node may now be the right
+     * endpoint.
+     */
+    function socketGone(reason) {
+      var old = ws;
+      ws = null;
+      pending = {};
+      pingEveryMs = 0;
+      heardFromServer();
+      clearRefresh();
+      setOwns(false);
+      if (old) { try { old.close(); } catch (_) {} }
+      scheduleRetry(reason);
+    }
+
+    // A network that went away closes no socket, so nothing from the server
+    // for its ping interval and 10 seconds more is a dead one: without this
+    // the visitor would count as here only until the server forgot them, and
+    // the heartbeat would stay off.
+    function heardFromServer() {
+      if (silentTimer) { clearTimeout(silentTimer); silentTimer = null; }
+      if (pingEveryMs) silentTimer = setTimeout(function () { socketGone('silent'); }, pingEveryMs + 10000);
+    }
+
     function open(cfg) {
+      var sock;
       try {
-        ws = new WebSocket(cfg.ws_url);
+        sock = ws = new WebSocket(cfg.ws_url);
       } catch (_) {
         return scheduleRetry('ws_ctor_failed');
       }
       currentWsUrl = cfg.ws_url;
-      ws.onopen = function () {
+      sock.onopen = function () {
+        if (sock !== ws) return;
         send({ id: cmdId++, connect: { token: cfg.token, name: 'widget-presence' } });
         send({ id: cmdId++, subscribe: { channel: cfg.channel, token: cfg.sub_token } });
       };
-      ws.onmessage = function (ev) {
+      sock.onmessage = function (ev) {
+        if (sock !== ws) return;
+        heardFromServer();
         var lines = String(ev.data || '').split('\n');
         for (var i = 0; i < lines.length; i++) {
           if (!lines[i]) continue;
@@ -2794,6 +2918,10 @@
             delete pending[frame.id];
             try { cb(frame); } catch (_) {}
             continue;
+          }
+          if (frame && frame.connect && frame.connect.ping > 0) {
+            pingEveryMs = frame.connect.ping * 1000;
+            heardFromServer();
           }
           if (frame && frame.subscribe) {
             attempt = 0;
@@ -2817,25 +2945,22 @@
           if (frame && frame.push && frame.push.pub) preloadRuntimeForSmart();
         }
       };
-      ws.onclose = function (ev) {
-        ws = null;
-        pending = {};
-        clearRefresh();
-        setOwns(false);
-        // Re-negotiate rather than reusing the old tokens: they may have
-        // expired, and in app-routed mode another node may now be the right
-        // endpoint. The close code is logged because a repeating presence
-        // retry is almost always a server-side rejection (bad token: 3500,
-        // unknown channel / namespace misconfiguration: 3501+), and without
-        // it the log says only "closed".
-        scheduleRetry(
-          'closed code=' + (ev && ev.code) + (ev && ev.reason ? ' ' + ev.reason : ''),
-        );
+      sock.onclose = function (ev) {
+        if (sock !== ws) return;
+        // The close code is logged because a repeating presence retry is
+        // almost always a server-side rejection (bad token: 3500, unknown
+        // channel / namespace misconfiguration: 3501+), and without it the
+        // log says only "closed".
+        socketGone('closed code=' + (ev && ev.code) + (ev && ev.reason ? ' ' + ev.reason : ''));
       };
-      ws.onerror = function () { setOwns(false); };
+      sock.onerror = function () { if (sock === ws) setOwns(false); };
     }
 
-    /** Fetch a fresh presence config (tokens + lease). Resolves null on failure. */
+    /**
+     * Fetch a fresh presence config (tokens + lease). Resolves null when the
+     * server says no (it refused, or has no such route); rejects when it gave
+     * no answer (the network, a 5xx, a 429), which the caller asks again.
+     */
     function fetchConfig(isRetry) {
       // CORS-simple when the backend takes the token in the body (tokenPost).
       return tokenPost(apiBase + '/api/realtime/visitor-presence', {
@@ -2844,21 +2969,34 @@
       }, tokenNow())
         .then(function (r) {
           if (r.ok) return r.json();
+          if (r.status >= 500 || r.status === 429) throw new Error('presence_http_' + r.status);
           // The widget session died while the page sat open (tab left open
           // overnight). Rebuild the session ONCE instead of hammering the
           // endpoint with a credential the server will never accept again.
           if ((r.status === 401 || r.status === 403) && !isRetry) {
             var mgr = window.__gs_token;
             if (mgr && typeof mgr.recover === 'function') {
-              return mgr.recover({ discardToken: r.status === 403 })
-                .then(function (t) { return t ? fetchConfig(true) : null; });
+              return mgr.recover({ discardToken: r.status === 403 }).then(function (t) {
+                if (t) return fetchConfig(true);
+                // Refused, or no answer either: a few more tries, no more.
+                if (attempt < 5) throw new Error('presence_session');
+                return null;
+              });
             }
           }
           return null;
-        })
-        .catch(function () { return null; });
+        });
     }
 
+    /**
+     * The renewal is asked with the session token and renews every other one:
+     * when that one is about to end it is renewed first, by the page's session
+     * manager (one request, whoever else asks).
+     */
+    function freshSession() {
+      var ends = readSessionTokenExpiry(tokenNow());
+      return ends && ends - serverNow() < 120000 ? bus.refresh() : Promise.resolve();
+    }
 
     function usable(cfg) {
       return !!(cfg && cfg.vendor === 'centrifugo' && cfg.presence && cfg.ws_url && cfg.token);
@@ -2867,13 +3005,15 @@
     /**
      * In-place renewal over the live socket. Only falls back to a reconnect
      * when the cluster hands us a different node, or when Centrifugo rejects
-     * the renewal.
+     * the renewal. With no answer the socket stays and the renewal is asked
+     * again; a lease that ends meanwhile brings the heartbeat back (lease()).
      */
     function refreshNow() {
       if (closed || refreshing) return;
       if (!ws || ws.readyState !== 1) return;
       refreshing = true;
-      fetchConfig().then(function (cfg) {
+      var sock = ws;
+      freshSession().then(function () { return closed ? null : fetchConfig(); }).then(function (cfg) {
         refreshing = false;
         if (closed || !ws || ws.readyState !== 1) return;
         if (!usable(cfg)) {
@@ -2895,6 +3035,7 @@
           if (settled) return;
           if (!connOk || !subOk) return;
           settled = true;
+          attempt = 0;
           lease = cfg.presence_lease || null;
           leaseExpiresAt = cfg.lease_expires_at || 0;
           setOwns(true);
@@ -2916,6 +3057,9 @@
           subOk = true;
           done();
         });
+      }, function () {
+        refreshing = false;
+        if (!closed && ws === sock) renewIn(backoff());
       });
     }
 
@@ -2946,7 +3090,7 @@
     // and only reconnect when there is nothing left to renew.
     function onVisible() {
       if (closed || document.visibilityState !== 'visible') return;
-      var leaseStale = !lease || leaseExpiresAt - Date.now() < 15000;
+      var leaseStale = !lease || leaseExpiresAt - serverNow() < 15000;
       if (ws && ws.readyState === 1) {
         if (leaseStale) refreshNow();
         return;
@@ -2965,15 +3109,17 @@
       owns: function () { return owns; },
       /** Valid only while connected; null makes the server write liveness. */
       lease: function () {
-        if (!owns || !lease || Date.now() >= leaseExpiresAt) return null;
+        if (!owns || !lease || serverNow() >= leaseExpiresAt) return null;
         return lease;
       },
+      stopped: function () { return closed; },
       stop: function () {
         closed = true;
         setOwns(false);
         clearRefresh();
         try { document.removeEventListener('visibilitychange', onVisible); } catch (_) {}
         if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        if (silentTimer) { clearTimeout(silentTimer); silentTimer = null; }
         if (ws) { try { ws.close(); } catch (_) {} ws = null; }
       },
     };
@@ -3085,7 +3231,8 @@
       utm_campaign: trackQuery.utm_campaign || null,
       utm_term: trackQuery.utm_term || null,
       utm_content: trackQuery.utm_content || null,
-      language: (configData.locale || document.documentElement.lang || navigator.language || null),
+      // The visitor's language, not the one the widget speaks.
+      language: (navigator.language || document.documentElement.lang || configData.locale || null),
     }, tokenNow())
       .then(function (r) { return r.json(); })
       .then(function (data) {
@@ -3097,17 +3244,23 @@
         // periodic heartbeat is then suppressed entirely (navigation still
         // reports, because that is durable business data, not liveness).
         var presenceOwnsLiveness = false;
-        var presence = startVisitorPresence(apiBase, workspaceId, sessionId, tokenNow, function (owns) {
-          presenceOwnsLiveness = owns;
-          log('presence owns liveness:', owns);
-        });
-        try { window.__gs_visitor_presence = presence; } catch (_) {}
+        var presence = null;
+        resumePresence = function () {
+          if (presence && !presence.stopped()) return;
+          presence = startVisitorPresence(apiBase, workspaceId, sessionId, tokenNow, function (owns) {
+            presenceOwnsLiveness = owns;
+            log('presence owns liveness:', owns);
+          });
+          try { window.__gs_visitor_presence = presence; } catch (_) {}
+        };
+        // Consent may have been withdrawn while the page view was on its way.
+        if (tracks()) resumePresence();
         function doPing(tokenToUse, isRetry, force) {
           if (STOPPED || !tracks()) return;
           // Liveness is suppressed only while we hold a VALID lease — an open
           // socket whose lease lapsed must resume heartbeating, otherwise the
           // visitor would silently age out of the operator's list.
-          var lease = presence.lease();
+          var lease = presence && presence.lease();
           if (presenceOwnsLiveness && lease && !force) return;
           // Skip when the page is hidden — saves battery and avoids
           // burning rate-limit budget on backgrounded tabs.

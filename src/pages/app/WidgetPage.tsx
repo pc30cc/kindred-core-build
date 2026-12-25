@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import {
@@ -13,7 +13,7 @@ import { useWorkspaceDomains } from '@/hooks/useWorkspaceDomains';
 import { useBrandingContext } from '@/features/branding/BrandingContext';
 import { useWidgetPlatformPublicSettings } from '@/hooks/useWidgetPlatformSettings';
 import { useWorkspaceEffectiveEntitlements } from '@/hooks/useEntitlements';
-import { resolveWidgetUrls, buildWidgetEmbedSnippet } from '@/lib/widgetEmbed';
+import { resolveWidgetUrls, buildWidgetEmbedSnippet, widgetCspLines } from '@/lib/widgetEmbed';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Slider } from '@/components/ui/slider';
+import { WIDGET_TABS } from '@/lib/widgetTabs';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Copy, Check, Code, ExternalLink, Globe, Info, Palette, Settings, Shield, Eye, MessageSquare, Link2, Clock, Sparkles, Plus, Paperclip, Mic, Smile, Lock, Mail } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
@@ -31,7 +32,10 @@ import { PlanReadOnlySection } from '@/components/app/widget/PlanReadOnlySection
 import { WidgetSaveStatus } from '@/components/app/widget/WidgetSaveStatus';
 import { useWidgetSettingsDraft } from '@/hooks/useWidgetSettingsDraft';
 import { cn } from '@/lib/utils';
+import { askFirst } from '@/features/unsaved/unsavedChanges';
 import { PhoneVerificationGate } from '@/features/phone-verification/PhoneVerificationGate';
+import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
+import { WidgetLoadFailed } from '@/components/app/widget/WidgetLoadFailed';
 import { PrechatSection } from '@/components/app/widget/PrechatSection';
 import { WidgetLivePreview, FAB_ICONS, type PreviewView } from '@/components/app/widget/WidgetLivePreview';
 import { TemplateChoiceCard } from '@/components/app/widget/TemplateChoiceCard';
@@ -86,23 +90,46 @@ function normalizeDomainInput(input: string): string {
   let raw = input.trim();
   raw = raw.replace(/^https?:\/\//i, '');
   raw = raw.replace(/^www\./i, '');
-  raw = raw.replace(/\/+$/, '');
-  return raw.toLowerCase();
+  raw = raw.replace(/\/+$/, '').toLowerCase();
+  // A name outside ASCII («فروشگاه.ایران») in the form a browser sends it.
+  if (/[\u0080-\uFFFF]/.test(raw) && !/[\s/?#:@]/.test(raw)) {
+    try {
+      raw = new URL(`http://${raw}`).hostname;
+    } catch { /* not a host name: refused by isValidDomain */ }
+  }
+  return raw;
 }
 
 function isValidDomain(d: string): boolean {
-  return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(d);
+  return /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(d);
 }
 
-/** The page's tabs, as `?tab=` may name them (the tab strip below lists them in order). */
-const WIDGET_TAB_IDS: ReadonlySet<string> = new Set(['appearance', 'behavior', 'smart', 'prechat', 'availability', 'domains', 'install']);
+const WIDGET_TAB_IDS: ReadonlySet<string> = new Set(WIDGET_TABS.map((tab) => tab.v));
+
+/** A code to paste, its Copy button on a line of its own: nothing covers the first line of the code. */
+function CopyableCode({ code, copied, onCopy, testId }: { code: string; copied: boolean; onCopy: () => void; testId?: string }) {
+  const { t } = useTranslation();
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-muted">
+      <div className="flex justify-end border-b border-border p-1.5">
+        <Button size="sm" variant="outline" onClick={onCopy}>
+          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          <span className="ms-1 text-xs">{copied ? t('common.copied') : t('common.copy')}</span>
+        </Button>
+      </div>
+      <pre dir="ltr" data-testid={testId} className="overflow-x-auto whitespace-pre p-4 text-start font-mono text-xs">
+        {code}
+      </pre>
+    </div>
+  );
+}
 
 function WidgetPageContent() {
   const { t, dir, locale } = useTranslation();
   const { isInternational, edition } = useEdition();
   const workspace = useCurrentWorkspace();
   const wsPath = useWorkspacePath();
-  const { data: widget, isLoading } = useWidgetSettings(workspace?.id);
+  const { data: widget, isLoading, isFetching: settingsFetching, refetch: refetchSettings } = useWidgetSettings(workspace?.id);
   // The chat widget templates the Super Admin keeps enabled, and this
   // workspace's choice. A backend without the catalog answers 404: no picker.
   const { data: templateView, refetch: refetchTemplates } = useWorkspaceWidgetCatalog(workspace?.id, locale);
@@ -112,7 +139,8 @@ function WidgetPageContent() {
   const previewOperator = (workspaceMembers || []).find((m) => m.avatar_url) || (workspaceMembers || [])[0];
   const { branding, platformName } = useBrandingContext();
   // Single source of truth — widget URLs come from platform widget settings only.
-  const { data: platformWidget } = useWidgetPlatformPublicSettings();
+  const platformQuery = useWidgetPlatformPublicSettings();
+  const platformWidget = platformQuery.data;
   // Powered-by footer is platform-owned + plan-gated; the preview must show
   // exactly what production renders.
   const { data: effectiveEnts, loading: entsLoading, error: entsError } = useWorkspaceEffectiveEntitlements(workspace?.id || null);
@@ -126,7 +154,7 @@ function WidgetPageContent() {
   // Settings → Domains: the verified ones may show the widget too while the
   // list of Widget → Domains names a site (public.ts getWorkspaceOriginRules).
   const { data: workspaceDomains } = useWorkspaceDomains(workspace?.id);
-  const [copiedVariant, setCopiedVariant] = useState<'window' | 'script' | null>(null);
+  const [copiedVariant, setCopiedVariant] = useState<'window' | 'script' | 'csp' | null>(null);
   const [newDomain, setNewDomain] = useState('');
   const [domainError, setDomainError] = useState('');
   // `?tab=install` (the getting-started checklist's "Get the install code")
@@ -134,10 +162,14 @@ function WidgetPageContent() {
   const [searchParams] = useSearchParams();
   const askedTab = searchParams.get('tab');
   const { key: locationKey } = useLocation();
-  const [tab, setTab] = useState<string>(() => (askedTab && WIDGET_TAB_IDS.has(askedTab) ? askedTab : 'appearance'));
+  const [tab, showTab] = useState<string>(() => (askedTab && WIDGET_TAB_IDS.has(askedTab) ? askedTab : 'appearance'));
+  const shownTab = useRef(tab);
+  shownTab.current = tab;
+  // A smart action being written lives in its tab: asked before it is left.
+  const setTab = useCallback((next: string) => { if (next !== shownTab.current) askFirst(() => showTab(next)); }, []);
   useEffect(() => {
     if (askedTab && WIDGET_TAB_IDS.has(askedTab)) setTab(askedTab);
-  }, [askedTab, locationKey]);
+  }, [askedTab, locationKey, setTab]);
   const [manualView, setManualView] = useState<PreviewView | null>(null);
   // A colour being typed that is not #RRGGBB yet: shown, never saved.
   const [colorDraft, setColorDraft] = useState<string | null>(null);
@@ -248,6 +280,8 @@ function WidgetPageContent() {
     fab_shape: { capability: 'widget_launcher_icon', reset: 'circle' },
     placeholder_text: { capability: 'widget_composer_placeholder', reset: null },
     widget_template_id: { capability: 'widget_appearance', reset: null },
+    position: { capability: 'widget_appearance', reset: 'bottom-right' },
+    brand_name: { capability: 'widget_appearance', reset: null },
   };
 
   /**
@@ -307,9 +341,10 @@ function WidgetPageContent() {
         // Logo is no longer a widget-level URL field: fall back to the logo the
         // workspace owner uploaded in Settings → General.
         logo_url: live?.logo_url || branding?.logo_url || null,
-        // The colour /config sends: the widget's own, else the workspace
-        // branding's, else none (the brand's: shared/widgetColor.ts).
-        primary_color: widgetOwnColor(live?.primary_color) ?? widgetOwnColor(branding?.primary_color),
+        // The colour /config sends: the widget's own (with the plan's
+        // widget_appearance), else the workspace branding's, else none (the
+        // brand's: shared/widgetColor.ts).
+        primary_color: (appearanceAllowed ? widgetOwnColor(live?.primary_color) : null) ?? widgetOwnColor(branding?.primary_color),
         locale: effectiveLocale,
         widget_language: effectiveLocale,
       };
@@ -446,8 +481,15 @@ function WidgetPageContent() {
     [urls, workspace?.id, platformWidget?.embed_header_comment, platformWidget?.embed_footer_comment],
   );
 
-  const handleCopy = (variant: 'window' | 'script') => {
-    navigator.clipboard.writeText(variant === 'window' ? windowEmbedCode : scriptTagEmbedCode);
+  const cspLines = useMemo(() => widgetCspLines(urls), [urls]);
+
+  const handleCopy = async (variant: 'window' | 'script' | 'csp') => {
+    try {
+      await navigator.clipboard.writeText(variant === 'window' ? windowEmbedCode : variant === 'csp' ? cspLines : scriptTagEmbedCode);
+    } catch {
+      toast({ title: t('common.copyFailed'), variant: 'destructive' });
+      return;
+    }
     setCopiedVariant(variant);
     toast({ title: t('common.copied') });
     setTimeout(() => setCopiedVariant(null), 2000);
@@ -461,16 +503,32 @@ function WidgetPageContent() {
     saveNow({ [field]: value } as Partial<WidgetSettings>);
   };
 
+  /**
+   * A domains save sends the whole list, so each one starts from the list the
+   * server holds: one at a time, and only once that list is loaded.
+   */
+  const [domainsSaving, setDomainsSaving] = useState(false);
+  const saveDomains = async (next: string[]) => {
+    setDomainsSaving(true);
+    try {
+      // Refused, or no answer: what the server holds is read again first.
+      if (!(await saveNow({ allowed_domains: next }))) await refetchSettings();
+    } finally {
+      setDomainsSaving(false);
+    }
+  };
+
   const verifiedDomains = (workspaceDomains || []).filter((d) => d.verified && d.domain);
 
   const handleAddDomain = () => {
+    if (!widget || domainsSaving) return;
     const normalized = normalizeDomainInput(newDomain);
     if (!normalized) return;
     if (!isValidDomain(normalized)) {
       setDomainError(t('widgetPage.domains.invalid'));
       return;
     }
-    const current = widget?.allowed_domains || [];
+    const current = widget.allowed_domains || [];
     if (current.includes(normalized)) {
       setDomainError(t('widgetPage.domains.duplicate'));
       return;
@@ -482,13 +540,13 @@ function WidgetPageContent() {
       return;
     }
     setDomainError('');
-    saveNow({ allowed_domains: [...current, normalized] });
+    void saveDomains([...current, normalized]);
     setNewDomain('');
   };
 
   const handleRemoveDomain = (domain: string) => {
-    const current = widget?.allowed_domains || [];
-    saveNow({ allowed_domains: current.filter(d => d !== domain) });
+    if (!widget || domainsSaving) return;
+    void saveDomains((widget.allowed_domains || []).filter(d => d !== domain));
   };
 
   /**
@@ -507,15 +565,6 @@ function WidgetPageContent() {
     domains: 'widget_domain_allowlist',
     install: null,
   };
-  const visibleTabs = [
-    { v: 'appearance', icon: Palette },
-    { v: 'behavior', icon: Settings },
-    { v: 'smart', icon: Sparkles },
-    { v: 'prechat', icon: MessageSquare },
-    { v: 'availability', icon: Clock },
-    { v: 'domains', icon: Shield },
-    { v: 'install', icon: Code },
-  ] as const;
   const tabAllowed = (v: string): boolean => {
     const cap = TAB_CAPABILITY[v];
     return !cap || capAllowed(cap);
@@ -542,9 +591,15 @@ function WidgetPageContent() {
     );
   }
 
+  // Settings that could not be read are not empty settings: nothing here may
+  // be edited from the defaults.
+  if (!widget) {
+    return <WidgetLoadFailed busy={settingsFetching} onRetry={() => void refetchSettings()} />;
+  }
+
   return (
     <div className="animate-fade-in" dir={dir}>
-      <Tabs value={tab} onValueChange={setTab} dir={dir as 'rtl' | 'ltr'}>
+      <Tabs value={tab} onValueChange={setTab} activationMode="manual" dir={dir as 'rtl' | 'ltr'}>
         {/* Header: title, live status and the segmented section switcher */}
         <div data-page-hero="widget" className="mb-5 rounded-2xl border border-border/70 bg-card/80 p-4 shadow-sm backdrop-blur">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -572,8 +627,8 @@ function WidgetPageContent() {
             </div>
           </div>
 
-          <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-full border border-border/70 bg-secondary/40 p-1">
-            {visibleTabs.map(({ v, icon: Icon }) => (
+          <TabsList className="mt-4 flex h-auto w-full flex-wrap items-center justify-start gap-1 rounded-3xl border border-border/70 bg-secondary/40 p-1 sm:rounded-full">
+            {WIDGET_TABS.map(({ v, icon: Icon }) => (
               <TabsTrigger
                 key={v}
                 value={v}
@@ -585,7 +640,7 @@ function WidgetPageContent() {
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">{t(`widgetPage.tabs.${v}` as Parameters<typeof t>[0])}</span>
+                <span>{t(`widgetPage.tabs.${v}` as Parameters<typeof t>[0])}</span>
                 {!tabAllowed(v) && (
                   <Lock className="h-3 w-3 shrink-0 opacity-70" aria-label={t('plan.locked.upgradeHint')} />
                 )}
@@ -1262,6 +1317,7 @@ function WidgetPageContent() {
                 previewSettings={previewSettings}
                 brandName={workspace?.name || t('widgetPage.preview.brandFallback')}
                 teamMembers={previewTeamMembers}
+                poweredBy={previewPoweredBy}
                 studioKbArticles={previewKbArticles}
                 studioKbCategories={previewKbCategories}
               />,
@@ -1313,7 +1369,7 @@ function WidgetPageContent() {
                         onChange={e => { setNewDomain(e.target.value); setDomainError(''); }}
                         onKeyDown={e => e.key === 'Enter' && handleAddDomain()}
                       />
-                      <Button onClick={handleAddDomain} variant="outline" size="sm" className="shrink-0">{t('widgetPage.domains.add')}</Button>
+                      <Button onClick={handleAddDomain} disabled={domainsSaving} variant="outline" size="sm" className="shrink-0">{t('widgetPage.domains.add')}</Button>
                     </div>
                     {domainError && <p className="text-xs text-destructive">{domainError}</p>}
                   </div>
@@ -1325,7 +1381,7 @@ function WidgetPageContent() {
                           <span className="text-sm font-mono">{domain}</span>
                           <span className="text-xs text-muted-foreground ms-2">(+ www.{domain})</span>
                         </div>
-                        <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => handleRemoveDomain(domain)}>{t('widgetPage.domains.remove')}</Button>
+                        <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" disabled={domainsSaving} onClick={() => handleRemoveDomain(domain)}>{t('widgetPage.domains.remove')}</Button>
                       </div>
                     ))}
                   </div>
@@ -1384,25 +1440,22 @@ function WidgetPageContent() {
                   </CardTitle>
                   <CardDescription>
                     {t('widget.installInstructions')}
-                    <span className="flex items-center gap-1 mt-1 text-xs">
-                      <ExternalLink className="h-3 w-3" />
-                      {t('widgetPage.install.loaderUrl')}: <span dir="ltr" className="font-mono">{urls.loaderUrl}</span>
-                    </span>
+                    {!urls.apiMissing && (
+                      <span className="flex items-center gap-1 mt-1 text-xs">
+                        <ExternalLink className="h-3 w-3" />
+                        {t('widgetPage.install.loaderUrl')}: <span dir="ltr" className="font-mono">{urls.loaderUrl}</span>
+                      </span>
+                    )}
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div className="relative">
-                    <pre dir="ltr" className="bg-muted rounded-lg p-4 text-xs overflow-x-auto font-mono whitespace-pre border border-border text-start">
-                      {windowEmbedCode}
-                    </pre>
-                    <Button size="sm" variant="outline" className="absolute top-2 end-2" onClick={() => handleCopy('window')}>
-                      {copiedVariant === 'window' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span className="ms-1 text-xs">{copiedVariant === 'window' ? t('common.copied') : t('common.copy')}</span>
-                    </Button>
-                  </div>
+                  <EmbedCodeReady urls={urls} query={platformQuery}>
+                  <CopyableCode code={windowEmbedCode} copied={copiedVariant === 'window'} onCopy={() => handleCopy('window')} />
+                  </EmbedCodeReady>
                 </CardContent>
               </Card>
 
+              {!urls.apiMissing && (
               <Card className="card-elevated">
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base flex items-center gap-2">
@@ -1413,15 +1466,7 @@ function WidgetPageContent() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  <div className="relative">
-                    <pre dir="ltr" className="bg-muted rounded-lg p-4 text-xs overflow-x-auto font-mono whitespace-pre border border-border text-start">
-                      {scriptTagEmbedCode}
-                    </pre>
-                    <Button size="sm" variant="outline" className="absolute top-2 end-2" onClick={() => handleCopy('script')}>
-                      {copiedVariant === 'script' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      <span className="ms-1 text-xs">{copiedVariant === 'script' ? t('common.copied') : t('common.copy')}</span>
-                    </Button>
-                  </div>
+                  <CopyableCode code={scriptTagEmbedCode} copied={copiedVariant === 'script'} onCopy={() => handleCopy('script')} />
                   {urls.hasMissing && (
                     <p className="text-xs text-warning mt-3 flex items-center gap-1.5">
                       <Info className="h-3.5 w-3.5" />
@@ -1430,6 +1475,21 @@ function WidgetPageContent() {
                   )}
                 </CardContent>
               </Card>
+              )}
+
+              {!urls.apiMissing && (
+              <Card className="card-elevated">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Info className="h-4 w-4" /> {t('widgetPage.install.cspTitle')}
+                  </CardTitle>
+                  <CardDescription>{t('widgetPage.install.cspDescription')}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <CopyableCode testId="widget-csp" code={cspLines} copied={copiedVariant === 'csp'} onCopy={() => handleCopy('csp')} />
+                </CardContent>
+              </Card>
+              )}
               </div>
             </TabsContent>
         </div>
@@ -1498,7 +1558,8 @@ export default function WidgetPage() {
   const workspace = useCurrentWorkspace();
   return (
     <PhoneVerificationGate purpose="widget_access" workspaceId={workspace?.id} mode="full_page">
-      <WidgetPageContent />
+      {/* One page per workspace: what waits is sent to the one it was typed for. */}
+      <WidgetPageContent key={workspace?.id} />
     </PhoneVerificationGate>
   );
 }

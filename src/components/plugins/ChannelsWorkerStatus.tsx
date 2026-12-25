@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/date';
 import { adminPluginsApi } from '@/lib/plugins-api';
-import { CircleCheck, CircleX, Loader2, RefreshCw } from 'lucide-react';
+import { CircleAlert, CircleCheck, CircleX, Loader2, RefreshCw } from 'lucide-react';
 
 export function ChannelsWorkerStatus() {
   const { t } = useTranslation();
@@ -24,17 +24,16 @@ export function ChannelsWorkerStatus() {
     refetchInterval: 10_000,
   });
 
+  // Unread is neither online nor offline, and an old answer says nothing of now.
+  const known = !!health.data && !health.isError;
   const alive = (health.data?.workersAlive ?? 0) > 0;
-  const lastSeen = (health.data?.workers ?? [])
-    .map((w) => w.last_seen_at)
-    .sort()
-    .at(-1);
+  const [lastSeen] = (health.data?.workers ?? []).map((w) => w.last_seen_at).sort().reverse();
 
   return (
     <Card
       className={
         'flex flex-wrap items-center justify-between gap-3 p-3 ' +
-        (health.isLoading
+        (!known
           ? ''
           : alive
             ? 'border-emerald-500/40 bg-emerald-500/5'
@@ -42,7 +41,9 @@ export function ChannelsWorkerStatus() {
       }
     >
       <div className="flex min-w-0 items-center gap-2 text-sm">
-        {health.isLoading ? (
+        {health.isError ? (
+          <CircleAlert className="h-4 w-4 text-amber-500" />
+        ) : !known ? (
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
         ) : alive ? (
           <CircleCheck className="h-4 w-4 text-emerald-600" />
@@ -50,18 +51,19 @@ export function ChannelsWorkerStatus() {
           <CircleX className="h-4 w-4 text-destructive" />
         )}
         <span className="font-medium">{t('plugins.runtime.workerStatus')}</span>
-        {!health.isLoading && (
+        {known && (
           <Badge variant={alive ? 'default' : 'destructive'}>
             {alive ? t('plugins.runtime.online') : t('plugins.runtime.offline')}
           </Badge>
         )}
-        {!health.isLoading && alive && (
+        {known && alive && (
           <span className="text-xs text-muted-foreground">
             {t('plugins.runtime.workers')}: {health.data?.workersAlive}
             {lastSeen ? ` · ${t('plugins.runtime.lastSeen')}: ${formatDateTime(lastSeen)}` : ''}
           </span>
         )}
-        {!health.isLoading && !alive && (
+        {health.isError && <span className="text-xs text-muted-foreground">{t('common.loadFailed')}</span>}
+        {known && !alive && (
           <span className="text-xs text-muted-foreground">{t('plugins.runtime.offlineHint')}</span>
         )}
       </div>

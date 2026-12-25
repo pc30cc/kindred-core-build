@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase: max_concurrent_calls — Dual-Knob Activation.
  *
@@ -17,6 +18,7 @@
  *      shape (`error: 'limit_reached', kind: 'concurrent'`) — meaning
  *      preserved.
  */
+import { readFileSync } from "node:fs";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ── Mocks for the helper module ────────────────────────────
@@ -40,6 +42,7 @@ import {
   checkPlanConcurrencyCeiling,
   planConcurrencyDenialBody,
 } from "../../../server/services/calls/concurrencyLimit";
+import { planCeilingStatus } from "../../../server/services/calls/planAnswers";
 
 const config: any = { supabaseUrl: "http://x", supabaseServiceRoleKey: "k" };
 const WS = "11111111-1111-1111-1111-111111111111";
@@ -91,6 +94,16 @@ describe("max_concurrent_calls — dual-knob plan ceiling helper", () => {
     if (!d.allowed) expect(d.reason).toBe("usage_unavailable");
   });
 
+  it("a plan that cannot be read → usage_unavailable: a 503 to try again, never an upgrade", async () => {
+    entitlementResult.value = { allowed: false, reason: "rpc_error", plan: "error" };
+    const d = await checkPlanConcurrencyCeiling(config, WS);
+    expect(d).toMatchObject({ allowed: false, reason: "usage_unavailable" });
+    expect(planCeilingStatus(d.reason)).toBe(503);
+    expect(planConcurrencyDenialBody(d)).toMatchObject({ error: "usage_unavailable", upgrade_required: false, retryable: true });
+    expect(planCeilingStatus("plan_limit_reached")).toBe(429);
+    expect(planCeilingStatus("plan_forbidden")).toBe(403);
+  });
+
   it("denial body shape is distinct from the widget-knob shape", async () => {
     entitlementResult.value = { allowed: true, limit: 1, plan: "pro" };
     usageResult.value = { value: 1, supported: true };
@@ -102,6 +115,20 @@ describe("max_concurrent_calls — dual-knob plan ceiling helper", () => {
       expect(body.error).toBe("plan_limit_reached");
       expect(body.capability).toBe("max_concurrent_calls");
       expect(body.upgrade_required).toBe(true);
+      expect(body).toMatchObject({ limit: 1, used: 1, plan: "pro" });
+      // A visitor of the site is not told the workspace's plan or its numbers.
+      expect(planConcurrencyDenialBody(d, { visitor: true })).toEqual({
+        error: "plan_limit_reached",
+        capability: "max_concurrent_calls",
+        upgrade_required: true,
+      });
     }
+  });
+
+  it("the call widget's denials are a visitor's", () => {
+    const src = readFileSync("server/routes/callWidget.ts", "utf8");
+    const denials = src.split("\n").filter((line) => /\.json\(plan(?:Concurrency|Minutes)DenialBody\(/.test(line));
+    expect(denials).toHaveLength(3);
+    for (const line of denials) expect(line).toContain("{ visitor: true }");
   });
 });

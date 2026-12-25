@@ -10,14 +10,17 @@ import { Eye, EyeOff, Loader2, Lock, Mail } from 'lucide-react';
 import { useI18n, useTranslation } from '@/i18n';
 import type { Locale } from '@/i18n/config';
 import { useAuth } from '@/features/auth/AuthContext';
+import { authErrorText } from '@/features/auth/authErrorText';
 import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { usePanelLanguages } from '@/hooks/usePlatformRegion';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
-import { normalizeEmail, stripInvisible } from './normalizeCredentials';
+import { normalizeEmail } from './normalizeCredentials';
 import { brandTokens } from '@/lib/brand';
 import { BrandImage } from '@/components/brand/BrandLogo';
-import { inAppRedirect, withRedirect } from '@/lib/inAppRedirect';
+import { useSignInDestination } from '@/features/auth/loginPath';
+import { SessionEndedNote } from '@/features/auth/SessionEndedNote';
+import { withRedirect } from '@/lib/inAppRedirect';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -28,7 +31,6 @@ const LANGUAGES: { code: Locale; label: string }[] = [
 ];
 
 export default function MobileLoginPage() {
-  const [params] = useSearchParams();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { locale, setLocale, dir } = useI18n();
@@ -39,11 +41,12 @@ export default function MobileLoginPage() {
   const panel = usePanelLanguages();
   const languages = panel.switcher ? LANGUAGES.filter((lang) => panel.locales.includes(lang.code)) : [];
 
-  const destination = inAppRedirect(params.get('redirect'), '/app');
+  const { sessionEnded, destinationFor } = useSignInDestination();
+  const [params] = useSearchParams();
 
   useEffect(() => {
-    if (user && !authLoading) navigate(destination, { replace: true });
-  }, [user, authLoading, navigate, destination]);
+    if (user && !authLoading) navigate(destinationFor(user.id), { replace: true });
+  }, [user, authLoading, navigate, destinationFor]);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -63,17 +66,19 @@ export default function MobileLoginPage() {
     if (loading) return;
     setLoading(true);
     try {
-      const { error } = await signIn({
+      const { error, session } = await signIn({
         email: normalizeEmail(email),
-        password: stripInvisible(password),
+        // As typed: the server knows the forms it may be stored in
+        // (shared/latinKeyboard.ts).
+        password,
       });
       if (error) {
-        toast.error(t('auth.loginFailed'), { description: error.message });
+        toast.error(t('auth.loginFailed'), { description: authErrorText(error, t) });
         return;
       }
-      navigate(destination, { replace: true });
+      navigate(destinationFor(session?.user.id), { replace: true });
     } catch (err: unknown) {
-      toast.error(t('auth.loginFailed'), { description: (err as Error | null)?.message });
+      toast.error(t('auth.loginFailed'), { description: authErrorText(err, t) });
     } finally {
       setLoading(false);
     }
@@ -99,6 +104,7 @@ export default function MobileLoginPage() {
           </div>
 
           <form onSubmit={handleLogin} className="space-y-4">
+            {sessionEnded && <SessionEndedNote />}
             <div className="rounded-2xl border border-border bg-card overflow-hidden divide-y divide-border">
               <div className="flex items-center px-4" dir="ltr">
                 <Mail className="h-[18px] w-[18px] text-muted-foreground shrink-0" />
@@ -136,7 +142,7 @@ export default function MobileLoginPage() {
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   className="p-2 -mr-2 text-muted-foreground active:opacity-60"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                   tabIndex={-1}
                 >
                   {showPassword ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}
@@ -158,7 +164,7 @@ export default function MobileLoginPage() {
 
             <button
               type="button"
-              onClick={() => navigate(withRedirect('/auth/forgot-password', params.get('redirect')))}
+              onClick={() => navigate(withRedirect('/auth/forgot-password', sessionEnded ? null : params.get('redirect')))}
               className="w-full text-center text-[15px] text-primary py-2 active:opacity-60"
             >
               {t('auth.forgotPassword')}

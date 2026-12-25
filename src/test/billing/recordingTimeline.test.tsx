@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Strict scope test for the shared RecordingTimeline UX component.
  *
@@ -40,6 +41,17 @@ describe('RecordingTimeline', () => {
     expect(container.querySelector('video')).not.toBeNull();
     const slider = screen.getByRole('slider', { name: /seek/i });
     expect(slider.getAttribute('aria-valuemax')).toBe('60');
+  });
+
+  it('runs from left to right in a right-to-left panel, bars, cursor and clicks alike', () => {
+    render(
+      <div dir="rtl">
+        <RecordingTimeline src="blob:fake" kind="audio" recordingId="rec_rtl" durationHint={300} />
+      </div>,
+    );
+    for (const part of ['bar', 'fwd']) {
+      expect(screen.getByTestId(`recording-timeline-${part}-rec_rtl`).closest('[dir]')?.getAttribute('dir')).toBe('ltr');
+    }
   });
 
   it('skip buttons advance the media element currentTime', () => {

@@ -6,9 +6,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "tsx watch server/index.ts",
-    "build": "tsc -p tsconfig.server.json",
-    "start": "node dist/server/index.js"
+    "dev": "tsx watch index.ts",
+    "build": "tsc -p ../tsconfig.server.json --noEmit",
+    "start": "tsx index.ts"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.0.0",
@@ -22,13 +22,16 @@
     "helmet": "^8.0.0",
     "imapflow": "^1.0.171",
     "jsonwebtoken": "^9.0.2",
+    "kavenegar": "1.1.4",
     "mailparser": "^3.12.4",
     "maxmind": "^4.3.21",
     "nodemailer": "^10.2.1",
+    "pdf-parse": "^2.4.5",
     "pg": "^8.23.0",
     "psl": "^1.15.0",
-    "sanitize-html": "^2.18.1",
+    "sanitize-html": "^2.18.2",
     "sms-typescript": "2.0.2",
+    "tsx": "^4.23.15",
     "zod": "^3.25.0"
   },
   "devDependencies": {
@@ -41,7 +44,6 @@
     "@types/nodemailer": "^8.0.1",
     "@types/pg": "^8.23.1",
     "@types/sanitize-html": "2.16.2",
-    "tsx": "^4.23.15",
     "typescript": "^5.8.0"
   },
   "overrides": {

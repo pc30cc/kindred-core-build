@@ -373,6 +373,28 @@
   padding: 0;
 }
 
+/* The usual width, a phone's too: the department filter is its icon (tinted
+   while one is chosen; its menu and tooltip name it), so one line holds
+   them all. What still does not fit goes to a second line, never off the
+   edge. */
+@container (max-width: 28rem) {
+  :root[data-panel-family="art"] [data-inbox="list-header"] [data-inbox="department-filter"] {
+    width: 1.75rem;
+    height: 1.75rem;
+    flex-shrink: 0;
+    justify-content: center;
+    padding: 0;
+  }
+
+  :root[data-panel-family="art"] [data-inbox="list-header"] [data-inbox="department-filter"] > span {
+    display: none;
+  }
+
+  :root[data-panel-family="art"] [data-inbox="list-header"] > div:first-child > div:last-child {
+    gap: 0.125rem;
+  }
+}
+
 @container (max-width: 21rem) {
   :root[data-panel-family="art"] [data-inbox="list-header"]:has([data-inbox="list-all"]) [data-inbox="list-count"] {
     display: none;
@@ -448,7 +470,7 @@
   font-weight: 600;
 }
 
-/* The status dot on the avatar sits on the row's own colour. */
+/* The presence dot on a colleague's avatar sits on the row's own colour. */
 :root[data-panel-family="art"] [data-inbox="row"] .border-card {
   border-color: hsl(var(--card));
 }
@@ -501,12 +523,6 @@
     /* !important: index.css lifts every text-[10px] to 12px with !important. */
     font-size: 0 !important;
   }
-}
-
-/* A preview in the other script reads in its own direction ("Merhaba, …?"
-   in a Persian list keeps its question mark at the end). */
-:root[data-panel-family="art"] [data-inbox="preview"] {
-  unicode-bidi: plaintext;
 }
 
 :root[data-panel-family="art"] [data-inbox="list-empty"] {
@@ -1022,40 +1038,33 @@
   box-shadow: 0 0 0 2px hsl(var(--ring) / 0.5);
 }
 
-/* Below 1024px the panel is a drawer over the thread: paper with its inner
-   corners rounded, a sheet's shadow and its own close button. */
-@media (max-width: 1023px) {
-  :root[data-panel-family="art"] [data-inbox="info"] {
-    border-start-start-radius: 1.5rem;
-    border-end-start-radius: 1.5rem;
-    box-shadow: var(--art-ui-dialog-shadow);
-  }
-
-  :root[data-panel-family="art"] [data-inbox="info-backdrop"] {
-    background-color: hsl(var(--art-scrim) / 0.4);
-  }
-
-  /* A sheet's close belongs at its top: the tabs (with the close) come
-     first, the call card rests at the foot, in reach of a thumb. */
-  :root[data-panel-family="art"] [data-inbox="info-tabs"] {
-    order: -1;
-  }
-
-  :root[data-panel-family="art"] [data-inbox="info-call"] {
-    order: 1;
-    border-top: 1px solid var(--art-ui-line);
-    padding-block: 0.75rem;
-  }
+/* Where the thread needs the room the panel is a drawer over it: paper with
+   its inner corners rounded, a sheet's shadow and its own close button. */
+:root[data-panel-family="art"] [data-inbox="info"][data-drawer] {
+  border-start-start-radius: 1.5rem;
+  border-end-start-radius: 1.5rem;
+  box-shadow: var(--art-ui-dialog-shadow);
 }
 
-/* A conversation needs room more than the list does: on a tablet and up
-   to 1280px the list narrows so the thread keeps a readable measure (its
-   rows' channel chips turn to icons, section 4). */
-@media (min-width: 768px) and (max-width: 1279px) {
-  :root[data-panel-family="art"] [data-inbox="list"] {
-    max-width: 20rem;
-  }
+:root[data-panel-family="art"] [data-inbox="info-backdrop"] {
+  background-color: hsl(var(--art-scrim) / 0.4);
 }
+
+/* A sheet's close belongs at its top: the tabs (with the close) come first,
+   the call card rests at the foot, in reach of a thumb. */
+:root[data-panel-family="art"] [data-inbox="info"][data-drawer] > [data-inbox="info-tabs"] {
+  order: -1;
+}
+
+:root[data-panel-family="art"] [data-inbox="info"][data-drawer] > [data-inbox="info-call"] {
+  order: 1;
+  border-top: 1px solid var(--art-ui-line);
+  padding-block: 0.75rem;
+}
+
+/* A conversation needs room more than the list does: up to 1280px the list
+   is 20rem at most (src/hooks/useInboxColumns.ts; its rows' channel chips
+   turn to icons, section 4). */
 
 /* ── 7. Inbox on a phone ────────────────────────────────────────────────── */
 
@@ -1382,20 +1391,9 @@
   unicode-bidi: plaintext;
 }
 
-/* ── 10. Email on a phone: the list, or the open message ────────────────── */
+/* ── 10. Email on a phone: the list, or the open message (EmailInboxPage) ── */
 
 @media (max-width: 767px) {
-  :root[data-panel-family="art"] [data-email="list"] {
-    width: 100%;
-    border-inline-end-width: 0;
-  }
-
-  :root[data-panel-family="art"] [data-email-thread-open="true"] [data-email="list"],
-  :root[data-panel-family="art"] [data-email-thread-open="true"] [data-email="bar"],
-  :root[data-panel-family="art"] [data-email-thread-open="false"] [data-email="empty"] {
-    display: none;
-  }
-
   :root[data-panel-family="art"] [data-email="reader-header"] {
     padding-inline: 0.5rem 0.75rem;
   }

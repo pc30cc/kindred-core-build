@@ -51,6 +51,8 @@ const WS = 'ws-1';
 const OWNER = 'owner';
 const AGENT = 'agent';
 const OTHER = 'other-agent';
+/** In the workspace only where the mailbox is the subject. */
+const ADMIN = 'admin';
 
 function prefs(userId: string, overrides: Row = {}): Row {
   return {
@@ -96,6 +98,12 @@ const teamMessage = (to: string): Partial<RecipientContext> => ({
   userIds: [to],
 });
 
+function withAdmin(): void {
+  db.workspace_members.push({ workspace_id: WS, user_id: ADMIN, suspended_at: null, role: 'admin' });
+  db.profiles.push({ id: ADMIN, preferred_locale: 'en' });
+  db.user_notification_prefs.push(prefs(ADMIN));
+}
+
 beforeEach(() => {
   for (const key of Object.keys(db)) delete db[key];
   state.eventColumnsMissing = false;
@@ -120,8 +128,10 @@ describe('each kind of event has its own switch', () => {
   });
 
   it('a new email: push_email', async () => {
-    db.user_notification_prefs = [prefs(OWNER, { push_email: false }), prefs(AGENT), prefs(OTHER)];
-    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([AGENT, OTHER].sort());
+    withAdmin();
+    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([ADMIN, OWNER].sort());
+    db.user_notification_prefs = [prefs(OWNER, { push_email: false }), prefs(ADMIN)];
+    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([ADMIN]);
   });
 
   it('turning one off leaves the others alone', async () => {
@@ -167,10 +177,27 @@ describe('"Conversations assigned to me" (push_scope assigned, as the apps that 
     expect(await who({ eventType: 'internal_note' })).toEqual([OTHER]);
     expect(await who({ eventType: 'internal_note', assignedTo: AGENT })).toEqual([AGENT]);
   });
+});
 
-  it('leaves the shared email inbox to those following everything', async () => {
-    db.user_notification_prefs = [prefs(OWNER), prefs(AGENT, { push_scope: 'assigned' }), prefs(OTHER)];
-    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([OTHER, OWNER].sort());
+describe('"Only when I am mentioned" (push_scope mentions)', () => {
+  it('hears neither a customer nor a note in its own conversation, only a note that names it', async () => {
+    db.user_notification_prefs = [prefs(OWNER), prefs(AGENT, { push_scope: 'mentions' }), prefs(OTHER)];
+    expect(await who({ eventType: 'new_message', assignedTo: AGENT })).toEqual([]);
+    expect(await who({ eventType: 'internal_note', assignedTo: AGENT })).toEqual([]);
+    expect(await who({ eventType: 'internal_note', assignedTo: AGENT, mentionedUserIds: [AGENT] })).toEqual([AGENT]);
+  });
+});
+
+describe('the connected mailbox (an owner/admin section in every app)', () => {
+  beforeEach(withAdmin);
+
+  it('is told about to the owner and admins only, never the chat team', async () => {
+    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([ADMIN, OWNER].sort());
+  });
+
+  it('and of them only those following everything', async () => {
+    db.user_notification_prefs = [prefs(OWNER), prefs(ADMIN, { push_scope: 'assigned' }), prefs(OTHER)];
+    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([OWNER]);
   });
 });
 
@@ -186,7 +213,7 @@ describe('staff without an Inbox (shared/chatRoles.ts)', () => {
     expect(await who({ eventType: 'new_message' })).toEqual([AGENT, OTHER, OWNER].sort());
     expect(await who({ eventType: 'internal_note' })).toEqual([AGENT, OTHER, OWNER].sort());
     expect(await who({ eventType: 'handoff' })).toEqual([AGENT, OTHER, OWNER].sort());
-    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([AGENT, OTHER, OWNER].sort());
+    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([OWNER]);
     expect(await who({ eventType: 'assignment', assignedTo: STAFF, userIds: [STAFF] })).toEqual([]);
     expect(await who({ eventType: 'mention', mentionedUserIds: [STAFF] })).toEqual([]);
   });
@@ -200,7 +227,7 @@ describe('a database one migration behind', () => {
   it('still sends, with the switches it does not have treated as on', async () => {
     state.eventColumnsMissing = true;
     expect(await who(teamMessage(OTHER))).toEqual([OTHER]);
-    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([AGENT, OTHER, OWNER].sort());
+    expect(await who({ eventType: 'email_message', conversationId: null })).toEqual([OWNER]);
     expect(await who({ eventType: 'new_message' })).toEqual([AGENT, OTHER, OWNER].sort());
   });
 });

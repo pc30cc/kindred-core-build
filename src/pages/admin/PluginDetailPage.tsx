@@ -11,6 +11,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatusPill, type Tone } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -21,6 +22,7 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/hooks/use-toast';
 import { adminPluginsApi, type PluginRolloutStatus } from '@/lib/plugins-api';
+import { pluginName } from '@/lib/pluginName';
 import { ChannelsRuntimePanel } from '@/components/plugins/ChannelsRuntimePanel';
 import { ChannelsWorkerStatus } from '@/components/plugins/ChannelsWorkerStatus';
 import { PluginLogsTable } from '@/components/plugins/PluginLogsTable';
@@ -31,13 +33,22 @@ import { ArrowLeft, ArrowRight, Plug, ShieldCheck, Sparkles, Store, MessageSquar
 const ROLLOUT_OPTIONS: PluginRolloutStatus[] = ['hidden', 'coming_soon', 'beta', 'public'];
 const ROLLOUT_TONE: Record<PluginRolloutStatus, Tone> = { hidden: 'neutral', coming_soon: 'warning', beta: 'info', public: 'success' };
 
+type PluginPatch = Parameters<typeof adminPluginsApi.update>[1];
+type PluginPolicy = NonNullable<PluginPatch['policy']>;
+
+/** One section switched in the policy's map of them. */
+const withSection = (map: 'opencartSections' | 'whmcsSections', section: string, on: boolean) => (policy: PluginPolicy): PluginPolicy => ({
+  ...policy,
+  [map]: { ...(policy[map] as Record<string, boolean> | undefined), [section]: on },
+});
+
 export default function AdminPluginDetailPage() {
   const { t, dir } = useTranslation();
   const { pluginId = '' } = useParams();
   const qc = useQueryClient();
   const BackIcon = dir === 'rtl' ? ArrowRight : ArrowLeft;
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin', 'plugins'],
     queryFn: () => adminPluginsApi.list(),
   });
@@ -45,10 +56,19 @@ export default function AdminPluginDetailPage() {
   const item = useMemo(() => (data?.items ?? []).find((p) => p.id === pluginId) ?? null, [data, pluginId]);
 
   const update = useMutation({
-    mutationFn: (patch: Parameters<typeof adminPluginsApi.update>[1]) => adminPluginsApi.update(pluginId, patch),
+    // The policy is stored whole, so one switch of it is changed on the policy
+    // as it is now, not as this page last read it.
+    mutationFn: async (patch: PluginPatch | ((policy: PluginPolicy) => PluginPolicy)) => {
+      if (typeof patch !== 'function') return adminPluginsApi.update(pluginId, patch);
+      const { items } = await adminPluginsApi.list();
+      const stored = items.find((p) => p.id === pluginId);
+      if (!stored) throw new Error(t('plugins.error.unknown_plugin'));
+      return adminPluginsApi.update(pluginId, { policy: patch(stored.policy ?? {}) });
+    },
     onSuccess: () => {
       toast({ title: t('plugins.admin.saved') });
-      qc.invalidateQueries({ queryKey: ['admin', 'plugins'] });
+      // The switches stay disabled until the page shows what was saved.
+      return qc.invalidateQueries({ queryKey: ['admin', 'plugins'] });
     },
     onError: (err: unknown) =>
       toast({ variant: 'destructive', title: t('plugins.admin.saveFailed'), description: err instanceof Error ? err.message : undefined }),
@@ -61,6 +81,11 @@ export default function AdminPluginDetailPage() {
         <Skeleton className="h-72 rounded-xl" />
       </div>
     );
+  }
+
+  // Only a list that was read can say that a plugin is unknown.
+  if (isError && !data) {
+    return <div className="mx-auto w-full max-w-6xl p-4 md:p-6"><LoadFailed onRetry={() => void refetch()} /></div>;
   }
 
   if (!item) {
@@ -98,7 +123,7 @@ export default function AdminPluginDetailPage() {
 
       <AdminPageHeader
         icon={Plug}
-        title={<span className="capitalize">{item.id}</span>}
+        title={pluginName(t, item.id)}
         meta={
           <>
             <Badge variant="outline"><bdi>v{item.version}</bdi></Badge>
@@ -128,6 +153,7 @@ export default function AdminPluginDetailPage() {
               <div key={field} className="flex min-h-10 items-center justify-between gap-3">
                 <Label className="text-sm font-normal">{label}</Label>
                 <Switch
+                  aria-label={label}
                   checked={!!current}
                   disabled={update.isPending}
                   onCheckedChange={(v) => update.mutate({ [field]: v })}
@@ -167,10 +193,11 @@ export default function AdminPluginDetailPage() {
                   </p>
                 </div>
                 <Switch
+                  aria-label={t('plugins.admin.aiEnabled')}
                   checked={aiEnabled}
                   disabled={update.isPending}
                   onCheckedChange={(v) =>
-                    update.mutate({ policy: { ...(item.policy ?? {}), aiEnabled: v } })
+                    update.mutate((policy) => ({ ...policy, aiEnabled: v }))
                   }
                 />
               </div>
@@ -185,7 +212,7 @@ export default function AdminPluginDetailPage() {
                   return <div key={section} className="flex items-center justify-between gap-3">
                     <Label htmlFor={`opencart-${section}`}>{t(`plugins.opencart.permissions.${section}`)}</Label>
                     <Switch id={`opencart-${section}`} checked={sections[section] !== false} disabled={update.isPending}
-                      onCheckedChange={(value) => update.mutate({ policy: { ...(item.policy ?? {}), opencartSections: { ...sections, [section]: value } } })} />
+                      onCheckedChange={(value) => update.mutate(withSection('opencartSections', section, value))} />
                   </div>;
                 })}
               </section>
@@ -201,7 +228,7 @@ export default function AdminPluginDetailPage() {
                   <div><Label htmlFor="whmcs-auto-update">{t('plugins.whmcs.autoUpdate')}</Label>
                     <p className="mt-1 text-xs text-muted-foreground">{t('plugins.whmcs.autoUpdateHint')}</p></div>
                   <Switch id="whmcs-auto-update" checked={item.policy?.autoUpdateEnabled !== false} disabled={update.isPending}
-                    onCheckedChange={(value) => update.mutate({ policy: { ...(item.policy ?? {}), autoUpdateEnabled: value } })} />
+                    onCheckedChange={(value) => update.mutate((policy) => ({ ...policy, autoUpdateEnabled: value }))} />
                 </div>
                 {WHMCS_CONNECTION_PERMISSIONS.map((section) => {
                   const sections = (item.policy?.whmcsSections ?? {}) as Record<string, boolean>;
@@ -209,7 +236,7 @@ export default function AdminPluginDetailPage() {
                     <div key={section} className="flex items-center justify-between gap-3">
                       <Label htmlFor={`whmcs-${section}`}>{t(`plugins.whmcs.permissions.${section}` as TranslationKey)}</Label>
                       <Switch id={`whmcs-${section}`} checked={sections[section] !== false} disabled={update.isPending}
-                        onCheckedChange={(value) => update.mutate({ policy: { ...(item.policy ?? {}), whmcsSections: { ...sections, [section]: value } } })} />
+                        onCheckedChange={(value) => update.mutate(withSection('whmcsSections', section, value))} />
                     </div>
                   );
                 })}
@@ -225,10 +252,11 @@ export default function AdminPluginDetailPage() {
                   </p>
                 </div>
                 <Switch
+                  aria-label={t('plugins.admin.menuEventsVisible')}
                   checked={menuEventsVisible}
                   disabled={update.isPending}
                   onCheckedChange={(v) =>
-                    update.mutate({ policy: { ...(item.policy ?? {}), menuEventsVisible: v } })
+                    update.mutate((policy) => ({ ...policy, menuEventsVisible: v }))
                   }
                 />
               </div>

@@ -24,6 +24,7 @@ import { billingMailKey, sendBillingEmail } from './notify.js';
 import { rpc } from './plans.js';
 import { activePacks, creditToWallet, currencyExponent, packLabel, walletToMinor, type AiPack } from '../../../../shared/aiPacks.js';
 import { workspaceConversationBasis } from '../../ai/conversationPricing.js';
+import { enqueueKnowledgeBaseCatchup } from '../../ai-agent/knowledgeIndex/kbEvents.js';
 
 export type AiSectionReason = null | 'mode' | 'no_packs' | 'no_rate';
 
@@ -110,7 +111,8 @@ interface LotRow {
   expires_at: string | null;
 }
 
-async function walletOf(config: ServerConfig, workspaceId: string, now = Date.now()) {
+/** The AI wallet as the billing page shows it: what can be spent now, and its parts. */
+export async function walletOf(config: ServerConfig, workspaceId: string, now = Date.now()) {
   const { data, error } = await getServiceClient(config)
     .from('workspace_ai_balance_lots')
     .select('source_type, remaining_amount, reserved_amount, expires_at')
@@ -264,11 +266,13 @@ function unnamedPack(locale: string): string {
 
 /**
  * After a pack was bought (from the balance, or by a settled payment): the
+ * knowledge texts that waited for credit are embedded now, and the
  * billing_ai_pack_purchased mail. {pack_name} is the pack's label in the
  * mail's language, else a generic pack name; {ai_balance} is empty without a rate.
  * Never throws: the pack is already in the wallet.
  */
 export async function afterAiPack(config: ServerConfig, workspaceId: string, result: AiPackResult): Promise<void> {
+  await enqueueKnowledgeBaseCatchup(config, workspaceId);
   try {
     const currency = String(result.currency ?? '') || (await readAccount(config, workspaceId))?.currency || (await getBillingRegion(config)).currency;
     const [label, section] = await Promise.all([

@@ -4,22 +4,22 @@
  * The LiveKit room is owned by OperatorCallProvider. This component only
  * renders controls/stages from the provider and switches presentation modes;
  * it never starts a second room and never disconnects on navigation.
+ *
+ * It shows calls offered from a chat. Only the call center's own calls can be
+ * transferred (shared/callCenter/entrySources.ts), so it has no transfer.
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2, Minimize2, PanelRightOpen, Loader2, GripHorizontal, Signal, UserMinus, Settings2, ArrowRightLeft, SwitchCamera } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { useNavigate, useParams } from 'react-router-dom';
+import { Mic, MicOff, Video, VideoOff, PhoneOff, Maximize2, Minimize2, PanelRightOpen, Loader2, GripHorizontal, Signal, UserMinus, Settings2, SwitchCamera, X, Phone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import type { CallVideoQuality } from '@/hooks/useLiveKitCall';
+import { callLayer } from './callLayer';
 import { useOperatorCall } from './OperatorCallContext';
 import { VideoCallStage, AudioCallStage, LocalVideoPiP } from './CallStage';
 import { useTranslation } from '@/i18n';
-import { useCallCenterAgentPresence, useTransferCall } from '@/hooks/useCallCenter';
-import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
-import { useAuth } from '@/features/auth/AuthContext';
-import { toast } from '@/hooks/use-toast';
 
 const EXPANDED_W = 860;
 const EXPANDED_H = 560;
@@ -28,55 +28,19 @@ const EXPANDED_PORTRAIT_W = 380;
 const EXPANDED_PORTRAIT_H = 640;
 
 export function FloatingOperatorCallWindow() {
-  const { surface, live, floatingMode, setFloatingMode, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
+  const { surface, waitingForVisitor, live, loading, floatingMode, setFloatingMode, dockVisible, cancelInvite, hangup, closeTerminal, lastEnded, videoQuality, setVideoQuality } = useOperatorCall();
   const i18n = useTranslation();
-  const { user } = useAuth();
-  const workspaceId = surface.workspaceId || null;
-  const callId = surface.invitation?.call_session_id || null;
-  const presence = useCallCenterAgentPresence(workspaceId);
-  const members = useWorkspaceMembers(workspaceId || undefined);
-  const transferMut = useTransferCall(workspaceId || undefined);
-  const [transferOpen, setTransferOpen] = useState(false);
-  const availableTargets = useMemo(() => {
-    const rows = presence.data?.presence || [];
-    const memberMap = new Map((members.data || []).map((m) => [m.user_id, m]));
-    return rows
-      .filter((p) => p.user_id !== user?.id)
-      .filter((p) => p.status === 'available')
-      .map((p) => ({
-        user_id: p.user_id,
-        name: memberMap.get(p.user_id)?.full_name || memberMap.get(p.user_id)?.email || p.user_id.slice(0, 8),
-        status: p.status,
-      }));
-  }, [presence.data, members.data, user?.id]);
-  const safeT = (key: string, fallback: string): string => {
-    const value = (i18n.t as unknown as (k: string) => string)(key);
+  const safeT = (key: string, fallback: string, vars?: Record<string, string>): string => {
+    const value = (i18n.t as unknown as (k: string, v?: Record<string, string>) => string)(key, vars);
     return value && value !== key ? value : fallback;
-  };
-  const doTransfer = async (agentId: string) => {
-    if (!callId || !workspaceId) return;
-    try {
-      await transferMut.mutateAsync({ callId, payload: { to_agent_id: agentId, reason: 'operator_transfer' } });
-      setTransferOpen(false);
-      toast({
-        title: safeT('inbox.callSurface.transferSuccess', 'Call transferred'),
-        description: safeT('inbox.callSurface.transferSuccessDesc', 'Routing to the selected operator…'),
-      });
-    } catch (e: unknown) {
-      const message = (e as { message?: unknown } | null | undefined)?.message;
-      toast({
-        title: safeT('inbox.callSurface.transferFailed', 'Transfer failed'),
-        description: String(message || e),
-        variant: 'destructive',
-      });
-    }
   };
   const isVideo = surface.channel === 'video';
   const navigate = useNavigate();
-  const location = useLocation();
   const { slug } = useParams<{ slug: string }>();
-  const isInboxRoute = /\/inbox\/?$/.test(location.pathname);
-  const effectiveMode = floatingMode === 'docked' && !isInboxRoute ? 'expanded' : floatingMode;
+  // Docked only while the call's own conversation shows it (its card is on
+  // screen): on another page, in another conversation or with the details
+  // panel closed the call goes on here, with its sound and its controls.
+  const effectiveMode = floatingMode === 'docked' && !dockVisible ? 'expanded' : floatingMode;
   // Keep the window visible briefly during the 'remote_ended' terminal
   // state so the operator gets a clear "Visitor ended the call" message
   // instead of the floating window vanishing into thin air.
@@ -117,7 +81,7 @@ export function FloatingOperatorCallWindow() {
     };
   }, [effectiveMode]);
 
-  const hasRemoteVideo = live.remote.some((r) => !!r.videoTrack);
+  const hasRemoteVideo = live.remote.some((r) => !!r.videoTrack && r.devices?.cam !== 'off');
   // Detect remote orientation from the first published remote video track
   // so we can resize/restyle the whole floating window to match — no more
   // black bars next to a portrait phone stream.
@@ -164,6 +128,7 @@ export function FloatingOperatorCallWindow() {
     isRemoteEndedTerminal ? safeT('inbox.callSurface.callEnded', 'Call ended') :
     live.state === 'connecting' ? safeT('inbox.callSurface.statusConnecting', 'Connecting') :
     live.state === 'reconnecting' ? safeT('inbox.callSurface.statusReconnecting', 'Reconnecting') :
+    waitingForVisitor ? safeT('inbox.callInvite.waitingForVisitor', 'Waiting for visitor to join…') :
     isVideo && surface.phase === 'connected' && !hasRemoteVideo ? safeT('inbox.callSurface.cameraOffStatus', 'Camera off') :
     live.state === 'connected' ? safeT('inbox.callSurface.statusLive', 'Live') :
     live.state === 'failed' ? safeT('inbox.callSurface.statusFailed', 'Connection failed') :
@@ -172,6 +137,7 @@ export function FloatingOperatorCallWindow() {
 
   const statusTone =
     isRemoteEndedTerminal ? 'bg-muted/70 text-muted-foreground border-border' :
+    waitingForVisitor ? 'bg-warning/20 text-warning border-warning/40' :
     live.state === 'connected' ? 'bg-success/20 text-success border-success/40' :
     live.state === 'reconnecting' || live.state === 'connecting' ? 'bg-warning/20 text-warning border-warning/40' :
     live.state === 'failed' ? 'bg-destructive/20 text-destructive border-destructive/40' :
@@ -199,21 +165,59 @@ export function FloatingOperatorCallWindow() {
   };
 
   const dockToInbox = () => {
-    if (slug && !isInboxRoute) navigate(`/${slug}/inbox`);
+    // The card is where the call's conversation is open.
+    if (slug && surface.conversationId && !dockVisible) {
+      navigate(`/${slug}/inbox?c=${encodeURIComponent(surface.conversationId)}`);
+    }
     setFloatingMode('docked');
   };
 
-  if (!showWindow) return null;
+  if (!showWindow) {
+    // An invitation being waited for (it rings and the microphone is open),
+    // or how it ended, while its conversation's card does not show it.
+    const waiting = surface.phase === 'waiting';
+    if ((dockVisible && floatingMode === 'docked') || (!waiting && surface.phase !== 'terminal')) return null;
+    const ChannelIcon = isVideo ? Video : Phone;
+    const text = waiting
+      ? (surface.contactName
+          ? safeT('inbox.callInvite.waitingFor', `Waiting for ${surface.contactName} to join…`, { name: surface.contactName })
+          : safeT('inbox.callInvite.waitingForVisitor', 'Waiting for visitor to join…'))
+      : surface.terminalStatus === 'expired' ? safeT('inbox.callSurface.terminalExpired', 'The visitor did not join in time.')
+      : surface.terminalStatus === 'declined' ? safeT('inbox.callSurface.terminalDeclined', 'The visitor declined the call.')
+      : surface.terminalStatus === 'cancelled' ? safeT('inbox.callSurface.terminalCancelled', 'Invitation cancelled.')
+      : safeT('inbox.callSurface.terminalFailed', 'Could not connect.');
+    return createPortal(
+      <div
+        role="status"
+        data-call-surface=""
+        className="fixed bottom-4 end-4 z-20 flex max-w-[min(92vw,390px)] items-center gap-2 rounded-full border border-border bg-card/95 py-2 pe-2 ps-4 text-foreground shadow-elevated ring-1 ring-foreground/10 backdrop-blur-xl max-md:bottom-20"
+      >
+        <ChannelIcon className={cn('h-4 w-4 shrink-0 text-warning', waiting && 'animate-pulse')} aria-hidden="true" />
+        <span className="min-w-0 truncate text-[13px] font-semibold">{text}</span>
+        {waiting && (
+          <>
+            <Button size="sm" variant="ghost" className="h-8 w-8 shrink-0 rounded-full p-0" onClick={stop(dockToInbox)} aria-label={safeT('inbox.callSurface.returnInbox', 'Return to inbox')} title={safeT('inbox.callSurface.returnInbox', 'Return to inbox')}>
+              <PanelRightOpen className="h-4 w-4" />
+            </Button>
+            <Button size="sm" variant="ghost" className="h-8 w-8 shrink-0 rounded-full p-0 text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={loading} onClick={stop(cancelInvite)} aria-label={safeT('inbox.callSurface.cancel', 'Cancel invitation')} title={safeT('inbox.callSurface.cancel', 'Cancel invitation')}>
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <X className="h-4 w-4" />}
+            </Button>
+          </>
+        )}
+      </div>,
+      callLayer(),
+    );
+  }
 
   const isMinimized = effectiveMode === 'minimized';
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-label={safeT('inbox.callSurface.callDuration', 'Active call')}
       data-call-surface=""
       className={cn(
-        'fixed z-[70] flex overflow-hidden border border-border bg-card shadow-elevated ring-1 ring-foreground/10',
+        'fixed z-20 flex overflow-hidden border border-border bg-card shadow-elevated ring-1 ring-foreground/10',
         isMinimized
           ? 'bottom-4 right-4 h-16 w-[min(92vw,390px)] flex-row items-center gap-3 rounded-full bg-card/95 px-3 py-2 backdrop-blur-xl'
           : isPortraitStage
@@ -232,7 +236,7 @@ export function FloatingOperatorCallWindow() {
       >
         <div className="flex min-w-0 items-center gap-3">
           {!isMinimized && <GripHorizontal className="h-4 w-4 shrink-0 text-call-stage-foreground/55" aria-hidden="true" />}
-          {isMinimized && <span className={cn('h-3 w-3 shrink-0 rounded-full ring-4 ring-success/10', live.state === 'connected' ? 'bg-success animate-pulse' : 'bg-warning')} aria-hidden="true" />}
+          {isMinimized && <span className={cn('h-3 w-3 shrink-0 rounded-full ring-4 ring-success/10', live.state === 'connected' && !waitingForVisitor ? 'bg-success animate-pulse' : 'bg-warning')} aria-hidden="true" />}
           <div className="min-w-0">
             <div className={cn('truncate font-semibold drop-shadow-sm', isMinimized ? 'text-[13px]' : 'text-sm')}>{title}{isMinimized ? ` · ${status}` : ''}</div>
             <div className={cn('mt-1 flex items-center gap-2', isMinimized && 'hidden')}>
@@ -347,7 +351,7 @@ export function FloatingOperatorCallWindow() {
                 <Settings2 className="h-4 w-4" />
                 <span className="text-[12px] font-bold uppercase">{videoQuality}</span>
               </SelectTrigger>
-              <SelectContent align="end">
+              <SelectContent align="end" container={callLayer()}>
                 <SelectItem value="auto">{safeT('inbox.callSurface.qualityAuto', 'Auto')}</SelectItem>
                 <SelectItem value="low">{safeT('inbox.callSurface.qualityLow', 'Low (360p)')}</SelectItem>
                 <SelectItem value="medium">{safeT('inbox.callSurface.qualityMedium', 'Medium (540p)')}</SelectItem>
@@ -356,42 +360,13 @@ export function FloatingOperatorCallWindow() {
               </SelectContent>
             </Select>
           )}
-          {!isRemoteEndedTerminal && surface.phase === 'connected' && callId && (
-            <Popover open={transferOpen} onOpenChange={setTransferOpen}>
-              <PopoverTrigger asChild>
-                <Button size="sm" variant="outline" className="h-12 w-12 rounded-full border-call-stage-foreground/20 bg-card/75 p-0 text-foreground shadow-elevated backdrop-blur-xl hover:bg-card" aria-label={safeT('inbox.callSurface.transferCall', 'Transfer call')} title={safeT('inbox.callSurface.transferCall', 'Transfer call')}>
-                  <ArrowRightLeft className="h-5 w-5" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-72 p-2">
-                <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">{safeT('inbox.callSurface.transferTo', 'Transfer to')}</div>
-                {availableTargets.length === 0 ? (
-                  <div className="px-2 py-3 text-sm text-muted-foreground">{safeT('inbox.callSurface.noAvailableOperators', 'No operator is available right now')}</div>
-                ) : (
-                  <div className="flex max-h-64 flex-col gap-1 overflow-auto py-1">
-                    {availableTargets.map((t) => (
-                      <button
-                        key={t.user_id}
-                        type="button"
-                        onClick={() => void doTransfer(t.user_id)}
-                        disabled={transferMut.isPending}
-                        className="flex items-center justify-between gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-muted disabled:opacity-50"
-                      >
-                        <span className="truncate font-medium">{t.name}</span>
-                        <span className="text-[10px] font-bold uppercase text-success">{safeT('inbox.callSurface.operatorAvailable', 'Available')}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </PopoverContent>
-            </Popover>
-          )}
           <Button size="sm" variant="default" className="h-12 rounded-full bg-destructive px-6 text-destructive-foreground shadow-elevated hover:bg-destructive/90" onClick={stop(isRemoteEndedTerminal ? closeTerminal : hangup)} aria-label={isRemoteEndedTerminal ? safeT('inbox.callSurface.close', 'Close') : safeT('inbox.callSurface.hangup', 'End call')} title={isRemoteEndedTerminal ? safeT('inbox.callSurface.close', 'Close') : safeT('inbox.callSurface.hangup', 'End call')}>
             <PhoneOff className="h-5 w-5" />
             <span className="text-[13px] font-bold">{isRemoteEndedTerminal ? safeT('inbox.callSurface.close', 'Close') : safeT('inbox.callSurface.hangup', 'End')}</span>
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    callLayer(),
   );
 }

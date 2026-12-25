@@ -4,6 +4,7 @@
  * Architecture
  *   - GET /api/availability  → { prefs, status }
  *   - PATCH /api/availability → autosaves on every toggle/edit
+ *     (useAvailabilityDraft: in order, put back when refused)
  *   - The server computes `status` (online/offline + reason) with the
  *     resolver the widget and chat routing read, so the "You are currently
  *     seen as: …" banner says what visitors see.
@@ -16,14 +17,12 @@
  *   - Tokens only — no hardcoded colors.
  */
 
-import { useEffect, useMemo, useState } from 'react';
 import { useTranslation, useI18n } from '@/i18n';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
+import { dayProblem, useAvailabilityDraft } from '@/hooks/useAvailabilityDraft';
 import {
   fetchAvailability,
-  updateAvailability,
-  type AvailabilityPrefs,
-  type AvailabilityResponse,
+  type AvailabilityDay,
   type DayKey,
   type AvailabilityInterval,
 } from '@/lib/availability-api';
@@ -31,15 +30,11 @@ import { Card } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { toast } from '@/hooks/use-toast';
+import { TimeZoneSelect } from '@/components/common/TimeZoneSelect';
+import { timeZoneOffset, timeZoneSelectLabels } from '@/lib/timeZones';
 import { cn } from '@/lib/utils';
+import { weekOrder } from '@/lib/weekOrder';
+import { intervalsProblem } from './businessHoursProblems';
 import {
   CheckCircle2,
   Loader2,
@@ -50,63 +45,10 @@ import {
   AlertCircle,
 } from 'lucide-react';
 
-const DAY_KEYS: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-
 const DAY_LABELS_DEFAULT: Record<DayKey, string> = {
   mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu',
   fri: 'Fri', sat: 'Sat', sun: 'Sun',
 };
-
-const TIMEZONES = [
-  'UTC',
-  'Europe/Istanbul',
-  'Europe/London',
-  'Europe/Berlin',
-  'Europe/Paris',
-  'Europe/Madrid',
-  'Europe/Amsterdam',
-  'America/New_York',
-  'America/Chicago',
-  'America/Denver',
-  'America/Los_Angeles',
-  'America/Sao_Paulo',
-  'Asia/Tehran',
-  'Asia/Dubai',
-  'Asia/Riyadh',
-  'Asia/Karachi',
-  'Asia/Kolkata',
-  'Asia/Singapore',
-  'Asia/Shanghai',
-  'Asia/Tokyo',
-  'Asia/Seoul',
-  'Australia/Sydney',
-  'Pacific/Auckland',
-];
-
-function tzLabel(tz: string, locale: string): string {
-  try {
-    const parts = new Intl.DateTimeFormat(locale, { timeZone: tz, timeZoneName: 'long' })
-      .formatToParts(new Date());
-    const name = parts.find((p) => p.type === 'timeZoneName')?.value;
-    if (name && name !== tz) return name;
-  } catch {
-    /* ignore */
-  }
-  return tz;
-}
-
-function formatTzOffset(tz: string): string {
-  try {
-    const fmt = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
-      timeZoneName: 'shortOffset',
-    });
-    const part = fmt.formatToParts(new Date()).find((p) => p.type === 'timeZoneName');
-    return part?.value?.replace('GMT', 'UTC') || 'UTC';
-  } catch {
-    return 'UTC';
-  }
-}
 
 interface DayChipProps {
   day: DayKey;
@@ -234,80 +176,25 @@ export function PersonalAvailabilityPanel() {
   const { t } = useTranslation();
   const { locale, dir } = useI18n();
   const rtl = dir === 'rtl';
-  const qc = useQueryClient();
   const num = (n: number) => new Intl.NumberFormat(locale).format(n);
 
-  const { data, isLoading, isError, error } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: ['availability', locale],
     queryFn: () => fetchAvailability(locale),
   });
+  const { prefs, setSetting, setDay, saving, failed, savedOnce } = useAvailabilityDraft(data?.prefs, locale);
 
-  const [prefs, setPrefs] = useState<AvailabilityPrefs | null>(null);
-  useEffect(() => {
-    if (data?.prefs) setPrefs(data.prefs);
-  }, [data?.prefs]);
-
-  const [savingKey, setSavingKey] = useState<string | null>(null);
-
-  const mutation = useMutation({
-    mutationFn: updateAvailability,
-    onSuccess: (resp: AvailabilityResponse) => {
-      qc.setQueryData(['availability', locale], resp);
-      setPrefs(resp.prefs);
-      setSavingKey(null);
-      // Invalidate workspace-wide team presence so the dot in Team
-      // page / inbox flips immediately for the rest of the team too.
-      qc.invalidateQueries({ queryKey: ['team-presence'] });
-    },
-    onError: (err: Error) => {
-      setSavingKey(null);
-      toast({
-        title: t('availabilityPage.saveError'),
-        description: err.message,
-        variant: 'destructive',
-      });
-    },
-  });
-
-  const update = (
-    key: keyof AvailabilityPrefs,
-    value: AvailabilityPrefs[keyof AvailabilityPrefs],
-  ) => {
-    if (!prefs) return;
-    setPrefs({ ...prefs, [key]: value } as AvailabilityPrefs);
-    setSavingKey(String(key));
-    mutation.mutate({ [key]: value } as Partial<AvailabilityPrefs>);
-  };
-
-  const updateDay = (day: DayKey, patch: Partial<AvailabilityPrefs['weekly_schedule'][DayKey]>) => {
-    if (!prefs) return;
-    const next = {
-      ...prefs.weekly_schedule,
-      [day]: { ...prefs.weekly_schedule[day], ...patch },
-    };
-    setPrefs({ ...prefs, weekly_schedule: next });
-    setSavingKey(`day:${day}`);
-    mutation.mutate({ weekly_schedule: { [day]: next[day] } } as Partial<AvailabilityPrefs>);
-  };
-
-  const headerStatus = useMemo(() => {
-    if (mutation.isPending || savingKey) {
+  if (!prefs) {
+    if (isError) {
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 py-1 text-[11.5px] font-medium text-muted-foreground">
-          <Loader2 className="h-3 w-3 animate-spin" />
-          {t('account.saving')}
-        </span>
+        <Card className="flex flex-col items-center gap-3 border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive" role="alert">
+          {t('availabilityPage.loadError')}
+          <Button type="button" variant="outline" size="sm" className="text-foreground" onClick={() => void refetch()}>
+            {t('widgetPage.loadFailed.retry')}
+          </Button>
+        </Card>
       );
     }
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11.5px] font-medium text-emerald-600 dark:text-emerald-400">
-        <CheckCircle2 className="h-3 w-3" />
-        {t('account.autoSaved')}
-      </span>
-    );
-  }, [mutation.isPending, savingKey, t]);
-
-  if (isLoading || !prefs) {
     return (
       <div className="flex min-h-[400px] items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -315,18 +202,15 @@ export function PersonalAvailabilityPanel() {
     );
   }
 
-  if (isError) {
-    return (
-      <Card className="border-destructive/30 bg-destructive/5 p-6 text-sm text-destructive">
-        {(error as Error)?.message || (t('availabilityPage.loadError'))}
-      </Card>
-    );
-  }
+  const updateDay = (day: DayKey, patch: Partial<AvailabilityDay>, delay?: number) =>
+    setDay(day, { ...prefs.weekly_schedule[day], ...patch }, delay);
+
+  const days = weekOrder(locale);
+  const saveState = saving ? 'saving' : failed || days.some((d) => dayProblem(prefs.weekly_schedule[d])) ? 'error' : savedOnce ? 'saved' : 'idle';
 
   const status = data?.status;
   const scheduleLocked = prefs.force_offline;
   const intervalsLocked = scheduleLocked || !prefs.schedule_enabled;
-
   return (
     <div className="space-y-5" dir={dir}>
       {/* Section header */}
@@ -339,7 +223,21 @@ export function PersonalAvailabilityPanel() {
             {t('availabilityPage.subtitle')}
           </p>
         </div>
-        {headerStatus}
+        <span
+          role="status"
+          data-save-status={saveState}
+          className={cn(
+            'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium',
+            (saveState === 'saving' || saveState === 'idle') && 'border-border bg-muted/40 text-muted-foreground',
+            saveState === 'error' && 'border-destructive/30 bg-destructive/10 text-destructive',
+            saveState === 'saved' && 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+          )}
+        >
+          {saveState === 'saving' && (<><Loader2 className="h-3 w-3 animate-spin" />{t('account.saving')}</>)}
+          {saveState === 'error' && (<><AlertCircle className="h-3 w-3" />{t('widgetPage.save.failed')}</>)}
+          {saveState === 'idle' && t('account.savesItself')}
+          {saveState === 'saved' && (<><CheckCircle2 className="h-3 w-3" />{t('account.autoSaved')}</>)}
+        </span>
       </div>
 
       {/* Live status banner */}
@@ -409,7 +307,7 @@ export function PersonalAvailabilityPanel() {
             label={t('availabilityPage.forceOffline')}
             description={t('availabilityPage.forceOfflineDesc')}
             checked={prefs.force_offline}
-            onChange={(v) => update('force_offline', v)}
+            onChange={(v) => setSetting('force_offline', v)}
           />
           {/* available_when_using_app: off = invisible (customerAvailability.ts),
               whatever the schedule; the label says that. */}
@@ -418,14 +316,14 @@ export function PersonalAvailabilityPanel() {
             description={t('availabilityPage.availableWhenUsingAppDesc')}
             checked={prefs.available_when_using_app}
             disabled={prefs.force_offline}
-            onChange={(v) => update('available_when_using_app', v)}
+            onChange={(v) => setSetting('available_when_using_app', v)}
           />
           <ToggleRow
             label={t('availabilityPage.scheduleEnabled')}
             description={t('availabilityPage.scheduleEnabledDesc')}
             checked={prefs.schedule_enabled}
             disabled={prefs.force_offline}
-            onChange={(v) => update('schedule_enabled', v)}
+            onChange={(v) => setSetting('schedule_enabled', v)}
           />
         </div>
       </Card>
@@ -435,19 +333,23 @@ export function PersonalAvailabilityPanel() {
         <SectionHeader
           icon={Clock}
           title={t('availabilityPage.days')}
-          hint={`${num(DAY_KEYS.filter((d) => prefs.weekly_schedule[d]?.enabled).length)}/${num(7)}`}
+          hint={`${num(days.filter((d) => prefs.weekly_schedule[d]?.enabled).length)}/${num(7)}`}
         />
         <div className="mt-4 flex flex-wrap items-center gap-2">
-          {DAY_KEYS.map((day) => (
+          {days.map((day) => (
             <DayChip
               key={day}
               day={day}
               label={(t(`availabilityPage.dayShort.${day}` as Parameters<typeof t>[0])) || DAY_LABELS_DEFAULT[day]}
               active={!!prefs.weekly_schedule[day]?.enabled}
               disabled={scheduleLocked}
-              onToggle={() =>
-                updateDay(day, { enabled: !prefs.weekly_schedule[day]?.enabled })
-              }
+              onToggle={() => {
+                const cfg = prefs.weekly_schedule[day];
+                // Turned off, a day keeps no half-typed time: its hours cannot be edited then.
+                updateDay(day, cfg?.enabled
+                  ? { enabled: false, intervals: cfg.intervals.filter((it) => intervalsProblem([it]) !== 'invalidTime') }
+                  : { enabled: true });
+              }}
             />
           ))}
         </div>
@@ -458,25 +360,16 @@ export function PersonalAvailabilityPanel() {
         <SectionHeader
           icon={Globe2}
           title={t('availabilityPage.timezone')}
-          hint={String(t('availabilityPage.timezoneHint')).replace('{offset}', formatTzOffset(prefs.timezone))}
+          hint={String(t('availabilityPage.timezoneHint')).replace('{offset}', timeZoneOffset(prefs.timezone))}
         />
         <div className="mt-4 max-w-sm">
-          <Select
+          <TimeZoneSelect
             value={prefs.timezone}
+            onChange={(zone) => setSetting('timezone', zone)}
+            locale={locale}
+            labels={timeZoneSelectLabels(t)}
             disabled={scheduleLocked}
-            onValueChange={(v) => update('timezone', v)}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {TIMEZONES.map((tz) => (
-                <SelectItem key={tz} value={tz}>
-                  {tzLabel(tz, locale)} <span dir="ltr">({formatTzOffset(tz)})</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
         </div>
       </Card>
 
@@ -488,10 +381,11 @@ export function PersonalAvailabilityPanel() {
           hint={t('availabilityPage.hoursHint')}
         />
         <div className="mt-4 space-y-3">
-          {DAY_KEYS.map((day) => {
+          {days.map((day) => {
             const cfg = prefs.weekly_schedule[day];
             const active = !!cfg?.enabled;
             const dayLocked = intervalsLocked || !active;
+            const problem = dayProblem(cfg);
             return (
               <div
                 key={day}
@@ -541,7 +435,8 @@ export function PersonalAvailabilityPanel() {
                         onChange={(next) => {
                           const list = cfg.intervals.slice();
                           list[idx] = next;
-                          updateDay(day, { intervals: list });
+                          // A time is typed in parts: saved once it settles.
+                          updateDay(day, { intervals: list }, 500);
                         }}
                         onRemove={() => {
                           const list = cfg.intervals.slice();
@@ -551,6 +446,9 @@ export function PersonalAvailabilityPanel() {
                       />
                     ))}
                   </div>
+                )}
+                {problem && (
+                  <p className="mt-2 text-xs text-destructive" role="alert">{t(`widgetPage.availability.${problem}`)}</p>
                 )}
               </div>
             );

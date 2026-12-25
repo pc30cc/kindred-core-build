@@ -22,11 +22,12 @@
  * existing role/permission system.
  */
 import { useMemo, useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
 import { InvitationManagement } from '@/features/invitations/InvitationManagement';
 import { toast } from '@/lib/toast';
+import { SettingsRequestError, settingsErrorMessage } from '@/lib/settingsErrors';
 import {
   Building2, Plus, Trash2, Users, MessageSquare, Phone, Video,
   Loader2, UserPlus, Crown,
@@ -35,8 +36,10 @@ import {
 
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { SeatLockedBadge, SeatLockedSummary } from '@/components/members/SeatLocked';
+import { MemberActionConfirm, type MemberAction } from '@/components/members/MemberActionConfirm';
 import { isSeatLocked, type SeatLockable } from '@/hooks/useOwnSeat';
 import { useAuth } from '@/features/auth/AuthContext';
+import { ReadPending } from '@/components/common/ReadPending';
 import { useTranslation } from '@/i18n';
 import { useTeamPresence, presenceMap } from '@/hooks/useTeamPresence';
 import { PhoneCall } from 'lucide-react';
@@ -76,8 +79,8 @@ async function teamApi<T>(path: string, options?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `API error: ${res.status}`);
+    const body = await res.json().catch(() => null);
+    throw new SettingsRequestError(body?.error || `HTTP ${res.status}`, res.status);
   }
   return res.json();
 }
@@ -121,6 +124,19 @@ interface WorkspaceMemberRow extends SeatLockable {
  */
 const isCustomerFacingRole = isRoutableChatRole;
 
+/**
+ * Reads again everything that shows departments or who is in them. The member
+ * lines take their departments from the member list, not from the departments.
+ */
+function invalidateDepartments(qc: QueryClient, wsId: string | undefined) {
+  for (const key of [
+    'workspace-departments', 'ws-departments-list', 'ws-members', 'workspace-members',
+    'department-members', 'ws-department-member-assignments',
+  ]) {
+    qc.invalidateQueries({ queryKey: [key, wsId] });
+  }
+}
+
 export default function TeamDepartmentsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
@@ -131,36 +147,36 @@ export default function TeamDepartmentsPage() {
   const requestIds = useRequestIdBook();
 
   /* ─── Departments ─── */
-  const { data: departments = [], isLoading: loadingDepts } = useQuery({
+  const departmentList = useQuery({
     queryKey: ['workspace-departments', wsId],
     queryFn: () => listDepartments(wsId!),
     enabled: !!wsId,
   });
+  const departments = departmentList.data ?? [];
 
   const [showCreateDept, setShowCreateDept] = useState(false);
   const [editingDept, setEditingDept] = useState<Department | null>(null);
   const [membersFor, setMembersFor] = useState<Department | null>(null);
 
-  const invalidateDepts = () => {
-    qc.invalidateQueries({ queryKey: ['workspace-departments', wsId] });
-    qc.invalidateQueries({ queryKey: ['ws-departments-overview', wsId] });
-  };
+  const invalidateDepts = () => invalidateDepartments(qc, wsId);
 
   const toggleEnabled = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       updateDepartment(wsId!, id, { enabled }),
     onSuccess: invalidateDepts,
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
   });
 
   const removeDept = useMutation({
     mutationFn: (id: string) => deleteDepartment(wsId!, id),
     onSuccess: () => { toast.success(t('teamDept.toastDeptDeleted')); invalidateDepts(); },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(t(e.message === 'department_in_pending_invitation'
+      ? 'teamDept.toastDeptInvited'
+      : 'teamDept.toastDeptDeleteFailed')),
   });
 
   /* ─── Members (customer-facing only) ─── */
-  const { data: allMembers = [], isLoading: loadingMembers } = useQuery({
+  const memberList = useQuery({
     queryKey: ['ws-members', wsId],
     queryFn: async () => {
       const { members } = await teamApi<{ members: WorkspaceMemberRow[] }>(`/api/workspace-members?workspaceId=${wsId}`);
@@ -168,6 +184,8 @@ export default function TeamDepartmentsPage() {
     },
     enabled: !!wsId,
   });
+
+  const allMembers = useMemo(() => memberList.data ?? [], [memberList.data]);
 
   const customerMembers = useMemo(
     () => allMembers.filter((m) => isCustomerFacingRole(m.role)),
@@ -186,7 +204,8 @@ export default function TeamDepartmentsPage() {
   /* ─── Chat routing: the workspace default maximum, the mode, the platform's rules ─── */
   const { data: widgetSettings } = useWidgetSettings(wsId);
   const { data: routingPolicy } = useChatRoutingPolicy(wsId);
-  const defaultMaxChats = widgetSettings?.default_max_concurrent_chats ?? DEFAULT_CHAT_CAPACITY;
+  // Null while the workspace's settings are not read: no number is told then.
+  const defaultMaxChats = widgetSettings === undefined ? null : widgetSettings?.default_max_concurrent_chats ?? DEFAULT_CHAT_CAPACITY;
   const onChatRoutingSaved = (row: MemberChatRoutingRow) => {
     qc.setQueryData<WorkspaceMemberRow[]>(['ws-members', wsId], (rows) =>
       rows?.map((r) => (r.id === row.id
@@ -239,7 +258,7 @@ export default function TeamDepartmentsPage() {
           qc.invalidateQueries({ queryKey: ['call-center'] });
           toast.success(t(enabled ? 'teamDept.ccMasterOn' : 'teamDept.ccMasterOff'));
         },
-        onError: (e: Error) => toast.error(e.message),
+        onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
       },
     );
   };
@@ -247,6 +266,9 @@ export default function TeamDepartmentsPage() {
 
   /* ─── Member actions ─── */
   const [editDeptsFor, setEditDeptsFor] = useState<{ userId: string; name: string } | null>(null);
+
+  // Suspending and removing ask first; lifting a suspension does not.
+  const [asking, setAsking] = useState<MemberAction | null>(null);
 
   const setBan = useMutation({
     mutationFn: async ({ memberId, suspended }: { memberId: string; suspended: boolean }) => {
@@ -259,7 +281,7 @@ export default function TeamDepartmentsPage() {
       toast.success(t(v.suspended ? 'memberBan.toastBanned' : 'memberBan.toastUnbanned'));
       qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
   });
 
   const removeMember = useMutation({
@@ -274,9 +296,10 @@ export default function TeamDepartmentsPage() {
     onSettled: (_d, _e, memberId) => requestIds.reset(`offboard:${wsId}:${memberId}`),
     onSuccess: () => {
       toast.success(t('teamDept.toastMemberRemoved'));
-      qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
+      // The department dialogs' people too.
+      invalidateDepts();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
   });
 
   if (!workspace) {
@@ -327,8 +350,8 @@ export default function TeamDepartmentsPage() {
         </div>
 
         <Card className="p-0 overflow-hidden border-border/60">
-          {loadingDepts ? (
-            <div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>
+          {!departmentList.data ? (
+            <ReadPending query={departmentList} skeleton={<div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>} />
           ) : departments.length === 0 ? (
             <div className="p-12 text-center">
               <div className="mx-auto mb-4 w-12 h-12 rounded-full bg-muted/50 flex items-center justify-center">
@@ -345,13 +368,14 @@ export default function TeamDepartmentsPage() {
           ) : (
             <div className="divide-y divide-border/60">
               {departments.map((d) => (
-                <div key={d.id} className="p-4 flex items-center gap-4 hover:bg-muted/30 transition-colors">
-                  <div className="flex-1 min-w-0">
+                <div key={d.id} data-department-row className="flex flex-wrap items-center gap-x-4 gap-y-2 p-4 hover:bg-muted/30 transition-colors sm:flex-nowrap">
+                  {/* A phone: the name and its channels take the first line alone, the buttons the next. */}
+                  <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-foreground truncate">{d.name}</span>
                       {!d.enabled && <Badge variant="outline" className="text-[10px]">{t('teamDept.disabledBadge')}</Badge>}
                     </div>
-                    <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-muted-foreground">
                       {d.chat_enabled && <span className="flex items-center gap-1"><MessageSquare className="h-3 w-3" /> {t('teamDept.chLiveChat')}</span>}
                       {d.tickets_enabled && <span className="flex items-center gap-1"><MessageSquare className="h-3 w-3" /> {t('teamDept.chTickets')}</span>}
                       {d.audio_enabled && <span className="flex items-center gap-1"><Phone className="h-3 w-3" /> {t('teamDept.chWidgetVoice')}</span>}
@@ -365,17 +389,20 @@ export default function TeamDepartmentsPage() {
                       )}
                     </div>
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => setMembersFor(d)}>
+                  {/* Each names its department: read out, "Edit" alone is every row's. */}
+                  <Button variant="ghost" size="sm" aria-label={`${t('teamDept.membersBtn')}: ${d.name}`} onClick={() => setMembersFor(d)}>
                     <Users className="h-4 w-4 me-1" /> {t('teamDept.membersBtn')}
                   </Button>
                   <Switch
                     checked={d.enabled}
+                    aria-label={`${t('teamDept.deptEnabled')}: ${d.name}`}
                     onCheckedChange={(v) => toggleEnabled.mutate({ id: d.id, enabled: v })}
                   />
-                  <Button variant="ghost" size="sm" onClick={() => setEditingDept(d)}>{t('teamDept.editBtn')}</Button>
+                  <Button variant="ghost" size="sm" aria-label={`${t('teamDept.editBtn')}: ${d.name}`} onClick={() => setEditingDept(d)}>{t('teamDept.editBtn')}</Button>
                   <Button
                     variant="ghost"
                     size="icon"
+                    aria-label={`${t('common.delete')}: ${d.name}`}
                     onClick={() => { if (confirm(t('teamDept.deleteDeptConfirm', { name: d.name }))) removeDept.mutate(d.id); }}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
@@ -401,17 +428,19 @@ export default function TeamDepartmentsPage() {
           </div>
         </div>
 
-        <ChatReceiversNote
-          generalPoolEnabled={routingPolicy?.general_pool_enabled !== false}
-          manual={manualAssignment}
-          defaultMax={defaultMaxChats}
-          behaviourPath={wsPath('/widget')}
-        />
+        {defaultMaxChats !== null && (
+          <ChatReceiversNote
+            generalPoolEnabled={routingPolicy?.general_pool_enabled !== false}
+            manual={manualAssignment}
+            defaultMax={defaultMaxChats}
+            behaviourPath={wsPath('/widget')}
+          />
+        )}
 
         <Card className="overflow-hidden border-border/60">
           <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
             <div className="text-xs text-muted-foreground">
-              {t('teamDept.memberCount', { count: String(customerMembers.length) })}
+              {t('teamDept.memberCount', { count: memberList.data ? String(customerMembers.length) : '—' })}
             </div>
             <div className="relative w-full max-w-xs">
               <Search className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -426,8 +455,8 @@ export default function TeamDepartmentsPage() {
 
           <SeatLockedSummary count={customerMembers.filter(isSeatLocked).length} />
 
-          {loadingMembers ? (
-            <div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>
+          {!memberList.data ? (
+            <ReadPending query={memberList} skeleton={<div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>} />
           ) : visibleMembers.length === 0 ? (
             <div className="py-12 text-center">
               {search ? (
@@ -469,7 +498,7 @@ export default function TeamDepartmentsPage() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-foreground truncate">
+                        <span dir="auto" className="text-sm font-medium text-foreground truncate">
                           {m.profile?.full_name || '—'}
                         </span>
                         {isCurrent && <Badge variant="outline" className="text-[9px] px-1.5 py-0">{t('teamDept.youBadge')}</Badge>}
@@ -481,28 +510,31 @@ export default function TeamDepartmentsPage() {
                         )}
                         {isSeatLocked(m) && <SeatLockedBadge />}
                       </div>
-                      <p className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
+                      <p dir="ltr" className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
                     </div>
 
-                    {/* Department membership */}
-                    <button
-                      type="button"
-                      onClick={() => setEditDeptsFor({
-                        userId: m.user_id,
-                        name: m.profile?.full_name || m.profile?.email || 'member',
-                      })}
-                      title={userDepts.length ? userDepts.join(', ') : t('teamDept.noDeptTooltip')}
-                      className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-background/40 px-2.5 py-1 text-[10px] text-muted-foreground hover:text-foreground hover:border-border transition-colors max-w-[200px]"
-                    >
-                      <Building2 className="w-3 h-3 shrink-0" />
-                      <span className="truncate">
-                        {userDepts.length === 0
-                          ? t('teamDept.generalPool')
-                          : userDepts.length === 1
-                            ? userDepts[0]
-                            : `${userDepts[0]} +${userDepts.length - 1}`}
-                      </span>
-                    </button>
+                    {/* Department membership. A phone: a line of its own, as the owner and you have no menu. */}
+                    <div className="order-last basis-full ps-[3.25rem] md:order-none md:basis-auto md:ps-0">
+                      <button
+                        type="button"
+                        onClick={() => setEditDeptsFor({
+                          userId: m.user_id,
+                          name: m.profile?.full_name || m.profile?.email || 'member',
+                        })}
+                        title={userDepts.length ? userDepts.join(', ') : t('teamDept.noDeptTooltip')}
+                        aria-label={`${t('teamDept.manageDepartments')}: ${memberName}, ${userDepts.length ? userDepts.join(', ') : t('teamDept.generalPool')}`}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-background/40 px-2.5 py-1 text-[10px] text-muted-foreground hover:text-foreground hover:border-border transition-colors max-w-[200px]"
+                      >
+                        <Building2 className="w-3 h-3 shrink-0" />
+                        <span className="truncate">
+                          {userDepts.length === 0
+                            ? t('teamDept.generalPool')
+                            : userDepts.length === 1
+                              ? userDepts[0]
+                              : `${userDepts[0]} +${userDepts.length - 1}`}
+                        </span>
+                      </button>
+                    </div>
 
                     {/* Chat routing — everyone here, the owner and you included. */}
                     <div className="order-last basis-full ps-[3.25rem] md:order-none md:basis-auto md:ps-0">
@@ -520,7 +552,7 @@ export default function TeamDepartmentsPage() {
                     {!isOwner && !isCurrent && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8">
+                          <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`${t('common.actions')}: ${memberName}`}>
                             <Settings2 className="h-4 w-4" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -535,7 +567,9 @@ export default function TeamDepartmentsPage() {
                             {t('teamDept.manageDepartments')}
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            onClick={() => setBan.mutate({ memberId: m.id, suspended: !m.suspended_at })}
+                            onClick={() => (m.suspended_at
+                              ? setBan.mutate({ memberId: m.id, suspended: false })
+                              : setAsking({ kind: 'ban', memberId: m.id, name: m.profile?.full_name || m.profile?.email || '—' }))}
                           >
                             {m.suspended_at
                               ? <ShieldCheck className="w-3.5 h-3.5 me-2" />
@@ -543,7 +577,7 @@ export default function TeamDepartmentsPage() {
                             {t(m.suspended_at ? 'memberBan.unbanAction' : 'memberBan.banAction')}
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            onClick={() => removeMember.mutate(m.id)}
+                            onClick={() => setAsking({ kind: 'remove', memberId: m.id, name: m.profile?.full_name || m.profile?.email || '—' })}
                             className="text-destructive focus:text-destructive"
                           >
                             <Trash2 className="w-3.5 h-3.5 me-2" />
@@ -559,6 +593,16 @@ export default function TeamDepartmentsPage() {
           )}
         </Card>
       </section>
+
+      <MemberActionConfirm
+        action={asking}
+        onCancel={() => setAsking(null)}
+        onConfirm={({ kind, memberId }) => {
+          setAsking(null);
+          if (kind === 'ban') setBan.mutate({ memberId, suspended: true });
+          else removeMember.mutate(memberId);
+        }}
+      />
 
       {/* Pointer to Staff Access */}
       <Card className="p-4 border-border/60 bg-muted/20">
@@ -576,13 +620,13 @@ export default function TeamDepartmentsPage() {
 
       {/* Dialogs */}
       {showCreateDept && wsId && (
-        <DepartmentDialog mode="create" workspaceId={wsId}
+        <DepartmentDialog mode="create" departments={departments} workspaceId={wsId}
           ccPlatformEnabled={ccPlatformEnabled} ccEnabled={ccEnabled} planCaps={planCaps}
           ccBusy={updateCc.isPending || !ccSettings} onToggleCc={toggleCallCenter}
           onClose={() => setShowCreateDept(false)} onSaved={invalidateDepts} />
       )}
       {editingDept && wsId && (
-        <DepartmentDialog mode="edit" department={editingDept} workspaceId={wsId}
+        <DepartmentDialog mode="edit" department={editingDept} departments={departments} workspaceId={wsId}
           ccPlatformEnabled={ccPlatformEnabled} ccEnabled={ccEnabled} planCaps={planCaps}
           ccBusy={updateCc.isPending || !ccSettings} onToggleCc={toggleCallCenter}
           onClose={() => setEditingDept(null)} onSaved={invalidateDepts} />
@@ -600,7 +644,9 @@ export default function TeamDepartmentsPage() {
         />
       )}
 
-      {wsId && <InvitationManagement workspaceId={wsId} mode="customer_facing" />}
+      {wsId && (
+        <InvitationManagement workspaceId={wsId} mode="customer_facing" onCreateDepartment={() => setShowCreateDept(true)} />
+      )}
 
     </div>
   );
@@ -616,10 +662,37 @@ function ToggleRow({
   return (
     <div className="flex items-center justify-between gap-4">
       <Label className={`text-xs ${disabled ? 'text-muted-foreground' : 'text-foreground'}`}>{label}</Label>
-      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} />
+      <Switch checked={checked} onCheckedChange={onChange} disabled={disabled} aria-label={label} />
     </div>
   );
 }
+
+/**
+ * What a dialog saves replaces the whole set, so it starts from the set as it
+ * is now: read each time it opens, never a copy kept from the last time.
+ */
+const READ_ON_OPEN = { gcTime: 0 } as const;
+
+/** In place of a dialog's list until it is read: nothing can be chosen or saved before. */
+function ListReading({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+  const { t } = useTranslation();
+  if (!failed) {
+    return (
+      <div className="py-8 text-center" role="status" aria-label={t('common.loading')}>
+        <Loader2 className="mx-auto h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3 py-8 text-center" role="alert">
+      <p className="text-sm text-muted-foreground">{t('settings.errors.generic')}</p>
+      <Button variant="outline" size="sm" onClick={onRetry}>{t('common.retry')}</Button>
+    </div>
+  );
+}
+
+/** Two departments with this in common read the same to the team and to visitors. */
+const sameName = (name: string) => name.replace(/[\s\u200c]+/g, '').toLowerCase();
 
 type DeptPlanCaps = {
   loaded: boolean;
@@ -634,11 +707,13 @@ type DeptPlanCaps = {
 };
 
 function DepartmentDialog({
-  mode, department, workspaceId, onClose, onSaved,
+  mode, department, departments, workspaceId, onClose, onSaved,
   ccPlatformEnabled, ccEnabled, ccBusy, onToggleCc, planCaps,
 }: {
   mode: 'create' | 'edit';
   department?: Department;
+  /** The workspace's departments: a second one with the same name is not saved. */
+  departments: Department[];
   workspaceId: string;
   onClose: () => void;
   onSaved: () => void;
@@ -668,6 +743,10 @@ function DepartmentDialog({
   );
 
 
+  // One that already shares its name keeps it while its other settings change.
+  const nameTaken = sameName(form.name) !== '' && sameName(form.name) !== sameName(department?.name ?? '')
+    && departments.some((d) => d.id !== department?.id && sameName(d.name) === sameName(form.name));
+
   const save = useMutation({
     mutationFn: () => mode === 'create'
       ? createDepartment(workspaceId, form)
@@ -676,7 +755,7 @@ function DepartmentDialog({
       toast.success(mode === 'create' ? t('teamDept.toastDeptCreated') : t('teamDept.toastDeptUpdated'));
       onSaved(); onClose();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(settingsErrorMessage(e, t)),
   });
 
   return (
@@ -690,9 +769,12 @@ function DepartmentDialog({
             <Label className="text-xs">{t('teamDept.fieldName')}</Label>
             <Input
               value={form.name}
+              maxLength={64}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder={t('teamDept.namePlaceholder')}
+              aria-invalid={nameTaken}
             />
+            {nameTaken && <p role="alert" className="text-xs text-destructive">{t('teamDept.nameTaken')}</p>}
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs">{t('teamDept.sortOrder')}</Label>
@@ -784,7 +866,7 @@ function DepartmentDialog({
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{t('teamDept.cancel')}</Button>
-          <Button onClick={() => save.mutate()} disabled={!form.name.trim() || save.isPending}>
+          <Button onClick={() => save.mutate()} disabled={!form.name.trim() || nameTaken || save.isPending}>
             {save.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />} {t('teamDept.save')}
           </Button>
         </DialogFooter>
@@ -802,7 +884,8 @@ function DeptMembersDialog({
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
-  const { data: allWsMembers = [] } = useWorkspaceMembers(workspaceId);
+  const wsMembers = useWorkspaceMembers(workspaceId);
+  const allWsMembers = useMemo(() => wsMembers.data ?? [], [wsMembers.data]);
   // Departments are customer-facing routing buckets, so the picker only
   // surfaces customer-facing members. Internal staff (billing, SEO,
   // analytics, developer, marketing, viewer, admin) live on Staff Access
@@ -811,17 +894,23 @@ function DeptMembersDialog({
     () => allWsMembers.filter((m) => isCustomerFacingRole(m.role)),
     [allWsMembers],
   );
-  const { data: assigned = [] } = useQuery({
+  const assigned = useQuery({
     queryKey: ['department-members', workspaceId, department.id],
     queryFn: () => listDepartmentMembers(workspaceId, department.id),
+    ...READ_ON_OPEN,
   });
+  const ready = !!assigned.data && !!wsMembers.data;
   const [selected, setSelected] = useState<Set<string> | null>(null);
-  const sel = useMemo(() => selected ?? new Set(assigned), [selected, assigned]);
+  const sel = useMemo(() => selected ?? new Set(assigned.data), [selected, assigned.data]);
 
   const save = useMutation({
     mutationFn: () => setDepartmentMembers(workspaceId, department.id, Array.from(sel)),
     onSuccess: () => { toast.success(t('teamDept.toastMembersUpdated')); onSaved(); onClose(); },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      toast.error(settingsErrorMessage(e, t));
+      // Someone chosen left meanwhile: start again from the list as it is.
+      if (e.message === 'not_workspace_members') { setSelected(null); onSaved(); }
+    },
   });
 
   const toggle = (uid: string) => {
@@ -840,7 +929,12 @@ function DeptMembersDialog({
           {t('teamDept.dlgDeptMembersHint')}
         </p>
         <div className="space-y-1 max-h-[50vh] overflow-y-auto py-2">
-          {members.length === 0 ? (
+          {!ready ? (
+            <ListReading
+              failed={assigned.isError || wsMembers.isError}
+              onRetry={() => { void assigned.refetch(); if (wsMembers.isError) void wsMembers.refetch(); }}
+            />
+          ) : members.length === 0 ? (
             <div className="text-center py-8">
               <Users className="h-8 w-8 mx-auto text-muted-foreground/50 mb-2" />
               <p className="text-sm font-medium text-foreground">{t('teamDept.noMembers')}</p>
@@ -855,8 +949,8 @@ function DeptMembersDialog({
                 <Checkbox checked={sel.has(m.user_id)} onCheckedChange={() => toggle(m.user_id)} />
                 <OperatorAvatar src={m.avatar_url} className="h-7 w-7" tone="tint" />
                 <div className="flex-1 min-w-0">
-                  <div className="text-sm text-foreground truncate">{m.full_name || m.email}</div>
-                  <div className="text-xs text-muted-foreground truncate">{m.email}</div>
+                  <div dir="auto" className="text-sm text-foreground truncate">{m.full_name || m.email}</div>
+                  <div dir="ltr" className="text-xs text-muted-foreground truncate">{m.email}</div>
                 </div>
               </label>
             ))
@@ -864,7 +958,7 @@ function DeptMembersDialog({
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{t('teamDept.cancel')}</Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !ready}>
             {save.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />} {t('teamDept.save')}
           </Button>
         </DialogFooter>
@@ -883,11 +977,12 @@ function MemberDepartmentsDialog({
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data: departments = [] } = useQuery({
+  const departmentList = useQuery({
     queryKey: ['ws-departments-list', workspaceId],
     queryFn: () => listDepartments(workspaceId),
   });
-  const { data: assignedIds = [] as string[] } = useQuery<string[]>({
+  const departments = departmentList.data ?? [];
+  const assigned = useQuery<string[]>({
     queryKey: ['ws-department-member-assignments', workspaceId, memberUserId],
     queryFn: async () => {
       const { department_ids } = await teamApi<{ department_ids: string[] }>(
@@ -895,12 +990,14 @@ function MemberDepartmentsDialog({
       );
       return department_ids ?? [];
     },
+    ...READ_ON_OPEN,
   });
+  const ready = !!assigned.data && !!departmentList.data;
 
   const [draft, setDraft] = useState<Set<string> | null>(null);
   const sel = useMemo<Set<string>>(
-    () => draft ?? new Set<string>(assignedIds),
-    [draft, assignedIds],
+    () => draft ?? new Set<string>(assigned.data),
+    [draft, assigned.data],
   );
 
   const save = useMutation({
@@ -912,11 +1009,14 @@ function MemberDepartmentsDialog({
     },
     onSuccess: () => {
       toast.success(t('teamDept.toastDeptsUpdated'));
-      queryClient.invalidateQueries({ queryKey: ['ws-departments-overview', workspaceId] });
-      queryClient.invalidateQueries({ queryKey: ['ws-department-member-assignments', workspaceId, memberUserId] });
+      invalidateDepartments(queryClient, workspaceId);
       onClose();
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => {
+      toast.error(settingsErrorMessage(e, t));
+      // One chosen was deleted meanwhile: start again from the list as it is.
+      if (e.message === 'department_not_in_workspace') { setDraft(null); invalidateDepartments(queryClient, workspaceId); }
+    },
   });
 
   const toggle = (id: string) => {
@@ -932,7 +1032,12 @@ function MemberDepartmentsDialog({
           <DialogTitle>{t('teamDept.dlgAssignDepts', { name: memberName })}</DialogTitle>
         </DialogHeader>
         <div className="space-y-1 max-h-[50vh] overflow-y-auto py-2">
-          {departments.length === 0 ? (
+          {!ready ? (
+            <ListReading
+              failed={assigned.isError || departmentList.isError}
+              onRetry={() => { void assigned.refetch(); if (departmentList.isError) void departmentList.refetch(); }}
+            />
+          ) : departments.length === 0 ? (
             <div className="text-center py-8">
               <Building2 className="h-8 w-8 mx-auto text-muted-foreground/50 mb-2" />
               <p className="text-sm font-medium text-foreground">{t('teamDept.noDepartments')}</p>
@@ -960,7 +1065,7 @@ function MemberDepartmentsDialog({
         </p>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>{t('teamDept.cancel')}</Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || !ready}>
             {save.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />} {t('teamDept.save')}
           </Button>
         </DialogFooter>

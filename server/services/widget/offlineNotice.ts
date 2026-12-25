@@ -15,9 +15,10 @@
 //   - A workspace's first capture opens a window (15 minutes): it is mailed
 //     at once. Every later capture in the window is merged into one summary
 //     mail, sent when the window ends; the summary says how many and links
-//     the inbox, with nothing a visitor typed. A workspace opens at most
-//     OFFLINE_NOTICE_WINDOWS_PER_DAY windows a day; past that, the inbox and
-//     the phones still have every message, the mail does not.
+//     the inbox, and lists the addresses and numbers those visitors left
+//     (SUMMARY_CONTACTS of them), never their words or names. A workspace
+//     opens at most OFFLINE_NOTICE_WINDOWS_PER_DAY windows a day; past that,
+//     the inbox and the phones still have every message, the mail does not.
 //   - Each mail goes through the outbox (enqueueEmail: retries, never twice
 //     for one message and one recipient), not from the visitor's request.
 //   - Each owner and admin may turn it off, like the other operator
@@ -28,6 +29,9 @@
 //   - The window's summary is ranked by its count in the outbox
 //     (supersedeRank): of the summaries a burst queues, the one with the
 //     highest count is the one sent, whichever reached the queue last.
+//   - An address or number the visitor gave that is not in their contact's
+//     own field (another contact holds it) is named all the same, marked "not
+//     confirmed" in the mail's language, as the contact page marks it.
 //   - What a visitor typed never reaches a Subject: the notice's subject and
 //     text part get nothing of it; its HTML part gets it escaped (htmlData),
 //     and the platform's own template makes its text part from that HTML
@@ -42,8 +46,10 @@ import { peekEmailQuota, takeEmailQuota } from '../email/sendQuota.js';
 import { resolveWorkspaceAppUrl } from '../auth-email.js';
 import { operatorFallbackLocale, operatorLocales, operatorMailLocale } from '../operatorLocale.js';
 import { resolveLockState } from '../billing/locks/state.js';
-import { isMemberLocked } from '../billing/locks/predicates.js';
+import { isMemberLocked, isRowLocked } from '../billing/locks/predicates.js';
+import { getPlatformEditionOrNull } from '../platformRegion.js';
 import { resolveAvailability } from './availability.js';
+import { sameIdentifier, unconfirmedIdentifier, type HolderRow, type IdentifierColumn } from './claimedIdentity.js';
 import { parseEmailAddress } from '../../../shared/emailProviders.js';
 import { operatorsDeclining } from '../notificationEmail/queue.js';
 import { OFFLINE_MESSAGES_EMAIL, OFFLINE_NOTICE_ROLES } from '../notificationEmail/types.js';
@@ -54,6 +60,9 @@ import type { OperatorLocale } from '../operatorLocale.js';
 export const OFFLINE_NOTICE_WINDOW_SECONDS = 15 * 60;
 /** Windows a workspace may open in a day: each is one notice, and at most one summary. */
 export const OFFLINE_NOTICE_WINDOWS_PER_DAY = 20;
+
+/** How many of the window's visitors a summary names the address and number of. */
+export const SUMMARY_CONTACTS = 10;
 
 const DAY_SECONDS = 24 * 60 * 60;
 
@@ -170,6 +179,100 @@ async function noticeRecipients(config: ServerConfig, workspaceId: string): Prom
   return [{ key: 'reply_to', to: replyTo, locale: await operatorMailLocale(config, await operatorFallbackLocale(config)), member: false }];
 }
 
+// ─── How to reach the visitor ─────────────────────────────────────────────
+
+/** An address or number for the mail, and whether it is the contact's own (else: only typed). */
+interface Reach {
+  value: string;
+  confirmed: boolean;
+}
+
+/** "Not confirmed", in the mail's language, as the panel's contact page says it. */
+const NOT_CONFIRMED: Record<string, string> = { en: '(not confirmed)', fa: '(تأییدنشده)', tr: '(doğrulanmadı)' };
+
+const reachText = (reach: Reach | null, locale: string): string =>
+  (!reach ? '' : reach.confirmed ? reach.value : `${reach.value} ${NOT_CONFIRMED[locale.slice(0, 2)] ?? NOT_CONFIRMED.en}`);
+
+/** The same for the HTML part: the value escaped, left to right in a right-to-left line. */
+function reachHtml(reach: Reach, locale: string): string {
+  const value = `<span dir="ltr">${escapeMailText(reach.value)}</span>`;
+  return reach.confirmed ? value : `${value} ${NOT_CONFIRMED[locale.slice(0, 2)] ?? NOT_CONFIRMED.en}`;
+}
+
+/** What the visitor typed with this message, else their contact's own, else what it keeps as only typed. */
+function captureReach(contact: HolderRow | null, column: IdentifierColumn, typed: string | null | undefined): Reach | null {
+  if (typed) {
+    // Without the contact there is nothing to say about it.
+    return { value: typed, confirmed: !contact || sameIdentifier(column, contact[column], typed) };
+  }
+  if (contact?.[column]) return { value: String(contact[column]), confirmed: true };
+  const claimed = unconfirmedIdentifier(contact, column);
+  return claimed ? { value: claimed, confirmed: false } : null;
+}
+
+/** The contacts of these conversations, by conversation, without those past the plan's limit (locked in the panel). */
+async function contactsOf(config: ServerConfig, workspaceId: string, conversationIds: string[]): Promise<Map<string, HolderRow>> {
+  const out = new Map<string, HolderRow>();
+  if (!conversationIds.length) return out;
+  const sb = getServiceClient(config);
+  const { data: convs, error } = await sb.from('conversations').select('id, contact_id').eq('workspace_id', workspaceId).in('id', conversationIds);
+  const links = ((convs ?? []) as Array<{ id: string; contact_id: string | null }>).filter((c) => c.contact_id);
+  if (error || !links.length) {
+    if (error) console.warn('[offline-notice] contacts not readable:', error.message);
+    return out;
+  }
+  const [{ data: contacts, error: contactsError }, locks] = await Promise.all([
+    sb.from('contacts').select('id, email, phone, metadata, created_at')
+      .eq('workspace_id', workspaceId).in('id', [...new Set(links.map((c) => String(c.contact_id)))]),
+    resolveLockState(config, workspaceId, ['contact']),
+  ]);
+  if (contactsError) console.warn('[offline-notice] contacts not readable:', contactsError.message);
+  const byId = new Map(((contacts ?? []) as HolderRow[]).filter((c) => !isRowLocked(locks, 'contact', c)).map((c) => [String(c.id), c]));
+  for (const link of links) {
+    const contact = byId.get(String(link.contact_id));
+    if (contact) out.set(String(link.id), contact);
+  }
+  return out;
+}
+
+/**
+ * How to reach the visitors of the window's later captures (the summary's),
+ * oldest first, each contact once, at most SUMMARY_CONTACTS of them. Nothing
+ * when it cannot be read: the inbox has them.
+ */
+async function windowReach(config: ServerConfig, workspaceId: string, since: Date): Promise<Array<{ email: Reach | null; phone: Reach | null }>> {
+  const sb = getServiceClient(config);
+  const { data: convs, error } = await sb
+    .from('conversations')
+    .select('id')
+    .eq('workspace_id', workspaceId)
+    .gte('updated_at', since.toISOString())
+    .order('updated_at', { ascending: false })
+    .limit(200);
+  if (error || !convs?.length) return [];
+  const { data: messages } = await sb
+    .from('conversation_messages')
+    .select('conversation_id, created_at')
+    .in('conversation_id', (convs as Array<{ id: string }>).map((c) => c.id))
+    .contains('metadata', { source: 'offline_capture' })
+    .gte('created_at', since.toISOString())
+    .order('created_at', { ascending: true })
+    .limit(200);
+  const ids = [...new Set(((messages ?? []) as Array<{ conversation_id: string }>).map((m) => String(m.conversation_id)))];
+  const contacts = await contactsOf(config, workspaceId, ids);
+  const seen = new Set<string>();
+  const out: Array<{ email: Reach | null; phone: Reach | null }> = [];
+  for (const id of ids) {
+    const contact = contacts.get(id);
+    if (!contact || seen.has(contact.id)) continue;
+    seen.add(contact.id);
+    const [email, phone] = [captureReach(contact, 'email', null), captureReach(contact, 'phone', null)];
+    if (email || phone) out.push({ email, phone });
+    if (out.length === SUMMARY_CONTACTS) break;
+  }
+  return out;
+}
+
 // ─── At once, merged, or not at all ───────────────────────────────────────
 
 type NoticeVerdict =
@@ -241,10 +344,14 @@ function noticeRequest(
   inboxUrl: string,
   to: string,
   locale: string,
+  contact: HolderRow | null = null,
 ): EmailRequest {
   const name = capture.name || '';
-  const email = capture.email || '';
-  const phone = capture.phone || '';
+  const reach = { email: captureReach(contact, 'email', capture.email), phone: captureReach(contact, 'phone', capture.phone) };
+  const email = reachText(reach.email, 'en');
+  const phone = reachText(reach.phone, 'en');
+  // The contact's own goes in bare: a template may put it in a link.
+  const inTemplate = (one: Reach | null) => (!one ? '' : one.confirmed ? escapeMailText(one.value) : reachHtml(one, locale));
   const html = `
     <p>A visitor left a message while your workspace was offline.</p>
     <p><strong>From:</strong> ${escapeMailText(name || 'Anonymous')} ${email ? `&lt;${escapeMailText(email)}&gt;` : ''}</p>
@@ -271,8 +378,8 @@ function noticeRequest(
     },
     htmlData: {
       contact_name: escapeMailText(name),
-      contact_email: escapeMailText(email),
-      contact_phone: escapeMailText(phone),
+      contact_email: inTemplate(reach.email),
+      contact_phone: inTemplate(reach.phone),
       message_body: mailTextLines(capture.message),
       action_url: escapeMailText(inboxUrl),
     },
@@ -281,27 +388,37 @@ function noticeRequest(
   };
 }
 
-/** The summary's built-in text, for when its template (289d) is missing. */
-const SUMMARY_FALLBACK: Record<string, { subject: string; line: string; open: string }> = {
+/** The summary's built-in text, for when its template (289d) is missing; `contacts` goes over the details under either. */
+const SUMMARY_FALLBACK: Record<string, { subject: string; line: string; open: string; contacts: string }> = {
   en: {
     subject: 'More offline messages: {count}',
     line: 'After the message we told you about, {count} more arrived in the next {minutes} minutes.',
     open: 'Open the inbox',
+    contacts: 'The contact details they left:',
   },
   fa: {
     subject: 'پیام‌های آفلاین بیشتر: {count}',
     line: 'بعد از پیامی که خبرش را برایتان فرستادیم، در {minutes} دقیقه‌ی بعد {count} پیام دیگر هم رسید.',
     open: 'باز کردن صندوق ورودی',
+    contacts: 'راه‌های تماسی که گذاشته‌اند:',
   },
   tr: {
     subject: 'Daha fazla çevrimdışı mesaj: {count}',
     line: 'Size bildirdiğimiz mesajdan sonraki {minutes} dakika içinde {count} mesaj daha geldi.',
     open: 'Gelen kutusunu aç',
+    contacts: 'Bıraktıkları iletişim bilgileri:',
   },
 };
 
-/** The window's summary: how many more, and the inbox. Nothing a visitor typed. */
-function summaryRequest(workspaceId: string, count: number, inboxUrl: string, to: string, locale: string): EmailRequest {
+/** The window's summary: how many more, the inbox, and how to reach them. No name and no message. */
+function summaryRequest(
+  workspaceId: string,
+  count: number,
+  inboxUrl: string,
+  to: string,
+  locale: string,
+  reach: Array<{ email: Reach | null; phone: Reach | null }>,
+): EmailRequest {
   const lang = locale.slice(0, 2);
   const words = SUMMARY_FALLBACK[lang] ?? SUMMARY_FALLBACK.en;
   const values = { count: localNumber(count, lang), minutes: localNumber(OFFLINE_NOTICE_WINDOW_SECONDS / 60, lang) };
@@ -316,6 +433,13 @@ function summaryRequest(workspaceId: string, count: number, inboxUrl: string, to
     templateSlug: 'offline_messages_summary',
     templateData: { ...values, action_url: inboxUrl },
     htmlData: { action_url: escapeMailText(inboxUrl) },
+    ...(reach.length ? {
+      addendum: {
+        html: `<div dir="${dir}"><p>${words.contacts}</p><ul>${reach
+          .map((r) => `<li>${[r.email, r.phone].filter((one) => one !== null).map((one) => reachHtml(one, lang)).join(' · ')}</li>`).join('')}</ul></div>`,
+        text: `${words.contacts}\n${reach.map((r) => `- ${[r.email, r.phone].filter(Boolean).map((one) => reachText(one, lang)).join(' · ')}`).join('\n')}`,
+      },
+    } : {}),
     locale,
     category: 'notification',
   };
@@ -371,8 +495,9 @@ export async function notifyOfflineCapture(
   const linkBase = await unsubscribeBaseUrl(config);
   if (verdict.kind === 'immediate') {
     const inboxUrl = await appLink(config, workspaceId, `/inbox?c=${encodeURIComponent(capture.conversationId)}`);
+    const contact = (await contactsOf(config, workspaceId, [capture.conversationId])).get(capture.conversationId) ?? null;
     for (const r of recipients) {
-      const request = { ...noticeRequest(workspaceId, capture, inboxUrl, r.to, r.locale), ...(await optOut(config, workspaceId, r, linkBase)) };
+      const request = { ...noticeRequest(workspaceId, capture, inboxUrl, r.to, r.locale, contact), ...(await optOut(config, workspaceId, r, linkBase)) };
       await queue(config, request, { dedupeKey: `offline_message:${item}:${r.key}` }, true);
     }
     return 'immediate';
@@ -382,9 +507,12 @@ export async function notifyOfflineCapture(
   // window's end, ranked by that count: of the summaries under one
   // supersedeKey the outbox sends the highest, so two captures of a burst
   // that reach the queue out of order still end in the larger count.
-  const inboxUrl = await appLink(config, workspaceId, '/inbox');
+  const [inboxUrl, reach] = await Promise.all([
+    appLink(config, workspaceId, '/inbox'),
+    windowReach(config, workspaceId, verdict.windowStartedAt),
+  ]);
   for (const r of recipients) {
-    const request = { ...summaryRequest(workspaceId, verdict.count, inboxUrl, r.to, r.locale), ...(await optOut(config, workspaceId, r, linkBase)) };
+    const request = { ...summaryRequest(workspaceId, verdict.count, inboxUrl, r.to, r.locale, reach), ...(await optOut(config, workspaceId, r, linkBase)) };
     await queue(config, request, {
       dedupeKey: `offline_summary:${item}:${r.key}`,
       supersedeKey: `offline_summary:${workspaceId}:${verdict.windowStartedAt.getTime()}:${r.key}`,
@@ -403,12 +531,16 @@ export async function sendOfflineNoticeTest(
   config: ServerConfig,
   input: { workspaceId: string; to: string; locale: string },
 ): Promise<SendResult> {
-  const inboxUrl = await appLink(config, input.workspaceId, '/inbox');
+  const [inboxUrl, edition] = await Promise.all([
+    appLink(config, input.workspaceId, '/inbox'),
+    getPlatformEditionOrNull(config),
+  ]);
   return sendEmail(config, noticeRequest(input.workspaceId, {
     conversationId: 'test-conversation-id',
     message: 'Hello — this is a test message confirming your offline notification pipeline works.',
     name: 'Test Visitor',
     email: 'visitor@example.com',
-    phone: '+989121234567',
+    // A number of the edition's own readers; abroad, one reserved for examples.
+    phone: edition === 'international' ? '+447700900123' : '+989121234567',
   }, inboxUrl, input.to, input.locale));
 }

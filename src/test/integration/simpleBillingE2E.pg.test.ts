@@ -498,6 +498,11 @@ suite('simple billing top-up, end to end (real routes, postgres-only)', () => {
     const back = (history.json.items as Array<Record<string, unknown>>).find((i) => i.kind === 'prepaid_return')!;
     expect(back).toMatchObject({ amount_minor: 3_000_000, plan_name: 'Plus' });
     expect(back.period_start).toBeTruthy();
+    // A Super Admin's credit shows its amount; its note is for admins only.
+    const credit = (history.json.items as Array<Record<string, unknown>>).find((i) => i.kind === 'admin_credit')!;
+    expect(credit).toMatchObject({ amount_minor: 3_000_000, description: {} });
+    expect(JSON.stringify(history.json)).not.toContain('e2e credit');
+    expect(credit).not.toHaveProperty('idempotency_key');
   });
 
   // ── Multi Region ────────────────────────────────────────────────────────
@@ -603,6 +608,37 @@ suite('simple billing top-up, end to end (real routes, postgres-only)', () => {
     expect(await balance(state.intlWs)).toBe(before - 1000);
     const refundRows = await chain.db.query(`SELECT amount_minor FROM public.billing_account_ledger WHERE workspace_id = $1 AND kind = 'refund'`, [state.intlWs]);
     expect(refundRows.rows.map((r) => Number(r.amount_minor))).toEqual([-1000]);
+  });
+
+  it('Multi Region: a Paddle refund reported before its payment is recorded is delivered again until it is, then taken back', async () => {
+    const before = await balance(state.intlWs);
+    const start = await call('POST', `/api/billing/account/${state.intlWs}/topup`, {
+      amountMinor: 5000, providerName: 'paddle_sandbox', callbackUrl: `${ORIGIN}/ws2/billing`,
+    });
+    expect(start.status).toBe(200);
+    const checkout = start.json.clientCheckout as { transactionId: string };
+    // Paid at Paddle, but nothing told us yet; the refund (the price and its 20% tax) is reported first.
+    paddle.transactions.get(checkout.transactionId)!.status = 'completed';
+    const body = JSON.stringify({
+      event_id: 'evt_refund_first',
+      event_type: 'adjustment.updated',
+      data: { id: 'adj_first', action: 'refund', status: 'approved', transaction_id: checkout.transactionId, currency_code: 'USD', totals: { total: '6000', tax: '1000' } },
+    });
+    const report = () => call('POST', '/api/billing/webhook/paddle_sandbox', body, paddle.sign(body));
+    expect((await report()).status).toBe(500);
+    expect(await balance(state.intlWs)).toBe(before);
+
+    // The customer's return records the payment; the refund, delivered again, takes it back once.
+    const verify = await call('POST', `/api/billing/account/${state.intlWs}/payments/${start.json.paymentId}/verify`, {
+      provider: 'paddle_sandbox', params: { _ptxn: checkout.transactionId },
+    });
+    expect(verify.json.status).toBe('succeeded');
+    expect(await balance(state.intlWs)).toBe(before + 5000);
+    expect((await report()).status).toBe(200);
+    expect((await report()).json).toEqual({ received: true, duplicate: true });
+    expect(await balance(state.intlWs)).toBe(before);
+    const row = await chain.db.query(`SELECT status, refunded_minor FROM public.billing_account_payments WHERE id = $1`, [start.json.paymentId]);
+    expect(row.rows[0]).toMatchObject({ status: 'succeeded', refunded_minor: '5000' });
   });
 
   it('a top-up shown in one currency is never charged in another', async () => {

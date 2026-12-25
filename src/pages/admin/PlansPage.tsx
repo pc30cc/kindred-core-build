@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -35,9 +35,12 @@ import {
   useAdminSubscriptions,
   useAssignPlan,
   useRevokePlan,
+  isSubscriptionChanged,
 } from '@/hooks/usePlans';
 import type { PlanRow, SubscriptionRow } from '@/hooks/usePlans';
 import { PRICING_GROUPS, pricingGroupOf, type PricingGroup } from '../../../shared/pricingGroup';
+import { adminAssignmentEnd, subscriptionMark, type AssignmentInterval } from '../../../shared/planAssignment';
+import { assignExpiresAt, assignmentQuestion, paidPeriodWarnings, planName, runningPeriod, runningPeriodText } from './assignPlanExpiry';
 import { useAdminWorkspaces } from '@/hooks/useAdmin';
 import { fetchPlatformPublicConfig } from '@/lib/platformPublicConfig';
 import {
@@ -92,6 +95,7 @@ import { isChannelAllowedInEdition, type Edition } from '../../../shared/edition
 import BillingSettingsPanel from '@/components/admin/BillingSettingsPanel';
 import AiPacksPanel from '@/components/admin/AiPacksPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import {
   capabilityLabel,
   capabilityDescription,
@@ -107,9 +111,10 @@ import {
   planPriceInputValue,
   planPriceUnitLabel,
 } from '@/lib/planPrice';
-import { tomanLabel } from '@/lib/money';
-import { AI_ALLOWANCE_LIMIT_KEY, isTomanLimit, limitFieldText, limitOverrideValue, limitValueText } from '@/lib/aiCreditLimit';
+import { formatDate } from '@/lib/date';
+import { AI_ALLOWANCE_LIMIT_KEY, creditLimitUnit, isTomanLimit, isUsdLimit, limitFieldText, limitOverrideValue, limitShowsUnlimited, limitValueText } from '@/lib/aiCreditLimit';
 import { useEdition } from '@/hooks/useEdition';
+import { changedPart } from '@/lib/changedPart';
 
 // ─── Constants ───
 const CURRENCIES = PLAN_PRICE_CURRENCIES;
@@ -153,6 +158,17 @@ type AdminPlan = PlanRow;
 /** A `workspace_subscriptions` row with its plan, as /admin/subscriptions returns it. */
 type AdminSubscription = SubscriptionRow;
 
+/** What the assign form sends; `expiresAt` missing: one interval from now. */
+interface Assignment {
+  workspaceId: string;
+  planId: string;
+  interval: AssignmentInterval;
+  expiresAt?: string;
+  /** The subscription the admin was asked about (subscriptionMark); missing when it could not be read. */
+  seen?: string;
+}
+const EMPTY_ASSIGN_FORM = { workspaceId: '', planId: '', interval: 'monthly' as AssignmentInterval, endsOn: '' };
+
 /** The message of a thrown error, if it has one. */
 function errorText(e: unknown): string | undefined {
   return e instanceof Error && e.message ? e.message : undefined;
@@ -164,11 +180,6 @@ function statusLabel(t: (key: TranslationKey) => string, status: string | null |
   const key = `admin.plans.statuses.${status}` as TranslationKey;
   const label = t(key);
   return label && label !== key ? label : status;
-}
-
-/** A plan's name in the admin's language (its own translations), else its base name. */
-function planName(plan: { name?: string | null; localized?: Record<string, { name?: string | null } | null | undefined> | null } | null | undefined, locale: string): string {
-  return plan?.localized?.[locale]?.name?.trim() || plan?.name || '—';
 }
 
 /** A capability's name and description in the admin's language (src/lib/capability-i18n.ts). */
@@ -306,8 +317,9 @@ function usePlatformLocales() {
   return useQuery({
     queryKey: ['platform-settings-locales'],
     queryFn: async () => {
-      const data = await fetchPlatformPublicConfig().then((c) => c.region, () => null);
-      return { locales: (data?.active_locales || ['en']) as string[] };
+      // A failed read is an error (the query retries it), never "English only".
+      const { region } = await fetchPlatformPublicConfig();
+      return { locales: (region?.active_locales || ['en']) as string[] };
     },
   });
 }
@@ -364,6 +376,10 @@ function buildFormFromRegistry(
   // granted: ai_allowance.IRR. Without this a plan whose limit was never
   // written showed the default 0, and saving it wiped the plan's credit.
   if (typeof storedAiAllowance.IRR === 'number' && knownKeys.has(AI_ALLOWANCE_LIMIT_KEY)) limits[AI_ALLOWANCE_LIMIT_KEY] = storedAiAllowance.IRR;
+  // An amount is never negative: a -1 stored before that rule grants nothing, and
+  // the plan can still be saved.
+  if (Number(limits[AI_ALLOWANCE_LIMIT_KEY]) < 0) limits[AI_ALLOWANCE_LIMIT_KEY] = 0;
+  if (storedAiAllowance.IRR < 0) storedAiAllowance.IRR = 0;
   const retention = plan?.locked_data_retention_days;
   return {
     name: plan?.name || '',
@@ -384,7 +400,12 @@ function buildFormFromRegistry(
     entitlements,
     limits,
     provider_price_ids: plan?.provider_price_ids || {},
-    localized: Object.fromEntries(locales.map((l) => [l, existingLocalized[l] || { name: '', description: '' }])),
+    // The server replaces the whole column: a language the panel does not offer
+    // now keeps its stored texts by going back with the others.
+    localized: {
+      ...existingLocalized,
+      ...Object.fromEntries(locales.map((l) => [l, existingLocalized[l] || { name: '', description: '' }])),
+    },
     legacyEntitlements,
     legacyLimits,
     locked_data_retention_days: typeof retention === 'number' && retention > 0 ? String(retention) : '',
@@ -476,13 +497,23 @@ function PlanFormDialog({
   const [form, setForm] = useState<PlanFormData>(() =>
     buildFormFromRegistry(capabilities, locales, plan, aiAllowanceCurrencies(edition.edition, undefined)),
   );
+  /** The plan as the form was opened with it: a save sends what differs from it. */
+  const [opened] = useState(() => formToPayload(form));
   const [priceDrafts, setPriceDrafts] = useState<PriceDrafts>(() => priceDraftsFrom(form.prices));
+  /** What the admin typed in each limit field, until the form closes. */
+  const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
+  // The limits as they opened: a credit put back to the text it had keeps its stored amount.
+  const [storedLimits] = useState(form.limits);
+  const credit = useAiCreditRate(AI_ALLOWANCE_LIMIT_KEY in limitDrafts);
   const [activeSection, setActiveSection] = useState('general');
   const [issues, setIssues] = useState<PlanValidationIssue[]>([]);
   const createPlan = useCreatePlan();
   const updatePlan = useUpdatePlan();
   const isEdit = !!plan?.id;
-  const isPending = createPlan.isPending || updatePlan.isPending;
+  // From the click to the end of the save: the check before it takes time too.
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const isPending = submitting || createPlan.isPending || updatePlan.isPending;
 
   // Partition capabilities by type. Deprecated / non-plan-configurable keys
   // (e.g. the legacy `remove_powered_by` inverse) never render a toggle —
@@ -502,6 +533,18 @@ function PlanFormDialog({
   const limitsByGroup = useMemo(() => groupCapabilities(byType.limit), [byType.limit]);
 
   async function handleSubmit() {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      await submitPlan();
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function submitPlan() {
     if (!form.name || !form.slug) {
       toast.error(t('admin.plans.validation.nameSlugRequired'));
       return;
@@ -512,6 +555,12 @@ function PlanFormDialog({
     if (badPrice) {
       setActiveSection('pricing');
       toast.error(t('admin.plans.validation.invalidPrice'));
+      return;
+    }
+    const badLimit = byType.limit.find((cap) => cap.key in limitDrafts && typedLimitValue(cap.key, limitDrafts[cap.key], edition.isIran, credit.usdRate) === null);
+    if (badLimit) {
+      setActiveSection('limits');
+      toast.error(t(badLimit.key === AI_ALLOWANCE_LIMIT_KEY ? 'admin.plans.form.creditNotUnlimited' : 'admin.plans.console.invalidLimit'));
       return;
     }
     if (Object.entries(form.ai_allowance).some(([cur, text]) => aiAllowanceValue(text, cur) === null)) {
@@ -546,7 +595,17 @@ function PlanFormDialog({
     }
     try {
       if (isEdit) {
-        await updatePlan.mutateAsync({ planId: plan.id, ...payload });
+        // Only what was changed here is saved, over the plan as it is stored
+        // by then: a price another admin set meanwhile stays.
+        await updatePlan.mutateAsync({
+          planId: plan.id,
+          ...payload,
+          changesOver: (stored: AdminPlan | null) => changedPart(
+            opened,
+            payload,
+            stored ? formToPayload(buildFormFromRegistry(capabilities, locales, stored, Object.keys(form.ai_allowance))) : opened,
+          ),
+        });
         toast.success(t('admin.plans.messages.updated'));
       } else {
         await createPlan.mutateAsync(payload);
@@ -560,6 +619,11 @@ function PlanFormDialog({
       if ((e as { body?: { error?: string } })?.body?.error === 'INVALID_PRICE') {
         setActiveSection('pricing');
         toast.error(t('admin.plans.validation.invalidPrice'));
+        return;
+      }
+      if ((e as { body?: { error?: string } })?.body?.error === 'slug_taken') {
+        setActiveSection('general');
+        toast.error(t('admin.plans.validation.slugTaken'));
         return;
       }
       toast.error(errorText(e) ?? t('admin.plans.messages.actionFailed'));
@@ -579,7 +643,12 @@ function PlanFormDialog({
       prices: { ...f.prices, [cur]: { ...f.prices[cur], [interval]: planPriceFromDisplay(value, cur) } },
     }));
   }
-  function setLimit(key: string, val: number) {
+  /** Keeps the typed text; text that is no limit (a lone "-") leaves the stored value as it was. */
+  function setLimit(key: string, text: string) {
+    setLimitDrafts((d) => ({ ...d, [key]: text }));
+    const typed = typedLimitValue(key, text, edition.isIran, credit.usdRate);
+    if (typed === null) return;
+    const val = text === limitFieldText(key, storedLimits[key] ?? 0, edition.isIran, credit.usdRate) ? storedLimits[key] ?? 0 : typed;
     setForm((f) => ({
       ...f,
       limits: { ...f.limits, [key]: val },
@@ -832,37 +901,34 @@ function PlanFormDialog({
                 <div key={group} className="space-y-2">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{capabilityGroupLabel(group, locale)}</p>
                   <div className="grid grid-cols-2 gap-3">
-                    {caps.map((cap) => (
+                    {caps.map((cap) => {
+                      const creditUnit = creditLimitUnit(cap.key, edition.isIran, credit.usdRate, locale);
+                      const unit = creditUnit ?? (cap.unit && capabilityUnitLabel(cap.unit, locale));
+                      return (
                       <div key={cap.key} className="space-y-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <Label className="text-xs">{capName(cap, locale)}</Label>
-                          {isTomanLimit(cap.key, edition.isIran) ? (
+                          {unit && (
                             <Badge variant="outline" className="text-[9px] font-normal">
-                              {tomanLabel(locale)}
-                            </Badge>
-                          ) : cap.unit && (
-                            <Badge variant="outline" className="text-[9px] font-normal">
-                              {capabilityUnitLabel(cap.unit, locale)}
+                              {unit}
                             </Badge>
                           )}
                         </div>
-                        {isTomanLimit(cap.key, edition.isIran) ? (
-                          <TomanLimitInput
-                            limitKey={cap.key}
-                            label={`${capName(cap, locale)} (${tomanLabel(locale)})`}
-                            value={form.limits[cap.key] ?? 0}
-                            onChange={(rial) => setLimit(cap.key, rial)}
-                          />
-                        ) : (
-                          <Input
-                            type="number"
-                            value={form.limits[cap.key] ?? 0}
-                            onChange={(e) => setLimit(cap.key, parseInt(e.target.value) || 0)}
-                          />
-                        )}
+                        <LimitInput
+                          limitKey={cap.key}
+                          label={creditUnit ? `${capName(cap, locale)} (${creditUnit})` : capName(cap, locale)}
+                          isIran={edition.isIran}
+                          usdRate={credit.usdRate}
+                          disabled={creditUnit !== null && credit.loading}
+                          value={form.limits[cap.key] ?? 0}
+                          draft={limitDrafts[cap.key]}
+                          onChange={(text) => setLimit(cap.key, text)}
+                        />
                         {capText(cap, locale) && <p className="text-[10px] text-muted-foreground">{capText(cap, locale)}</p>}
+                        {cap.key === AI_ALLOWANCE_LIMIT_KEY && <p className="text-[10px] text-muted-foreground">{t('admin.plans.form.creditNotUnlimited')} {credit.note}</p>}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               ))}
@@ -1088,47 +1154,135 @@ function PlanFormDialog({
   );
 }
 
+/** A limit typed in the plan form: limitOverrideValue, with an empty field read as 0. */
+function typedLimitValue(limitKey: string, text: string, isIran: boolean, usdRate: number | null): number | null {
+  return text.trim() === '' ? 0 : limitOverrideValue(limitKey, text, isIran, usdRate);
+}
+
 /**
- * The monthly AI credit limit in the plan form (Iranian edition): stored Rial,
- * typed Toman (÷10 shown, ×10 saved, so 15 Rial reads 1.5), -1 unlimited. The
- * text typed stays as typed (no re-derivation on each keystroke); what is not
- * an amount, a negative other than -1, or finer than a whole Rial is marked
- * invalid and leaves the stored value as it was. An empty field is 0.
+ * How the monthly AI credit (stored in Rial) is read here: in the International
+ * edition in US dollars at the published rate, with the sentence that says so
+ * beside the field; without a rate in Rial, said too. While a field is being
+ * edited (`editing`) the rate it was typed at stays, so what was typed never
+ * changes its meaning.
  */
-function TomanLimitInput({
+function useAiCreditRate(editing = false): { usdRate: number | null; loading: boolean; note: string } {
+  const { t, locale } = useTranslation();
+  const { isIran } = useEdition();
+  const { data, isError } = useSimpleBillingSettings();
+  const published = isIran ? null : data?.ai_usd_rate ?? null;
+  const [held, setHeld] = useState(published);
+  if (!editing && (held?.rate !== published?.rate || held?.since !== published?.since)) setHeld(published);
+  const rate = editing ? held : published;
+  if (isIran) return { usdRate: null, loading: false, note: '' };
+  // Without the settings the rate is not known, which is not "no rate": the field waits.
+  const note = !data ? (isError ? t('admin.simpleBilling.common.loadFailed') : '') : rate
+    ? t('admin.plans.form.creditUsd', { date: rate.since ? formatDate(rate.since, undefined, locale) : '—' })
+    : t('admin.plans.form.creditNoRate');
+  return { usdRate: rate?.rate ?? null, loading: !data, note };
+}
+
+/**
+ * A limit in the plan form: a whole number, or -1 for unlimited (never the
+ * monthly AI credit, an amount). That credit is stored in Rial and typed in
+ * Toman in the Iranian edition (÷10 shown, ×10 saved, so 15 Rial reads 1.5), in
+ * dollars at the published rate (`usdRate`) in the other. It
+ * is a text field, because a number field reports a half typed "-1" as empty;
+ * the text stays as typed, and what is no limit is marked invalid and is not
+ * saved.
+ */
+function LimitInput({
   limitKey,
   label,
+  isIran,
+  usdRate,
+  disabled,
   value,
+  draft,
   onChange,
 }: {
   limitKey: string;
   label: string;
+  isIran: boolean;
+  usdRate: number | null;
+  disabled: boolean;
   value: number;
-  onChange: (rial: number) => void;
+  /** The text typed so far; undefined until the field is edited. */
+  draft: string | undefined;
+  onChange: (text: string) => void;
 }) {
-  const parse = (text: string) => (text.trim() === '' ? 0 : limitOverrideValue(limitKey, text, true));
-  const [draft, setDraft] = useState(() => limitFieldText(limitKey, value, true));
-  // A value set from outside (another plan opened, a reset) replaces the draft.
-  useEffect(() => {
-    setDraft((d) => (parse(d) === value ? d : limitFieldText(limitKey, value, true)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, limitKey]);
-  const invalid = parse(draft) === null;
+  const invalid = draft !== undefined && typedLimitValue(limitKey, draft, isIran, usdRate) === null;
   return (
     <Input
       type="text"
-      inputMode="decimal"
+      inputMode={isTomanLimit(limitKey, isIran) || isUsdLimit(limitKey, isIran, usdRate) ? 'decimal' : undefined}
+      disabled={disabled}
       dir="ltr"
       aria-label={label}
       aria-invalid={invalid || undefined}
-      value={draft}
-      onChange={(e) => {
-        const text = e.target.value;
-        setDraft(text);
-        const rial = parse(text);
-        if (rial !== null) onChange(rial);
-      }}
+      value={draft ?? limitFieldText(limitKey, value, isIran, usdRate)}
+      onChange={(e) => onChange(e.target.value)}
     />
+  );
+}
+
+/**
+ * Picks one workspace of all: the list holds the newest 50, so what is typed
+ * searches on the server (name, slug, owner's email). The picked workspace
+ * stays in the list while a search leaves it out.
+ */
+function WorkspacePicker({
+  value,
+  onChange,
+  fallbackLabel,
+}: {
+  value: string;
+  onChange: (id: string) => void;
+  /** The name of a workspace picked from outside (a link) and not listed. */
+  fallbackLabel?: string;
+}) {
+  const { t } = useTranslation();
+  const [search, setSearch] = useState('');
+  const { data, isError, refetch } = useAdminWorkspaces(50, 0, useDeferredValue(search.trim()));
+  const workspaces = data ?? [];
+  const labelOf = (w: { name: string; slug: string }) => `${w.name} (${w.slug})`;
+  const [picked, setPicked] = useState<{ id: string; label: string } | null>(null);
+  const pick = (id: string) => {
+    const w = workspaces.find((x) => x.id === id);
+    if (w) setPicked({ id, label: labelOf(w) });
+    onChange(id);
+  };
+  const listed = !value || workspaces.some((w) => w.id === value);
+  return (
+    <div className="space-y-1.5">
+      <Label>{t('admin.plans.workspace')}</Label>
+      <Input
+        type="search"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        placeholder={t('admin.workspacesPage.search')}
+        aria-label={t('admin.workspacesPage.search')}
+      />
+      <Select value={value} onValueChange={pick}>
+        <SelectTrigger>
+          <SelectValue placeholder={t('admin.plans.selectWorkspace')} />
+        </SelectTrigger>
+        <SelectContent>
+          {!listed && (
+            <SelectItem value={value}>{(picked?.id === value && picked.label) || fallbackLabel || value}</SelectItem>
+          )}
+          {workspaces.map((w) => (
+            <SelectItem key={w.id} value={w.id}>
+              {labelOf(w)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {isError && !data && <LoadFailed onRetry={() => void refetch()} />}
+      {data && workspaces.length === 0 && (
+        <p className="text-xs text-muted-foreground">{t('admin.workspacesPage.empty')}</p>
+      )}
+    </div>
   );
 }
 
@@ -1136,7 +1290,6 @@ function TomanLimitInput({
 function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition[] }) {
   const { t, locale } = useTranslation();
   const { isIran } = useEdition();
-  const { data: workspaces } = useAdminWorkspaces();
   const [workspaceId, setWorkspaceId] = useState<string>('');
   const { data, loading, error, reload } = useWorkspaceEffectiveEntitlements(workspaceId || null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1144,15 +1297,24 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
   const [channelOvIds, setChannelOvIds] = useState<Record<string, string>>({});
   const [limitOvIds, setLimitOvIds] = useState<Record<string, { id: string; value: number }>>({});
   const [limitDrafts, setLimitDrafts] = useState<Record<string, string>>({});
+  const credit = useAiCreditRate(!!limitDrafts[AI_ALLOWANCE_LIMIT_KEY]);
+
+  const clearOverrideIds = () => {
+    setModuleOvIds({});
+    setChannelOvIds({});
+    setLimitOvIds({});
+  };
+
+  // What was typed and which overrides exist belong to one workspace.
+  useEffect(() => {
+    clearOverrideIds();
+    setLimitDrafts({});
+  }, [workspaceId]);
 
   // Load override IDs (needed for DELETE) whenever workspace or effective data changes.
   useEffect(() => {
     let cancelled = false;
-    if (!workspaceId) {
-      setModuleOvIds({});
-      setChannelOvIds({});
-      return;
-    }
+    if (!workspaceId) return;
     fetchWorkspaceOverrides(workspaceId)
       .then((res) => {
         if (cancelled) return;
@@ -1165,11 +1327,16 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
         );
       })
       .catch(() => {
-        /* non-fatal — clear UI just won't appear */
+        if (cancelled) return;
+        // Unknown ids: no Clear button, and the reason said.
+        clearOverrideIds();
+        toast.error(t('admin.plans.console.overridesLoadFailed'));
       });
     return () => {
       cancelled = true;
     };
+    // `t` only words the error.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId, data]);
 
   const moduleCaps = capabilities.filter((c) => c.type === 'module');
@@ -1233,9 +1400,9 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
       toast.error(t('admin.plans.console.enterLimit'));
       return;
     }
-    const n = limitOverrideValue(key, trimmed, isIran);
+    const n = limitOverrideValue(key, trimmed, isIran, credit.usdRate);
     if (n === null) {
-      toast.error(t('admin.plans.console.invalidLimit'));
+      toast.error(t(key === AI_ALLOWANCE_LIMIT_KEY ? 'admin.plans.form.creditNotUnlimited' : 'admin.plans.console.invalidLimit'));
       return;
     }
     setBusy(`limit:${key}`);
@@ -1342,6 +1509,10 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                     </Badge>
                   )}
                 </div>
+                {/* What forcing it changes, where the name alone promises more. */}
+                {canOverride && capText(cap, locale) && (
+                  <p className="text-[11px] text-muted-foreground mt-0.5">{capText(cap, locale)}</p>
+                )}
                 {eff?.note && (
                   <p className="text-[10px] text-muted-foreground mt-0.5">
                     {t('admin.plans.console.note')}: {eff.note}
@@ -1408,19 +1579,7 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
       <CardContent className="space-y-4">
         <div className="flex gap-2 items-end flex-wrap">
           <div className="w-full sm:w-auto sm:min-w-[280px]">
-            <Label>{t('admin.plans.workspace')}</Label>
-            <Select value={workspaceId} onValueChange={setWorkspaceId}>
-              <SelectTrigger>
-                <SelectValue placeholder={t('admin.plans.selectWorkspace')} />
-              </SelectTrigger>
-              <SelectContent>
-                {(workspaces || []).map((w) => (
-                  <SelectItem key={w.id} value={w.id}>
-                    {w.name} ({w.slug})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <WorkspacePicker value={workspaceId} onChange={setWorkspaceId} />
           </div>
           <Button variant="outline" size="sm" disabled={!workspaceId || loading} onClick={reload}>
             <RefreshCw className={`w-3.5 h-3.5 me-1.5 ${loading ? 'animate-spin' : ''}`} />{' '}
@@ -1478,15 +1637,17 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                 {limitCaps.map((cap) => {
                   const eff = data.limits?.[cap.key];
                   const val = eff?.value;
-                  const tomanLimit = isTomanLimit(cap.key, isIran);
+                  const creditUnit = creditLimitUnit(cap.key, isIran, credit.usdRate, locale);
+                  /** Taken with decimals: Toman or dollars. */
+                  const moneyField = isTomanLimit(cap.key, isIran) || isUsdLimit(cap.key, isIran, credit.usdRate);
                   const display =
-                    val === -1
+                    limitShowsUnlimited(cap.key, val)
                       ? t('admin.plans.unlimited')
                       : val == null
                         ? '—'
-                        : limitValueText(cap.key, Number(val), locale, isIran);
-                  /** The override field shows (and takes) the AI credit in Toman. */
-                  const fieldText = (v: number) => limitFieldText(cap.key, v, isIran);
+                        : limitValueText(cap.key, Number(val), locale, isIran, credit.usdRate);
+                  /** The override field shows (and takes) the AI credit in Toman, or in dollars. */
+                  const fieldText = (v: number) => limitFieldText(cap.key, v, isIran, credit.usdRate);
                   const isOverride = eff?.source === 'override';
                   const ov = limitOvIds[cap.key];
                   const draft = limitDrafts[cap.key] ?? '';
@@ -1520,8 +1681,11 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                         <div className="text-[10px] text-muted-foreground mt-0.5">
                           {t('admin.plans.console.effective')}:{' '}
                           <span className="font-mono text-foreground" data-testid={`console-limit-${cap.key}`}>{display}</span>
-                          {cap.unit && !tomanLimit ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
+                          {cap.unit && !creditUnit ? ` ${capabilityUnitLabel(cap.unit, locale)}` : ''}
                         </div>
+                        {canOverride && cap.key === AI_ALLOWANCE_LIMIT_KEY && (
+                          <p className="text-[10px] text-muted-foreground mt-0.5">{t('admin.plans.form.creditNotUnlimited')} {credit.note}</p>
+                        )}
                         {eff?.note && (
                           <p className="text-[10px] text-muted-foreground mt-0.5">
                             {t('admin.plans.console.note')}: {eff.note}
@@ -1531,12 +1695,13 @@ function WorkspaceConsole({ capabilities }: { capabilities: CapabilityDefinition
                       {canOverride && (
                         <div className="flex items-center gap-1.5 shrink-0">
                           <Input
-                            type={tomanLimit ? 'text' : 'number'}
-                            inputMode={tomanLimit ? 'decimal' : undefined}
-                            dir={tomanLimit ? 'ltr' : undefined}
-                            step={tomanLimit ? undefined : 1}
-                            min={tomanLimit ? undefined : -1}
-                            aria-label={tomanLimit ? `${capName(cap, locale)} (${tomanLabel(locale)})` : undefined}
+                            type={moneyField ? 'text' : 'number'}
+                            inputMode={moneyField ? 'decimal' : undefined}
+                            dir={moneyField ? 'ltr' : undefined}
+                            step={moneyField ? undefined : 1}
+                            disabled={creditUnit !== null && credit.loading}
+                            min={moneyField ? undefined : cap.key === AI_ALLOWANCE_LIMIT_KEY ? 0 : -1}
+                            aria-label={creditUnit ? `${capName(cap, locale)} (${creditUnit})` : undefined}
                             className="h-7 w-24 text-xs font-mono"
                             placeholder={ov ? fieldText(ov.value) : typeof val === 'number' ? fieldText(val) : ''}
                             value={draft}
@@ -1791,6 +1956,7 @@ function PlanCard({
 }) {
   const { t, locale } = useTranslation();
   const { isIran } = useEdition();
+  const { usdRate } = useAiCreditRate();
   const [open, setOpen] = useState(false);
   const name = planName(plan, locale);
   const localized = (plan.localized || {}) as Record<string, LocalizedPlan>;
@@ -1806,13 +1972,13 @@ function PlanCard({
   const enabledTotal = enabled.reduce((n, g) => n + g.caps.length, 0);
   const legacyCount = [...new Set([...Object.keys(entitlements), ...Object.keys(limits)])].filter((k) => !capByKey.has(k)).length;
 
-  /** A limit as people read it: ∞ as Unlimited, the AI credit in Toman, a unit after other amounts (not one its name says). */
+  /** A limit as people read it: ∞ as Unlimited, the AI credit as money, a unit after other amounts (not one its name says). */
   const limitText = (cap: CapabilityDefinition, raw: unknown): string => {
     if (raw == null) return '—';
     const value = Number(raw);
-    if (value === -1) return t('admin.plans.unlimited');
-    const text = limitValueText(cap.key, value, locale, isIran);
-    return cap.unit && !UNITS_IN_NAME.has(cap.unit) && !isTomanLimit(cap.key, isIran) ? `${text} ${capabilityUnitLabel(cap.unit, locale)}` : text;
+    if (limitShowsUnlimited(cap.key, value)) return t('admin.plans.unlimited');
+    const text = limitValueText(cap.key, value, locale, isIran, usdRate);
+    return cap.unit && !UNITS_IN_NAME.has(cap.unit) && cap.key !== AI_ALLOWANCE_LIMIT_KEY ? `${text} ${capabilityUnitLabel(cap.unit, locale)}` : text;
   };
 
   // The monthly AI credit the grant reads (IRR) replaces the limit's row when
@@ -1836,7 +2002,7 @@ function PlanCard({
   }
   figures.push(...aiCredit);
   const aiLimit = limitByKey.get(AI_ALLOWANCE_LIMIT_KEY);
-  if (!aiCredit.length && aiLimit && Number(limits[AI_ALLOWANCE_LIMIT_KEY]) !== 0) {
+  if (!aiCredit.length && aiLimit && Number(limits[AI_ALLOWANCE_LIMIT_KEY]) > 0) {
     figures.push({ key: 'ai-limit', label: capName(aiLimit, locale), value: limitText(aiLimit, limits[AI_ALLOWANCE_LIMIT_KEY]) });
   }
   if (typeof plan.locked_data_retention_days === 'number' && plan.locked_data_retention_days > 0) {
@@ -2068,8 +2234,8 @@ export default function AdminPlansPage() {
   // The Rial (Toman) price is shown and edited in the Iranian edition only.
   const edition = useEdition();
   const shownCurrencies = CURRENCIES.filter((cur) => edition.allowsCurrency(cur));
-  const { data: plans, isLoading } = useAdminPlans();
-  const { data: subscriptions } = useAdminSubscriptions();
+  const { data: plans, isLoading, isError: plansFailed, refetch: readPlans } = useAdminPlans();
+  const { data: subscriptions, isError: subscriptionsFailed, refetch: readSubscriptions } = useAdminSubscriptions();
   const { data: workspaces } = useAdminWorkspaces();
   const { data: platformConfig } = usePlatformLocales();
   const deletePlan = useDeletePlan();
@@ -2092,8 +2258,13 @@ export default function AdminPlansPage() {
 
   const [editPlan, setEditPlan] = useState<AdminPlan | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  /** The action waiting for the admin's confirmation: a plan to deactivate or a subscription to revoke. */
-  const [pending, setPending] = useState<{ kind: 'deactivate'; plan: AdminPlan } | { kind: 'revoke'; sub: AdminSubscription } | null>(null);
+  /** The action waiting for the admin's confirmation: a plan to deactivate, a subscription to revoke, or an assignment over a running period. */
+  const [pending, setPending] = useState<
+    | { kind: 'deactivate'; plan: AdminPlan }
+    | { kind: 'revoke'; sub: AdminSubscription; changed?: boolean }
+    | { kind: 'assign'; assignment: Assignment; question: string; warnings: string[] }
+    | null
+  >(null);
   // What the dialog shows: the last action, kept while it animates closed (pending is cleared at once).
   const [shownPending, setShownPending] = useState(pending);
   if (pending && pending !== shownPending) setShownPending(pending);
@@ -2115,13 +2286,14 @@ export default function AdminPlansPage() {
     if (next !== 'assign') params.delete('workspace');
     setSearchParams(params, { replace: true });
   };
-  const [assignForm, setAssignForm] = useState({ workspaceId: linkedWorkspaceId, planId: '' });
+  const [assignForm, setAssignForm] = useState({ ...EMPTY_ASSIGN_FORM, workspaceId: linkedWorkspaceId });
   useEffect(() => {
     if (linkedWorkspaceId) setAssignForm((f) => ({ ...f, workspaceId: linkedWorkspaceId }));
   }, [linkedWorkspaceId]);
   // The linked workspace may be outside the first page of workspaces: its name comes from its billing account.
   const linkedListed = !linkedWorkspaceId || (workspaces || []).some((w) => w.id === linkedWorkspaceId);
   const { data: linkedAccount } = useAdminAccount(linkedListed ? null : linkedWorkspaceId);
+  const linkedWorkspace = (workspaces || []).find((w) => w.id === linkedWorkspaceId) ?? linkedAccount?.workspace;
   const openBillingSettings = () => {
     setEditPlan(null);
     setShowCreate(false);
@@ -2213,27 +2385,78 @@ export default function AdminPlansPage() {
     }
   }
 
-  async function handleAssign() {
-    if (!assignForm.workspaceId || !assignForm.planId) return;
+  // The assign form: the period it would replace, and the one it would open.
+  const dateText = (d: Date) => d.toLocaleDateString(locale);
+  const isOnFree = (sub: AdminSubscription | undefined) => Boolean(sub?.plan_id && planById.get(sub.plan_id)?.is_free);
+  const subOf = (rows: AdminSubscription[] | undefined, workspaceId: string) => rows?.find((sub) => sub.workspace_id === workspaceId);
+  /** What runs in a workspace, in the words the form and its question use. */
+  const runningIn = (sub: AdminSubscription | undefined) => {
+    const runningIsFree = isOnFree(sub);
+    return { running: runningPeriod(sub, runningIsFree), runningIsFree, runningPlan: sub ? subPlanName(sub) : '' };
+  };
+  const shownRunning = runningIn(subOf(subList, assignForm.workspaceId));
+  const runningText = runningPeriodText(t, locale, shownRunning.running, shownRunning.runningPlan);
+  const chosenEnd = assignExpiresAt(assignForm.endsOn, null);
+  const newEnd = chosenEnd ? new Date(chosenEnd) : adminAssignmentEnd(new Date(), assignForm.interval);
+  const newEndPassed = !(newEnd.getTime() > Date.now());
+
+  /** Asks first when the assignment would cut a running period, or replace one the customer paid for. */
+  function handleAssign() {
+    if (!assignForm.workspaceId || !assignForm.planId || newEndPassed) return;
+    askAssign({
+      workspaceId: assignForm.workspaceId,
+      planId: assignForm.planId,
+      interval: assignForm.interval,
+      expiresAt: chosenEnd,
+    }, subscriptions, false);
+  }
+
+  /** The assignment as judged against `rows` (undefined: they could not be read); `changed`: another plan runs than the one shown before. */
+  function askAssign(asked: Assignment, rows: AdminSubscription[] | undefined, changed: boolean) {
+    const sub = subOf(rows, asked.workspaceId);
+    const assignment = { ...asked, seen: rows ? subscriptionMark(sub) : undefined };
+    const ask = assignmentQuestion(t, locale, {
+      known: rows !== undefined, changed, ...runningIn(sub),
+      newPlan: planName(planById.get(assignment.planId), locale),
+      newEnd: assignment.expiresAt ? new Date(assignment.expiresAt) : adminAssignmentEnd(new Date(), assignment.interval),
+    });
+    if (!ask) return void runAssign(assignment);
+    setPending({ kind: 'assign', assignment, ...ask });
+  }
+
+  /** The list as it is now, or undefined when it cannot be read. */
+  async function freshSubscriptions(): Promise<AdminSubscription[] | undefined> {
+    const read = await readSubscriptions();
+    return read.isSuccess ? read.data : undefined;
+  }
+
+  async function runAssign(assignment: Assignment) {
     try {
-      await assignPlan.mutateAsync({ workspaceId: assignForm.workspaceId, planId: assignForm.planId });
+      await assignPlan.mutateAsync(assignment);
       toast.success(t('admin.plans.messages.assigned'));
-      setAssignForm({ workspaceId: '', planId: '' });
+      setAssignForm(EMPTY_ASSIGN_FORM);
       if (linkedWorkspaceId) {
         const params = new URLSearchParams(searchParams);
         params.delete('workspace');
         setSearchParams(params, { replace: true });
       }
     } catch (e) {
+      if (isSubscriptionChanged(e)) return askAssign(assignment, await freshSubscriptions(), true);
       toast.error(errorText(e) ?? t('admin.plans.messages.actionFailed'));
     }
   }
 
-  async function handleRevoke(wsId: string) {
+  async function handleRevoke(sub: AdminSubscription) {
     try {
-      await revokePlan.mutateAsync(wsId);
+      await revokePlan.mutateAsync({ workspaceId: sub.workspace_id, seen: subscriptionMark(sub) });
       toast.success(t('admin.plans.messages.revoked'));
     } catch (e) {
+      if (isSubscriptionChanged(e)) {
+        const now = subOf(await freshSubscriptions(), sub.workspace_id);
+        if (now) return setPending({ kind: 'revoke', sub: now, changed: true });
+        toast.error(t('admin.plans.assign.changed'));
+        return;
+      }
       toast.error(errorText(e) ?? t('admin.plans.messages.actionFailed'));
     }
   }
@@ -2242,10 +2465,16 @@ export default function AdminPlansPage() {
     const action = pending;
     setPending(null);
     if (action?.kind === 'deactivate') void handleDelete(action.plan.id);
-    if (action?.kind === 'revoke') void handleRevoke(action.sub.workspace_id);
+    if (action?.kind === 'revoke') void handleRevoke(action.sub);
+    if (action?.kind === 'assign') void runAssign(action.assignment);
   }
 
   const confirmShown = pending ?? shownPending;
+  const confirmTitles = {
+    deactivate: t('admin.plans.confirmDeactivate'),
+    revoke: t('admin.plans.confirmRevoke'),
+    assign: t('admin.plans.assign.confirmTitle'),
+  };
   const activePlans = planList.filter((p) => p.is_active).length;
   const hiddenPlans = planList.filter((p) => p.is_hidden).length;
   const paidPlans = planList.filter((p) => !p.is_free).length;
@@ -2287,22 +2516,22 @@ export default function AdminPlansPage() {
           icon={Crown}
           tone="info"
           label={t('admin.plans.overview.plans')}
-          value={planList.length.toLocaleString(locale)}
-          hint={t('admin.plans.overview.plansHint', { active: activePlans, hidden: hiddenPlans })}
+          value={plans ? planList.length.toLocaleString(locale) : '—'}
+          hint={plans && t('admin.plans.overview.plansHint', { active: activePlans, hidden: hiddenPlans })}
         />
         <StatTile
           icon={Wallet}
           tone="success"
           label={t('admin.plans.overview.paid')}
-          value={paidPlans.toLocaleString(locale)}
-          hint={t('admin.plans.overview.paidHint', { count: planList.length - paidPlans })}
+          value={plans ? paidPlans.toLocaleString(locale) : '—'}
+          hint={plans && t('admin.plans.overview.paidHint', { count: planList.length - paidPlans })}
         />
         <StatTile
           icon={Users}
           tone="violet"
           label={t('admin.plans.overview.subscriptions')}
-          value={subList.length.toLocaleString(locale)}
-          hint={t('admin.plans.overview.subscriptionsHint', { trialing, pastDue })}
+          value={subscriptions ? subList.length.toLocaleString(locale) : '—'}
+          hint={subscriptions && t('admin.plans.overview.subscriptionsHint', { trialing, pastDue })}
         />
         <StatTile
           icon={TrendingUp}
@@ -2317,11 +2546,11 @@ export default function AdminPlansPage() {
         <AdminTabsList>
           <AdminTabsTrigger value="plans">
             <CreditCard className="h-4 w-4" aria-hidden />
-            {t('admin.plans.tabs.plans', { count: planList.length })}
+            {t('admin.plans.tabs.plans', { count: plans ? planList.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="subscriptions">
             <Users className="h-4 w-4" aria-hidden />
-            {t('admin.plans.tabs.subscriptions', { count: subList.length })}
+            {t('admin.plans.tabs.subscriptions', { count: subscriptions ? subList.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="assign">
             <Shield className="h-4 w-4" aria-hidden />
@@ -2348,7 +2577,7 @@ export default function AdminPlansPage() {
 
         {/* ─── Plans Tab (registry-aware cards) ─── */}
         <TabsContent value="plans" className="space-y-4">
-          {planList.length === 0 ? (
+          {plansFailed && !plans ? <LoadFailed onRetry={() => void readPlans()} /> : planList.length === 0 ? (
             <Card className="border-dashed shadow-none">
               <CardContent className="py-16 text-center text-muted-foreground">
                 <CreditCard className="w-10 h-10 mx-auto mb-3 opacity-30" />
@@ -2411,7 +2640,7 @@ export default function AdminPlansPage() {
             icon={Users}
             tone="violet"
             title={t('admin.plans.overview.subscriptions')}
-            description={t('admin.plans.overview.count', { count: shownSubs.length })}
+            description={t('admin.plans.overview.count', { count: subscriptions ? shownSubs.length : '—' })}
             flush
           >
             <div className="flex flex-col gap-2 border-b bg-muted/20 p-3 sm:flex-row sm:items-center sm:p-4">
@@ -2436,7 +2665,11 @@ export default function AdminPlansPage() {
                 </SelectContent>
               </Select>
             </div>
-            {shownSubs.length === 0 ? (
+            {!subscriptions ? (
+              subscriptionsFailed
+                ? <div className="p-4"><LoadFailed onRetry={() => void readSubscriptions()} /></div>
+                : <Loader2 className="mx-auto my-14 h-6 w-6 animate-spin text-muted-foreground" />
+            ) : shownSubs.length === 0 ? (
               <div className="flex flex-col items-center gap-2 py-14 text-center text-sm text-muted-foreground">
                 <Users className="h-8 w-8 opacity-30" aria-hidden />
                 {subList.length === 0 ? t('admin.plans.noSubscriptions') : t('admin.plans.overview.noMatch')}
@@ -2521,29 +2754,13 @@ export default function AdminPlansPage() {
 
         <TabsContent value="assign">
           <AdminPanel icon={Shield} title={t('admin.plans.assign.title')} description={t('admin.plans.assign.description')}>
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+            <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
               <div className="min-w-0 space-y-1.5">
-                <Label>{t('admin.plans.workspace')}</Label>
-                <Select
+                <WorkspacePicker
                   value={assignForm.workspaceId}
-                  onValueChange={(v) => setAssignForm((f) => ({ ...f, workspaceId: v }))}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder={t('admin.plans.selectWorkspace')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {!linkedListed && (
-                      <SelectItem value={linkedWorkspaceId}>
-                        {linkedAccount ? `${linkedAccount.workspace.name} (${linkedAccount.workspace.slug})` : linkedWorkspaceId}
-                      </SelectItem>
-                    )}
-                    {(workspaces || []).map((w) => (
-                      <SelectItem key={w.id} value={w.id}>
-                        {w.name} ({w.slug})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  onChange={(v) => setAssignForm((f) => ({ ...f, workspaceId: v }))}
+                  fallbackLabel={linkedWorkspaceId === assignForm.workspaceId && linkedWorkspace ? `${linkedWorkspace.name} (${linkedWorkspace.slug})` : undefined}
+                />
               </div>
               <div className="min-w-0 space-y-1.5">
                 <Label>{t('admin.plans.plan')}</Label>
@@ -2562,10 +2779,43 @@ export default function AdminPlansPage() {
                   </SelectContent>
                 </Select>
               </div>
+              <div className="min-w-0 space-y-1.5">
+                <Label htmlFor="assign-interval">{t('admin.plans.assign.interval')}</Label>
+                <Select
+                  value={assignForm.interval}
+                  onValueChange={(v) => setAssignForm((f) => ({ ...f, interval: v as AssignmentInterval }))}
+                >
+                  <SelectTrigger id="assign-interval">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="monthly">{t('admin.plans.monthly')}</SelectItem>
+                    <SelectItem value="yearly">{t('admin.plans.yearly')}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="min-w-0 space-y-1.5">
+                <Label htmlFor="assign-ends-on">{t('admin.plans.assign.endsOn')}</Label>
+                <Input
+                  id="assign-ends-on"
+                  type="date"
+                  dir="ltr"
+                  value={assignForm.endsOn}
+                  onChange={(e) => setAssignForm((f) => ({ ...f, endsOn: e.target.value }))}
+                />
+              </div>
+              <div className="min-w-0 space-y-1 text-xs text-muted-foreground">
+                {assignForm.workspaceId && (subscriptions
+                  ? <p>{runningText}</p>
+                  : subscriptionsFailed && <p className="text-destructive">{t('admin.plans.assign.unknown')}</p>)}
+                {newEndPassed
+                  ? <p className="text-destructive">{t('admin.plans.assign.endPassed')}</p>
+                  : <p>{t('admin.plans.assign.newEnd', { end: dateText(newEnd) })}</p>}
+              </div>
               <Button
-                className="w-full sm:w-auto"
+                className="w-full sm:w-auto sm:justify-self-end"
                 onClick={handleAssign}
-                disabled={!assignForm.workspaceId || !assignForm.planId || assignPlan.isPending}
+                disabled={!assignForm.workspaceId || !assignForm.planId || newEndPassed || assignPlan.isPending}
               >
                 {assignPlan.isPending ? (
                   <Loader2 className="w-4 h-4 animate-spin me-2" />
@@ -2590,13 +2840,25 @@ export default function AdminPlansPage() {
       <ConfirmDialog
         open={pending !== null}
         onOpenChange={(v) => !v && setPending(null)}
-        title={confirmShown?.kind === 'revoke' ? t('admin.plans.confirmRevoke') : t('admin.plans.confirmDeactivate')}
+        title={confirmTitles[confirmShown?.kind ?? 'deactivate']}
         description={
           confirmShown?.kind === 'revoke'
             ? `${subWorkspace(confirmShown.sub).name || confirmShown.sub.workspace_id} · ${subPlanName(confirmShown.sub)}`
             : confirmShown?.kind === 'deactivate'
               ? planName(confirmShown.plan, locale)
-              : ''
+              : confirmShown?.kind === 'assign'
+                ? confirmShown.question
+                : ''
+        }
+        warnings={
+          confirmShown?.kind === 'assign'
+            ? confirmShown.warnings
+            : confirmShown?.kind === 'revoke'
+              ? [
+                ...(confirmShown.changed ? [t('admin.plans.assign.changed')] : []),
+                ...paidPeriodWarnings(t, runningPeriod(confirmShown.sub, isOnFree(confirmShown.sub))),
+              ]
+              : []
         }
         destructive
         onConfirm={confirmPending}

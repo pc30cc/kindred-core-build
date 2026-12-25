@@ -10,6 +10,7 @@
  * of touching contacts / conversations / conversation_messages itself.
  */
 
+import { createHash } from 'node:crypto';
 import { Router, raw } from 'express';
 import type { Request } from 'express';
 import { z } from 'zod';
@@ -18,10 +19,13 @@ import {
   internalSecretFingerprint,
   requireInternalService,
 } from '../lib/internalAuth.js';
+import { isRefusedForItsValues } from '../lib/refusedValues.js';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import {
+  correctRoundedAccountId,
   getIntegrationById,
   getIntegrationByPublicId,
   recordOutboundRefusal,
@@ -58,7 +62,7 @@ import {
 } from '../services/channels/telegram/mediaIngest.js';
 import { applyMessengerProfile, markAvatarChecked, postponeProfileFetch } from '../services/channels/telegram/avatarSync.js';
 import { continueXPolling } from '../services/channels/x/polling.js';
-import { YAHOO_ACCESS_WITHDRAWN, continueYahooPolling, markYahooAccessWithdrawn } from '../services/channels/yahoo/polling.js';
+import { YAHOO_ACCESS_WITHDRAWN, continueYahooPolling, markYahooAccessWithdrawn, type HeldMail } from '../services/channels/yahoo/polling.js';
 import { botJobType, enqueueChannelJob, queueMetrics } from '../services/channels/jobs.js';
 import { BOT_PROVIDER_IDS } from '../../shared/channels/botProviders.js';
 import { applyAddressChange, type AddressChange } from '../services/channels/customerAddress.js';
@@ -76,16 +80,23 @@ import {
   verifyMetaSignature,
   warnUnverifiedMetaWebhook,
 } from '../services/channels/metaSignature.js';
+import { ownMetaWebhook, warnSkippedMetaAccount } from '../services/channels/metaAccount.js';
 import { botProvider } from '../../shared/channels/botProviders.js';
 import { handleTelegramCallbackQuery } from '../services/channels/telegram/runtime.js';
 import { publishOperatorEvent } from '../services/realtime/publish.js';
-import { downloadFile, uploadFile } from '../services/storage/index.js';
+import { deleteFile, downloadFile, uploadFile } from '../services/storage/index.js';
 import { emailAttachmentKey } from '../services/storage/keys.js';
 import { notifyEmailMessage } from '../services/push/index.js';
 import { scheduleYahooMailboxChanged } from '../services/email/yahooChangeNotifier.js';
-import { isComposeAttachmentKey, isOwnLegacyEmailAttachmentKey } from '../services/email/inbox.js';
+import {
+  composeAttachmentName,
+  CONTENT_NOT_STORED,
+  isComposeAttachmentKey,
+  isOwnLegacyEmailAttachmentKey,
+} from '../services/email/inbox.js';
 import { checkStorageUpload } from '../services/billing/planStops.js';
 import { channelStopReason, isChannelStopReason } from '../services/plugins/pause.js';
+import { cutText } from '../../shared/cutText.js';
 
 export const internalChannelsRouter = Router();
 
@@ -219,12 +230,21 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
       }
     }
 
+    // Every number of a Meta app posts to its one callback URL: only what is
+    // addressed to the connected one is this channel's.
+    if (isMetaSignedDialect(dialect)) {
+      const own = ownMetaWebhook(dialect, body, integration.external_account_id);
+      if (own.skipped) warnSkippedMetaAccount(integration.id, parsed.data.provider);
+      body = own.body;
+    }
+
     // DELIVERY STATUSES take a separate, narrow path. They are outbound
     // receipts, not customer content: they must never enter the inbound job
     // pipeline (no conversation resume, no unread, no AI routing). Handled
     // inline because Core owns the write and no provider call is needed.
     // Before the stop below: what was sent while the channel worked is still
     // delivered, read or refused after it was switched off.
+    let receiptsNotSaved: unknown = null;
     if (dialect === 'whatsapp-cloud') {
       const statuses = extractWhatsAppDeliveryStatuses(body);
       if (statuses.length) {
@@ -233,7 +253,7 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
           workspaceId: integration.workspace_id,
           integrationId: integration.id,
           statuses,
-        });
+        }).catch((err: unknown) => { receiptsNotSaved = err ?? new Error('delivery receipts not saved'); });
       }
     }
 
@@ -265,9 +285,10 @@ internalChannelsRouter.post('/ingest', async (req: Request, res) => {
       });
     }
 
-    if (updates.length) {
-      await updateIntegration(config, integration.id, { last_inbound_at: new Date().toISOString() });
-    }
+    // The customer's messages are safe by now. A receipt the database did not
+    // take is not: answered with an error, Meta sends the body again. What was
+    // saved is left as it is then (a known message, a repeated receipt).
+    if (receiptsNotSaved) throw receiptsNotSaved;
 
     res.status(202).json({ status: 'queued' });
 
@@ -388,6 +409,7 @@ internalChannelsRouter.post('/x/reschedule-poll', async (req: Request, res) => {
       failures: data.failures ?? 0,
       oldKeys: data.old_keys === true,
     });
+    await correctRoundedAccountId(serverConfigOf(req), data.integration_id, data.self_user_id);
     res.json({ ok: true, next });
   } catch (err) {
     console.error('[internal-channels] x reschedule-poll failed:', err instanceof Error ? err.message : err);
@@ -550,7 +572,7 @@ function notifyNewEmail(
     messageId,
     from: data.message.from_address ?? null,
     subject: data.subject ?? null,
-    snippet: data.message.snippet ?? data.message.text_body?.slice(0, 300) ?? null,
+    snippet: data.message.snippet ?? (data.message.text_body ? cutText(data.message.text_body, 300) : null),
     provider,
   });
 }
@@ -710,7 +732,7 @@ internalChannelsRouter.post(
       if (!bytes.byteLength) return res.status(400).json({ error: 'empty_body' });
 
       const fileKey = emailAttachmentKey({ workspaceId: message.workspace_id, fileName: filename });
-      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType });
+      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType, anyFileType: true });
       if (!uploadResult.success || !uploadResult.fileKey) {
         return res.status(502).json({ error: 'attachment_upload_failed', details: uploadResult.error });
       }
@@ -835,13 +857,25 @@ internalChannelsRouter.post('/gmail/outbound-result', async (req: Request, res) 
  * advances to its next look, as /x/reschedule-poll above does for X. What
  * Core does with it: services/channels/yahoo/polling.ts.
  */
+const heldMailSchema = boundedArray(z.object({
+  uid: z.number().int().positive(),
+  uid_validity: z.number().int().positive().nullable(),
+  tries: z.number().int().positive(),
+}), 100);
 const rescheduleYahooPollSchema = z.object({
   integration_id: z.string().uuid(),
   workspace_id: z.string().uuid(),
   email_address: z.string().email(),
   since_uid: z.number().int().positive().nullable().optional(),
-  // The spam folder's own watermark (pollYahooInbox's `spam`).
+  // The numbering (UIDVALIDITY) `since_uid` was read under.
+  uid_validity: z.number().int().positive().nullable().optional(),
+  // The spam folder's own checkpoint (pollYahooInbox's `spam`).
   spam_since_uid: z.number().int().positive().nullable().optional(),
+  spam_uid_validity: z.number().int().positive().nullable().optional(),
+  // The mails that hold a checkpoint back, with how often each was tried
+  // (worker/channels/yahooMail.ts).
+  held: heldMailSchema.optional(),
+  spam_held: heldMailSchema.optional(),
   delay_ms: z.number().int().min(1_000).max(600_000).optional(),
   error_code: z.string().regex(/^yahoo_\w{1,60}$/).nullish(),
   failures: z.number().int().min(0).max(1_000_000).optional(),
@@ -857,8 +891,14 @@ internalChannelsRouter.post('/yahoo/reschedule-poll', async (req: Request, res) 
       integrationId: data.integration_id,
       workspaceId: data.workspace_id,
       emailAddress: data.email_address,
-      sinceUid: data.since_uid ?? null,
-      spamSinceUid: data.spam_since_uid ?? null,
+      marks: {
+        since_uid: data.since_uid ?? null,
+        uid_validity: data.uid_validity ?? null,
+        spam_since_uid: data.spam_since_uid ?? null,
+        spam_uid_validity: data.spam_uid_validity ?? null,
+        ...(data.held?.length ? { held: data.held as HeldMail[] } : {}),
+        ...(data.spam_held?.length ? { spam_held: data.spam_held as HeldMail[] } : {}),
+      },
       delayMs: data.delay_ms ?? 75_000,
       errorCode: data.error_code ?? null,
       failures: data.failures ?? 0,
@@ -881,8 +921,63 @@ internalChannelsRouter.post('/yahoo/reschedule-poll', async (req: Request, res) 
  * conversation this belongs to").
  */
 
+/**
+ * The longest message id kept as it came. A header line ends at 998 bytes
+ * (RFC 5322), and the unique indexes these ids are in take about 2,700.
+ */
+const MAIL_ID_MAX_BYTES = 1000;
+
+/**
+ * A message id as it is stored and looked up. One past the limit is replaced
+ * by an id made from it, always the same one, so the mail is known when it
+ * comes again and an answer that cites it still finds its thread.
+ */
+function storedMailId(id: string): string {
+  if (Buffer.byteLength(id) <= MAIL_ID_MAX_BYTES) return id;
+  return `<${createHash('sha256').update(id).digest('hex')}@long-id.invalid>`;
+}
+
 function deriveYahooThreadId(input: { messageIdHeader: string; inReplyTo: string | null; references: string[] }): string {
   return input.references[0] || input.inReplyTo || input.messageIdHeader;
+}
+
+/** The ids a mail cites, at most: the thread's first one and the latest. */
+const REFERENCES_MAX = 100;
+function citedIds(references: string[] = []): string[] {
+  return references.length > REFERENCES_MAX ? [references[0], ...references.slice(1 - REFERENCES_MAX)] : references;
+}
+
+/** The files stored for a message. One that is only noted as missing is not among them. */
+async function storedAttachments(sb: ReturnType<typeof getServiceClient>, messageId: string) {
+  const { data, error } = await sb
+    .from('email_attachments')
+    .select('filename, content_id, storage_key')
+    .eq('message_id', messageId);
+  if (error) throw writeFailure(error, 'attachments unreadable');
+  return ((data ?? []) as Array<{ filename: string; content_id: string | null; storage_key: string | null }>)
+    .filter((row) => row.storage_key)
+    .map(({ filename, content_id }) => ({ filename, content_id }));
+}
+
+/**
+ * The time a mail is stored under, which orders the thread list and the
+ * thread. Never later than now, and now when the time given cannot be read:
+ * a mail dated years ahead would stay above every other one.
+ */
+function storedMailTime(sentAt: string | null | undefined): string {
+  const now = Date.now();
+  const ms = sentAt ? Date.parse(sentAt) : NaN;
+  return new Date(ms > 0 ? Math.min(ms, now) : now).toISOString();
+}
+
+/**
+ * A thread's last-message time after a mail of `mailTime`: it only moves
+ * forward (a mail delivered late does not sink an active thread), except from
+ * a time that has not come yet, which no mail can have.
+ */
+function threadTimeAfter(current: string | null | undefined, mailTime: string): string {
+  const ms = current ? Date.parse(current) : NaN;
+  return ms > Date.parse(mailTime) && ms <= Date.now() ? current! : mailTime;
 }
 
 /**
@@ -894,25 +989,28 @@ function deriveYahooThreadId(input: { messageIdHeader: string; inReplyTo: string
 async function threadCitedBy(
   sb: ReturnType<typeof getServiceClient>,
   data: z.infer<typeof yahooUpsertSchema>,
-): Promise<{ id: string } | null> {
+): Promise<{ id: string; last_message_at: string | null } | null> {
   const cited = Array.from(new Set([data.message.in_reply_to, ...(data.message.references ?? [])].filter(Boolean) as string[])).slice(0, 50);
   if (!cited.length) return null;
-  const { data: messages } = await sb
+  const { data: messages, error: messagesError } = await sb
     .from('email_messages')
     .select('thread_id')
     .eq('workspace_id', data.workspace_id)
     .in('external_message_id', cited)
     .limit(50);
+  // A failed read is not "no thread of ours": the poll would pass the reply for good.
+  if (messagesError) throw writeFailure(messagesError, 'cited messages unreadable');
   const threadIds = Array.from(new Set(((messages ?? []) as Array<{ thread_id: string }>).map((m) => m.thread_id)));
   if (!threadIds.length) return null;
-  const { data: thread } = await sb
+  const { data: thread, error: threadError } = await sb
     .from('email_threads')
-    .select('id')
+    .select('id, last_message_at')
     .eq('integration_id', data.integration_id)
     .in('id', threadIds)
     .limit(1)
     .maybeSingle();
-  return (thread as { id: string } | null) ?? null;
+  if (threadError) throw writeFailure(threadError, 'cited thread unreadable');
+  return (thread as { id: string; last_message_at: string | null } | null) ?? null;
 }
 
 const yahooUpsertSchema = z.object({
@@ -922,11 +1020,14 @@ const yahooUpsertSchema = z.object({
   participants: z.array(z.object({ email: z.string() })).optional(),
   // From the spam folder: kept only as part of a thread this mailbox has.
   reply_only: z.boolean().optional(),
+  // The mail itself could not be stored: this row stands for it.
+  content_missing: z.boolean().optional(),
   message: z.object({
-    external_message_id: z.string().min(1),
-    in_reply_to: z.string().nullable().optional(),
-    references: z.array(z.string()).optional(),
+    external_message_id: z.string().min(1).transform(storedMailId),
+    in_reply_to: z.string().transform(storedMailId).nullable().optional(),
+    references: z.array(z.string().transform(storedMailId)).optional(),
     from_address: z.string().min(1),
+    reply_to_addresses: z.array(z.string()).optional(),
     to_addresses: z.array(z.string()).optional(),
     cc_addresses: z.array(z.string()).optional(),
     bcc_addresses: z.array(z.string()).optional(),
@@ -937,10 +1038,15 @@ const yahooUpsertSchema = z.object({
   }),
 });
 
+/** A failed write as an error that says which kind (its SQLSTATE); the row the database names with it stays out. */
+function writeFailure(error: { message?: string; code?: string } | null, fallback: string): Error {
+  return Object.assign(new Error(error?.message || fallback), { code: error?.code });
+}
+
 internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request, res) => {
   const parsed = yahooUpsertSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payload' });
-  const data = parsed.data;
+  const data = { ...parsed.data, message: { ...parsed.data.message, references: citedIds(parsed.data.message.references) } };
 
   try {
     const config = serverConfigOf(req);
@@ -953,52 +1059,36 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
       return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: stopped });
     }
     const sb = getServiceClient(config);
+    // What the poller still has to send of a message Core knows: the files
+    // that are not in the answer.
+    const knownAnswer = async (threadId: string, messageId: string) => ({
+      thread_id: threadId, message_id: messageId, is_new_message: false, stored_attachments: await storedAttachments(sb, messageId),
+    });
     const externalThreadId = deriveYahooThreadId({
       messageIdHeader: data.message.external_message_id,
       inReplyTo: data.message.in_reply_to ?? null,
       references: data.message.references ?? [],
     });
 
-    const { data: threadByRoot } = await sb
-      .from('email_threads')
-      .select('id')
-      .eq('integration_id', data.integration_id)
-      .eq('external_thread_id', externalThreadId)
-      .maybeSingle();
-    const existingThread = threadByRoot ?? (data.reply_only ? await threadCitedBy(sb, data) : null);
+    const mailTime = storedMailTime(data.message.sent_at);
+
+    const threadByRoot = async () => {
+      const { data: thread, error } = await sb
+        .from('email_threads')
+        .select('id, last_message_at')
+        .eq('integration_id', data.integration_id)
+        .eq('external_thread_id', externalThreadId)
+        .maybeSingle();
+      if (error) throw writeFailure(error, 'thread unreadable');
+      return thread;
+    };
+    let existingThread = await threadByRoot() ?? (data.reply_only ? await threadCitedBy(sb, data) : null);
     if (data.reply_only && !existingThread) {
       return res.json({ thread_id: null, message_id: null, is_new_message: false, accepted: false, reason: 'not_a_reply' });
     }
 
     let threadId: string;
-    if (existingThread) {
-      threadId = existingThread.id;
-      // A message this thread already holds is a re-delivery: answer exactly
-      // as the duplicate branch below does, BEFORE touching the thread. The
-      // IMAP poller re-posts the newest message on idle polls (an `n:*` UID
-      // search always includes the highest UID), and each re-post used to
-      // mark the thread unread again — the newest thread flipped back to
-      // unread every ~75s — and then attempt an insert that could only die on
-      // the (thread_id, external_message_id) unique constraint, leaving a
-      // dead tuple and WAL behind every time.
-      const { data: knownMessage } = await sb
-        .from('email_messages')
-        .select('id')
-        .eq('thread_id', threadId)
-        .eq('external_message_id', data.message.external_message_id)
-        .maybeSingle();
-      if (knownMessage) {
-        return res.json({ thread_id: threadId, message_id: knownMessage.id, is_new_message: false });
-      }
-      await sb
-        .from('email_threads')
-        .update({
-          subject: data.subject ?? undefined,
-          last_message_at: data.message.sent_at ?? new Date().toISOString(),
-          is_read: false,
-        })
-        .eq('id', threadId);
-    } else {
+    if (!existingThread) {
       const { data: newThread, error: threadError } = await sb
         .from('email_threads')
         .insert({
@@ -1008,16 +1098,36 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
           external_thread_id: externalThreadId,
           subject: data.subject ?? null,
           participants: data.participants ?? [],
-          last_message_at: data.message.sent_at ?? new Date().toISOString(),
+          last_message_at: mailTime,
           is_read: false,
         })
         .select('id')
         .single();
-      if (threadError || !newThread) throw new Error(threadError?.message || 'thread insert failed');
-      threadId = newThread.id;
+      // Another message of this thread was stored at the same moment: this one
+      // goes on with that thread.
+      if (threadError?.code === '23505') existingThread = await threadByRoot();
+      if (!existingThread && !newThread) throw writeFailure(threadError, 'thread insert failed');
+      if (newThread) threadId = newThread.id;
+    }
+    if (existingThread) {
+      threadId = existingThread.id;
+      // A message this thread already holds is a re-delivery: answer exactly
+      // as the duplicate branch below does, and leave the thread alone. The
+      // IMAP poller re-posts a message whenever it reads it again, and each
+      // re-post used to mark the thread unread again, and then attempt an
+      // insert that could only die on the (thread_id, external_message_id)
+      // unique constraint, leaving a dead tuple and WAL behind every time.
+      const { data: knownMessage } = await sb
+        .from('email_messages')
+        .select('id')
+        .eq('thread_id', threadId)
+        .eq('external_message_id', data.message.external_message_id)
+        .maybeSingle();
+      if (knownMessage) return res.json(await knownAnswer(threadId, knownMessage.id));
     }
 
-    const { data: inserted, error: insertError } = await sb
+    const replyTo = (data.message.reply_to_addresses ?? []).map((email) => ({ email }));
+    const insertMessage = (extra: { reply_to_addresses?: Array<{ email: string }> }) => sb
       .from('email_messages')
       .insert({
         thread_id: threadId,
@@ -1027,6 +1137,7 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
         message_references: data.message.references ?? [],
         direction: 'inbound',
         from_address: data.message.from_address,
+        ...extra,
         to_addresses: (data.message.to_addresses ?? []).map((email) => ({ email })),
         cc_addresses: (data.message.cc_addresses ?? []).map((email) => ({ email })),
         bcc_addresses: (data.message.bcc_addresses ?? []).map((email) => ({ email })),
@@ -1034,23 +1145,46 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
         html_body: data.message.html_body ?? null,
         snippet: data.message.snippet ?? null,
         is_read: false,
-        sent_at: data.message.sent_at ?? new Date().toISOString(),
+        sent_at: mailTime,
         delivery_status: 'sent',
+        ...(data.content_missing ? { delivery_error: CONTENT_NOT_STORED } : {}),
       })
       .select('id')
       .single();
+    let { data: inserted, error: insertError } = await insertMessage(replyTo.length ? { reply_to_addresses: replyTo } : {});
+    // A database without migration 383 keeps the mail, without its Reply-To.
+    if (insertError && insertError.code !== '23505' && /reply_to_addresses/.test(insertError.message ?? '')) {
+      ({ data: inserted, error: insertError } = await insertMessage({}));
+    }
 
     if (insertError) {
       if (insertError.code === '23505') {
-        const { data: existingMessage } = await sb
+        const { data: existingMessage, error: existingError } = await sb
           .from('email_messages')
           .select('id')
           .eq('thread_id', threadId)
           .eq('external_message_id', data.message.external_message_id)
           .maybeSingle();
-        return res.json({ thread_id: threadId, message_id: existingMessage?.id ?? null, is_new_message: false });
+        if (existingError || !existingMessage) throw writeFailure(existingError, 'known message unreadable');
+        return res.json(await knownAnswer(threadId, existingMessage.id));
       }
-      throw new Error(insertError.message);
+      // A thread made for this message is nothing without it.
+      if (!existingThread) await sb.from('email_threads').delete().eq('id', threadId);
+      throw writeFailure(insertError, 'message insert failed');
+    }
+
+    // Only now that the message is there: a mail that is not stored does not
+    // turn its thread unread.
+    if (existingThread) {
+      const { error: threadError } = await sb
+        .from('email_threads')
+        .update({
+          subject: data.subject ?? undefined,
+          last_message_at: threadTimeAfter(existingThread.last_message_at, mailTime),
+          is_read: false,
+        })
+        .eq('id', threadId);
+      if (threadError) console.error('[internal-channels] yahoo thread not updated:', threadError.message);
     }
 
     await updateIntegration(config, data.integration_id, { last_inbound_at: new Date().toISOString() });
@@ -1058,14 +1192,27 @@ internalChannelsRouter.post('/yahoo/upsert-thread-message', async (req: Request,
     // Only a newly stored message changes the mailbox: re-deliveries and
     // duplicates answered above say nothing. Content-free, like Gmail's.
     scheduleYahooMailboxChanged(config, data.workspace_id, data.integration_id);
-    notifyNewEmail(config, data, threadId, inserted!.id, 'yahoo');
+    notifyNewEmail(config, { ...data, message: { ...data.message, sent_at: mailTime } }, threadId, inserted!.id, 'yahoo');
   } catch (err) {
+    // Refused for what the mail holds, as it would be every time: the poll
+    // passes over it (a 4xx) instead of stopping at it (a 5xx). The database's
+    // own words may quote the mail, so only its code is logged.
+    if (isRefusedForItsValues(err)) {
+      console.error('[internal-channels] yahoo mail cannot be stored:', (err as { code?: string }).code);
+      return res.status(422).json({ error: 'mail_not_storable' });
+    }
     console.error('[internal-channels] yahoo upsert-thread-message failed:', err);
     res.status(500).json({ error: 'yahoo_upsert_failed' });
   }
 });
 
-/** POST /yahoo/attachment-ingest — same shape as /gmail/attachment-ingest. */
+/**
+ * POST /yahoo/attachment-ingest — one file of a stored mail, its raw bytes as
+ * the body. Once per message, name and content id: a file sent again is not
+ * stored again. With `failed=1` (and no body) the poller says it could not
+ * hand the file over: the row is kept without a storage key, so the thread
+ * shows that a file is missing, and a later upload fills it.
+ */
 internalChannelsRouter.post(
   '/yahoo/attachment-ingest',
   raw({ type: '*/*', limit: '25mb' }),
@@ -1073,49 +1220,84 @@ internalChannelsRouter.post(
     try {
       const config = serverConfigOf(req);
       const messageId = String(req.query.message_id || '');
-      const filename = String(req.query.filename || 'attachment').replace(/[^\w.\- ]+/g, '_').slice(0, 150);
+      const filename = composeAttachmentName(String(req.query.filename || ''));
       const contentType = req.query.content_type ? String(req.query.content_type) : 'application/octet-stream';
       const contentId = req.query.content_id ? String(req.query.content_id) : null;
       if (!messageId) return res.status(400).json({ error: 'missing_message_id' });
 
       const sb = getServiceClient(config);
-      const { data: message } = await sb
+      const { data: message, error: messageError } = await sb
         .from('email_messages')
         .select('id, workspace_id')
         .eq('id', messageId)
         .maybeSingle();
+      if (messageError) throw writeFailure(messageError, 'message unreadable');
       if (!message) return res.status(404).json({ error: 'unknown_message' });
+
+      const sameFile = sb.from('email_attachments').select('id, storage_key').eq('message_id', messageId).eq('filename', filename);
+      const { data: known, error: knownError } = await (contentId === null ? sameFile.is('content_id', null) : sameFile.eq('content_id', contentId))
+        .limit(1)
+        .maybeSingle();
+      if (knownError) throw writeFailure(knownError, 'attachment unreadable');
+      if (known?.storage_key) return res.json({ ok: true, already_stored: true });
+      const noteMissing = async (size: number) => {
+        if (known) return;
+        const { error } = await sb.from('email_attachments').insert({
+          message_id: messageId,
+          workspace_id: message.workspace_id,
+          filename,
+          content_type: contentType,
+          size_bytes: Number.isSafeInteger(size) && size >= 0 ? size : null,
+          storage_key: null,
+          content_id: contentId,
+        });
+        if (error) throw writeFailure(error, 'attachment insert failed');
+      };
+      if (req.query.failed === '1') {
+        await noteMissing(Number(req.query.size_bytes));
+        return res.json({ ok: true });
+      }
 
       const bytes = Buffer.isBuffer(req.body) ? (req.body as Buffer) : Buffer.alloc(0);
       if (!bytes.byteLength) return res.status(400).json({ error: 'empty_body' });
 
       // Storage over the plan's limit blocks new files only (simple billing
-      // phase 4): the message is already kept, its file is skipped. Answered
-      // 200 so the poller neither retries nor logs it as a failure.
+      // phase 4): the message is already kept, its file is only noted.
+      // Answered 200 so the poller neither retries nor logs it as a failure;
+      // a limit that could not be read says nothing yet, and is tried again.
       const storage = await checkStorageUpload(config, message.workspace_id);
       if (!storage.allowed) {
+        if (storage.status !== 403) return res.status(502).json({ error: 'storage_limit_unreadable' });
+        await noteMissing(bytes.byteLength).catch((noteErr: Error) => {
+          console.error('[internal-channels] yahoo missing attachment not noted:', noteErr.message);
+        });
         return res.json({ ok: false, skipped: 'storage_limit', status: storage.status });
       }
 
       const fileKey = emailAttachmentKey({ workspaceId: message.workspace_id, fileName: filename });
-      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType });
+      const uploadResult = await uploadFile(config, { workspaceId: message.workspace_id, fileKey, data: bytes, contentType, anyFileType: true });
       if (!uploadResult.success || !uploadResult.fileKey) {
         return res.status(502).json({ error: 'attachment_upload_failed', details: uploadResult.error });
       }
 
-      const { error: insertError } = await sb.from('email_attachments').insert({
-        message_id: messageId,
-        workspace_id: message.workspace_id,
-        filename,
-        content_type: contentType,
-        size_bytes: bytes.byteLength,
-        storage_key: uploadResult.fileKey,
-        content_id: contentId,
-      });
-      if (insertError) throw new Error(insertError.message);
+      const file = { content_type: contentType, size_bytes: bytes.byteLength, storage_key: uploadResult.fileKey };
+      const { error: rowError } = known
+        ? await sb.from('email_attachments').update(file).eq('id', known.id)
+        : await sb.from('email_attachments').insert({
+            message_id: messageId, workspace_id: message.workspace_id, filename, content_id: contentId, ...file,
+          });
+      if (rowError) {
+        // It is sent again: a file no row names would stay behind each time.
+        await deleteFile(config, message.workspace_id, uploadResult.fileKey).catch(() => {});
+        throw writeFailure(rowError, 'attachment insert failed');
+      }
 
       res.json({ ok: true });
     } catch (err) {
+      if (isRefusedForItsValues(err)) {
+        console.error('[internal-channels] yahoo attachment cannot be stored:', (err as { code?: string }).code);
+        return res.status(422).json({ error: 'attachment_not_storable' });
+      }
       console.error('[internal-channels] yahoo attachment-ingest failed:', err);
       res.status(500).json({ error: 'yahoo_attachment_ingest_failed' });
     }
@@ -1124,13 +1306,16 @@ internalChannelsRouter.post(
 
 /**
  * POST /yahoo/poll-checkpoint — advances the stored IMAP UID watermark
- * (channel_integrations.metadata.yahoo_last_uid) the next poll resumes from.
+ * (channel_integrations.metadata.yahoo_last_uid) the next poll resumes from,
+ * with the numbering it was read under (yahoo_uid_validity).
  */
 const yahooCheckpointSchema = z.object({
   integration_id: z.string().uuid(),
   last_uid: z.number().int().positive().optional(),
-  // The spam folder's watermark (yahoo_last_spam_uid), when it moved.
+  uid_validity: z.number().int().positive().nullable().optional(),
+  // The spam folder's checkpoint (yahoo_last_spam_uid), when it moved.
   last_spam_uid: z.number().int().positive().optional(),
+  spam_uid_validity: z.number().int().positive().nullable().optional(),
 }).refine((v) => v.last_uid !== undefined || v.last_spam_uid !== undefined);
 
 internalChannelsRouter.post('/yahoo/poll-checkpoint', async (req: Request, res) => {
@@ -1146,7 +1331,9 @@ internalChannelsRouter.post('/yahoo/poll-checkpoint', async (req: Request, res) 
     // nothing, which rewrote channel_integrations with the value it held.
     const next = {
       ...(parsed.data.last_uid !== undefined ? { yahoo_last_uid: parsed.data.last_uid } : {}),
+      ...(parsed.data.uid_validity ? { yahoo_uid_validity: parsed.data.uid_validity } : {}),
       ...(parsed.data.last_spam_uid !== undefined ? { yahoo_last_spam_uid: parsed.data.last_spam_uid } : {}),
+      ...(parsed.data.spam_uid_validity ? { yahoo_spam_uid_validity: parsed.data.spam_uid_validity } : {}),
     };
     if (Object.entries(next).every(([key, value]) => integration.metadata?.[key] === value)) return res.json({ ok: true });
     await updateIntegration(config, integration.id, {
@@ -1370,7 +1557,12 @@ internalChannelsRouter.post('/connect-preflight', async (req: Request, res) => {
       operationId: parsed.data.operation_id,
       botId: String(parsed.data.bot_id),
     });
-    res.json({ webhook_url: result.webhookUrl, secret_token: result.secretToken, has_previous_token: result.hasPreviousToken });
+    res.json({
+      webhook_url: result.webhookUrl,
+      secret_token: result.secretToken,
+      has_previous_token: result.hasPreviousToken,
+      open_disconnect_id: result.openDisconnectId,
+    });
   } catch (err) {
     if (err instanceof TelegramConnectError) {
       const conflict = err.code === 'duplicate_bot' || err.code === 'different_bot_requires_disconnect';
@@ -1499,7 +1691,7 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
       await applyOperationFailure(config, operation, {
         errorCode: parsed.data.error_code || 'provider_operation_failed',
         errorMessage: parsed.data.error_message,
-      });
+      }, Array.isArray(payload.outcomes) ? payload.outcomes as TelegramMediaOutcome[] : []);
       return res.json({ ok: true });
     }
 
@@ -1594,7 +1786,9 @@ internalChannelsRouter.post('/operation-result', async (req: Request, res) => {
  *
  * The Worker downloaded the file (Core cannot); Core validates size/mime,
  * enforces the storage entitlement and persists it. Metadata travels in the
- * query string so the body stays a pure binary stream.
+ * query string so the body stays a pure binary stream. An `outcome` is final;
+ * a file that could not be stored for the moment is a 500, and may be sent
+ * again without being stored twice.
  */
 internalChannelsRouter.post(
   '/media-ingest',
@@ -1636,7 +1830,7 @@ internalChannelsRouter.post(
       res.json({ ok: true, outcome });
     } catch (err) {
       console.error('[internal-channels] media-ingest failed:', err);
-      res.status(500).json({ error: 'media_ingest_failed' });
+      res.status(500).json({ error: 'media_ingest_failed', details: (err as Error).message?.slice(0, 200) });
     }
   },
 );

@@ -69,6 +69,11 @@ data class Contact(
     /** Stable anonymous code for a visitor who never gave a name. */
     @SerialName("visitor_code") val visitorCode: String? = null,
     @SerialName("created_at") @Serializable(InstantSerializer::class) val createdAt: Instant? = null,
+    /**
+     * Over the plan's contact limit: the server sends the row without its
+     * name, address and number. Absent from an older server.
+     */
+    val locked: Boolean = false,
 )
 
 // MARK: - Conversation
@@ -111,6 +116,9 @@ data class MessagePreview(
     val body: String? = null,
     @SerialName("created_at") @Serializable(InstantSerializer::class) val createdAt: Instant? = null,
     @SerialName("sender_type") val senderType: String? = null,
+    /** Which operator wrote it, for a message from the team. */
+    @SerialName("sender_id") val senderId: String? = null,
+    /** That operator's name. The server fills it for the team's messages only. */
     @SerialName("sender_name") val senderName: String? = null,
     /** `image` / `audio` / `video` / `file` when the message is only an attachment. */
     @SerialName("attachment_kind") val attachmentKind: String? = null,

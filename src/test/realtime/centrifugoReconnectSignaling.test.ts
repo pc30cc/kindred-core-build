@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Regression coverage for the operator-side Centrifugo reconnect-labeling
  * fix (round 2). Drives the REAL CentrifugoClientProvider through a mocked
@@ -28,6 +29,10 @@
  *     unexpected close                                  → reconnect
  *                                                        accounting begins
  *                                                        only after success
+ *
+ * A network that went away closes no socket: one whose server stopped pinging
+ * (the connect reply says how often it does) is given up and replaced, as a
+ * genuine reconnect.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -44,8 +49,11 @@ vi.mock('@/realtime/resolveClientRealtimeProvider', () => ({
 
 class MockSocket {
   static instances: MockSocket[] = [];
+  /** How often the server says it pings, in seconds (none: it does not say). */
+  static ping: number | undefined = undefined;
   static reset(): void {
     MockSocket.instances = [];
+    MockSocket.ping = undefined;
   }
   readyState = 0;
   onopen: (() => void) | null = null;
@@ -70,7 +78,7 @@ class MockSocket {
       if (this.rejectConnect) {
         queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: frame.id, error: { code: 109, message: 'token expired' } }) }));
       } else {
-        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: frame.id, connect: { client: 'c1' } }) }));
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: frame.id, connect: { client: 'c1', ping: MockSocket.ping } }) }));
       }
     } else if (frame.subscribe) {
       queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ id: frame.id, subscribe: {} }) }));
@@ -85,9 +93,9 @@ class MockSocket {
     (this.listeners.open || []).forEach((cb) => cb());
   }
   /** Test helper: simulate an unexpected server-side / network close. */
-  triggerUnexpectedClose(): void {
+  triggerUnexpectedClose(code = 1006): void {
     this.readyState = 3;
-    this.onclose?.({ code: 1006, reason: 'abnormal' });
+    this.onclose?.({ code, reason: 'abnormal' });
   }
   /**
    * Test helper: the socket dies before it ever fires 'open' — the real
@@ -210,6 +218,22 @@ describe('CentrifugoClientProvider — reconnect signaling contract', () => {
     expect(fullReconnectNegotiations()).toHaveLength(0);
   });
 
+  it('comes back with new connection and channel tokens after the server closed it for a change of rights', async () => {
+    const { socket } = await connectAndOpen();
+    const channelTokens = () => fetchCalls.filter((c) => c.url.includes('/operator-inbox-subscribe')).length;
+    const before = channelTokens();
+    // The code server/services/realtime/memberConnections.ts closes with.
+    socket.triggerUnexpectedClose(4100);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await flushMicrotasks(6);
+    expect(fullReconnectNegotiations()).toHaveLength(1);
+    const next = MockSocket.instances[MockSocket.instances.length - 1];
+    next.triggerOpen();
+    await flushMicrotasks(12);
+    expect(next.sent.some((f) => f.subscribe)).toBe(true);
+    expect(channelTokens()).toBe(before + 1);
+  });
+
   it('a genuine first reconnect re-negotiates and reports itself as intent:reconnect', async () => {
     // This used to assert the lightweight `/operator-reconnect-signal` path:
     // reuse the still-valid token, report the reconnect without minting a new
@@ -237,13 +261,46 @@ describe('CentrifugoClientProvider — reconnect signaling contract', () => {
     expect(secondSocket).not.toBe(firstSocket);
   });
 
+  it('a socket whose server stopped pinging is replaced, and its late close changes nothing', async () => {
+    MockSocket.ping = 25;
+    const { socket, handlers } = await connectAndOpen();
+    // A dead path: the close handshake gets no answer for a long time.
+    socket.close = () => { socket.readyState = 2; };
+    for (let i = 0; i < 4; i++) {
+      await vi.advanceTimersByTimeAsync(25_000);
+      socket.onmessage?.({ data: '{}' });
+    }
+    expect(MockSocket.instances).toHaveLength(1);
+    handlers.onStatus.mockClear();
+    await vi.advanceTimersByTimeAsync(34_000);
+    expect(handlers.onStatus).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.readyState).toBe(2);
+    expect(MockSocket.instances).toHaveLength(2);
+    expect(fullReconnectNegotiations()).toHaveLength(1);
+    MockSocket.instances[1].triggerOpen();
+    await flushMicrotasks(12);
+    expect(handlers.onStatus.mock.calls.map((c) => c[0])).toEqual(['closed', 'connecting', 'open']);
+
+    socket.triggerUnexpectedClose();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(MockSocket.instances).toHaveLength(2);
+    expect(handlers.onStatus).toHaveBeenCalledTimes(3);
+  });
+
+  it('a server that names no ping interval is never taken for a silent one', async () => {
+    await connectAndOpen();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(MockSocket.instances).toHaveLength(1);
+    expect(fullReconnectNegotiations()).toHaveLength(0);
+  });
+
   it('the lightweight reconnect-signal path is unreachable — every genuine reconnect re-negotiates', async () => {
-    // Pinned deliberately. `sendReconnectSignal` and its endpoint still exist,
-    // and the branch that calls them is now dead: it needs
-    // `!mustRefreshDueToFailure`, which only holds on a self-inflicted refresh
-    // rotation, and that same condition skips the call. If someone revives the
-    // token-reuse path this fails, and the multi-node reason it was dropped is
-    // one line up rather than lost in history.
+    // Pinned deliberately. The endpoint still exists for older panels; this
+    // client never calls it. If someone revives the token-reuse path this
+    // fails, and the multi-node reason it was dropped is in renegotiate()
+    // rather than lost in history.
     const { socket } = await connectAndOpen();
     socket.triggerUnexpectedClose();
     await vi.advanceTimersByTimeAsync(2_000);

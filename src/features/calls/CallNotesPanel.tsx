@@ -9,14 +9,15 @@
  * Ctrl/Cmd+Enter submits — an operator wrapping up a call should not have to
  * reach for the mouse.
  */
-import { useState } from 'react';
 import { Loader2, StickyNote } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { ReadPending } from '@/components/common/ReadPending';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
 import { useAddCallNote, useCallCenterCallNotes } from '@/hooks/useCallCenter';
 import { formatDateTime } from '@/lib/date';
+import { noteDraftOf, useNoteDraft } from '@/features/calls/callNoteDrafts';
 
 const NOTE_MAX = 2000;
 
@@ -25,14 +26,18 @@ export function CallNotesPanel({
   callId,
   /** Compact variant for the wrap-up card; the context tab uses the full one. */
   compact = false,
+  /** Notes are written by the operator roles (the server refuses the others): the rest read them. */
+  readOnly = false,
 }: {
   workspaceId: string | undefined;
   callId: string;
   compact?: boolean;
+  readOnly?: boolean;
 }) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState('');
-  const { data, isLoading } = useCallCenterCallNotes(workspaceId, callId);
+  const [draft, setDraft] = useNoteDraft(callId);
+  const list = useCallCenterCallNotes(workspaceId, callId);
+  const { data } = list;
   const add = useAddCallNote(workspaceId, callId);
   const notes = data?.notes || [];
 
@@ -41,7 +46,8 @@ export function CallNotesPanel({
     if (!value || add.isPending) return;
     try {
       await add.mutateAsync(value);
-      setDraft('');
+      // What was typed meanwhile is a note of its own.
+      if (noteDraftOf(callId).trim() === value) setDraft('');
       toast({ title: t('callCenter.notes.saved') });
     } catch (e: unknown) {
       toast({
@@ -54,7 +60,7 @@ export function CallNotesPanel({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-2">
+      {!readOnly && <div className="space-y-2">
         <Textarea
           value={draft}
           onChange={(e) => setDraft(e.target.value.slice(0, NOTE_MAX))}
@@ -84,10 +90,14 @@ export function CallNotesPanel({
             {add.isPending ? t('callCenter.notes.saving') : t('callCenter.notes.add')}
           </Button>
         </div>
-      </div>
+      </div>}
 
-      {isLoading ? (
-        <div className="h-12 rounded-md bg-muted/40 animate-pulse" />
+      {!data ? (
+        <ReadPending
+          query={list}
+          title={t('inbox.notesLoadFailed')}
+          skeleton={<div className="h-12 rounded-md bg-muted/40 animate-pulse" />}
+        />
       ) : notes.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t('callCenter.notes.empty')}</p>
       ) : (

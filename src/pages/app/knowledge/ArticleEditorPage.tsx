@@ -2,11 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
+import { useOneAtATime } from '@/hooks/useOneAtATime';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
 import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useAuth } from '@/features/auth/AuthContext';
-import { useKBArticles, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
+import { useKBArticle, useCreateKBArticle, useUpdateKBArticle, useKBLockedText, useKBPermissions, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
 import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
+import { planRefusalText } from '@/lib/planRefusal';
+import { KB_TITLE_MAX, kbArticleSlug, kbSlugHasName } from '../../../../shared/kbArticleSlug';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -16,6 +20,7 @@ import {
   ArrowLeft, ArrowRight, FileText,
   BarChart3, CheckCircle2, AlertCircle, Loader2, Lock,
 } from 'lucide-react';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 /** Article content is HTML (see RichTextEditor's header comment) — SEO
  * checks read tag/text signals accordingly, not markdown syntax. */
@@ -42,6 +47,9 @@ type FormData = {
 /** The author select's "no author shown" choice (stored as null). */
 const AUTHOR_NONE = '__none';
 
+/** What the editor says for a text that was emptied. */
+const EMPTY_EDITOR = '<p></p>';
+
 type SeoTipId = 'titleLength' | 'excerptLength' | 'cleanSlug' | 'wordCount' | 'headings';
 
 function calcSeoScore(form: FormData) {
@@ -49,7 +57,9 @@ function calcSeoScore(form: FormData) {
   const seoTitle = form.title;
   tips.push({ id: 'titleLength', passed: seoTitle.length >= 30 && seoTitle.length <= 70 });
   tips.push({ id: 'excerptLength', passed: (form.excerpt || '').length >= 100 && (form.excerpt || '').length <= 170 });
-  tips.push({ id: 'cleanSlug', passed: form.slug.length > 0 && /^[a-z0-9-]+$/.test(form.slug) });
+  // Left empty, the server makes it from the title (always a clean one).
+  const slug = form.slug.trim() || kbArticleSlug(form.title);
+  tips.push({ id: 'cleanSlug', passed: kbSlugHasName(slug) && /^[\p{Ll}\p{Lo}\p{Lm}\p{M}\p{N}-]+$/u.test(slug) });
   const wordCount = stripHtmlForCount(form.content).split(/\s+/).filter(Boolean).length;
   tips.push({ id: 'wordCount', passed: wordCount >= 300 });
   tips.push({ id: 'headings', passed: /<h[23][\s>]/i.test(form.content) });
@@ -78,23 +88,27 @@ export default function ArticleEditorPage() {
   const activeLocales = allowedLocales.length ? allowedLocales : ['en', 'fa', 'tr'];
   const LOCALE_LABELS: Record<string, string> = { en: 'English', fa: 'فارسی', tr: 'Türkçe' };
 
-  const { data: articles, isLoading: articlesLoading } = useKBArticles(workspace?.id);
+  const { data: existing, isLoading: articleLoading, error: articleError, refetch: readArticleAgain } = useKBArticle(workspace?.id, id);
   const { user } = useAuth();
   const { data: members } = useWorkspaceMembers(workspace?.id);
+  const { run: runSave } = useOneAtATime();
   const createArticle = useCreateKBArticle(workspace?.id);
   const updateArticle = useUpdateKBArticle(workspace?.id);
 
-  const existing = useMemo(() => articles?.find((a) => a.id === id), [articles, id]);
   // Simple billing phase 4: an article over the plan's limit is read-only
   // (the server refuses the PATCH with 403 kb_article_locked).
   const locked = !isNew && isKBArticleLocked(existing);
   const lockedText = useKBLockedText();
+  // Who may not write articles opens a saved one to read, and no empty form.
+  const may = useKBPermissions(workspace?.id);
+  const readOnly = locked || !may.manage;
 
   const emptyForm: FormData = {
     title: '', slug: '', content: '', excerpt: '', locale: activeLocales[0] || 'en', status: 'draft',
   };
   const [form, setForm] = useState<FormData>(emptyForm);
-  const [hydrated, setHydrated] = useState(isNew);
+  // The saved version the form was filled from.
+  const [loaded, setLoaded] = useState<{ form: FormData; updatedAt: string | null } | null>(null);
   // The author shown in the widget (a workspace member, or none). Sent only
   // when changed here: a new article's default is its creator (the server's),
   // an existing one keeps what it has.
@@ -107,18 +121,26 @@ export default function ArticleEditorPage() {
   })();
 
   useEffect(() => {
-    if (isNew || hydrated || !existing) return;
-    setForm({
+    if (isNew || !existing) return;
+    const updatedAt = existing.updated_at || null;
+    if (loaded) {
+      // Read again and newer than what is shown (the first copy may be an
+      // older read): shown in its place, unless the writer has begun.
+      const begun = (Object.keys(form) as Array<keyof FormData>).some((k) => form[k] !== loaded.form[k]);
+      if (begun || updatedAt === loaded.updatedAt) return;
+    }
+    const saved: FormData = {
       title: existing.title || '',
       slug: existing.slug || '',
       content: existing.content || '',
       excerpt: existing.excerpt || '',
       locale: existing.locale || activeLocales[0] || 'en',
       status: existing.status || 'draft',
-    });
-    setHydrated(true);
+    };
+    setForm(saved);
+    setLoaded({ form: saved, updatedAt });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [existing, isNew, hydrated]);
+  }, [existing, isNew]);
 
   const seoScore = useMemo(() => calcSeoScore(form), [form]);
   const wordCount = useMemo(() => stripHtmlForCount(form.content).split(/\s+/).filter(Boolean).length, [form.content]);
@@ -130,6 +152,15 @@ export default function ArticleEditorPage() {
     headings: t('knowledgeBase.editor.seo.headings'),
   };
 
+  // What the form started from: the saved article, or the empty form (whose
+  // language and status are chosen, not written).
+  const start = isNew ? emptyForm : loaded?.form;
+  const written = (Object.keys(emptyForm) as Array<keyof FormData>).filter((k) => !isNew || (k !== 'locale' && k !== 'status'));
+  const valueOf = (f: FormData, k: keyof FormData) => (k === 'content' && f.content === EMPTY_EDITOR ? '' : f[k]);
+  const saved = useUnsavedChanges(!readOnly && !!start && (
+    (authorChoice !== null && authorChoice !== (storedAuthor ?? AUTHOR_NONE))
+    || written.some((k) => valueOf(form, k) !== valueOf(start, k))));
+
   const goBack = () => navigate(wsPath('/knowledge-base'));
 
   /**
@@ -138,13 +169,21 @@ export default function ArticleEditorPage() {
    * separate per-article visibility toggle, so this is always true.
    */
   const handleSave = async () => {
-    if (locked) return;
-    const slug = form.slug || form.title.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+    if (readOnly) return;
+    if (form.title.trim().length > KB_TITLE_MAX) {
+      toast({
+        title: t('knowledgeBase.editor.saveFailed'),
+        description: t('knowledgeBase.editor.titleTooLong', { max: KB_TITLE_MAX }),
+        variant: 'destructive',
+      });
+      return;
+    }
     // NOTE: `used_by_ai` is intentionally NOT part of the payload so editing
     // an article never overwrites the AI-consumption flag.
     const payload: KnowledgeBaseArticleInput = {
       title: form.title,
-      slug,
+      // Empty: the server makes it from the title.
+      slug: form.slug.trim(),
       content: form.content,
       excerpt: form.excerpt,
       locale: form.locale,
@@ -154,7 +193,7 @@ export default function ArticleEditorPage() {
     };
     try {
       if (id) {
-        await updateArticle.mutateAsync({ id, ...payload });
+        await updateArticle.mutateAsync({ id, ...payload, ...(loaded?.updatedAt ? { expected_updated_at: loaded.updatedAt } : {}) });
       } else {
         await createArticle.mutateAsync(payload);
       }
@@ -163,34 +202,53 @@ export default function ArticleEditorPage() {
           ? t('knowledgeBase.editor.publishedSuccess')
           : t('knowledgeBase.editor.savedSuccess'),
       });
+      saved();
       goBack();
     } catch (e) {
       const err = e instanceof KnowledgeBaseApiError ? e : null;
       const description =
         err?.code === 'knowledge_base_permission_denied'
-          ? t('knowledgeBase.editor.permissionDenied')
+          ? t(err.permission === 'can_publish_knowledge_base' ? 'knowledgeBase.editor.permissionDenied' : 'knowledgeBase.editor.manageDenied')
           : err?.code === 'kb_article_locked'
             ? lockedText('saveBlocked')
           : err?.code === 'invalid_author'
             ? t('knowledgeBase.editor.authorInvalid')
+          : err?.code === 'slug_taken'
+            ? t('knowledgeBase.editor.slugTaken')
+          : err?.code === 'article_changed'
+            ? t('knowledgeBase.editor.articleChanged')
           : err?.upgradeRequired
-            ? t('knowledgeBase.editor.quotaReached')
+            ? planRefusalText(err) ?? t('planRefusal.limit')
             : undefined;
       toast({ title: t('knowledgeBase.editor.saveFailed'), description, variant: 'destructive' });
     }
   };
 
-  if (!isNew && articlesLoading) {
+  if (isNew && !may.manage) {
+    return (
+      <div className="py-16 text-center" dir={dir}>
+        <p className="text-sm text-muted-foreground mb-4">{t('knowledgeBase.editor.manageDenied')}</p>
+        <Button variant="outline" onClick={goBack} className="gap-2">
+          <BackIcon className="h-4 w-4" />{t('knowledgeBase.editor.back')}
+        </Button>
+      </div>
+    );
+  }
+  if (!isNew && articleLoading) {
     return (
       <div className="flex h-64 items-center justify-center">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
     );
   }
-  if (!isNew && !articlesLoading && !existing) {
+  if (!isNew && !articleLoading && !existing) {
+    // Only the server's own "not found" says the article is gone.
+    const unread = !!articleError && !(articleError instanceof KnowledgeBaseApiError && articleError.status === 404);
     return (
       <div className="py-16 text-center" dir={dir}>
-        <p className="text-sm text-muted-foreground mb-4">{t('knowledgeBase.editor.notFound')}</p>
+        {unread
+          ? <LoadFailed compact title={t('common.loadFailed')} onRetry={readArticleAgain} />
+          : <p className="text-sm text-muted-foreground mb-4">{t('knowledgeBase.editor.notFound')}</p>}
         <Button variant="outline" onClick={goBack} className="gap-2">
           <BackIcon className="h-4 w-4" />{t('knowledgeBase.editor.back')}
         </Button>
@@ -210,7 +268,7 @@ export default function ArticleEditorPage() {
         <div className="px-4 sm:px-6 py-4 border-b border-border flex items-center gap-2 bg-secondary/30">
           <FileText className="w-4 h-4 text-primary" />
           <h1 className="text-base font-semibold text-foreground">
-            {isNew ? t('knowledgeBase.newArticle') : t('knowledgeBase.editor.editTitle')}
+            {isNew ? t('knowledgeBase.newArticle') : may.manage ? t('knowledgeBase.editor.editTitle') : t('knowledgeBase.editor.view')}
           </h1>
         </div>
 
@@ -221,8 +279,8 @@ export default function ArticleEditorPage() {
               <span>{lockedText('editorNotice')}</span>
             </div>
           )}
-          {/* A locked article is shown read-only: every field is disabled. */}
-          <fieldset disabled={locked} className="space-y-4 min-w-0">
+          {/* Shown read-only (locked, or not theirs to write): every field is disabled. */}
+          <fieldset disabled={readOnly} className="space-y-4 min-w-0">
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
               {t('knowledgeBase.editor.titleLabel')} <span className="text-destructive">*</span>
@@ -232,11 +290,11 @@ export default function ArticleEditorPage() {
 
           <div>
             <label className="text-xs font-medium text-muted-foreground mb-1.5 block">{t('knowledgeBase.editor.contentLabel')}</label>
-            {/* The editor has no read-only mode: a locked article's body can't be focused. */}
-            <div className={locked ? 'pointer-events-none opacity-80' : undefined} aria-disabled={locked || undefined}>
+            {/* The editor has no read-only mode: a read-only article's body can't be focused. */}
+            <div className={readOnly ? 'pointer-events-none opacity-80' : undefined} aria-disabled={readOnly || undefined}>
               <RichTextEditor
                 value={form.content}
-                onChange={(html) => { if (!locked) setForm((p) => ({ ...p, content: html })); }}
+                onChange={(html) => { if (!readOnly) setForm((p) => ({ ...p, content: html })); }}
                 placeholder={t('knowledgeBase.editor.contentPlaceholder')}
                 dir={dir}
               />
@@ -258,7 +316,7 @@ export default function ArticleEditorPage() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="draft">{t('knowledgeBase.draft')}</SelectItem>
-                  <SelectItem value="published">{t('knowledgeBase.published')}</SelectItem>
+                  <SelectItem value="published" disabled={!may.publish}>{t('knowledgeBase.published')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -322,9 +380,9 @@ export default function ArticleEditorPage() {
           </fieldset>
 
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-border">
-            <Button variant="outline" onClick={goBack}>{t('common.cancel')}</Button>
-            <Button
-              onClick={handleSave}
+            <Button variant="outline" onClick={goBack}>{may.manage ? t('common.cancel') : t('knowledgeBase.editor.back')}</Button>
+            {may.manage && <Button
+              onClick={() => runSave(handleSave)}
               disabled={locked || createArticle.isPending || updateArticle.isPending || !form.title}
               title={locked ? lockedText('tooltip') : undefined}
             >
@@ -333,7 +391,7 @@ export default function ArticleEditorPage() {
                 : form.status === 'published'
                   ? t('knowledgeBase.editor.publishAction')
                   : id ? t('common.save') : t('common.create')}
-            </Button>
+            </Button>}
           </div>
         </div>
       </div>

@@ -512,6 +512,7 @@ final class SampleBackend: URLProtocol {
                 }
                 return (200, ["thread": thread, "messages": messages])
             }
+            if parts.count == 4, parts[3] == "mailboxes" { return (200, ["mailboxes": [["provider": "gmail", "address": "support@webyar.ai", "status": "connected", "unread": 2]]]) }
             if parts.count == 4, parts[3] == "send" { return (200, ["messageId": UUID().uuidString]) }
             if parts.count == 4, parts[3] == "attachments" { return (200, ["storageKey": UUID().uuidString, "filename": q["filename"] ?? "file", "contentType": q["content_type"] ?? "application/octet-stream", "sizeBytes": 1000]) }
         }

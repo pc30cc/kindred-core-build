@@ -65,8 +65,13 @@ const payloadSchema = z.object({
   uid: z.string().regex(DIGITS),
   cid: z.string().regex(DIGITS),
   sub: z.string().min(16).max(64).regex(HEX),
-  name: z.string().max(120).optional(),
-  email: z.string().email().max(254).optional(),
+  // The profile only labels the contact, so a value that cannot be used is cut
+  // or left out; it never costs the customer the sign-in. (Addons before 1.2.4
+  // send a long name as 120 characters and an ellipsis.)
+  name: z.string().transform((v) => Array.from(v).slice(0, 120).join('')).optional().catch(undefined),
+  email: z.string().email().max(254).optional().catch(undefined),
+  // True only when WHMCS says its user has confirmed `email` (addon 1.2.4+).
+  email_verified: z.boolean().optional().catch(undefined),
 });
 
 export type WhmcsAssertionPayload = z.infer<typeof payloadSchema>;
@@ -185,8 +190,9 @@ export async function verifyAndBindWhmcsIdentity(
   if (link && link.external_user_id !== payload.uid) fail('a new visitor is required for a different WHMCS user');
   const syncContact = async () => {
     const result = await syncWhmcsContact(sb, {
-      workspaceId, visitorId, installationId: payload.iss, userId: payload.uid,
-      name: payload.name, email: payload.email,
+      workspaceId, visitorId, installationId: payload.iss, connectionId: connection.id, userId: payload.uid,
+      linkedBefore: !!link,
+      name: payload.name, email: payload.email, emailVerified: payload.email_verified,
     });
     if (result?.changed) {
       await publishOperatorEvent(config, {

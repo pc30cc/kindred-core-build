@@ -13,7 +13,8 @@ ai-runtime/ and shared/ for supabase-js chains:
   .select('a, b:c, …')  each plain column must exist on t (embedded
                         resources `rel(…)` and JSON paths are left alone)
   .eq('col', …), .in(…), .order(…), …
-                        the filtered or ordered column must exist on t
+                        the filtered or ordered column must exist on t; with
+                        { referencedTable: 'x' } on the embedded resource x
   .rpc('fn', …)         fn must be a function in public
 
 A column the database does not have does not fail loudly in production: the
@@ -25,9 +26,9 @@ call_sessions.contact_id) and ai_runs.billing_cycle_id.
 Only literal names are checked; a name built at run time is skipped.
 
 On a server without pgvector, 250_postgres_portability.sql leaves out the
-columns that need it (PGVECTOR_ONLY below) on purpose — knowledge retrieval
-then needs pgvector installed (docs/DATABASE.md §2) — so those are not
-reported there; on a server with pgvector they are checked like any other.
+columns that need it, and 386 the function over them (PGVECTOR_ONLY and
+PGVECTOR_ONLY_FUNCTIONS below), on purpose — knowledge retrieval then needs
+pgvector installed (docs/DATABASE.md §2) — so those are not reported there; on a server with pgvector they are checked like any other.
 """
 import os
 import re
@@ -37,6 +38,8 @@ import sys
 ROOTS = ['server', 'worker', 'channels', 'ai-runtime', 'shared']
 # Columns 250 creates only when the server can install pgvector.
 PGVECTOR_ONLY = {'ai_knowledge_chunks.embedding'}
+# The function 386 leaves out without that column; its caller reads the table then.
+PGVECTOR_ONLY_FUNCTIONS = {'ai_knowledge_chunks_nearest'}
 FILTERS = {'eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'like', 'ilike', 'is', 'in', 'contains',
            'containedBy', 'order', 'not', 'filter', 'overlaps', 'textSearch', 'match'}
 
@@ -53,8 +56,9 @@ def catalog(url):
     tables = q("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r','v','m','p')")
     functions = q("SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace")
     if not q("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'"):
-        print(f'check-code-columns: no pgvector on this server; not reporting {", ".join(sorted(PGVECTOR_ONLY))}', file=sys.stderr)
+        print(f'check-code-columns: no pgvector on this server; not reporting {", ".join(sorted(PGVECTOR_ONLY | PGVECTOR_ONLY_FUNCTIONS))}', file=sys.stderr)
         cols |= PGVECTOR_ONLY
+        functions |= PGVECTOR_ONLY_FUNCTIONS
     return cols, tables, functions
 
 
@@ -131,6 +135,7 @@ def main():
                         problems.add(f'{path}:{line(m.start())}  table {table} does not exist')
                         continue
                     i = m.end()
+                    embedded = {}
                     while True:
                         mm = method.match(src, i)
                         if not mm:
@@ -144,6 +149,9 @@ def main():
                             if sel is None:
                                 continue
                             for part in split_top(sel.replace('\n', ' ')):
+                                em = re.match(r'^(?:([a-z_0-9]+)\s*:\s*)?([a-z_0-9]+)(?:![a-z_0-9]+)*\s*\(', part)
+                                if em:
+                                    embedded[em.group(1) or em.group(2)] = em.group(2)
                                 if not part or part == '*' or '(' in part:
                                     continue
                                 c = part.split(':')[-1] if (':' in part and '::' not in part) else part
@@ -154,8 +162,10 @@ def main():
                                     problems.add(f'{path}:{line(m.start())}  {table}.{c} does not exist (select)')
                         elif meth in FILTERS:
                             am = re.match(r"""\s*['"]([a-z_][a-z_0-9]*)(?:->>?[^'"]*)?['"]""", arg)
-                            if am and f'{table}.{am.group(1)}' not in cols:
-                                problems.add(f'{path}:{line(m.start())}  {table}.{am.group(1)} does not exist (.{meth})')
+                            ref = re.search(r"""\b(?:referencedTable|foreignTable)\s*:\s*['"]([a-z_0-9]+)['"]""", arg)
+                            on = embedded.get(ref.group(1), ref.group(1)) if ref else table
+                            if am and on in tables and f'{on}.{am.group(1)}' not in cols:
+                                problems.add(f'{path}:{line(m.start())}  {on}.{am.group(1)} does not exist (.{meth})')
     for p in sorted(problems):
         print(p)
     print(f'check-code-columns: {len(problems)} name(s) the schema does not have', file=sys.stderr)

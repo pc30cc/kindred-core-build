@@ -1,4 +1,5 @@
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import type { CallPermissionKey, CallPermissionRole } from '../../shared/callPermissions';
 /**
  * Phase 8A — Admin client for the Voice/Video control plane.
  * All endpoints require global admin (server-enforced).
@@ -86,7 +87,7 @@ export interface CallControlPlaneResponse {
 export async function fetchCallControlPlane(): Promise<CallControlPlaneResponse> {
   const res = await fetch(`${API_BASE}/api/admin/calls/control-plane`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -106,7 +107,7 @@ export interface PlatformCallbackSummary {
 export async function fetchPlatformCallbackSummary(): Promise<PlatformCallbackSummary> {
   const res = await fetch(`${API_BASE}/api/admin/calls/callbacks/summary`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -131,19 +132,19 @@ export interface UpcomingCallbacksResponse {
 export async function fetchUpcomingCallbacks(): Promise<UpcomingCallbacksResponse> {
   const res = await fetch(`${API_BASE}/api/admin/calls/callbacks/upcoming`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
 export async function updateCallControlPlane(
   patch: Partial<CallControlPlane>,
-): Promise<CallControlPlaneResponse> {
+): Promise<Pick<CallControlPlaneResponse, 'control_plane'> & Partial<CallControlPlaneResponse>> {
   const res = await fetch(`${API_BASE}/api/admin/calls/control-plane`, {credentials: 'include', 
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -223,7 +224,7 @@ export interface AgoraConfigPatch {
 export async function fetchAgoraConfig(): Promise<{ agora: AgoraConfigPublicView }> {
   const res = await fetch(`${API_BASE}/api/admin/calls/agora`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -235,24 +236,16 @@ export async function updateAgoraConfig(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
 // ────────────────────────────────────────────────────────────────────────
 // Phase 8C — Platform-default role permissions for call channels.
 // ────────────────────────────────────────────────────────────────────────
-export type CallPermissionKey =
-  | 'can_start_audio_call'
-  | 'can_start_video_call'
-  | 'can_receive_audio_call'
-  | 'can_receive_video_call'
-  | 'can_record_calls'
-  | 'can_transfer_calls'
-  | 'can_join_queue_calls'
-  | 'can_manage_call_queue';
+export type { CallPermissionKey };
 
-export type RoleSlug = 'owner' | 'admin' | 'agent' | 'viewer';
+export type RoleSlug = CallPermissionRole;
 
 export interface RolePermissionMatrixResponse {
   matrix: Record<RoleSlug, Record<CallPermissionKey, boolean>>;
@@ -263,7 +256,7 @@ export interface RolePermissionMatrixResponse {
 export async function fetchPlatformRolePermissions(): Promise<RolePermissionMatrixResponse> {
   const res = await fetch(`${API_BASE}/api/admin/calls/role-permissions`, {credentials: 'include', 
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -277,7 +270,7 @@ export async function updatePlatformRolePermission(input: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`Failed: ${res.status}`);
+  if (!res.ok) throw new Error(await parseError(res));
   return res.json();
 }
 
@@ -706,7 +699,8 @@ export async function restoreAdminRecordingRetention(
 //   POST /api/admin/calls/recordings/:id/retention-adopt
 //
 // Eligible ONLY for rows that are currently legacy/unmanaged
-// (`retention_expires_at IS NULL` AND `retention_policy IS NULL`).
+// (`retention_expires_at IS NULL` AND `retention_policy` still the column's
+// default, `default`).
 // Server returns 409 for already-managed rows so the UI never silently
 // mutates them. Never touches `legal_hold`. Never deletes. Janitor
 // remains the sole deletion path. No bulk / implicit backfill.

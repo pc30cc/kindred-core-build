@@ -86,6 +86,12 @@ POST /wp-json/webyar/v1/orders/verify-contact
 GET  /wp-json/webyar/v1/catalog/export
 ```
 
+A route is requested at the shop's recorded address
+(`commerce_connections.store_id`, `server/services/commerce/storeAddress.ts`),
+which may name a folder (`https://example.com/shop/wp-json/…`). The signed
+path is always the one above: the plugin signs its route and never sees the
+folder.
+
 Every route: `permission_callback` requires a valid signed request (never
 `__return_true`), Zod-equivalent PHP schema validation on input, a fixed
 response shape (never a raw WooCommerce object dump), and per-route rate
@@ -175,6 +181,8 @@ type Money = { amountMinor: string; currency: string };
 (e.g. IRR has no minor unit in WooCommerce's usual configuration — the
 adapter stores the exact value WooCommerce reports and never invents a
 cents-based conversion). No floating-point money anywhere in the pipeline.
+A WooCommerce product's price is the one its page shows, with or without tax
+([WOOCOMMERCE.md](WOOCOMMERCE.md), "Which price is told").
 
 ## Canonical product / variant contracts
 
@@ -183,6 +191,10 @@ See `shared/commerce/types.ts` for the authoritative TypeScript types
 `CommerceAttribute`, `StockState`, `Money`). The plugin's PHP
 `ProductReader` produces the equivalent JSON shape server-side so Web Yar
 never has to guess field names per WooCommerce version.
+
+The index counts stock in whole units, rounded down (2.5 metres is 2; less
+than one is an unknown quantity, with its stock state). A product the index
+refuses for what it says is logged and passed over; the ones after it are read.
 
 ## Events
 
@@ -195,7 +207,7 @@ type CommerceEvent = {
       | 'stock.changed'
       | 'order.created' | 'order.updated' | 'order.status_changed';
   entity_id: string;
-  entity_version: string;    // WooCommerce updated_at (ISO 8601 UTC) — used for out-of-order protection
+  entity_version: string;    // WooCommerce updated_at, or the later moment every price changed (ISO 8601 UTC) — used for out-of-order protection
   occurred_at: string;       // ISO 8601 UTC
   protocol_version: 'webyar-commerce/1';
   payload: Record<string, unknown>; // bounded, normalized, never raw postmeta
@@ -205,12 +217,17 @@ type CommerceEvent = {
 Ingestion (`server/routes/commerce/events.ts`) is idempotent on
 `(installation_id, event_id)` via a unique constraint on
 `commerce_event_receipts` — a duplicate delivery inserts nothing and
-returns the original outcome. Product/stock upserts additionally compare
+returns the original outcome. The plugin sends `product.deleted` for a
+product taken off the shop as well (draft, private, hidden, …), not only for a
+deleted one. Product/stock upserts additionally compare
 `entity_version` against the stored row's `entity_version`: an event whose
-version is not newer than what's stored is accepted (for idempotency) but
+version is older than what's stored is accepted (for idempotency) but
 produces **no state change** — this is what makes out-of-order delivery
 (an older event arriving after a newer one, e.g. after the initial sync
-races a live update) safe.
+races a live update) safe. The version counts whole seconds, and a store
+moves stock without touching it, so a write carrying the **same** version is
+applied when it says something else and leaves the row untouched when it
+does not (migration 378).
 
 Refusals: 401 for any signature that does not verify, and for a store that was
 disconnected (its key is gone); the plugin then tells its admin that the key is
@@ -227,11 +244,40 @@ switching it on makes up for it.
   version-aware on upsert (never overwrites a newer row with an older
   page's stale data — same `entity_version` comparison as events). A store
   that is connected again starts from the first page.
+- **Heavy pages**: the export has limits of its own, 4 MB and 30 s a page
+  (`bulk` in `httpClient.ts`; every other call keeps 512 KB and 8 s). A page
+  the store cannot deliver in one answer (too big, too slow, a 5xx other than
+  503) is read as five of `per_page=10`, and so are the pages after it in that
+  run. The cursor counts pages of 50 either way.
+- **Turns**: the worker reads one shop at a time, at most 20 pages or about
+  two minutes a run; a job with pages left goes behind the shops waiting
+  (migration 378c), so one large catalogue never holds up the others.
+- **An end to every walk**: a page without products that promises more is a
+  failed attempt (`commerce_invalid_response`), and a shop may bring 200,000
+  products at most: past that its job ends as `catalog_too_large` and only a
+  sync somebody asks for starts the walk over.
 - **Incremental sync / reconciliation**: bounded query by
-  `modified_after=<last_cursor>`, not a full catalog re-read. The 15-minute
-  pass handshakes every indexed store that is not switched off or disconnected
-  (also one whose first handshake never finished, or that refused our key or
-  protocol), and queues a sync only for one that can be read.
+  `modified_after=<last_cursor>`, not a full catalog re-read. The store
+  answers with its whole catalogue once after its tax settings, tax rates or
+  currency changed: every price did, and no modified date. The 15-minute pass handshakes
+  every indexed store that is not switched off or disconnected (also one whose
+  first handshake never finished, or that refused our key or protocol), and
+  queues a sync only for one that can be read.
+- **Removal by a full sync**: a full sync ("Sync now", or a first sync)
+  removes the products the store no longer lists, for a deletion whose event
+  never arrived; an incremental one never does. The export is paged by number,
+  so a product leaving an already read page moves the later ones up and one can
+  go unlisted: when an indexed product was not met, the catalogue is walked a
+  second time (page 1 again, the cursor keeps `sweep_epoch` and names the job
+  in `after_cursor`; another job starts over), and only what neither walk met
+  is removed. A page whose products could not be stamped as seen is read again;
+  an answer without a `products` list is an error, never an empty catalogue; a
+  product first indexed while the sync ran is left alone
+  (`commerce_sweep_absent_products`, migration 312).
+- **A deletion is not final**: a listed product whose deletion was recorded
+  (`commerce_deleted_entities`) before its page was asked for is taken back at
+  the version the store sends, in every kind of sync. Events keep the version
+  rule: only a strictly newer one brings a deleted product back.
 - **Concurrency**: a Postgres advisory-lock-style lease row
   (`commerce_sync_jobs.leased_until`) prevents two sync runs for the same
   connection from running simultaneously; a crashed worker's lease expires

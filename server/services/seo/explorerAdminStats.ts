@@ -6,6 +6,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { getSeoPlatformUsage } from './platformUsage.js';
 
 export interface ExplorerPlatformStats {
   totalLookups: number;
@@ -21,24 +22,19 @@ export async function getExplorerPlatformStats(config: ServerConfig): Promise<Ex
   const sb = getServiceClient(config);
 
   const [
-    bTotal, bCompleted, bRunning, bFailed, bWorkspaces,
-    kTotal, kCompleted, kRunning, kFailed, kWorkspaces,
+    bTotal, bCompleted, bRunning, bFailed,
+    kTotal, kCompleted, kRunning, kFailed,
+    usage,
   ] = await Promise.all([
     sb.from('seo_explorer_backlink_scans').select('id', { count: 'exact', head: true }),
     sb.from('seo_explorer_backlink_scans').select('id', { count: 'exact', head: true }).eq('status', 'completed'),
     sb.from('seo_explorer_backlink_scans').select('id', { count: 'exact', head: true }).in('status', ['queued', 'running', 'processing']),
     sb.from('seo_explorer_backlink_scans').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
-    sb.from('seo_explorer_backlink_scans').select('workspace_id'),
     sb.from('seo_explorer_keyword_scans').select('id', { count: 'exact', head: true }),
     sb.from('seo_explorer_keyword_scans').select('id', { count: 'exact', head: true }).eq('status', 'completed'),
     sb.from('seo_explorer_keyword_scans').select('id', { count: 'exact', head: true }).in('status', ['queued', 'running', 'processing']),
     sb.from('seo_explorer_keyword_scans').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
-    sb.from('seo_explorer_keyword_scans').select('workspace_id'),
-  ]);
-
-  const uniqueWorkspaces = new Set<string>([
-    ...((bWorkspaces.data || []) as { workspace_id: string }[]).map((r) => r.workspace_id),
-    ...((kWorkspaces.data || []) as { workspace_id: string }[]).map((r) => r.workspace_id),
+    getSeoPlatformUsage(config, 'explorer'),
   ]);
 
   return {
@@ -46,7 +42,7 @@ export async function getExplorerPlatformStats(config: ServerConfig): Promise<Ex
     completedLookups: (bCompleted.count || 0) + (kCompleted.count || 0),
     runningLookups: (bRunning.count || 0) + (kRunning.count || 0),
     failedLookups: (bFailed.count || 0) + (kFailed.count || 0),
-    workspacesUsed: uniqueWorkspaces.size,
+    workspacesUsed: usage.workspaces,
     backlinkLookups: bTotal.count || 0,
     keywordLookups: kTotal.count || 0,
   };
@@ -62,6 +58,9 @@ export interface RecentExplorerLookupRow {
   result_count: number | null;
   created_at: string;
 }
+
+/** A scan's row as it is read, its workspace embedded. */
+type ExplorerScanRead = Omit<RecentExplorerLookupRow, 'workspace_name' | 'kind' | 'result_count'> & { workspaces: { name: string } | null };
 
 export async function listRecentExplorerLookupsAcrossWorkspaces(config: ServerConfig, limit = 20): Promise<RecentExplorerLookupRow[]> {
   const sb = getServiceClient(config);
@@ -81,7 +80,7 @@ export async function listRecentExplorerLookupsAcrossWorkspaces(config: ServerCo
   if (keywordScans.error) throw new Error(`list_recent_explorer_keyword_scans_failed: ${keywordScans.error.message}`);
 
   const rows: RecentExplorerLookupRow[] = [
-    ...((backlinkScans.data || []) as any[]).map((row) => ({
+    ...((backlinkScans.data || []) as unknown as Array<ExplorerScanRead & { total_backlinks: number | null }>).map((row) => ({
       id: row.id,
       workspace_id: row.workspace_id,
       workspace_name: row.workspaces?.name ?? null,
@@ -91,7 +90,7 @@ export async function listRecentExplorerLookupsAcrossWorkspaces(config: ServerCo
       result_count: row.total_backlinks,
       created_at: row.created_at,
     })),
-    ...((keywordScans.data || []) as any[]).map((row) => ({
+    ...((keywordScans.data || []) as unknown as Array<ExplorerScanRead & { total_keywords: number | null }>).map((row) => ({
       id: row.id,
       workspace_id: row.workspace_id,
       workspace_name: row.workspaces?.name ?? null,

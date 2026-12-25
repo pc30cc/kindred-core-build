@@ -34,6 +34,12 @@ const CONTACT = '33333333-3333-4333-8333-333333333333';
 const OTHER_CONTACT = '44444444-4444-4444-8444-444444444444';
 const OPERATOR = '55555555-5555-4555-8555-555555555555';
 
+/** A call_queue_entries row, as the queue service returns it. */
+const QUEUE_ROW = vi.hoisted(() => ({
+  workspace_id: 'ws', visitor_session_id: 'session', requested_by: 'visitor', priority: 0, missed_offer_count: 1,
+  channel: 'audio', offered_to_user_id: 'operator-account-id', offered_at: '2026-10-24T08:00:05.000Z', metadata: { page_url: null },
+  created_at: '2026-10-24T08:00:00.000Z', expires_at: '2026-10-24T08:05:00.000Z',
+}));
 const state = vi.hoisted(() => ({
   db: null as unknown as FakeServiceDb,
   visitor: 'visitor-me' as string | null,
@@ -62,6 +68,8 @@ const state = vi.hoisted(() => ({
   queue: [] as Array<Record<string, unknown>>,
   cancelled: [] as string[],
   queueEntry: null as Record<string, unknown> | null,
+  /** The entry left the queue before the cancel reached it. */
+  queueGone: false,
 }));
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeServiceClient(state.db) }));
@@ -197,6 +205,8 @@ vi.mock('../../../server/routes/widgetAttachments.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/routes/widgetAttachments.js')>()),
   widgetAttachmentsRouter: express.Router(),
   attachUploadedFileToMessage: async () => true,
+  // The message's file is a stand-in here: sendable, as its bind above answers.
+  visitorFileSendable: async () => true,
   enrichMessagesWithAttachments: async (_c: unknown, _w: string, m: unknown[]) => m,
   enrichMessagesWithReplyTo: async (_c: unknown, _id: string, m: unknown[]) => m,
 }));
@@ -211,9 +221,10 @@ vi.mock('../../../server/services/storage/urlResolver.js', async (orig) => ({
 }));
 vi.mock('../../../server/services/calls/queue.js', async (orig) => ({
   ...(await orig<typeof import('../../../server/services/calls/queue.js')>()),
-  enqueueCall: async (_c: unknown, input: Record<string, unknown>) => { state.queue.push(input); return { id: 'entry-1', ...input }; },
+  // As the service answers: the whole row, an entry already offered to somebody included.
+  enqueueCall: async (_c: unknown, input: Record<string, unknown>) => { state.queue.push(input); return { ...QUEUE_ROW, id: 'entry-1', state: 'offered', channel: input.channel }; },
   getEntry: async () => state.queueEntry,
-  cancelEntry: async (_c: unknown, id: string) => { state.cancelled.push(id); return { id, state: 'cancelled' }; },
+  cancelEntry: async (_c: unknown, id: string) => { state.cancelled.push(id); return state.queueGone ? null : { ...QUEUE_ROW, id, state: 'cancelled' }; },
 }));
 vi.mock('../../../server/services/calls/entitlementComposer.js', () => ({ loadEffectiveCallEntitlements: async () => ({}) }));
 vi.mock('../../../server/services/calls/queueEntitlementGate.js', () => ({ evaluateVisitorQueueEnqueueGate: () => ({ allowed: true }) }));
@@ -366,6 +377,7 @@ beforeEach(() => {
   state.queue = [];
   state.cancelled = [];
   state.queueEntry = null;
+  state.queueGone = false;
 });
 
 describe('widgetapi-3 — resolve_visitor is gone', () => {
@@ -488,6 +500,15 @@ describe('widgetapi-10 — the widget’s call queue', () => {
     expect(state.queue[0].visitorSessionId).not.toBe(VISITOR);
   });
 
+  it('a long page address or title is cut, never a refused call', async () => {
+    const page_url = `https://shop.example.com/?q=${'a'.repeat(4000)}`;
+    // Between characters: half an emoji is text the database refuses.
+    const page_title = `${'t'.repeat(511)}\u{1F600}${'t'.repeat(400)}`;
+    const made = await call('POST', '/api/widget/call-queue/enqueue', { channel: 'audio', page_url, page_title });
+    expect(made.status).toBe(200);
+    expect(state.queue[0]).toMatchObject({ metadata: { page_url: page_url.slice(0, 2048), page_title: 't'.repeat(511) } });
+  });
+
   it('cancel: only the visitor whose entry it is', async () => {
     state.queueEntry = { id: 'entry-1', workspace_id: WS, visitor_session_id: OTHER_SESSION };
     expect((await call('POST', '/api/widget/call-queue/entry-1/cancel', {})).status).toBe(403);
@@ -501,6 +522,34 @@ describe('widgetapi-10 — the widget’s call queue', () => {
     state.queueEntry = { id: 'entry-2', workspace_id: WS, visitor_session_id: VISITOR };
     expect((await call('POST', '/api/widget/call-queue/entry-2/cancel', {})).status).toBe(200);
     expect(state.cancelled).toEqual(['entry-1', 'entry-2']);
+  });
+});
+
+describe('a file with no text', () => {
+  it('is routing\'s, not a question for the AI; a message with text is the AI\'s as before', async () => {
+    const conv = conversation();
+    expect((await send({ attachment_id: randomUUID(), client_message_id: `cm-${randomUUID()}` })).status).toBe(200);
+    expect(state.routed).toEqual([expect.objectContaining({ conversationId: conv.id, fileOnly: true })]);
+    expect(state.aiRuns).toEqual([]);
+    expect((await send({ message: 'سلام', client_message_id: `cm-${randomUUID()}` })).status).toBe(200);
+    expect(state.routed[1]).toMatchObject({ fileOnly: false });
+    expect(state.aiRuns).toHaveLength(1);
+  });
+});
+
+describe('the widget’s call queue answers what the visitor asked for', () => {
+  it('the entry’s id, state, channel and times: never who it was offered to, nor the row’s other columns', async () => {
+    const times = { created_at: QUEUE_ROW.created_at, expires_at: QUEUE_ROW.expires_at };
+    const made = await call('POST', '/api/widget/call-queue/enqueue', { channel: 'audio' });
+    expect(made).toEqual({ status: 200, body: { entry: { id: 'entry-1', state: 'offered', channel: 'audio', ...times } } });
+
+    state.queueEntry = { id: 'entry-1', workspace_id: WS, visitor_session_id: SESSION };
+    const cancelled = await call('POST', '/api/widget/call-queue/entry-1/cancel', {});
+    expect(cancelled).toEqual({ status: 200, body: { entry: { id: 'entry-1', state: 'cancelled', channel: 'audio', ...times } } });
+
+    // Already out of the queue: nothing was cancelled.
+    state.queueGone = true;
+    expect(await call('POST', '/api/widget/call-queue/entry-1/cancel', {})).toEqual({ status: 200, body: { entry: null } });
   });
 });
 

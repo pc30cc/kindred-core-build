@@ -99,6 +99,10 @@ const MAX_DELETE_ATTEMPTS_PER_KEY = 3;
 const MAX_JOB_ATTEMPTS = 5;
 const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 30 * 60_000;
+/** A job that only waits is not claimed again for this long, so the others get their turn. */
+const WAIT_MS = 30_000;
+/** A stopped recording whose end was never reported is settled by asking LiveKit after this long. */
+const FINALIZING_STALE_MS = 15 * 60_000;
 
 const WORKER_ID = `wsdel-${randomUUID()}`;
 
@@ -181,11 +185,17 @@ async function retryOrFail(
   });
 }
 
+/** The patch that puts a waiting job down: no attempt counted, claimable again in WAIT_MS. */
+function waitPatch(): Record<string, unknown> {
+  return { locked_by: null, lease_expires_at: null, next_retry_at: new Date(Date.now() + WAIT_MS).toISOString() };
+}
+
 interface NonTerminalRecordingRow {
   id: string;
   recording_state: string;
   metadata: Record<string, unknown> | null;
   provider_room_id: string | null;
+  updated_at?: string | null;
 }
 
 // Non-terminal call_recording_state values — Egress can still produce bytes
@@ -199,7 +209,7 @@ async function findNonTerminalRecordings(config: ServerConfig, workspaceId: stri
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('call_sessions')
-    .select('id, recording_state, metadata, provider_room_id')
+    .select('id, recording_state, metadata, provider_room_id, updated_at')
     .eq('workspace_id', workspaceId)
     .eq('provider', 'livekit') // only LiveKit writes recordings directly to storage — other providers are stubs (see recordingStorageResolver.ts's doc comment)
     .in('recording_state', NON_TERMINAL_RECORDING_STATES);
@@ -253,7 +263,25 @@ async function quiesceLiveKitEgress(config: ServerConfig, workspaceId: string): 
 
   const sb = getServiceClient(config);
   for (const row of nonTerminal) {
-    if (row.recording_state === 'finalizing') continue; // already stop-requested — waiting on the webhook to reach a terminal state
+    if (row.recording_state === 'finalizing') {
+      // Already stop-requested: the webhook brings its terminal state. One
+      // that has not come in FINALIZING_STALE_MS may never come (it is not
+      // sent twice for ever), so LiveKit is asked instead.
+      const since = Date.parse(row.updated_at ?? '');
+      if (!(Date.now() - since > FINALIZING_STALE_MS)) continue;
+      if (!row.provider_room_id) {
+        throw new Error(`workspace ${workspaceId}: call_session ${row.id} has been finalizing since ${row.updated_at} and has no provider_room_id — cannot look up LiveKit Egress for reconciliation`);
+      }
+      const running = await findActiveEgressForRoom(config, row.provider_room_id);
+      if (running.length === 0) {
+        await sb.from('call_sessions').update({ recording_state: 'available' }).eq('id', row.id);
+      }
+      for (const eg of running) {
+        // Still uploading: wait. Never stopped after all: stop it now.
+        if (eg.status !== 'EGRESS_ENDING') await livekitProvider.stopRecording(config, eg.egressId);
+      }
+      continue;
+    }
     const recordingId = (row.metadata?.recording as Record<string, unknown> | undefined)?.recording_id;
     if (typeof recordingId !== 'string' || !recordingId) {
       // No recoverable LiveKit egress id in our own DB state — ask
@@ -336,7 +364,7 @@ export async function runStorageCleanup(config: ServerConfig, job: WorkspaceDele
     // without bumping attempt_count so this never counts toward
     // MAX_JOB_ATTEMPTS; a later tick (by any worker) re-checks. No
     // storage scope, and no LiveKit quiesce query, runs this tick.
-    await persistFenced(config, job.id, job.lease_token!, { locked_by: null, lease_expires_at: null });
+    await persistFenced(config, job.id, job.lease_token!, waitPatch());
     return;
   }
 
@@ -352,7 +380,7 @@ export async function runStorageCleanup(config: ServerConfig, job: WorkspaceDele
     // not a failure, just not ready. Release the lease without bumping
     // attempt_count so this never counts toward MAX_JOB_ATTEMPTS; a later
     // tick (by any worker) re-checks. No storage scope is touched.
-    await persistFenced(config, job.id, job.lease_token!, { locked_by: null, lease_expires_at: null });
+    await persistFenced(config, job.id, job.lease_token!, waitPatch());
     return;
   }
 
@@ -395,8 +423,9 @@ export async function runStorageCleanup(config: ServerConfig, job: WorkspaceDele
 
 async function workspaceStillExists(config: ServerConfig, workspaceId: string): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { data } = await sb.from('workspaces').select('id').eq('id', workspaceId).maybeSingle();
-  return !!data;
+  const { data, error } = await sb.from('workspaces').select('id').eq('id', workspaceId).maybeSingle();
+  // Only a read that worked and found nothing says it is gone.
+  return !!data || !!error;
 }
 
 /**
@@ -421,7 +450,7 @@ async function workspaceStillExists(config: ServerConfig, workspaceId: string): 
 async function reassertSafeToPurge(config: ServerConfig, job: WorkspaceDeletionJobRow): Promise<boolean> {
   if (await hasActiveOwnerWriteLeases(config, 'workspace', job.workspace_id)) {
     await persistFenced(config, job.id, job.lease_token!, {
-      status: 'storage_cleanup', locked_by: null, lease_expires_at: null,
+      ...waitPatch(), status: 'storage_cleanup',
       error_message: 'pre-purge recheck found an outstanding owner write lease — returned to storage_cleanup for a fresh pass (this should not happen under normal operation)',
     });
     return false;
@@ -431,14 +460,14 @@ async function reassertSafeToPurge(config: ServerConfig, job: WorkspaceDeletionJ
     quiescent = await quiesceLiveKitEgress(config, job.workspace_id);
   } catch (err) {
     await persistFenced(config, job.id, job.lease_token!, {
-      status: 'storage_cleanup', locked_by: null, lease_expires_at: null,
+      ...waitPatch(), status: 'storage_cleanup',
       error_message: `pre-purge recheck: LiveKit egress quiesce failed: ${errMessage(err)}`,
     });
     return false;
   }
   if (!quiescent) {
     await persistFenced(config, job.id, job.lease_token!, {
-      status: 'storage_cleanup', locked_by: null, lease_expires_at: null,
+      ...waitPatch(), status: 'storage_cleanup',
       error_message: 'pre-purge recheck found a non-terminal LiveKit recording — returned to storage_cleanup for a fresh pass (this should not happen under normal operation)',
     });
     return false;
@@ -454,7 +483,8 @@ export async function runDbCleanup(config: ServerConfig, job: WorkspaceDeletionJ
 
   const sb = getServiceClient(config);
   const { error } = await sb.rpc('admin_delete_workspace', {
-    _actor_user_id: job.requested_by,
+    // The admin who retried it, when one did: the first may be gone by now.
+    _actor_user_id: job.retried_by ?? job.requested_by,
     _workspace_id: job.workspace_id,
   });
 

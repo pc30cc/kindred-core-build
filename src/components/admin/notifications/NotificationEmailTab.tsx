@@ -24,8 +24,14 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
 import { API_BASE } from '@/lib/apiBase';
 
 type EmailType =
@@ -94,6 +100,14 @@ const TYPES: EmailType[] = [
   'product_updates',
 ];
 
+type Timing = 'unread_after_minutes' | 'digest_every_minutes' | 'weekly_summary_hour';
+
+/** Day 0 of `weekly_summary_dow` is a Sunday, as 2023-01-01 was. */
+const dayName = (locale: string, day: number) =>
+  new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1 + day));
+/** The week as it is read: from Saturday in Persian, from Monday elsewhere. */
+const weekOf = (locale: string) => [0, 1, 2, 3, 4, 5, 6].map((n) => (n + (locale === 'fa' ? 6 : 1)) % 7);
+
 /** Types whose copy has a second line worth reading. */
 const WITH_HELP = new Set<EmailType>([
   'unread_messages',
@@ -103,13 +117,14 @@ const WITH_HELP = new Set<EmailType>([
 ]);
 
 export function NotificationEmailTab() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const qc = useQueryClient();
 
-  const { data } = useQuery({
+  const state = useQuery({
     queryKey: ['admin-notification-email'],
     queryFn: () => api<AdminEmailState>('/api/admin/notification-email'),
   });
+  const { data } = state;
 
   const save = useMutation({
     mutationFn: (patch: Partial<Settings>) =>
@@ -126,6 +141,10 @@ export function NotificationEmailTab() {
       qc.invalidateQueries({ queryKey: ['notification-email-prefs'] });
     },
     onError: (err: Error) => {
+      // Back to what is saved: a refetch that answers the same data changes
+      // nothing on the page, so it cannot be left to it.
+      const stored = qc.getQueryData<AdminEmailState>(['admin-notification-email'])?.settings;
+      if (stored) setLocal(stored);
       qc.invalidateQueries({ queryKey: ['admin-notification-email'] });
       toast({
         title: t('admin.notifications.common.saveFailed'),
@@ -163,6 +182,32 @@ export function NotificationEmailTab() {
     },
   });
 
+  const [asking, setAsking] = useState(false);
+  const recipients = useQuery({
+    queryKey: ['admin-notification-email', 'recipients'],
+    queryFn: () => api<{ count: number }>('/api/admin/notification-email/announce/recipients'),
+    enabled: asking,
+    gcTime: 0,
+  });
+
+  const TEST = 'admin.brandingPage.emailTemplates.test';
+  const tryOnMe = useMutation({
+    mutationFn: () => api<{ sent_to: string }>('/api/admin/notification-email/announce/test', {
+      method: 'POST',
+      body: JSON.stringify({ title, body }),
+    }),
+    onSuccess: (resp) => toast({ title: t(`${TEST}.sent` as TranslationKey, { email: resp.sent_to }) }),
+    onError: (err: Error) => toast({
+      title: err.message === 'test_limit_reached' ? t(`${TEST}.limit` as TranslationKey)
+        : err.message === 'no_address' ? t(`${TEST}.noAddress` as TranslationKey)
+          : t(`${TEST}.failed` as TranslationKey, { code: err.message }),
+      variant: 'destructive',
+    }),
+  });
+
+  /** The last number that was put inside its range, said under its field. */
+  const [moved, setMoved] = useState<{ key: Timing; to: number } | null>(null);
+
   // Local mirror so a switch moves under the finger rather than after a
   // round trip, and goes back if the server refuses.
   const [local, setLocal] = useState<Settings | null>(null);
@@ -172,11 +217,16 @@ export function NotificationEmailTab() {
 
   if (!data || !local) {
     return (
-      <Card>
-        <CardContent className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-        </CardContent>
-      </Card>
+      <ReadPending
+        query={state}
+        skeleton={(
+          <Card>
+            <CardContent className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+            </CardContent>
+          </Card>
+        )}
+      />
     );
   }
 
@@ -185,13 +235,40 @@ export function NotificationEmailTab() {
     save.mutate(patch);
   };
 
-  const number = (key: keyof Settings, min: number, max: number) => (value: string) => {
-    const n = Number(value);
-    if (!Number.isFinite(n)) return;
-    set({ [key]: Math.min(max, Math.max(min, Math.round(n))) } as Partial<Settings>);
+  /** A timing, saved when its field is left: inside its range, which is said when the number was not. */
+  const timing = (key: Timing, label: TranslationKey, min: number, max: number) => {
+    const leave = () => {
+      const typed = Math.round(Number(local[key]));
+      const kept = Math.min(max, Math.max(min, typed));
+      setMoved(kept === typed ? null : { key, to: kept });
+      if (kept === data.settings[key]) setLocal({ ...local, [key]: kept });
+      else set({ [key]: kept });
+    };
+    return (
+      <div>
+        <Label htmlFor={key} className="text-[12.5px] text-muted-foreground">{t(label)}</Label>
+        <Input
+          id={key}
+          type="number"
+          min={min}
+          max={max}
+          value={local[key]}
+          onChange={(e) => { setMoved(null); setLocal({ ...local, [key]: Number(e.target.value) }); }}
+          onBlur={leave}
+          className="mt-1.5"
+        />
+        {moved?.key === key && (
+          <p role="status" className="mt-1.5 text-[12.5px] text-amber-700 dark:text-amber-400">
+            {t('admin.notifications.email.timingMoved', { min, max, value: moved.to })}
+          </p>
+        )}
+      </div>
+    );
   };
 
   const announcementsOn = local.enabled && local.product_updates_enabled;
+  const written = announcementsOn && !!title.trim() && !!body.trim();
+  const people = recipients.data?.count;
   const storedProvider = data.notification_provider?.provider_name ?? null;
   // Worked out here from the choice on screen rather than taken from the
   // server's provider_configured, which describes the choice saved when the
@@ -260,62 +337,20 @@ export function NotificationEmailTab() {
         description={t('admin.notifications.email.timingHelp')}
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          {timing('unread_after_minutes', 'admin.notifications.email.unreadAfter', 5, 1440)}
+          {timing('digest_every_minutes', 'admin.notifications.email.digestEvery', 15, 1440)}
           <div>
-            <Label className="text-[12.5px] text-muted-foreground">
-              {t('admin.notifications.email.unreadAfter')}
-            </Label>
-            <Input
-              type="number"
-              min={5}
-              max={1440}
-              value={local.unread_after_minutes}
-              onChange={(e) => setLocal({ ...local, unread_after_minutes: Number(e.target.value) })}
-              onBlur={(e) => number('unread_after_minutes', 5, 1440)(e.target.value)}
-              className="mt-1.5"
-            />
-          </div>
-          <div>
-            <Label className="text-[12.5px] text-muted-foreground">
-              {t('admin.notifications.email.digestEvery')}
-            </Label>
-            <Input
-              type="number"
-              min={15}
-              max={1440}
-              value={local.digest_every_minutes}
-              onChange={(e) => setLocal({ ...local, digest_every_minutes: Number(e.target.value) })}
-              onBlur={(e) => number('digest_every_minutes', 15, 1440)(e.target.value)}
-              className="mt-1.5"
-            />
-          </div>
-          <div>
-            <Label className="text-[12.5px] text-muted-foreground">
+            <Label htmlFor="weekly_summary_dow" className="text-[12.5px] text-muted-foreground">
               {t('admin.notifications.email.weeklyDay')}
             </Label>
-            <Input
-              type="number"
-              min={0}
-              max={6}
-              value={local.weekly_summary_dow}
-              onChange={(e) => setLocal({ ...local, weekly_summary_dow: Number(e.target.value) })}
-              onBlur={(e) => number('weekly_summary_dow', 0, 6)(e.target.value)}
-              className="mt-1.5"
-            />
+            <Select value={String(local.weekly_summary_dow)} onValueChange={(day) => set({ weekly_summary_dow: Number(day) })}>
+              <SelectTrigger id="weekly_summary_dow" className="mt-1.5"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {weekOf(locale).map((day) => <SelectItem key={day} value={String(day)}>{dayName(locale, day)}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </div>
-          <div>
-            <Label className="text-[12.5px] text-muted-foreground">
-              {t('admin.notifications.email.weeklyHour')}
-            </Label>
-            <Input
-              type="number"
-              min={0}
-              max={23}
-              value={local.weekly_summary_hour}
-              onChange={(e) => setLocal({ ...local, weekly_summary_hour: Number(e.target.value) })}
-              onBlur={(e) => number('weekly_summary_hour', 0, 23)(e.target.value)}
-              className="mt-1.5"
-            />
-          </div>
+          {timing('weekly_summary_hour', 'admin.notifications.email.weeklyHour', 0, 23)}
         </div>
       </AdminPanel>
 
@@ -389,15 +424,21 @@ export function NotificationEmailTab() {
               className="mt-1.5"
             />
           </div>
-          <Button
-            type="button"
-            disabled={!announcementsOn || !title.trim() || !body.trim() || announce.isPending}
-            onClick={() => announce.mutate()}
-            className="gap-2 max-sm:w-full"
-          >
-            {announce.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-            {t('admin.notifications.email.announceSend')}
-          </Button>
+          <div className="flex flex-wrap gap-2 max-sm:[&>*]:w-full">
+            <Button
+              type="button"
+              disabled={!written || announce.isPending}
+              onClick={() => setAsking(true)}
+              className="gap-2"
+            >
+              {announce.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+              {t('admin.notifications.email.announceSend')}
+            </Button>
+            <Button type="button" variant="outline" disabled={!written || tryOnMe.isPending} onClick={() => tryOnMe.mutate()} className="gap-2">
+              {tryOnMe.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+              {t('admin.notifications.email.announceTry')}
+            </Button>
+          </div>
           {data.announcements?.length > 0 && (
             <div className="space-y-2 border-t pt-4">
               <div className="text-[13px] font-semibold">{t('admin.notifications.email.announceRecent')}</div>
@@ -415,6 +456,30 @@ export function NotificationEmailTab() {
           )}
         </div>
       </AdminPanel>
+
+      <AlertDialog open={asking} onOpenChange={setAsking}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('admin.notifications.email.announceAsk')}</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                <p className="font-medium text-foreground [overflow-wrap:anywhere]"><bdi>{title}</bdi></p>
+                <p>
+                  {recipients.isError ? t('admin.notifications.email.announceAskUnknown')
+                    : people === undefined ? t('common.loading')
+                      : t('admin.notifications.email.announceAskCount', { count: people })}
+                </p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction disabled={recipients.isLoading} onClick={() => announce.mutate()}>
+              {t('admin.notifications.email.announceSend')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

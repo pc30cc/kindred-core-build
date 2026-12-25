@@ -1888,7 +1888,7 @@ async function routeApi(page: Page, fixture: Fixture, fontsFile: string | null, 
  * SHELL_CSS): a zero-size corner anchor, or the whole screen on a phone.
  */
 const SHELL_CSS = [
-  ':host{all:initial;contain:layout style;}',
+  ':host{all:initial;display:contents;}',
   '*,*::before,*::after{box-sizing:border-box;}',
   ".shell{font-family:var(--gs-presentation-font,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif);",
   'color:#1F2937;position:fixed;z-index:2147483646;width:0;height:0;}',
@@ -2133,7 +2133,8 @@ Object.assign(SCREEN_STATES, {
     drive: async ({ page }: Ctx) => {
       await autoClose(page, 'c-sara', AUTO_OP_LINE());
       await page.locator('[data-csat-rate="2"]').click();
-      await inst(page, "i.__test.setConnectionState('offline');");
+      // The browser itself: without the live connection alone a rating is sent.
+      await page.context().setOffline(true);
       await page.locator('[data-csat-submit]').click();
       await page.locator('[data-csat] [role="alert"]').first().waitFor();
       await page.mouse.move(0, 0);

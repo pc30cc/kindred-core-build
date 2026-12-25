@@ -24,13 +24,14 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { useIsGlobalAdmin } from '@/hooks/useAdmin';
 import { useInboxCounts, useInboxTabCounts, useInboxUnread } from '@/hooks/useConversations';
-import { useColleagues } from '@/hooks/useTeamChat';
+import { useColleagues, useTeamNews } from '@/hooks/useTeamChat';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import type { AppSection } from '@/lib/planAccess';
-import { aiQueueVisible, channelInboxVisible, colleaguesQueueVisible, needsHumanQueueVisible, teamChatPageVisible } from '@/lib/planAccess';
+import { aiQueueVisible, channelInboxVisible, colleaguesQueueVisible, needsHumanQueueVisible, teamChatPageVisible, teamNewsVisible } from '@/lib/planAccess';
 import { pluginsApi } from '@/lib/plugins-api';
 import { channelLabel, type ChannelKey } from '@/components/inbox/ChannelBadge';
 import { artSubPath } from './layout';
+import { navItemActive } from '@/components/layout/navActive';
 
 export interface ArtNavItem {
   key: string;
@@ -41,6 +42,8 @@ export interface ArtNavItem {
   active: boolean;
   /** Shown as a count badge when above zero. */
   badge?: number;
+  /** Unread messages of colleagues, in words: a mark of its own beside the count. */
+  teamNews?: string;
 }
 
 export interface ArtQueueItem extends ArtNavItem {
@@ -50,9 +53,6 @@ export interface ArtQueueItem extends ArtNavItem {
 }
 
 type Entry = { key: string; path: string; icon: LucideIcon; section?: AppSection };
-
-/** Settings' Team & Departments page (and its old aliases), where `/team` leads owners. */
-const TEAM_PAGE = /^\/settings\/(team-departments|team|departments)(\/|$)/;
 
 // Top-level destinations by priority; a plan-gated one carries its section.
 const PRIMARY: Entry[] = [
@@ -103,18 +103,8 @@ export function useArtNav() {
     queryFn: async () => (await pluginsApi.catalog(workspace!.id)).items || [],
   });
 
-  // Anchored on the path after the workspace slug, so `/ai-agent/settings`
-  // or `/call-center/settings` never light up the header's Settings too.
-  // Owners reach Team through `/team`, which lands on Settings' Team &
-  // Departments page: that page belongs to the Team pill, not to Settings.
   const sub = artSubPath(location.pathname, wsPath(''));
-  const onTeamPage = TEAM_PAGE.test(sub);
-  const isActive = (subPath: string) => {
-    if (subPath === '') return sub === '';
-    if (subPath === '/team' && onTeamPage) return true;
-    if (subPath === '/settings' && onTeamPage) return false;
-    return sub === subPath || sub.startsWith(`${subPath}/`);
-  };
+  const isActive = (subPath: string) => navItemActive(sub, subPath);
 
   const label = (key: string) => t(`nav.${key}` as TranslationKey);
   const teamChatPage = teamChatPageVisible(sections);
@@ -130,8 +120,9 @@ export function useArtNav() {
   });
 
   const needsHuman = inboxCounts?.needs_human ?? 0;
+  const teamNews = useTeamNews(teamNewsVisible(sections) ? workspace?.id : undefined);
   const primary = PRIMARY.filter(offered).map((entry) =>
-    entry.key === 'inbox' ? { ...toItem(entry), badge: inboxUnread?.conversations ?? 0 }
+    entry.key === 'inbox' ? { ...toItem(entry), badge: inboxUnread?.conversations ?? 0, teamNews: teamNews ? t('notifications.teamMessage') : undefined }
       : entry.key === 'teamChat' ? { ...toItem(entry), badge: teamChatDir?.total_unread ?? 0 }
         : toItem(entry),
   );
@@ -154,7 +145,9 @@ export function useArtNav() {
   // which lists every view of the inbox in one place (and hides the slot).
   // Same queries and cache entries as InboxPage's tabs; asked for only on
   // the inbox.
-  const onInbox = isActive('/inbox');
+  // A member whose role has no Inbox gets the page's own sentence there, and
+  // none of the views.
+  const onInbox = isActive('/inbox') && sections.inboxAllowed;
   const { data: tabCounts } = useInboxTabCounts(onInbox && inboxData ? workspace?.id : undefined);
   const { data: colleagueDir } = useColleagues(onInbox && colleaguesQueueVisible(plan) ? workspace?.id : undefined);
   const queues: ArtQueueItem[] = [];
@@ -186,7 +179,7 @@ export function useArtNav() {
     const isColleagues = f === 'colleagues' && colleaguesQueueVisible(plan);
     const extraFilter = f === 'needs_human' || f === 'assigned_to_me' || isColleagues;
     inboxTabs.push(queue('open', '', t('inbox.open') || 'Open', MessagesSquare,
-      !isAi && q !== 'spam' && !extraFilter && (!st || st === 'open'), {
+      sub === '/inbox' && !ch && !isAi && q !== 'spam' && !extraFilter && (!st || st === 'open'), {
         badge: (tabCounts as Record<string, number> | undefined)?.open ?? 0,
         group: 'tabs',
       }));

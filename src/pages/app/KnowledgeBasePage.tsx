@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ReadPending } from '@/components/common/ReadPending';
 import { useTranslation } from '@/i18n';
 import { useCurrentWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
-import { useKBArticles, useDeleteKBArticle, useKBLockedText, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
+import { useKBArticles, useDeleteKBArticle, useKBLockedText, useKBPermissions, isKBArticleLocked } from '@/hooks/useKnowledgeBase';
+import { KnowledgeBaseApiError } from '@/lib/knowledge-base-api';
+import { toast } from '@/hooks/use-toast';
 import { lazyPage } from '@/lib/perf/lazyPage';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,6 +17,8 @@ import KnowledgeQnaTab from '@/components/app/knowledge/KnowledgeQnaTab';
 import KnowledgeFilesTab from '@/components/app/knowledge/KnowledgeFilesTab';
 import { useKnowledgeAiTabs } from '@/components/app/knowledge/useKnowledgeAiTabs';
 import { isKbAiTab, kbTabFromParam, type KbTab } from '@/components/app/knowledge/knowledgeBaseTabs';
+import { askFirst } from '@/features/unsaved/unsavedChanges';
+import { searchable, textMatcher } from '@/lib/searchText';
 import {
   Plus, Trash2, BookOpen, Search, Eye, ThumbsUp, Globe,
   FileText, Edit, BookMarked, MessageCircleQuestion, Sparkles, Lock,
@@ -40,7 +45,8 @@ const TAB_TRIGGER = 'flex-1 sm:flex-initial gap-2.5 rounded-xl px-6 py-3.5 text-
  * are each their own dedicated page (ArticleEditorPage, AiBuilderPage). The
  * AI builder is gated by its own plan entitlement (`ai_kb_builder`);
  * articles, Q&A and files have no AI dependency and stay fully usable on
- * any plan, for every member.
+ * any plan, for every member who may write them; the others read them
+ * (useKBPermissions: the server's own answer).
  *
  * The assistant's own tabs (owner, 2026-11-01: the site's pages it crawls,
  * learning from operators, its knowledge status; knowledgeBaseTabs.ts) were
@@ -77,7 +83,10 @@ export default function KnowledgeBasePage() {
   // article on a now-Persian-only platform still exists and still needs to
   // be visible/editable/deletable.
   const listLocale = canSwitchLanguage ? locale : undefined;
-  const { data: articles, isLoading, refetch: refetchArticles } = useKBArticles(workspace?.id, listLocale, statusFilter);
+  // Every status at once: the counts on top are of all of them, whatever the
+  // list below is narrowed to.
+  const articleList = useKBArticles(workspace?.id, listLocale);
+  const { data: articles, refetch: refetchArticles } = articleList;
 
   const setActiveTab = (value: string) => {
     const next = new URLSearchParams(params);
@@ -90,13 +99,33 @@ export default function KnowledgeBasePage() {
   };
   const deleteArticle = useDeleteKBArticle(workspace?.id);
   const lockedText = useKBLockedText();
+  // Who may not write reads here: no button that only ends in a refusal.
+  const may = useKBPermissions(workspace?.id);
 
+  // Gone for good, from the help center, the widget and the AI: asked first.
+  const handleDelete = (article: { id: string; title: string }) => {
+    if (!window.confirm(t('knowledgeBase.deleteConfirm', { title: article.title }))) return;
+    deleteArticle.mutate(article.id, {
+      onError: (e) => toast({
+        variant: 'destructive',
+        title: t('knowledgeBase.deleteFailed'),
+        description: e instanceof KnowledgeBaseApiError && e.code === 'knowledge_base_permission_denied'
+          ? t('knowledgeBase.deleteDenied')
+          : undefined,
+      }),
+    });
+  };
+
+  const query = searchQuery.trim();
+  const inTitle = textMatcher(query);
   const filtered = articles?.filter((a) =>
-    !searchQuery || a.title.toLowerCase().includes(searchQuery.toLowerCase())
+    (statusFilter === 'all' || a.status === statusFilter)
+    && (!query || inTitle(searchable(a.title)))
   );
 
-  const totalViews = 0; // Placeholder — data model can be extended
-  const publishedCount = articles?.filter((a) => a.status === 'published').length ?? 0;
+  // Visitors' votes from the widget and the help center, on the articles listed.
+  const helpfulVotes = articles?.reduce((sum, a) => sum + (a.feedback?.helpful ?? 0), 0) ?? '—';
+  const publishedCount = articles?.filter((a) => a.status === 'published').length ?? '—';
 
   const statusBadge: Record<string, string> = {
     draft: 'bg-muted text-muted-foreground',
@@ -127,7 +156,7 @@ export default function KnowledgeBasePage() {
               </p>
             </div>
           </div>
-          {activeTab === 'articles' && (
+          {activeTab === 'articles' && may.manage && (
             <div data-hero-tools className="flex flex-wrap items-center gap-2">
               <Button variant="outline" onClick={() => navigate(wsPath('/knowledge-base/ai-builder'))} className="gap-2">
                 <Sparkles className="w-4 h-4" />
@@ -145,7 +174,7 @@ export default function KnowledgeBasePage() {
       {/* Big, unmistakable section switch — Articles vs Q&A are different
           content types with different consumers; this must never read as
           a minor filter toggle. */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+      <Tabs value={activeTab} onValueChange={(next) => askFirst(() => setActiveTab(next))} activationMode="manual" className="space-y-6">
         <TabsList data-kb-tabs className="h-auto w-full flex-wrap sm:w-auto gap-2 rounded-2xl bg-muted/60 p-2">
           <TabsTrigger value="articles" data-kb-tab="articles" className={TAB_TRIGGER}>
             <BookOpen className="w-5 h-5" /> {t('knowledgeBase.tabs.articles')}
@@ -175,20 +204,15 @@ export default function KnowledgeBasePage() {
 
         <TabsContent value="articles" className="space-y-6 mt-0">
           {/* Stats */}
-          <div data-kb-stats className="grid grid-cols-4 gap-2.5">
+          <div data-kb-stats className="grid grid-cols-3 gap-2.5">
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
               <BookOpen className="w-4 h-4 text-primary mb-1" />
-              <div className="text-lg font-bold text-foreground">{articles?.length ?? 0}</div>
+              <div className="text-lg font-bold text-foreground">{articles?.length ?? '—'}</div>
               <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.articles')}</div>
             </div>
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
-              <Eye className="w-4 h-4 text-info mb-1" />
-              <div className="text-lg font-bold text-foreground">{totalViews}</div>
-              <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.views')}</div>
-            </div>
-            <div className="stat-card flex flex-col items-center text-center px-2 py-3">
               <ThumbsUp className="w-4 h-4 text-success mb-1" />
-              <div className="text-lg font-bold text-foreground">0</div>
+              <div className="text-lg font-bold text-foreground">{helpfulVotes}</div>
               <div className="text-[11px] text-muted-foreground">{t('knowledgeBase.stats.helpful')}</div>
             </div>
             <div className="stat-card flex flex-col items-center text-center px-2 py-3">
@@ -235,23 +259,32 @@ export default function KnowledgeBasePage() {
             <div className="px-5 py-4 border-b border-border">
               <h2 data-card-title className="text-sm font-semibold text-foreground">{t('knowledgeBase.allArticles')}</h2>
             </div>
-            {isLoading ? (
-              <div className="p-8 space-y-3">
-                {[1, 2, 3].map((i) => (
-                  <div key={i} className="animate-pulse flex items-center gap-3 px-5 py-3">
-                    <div className="w-8 h-8 rounded-lg bg-muted" />
-                    <div className="flex-1 space-y-2">
-                      <div className="h-3.5 bg-muted rounded w-48" />
-                      <div className="h-2.5 bg-muted rounded w-32" />
-                    </div>
+            {!articles || !filtered ? (
+              <ReadPending
+                query={articleList}
+                skeleton={
+                  <div className="p-8 space-y-3">
+                    {[1, 2, 3].map((i) => (
+                      <div key={i} className="animate-pulse flex items-center gap-3 px-5 py-3">
+                        <div className="w-8 h-8 rounded-lg bg-muted" />
+                        <div className="flex-1 space-y-2">
+                          <div className="h-3.5 bg-muted rounded w-48" />
+                          <div className="h-2.5 bg-muted rounded w-32" />
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            ) : !filtered?.length ? (
-              <div className="py-16 text-center">
+                }
+              />
+            ) : !filtered.length ? (
+              <div className="py-16 px-4 text-center">
                 <BookOpen className="w-10 h-10 text-muted-foreground/30 mx-auto mb-3" />
-                <p className="text-sm font-medium text-foreground mb-1">{t('knowledgeBase.noArticles')}</p>
-                <p className="text-xs text-muted-foreground">{t('knowledgeBase.noArticlesHint')}</p>
+                <p className="text-sm font-medium text-foreground mb-1 [overflow-wrap:anywhere]">
+                  {!articles.length
+                    ? t('knowledgeBase.noArticles')
+                    : query ? t('knowledgeBase.noMatch', { query }) : t('knowledgeBase.noneInStatus')}
+                </p>
+                {!articles.length && may.manage && <p className="text-xs text-muted-foreground">{t('knowledgeBase.noArticlesHint')}</p>}
               </div>
             ) : (
               <div className="divide-y divide-border/50">
@@ -282,13 +315,15 @@ export default function KnowledgeBasePage() {
                         size="icon"
                         className="h-8 w-8"
                         onClick={() => navigate(wsPath(`/knowledge-base/articles/${article.id}`))}
-                        title={locked ? lockedText('tooltip') : t('common.edit')}
+                        title={locked ? lockedText('tooltip') : may.manage ? t('common.edit') : t('knowledgeBase.editor.view')}
                       >
-                        {locked ? <Eye className="h-3.5 w-3.5" /> : <Edit className="h-3.5 w-3.5" />}
+                        {locked || !may.manage ? <Eye className="h-3.5 w-3.5" /> : <Edit className="h-3.5 w-3.5" />}
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => deleteArticle.mutate(article.id)} title={t('common.delete')}>
-                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                      </Button>
+                      {may.manage && (
+                        <Button variant="ghost" size="icon" className="h-8 w-8" data-kb-delete onClick={() => handleDelete(article)} title={t('common.delete')}>
+                          <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                        </Button>
+                      )}
                     </div>
                   </div>
                   );
@@ -299,11 +334,11 @@ export default function KnowledgeBasePage() {
         </TabsContent>
 
         <TabsContent value="qna" className="mt-0">
-          <KnowledgeQnaTab />
+          <KnowledgeQnaTab readOnly={!may.sources} />
         </TabsContent>
 
         <TabsContent value="files" className="mt-0">
-          <KnowledgeFilesTab />
+          <KnowledgeFilesTab readOnly={!may.sources} />
         </TabsContent>
 
         {aiTabs.web && (

@@ -89,7 +89,7 @@ vi.mock('@/features/workspace/useWorkspaceCapacity', () => ({ useWorkspaceCapaci
 vi.mock('@/features/workspace/CreateWorkspaceDialog', () => ({ CreateWorkspaceDialog: () => null }));
 vi.mock('@/components/layout/PlanStatusBanner', () => ({ PlanStatusBanner: () => null }));
 vi.mock('@/features/widget-bridge/hooks', () => ({ useBridgeSettings: () => ({ data: undefined, error: null }) }));
-vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: undefined }) }));
+vi.mock('@/hooks/useTeamChat', () => ({ useColleagues: () => ({ data: undefined }), useTeamNews: () => false }));
 vi.mock('@/hooks/useConversations', () => ({
   useInboxCounts: () => ({ data: undefined }),
   useInboxUnread: () => ({ data: undefined }),
@@ -428,6 +428,8 @@ const LETTER = new RegExp([
   String.raw`\[\.\.\.\(?${VALUE}\)?\]\[0\]`,
   String.raw`\.at\(0\)`,
   String.raw`\.substr(?:ing)?\(0,\s*1\)`,
+  // The shared reader (src/lib/nameInitials.ts).
+  String.raw`nameInitials\(`,
 ].join('|'));
 /** "word" → "Word": capitalising a label, not an avatar. */
 const CAPITALISE = /(?:charAt\(0\)|\[0\]|\.at\(0\)\??|\.substr(?:ing)?\(0,\s*1\))\.toUpperCase\(\)(?:\s*\+\s*|\}\$\{)[\w.?]+\.slice\(1\)/;
@@ -439,12 +441,10 @@ const CAPITALISE = /(?:charAt\(0\)|\[0\]|\.at\(0\)\??|\.substr(?:ing)?\(0,\s*1\)
  * correspondent.
  */
 const ALLOWED: Array<[string, string]> = [
-  ['src/components/inbox/ContactAvatar.tsx', "if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();"],
-  ['src/components/inbox/ContactAvatar.tsx', "if (parts[0].length >= 2) return (parts[0][0] + parts[0][1]).toUpperCase();"],
-  ['src/components/inbox/ContactAvatar.tsx', "return parts[0][0].toUpperCase();"],
+  ['src/lib/nameInitials.ts', "export function nameInitials(text: string, count = 2): string {"],
+  ['src/components/inbox/ContactAvatar.tsx', "const initials = nameInitials(name || email || '') || '?';"],
   ['src/features/contacts/utils.ts', "if (email) return email.charAt(0).toUpperCase();"],
-  ['src/pages/app/InboxPage.tsx', "if (name) return name.charAt(0).toUpperCase();"],
-  ['src/pages/app/InboxPage.tsx', "if (email) return email.charAt(0).toUpperCase();"],
+  ['src/pages/app/InboxPage.tsx', "{nameInitials(selected.contacts?.name || selected.contacts?.email || '', 1) || '?'}"],
   ['src/features/calls/remoteTileFace.ts', "return { letter: (visitorName || visitorIdentity || 'V').slice(0, 1).toUpperCase() };"],
   ['src/pages/app/email/EmailInboxPage.tsx', "return (words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase();"],
   ['src/components/admin/notifications/NotificationTemplatesTab.tsx', '{appName.slice(0, 2).toUpperCase()}'],
@@ -457,6 +457,7 @@ describe('the guard: no letter avatar comes back in the panel', () => {
       'Array.from(name)[0]', "Array.from(words[0] || '')[0]", "Array.from(m.profile?.full_name ?? '')[0]", 'Array.from(name.trim())[0]',
       '[...name][0]', "[...(member.full_name || '')][0]", 'name.at(0)', 'label.at(0)?.toUpperCase()',
       'name.substr(0, 1)', 'email.substring(0,1)', 'title.substring(0, 1).toUpperCase()',
+      'nameInitials(member.full_name)',
     ]) expect(LETTER.test(line), line).toBe(true);
     // The first of a list is not a letter.
     for (const line of [

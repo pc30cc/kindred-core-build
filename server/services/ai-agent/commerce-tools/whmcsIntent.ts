@@ -1,4 +1,5 @@
 import type { WhmcsPublicResource } from '../../../../shared/commerce/whmcs.js';
+import { lowerCaseText } from '../../../lib/lowerCase.js';
 /**
  * WHMCS intent detection — deterministic, no model call, no I/O.
  *
@@ -52,8 +53,7 @@ export type WhmcsIntent =
 // ── Normalisation ────────────────────────────────────────────────────────
 
 export function normalizeForIntent(input: string): string {
-  return String(input || '')
-    .toLowerCase()
+  return lowerCaseText(input)
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[يى]/g, 'ی')
@@ -64,7 +64,6 @@ export function normalizeForIntent(input: string): string {
     // ZWNJ joins a word with its suffix: «سرویس‌هام» and «سرویسهام» are one token.
     .replace(/‌/g, '')
     .replace(/[‍‎‏]/g, '')
-    .replace(/İ/g, 'i')
     .replace(/\s+/g, ' ')
     .trim();
 }

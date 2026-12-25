@@ -11,6 +11,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray, boundedRecord } from '../lib/boundedZod.js';
 import { FAB_ICON_IDS, FAB_SHAPES } from '../../shared/launcherStyles.js';
 import { WIDGET_COLOR_PATTERN, widgetOwnColor } from '../../shared/widgetColor.js';
 import { resolveWelcomeMessage } from '../../shared/widgetTextDefaults.js';
@@ -29,13 +30,22 @@ import {
 import { resolveAvailability } from '../services/widget/availability.js';
 import { listCustomerAvailableOperators, loadWorkspaceAvailabilityPrefs } from '../services/widget/customerAvailability.js';
 import { DAY_KEYS, MAX_INTERVALS_PER_DAY, isValidTimeZone, parseHHMM } from '../../shared/callbackSlots.js';
+import { validateAvatarBytes } from '../services/ai-agent/customerSafe.js';
 import { uploadForOwner, deleteForOwner } from '../services/storage/index.js';
 import { widgetAssetKey } from '../services/storage/keys.js';
 import { createStorageUrlResolver } from '../services/storage/urlResolver.js';
+import { storageUploadAllowed } from '../services/billing/planStops.js';
 import { invalidatePlatformPublicConfig } from '../services/platformPublicConfig.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { changedFieldProblems } from '../../shared/platformFields.js';
 import { PLATFORM_TUNING_RANGES } from '../../shared/platformTuning.js';
-import { getChatTemplateCatalog, getWidgetPlatformSnapshot, getWorkspaceWidgetSnapshot } from '../services/widget/configSnapshot.js';
+import {
+  aiAgentWhileTeamIs,
+  bootstrapAvailability,
+  getChatTemplateCatalog,
+  getWidgetPlatformSnapshot,
+  getWorkspaceWidgetSnapshot,
+} from '../services/widget/configSnapshot.js';
 import { prechatPolicyInputs } from '../services/widget/prechatEffective.js';
 import {
   PRECHAT_FIELDS,
@@ -237,7 +247,8 @@ widgetSettingsRouter.get('/:workspaceId/availability', async (req, res) => {
  * built-in one in `?locale=`, shared/widgetTextDefaults.ts, the rule GET
  * /config uses), and whether the AI agent's own greeting replaces the
  * message (`ai_greeting`: every template then draws no welcome; /config's
- * aiAgent.suppressGreeting, from the same cached snapshots).
+ * aiAgent.suppressGreeting, from the same cached snapshots, so with an AI
+ * that answers only while the team is away it is the answer of this moment).
  */
 widgetSettingsRouter.get('/:workspaceId/welcome', async (req, res) => {
   const config = serverConfigOf(req);
@@ -251,9 +262,12 @@ widgetSettingsRouter.get('/:workspaceId/welcome', async (req, res) => {
       getWidgetPlatformSnapshot(config),
       getWorkspaceWidgetSnapshot(config, workspaceId),
     ]);
+    const whileTeamIs = await aiAgentWhileTeamIs(config, snapshot, async () => (
+      await bootstrapAvailability(config, workspaceId, snapshot, locale, new Date(), null)
+    ).state);
     return res.json({
       default_text: resolveWelcomeMessage(null, platform.widget?.default_welcome_message, locale),
-      ai_greeting: snapshot.aiAgent?.suppressGreeting === true,
+      ai_greeting: (whileTeamIs ?? snapshot.aiAgent)?.suppressGreeting === true,
     });
   } catch (err) {
     console.error('[widget-settings] welcome failed:', err instanceof Error ? err.message : err);
@@ -325,19 +339,19 @@ async function withDerivedFabImageUrl(
  * resolver does not read are dropped.
  */
 const hoursInterval = z.object({ from: z.string().max(8), to: z.string().max(8) });
-const hoursDay = z.array(hoursInterval).max(MAX_INTERVALS_PER_DAY);
+const hoursDay = boundedArray(hoursInterval, MAX_INTERVALS_PER_DAY);
 const businessHoursSchema = z.object({
   enabled: z.boolean().optional(),
   timezone: z.string().max(64).optional(),
   weekly: z.object(
     Object.fromEntries(DAY_KEYS.map((day) => [day, hoursDay.optional()])) as Record<(typeof DAY_KEYS)[number], z.ZodOptional<typeof hoursDay>>,
   ).optional(),
-  overrides: z.array(z.object({
+  overrides: boundedArray(z.object({
     date: z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/),
     closed: z.boolean().optional(),
     intervals: hoursDay.optional(),
     label: z.string().max(120).optional(),
-  })).max(366).optional(),
+  }), 366).optional(),
 }).superRefine((hours, ctx) => {
   if (hours.enabled !== true) return;
   if (hours.timezone !== undefined && !isValidTimeZone(hours.timezone)) {
@@ -418,7 +432,7 @@ const widgetSettingsPatchSchema = z.object({
   tracking_keep_query: z.boolean().optional(),
   visitor_data_retention_days: z.number().int().min(30).max(1095).nullable().optional(),
   // Domains
-  allowed_domains: z.array(z.string().max(255)).max(1000).optional(),
+  allowed_domains: boundedArray(z.string().max(255), 1000).optional(),
   allow_subdomains: z.boolean().optional(),
   // Assignment / availability
   assignment_mode: z.enum(['auto', 'round_robin', 'manual']).optional(),
@@ -437,8 +451,8 @@ const widgetSettingsPatchSchema = z.object({
   offline_mode: z.enum(['hide_widget', 'show_offline_message', 'capture_message']).optional(),
   // The panel's fields carry the same caps (maxLength), so a save is never
   // refused for a length the field allowed.
-  offline_message_localized: z.record(z.string(), z.string().max(2000)).nullable().optional(),
-  availability_labels: z.record(z.string(), z.record(z.string(), z.string().max(100))).nullable().optional(),
+  offline_message_localized: boundedRecord(z.string().max(2000), 50).nullable().optional(),
+  availability_labels: boundedRecord(boundedRecord(z.string().max(100), 50), 50).nullable().optional(),
   business_hours: businessHoursSchema.optional(),
 }).strict();
 
@@ -462,8 +476,18 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
   // on a widget behaviour the workspace plan does not grant, or exceed the
   // embed-domain cap.
   const entitlements = await resolveWidgetEntitlements(config, workspaceId);
-  const guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements);
+  const sb = getServiceClient(config);
+  // Only a list above the cap is compared with the stored one (it may shrink).
+  let storedDomains: unknown = null;
+  if (entitlements.maxDomains >= 0 && (parsed.data.allowed_domains?.length ?? 0) > entitlements.maxDomains) {
+    const stored = await sb.from('widget_settings').select('allowed_domains').eq('workspace_id', workspaceId).maybeSingle();
+    if (stored.error) return res.status(500).json({ error: stored.error.message });
+    storedDomains = stored.data?.allowed_domains;
+  }
+  const guard = guardWidgetSettingsPatch(parsed.data as Record<string, unknown>, entitlements, storedDomains);
   if (!guard.ok) {
+    // A plan that could not be read refuses nothing for good: try again.
+    if (entitlements.degraded) return res.status(503).json({ error: 'entitlements_unavailable' });
     return res.status(403).json({
       error: 'plan_upgrade_required',
       denied: guard.denied,
@@ -507,7 +531,6 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
     patch.widget_template_options = options.value;
   }
 
-  const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('widget_settings')
     .update({ ...patch, updated_at: new Date().toISOString() })
@@ -560,6 +583,7 @@ const fabImageSchema = z.object({
   contentType: z.string().max(80),
   /** base64 — the same transport the account-avatar and branding uploads use. */
   data: z.string().min(1),
+  /** Sent by the panel; the stored object is named by its own type. */
   fileName: z.string().max(160).optional(),
 }).strict();
 
@@ -584,8 +608,9 @@ widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
     return res.status(403).json({ error: 'plan_upgrade_required', denied: ['widget_launcher_icon'] });
   }
 
-  const ext = FAB_IMAGE_MIMES[parsed.data.contentType.toLowerCase()];
-  if (!ext) return res.status(415).json({ error: 'unsupported_image_type' });
+  if (!FAB_IMAGE_MIMES[parsed.data.contentType.toLowerCase()]) {
+    return res.status(415).json({ error: 'unsupported_image_type' });
+  }
 
   let buffer: Buffer;
   try {
@@ -595,6 +620,16 @@ widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
   }
   if (buffer.length === 0) return res.status(400).json({ error: 'empty_file' });
   if (buffer.length > FAB_IMAGE_MAX_BYTES) return res.status(413).json({ error: 'file_too_large' });
+  // The bytes decide the type (a JPEG saved as .png is still a JPEG): the
+  // type and the name sent with them go no further than this line.
+  const image = Object.entries(FAB_IMAGE_MIMES).find(([mime, ext]) => validateAvatarBytes({
+    filename: `launcher.${ext}`, declaredMime: mime, buf: buffer, maxBytes: FAB_IMAGE_MAX_BYTES,
+  }).ok);
+  if (!image) return res.status(415).json({ error: 'unsupported_image_type' });
+  const [contentType, ext] = image;
+  // The image counts toward storage_mb: over the plan's limit no new file is
+  // stored (simple billing phase 4; only while billing locks are on).
+  if (!(await storageUploadAllowed(config, workspaceId, res))) return;
 
   const sb = getServiceClient(config);
   const { data: previous } = await sb
@@ -612,14 +647,14 @@ widgetSettingsRouter.post('/:workspaceId/fab-image', async (req, res) => {
   const fileKey = widgetAssetKey({
     workspaceId,
     category: 'launcher',
-    fileName: parsed.data.fileName || `launcher.${ext}`,
+    fileName: `launcher.${ext}`,
   });
 
   const uploaded = await uploadForOwner(config, {
     owner: { kind: 'workspace', workspaceId },
     fileKey,
     data: buffer,
-    contentType: parsed.data.contentType,
+    contentType,
   });
   if (!uploaded.success) {
     return res.status(502).json({ error: 'upload_failed', details: uploaded.error });
@@ -907,7 +942,11 @@ widgetSettingsRouter.get('/platform/public', async (req, res) => {
     )
     .limit(1)
     .maybeSingle();
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) {
+    // Read without an account: the reason is for the log.
+    console.error('[widget-settings/platform/public]', error.message);
+    return res.status(500).json({ error: 'platform_settings_unavailable' });
+  }
   return res.json({ settings: data ?? null });
 });
 
@@ -1063,6 +1102,13 @@ widgetSettingsRouter.patch('/platform/config', async (req, res) => {
   if (!userId) return;
   const { id, ...updates } = parsed.data;
   const sb = getServiceClient(config);
+  if (changedFieldProblems(updates, null).length) {
+    // An address stored before the rule stays as it is until it is edited.
+    const { data: stored, error: readError } = await sb.from('widget_platform_settings').select('*').eq('id', id).maybeSingle();
+    if (readError) return res.status(500).json({ error: readError.message });
+    const fields = changedFieldProblems(updates, stored as Record<string, unknown> | null);
+    if (fields.length) return res.status(400).json({ error: 'Invalid input', fields });
+  }
   const { data, error } = await sb
     .from('widget_platform_settings')
     .update({ ...updates, updated_by: userId })

@@ -21,6 +21,7 @@ import {
   removeWorkspaceIcon,
 } from '@/lib/account-api';
 import { cn } from '@/lib/utils';
+import { isSignupEmail } from '@/lib/signupEmail';
 import { WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 
 type ContactInfo = {
@@ -32,6 +33,10 @@ type ContactInfo = {
   instagram?: string;
 };
 
+function contactInfoOf(branding: unknown): ContactInfo {
+  return (branding as { contact_info?: ContactInfo | null } | null | undefined)?.contact_info || {};
+}
+
 /**
  * Workspace information — Crisp-style editor.
  *
@@ -40,8 +45,8 @@ type ContactInfo = {
  *  - Workspace name                          → `workspaces.name`
  *  - Domain (display)                        → primary `workspace_domains.domain`
  *
- * All inline edits autosave on blur. The "Automatically Saved" badge
- * flashes whenever a save settles successfully.
+ * All inline edits autosave on blur. The badge says so, and
+ * "Automatically saved" once a save has gone through.
  */
 export default function SettingsGeneralPage() {
   const { t } = useTranslation();
@@ -50,11 +55,11 @@ export default function SettingsGeneralPage() {
   const { isIran } = useEdition();
   const workspace = useCurrentWorkspace();
   const qc = useQueryClient();
-  const { data: branding } = useBranding(workspace?.id);
-  const updateBranding = useUpdateBranding(workspace?.id);
+  const { data: branding, isError: brandingFailed, isFetching: brandingFetching, refetch: refetchBranding } = useBranding(workspace?.id);
+  const updateBranding = useUpdateBranding();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
-  const [savedFlash, setSavedFlash] = useState(0);
+  const [savedOnce, setSavedOnce] = useState(false);
 
   // Pull primary domain (display only — managed in Domains page).
   const { data: primaryDomain } = useQuery({
@@ -80,31 +85,35 @@ export default function SettingsGeneralPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['workspaces'] });
-      flashSaved();
+      markSaved();
     },
     onError: (e: Error) => toast({ title: t('workspaceInfo.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
   });
 
-  const flashSaved = () => setSavedFlash(Date.now());
+  const markSaved = () => setSavedOnce(true);
 
-  const saveBranding = (patch: Record<string, unknown>) => {
-    updateBranding.mutate(patch as Parameters<typeof updateBranding.mutate>[0], {
-      onSuccess: () => flashSaved(),
-      onError: (e: Error) => toast({ title: t('workspaceInfo.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
-    });
+  // mutateAsync: every save reports its own end, not only the last one.
+  const saveBranding = (updates: Parameters<typeof updateBranding.mutateAsync>[0]['updates']) => {
+    if (!workspace) return;
+    updateBranding.mutateAsync({ workspaceId: workspace.id, updates }).then(
+      markSaved,
+      (e: unknown) => toast({ title: t('workspaceInfo.saveFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' }),
+    );
   };
 
-  const contactInfo: ContactInfo = useMemo(() => {
-    return ((branding as { contact_info?: ContactInfo } | null | undefined)?.contact_info || {}) as ContactInfo;
-  }, [branding]);
+  const contactInfo = useMemo(() => contactInfoOf(branding), [branding]);
 
+  // The column is one JSON value: the next one is built from what is stored
+  // when this save runs, so two fields left in a row are both kept.
   const saveContact = (key: keyof ContactInfo, value: string) => {
-    const next = { ...contactInfo, [key]: value || undefined };
-    // Strip empties so the JSON stays compact
-    Object.keys(next).forEach(k => {
-      if (!next[k as keyof ContactInfo]) delete next[k as keyof ContactInfo];
+    saveBranding((stored) => {
+      const next = { ...contactInfoOf(stored), [key]: value || undefined };
+      // Strip empties so the JSON stays compact
+      Object.keys(next).forEach(k => {
+        if (!next[k as keyof ContactInfo]) delete next[k as keyof ContactInfo];
+      });
+      return { contact_info: next };
     });
-    saveBranding({ contact_info: next });
   };
 
   const handleIconUpload = async (file: File) => {
@@ -118,7 +127,7 @@ export default function SettingsGeneralPage() {
       const res = await uploadWorkspaceIcon(workspace.id, file);
       qc.invalidateQueries({ queryKey: ['branding', workspace.id] });
       qc.invalidateQueries({ queryKey: ['platform-branding'] });
-      flashSaved();
+      markSaved();
       toast({ title: t('workspaceInfo.iconUpdated') });
       return res;
     } catch (e: unknown) {
@@ -134,7 +143,7 @@ export default function SettingsGeneralPage() {
     try {
       await removeWorkspaceIcon(workspace.id);
       qc.invalidateQueries({ queryKey: ['branding', workspace.id] });
-      flashSaved();
+      markSaved();
     } catch (e: unknown) {
       toast({ title: t('workspaceInfo.removeFailed'), description: settingsErrorMessage(e, t), variant: 'destructive' });
     } finally {
@@ -148,12 +157,11 @@ export default function SettingsGeneralPage() {
 
   const iconUrl = branding?.logo_url || null;
   const supportEmail = branding?.support_email || '';
-  const showSavedFlash = Date.now() - savedFlash < 2000;
 
   return (
     <div className="space-y-10 animate-fade-in pb-12">
       {/* Header */}
-      <header className="flex items-start justify-between gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="flex items-center gap-2">
           <h1 className="text-2xl font-semibold text-foreground">{t('workspaceInfo.title')}</h1>
           <HelpCircle className="h-4 w-4 text-muted-foreground" />
@@ -161,12 +169,12 @@ export default function SettingsGeneralPage() {
         <Badge
           variant="outline"
           className={cn(
-            'gap-1.5 transition-opacity',
-            showSavedFlash ? 'opacity-100 border-emerald-500/40 text-emerald-600 dark:text-emerald-400' : 'opacity-60',
+            'gap-1.5 whitespace-nowrap transition-colors',
+            savedOnce ? 'border-emerald-500/40 text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground',
           )}
         >
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          <span className="text-xs">{t('workspaceInfo.autoSaved')}</span>
+          {savedOnce && <CheckCircle2 className="h-3.5 w-3.5" />}
+          <span className="text-xs">{savedOnce ? t('workspaceInfo.autoSaved') : t('account.savesItself')}</span>
         </Badge>
       </header>
       <p className="-mt-6 text-sm text-muted-foreground max-w-2xl">
@@ -292,16 +300,28 @@ export default function SettingsGeneralPage() {
           <p className="text-sm text-muted-foreground mt-1">{t('workspaceInfo.contactSubtitle')}</p>
         </div>
 
+        {brandingFailed && !branding && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+            {t('workspaceInfo.contactLoadFailed')}
+            <Button type="button" variant="outline" size="sm" disabled={brandingFetching} onClick={() => void refetchBranding()}>
+              {t('common.retry')}
+            </Button>
+          </div>
+        )}
+
         <div className="grid gap-4 sm:grid-cols-2">
           <ContactField
+            disabled={!branding}
             icon={<Mail className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.email')}
             placeholder="support@acme.com"
             defaultValue={supportEmail}
             onSave={v => saveBranding({ support_email: v || null })}
             type="email"
+            invalidText={t('auth.emailInvalid')}
           />
           <ContactField
+            disabled={!branding}
             icon={<Phone className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.phone')}
             placeholder={isIran ? '۰۲۱۱۲۳۴۵۶۷۸' : INTL_PHONE_PLACEHOLDER}
@@ -309,9 +329,10 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('phone', v)}
             iranPhone={isIran}
             intlPhone={!isIran}
-            intlPhoneError={t('workspaceInfo.phoneInvalidIntl')}
+            invalidText={t(isIran ? 'workspaceInfo.phoneInvalidIran' : 'workspaceInfo.phoneInvalidIntl')}
           />
           <ContactField
+            disabled={!branding}
             icon={<MessageCircle className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.messenger')}
             placeholder={t('workspaceInfo.messengerPlaceholder')}
@@ -319,6 +340,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('messenger', v)}
           />
           <ContactField
+            disabled={!branding}
             icon={<Send className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.telegram')}
             placeholder={t('workspaceInfo.telegramPlaceholder')}
@@ -326,6 +348,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('telegram', v)}
           />
           <ContactField
+            disabled={!branding}
             icon={<Twitter className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.twitter')}
             placeholder={t('workspaceInfo.twitterPlaceholder')}
@@ -333,6 +356,7 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('twitter', v)}
           />
           <ContactField
+            disabled={!branding}
             icon={<MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.whatsapp')}
             placeholder={isIran ? '۰۹۱۲۳۴۵۶۷۸۹' : INTL_PHONE_PLACEHOLDER}
@@ -340,9 +364,10 @@ export default function SettingsGeneralPage() {
             onSave={v => saveContact('whatsapp', v)}
             iranPhone={isIran}
             intlPhone={!isIran}
-            intlPhoneError={t('workspaceInfo.phoneInvalidIntl')}
+            invalidText={t(isIran ? 'workspaceInfo.phoneInvalidIran' : 'workspaceInfo.phoneInvalidIntl')}
           />
           <ContactField
+            disabled={!branding}
             icon={<Instagram className="h-3.5 w-3.5 text-muted-foreground" />}
             label={t('workspaceInfo.instagram')}
             placeholder={t('workspaceInfo.instagramPlaceholder')}
@@ -372,8 +397,9 @@ function toLatinDigits(input: string) {
 /** Keeps only digits while typing (Iranian numbers never need symbols). */
 function sanitizeIranInput(input: string) {
   let v = toLatinDigits(input).replace(/[^\d]/g, '');
-  if (v.startsWith('0098')) v = '0' + v.slice(4);
-  else if (v.startsWith('98') && v.length > 10) v = '0' + v.slice(2);
+  // The trunk 0 may follow the prefix: +98 (0)912…
+  if (v.startsWith('0098')) v = '0' + v.slice(4).replace(/^0/, '');
+  else if (v.startsWith('98') && v.length > 10) v = '0' + v.slice(2).replace(/^0/, '');
   return v.slice(0, 11);
 }
 
@@ -402,7 +428,8 @@ function ContactField({
   type = 'text',
   iranPhone = false,
   intlPhone = false,
-  intlPhoneError,
+  invalidText,
+  disabled = false,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -413,7 +440,10 @@ function ContactField({
   iranPhone?: boolean;
   /** International edition: an E.164 number of any country. */
   intlPhone?: boolean;
-  intlPhoneError?: string;
+  /** Said when the number is not a possible one, or the address is none. */
+  invalidText?: string;
+  /** While the stored values are not known: an empty field would be a lie. */
+  disabled?: boolean;
 }) {
   const phone = iranPhone || intlPhone;
   const [value, setValue] = useState(defaultValue || '');
@@ -434,11 +464,14 @@ function ContactField({
         <Input
           type={phone ? 'tel' : type}
           value={value}
+          disabled={disabled}
           placeholder={placeholder}
           dir={phone ? 'ltr' : undefined}
+          aria-invalid={error}
           inputMode={iranPhone ? 'numeric' : intlPhone ? 'tel' : undefined}
           autoComplete={iranPhone ? 'tel-national' : intlPhone ? 'tel' : undefined}
-          maxLength={iranPhone ? 11 : intlPhone ? 18 : undefined}
+          // No maxLength: the browser would cut a pasted number before its
+          // prefix and separators are taken out. The sanitizers set the length.
           onChange={e => {
             const next = iranPhone
               ? sanitizeIranInput(e.target.value)
@@ -458,15 +491,14 @@ function ContactField({
               setValue(v);
               if (!isValidIntlPhone(v)) { setError(true); return; }
             }
+            // Refused by the server too (PATCH …/branding).
+            if (type === 'email' && v && !isSignupEmail(v)) { setError(true); return; }
             if (v !== (defaultValue || '').trim()) onSave(v);
           }}
           className={`ps-9${phone ? ' text-start' : ''}${error ? ' border-destructive' : ''}`}
         />
       </div>
-      {error && iranPhone && (
-        <p className="text-[11px] text-destructive">۰۹۱۲۳۴۵۶۷۸۹ — شماره را به‌صورت ایران وارد کنید</p>
-      )}
-      {error && intlPhone && <p className="text-[11px] text-destructive">{intlPhoneError}</p>}
+      {error && invalidText && <p role="alert" className="text-[11px] text-destructive">{invalidText}</p>}
     </div>
   );
 }

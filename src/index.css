@@ -208,7 +208,8 @@
     --call-stage-muted: 225 12% 18%;
   }
 
-  /* Admin panel scope — dark theme for admin only */
+  /* Always dark: the first-run setup page. Super Admin itself follows the
+     person's light or dark mode. */
   .admin-scope {
     --background: var(--admin-background);
     --foreground: var(--admin-foreground);
@@ -522,13 +523,10 @@ html[lang="en"] * {
 }
 
 /* ─────────────────────────────────────────────────────────────────────
-   Call video orientation. Match the chat widget call stage correction:
-   both local and remote streams are flipped once so camera output is
-   displayed in the expected direction across visitor/operator surfaces.
+   Call video orientation. In the panel both local and remote streams are
+   flipped once at presentation. The visitor's widgets flip only the
+   visitor's own picture, never the operator's.
    ───────────────────────────────────────────────────────────────────── */
-/* Camera streams match the production chat widget correction: every camera
-   video is flipped once at presentation so the captured image appears real
-   across both visitor and operator call surfaces. */
 .call-video-remote,
 [data-remote-video],
 [data-remote-video] video {
@@ -585,15 +583,30 @@ html[lang="en"] * {
     radial-gradient(circle at 88% 8%, hsl(265 85% 60% / 0.06), transparent 26%);
 }
 .admin-main > div > div {
-  animation: admin-page-enter 240ms ease-out both;
+  /* `backwards`: once the page is in, no transform stays on it, so a
+     `fixed` notice inside it holds to the window, not to the page. */
+  animation: admin-page-enter 240ms ease-out backwards;
 }
 .admin-main h1 {
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
-.admin-main [class*="border"][class*="rounded-lg"],
-.admin-main [class*="border"][class*="rounded-xl"] {
-  border-color: hsl(var(--border) / 0.72);
+@layer base {
+  /* One line with a direction of its own (a name or title: dir="auto", an
+     address: dir="ltr") is cut at its own end and stays on the panel's side,
+     beside its picture. A text-align class on the element still wins. */
+  :where(.truncate, .line-clamp-1)[dir] {
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
+  }
+}
+/* The tone of a border nobody coloured: in the base layer and without weight
+   of its own (`:where`), so a selected, warning or hovered border keeps its
+   colour utility. */
+@layer base {
+  :where(.admin-main [class*="border"][class*="rounded-lg"], .admin-main [class*="border"][class*="rounded-xl"]) {
+    border-color: hsl(var(--border) / 0.72);
+  }
 }
 .admin-main [class*="rounded-lg"][class*="bg-card"],
 .admin-main [class*="rounded-xl"][class*="bg-card"] {
@@ -606,26 +619,28 @@ html[lang="en"] * {
 /* Phones: a table marked `admin-table-cards` shows each row as a card of
    label/value lines; the labels come from each cell's `data-label`, the
    cell marked `data-primary` heads the card and one marked
-   `data-card-hidden` is left out (src/components/admin/AdminUi.tsx). */
+   `data-card-hidden` is left out (src/components/admin/AdminUi.tsx). A page
+   outside Super Admin puts the table in an element with the class
+   `table-cards` (the billing history; Art: themes/art/pages.css). */
 @media (max-width: 767px) {
-  .admin-main table.admin-table-cards,
-  .admin-main table.admin-table-cards > tbody,
-  .admin-main table.admin-table-cards > tfoot {
+  :is(.admin-main, .table-cards) table.admin-table-cards,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot {
     display: block;
     width: 100%;
   }
-  .admin-main table.admin-table-cards > thead {
+  :is(.admin-main, .table-cards) table.admin-table-cards > thead {
     display: none;
   }
-  .admin-main table.admin-table-cards > tbody > tr,
-  .admin-main table.admin-table-cards > tfoot > tr {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot > tr {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
     padding: 0.875rem 1rem;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td,
-  .admin-main table.admin-table-cards > tfoot > tr > td {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot > tr > td {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -637,8 +652,8 @@ html[lang="en"] * {
     text-align: end;
     white-space: normal;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td[data-label]::before,
-  .admin-main table.admin-table-cards > tfoot > tr > td[data-label]::before {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td[data-label]::before,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot > tr > td[data-label]::before {
     content: attr(data-label);
     flex-shrink: 0;
     font-size: 0.75rem;
@@ -646,17 +661,17 @@ html[lang="en"] * {
     color: hsl(var(--muted-foreground));
     text-align: start;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td[data-primary] {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td[data-primary] {
     order: -1;
     justify-content: flex-start;
     text-align: start;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td:empty,
-  .admin-main table.admin-table-cards > tfoot > tr > td:empty,
-  .admin-main table.admin-table-cards > tbody > tr > td[data-card-hidden] {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td:empty,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tfoot > tr > td:empty,
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td[data-card-hidden] {
     display: none;
   }
-  .admin-main table.admin-table-cards > tbody > tr > td[colspan] {
+  :is(.admin-main, .table-cards) table.admin-table-cards > tbody > tr > td[colspan] {
     display: block;
     text-align: start;
   }
@@ -813,6 +828,58 @@ html[data-ui-accent="slate"] {
   --gradient-primary: linear-gradient(135deg, hsl(215 25% 35%), hsl(215 28% 26%));
 }
 
+/* The accents in dark mode: the pale surfaces above are for dark text, so
+   hovered and selected rows get a deep tone of the accent, and the accents
+   too deep to read on a dark panel (violet, slate) a lighter one. :where()
+   keeps the weight of the block it amends, so the monochrome mode and the
+   panel themes go on winning as they do over the light ones. */
+html[data-ui-accent="emerald"]:where(.dark) {
+  --accent: 160 35% 16%;
+  --accent-foreground: 160 65% 78%;
+  --sidebar-accent: 160 35% 16%;
+  --sidebar-accent-foreground: 160 65% 78%;
+}
+
+html[data-ui-accent="violet"]:where(.dark) {
+  --primary: 258 90% 72%;
+  --ring: 258 90% 72%;
+  --gold: 258 90% 72%;
+  --sidebar-primary: 258 90% 72%;
+  --sidebar-ring: 258 90% 72%;
+  --gradient-primary: linear-gradient(135deg, hsl(258 90% 72%), hsl(268 84% 66%));
+  --accent: 258 35% 16%;
+  --accent-foreground: 258 65% 78%;
+  --sidebar-accent: 258 35% 16%;
+  --sidebar-accent-foreground: 258 65% 78%;
+}
+
+html[data-ui-accent="amber"]:where(.dark) {
+  --accent: 38 35% 16%;
+  --accent-foreground: 38 65% 78%;
+  --sidebar-accent: 38 35% 16%;
+  --sidebar-accent-foreground: 38 65% 78%;
+}
+
+html[data-ui-accent="rose"]:where(.dark) {
+  --accent: 347 35% 16%;
+  --accent-foreground: 347 65% 78%;
+  --sidebar-accent: 347 35% 16%;
+  --sidebar-accent-foreground: 347 65% 78%;
+}
+
+html[data-ui-accent="slate"]:where(.dark) {
+  --primary: 215 25% 70%;
+  --ring: 215 25% 70%;
+  --gold: 215 25% 70%;
+  --sidebar-primary: 215 25% 70%;
+  --sidebar-ring: 215 25% 70%;
+  --gradient-primary: linear-gradient(135deg, hsl(215 25% 70%), hsl(215 22% 58%));
+  --accent: 215 35% 16%;
+  --accent-foreground: 215 65% 78%;
+  --sidebar-accent: 215 35% 16%;
+  --sidebar-accent-foreground: 215 65% 78%;
+}
+
 /* Panel skins — background / surface personality. */
 html[data-ui-skin="linen"] {
   --background: 36 30% 96%;
@@ -909,12 +976,16 @@ html[data-ui-chroma="mono"] {
 html[data-ui-chroma="mono"].dark {
   --primary: 220 8% 78%;
   --primary-foreground: 220 14% 12%;
+  --ring: 220 8% 78%;
+  --gold: 220 8% 78%;
   --accent: 220 10% 20%;
   --accent-foreground: 220 8% 86%;
   --sidebar-primary: 220 8% 78%;
   --sidebar-primary-foreground: 220 14% 12%;
   --sidebar-accent: 220 10% 20%;
   --sidebar-accent-foreground: 220 8% 86%;
+  --sidebar-ring: 220 8% 78%;
+  --gradient-primary: linear-gradient(135deg, hsl(220 8% 78%), hsl(220 8% 66%));
 }
 
 /* ── iOS native shell safe areas (notch, Dynamic Island, home indicator) ──
@@ -1103,7 +1174,9 @@ html.native-app [data-selectable='true'] {
 @keyframes wy-ping-soft { 0% { transform: scale(1); opacity: .6; } 100% { transform: scale(2.4); opacity: 0; } }
 @keyframes wy-beam { to { --beam-angle: 360deg; } }
 @keyframes wy-shimmer { 0%,60% { transform: translateX(120%); } 100% { transform: translateX(-120%); } }
-@keyframes wy-marquee { from { transform: translateX(0); } to { transform: translateX(50%); } }
+/* The track holds its items twice and starts at the strip's left edge (dir="ltr"):
+   half its width to the left, the second copy stands where the first began. */
+@keyframes wy-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .animate-marquee { animation: wy-marquee 40s linear infinite; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1166,3 +1239,8 @@ html.native-app [data-selectable='true'] {
 @media (prefers-reduced-motion: reduce) {
   .wy-spinner .wy-spinner-cw, .wy-spinner .wy-spinner-ccw { animation: none; }
 }
+
+/* The open setup checklist (SetupChecklist.tsx) lies over the page's lower
+   corner: room under the end of what scrolls. */
+html[data-checklist='open'] [data-shell='main']:not(.overflow-hidden)::after,
+html[data-checklist='open'] [data-section-content]::after { content: ''; display: block; height: 26rem; }

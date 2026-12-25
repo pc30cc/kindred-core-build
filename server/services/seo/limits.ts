@@ -17,7 +17,6 @@
  * from the API response, which comes from here.
  */
 import type { ServerConfig } from '../../config.js';
-import { getServiceClient } from '../../supabase.js';
 import {
   readServicePlanInfo,
   registryLimits,
@@ -82,49 +81,13 @@ const TUNING_FALLBACKS = {
 
 export interface ResolvedSeoLimits {
   limits: SeoCrawlLimits;
+  unlimited: string[];
   planSlug: string | null;
   planName: string | null;
 }
 
 export async function resolveSeoLimits(config: ServerConfig, workspaceId: string): Promise<ResolvedSeoLimits> {
   const info = await readServicePlanInfo(config, workspaceId);
-  return {
-    ...servicePlanIdentity(info),
-    limits: { ...unregisteredLimits(info, TUNING_FALLBACKS), ...registryLimits(info, SEO_CRAWL_PLAN_KEYS) },
-  };
-}
-
-/** Concurrent (queued/running/processing) SEO crawl jobs for a whole workspace. */
-export async function countActiveWorkspaceCrawls(config: ServerConfig, workspaceId: string): Promise<number> {
-  const sb = getServiceClient(config);
-  const { count } = await sb
-    .from('seo_crawls')
-    .select('id', { count: 'exact', head: true })
-    .eq('workspace_id', workspaceId)
-    .in('status', ['queued', 'running', 'processing']);
-  return count || 0;
-}
-
-/** Concurrent (queued/running/processing) SEO crawl jobs for one site. */
-export async function countActiveSiteCrawls(config: ServerConfig, websiteId: string): Promise<number> {
-  const sb = getServiceClient(config);
-  const { count } = await sb
-    .from('seo_crawls')
-    .select('id', { count: 'exact', head: true })
-    .eq('website_id', websiteId)
-    .in('status', ['queued', 'running', 'processing']);
-  return count || 0;
-}
-
-/** Most recent crawl (any status) started for this site, for the frequency-limit check. */
-export async function getMostRecentCrawlStart(config: ServerConfig, websiteId: string): Promise<string | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_crawls')
-    .select('created_at')
-    .eq('website_id', websiteId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as { created_at: string } | null)?.created_at ?? null;
+  const { limits, unlimited } = registryLimits(info, SEO_CRAWL_PLAN_KEYS);
+  return { ...servicePlanIdentity(info), limits: { ...unregisteredLimits(info, TUNING_FALLBACKS), ...limits }, unlimited };
 }

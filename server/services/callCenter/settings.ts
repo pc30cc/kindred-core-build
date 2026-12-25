@@ -177,6 +177,14 @@ export async function getPlatformCallCenterSettings(
       .select('*')
       .maybeSingle();
     row = ins.data;
+    if (ins.error?.code === UNIQUE_VIOLATION) {
+      // Another first read made it in between: that row is the one.
+      const again = await sb.from('platform_call_center_settings').select('*').eq('singleton', true).maybeSingle();
+      if (again.error) throw again.error;
+      row = again.data;
+    } else if (ins.error) {
+      throw ins.error;
+    }
   }
   const value = row as PlatformCallCenterSettings;
   _platformCache = { value, at: Date.now() };
@@ -200,6 +208,9 @@ export async function updatePlatformCallCenterSettings(
   return data as PlatformCallCenterSettings;
 }
 
+/** PostgreSQL's unique_violation: another request made the row first. */
+const UNIQUE_VIOLATION = '23505';
+
 function generatePublicKey(): string {
   return 'cck_' + crypto.randomBytes(18).toString('base64url');
 }
@@ -208,18 +219,20 @@ export async function getOrCreateWorkspaceSettings(
   config: ServerConfig,
   workspaceId: string,
 ): Promise<WorkspaceCallCenterSettings> {
+  const existing = await findWorkspaceSettings(config, workspaceId);
+  if (existing) return existing;
   const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('call_center_settings')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .maybeSingle();
-  if (data) return data as WorkspaceCallCenterSettings;
   const { data: created, error } = await sb
     .from('call_center_settings')
     .insert({ workspace_id: workspaceId, public_key: generatePublicKey() })
     .select('*')
     .maybeSingle();
+  if (error?.code === UNIQUE_VIOLATION) {
+    // The panel asks from several places at once: another first read made
+    // the row in between, and that row is the workspace's.
+    const made = await findWorkspaceSettings(config, workspaceId);
+    if (made) return made;
+  }
   if (error) throw error;
   // The call widget bootstrap and the chat widget's call channels, on every process.
   publishCacheInvalidation([`widget:${workspaceId}`]);
@@ -326,6 +339,27 @@ export function computeEffectiveCallCenterCaps(
     max_monthly_call_minutes: platform.max_monthly_call_minutes_per_workspace,
     max_queue_size: platform.max_queue_size_per_workspace,
   };
+}
+
+/**
+ * Whether the workspace has used up the platform's ceiling of callback
+ * requests in one UTC month (Super Admin → Call Center), whichever widget
+ * they came from.
+ */
+export async function callbackMonthFull(
+  config: ServerConfig,
+  platform: PlatformCallCenterSettings,
+  workspaceId: string,
+  nowMs = Date.now(),
+): Promise<boolean> {
+  if (typeof platform.max_callback_requests_per_month !== 'number') return false;
+  const month = new Date(nowMs);
+  const { count } = await getServiceClient(config)
+    .from('callback_requests')
+    .select('id', { count: 'exact', head: true })
+    .eq('workspace_id', workspaceId)
+    .gte('created_at', new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth(), 1)).toISOString());
+  return (count ?? 0) >= platform.max_callback_requests_per_month;
 }
 
 export function originAllowed(

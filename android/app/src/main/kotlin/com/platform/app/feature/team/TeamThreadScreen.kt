@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import com.platform.app.core.model.CallChannel
 import com.platform.app.core.model.TeamMessage
@@ -24,7 +25,7 @@ import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
 import com.platform.app.ui.A11y
 import com.platform.app.ui.components.AttachmentView
-import com.platform.app.ui.components.StickToNewest
+import com.platform.app.ui.components.rememberStickToNewest
 import com.platform.app.ui.components.DayHeader
 import com.platform.app.ui.components.ErrorState
 import com.platform.app.ui.components.MessageBubble
@@ -133,11 +134,13 @@ private fun Transcript(
     val listState = rememberLazyListState()
     val rows = remember(messages, me) { layout(messages, me) }
 
-    StickToNewest(listState, rows.size)
+    // The newest message's id, not the count: the server answers with the
+    // newest messages up to a limit, so a full thread's count never changes.
+    val readingBack = rememberStickToNewest(listState, rows.size, newestKey = rows.lastOrNull()?.message?.id)
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().testTag(A11y.TEAM_TRANSCRIPT),
+        modifier = Modifier.fillMaxSize().nestedScroll(readingBack).testTag(A11y.TEAM_TRANSCRIPT),
         contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.lg),
     ) {
         items(rows.size, key = { rows[it].message.id }) { index ->

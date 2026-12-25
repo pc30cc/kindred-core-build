@@ -25,6 +25,11 @@ vi.mock('@/hooks/useWorkspace', () => ({
   useWorkspacePath: () => (path: string) => `/shop${path}`,
 }));
 vi.mock('@/themes/usePanelTheme', () => ({ usePanelTheme: () => ({ theme: 'default' }) }));
+// A screen wide enough for the list and the open email side by side, which jsdom does not measure.
+vi.mock('@/hooks/useInboxColumns', async (original) => ({
+  ...(await original<typeof import('@/hooks/useInboxColumns')>()),
+  useInboxColumns: () => ({ sideBySide: true, listWidth: 360, pageRef: { current: null } }),
+}));
 // A plain box in place of the rich editor, which jsdom cannot type into.
 vi.mock('@/components/app/knowledge/RichTextEditor', () => ({
   default: ({ value, onChange, placeholder }: { value: string; onChange: (html: string) => void; placeholder: string }) => (
@@ -36,6 +41,7 @@ vi.mock('@/features/plugins/SetupGuide', () => ({
   SetupGuide: ({ slots }: { slots: { connect: ReactNode } }) => <div>{slots.connect}</div>,
 }));
 
+const { clearComposerDrafts } = await import('@/lib/composerDrafts');
 const { default: EmailInboxPage } = await import('@/pages/app/email/EmailInboxPage');
 
 type Answer = { status: number; body: unknown } | 'lost';
@@ -47,6 +53,7 @@ function json(body: unknown, status = 200) {
 }
 
 beforeEach(() => {
+  clearComposerDrafts();
   Object.assign(api, { catalog: [], sent: [], answers: {} });
   assign.mockClear();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -407,7 +414,7 @@ describe('the Email page', () => {
     expect(email.to).toEqual(['a', 'b', 'c', 'd'].map((name) => `${name}@example.com`));
   });
 
-  it.each([['is still open', true], ['gave way to another', false]] as const)('a refused reply whose email %s: says that it was not sent, and that it is still there only when it is', async (_what, stays) => {
+  it.each([['is still open', true], ['gave way to another', false]] as const)('a refused reply whose email %s: says that it was not sent, and it waits at its own email', async (_what, stays) => {
     const said = vi.spyOn(toast, 'error');
     const another = { ...summary, id: 't2', subject: 'Another order' };
     let refuse: (answer: Answer) => void;
@@ -424,7 +431,13 @@ describe('the Email page', () => {
     await act(async () => { refuse({ status: 502, body: { error: 'email_send_failed' } }); });
     const { description } = said.mock.lastCall[1];
     expect(description).toContain(TRANSLATIONS.en.emailInbox.sendFailed);
-    expect(String(description).includes(TRANSLATIONS.en.inbox.replyRefused.kept)).toBe(stays);
+    expect(description).toContain(TRANSLATIONS.en.inbox.replyRefused.kept);
+    const reply = () => screen.findByLabelText<HTMLTextAreaElement>(TRANSLATIONS.en.emailInbox.replyPlaceholder);
+    if (!stays) {
+      expect((await reply()).value).toBe('');
+      fireEvent.click(screen.getByText('Your order'));
+    }
+    await waitFor(async () => expect((await reply()).value).toBe('It ships today.'));
   });
 
   it.each(['gmail', 'yahoomail'] as const)('%s that lost its access and is not in the plan leads to the plans, not to a sign-in', async (id) => {
@@ -449,8 +462,8 @@ describe('the Email page', () => {
   });
 
   it.each([
-    ['is gone: says so, and there is nothing to retry', { status: 404, body: { error: 'email_thread_not_found' } }, TRANSLATIONS.en.emailInbox.threadGone, false],
-    ['cannot be read now: can be tried again', { status: 502, body: { error: 'email_provider_error' } }, TRANSLATIONS.en.emailInbox.loadFailed, true],
+    ['is gone: says so, and there is nothing to retry', { status: 404, body: { error: 'email_thread_not_found' } }, TRANSLATIONS.en.emailInbox.threadNotFound, false],
+    ['cannot be read now: can be tried again', { status: 502, body: { error: 'email_provider_error' } }, TRANSLATIONS.en.emailInbox.threadLoadFailed, true],
   ] as const)('an email that %s, with the way back to the list', async (_what, answer, words, retry) => {
     api.catalog = [plugin('yahoomail', 'active', { accounts: [account({ label: 'support@yahoo.com' })] })];
     api.answers['/threads/t1'] = answer;
@@ -462,12 +475,13 @@ describe('the Email page', () => {
   });
 
   it.each([
-    ['send_outcome_unknown: an earlier attempt handed this mail over', errors.mail_outcome_unknown],
-    ['attachment_unreadable: invoice.pdf (HTTP 500)', errors.mail_attachment_unreadable],
-    ['plugin_paused', errors.plugin_paused],
-    ['unknown error', errors.generic],
-  ])('says in words why an email of ours was not delivered: %s', async (stored, { title, body }) => {
-    const words = naming(`${title}. ${body}`);
+    ['send_outcome_unknown: an earlier attempt handed this mail over', 'unknown'],
+    ['attachment_unreadable: invoice.pdf (HTTP 500)', 'file'],
+    ['plugin_paused', 'paused'],
+    ['plan_locked', 'plan'],
+    ['unknown error', 'other'],
+  ] as const)('says in words why an email of ours was not delivered: %s', async (stored, reason) => {
+    const words = naming(TRANSLATIONS.en.emailInbox.notSent[reason]);
     api.catalog = [plugin('yahoomail', 'active', { accounts: [account({ label: 'support@yahoo.com' })] })];
     api.answers['/threads/t1'] = { status: 200, body: { thread: summary, messages: [undelivered(stored)] } };
     const { container } = show(<EmailInboxPage />, '/shop/email/t1');

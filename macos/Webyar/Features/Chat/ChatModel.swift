@@ -65,7 +65,8 @@ struct ChatRow: Identifiable, Equatable {
 
 /// One thread's replies still on their way, or failed and waiting for Retry. The inbox keeps one per
 /// conversation, so a reply that fails after the operator has moved to another thread is there again,
-/// with Retry, when they come back — not dropped with the thread's model.
+/// with Retry, when they come back — not dropped with the thread's model. A half-written reply and
+/// its file wait here too while another thread is open.
 @MainActor
 final class ChatOutbox {
     typealias File = (name: String, mime: String, data: Data)
@@ -82,7 +83,44 @@ final class ChatOutbox {
     /// The thread's model on screen, redrawn as deliveries finish (nil while the thread is closed).
     weak var shown: ChatModel?
 
-    var isEmpty: Bool { rows.isEmpty }
+    /// What was in the reply box when the thread was left.
+    private var draft = ""
+    private var draftFile: File?
+
+    var isEmpty: Bool { rows.isEmpty && draft.isEmpty && draftFile == nil }
+
+    /// The thread is left: its reply box waits here.
+    func keepDraft(_ text: String, file: File?) {
+        draft = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : text
+        draftFile = file
+    }
+
+    /// The thread is open again: the reply box has it back.
+    func takeDraft() -> (text: String, file: File?) {
+        defer { keepDraft("", file: nil) }
+        return (draft, draftFile)
+    }
+
+    /// The AI said it: out of the reply box, wherever that is by now. Anything typed after it stays.
+    func said(_ body: String) {
+        draft = Self.typed(since: body, in: draft)
+        if let shown {
+            let left = Self.typed(since: body, in: shown.draft)
+            if left != shown.draft { shown.draft = left }
+        }
+    }
+
+    /// `now` without the words that went out at its start. Words changed since stay whole: which of
+    /// them went is the operator's to tell.
+    nonisolated static func typed(since sent: String, in now: String) -> String {
+        let text = now.drop(while: \.isWhitespace)
+        guard !sent.isEmpty, text.hasPrefix(sent) else { return now }
+        let rest = text.dropFirst(sent.count)
+        // "Monday" that became "Mondays" was changed, not added to.
+        if let next = rest.first, next.isLetter || next.isNumber { return now }
+        return String(rest.drop(while: \.isWhitespace))
+    }
+
     var failedIds: [String] { rows.filter(\.failed).compactMap(\.clientId) }
 
     func add(_ row: ChatRow, then: PostSendAction, file: File?) {
@@ -156,6 +194,8 @@ final class ChatOutbox {
 final class ChatModel {
     /// "specialist" or "assistant", kept for the session as on iOS and Windows.
     static var voice = "specialist"
+    /// What each dictation goes out under until the server confirmed it, whichever thread is open meanwhile.
+    private static var sayNowIds = SendIds(keep: 3_600)
 
     @ObservationIgnored private unowned let app: AppModel
     @ObservationIgnored private var poller: Poller?
@@ -164,6 +204,8 @@ final class ChatModel {
     /// Kept by the inbox per conversation, so it outlives this model (see ChatOutbox).
     @ObservationIgnored private let box: ChatOutbox
     @ObservationIgnored var onChanged: (() -> Void)?
+    /// The AI turned out not to hold this conversation any more: it is read again, whatever queue it is in now.
+    @ObservationIgnored var onReleasedByAi: (() -> Void)?
     @ObservationIgnored private var loggedPhotos = false
     /// The server's messages: the saved copy, realtime rows and reads merged (see ThreadSync).
     @ObservationIgnored private var sync = ThreadSync()
@@ -215,6 +257,9 @@ final class ChatModel {
         box = outbox
         workspaceId = app.workspace?.id
         sendAction = UserDefaults.standard.string(forKey: sendActionKey).flatMap(PostSendAction.init(rawValue:)) ?? .none
+        (draft, pendingFile) = outbox.takeDraft()
+        // The AI took the conversation meanwhile: it says words, not files.
+        if aiMode { pendingFile = nil }
         // At the length cap the note goes into the card, whatever the view is doing.
         recorder.onLimit = { [weak self] in self?.stopRecording(keep: true) }
     }
@@ -264,6 +309,7 @@ final class ChatModel {
         deltaSoon?.cancel()
         events?.cancelNow()
         recorder.cancel()
+        box.keepDraft(draft, file: pendingFile)
         if box.shown === self { box.shown = nil }
     }
 
@@ -417,6 +463,13 @@ final class ChatModel {
         let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let file = pendingFile
         guard !body.isEmpty || file != nil, let ws = app.workspace else { return }
+        // A placeholder nothing could fill (a typo, an unknown name) is said here instead of being
+        // read by the visitor; the draft stays to be put right. The AI writes its own words.
+        let leftover = aiMode ? [] : CannedText.unresolved(in: body)
+        guard leftover.isEmpty else {
+            notice = Notice(severity: .warning, message: app.strings.get("unresolvedPlaceholder", ["placeholders": leftover.joined(separator: " ")]))
+            return
+        }
         sentCount += 1
         if aiMode {
             // One say-now at a time: a second Enter while the first is out would reach the visitor twice.
@@ -531,15 +584,27 @@ final class ChatModel {
         let s = app.strings
         busy = true
         defer { busy = false }
+        // The same words tried again are the same dictation: the visitor is told once.
+        let dictation = [id, body]
         do {
-            try await app.api.aiSayNow(id, body: body, attribution: voice)
+            try await app.api.aiSayNow(id, body: body, attribution: voice, clientMessageId: Self.sayNowIds.id(for: dictation))
+            Self.sayNowIds.sent(dictation)
             // Keep whatever was typed while it was out.
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == body { draft = "" }
+            box.said(body)
             notice = Notice(severity: .success, message: s["sayNowSent"])
             poller?.kick()
             onChanged?()
         } catch {
             Log.error("say now", error)
+            if error.apiError?.isNotAiManaged == true {
+                // The words stay in the box, which is the operator's own again.
+                notice = Notice(severity: .warning, message: ErrorText.of(error, s))
+                conversation?.setAiState(nil)
+                onReleasedByAi?()
+                poller?.kick()
+                onChanged?()
+                return
+            }
             notice = Notice(severity: .error, message: "\(s["sayNowFailed"]) — \(ErrorText.of(error, s))")
         }
     }
@@ -635,8 +700,7 @@ final class ChatModel {
         if c.isAiManaged {
             run({ try await self.app.api.takeOver(c.id, workspaceId: ws.id) }) {
                 $0.assignedTo = me.id
-                $0.aiState = "human_active"
-                $0.metadata = nil
+                $0.setAiState("human_active")
             }
         } else {
             run({ try await self.app.api.claim(c.id, workspaceId: ws.id) }) { $0.assignedTo = me.id }
@@ -770,7 +834,13 @@ final class ChatModel {
     }
 
     func useCanned(_ r: CannedResponse) {
-        draft = r.body
+        draft = CannedText.interpolate(r.body, CannedText.Context(
+            contactName: conversation?.contacts?.name,
+            contactEmail: conversation?.contacts?.email,
+            workspaceName: app.workspace?.name,
+            agentName: app.user?.fullName,
+            agentEmail: app.user?.email
+        ))
         guard let ws = app.workspace else { return }
         Task { try? await app.api.trackCannedUse(r.id, workspaceId: ws.id) }
     }

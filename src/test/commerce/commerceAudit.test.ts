@@ -20,7 +20,7 @@ const CONN = 'conn-1';
 const audited: Record<string, unknown>[] = [];
 let connection: Record<string, unknown>;
 let indexRows: ReturnType<typeof product>[] = [];
-let categories: { name: string; slug: string; productCount: number }[] = [];
+let categories: { name: string; slug: string; productCount: number | null }[] = [];
 
 vi.mock('../../../server/services/commerce/audit.js', () => ({
   recordCommerceToolAudit: async (_c: unknown, row: Record<string, unknown>) => { audited.push(row); },
@@ -101,6 +101,12 @@ describe('the tools Web Yar answers from its own index', () => {
   it('records a category listing', async () => {
     await ask('دسته بندی هارو بیار');
     expect(rowFor('commerce.list_categories')).toMatchObject({ success: true, resultCount: 1 });
+  });
+
+  it('and gives the model no number for a category that was not counted', async () => {
+    expect((await ask('دسته بندی هارو بیار')).toolResults).toEqual([{ name: 'commerce.list_categories', data: { category: 'موبایل و تبلت', product_count: 1 } }]);
+    categories = [{ name: 'موبایل و تبلت', slug: 'mobile', productCount: null }];
+    expect((await ask('دسته بندی هارو بیار')).toolResults).toEqual([{ name: 'commerce.list_categories', data: { category: 'موبایل و تبلت' } }]);
   });
 
   it('and says so when a catalogue has no categories to list', async () => {

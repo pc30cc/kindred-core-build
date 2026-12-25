@@ -7,6 +7,7 @@
  */
 import { Router } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import {
@@ -15,13 +16,13 @@ import {
   resolveGeneralPool,
   resolveWidgetVisibleDepartments,
   buildDepartmentDiagnostics,
-  loadFallbackPolicy,
-  saveFallbackPolicy,
 } from '../services/calls/departments.js';
 import { loadGlobalAdvancedRouting, ownerFallbackAllowedGlobal } from '../services/calls/globalAdvancedRouting.js';
 import { loadInactivityCloseSettings } from '../services/widget/platformSettings.js';
 import { authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { answerWriteFailure } from '../middleware/failureAnswers.js';
+import { hiddenMembersFor } from '../services/teamVisibility.js';
 import { canUseInbox } from '../../shared/chatRoles.js';
 
 export const workspaceDepartmentsRouter = Router();
@@ -109,7 +110,7 @@ workspaceDepartmentsRouter.post('/:workspaceId', async (req, res) => {
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.status(201).json({ department: data });
   } catch (err: unknown) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'invalid_request' });
+    answerWriteFailure(res, err, 'department_create_failed');
   }
 });
 
@@ -137,35 +138,90 @@ workspaceDepartmentsRouter.patch('/:workspaceId/:id', async (req, res) => {
     if (body.cc_callback_enabled !== undefined) patch.cc_callback_enabled = body.cc_callback_enabled;
     if (body.cc_routing_mode !== undefined) patch.cc_routing_mode = body.cc_routing_mode;
     if (body.cc_fallback_department_id !== undefined) patch.cc_fallback_department_id = body.cc_fallback_department_id;
-    const { data, error } = await sb
-      .from('workspace_departments')
-      .update(patch)
-      .eq('id', id)
-      .eq('workspace_id', workspaceId)
-      .select()
-      .single();
-    if (error) return res.status(500).json({ error: error.message });
+    if (!(await requireOwnDepartment(config, res, workspaceId, id))) return;
+    // With nothing to change (which an update matches no row for): the department as it is.
+    const { data, error } = Object.keys(patch).length > 0
+      ? await sb.from('workspace_departments').update(patch).eq('id', id).eq('workspace_id', workspaceId).select().maybeSingle()
+      : await sb.from('workspace_departments').select().eq('id', id).eq('workspace_id', workspaceId).maybeSingle();
+    // The fallback department named does not exist.
+    if (error?.code === '23503') return res.status(400).json({ error: 'fallback_department_not_found' });
+    if (error) {
+      console.error('[workspace-departments] update failed:', error.message);
+      return res.status(500).json({ error: 'department_update_failed' });
+    }
+    // Deleted since the check above.
+    if (!data) return res.status(404).json({ error: 'department_not_found' });
     invalidateDepartmentCache(workspaceId);
     publishCacheInvalidation([`widget:${workspaceId}`]);
     res.json({ department: data });
   } catch (err: unknown) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'invalid_request' });
+    answerWriteFailure(res, err, 'department_update_failed');
   }
 });
 
+/**
+ * Lets go of a department that finished invitations still name. Each
+ * invitation keeps a link to its departments under a restricting foreign key,
+ * so a department that was ever named in one could not be deleted. Accepted,
+ * revoked and expired are final states: their links have done their work. An
+ * open invitation keeps its department (`pending`), because it would be
+ * accepted without one.
+ */
+async function releaseFromFinishedInvitations(
+  sb: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+  departmentId: string,
+): Promise<'released' | 'pending' | 'failed'> {
+  const { data: links, error: linksError } = await sb
+    .from('workspace_invitation_departments')
+    .select('invitation_id')
+    .eq('workspace_id', workspaceId)
+    .eq('department_id', departmentId);
+  if (linksError) return 'failed';
+  const ids = ((links ?? []) as Array<{ invitation_id: string }>).map((l) => l.invitation_id);
+  if (ids.length === 0) return 'released';
+  const { data: open, error: openError } = await sb
+    .from('workspace_invitations')
+    .select('id')
+    .eq('workspace_id', workspaceId)
+    .eq('status', 'pending')
+    .in('id', ids)
+    .limit(1);
+  if (openError) return 'failed';
+  if ((open ?? []).length > 0) return 'pending';
+  // Only the links read above: an invitation made since then keeps its own,
+  // and the foreign key still refuses the delete.
+  const { error } = await sb
+    .from('workspace_invitation_departments')
+    .delete()
+    .eq('workspace_id', workspaceId)
+    .eq('department_id', departmentId)
+    .in('invitation_id', ids);
+  return error ? 'failed' : 'released';
+}
+
 // DELETE /api/workspace-departments/:workspaceId/:id
+// 409 department_in_pending_invitation while an open invitation names it.
 workspaceDepartmentsRouter.delete('/:workspaceId/:id', async (req, res) => {
   const { workspaceId, id } = req.params;
   const auth = await requireWorkspaceAdmin(req, res, workspaceId);
   if (!auth) return;
   const config: ServerConfig = serverConfigOf(req);
   const sb = getServiceClient(config);
+  const released = await releaseFromFinishedInvitations(sb, workspaceId, id);
+  if (released === 'pending') return res.status(409).json({ error: 'department_in_pending_invitation' });
+  if (released === 'failed') return res.status(500).json({ error: 'department_delete_failed' });
   const { error } = await sb
     .from('workspace_departments')
     .delete()
     .eq('id', id)
     .eq('workspace_id', workspaceId);
-  if (error) return res.status(500).json({ error: error.message });
+  if (error) {
+    // 23503: an invitation was made for it in the meantime.
+    if (String(error.code) === '23503') return res.status(409).json({ error: 'department_in_pending_invitation' });
+    console.error('[workspace-departments] delete failed:', error.message);
+    return res.status(500).json({ error: 'department_delete_failed' });
+  }
   invalidateDepartmentCache(workspaceId);
   publishCacheInvalidation([`widget:${workspaceId}`]);
   res.json({ ok: true });
@@ -177,7 +233,8 @@ workspaceDepartmentsRouter.delete('/:workspaceId/:id', async (req, res) => {
 // each. Read-only, for every member who has the Inbox (shared/chatRoles.ts):
 // an operator handing their own chat to Sales must be able to name Sales,
 // while the rest of this router is the owner's and admins' management API.
-// Names and member ids only, nothing the member list does not already show.
+// Names and member ids only, nothing the member list does not already show:
+// a member hidden from the reader (services/teamVisibility.ts) is left out.
 workspaceDepartmentsRouter.get('/:workspaceId/directory', async (req, res) => {
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
@@ -200,8 +257,15 @@ workspaceDepartmentsRouter.get('/:workspaceId/directory', async (req, res) => {
       .eq('workspace_id', workspaceId),
   ]);
   if (error || linkErr) return res.status(500).json({ error: (error || linkErr)?.message });
+  let hidden: Set<string>;
+  try {
+    hidden = await hiddenMembersFor(config, workspaceId, auth.userId);
+  } catch (e) {
+    return res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
   const membersByDept = new Map<string, string[]>();
   for (const link of (links ?? []) as Array<{ department_id: string; user_id: string }>) {
+    if (hidden.has(link.user_id)) continue;
     const list = membersByDept.get(link.department_id) ?? [];
     list.push(link.user_id);
     membersByDept.set(link.department_id, list);
@@ -278,7 +342,7 @@ workspaceDepartmentsRouter.get('/:workspaceId/:id/members', async (req, res) => 
 });
 
 const setMembersSchema = z.object({
-  user_ids: z.array(z.string().uuid()),
+  user_ids: boundedArray(z.string().uuid(), 1000),
 });
 
 // PUT /api/workspace-departments/:workspaceId/:id/members
@@ -321,12 +385,16 @@ workspaceDepartmentsRouter.put('/:workspaceId/:id/members', async (req, res) => 
       const { error: insErr } = await sb
         .from('workspace_department_members')
         .insert(rows);
-      if (insErr) return res.status(500).json({ error: insErr.message });
+      if (insErr) {
+        // The delete above stands: routing must not keep the old members.
+        invalidateDepartmentCache(workspaceId);
+        return res.status(500).json({ error: insErr.message });
+      }
     }
     invalidateDepartmentCache(workspaceId);
     res.json({ ok: true, count: body.user_ids.length });
   } catch (err: unknown) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'invalid_request' });
+    answerWriteFailure(res, err, 'department_members_update_failed');
   }
 });
 
@@ -334,37 +402,15 @@ workspaceDepartmentsRouter.put('/:workspaceId/:id/members', async (req, res) => 
 // Fallback policy
 // ---------------------------------------------------------------------------
 
-const fallbackSchema = z.object({
-  owner_fallback_enabled: z.boolean().optional(),
-  owner_fallback_for_chat: z.boolean().optional(),
-  owner_fallback_for_audio: z.boolean().optional(),
-  owner_fallback_for_video: z.boolean().optional(),
-  general_pool_enabled: z.boolean().optional(),
-});
-
 // GET /api/workspace-departments/:workspaceId/fallback
+// The platform's policy, which both routing engines follow, read only: a
+// workspace has none of its own (the Super Admin sets it, in
+// adminAdvancedRouting.ts).
 workspaceDepartmentsRouter.get('/:workspaceId/fallback', async (req, res) => {
   const { workspaceId } = req.params;
   const auth = await requireWorkspaceAdmin(req, res, workspaceId);
   if (!auth) return;
-  const config: ServerConfig = serverConfigOf(req);
-  const policy = await loadFallbackPolicy(config, workspaceId);
-  res.json({ policy });
-});
-
-// PUT /api/workspace-departments/:workspaceId/fallback
-workspaceDepartmentsRouter.put('/:workspaceId/fallback', async (req, res) => {
-  const { workspaceId } = req.params;
-  const auth = await requireWorkspaceAdmin(req, res, workspaceId);
-  if (!auth) return;
-  try {
-    const body = fallbackSchema.parse(req.body);
-    const config: ServerConfig = serverConfigOf(req);
-    const policy = await saveFallbackPolicy(config, workspaceId, body);
-    res.json({ policy });
-  } catch (err: unknown) {
-    res.status(400).json({ error: (err instanceof Error && err.message) || 'invalid_request' });
-  }
+  res.json({ policy: await loadGlobalAdvancedRouting(serverConfigOf(req)) });
 });
 
 // GET /api/workspace-departments/:workspaceId/routing-policy
@@ -375,8 +421,7 @@ workspaceDepartmentsRouter.put('/:workspaceId/fallback', async (req, res) => {
 // whether the owner is the last resort, and whether quiet conversations
 // (every chat channel since migration 286) close by themselves and after how
 // long by default (the inactivity close, migration 284: off and 24 h before
-// it or when unreadable). (The per-workspace /fallback record above is legacy: chat
-// routing does not read it.)
+// it or when unreadable).
 workspaceDepartmentsRouter.get('/:workspaceId/routing-policy', async (req, res) => {
   const { workspaceId } = req.params;
   const auth = await requireWorkspaceAdmin(req, res, workspaceId);
@@ -411,7 +456,7 @@ workspaceDepartmentsRouter.get('/:workspaceId/diagnostics', async (req, res) => 
     ? channelRaw
     : 'chat') as 'chat' | 'audio' | 'video';
   const config: ServerConfig = serverConfigOf(req);
-  const diag = await buildDepartmentDiagnostics(config, workspaceId, channel);
+  const diag = await buildDepartmentDiagnostics(config, workspaceId, channel, await loadGlobalAdvancedRouting(config));
   res.json({ diagnostics: diag });
 });
 

@@ -5,12 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.platform.app.core.model.EmailMessageView
 import com.platform.app.core.model.EmailThreadResponse
 import com.platform.app.core.model.EmailThreadSummary
+import com.platform.app.core.typedSince
 import com.platform.app.core.net.ServerApi
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.displayText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface EmailThreadState {
@@ -111,7 +113,12 @@ class EmailThreadViewModel(
                         runCatching { api.setEmailThreadRead(workspace, id, isRead = true, mailbox = mailbox) }
                     }
                 }
-                .onFailure { _state.value = EmailThreadState.Failed(it.displayText(language())) }
+                .onFailure {
+                    if (workspace != workspaceId || id != threadId) return@onFailure
+                    // A mail on screen stays there when it could not be read again.
+                    if (_state.value is EmailThreadState.Loaded) return@onFailure
+                    _state.value = EmailThreadState.Failed(it.displayText(language()))
+                }
         }
     }
 
@@ -155,8 +162,8 @@ class EmailThreadViewModel(
      * Who a reply goes to.
      *
      * The last person who wrote in, which is what "reply" means to everyone
-     * who has ever used a mail client. Falling back to the thread's
-     * participants covers a thread we only ever sent to.
+     * who has ever used a mail client. In a thread we only ever sent to,
+     * whoever the last mail went to; then the thread's participants.
      */
     fun recipients(mailbox: String?): List<String> {
         // Bare addresses: Gmail's senders arrive as `Name <a@b>`, and the
@@ -165,6 +172,7 @@ class EmailThreadViewModel(
         messages.lastOrNull { !it.isOutbound }?.fromAddress
             ?.let(EmailComposeViewModel::address)?.takeIf { it.isNotEmpty() }
             ?.let { return listOf(it) }
+        EmailComposeViewModel.sentTo(messages, mailbox).takeIf { it.isNotEmpty() }?.let { return it }
 
         val all = _thread.value?.participants.orEmpty()
             .map { EmailComposeViewModel.address(it.email) }
@@ -179,7 +187,8 @@ class EmailThreadViewModel(
      * failure on it, and inventing the row would hide that.
      */
     fun send(mailbox: String?) {
-        val body = _draft.value.trim()
+        val typed = _draft.value
+        val body = typed.trim()
         val workspace = workspaceId ?: return
         val current = _thread.value ?: return
         if (body.isEmpty() || _sending.value) return
@@ -211,7 +220,9 @@ class EmailThreadViewModel(
                 )
             }
                 .onSuccess {
-                    _draft.value = ""
+                    // Only what went: words typed while it was on its way
+                    // are the next reply.
+                    _draft.update { typedSince(typed, it) }
                     load()
                 }
                 .onFailure { _sendFailed.value = true }

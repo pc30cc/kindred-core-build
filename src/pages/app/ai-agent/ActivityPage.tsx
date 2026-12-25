@@ -4,12 +4,14 @@ import { keepPreviousForSame } from '@/lib/keepPreviousForSame';
 import { useNavigate } from 'react-router-dom';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { aiAgentApi } from '@/lib/ai-agent-api';
+import { runWhyKey } from '@/lib/ai-agent/runReason';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Activity, BarChart3, ChevronLeft, ChevronRight, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { formatDateTime } from '@/lib/date';
@@ -28,6 +30,9 @@ interface ActivityRun {
   status?: string | null;
   run_type?: string | null;
   input_text?: string | null;
+  /** Why the run ended as it did, and the model's error of a failed one. */
+  skip_reason?: string | null;
+  error_message?: string | null;
   created_at?: string | null;
 }
 
@@ -41,15 +46,17 @@ function describeKey(run: ActivityRun): { key: 'suggested' | 'handoff' | 'no_ans
   return { key: 'unknown', tone: 'bg-muted text-muted-foreground border-border' };
 }
 
-const RunRow = memo(function RunRow({ run, label }: { run: ActivityRun; label: string }) {
+const RunRow = memo(function RunRow({ run, label, reason }: { run: ActivityRun; label: string; reason?: string }) {
   const d = describeKey(run);
   return (
-    <div className="flex items-center gap-3 py-2.5 px-2 -mx-2 rounded-md border-b border-border/40 last:border-b-0 hover:bg-accent/30 transition-colors">
+    <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-1 py-2.5 px-2 -mx-2 rounded-md border-b border-border/40 last:border-b-0 hover:bg-accent/30 transition-colors">
       <Badge variant="outline" className={`text-[10px] shrink-0 ${d.tone}`}>{label}</Badge>
-      <span className="text-sm flex-1 truncate text-muted-foreground">{run.input_text || ''}</span>
-      <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+      <span className="text-[11px] text-muted-foreground tabular-nums shrink-0 ms-auto sm:order-last">
         {run.created_at ? formatDateTime(run.created_at) : ''}
       </span>
+      {/* On a phone the reason and the question have lines of their own. */}
+      {reason && <span className="text-xs basis-full sm:basis-auto sm:shrink-0 sm:max-w-[45%] sm:truncate text-foreground/80" title={reason}>{reason}</span>}
+      {run.input_text && <span className="text-sm min-w-0 basis-full sm:basis-0 sm:grow line-clamp-2 sm:line-clamp-1 break-words text-muted-foreground">{run.input_text}</span>}
     </div>
   );
 });
@@ -189,15 +196,18 @@ export default function ActivityPage() {
         <CardContent className="p-4">
           {runs.isLoading ? (
             <div className="flex justify-center py-10"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+          ) : runs.isError && !runs.data ? (
+            <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => runs.refetch()} />
           ) : items.length === 0 ? (
             <p className="text-sm text-muted-foreground py-12 text-center italic">
               {search || filter !== 'all' ? tr('noResults', 'No activity matched your search.') : tr('empty', 'No activity yet.')}
             </p>
           ) : (
             <div className={cn('space-y-1 transition-opacity', runs.isFetching && 'opacity-60')}>
-              {items.map((r: ActivityRun) => (
-                <RunRow key={r.id} run={r} label={labels[describeKey(r).key]} />
-              ))}
+              {items.map((r: ActivityRun) => {
+                const why = runWhyKey(r);
+                return <RunRow key={r.id} run={r} label={labels[describeKey(r).key]} reason={why && t(why)} />;
+              })}
             </div>
           )}
         </CardContent>

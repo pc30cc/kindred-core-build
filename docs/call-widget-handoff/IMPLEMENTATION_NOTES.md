@@ -64,9 +64,9 @@ Each was final for the build; the ones the owner may revisit are repeated under 
 | D14 | Phones: the chat's media query `(max-width:640px),(max-height:500px) and (pointer:coarse)`; `round_label` is the 56px pill; `mobile_bar` only on phones; the sheet and the full screen are modal (`aria-modal`, Tab contained, scrim and Escape collapse) | Both widgets switch together |
 | D15 | `controller.callbackBooking` in localStorage until `scheduled_for` passes; ASAP makes none; Sh hides at its instant (one timer); clicking Sh shows screen 19 from the booking | "Stays on the button until its time" |
 | D16 | Callback slots computed by the server from `business_hours` only when the new `callback_slots_enabled` is on (default off); the client groups them by the visitor-local day and shows the first four days; without slots the styled native `datetime-local` | No legacy `business_hours` value can change a live widget at deploy |
-| D17 | `bootstrap.presence.any_available` (always) and `operators[]` (≤3, only for `card` / `operator_face`), memoised 30 s; online but unstaffed reads `no_operator_now` with grey dots (header, L4, and the home badge, which then drops its channel list: the sentence and the list do not fit its one line), the call tiles stay. **Changed 2026-10-21 (owner):** nobody available is offline (`runtime.js isOnline`), so the workspace's offline behaviour applies (hide, offline message, callback); the widget asks again each minute while offline for that reason (30 times at most, page shown) and comes online when an operator does. The Call Center header's "Set available" writes `call_center_agent_presence` (it used to write only `operator_call_availability`, which nothing visitor-facing reads) | Truthful status without a new query per page view |
+| D17 | `bootstrap.presence.any_available` (always) and `operators[]` (≤3, only for `card` / `operator_face`), memoised 30 s; online but unstaffed reads `no_operator_now` with grey dots (header, L4, and the home badge, which then drops its channel list: the sentence and the list do not fit its one line), the call tiles stay. **Changed 2026-10-21 (owner):** nobody available is offline (`runtime.js isOnline`), so the workspace's offline behaviour applies (hide, offline message, callback); the widget asks again each minute while offline for that reason (30 times at most, page and offline screen shown; the callback form or a hidden page only pauses it) and comes online when an operator does. The Call Center header's "Set available" writes `call_center_agent_presence` (it used to write only `operator_call_availability`, which nothing visitor-facing reads) | Truthful status without a new query per page view |
 | D18 | Respok's logo direction from the chat template options | Above |
-| D19 | Dates follow the bootstrap's `calendar` / `time_zone` (Iran: Jalali, Asia/Tehran; International: Gregorian, the visitor's zone), like the chat; Persian digits in fa in both brands | "Like the chat widget" (brief §6) |
+| D19 | Dates follow the bootstrap's `calendar` / `time_zone` (Iran: Jalali, Asia/Tehran; International: Gregorian, the visitor's zone), like the chat; Persian digits in fa in both brands. The browser's own picker (no slots, D16) takes its time in the same zone, and step 1 names the zone, in the widget's language, when the device's clock is another one (2026-12-23) | "Like the chat widget" (brief §6) |
 | D20 | WebYar footer: the designed mark + «قدرت گرفته از» + bold «وب‌یار»; Respok: "Powered by" + the Thread/Open lockup; every production variant (logo image, custom text, text only, empty row) still works | Exact design, nothing lost |
 | D21 | Summary chip keys `summary_phone` / `summary_video` | Pixel-exact 18 |
 | D22 | `rtc_v1_unsupported`: screen-12 layout, title `rtc_unsupported`, End call + Request callback | Above |
@@ -329,9 +329,8 @@ named by their profile name or, from the macOS and Windows apps, by their e-mail
   before the deploy; a database error there now answers non-2xx, so LiveKit retries the event.
 - `POST /api/call-center/calls/:id/transfer` also answers `assigned_participant_identity` (null while a department has
   nobody picked yet), for the desktop apps to wait for that identity before stepping out after a transfer. The apps'
-  side is not in this release (the owner holds app releases for now): it is kept as
-  `docs/call-widget-handoff/desktop-transfer-handover.patch` (macOS and Windows, with a fallback to
-  `operator:<user id>` against an older server), for the next desktop release.
+  side followed in a later desktop release (macOS `CallTransferTarget`, Windows `Handover.Joined`, with a fallback to
+  `operator:<user id>` against an older server).
 - Pinned by `src/test/calls/operatorParticipantIdentity.test.ts` and
   `src/test/callWidget/operatorIdentityPrivacy.test.ts` (no user id, e-mail or `@` in any claim of the operator's or
   the visitor's tokens; the token's subject is `operator:` + the status's `assigned_agent_id`).
@@ -386,13 +385,12 @@ Both last seconds and fix themselves on a reload:
   of those operators is neither set nor cleared until the next deploy. Rare, and only while deploying: a console that
   takes a fresh token in the middle of a call is two participants for LiveKit (old and new identity), and a late
   `participant_left` of the old one can release the operator's in-call lock while they are still in the call.
-- The desktop apps (macOS and Windows, both brands) are not changed in this release: a merge that touches `macos/` or
-  `windows-native/` publishes all four apps automatically, and the owner holds app releases for now. Their transfer
-  step-out is kept as `docs/call-widget-handoff/desktop-transfer-handover.patch` (written in round 6b, not yet compiled:
-  apply it with `git apply` in the next desktop release, whose `desktop-native.yml` and `macos.yml` builds must pass).
-  Until then an installed app no longer steps out on its own after a transfer to a named colleague (on macOS also after
-  a department transfer where the server picked someone): the operator presses Leave, which shows after every
-  transfer. The call itself is not affected; iOS, Android and the web dashboard need no release.
+- The desktop apps (macOS and Windows, both brands) were not changed in this release: a merge that touches `macos/` or
+  `windows-native/` publishes all four apps automatically, and the owner held app releases then. Their transfer
+  step-out came with a later desktop release (December 2026). An app installed from before it does not step out on its
+  own after a transfer to a named colleague (on macOS also after a department transfer where the server picked someone):
+  the operator presses Leave, which shows after every transfer. The call itself is not affected; iOS, Android and the
+  web dashboard needed no release.
 - Read-only counts the owner sees before the merge (both databases, `SELECT` only): rows with a non-empty
   `business_hours`; rows whose `widget_position` is `bottom-left` / `left` (E1 moves them from the right to the left);
   rows whose `widget_theme` has a `primary` or `accent` (they keep their colours, D24).
@@ -424,11 +422,88 @@ below are ones the shipped clients already handle):
   minted: of two operators accepting at once, one gets it, the other `409 call_already_accepted`. `/assign` and
   `/transfer` of a call another operator holds need an elevated role, as a takeover does.
 - `/api/calls/:id/*` on a call-centre call follows the console's rule (`services/callCenter/callOwnership.ts`): an
-  operator role, and the call held by the caller (or offered to them, or an elevated role). `/token` is always the
-  caller's own: `participant_id` is ignored, `participant_type: 'visitor'` is refused (`403 visitor_token_not_allowed`),
-  and a call that is over answers `409 call_not_active`. `/recording/stop` stops only an egress of that call.
+  operator role, and the call held by the caller (or offered to them, or handed to the team while they are on it and not
+  taken yet, or an elevated role). `/token` is always the caller's own: `participant_id` is ignored,
+  `participant_type: 'visitor'` is refused (`403 visitor_token_not_allowed`), and a call that is over answers
+  `409 call_not_active`. `/recording/stop` stops only an egress of that call.
 - `call_center_agent_presence.active_call_count` is set from the call-centre calls the operator holds (ringing,
   connecting, active) on every accept, end, reject, cancel, transfer and `room_finished`, instead of counted up and down.
+- Round robin takes turns in the order of the operators' priority, then id. A department's last pick is in
+  `cc_routing_state`; for a call without a department it is on the newest queue entry the rotation picked for
+  (`metadata.round_robin_pick`). The turn goes on after the last one picked even when they went away since.
+- A call routed to one operator (round robin, least busy, `/assign`) and not answered yet only rings for them: any
+  operator may answer it (recorded as `call_assigned_on_accept`), and past the offer time
+  (`queue_offer_timeout_seconds`, 25 s by default) the queue ticker makes it everyone's and rings every other available
+  phone (`routing.ts passOnUnansweredPicks`; the event is `call_routed` with `reason: pick_unanswered`). An answered call
+  is its operator's: only an elevated role takes it over.
+- A call in progress handed over (`/transfer`, or `/assign` to someone) goes back in the line for whoever it went to:
+  its queue entry is `offered` (one operator) or `queued` (the whole team), with `accepted_at` kept, which tells it from
+  a new call: the ticker neither offers it nor misses it (what it does is the next entry), and it counts among the active calls, not
+  the waiting ones. `GET /queue` answers it in the additive `handed_over` for the operator it was given to by name, and
+  in `queue` for everyone but the operator on it when it went to a department nobody was picked in; then every other
+  available phone rings too. The operator on it is `call_sessions.transfer_from_agent_id`: whoever answered it last and
+  stays in the room until a colleague comes, not the lead who moved their call nor a colleague who passed it on
+  unanswered (`routing.ts operatorOnCall`; who moved it is the actor in `call_events`). A department's pick is never
+  that operator, nor the one handing the call over. Answering it is an ordinary accept. Until someone does, the
+  operator on a call handed to the team may still end, record and rejoin it. The end of a call, by
+  whatever way, takes its entry out of the line (`callStateGuards.ts closeQueueEntryOfEndedCall`), and `GET /queue`
+  never lists a call that is over.
+- A call handed over that nobody takes (`services/callCenter/handOvers.ts`, on the queue ticker): one colleague has 45
+  s, or refuses it (`POST /calls/:id/reject`, which answers `{ ok: true }` to them alone, with `offered_since`, the time
+  of the offer the others now have, which their own desk leaves out), and it is everyone's; 60 s later the operator
+  still in the room has it again (`assigned_agent_id` back on them, which the widget reads as no transfer after all),
+  and with nobody of the team in the room it ends. The minutes the visitor talked count; the widget's status answers
+  `missed`, so any engine shows "no operator now" with its callback. A room that cannot be read is left for a later
+  pass. The operator who handed it over at the web desk leaves the room when the colleague is in it, as the desktop apps
+  do, and is told when they have the call again.
+- The call an operator answered at the web panel's Live Desk is kept above the routes (`src/features/calls/
+  DeskCallContext.tsx`, mounted by `AppLayout` around the shell): one console, shown at the desk and, on every other
+  page or in another workspace, in a small window with the way back. No row, page or workspace opened meanwhile takes
+  the operator out of the room. The desk answers one call at a time (Answer is off on the others while a call is on),
+  and the browser asks before the page is closed or reloaded. After a reload the desk leads back: a call in progress
+  assigned to this operator (`GET /calls?status=active`) that is not open there and not in the line shows "Return to
+  the call", an accept with `takeover: false`. So does one they handed over, until a colleague takes it (additive
+  `still_on` of `GET /queue`; on the other pages `ReturnToDeskCall.tsx`): there the same accept only gives them the room
+  again, the call and its entry in the line stay as they are, and the offer to the colleagues goes on. End in that console only leaves a call a colleague has taken (`takeover: false`),
+  whatever the operator's role, and its Reconnect never takes one back from them. The window opens by itself when the
+  console asks something of the operator. A note typed and not saved is kept in the tab until sign-out
+  (`callNoteDrafts.ts`): a call that ended on another page then has its wrap-up at the desk. The console's time runs
+  from when the visitor is in the call. On a phone the desk's columns lie under each other with the call first, and
+  the window made small lies over the app's header, clear of where a reply is written.
+- The callback actions (`/callbacks/:id/assign`, `complete`, `cancel`) are compare-and-sets too: assign from `requested`
+  or `scheduled`, complete and cancel from any open state. A colleague who got there first is `409
+  callback_already_handled` (with the `status` it is in now), an unknown id 404, a save that failed 500; the same action
+  again by the same operator is `ok`.
+- The overview's "today" and "missed today" count from midnight in the workspace's zone: the one of its call hours
+  (`business_hours.timezone`), else the edition's default (Tehran, UTC) (`services/callCenter/callDay.ts`). So do
+  its answer rate and handle time (`servedToday` there; additive `answered_today`, `answer_rate`, `avg_handle_seconds`):
+  answered is a call the visitor and an operator were both in (`connected_at`), the rate is out of the day's calls that
+  are not still waiting, and the handle time is the average length of the answered calls that ended; null, drawn as
+  "—", when there is nothing to count.
+- `/reject` (Decline) is for a call nobody has answered (`pending`, `ringing`); one in progress goes on and answers
+  `409 call_already_accepted`, except to the colleague it is offered to by a hand-over (above). A declined call's room
+  closes with it.
+- Recording (`services/callCenter/recording.ts`) follows every switch above it: the platform's and the workspace's
+  call center switch, the plan (`voice_video` and `call_recording`), and the Voice & Video recording switches (Super
+  Admin's and the workspace's). Starting and stopping one follow the call's ownership, as joining its room does.
+- A call has one recording at a time (`services/calls/recordingStart.ts`): a start claims it, and one that finds it
+  `pending` or `recording` answers 200 with `idempotent: true` and starts nothing (`recording_id_masked` is null until
+  the id is known); `finalizing` is `409 recording_finalizing`. A stop that failed (`502 recording_stop_failed`) leaves
+  the state as it was, so it can be asked again.
+- Who answers calls is `services/callCenter/operators.ts`: an operator role, not suspended, seat not paused by the plan.
+  Routing, the phones' ring, assign, transfer (`404 agent_not_found`), the desk's list and `bootstrap.presence` follow
+  it; suspending a member also sets their call center status to `offline`. A call can be handed by name to any of them,
+  whatever department it is in; only a request naming both an operator and a department asks for one who takes its calls.
+- A member who loses their place (suspended, removed, blocked, or the account deleted) leaves every running call at once
+  (`services/calls/memberCalls.ts`), and the visitor is not left alone. A call-centre call they were on is everyone's
+  again: in the line as a call in progress handed to the whole team (`accepted_at` kept), and the other available phones
+  ring (`routing.ts releaseCallOfOperator`); the widget shows it as a transfer. One they had handed over stays with
+  whoever it went to and rings again. A call from a chat, which nobody else is offered, ends (`system_ended`) unless a
+  colleague is in it too, and the calls they offered in a chat are withdrawn. A join token outlives the change by up to
+  an hour, so the webhook takes out again whoever joins a running visitor call and is no active member of its workspace
+  nor a platform admin, or whose account is blocked; a read that fails takes nobody out.
+- Two members hidden from each other (`services/teamVisibility.ts`) are left out of each other's desk lists, and
+  neither can hand the other a call by name (`404 agent_not_found`). `agent_status_changed` names nobody.
 
 ## Sites the call widget runs on (owner, 2026-11-28)
 
@@ -482,6 +557,82 @@ The switch moved too (owner, 2026-11-28). The call center's on/off switch is in 
 only. `useCallCenterMasterSwitch` drives it, and the Overview's "Turn on" uses the same switch, for the owner only.
 `PUT /api/call-center/settings` refuses anyone else's change of `enabled` with 403 `owner_only`. The operators' notice
 says the owner turns it on at the top of the call center.
+
+## The visitor's side of a call (2026-12-23)
+
+Rules the engine (`public/call-widget/runtime.js`), the panel and `server/routes/callWidget.ts` keep. No migration, no
+new setting; a widget file cached from before works with the new server, and the other way round.
+
+- **Session**: the page's session lives 30 minutes, a call's own session as long as the cookie that resumes the call
+  (`ACTIVE_CALL_TTL_SECONDS`, 6 h). Outside a call, a request answered 401 fetches the bootstrap again and is sent once
+  more with the new session; the presence check does the same. A call never changes its session.
+- **Forms**: a known contact (the bootstrap's, from the chat widget or an earlier call) skips only what their contact answers: a
+  required field it does not have is asked for beside their card (a saved e-mail that is not one counts as none). The
+  fields and the message have the server's own maximum lengths. An e-mail is checked before it is sent (`err_email`, in
+  the three languages), and a `400 invalid_body` brings the visitor back to the form.
+- **Outcomes**: a call nobody answered (`missed`, or over while this page waited, with a `duration_seconds` of 0: the
+  visitor was never in it) shows "No operator available right now" with the callback offer; the rating is only for a
+  call that connected, and `POST /calls/:id/rate` answers `409 call_not_connected` for any other. A call the visitor
+  ended goes home.
+- **Join token**: one that did not come (a dropped connection, a server restart) is asked for again with each status
+  poll while the call lives.
+- **A room that closes**, or an operator who leaves it: the server is asked first (2 s at most), so a call the
+  operator ended goes straight to its rating, without a connection error in between. A room that could not be entered
+  at all closes too, and keeps the sentence that says why.
+- **One call, several tabs**: LiveKit knows the visitor by one identity per call, so one page holds the call, the last
+  that entered it. A refresh or a click to the site's next page in the same tab goes on with it at once (its session is
+  in the tab's `sessionStorage`). A page of another tab asks the others over a `BroadcastChannel` (`ccw_call:<call id>`,
+  open only while a page holds or offers a call; 250 ms), and when one holds the call its home screen offers
+  "Open the call / Your call is open in another tab" (`call_elsewhere`): pressed, the call goes on there and the page
+  that held it lets go without a cancel, with the same offer. Without the channel, LiveKit's disconnect reason
+  `DUPLICATE_IDENTITY` does the same.
+- **What the visitor switched off stays off** where the call goes on (the site's next page, another tab): the
+  microphone or the camera is then not opened at all, its button shows it as off, and one press opens it. The browser
+  keeps the call's id under `localStorage` `ccw_call_off_audio` / `ccw_call_off_video`, written once the press went
+  through and emptied when the device is on again; another call's id counts for nothing, and a device the browser
+  refused is not one the visitor switched off. A browser that plays sound without a gesture only while it records holds
+  the operator's sound back on such a page: the visitor's next gesture starts it (LiveKit's `startAudio`).
+- **The sound of the wait**: a gesture starts it only while the browser holds it back (`needsGesture`), so typing or
+  scrolling never starts it again. Muted is the music element's own `muted` too (iOS takes no volume from a page). The
+  sound button does what it showed when it was pressed.
+- **The page**: `page_url` and `page_title` are read when the visitor calls (a single-page site changes them without a
+  load). Their length never refuses a call or a callback: the server keeps an address over 2,000 characters without
+  its query (none when the page alone is longer) and a title's first 500 characters.
+- **The rating**: the comment box takes the server's 1,000 characters, and an answer that comes after the visitor left
+  that call changes nothing of the next one's.
+- **No connection**: a status poll that fails (no network, a page that is not JSON) is silent, on the customer's page
+  too, and the next one asks again.
+- **The status poll**: every 2 s while the visitor waits, so the operator's answer shows at once; every 5 s in the
+  call, and on a page nobody looks at (a hidden tab). A waiting page sends 30 requests a minute: the limits are 120 a
+  minute for one call's session and 1,200 for one address (`server/middleware/security.ts`), so about 40 people of one
+  office can wait at the same time, however long. The visitor's place in the line is one read of the workspace's live
+  entries.
+- **Clocks**: `GET /calls/:id/status` says the server's time (`server_time`). The call's timer and its length run from
+  the server's `connected_at` (when the visitor was in the call, as the stored length does; `started_at`, the
+  operator's answer, until it is known), and the wait of a resumed call from `created_at`, against that time and not
+  against the visitor's clock. A server that does not send one of them is read as before.
+- **Hang-up while the browser asks for the microphone or the camera**: what the prompt then hands over is closed at
+  once, and no device is asked for again. LiveKit's client would hold it for 15 s: every way it opens a device goes
+  through the local participant's `createTracks`, which the engine wraps per room.
+- **The operator's microphone and camera**: a muted operator is marked (`operator_muted`: beside their role on the voice
+  layout, an icon beside their name on 09, an icon beside the time on Sf and Sg), and with their camera off the call
+  shows D32, their face, and Sf when minimised. An operator in the room without any sound track counts as muted after
+  the 6 s a microphone has to open, as in the operator panel (`src/features/calls/remoteDevices.ts`). The panel reads it
+  from the publications of the engine's room at each render, so it is right for a visitor who joins later too; the
+  operator's `<video>` stays on the page, out of sight, because one taken off it stops.
+- **The media client** is asked for when the call begins to wait, never on a page load without a call. It is loaded once
+  and serves the call that waits for it when it arrives (`connectStatus` `loading_media_client`), so a visitor who hangs
+  up and calls again while it loads is connected; a call that is over never is.
+- **Failures are silent**: a `connectStatus` that is not up or on its way (`MEDIA_ON` in the engine) ends the ring of a
+  resumed call and the hold of a transfer, and none starts behind it.
+- **The consent to a recording** is for one call: leaving the call or its form clears the switch. The whole row
+  switches it, its sentence too.
+- **A callback request** is sent once (`callbackSending`; the button is `aria-disabled` until the answer). An answer
+  that comes after the visitor left the form keeps the booking and the cooldown and changes no screen.
+
+Tests: `src/test/callWidget/callWidget{Session,Forms,Outcomes,TwoTabs,KeptOff,WaitSound,Media,Digits}.test.ts`,
+`src/test/callWidget/{ratingOnceAndTexts,visitorPageUrl,pagePrivacyAndCallbackFailure}.test.ts` and
+`src/test/calls/callStateGuards.test.ts`.
 
 ## Reported to the owner (decided here, reversible later)
 
@@ -575,11 +726,8 @@ the handoff's (`shared/new-hooks-and-settings.md` §5) and the build's (§6 of t
 
 Defects and wishes found while building, outside the scope the owner set (D29):
 
-- Engine: `submitCallback`, `pollOnce`, `toggleMic` / `toggleCam` have no `.catch` (a network error or a non-JSON 503
-  shows nothing; an unhandled rejection every 5 s while offline); `api()` rejects on any non-JSON body (Coolify's 503
-  page while the backend is down); a failed `join-token` is never retried ("connecting" forever); the honeypot's fake
-  id shows as a reference code; `reset()` leaves the queue and poll intervals running; `_remoteCount` can count an
-  operator twice (ParticipantConnected and the post-connect scan).
+- Engine: the honeypot's fake id shows as a reference code; `_remoteCount` can count an operator twice
+  (ParticipantConnected and the post-connect scan).
 - No grace period before `operator_left` when the **same** operator drops and rejoins.
 - The remote audio's autoplay after a restored call (LiveKit `AudioPlaybackStatusChanged` + `room.startAudio()` from a
   gesture, shown as the `tap_to_hear` hint).

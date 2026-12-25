@@ -3,7 +3,8 @@
  * Contains zero provider knowledge: the platform's SMS vendor is chosen by
  * the super admin only and is never surfaced here.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { toAsciiDigits } from '@/lib/asciiDigits';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -56,18 +57,14 @@ function formatClock(totalSeconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-/** Persian/Arabic-Indic digits → ASCII. */
-function toAsciiDigits(value: string): string {
-  return value
-    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660));
-}
-
 interface Props {
   context: PhoneVerificationContext;
   initialPhoneMasked?: string | null;
   initialResendAfterSeconds?: number;
-  /** Rehydrated from the server status so a reload never loses the OTP. */
+  /**
+   * Rehydrated from the server status so a reload never loses the OTP. The
+   * flow follows later answers itself: do not remount it (`key`) for them.
+   */
   initialChallengeId?: string | null;
   initialChallengeExpiresInSeconds?: number | null;
   initialRemainingAttempts?: number | null;
@@ -98,10 +95,13 @@ export function PhoneVerificationFlow({
   const [expiresIn, setExpiresIn] = useState<number>(initialChallengeExpiresInSeconds ?? 0);
   const [attemptsLeft, setAttemptsLeft] = useState<number | null>(initialRemainingAttempts);
   const [expired, setExpired] = useState(false);
-  // How the current code went out, and when (for the delivery watch). A code
-  // rehydrated after a reload has no known send time and is not watched.
-  const [channel, setChannel] = useState<PhoneDeliveryChannel>('sms');
-  const [sentAt, setSentAt] = useState<number | null>(null);
+  // How the code this screen sent went out, and when (for the delivery watch).
+  // It speaks for that code only: one rehydrated after a reload, or sent from
+  // another tab, has no known send time and is not watched.
+  const [sent, setSent] = useState<{ challengeId: string; channel: PhoneDeliveryChannel; at: number } | null>(null);
+  const sentHere = sent && sent.challengeId === challengeId ? sent : null;
+  const channel: PhoneDeliveryChannel = sentHere?.channel ?? 'sms';
+  const sentAt = sentHere?.at ?? null;
 
   // The same cached status query the surrounding screen already made: whether
   // a voice call can carry the code, and how the first code goes out.
@@ -116,6 +116,31 @@ export function PhoneVerificationFlow({
   const resend = useResendPhoneVerification(context);
   const check = useCheckPhoneVerification(context);
   const cancel = useCancelPhoneVerification(context);
+
+  // Follow the server's status. An answer about the code on the screen only
+  // corrects its counters; what was typed and how it was sent stay. A code the
+  // status had not named before (sent from another tab, or a status that was
+  // read late) becomes the one on the screen. One this screen has left
+  // ("Change number", too many attempts) does not come back.
+  const namedChallenge = useRef(initialChallengeId);
+  useEffect(() => {
+    const isNew = initialChallengeId !== namedChallenge.current;
+    namedChallenge.current = initialChallengeId;
+    if (!initialChallengeId) return;
+    if (initialChallengeId !== challengeId) {
+      if (!isNew) return;
+      setChallengeId(initialChallengeId);
+      setMaskedPhone(initialPhoneMasked ?? null);
+      setCode('');
+    }
+    setCooldown(initialResendAfterSeconds);
+    setExpiresIn(initialChallengeExpiresInSeconds ?? 0);
+    setAttemptsLeft(initialRemainingAttempts);
+    setExpired(false);
+  }, [
+    challengeId, initialChallengeId, initialPhoneMasked, initialResendAfterSeconds,
+    initialChallengeExpiresInSeconds, initialRemainingAttempts,
+  ]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -164,8 +189,7 @@ export function PhoneVerificationFlow({
     setAttemptsLeft(null);
     setExpired(false);
     setCode('');
-    setChannel(via);
-    setSentAt(Date.now());
+    setSent({ challengeId: res.challengeId, channel: via, at: Date.now() });
     toast({ title: t(via === 'call' ? 'phoneVerification.callStarted' : 'phoneVerification.codeSent') });
   };
 
@@ -226,7 +250,7 @@ export function PhoneVerificationFlow({
       setExpired(false);
       setAttemptsLeft(null);
       setExpiresIn(0);
-      setSentAt(null);
+      setSent(null);
     };
     cancel.mutate(
       { challengeId: id },

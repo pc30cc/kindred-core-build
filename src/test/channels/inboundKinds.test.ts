@@ -72,7 +72,7 @@ describe('Telegram and Bale', () => {
 
   it('a contact card gives the name and the number', () => {
     expect(telegram({ contact: { first_name: 'Reza', last_name: 'Karimi', phone_number: '+989121234567' } })?.text)
-      .toBe('👤 Reza Karimi: +989121234567');
+      .toBe('👤 Reza Karimi: \u200e+989121234567');
   });
 
   it('a poll gives its question and its options', () => {
@@ -81,7 +81,7 @@ describe('Telegram and Bale', () => {
   });
 
   it('a die is its emoji', () => {
-    expect(telegram({ dice: { emoji: '🎲', value: 4 } })?.text).toBe('🎲');
+    expect(telegram({ dice: { emoji: '🎲', value: 4 } })?.text).toBe('🎲 4');
   });
 
   it('a sticker is a picture; a moving one, which no browser draws, its preview', () => {
@@ -199,7 +199,7 @@ describe('WhatsApp', () => {
         { name: { formatted_name: 'Ali Rezaei' }, phones: [{ phone: '+98 912 000 0000' }, { wa_id: '989120000001' }] },
         { name: { first_name: 'Mina' } },
       ],
-    })?.text).toBe('👤 Ali Rezaei: +98 912 000 0000, 989120000001\n👤 Mina');
+    })?.text).toBe('👤 Ali Rezaei: \u200e+98 912 000 0000, \u200e989120000001\n👤 Mina');
   });
 
   it('an order from the catalogue: what, how many, at what price', () => {
@@ -252,7 +252,7 @@ describe('WhatsApp', () => {
   });
 
   it('a broken card or an empty phone breaks nothing', () => {
-    expect(whatsapp({ type: 'contacts', contacts: [null, { name: { formatted_name: 'Ali' }, phones: [null, { phone: '1' }] }] })?.text).toBe('👤 Ali: 1');
+    expect(whatsapp({ type: 'contacts', contacts: [null, { name: { formatted_name: 'Ali' }, phones: [null, { phone: '1' }] }] })?.text).toBe('👤 Ali: \u200e1');
   });
 
   it('what cannot be shown leaves a notice; a reaction, a deletion, a pinned message and an opened chat do not', () => {

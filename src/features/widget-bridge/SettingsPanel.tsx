@@ -8,7 +8,7 @@ import { BatchPanel } from './BatchPanel';
 import { LivePanel } from './LivePanel';
 import { RoutePanel } from './RoutePanel';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient, useMutation } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useTranslation, type TranslationKey } from '@/i18n';
@@ -64,9 +64,16 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
     void qc.invalidateQueries({ queryKey: ['widget-bridge-site-lists'] });
     void qc.invalidateQueries({ queryKey: ['widget-bridge-directory'] });
   };
+  const latestForm = useRef(form);
+  latestForm.current = form;
   const save = useMutation({
-    mutationFn: () => bridgeRequest(workspaceId, '/settings', 'PUT', form),
-    onSuccess: () => { setDirty(false); invalidate(); },
+    mutationFn: (sent: BridgeSettings) => bridgeRequest<{ settings: BridgeSettings }>(workspaceId, '/settings', 'PUT', sent),
+    onSuccess: (saved, sent) => {
+      qc.setQueriesData({ predicate: ({ queryKey }) => queryKey[0] === 'widget-bridge-settings' && queryKey[2] === workspaceId }, saved);
+      // A change made while it was being saved waits for its own save.
+      if (latestForm.current === sent) setDirty(false);
+      invalidate();
+    },
   });
   const create = useMutation({
     mutationFn: () => bridgeRequest(workspaceId, '/contacts', 'POST', {
@@ -190,7 +197,7 @@ export function WidgetBridgeSettingsPanel({ workspaceId, slug }: { workspaceId: 
           </div>
           <p className="mt-3 text-sm text-muted-foreground">{t('widgetBridge.pacing.help')}</p>
           <p className="mt-3 text-xs text-muted-foreground">{t('widgetBridge.settingsChangeNotice')}</p>
-          <Button className="mt-4" disabled={save.isPending || !form.identity.name.trim() || !Number.isInteger(form.roundSize) || form.roundSize<1 || form.roundSize>50 || !Number.isInteger(form.intervalSeconds) || form.intervalSeconds<0 || form.intervalSeconds>3600} onClick={() => save.mutate()}>{t('widgetBridge.save')}</Button>
+          <Button className="mt-4" disabled={save.isPending || !form.identity.name.trim() || !Number.isInteger(form.roundSize) || form.roundSize<1 || form.roundSize>50 || !Number.isInteger(form.intervalSeconds) || form.intervalSeconds<0 || form.intervalSeconds>3600} onClick={() => save.mutate(form)}>{t('widgetBridge.save')}</Button>
           {save.isSuccess && !dirty && <p role="status" className="mt-2 text-sm text-success">{t('widgetBridge.saved')}</p>}
           {save.error && <BridgeErrorNotice error={save.error} />}
         </div>

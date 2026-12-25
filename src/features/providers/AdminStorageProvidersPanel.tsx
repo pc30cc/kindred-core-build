@@ -12,7 +12,7 @@
  * with a "saved" marker, and leaving it blank keeps the stored value.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, ArrowRight, CheckCircle2, CloudUpload, Copy, Crown, Database,
@@ -34,13 +34,15 @@ import { useI18n } from '@/i18n';
 import {
   adminGetStoragePool, adminSaveStorageProvider, adminSetStorageProviderEnabled,
   adminPromoteStorageProvider, adminRemoveStorageProvider, adminTestStorageProvider,
-  adminSetStorageReplication, adminSyncStorageReplica,
+  adminSetStorageReplication, adminSyncStorageReplica, StorageProviderApiError,
   type AdminStoragePoolDto, type AdminStorageProviderDto, type AdminStorageSyncReport,
 } from '@/lib/storage-providers-api';
 import { getSchemaForEdition, type ProviderVendor } from './schemas';
+import { vendorInLanguage } from './schemaWords';
 import { useEdition } from '@/hooks/useEdition';
 import { ProviderConfigForm } from './ProviderConfigForm';
 import { ProviderVendorRail, type VendorState } from './ProviderVendorRail';
+import { SettingsUnread } from './SettingsUnread';
 
 const POOL_KEY = ['admin-storage-pool'];
 
@@ -59,6 +61,21 @@ function initialValuesOf(entry: AdminStorageProviderDto | undefined): Record<str
 }
 
 /**
+ * Every plain setting of the vendor, blank. The form leaves an emptied field
+ * out of its payload, and the server clears a setting only when it is sent
+ * blank. A credential is never in it: a blank one means "keep the stored one".
+ */
+function clearedSettings(vendor: ProviderVendor): Record<string, string> {
+  return Object.fromEntries(vendor.fields.filter((f) => f.type !== 'password').map((f) => [f.key, '']));
+}
+
+/** Why the test upload failed: the service's own status and error code, said in the panel's words. */
+function testRefusal(error: string | undefined, t: ReturnType<typeof useI18n>['t']): string {
+  const said = /^(?:S3|BunnyCDN) upload failed: (.+)$/.exec(error ?? '')?.[1];
+  return said ? t('adminProviders.storage.testRefused', { code: said }) : error ?? '';
+}
+
+/**
  * A sync is a sequence of bounded batches, not one request. The panel
  * therefore has to say which of three things happened — a batch landed and
  * more remains, the walk finished, or it stopped on failures — because
@@ -68,13 +85,15 @@ function initialValuesOf(entry: AdminStorageProviderDto | undefined): Record<str
 type SyncPhase = 'idle' | 'running' | 'paused' | 'complete' | 'failed';
 
 interface SyncRun {
+  /** The vendor being filled; another vendor's page shows nothing of this run. */
+  target: string | null;
   phase: SyncPhase;
   batches: number;
   report: AdminStorageSyncReport | null;
   error: string | null;
 }
 
-const IDLE_SYNC: SyncRun = { phase: 'idle', batches: 0, report: null, error: null };
+const IDLE_SYNC: SyncRun = { target: null, phase: 'idle', batches: 0, report: null, error: null };
 
 /** Batches per click. A click must never turn into an unbounded run of HTTP requests. */
 const MAX_BATCHES_PER_RUN = 20;
@@ -88,7 +107,7 @@ function SyncProgressView({ run }: { run: SyncRun }) {
   const cells = total
     ? [
         { label: t('adminProviders.storage.sync.scanned'), value: total.scanned, tone: 'text-foreground' },
-        { label: t('adminProviders.storage.sync.copied'), value: total.copied, tone: 'text-emerald-400' },
+        { label: t('adminProviders.storage.sync.copied'), value: total.copied, tone: 'text-emerald-700 dark:text-emerald-400' },
         { label: t('adminProviders.storage.sync.skipped'), value: total.skipped, tone: 'text-muted-foreground' },
         { label: t('adminProviders.storage.sync.failed'), value: total.failed, tone: total.failed > 0 ? 'text-destructive' : 'text-muted-foreground' },
       ]
@@ -99,10 +118,10 @@ function SyncProgressView({ run }: { run: SyncRun }) {
       ? { icon: XCircle, tone: 'border-destructive/30 bg-destructive/5 text-destructive', text: run.error ?? t('adminProviders.storage.sync.failedState') }
       : run.phase === 'complete'
         ? report?.markedSynchronized
-          ? { icon: CheckCircle2, tone: 'border-emerald-500/30 bg-emerald-500/5 text-emerald-400', text: t('adminProviders.storage.sync.completeFull') }
-          : { icon: CheckCircle2, tone: 'border-sky-500/30 bg-sky-500/5 text-sky-400', text: t('adminProviders.storage.sync.completePrefix') }
+          ? { icon: CheckCircle2, tone: 'border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400', text: t('adminProviders.storage.sync.completeFull') }
+          : { icon: CheckCircle2, tone: 'border-sky-500/30 bg-sky-500/5 text-sky-700 dark:text-sky-400', text: t('adminProviders.storage.sync.completePrefix') }
         : run.phase === 'paused'
-          ? { icon: AlertTriangle, tone: 'border-amber-500/30 bg-amber-500/5 text-amber-400', text: t('adminProviders.storage.sync.more') }
+          ? { icon: AlertTriangle, tone: 'border-amber-500/30 bg-amber-500/5 text-amber-700 dark:text-amber-400', text: t('adminProviders.storage.sync.more') }
           : { icon: RefreshCw, tone: 'border-border bg-muted/20 text-muted-foreground', text: t('adminProviders.storage.sync.running') };
 
   return (
@@ -141,15 +160,15 @@ function SyncProgressView({ run }: { run: SyncRun }) {
 }
 
 export function AdminStorageProvidersPanel() {
-  const { t, dir } = useI18n();
+  const { t, dir, locale } = useI18n();
   const rtl = dir === 'rtl';
   const qc = useQueryClient();
   // The International edition lists no Iranian storage vendor (schemas.ts).
   const { edition } = useEdition();
   const schema = getSchemaForEdition('storage', edition);
-  const vendors = useMemo(() => schema?.vendors ?? [], [schema]);
+  const vendors = useMemo(() => (schema?.vendors ?? []).map((v) => vendorInLanguage(v, locale)), [schema, locale]);
 
-  const [selected, setSelected] = useState<string>(vendors[0]?.name ?? '');
+  const [selected, setSelected] = useState<string>((vendors.find((v) => !v.comingSoon) ?? vendors[0])?.name ?? '');
   const [busy, setBusy] = useState<string | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
   const [syncPrefix, setSyncPrefix] = useState('');
@@ -158,12 +177,29 @@ export function AdminStorageProvidersPanel() {
   const [forceRemoveOpen, setForceRemoveOpen] = useState(false);
   const [removeBlockedReason, setRemoveBlockedReason] = useState<string | null>(null);
 
-  const { data: pool, isLoading } = useQuery({ queryKey: POOL_KEY, queryFn: adminGetStoragePool });
+  const { data: pool, isError, isFetching, refetch } = useQuery({ queryKey: POOL_KEY, queryFn: adminGetStoragePool });
 
   // Land on whatever actually serves traffic, not on the catalogue's first row.
+  // Once: a later pool (a switch flipped on this page, a refetch) must not move
+  // the operator off a vendor they picked and may be typing keys for.
+  const landed = useRef(false);
   useEffect(() => {
-    if (pool?.primary) setSelected((current) => (entryOf(pool, current) ? current : pool.primary!));
+    if (landed.current || !pool?.primary) return;
+    landed.current = true;
+    setSelected(pool.primary);
   }, [pool]);
+  const selectVendor = useCallback((name: string) => {
+    landed.current = true;
+    setSelected(name);
+  }, []);
+
+  // A walk is a loop of requests; it stops when the panel is left (the server
+  // keeps its position, so it can be continued).
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const applyPool = useCallback((next: AdminStoragePoolDto) => {
     qc.setQueryData(POOL_KEY, next);
@@ -204,25 +240,46 @@ export function AdminStorageProvidersPanel() {
         description: t('adminProviders.storage.promotedDesc', { vendor: vars.name }),
       });
     },
-    onError,
+    onError: (err: Error) => {
+      // Something reached the primary alone since the page read the pool: show
+      // the mirror as it is, and say what promoting it now would leave behind.
+      if (err instanceof StorageProviderApiError && err.reason === 'not_synchronized') {
+        qc.invalidateQueries({ queryKey: POOL_KEY });
+        setForcePromoteOpen(true);
+        return;
+      }
+      onError(err);
+    },
   });
 
   const remove = useMutation({
     mutationFn: ({ name, force }: { name: string; force?: boolean }) =>
       adminRemoveStorageProvider(name, force),
-    onSuccess: (next) => {
+    onSuccess: (next, vars) => {
       applyPool(next);
       setRemoveOpen(false);
       setForceRemoveOpen(false);
+      if (next.primary && !entryOf(next, vars.name)) {
+        setSelected((current) => (current === vars.name ? next.primary! : current));
+      }
       toast({ title: t('adminProviders.storage.removed') });
     },
     onError: (err: Error) => {
-      // The server refuses while the vendor may still hold owner data. That
-      // is the useful answer, not an error to bury in a toast: offer the
-      // named destructive path instead of pretending Remove is retryable.
       setRemoveOpen(false);
-      setForceRemoveOpen(true);
-      setRemoveBlockedReason(err.message);
+      const reason = err instanceof StorageProviderApiError ? err.reason : undefined;
+      if (reason === 'managed_data_present') {
+        // The server refuses while the vendor may still hold owner data. That
+        // is the useful answer, not an error to bury in a toast: offer the
+        // named destructive path instead of pretending Remove is retryable.
+        setForceRemoveOpen(true);
+        setRemoveBlockedReason(err.message);
+        return;
+      }
+      // Anything else (no network, a changed pool, another vendor to promote
+      // first) says nothing about the data: never offer to skip that check.
+      setForceRemoveOpen(false);
+      if (reason === 'revision_conflict') qc.invalidateQueries({ queryKey: POOL_KEY });
+      onError(err);
     },
   });
 
@@ -237,30 +294,32 @@ export function AdminStorageProvidersPanel() {
    * Walk the prefix in bounded batches. Each batch is one ordinary HTTP
    * request; the server holds the cursor. The loop stops on completion, on
    * the first batch that reports failures, or after MAX_BATCHES_PER_RUN —
-   * at which point the run is `paused` and the operator can continue it.
+   * at which point the run is `paused` and the operator can continue it. A
+   * continued walk names no prefix: the server resumes the one in flight.
    */
   const runSyncBatches = useCallback(async (target: string, restart: boolean) => {
     setSyncRun((prev) => ({
+      target,
       phase: 'running',
-      batches: restart ? 0 : prev.batches,
-      report: restart ? null : prev.report,
+      batches: restart || prev.target !== target ? 0 : prev.batches,
+      report: restart || prev.target !== target ? null : prev.report,
       error: null,
     }));
 
-    let batches = 0;
     try {
       for (let i = 0; i < MAX_BATCHES_PER_RUN; i++) {
         const { report } = await adminSyncStorageReplica({
           target,
-          prefix: syncPrefix || undefined,
+          prefix: restart ? syncPrefix || undefined : undefined,
           restart: restart && i === 0,
         });
-        batches++;
+        if (!mounted.current) return;
         const failedNow = report.batch.failed > 0;
         const finished = report.done;
         setSyncRun((prev) => ({
+          target,
           phase: failedNow ? 'failed' : finished ? 'complete' : 'running',
-          batches: (restart ? 0 : prev.batches) + batches,
+          batches: prev.batches + 1,
           report,
           error: failedNow ? t('adminProviders.storage.sync.failedState') : null,
         }));
@@ -270,6 +329,7 @@ export function AdminStorageProvidersPanel() {
             description: report.errors[0] ?? '',
             variant: 'destructive',
           });
+          qc.invalidateQueries({ queryKey: POOL_KEY });
           return;
         }
         if (finished) {
@@ -287,7 +347,10 @@ export function AdminStorageProvidersPanel() {
       setSyncRun((prev) => ({ ...prev, phase: 'paused' }));
       qc.invalidateQueries({ queryKey: POOL_KEY });
     } catch (err) {
+      if (!mounted.current) return;
       const message = err instanceof Error ? err.message : String(err);
+      // The position the server recorded decides whether it can be continued.
+      qc.invalidateQueries({ queryKey: POOL_KEY });
       setSyncRun((prev) => ({ ...prev, phase: 'failed', error: message }));
       onError(err instanceof Error ? err : new Error(message));
     }
@@ -301,7 +364,7 @@ export function AdminStorageProvidersPanel() {
         title: result.success ? t('adminProviders.panel.testOk') : t('adminProviders.panel.testFailed'),
         description: result.success
           ? t('adminProviders.storage.testLatency', { ms: result.latencyMs })
-          : (result.error ?? ''),
+          : testRefusal(result.error, t),
         variant: result.success ? 'default' : 'destructive',
       });
     } catch (err) {
@@ -312,10 +375,25 @@ export function AdminStorageProvidersPanel() {
   }, [t, onError]);
 
   const syncing = syncRun.phase === 'running';
+  // What this vendor's page shows of it: a run on another vendor only keeps the
+  // buttons disabled.
+  const shownRun = syncRun.target === selected ? syncRun : IDLE_SYNC;
+  const syncingHere = shownRun.phase === 'running';
   const vendorSchema: ProviderVendor | undefined = vendors.find((v) => v.name === selected);
   const entry = entryOf(pool, selected);
   const isPrimary = !!entry?.isPrimary;
   const isMirror = !!entry && !entry.isPrimary && entry.enabled;
+  // The server refuses to drop the primary while other vendors are left.
+  const removeBlocked = isPrimary && (pool?.providers.length ?? 0) > 1;
+  // An unfinished walk from the current primary goes on where it stopped,
+  // whatever stopped it. One that recorded a failed object cannot prove the
+  // vendor complete any more: only a new run can.
+  const canContinueSync = !syncing
+    && shownRun.phase !== 'complete'
+    && !(shownRun.report && shownRun.report.batch.failed > 0)
+    && !!entry?.sync?.hasMore
+    && entry.sync.from === pool?.primary
+    && entry.sync.total.failed === 0;
   // Readiness comes from the pool the server serialized, never from this
   // session's memory of a sync it just ran.
   //
@@ -325,6 +403,9 @@ export function AdminStorageProvidersPanel() {
   // repair. The server refuses it either way; this mirrors that.
   const canServeUrls = entry?.canServePublicUrls !== false;
   const canPromote = !!entry && entry.enabled && entry.synchronized && canServeUrls;
+  const blockedReason = removeBlocked ? t('adminProviders.storage.removePrimaryBlocked')
+    : entry && !isPrimary && !canServeUrls ? t('adminProviders.storage.promoteNoPublicUrl')
+      : null;
   const primaryEntry = pool?.primary ? entryOf(pool, pool.primary) : undefined;
   const primaryVendor = vendors.find((v) => v.name === pool?.primary);
   const mirrors = (pool?.providers ?? []).filter((p) => !p.isPrimary && p.enabled);
@@ -346,6 +427,7 @@ export function AdminStorageProvidersPanel() {
   }, [t]);
 
   if (!schema) return null;
+  if (!pool) return <SettingsUnread failed={isError} retrying={isFetching} onRetry={() => void refetch()} />;
 
   return (
     <div className="space-y-4">
@@ -374,13 +456,13 @@ export function AdminStorageProvidersPanel() {
             {/* Primary */}
             <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3">
               <div className="flex items-center gap-2">
-                <Crown className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <Crown className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
                 <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
                   {t('adminProviders.storage.primary')}
                 </span>
               </div>
               <p className="mt-1 text-sm font-medium text-foreground truncate">
-                {isLoading ? '…' : (primaryVendor?.label ?? pool?.primary ?? t('adminProviders.storage.noPrimary'))}
+                {primaryVendor?.label ?? pool?.primary ?? t('adminProviders.storage.noPrimary')}
               </p>
               <p className="mt-0.5 text-[11px] text-muted-foreground leading-relaxed">
                 {primaryEntry
@@ -392,7 +474,7 @@ export function AdminStorageProvidersPanel() {
             {/* Mirrors */}
             <div className="rounded-lg border border-border bg-muted/20 p-3">
               <div className="flex items-center gap-2">
-                <Copy className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                <Copy className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
                 <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
                   {t('adminProviders.storage.mirrors')}
                 </span>
@@ -446,7 +528,7 @@ export function AdminStorageProvidersPanel() {
             <ProviderVendorRail
               vendors={vendors}
               selected={selected}
-              onSelect={(name) => { setSelected(name); setSyncRun(IDLE_SYNC); }}
+              onSelect={selectVendor}
               stateOf={stateOf}
               badgeLabel={badgeLabel}
             />
@@ -468,19 +550,19 @@ export function AdminStorageProvidersPanel() {
                       {vendorSchema.name}
                     </Badge>
                     {isPrimary && (
-                      <Badge className="h-5 text-[10px] bg-emerald-500/15 text-emerald-400 border-emerald-500/30 gap-1">
+                      <Badge className="h-5 text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30 gap-1">
                         <Crown className="h-3 w-3" />
                         {t('adminProviders.storage.primaryShort')}
                       </Badge>
                     )}
                     {isMirror && (
-                      <Badge className="h-5 text-[10px] bg-sky-500/15 text-sky-400 border-sky-500/30 gap-1">
+                      <Badge className="h-5 text-[10px] bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/30 gap-1">
                         <Copy className="h-3 w-3" />
                         {t('adminProviders.storage.mirrorShort')}
                       </Badge>
                     )}
                     {entry && !entry.enabled && (
-                      <Badge variant="outline" className="h-5 text-[10px] border-amber-500/30 text-amber-400">
+                      <Badge variant="outline" className="h-5 text-[10px] border-amber-500/30 text-amber-700 dark:text-amber-400">
                         {t('adminProviders.storage.offShort')}
                       </Badge>
                     )}
@@ -505,8 +587,8 @@ export function AdminStorageProvidersPanel() {
                         : 'border-border bg-muted/20',
                   )}
                 >
-                  {isPrimary ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
-                    : isMirror ? <Copy className="h-3.5 w-3.5 text-sky-400 mt-0.5 shrink-0" />
+                  {isPrimary ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
+                    : isMirror ? <Copy className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400 mt-0.5 shrink-0" />
                       : <Info className="h-3.5 w-3.5 text-muted-foreground mt-0.5 shrink-0" />}
                   <p className="text-[11px] text-muted-foreground leading-relaxed">
                     {isPrimary ? t('adminProviders.storage.state.primary')
@@ -526,8 +608,8 @@ export function AdminStorageProvidersPanel() {
                     )}
                   >
                     {entry.synchronized
-                      ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
-                      : <ShieldAlert className="h-3.5 w-3.5 text-amber-400 mt-0.5 shrink-0" />}
+                      ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400 mt-0.5 shrink-0" />
+                      : <ShieldAlert className="h-3.5 w-3.5 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />}
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
                       {entry.synchronized
                         ? t('adminProviders.storage.readiness.ready')
@@ -565,10 +647,10 @@ export function AdminStorageProvidersPanel() {
                         onClick={() => void runSyncBatches(selected, true)}
                         disabled={syncing || !pool?.primary}
                       >
-                        {syncing
+                        {syncingHere
                           ? <RefreshCw className="h-3.5 w-3.5 me-1.5 animate-spin" />
                           : <CloudUpload className="h-3.5 w-3.5 me-1.5" />}
-                        {syncing
+                        {syncingHere
                           ? t('adminProviders.storage.sync.running')
                           : t('adminProviders.storage.sync.run')}
                       </Button>
@@ -601,7 +683,7 @@ export function AdminStorageProvidersPanel() {
                     {!isPrimary && !canPromote && canServeUrls && (
                       <Button
                         size="sm" variant="ghost"
-                        className="text-amber-400 hover:text-amber-400 hover:bg-amber-500/10"
+                        className="text-amber-700 dark:text-amber-400 hover:text-amber-700 dark:hover:text-amber-400 hover:bg-amber-500/10"
                         onClick={() => setForcePromoteOpen(true)}
                         disabled={promote.isPending}
                       >
@@ -629,16 +711,22 @@ export function AdminStorageProvidersPanel() {
                       size="sm" variant="ghost"
                       className="text-destructive hover:text-destructive hover:bg-destructive/10"
                       onClick={() => setRemoveOpen(true)}
+                      disabled={removeBlocked || remove.isPending}
                     >
                       <Trash2 className="h-3.5 w-3.5 me-1.5" />
                       {t('adminProviders.storage.remove')}
                     </Button>
                   </div>
                 )}
+                {/* Why a control above is off, where nothing else on the page says
+                    it: a disabled button takes no pointer, so a title never shows. */}
+                {blockedReason && (
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">{blockedReason}</p>
+                )}
 
                 {vendorSchema.comingSoon ? (
                   <div className="flex items-start gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
-                    <AlertTriangle className="h-4 w-4 text-amber-400 mt-0.5 shrink-0" />
+                    <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400 mt-0.5 shrink-0" />
                     <p className="text-xs text-muted-foreground leading-relaxed">
                       {t('adminProviders.panel.comingSoonDesc')}
                     </p>
@@ -653,7 +741,7 @@ export function AdminStorageProvidersPanel() {
                     hideVendorHeader
                     isPending={save.isPending}
                     submitLabel={entry ? t('adminProviders.panel.saveChanges') : t('adminProviders.storage.saveAndAdd')}
-                    onSubmit={(config) => save.mutate({ name: selected, config })}
+                    onSubmit={(config) => save.mutate({ name: selected, config: { ...clearedSettings(vendorSchema), ...config } })}
                   />
                 )}
 
@@ -671,7 +759,7 @@ export function AdminStorageProvidersPanel() {
                 {entry && !isPrimary && (
                   <div className="space-y-3 rounded-lg border border-border bg-muted/10 p-3">
                     <div className="flex items-center gap-2">
-                      <CloudUpload className="h-3.5 w-3.5 text-sky-400" />
+                      <CloudUpload className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" />
                       <span className="text-xs font-medium text-foreground">
                         {t('adminProviders.storage.sync.title')}
                       </span>
@@ -696,15 +784,15 @@ export function AdminStorageProvidersPanel() {
                         onClick={() => void runSyncBatches(selected, true)}
                         disabled={syncing || !pool?.primary}
                       >
-                        {syncing
+                        {syncingHere
                           ? <RefreshCw className="h-3.5 w-3.5 me-1.5 animate-spin" />
                           : <ArrowRight className={cn('h-3.5 w-3.5 me-1.5', rtl && 'rotate-180')} />}
-                        {syncing
+                        {syncingHere
                           ? t('adminProviders.storage.sync.running')
                           : t('adminProviders.storage.sync.run')}
                       </Button>
-                      {/* Only a run that stopped with objects still queued offers "continue". */}
-                      {syncRun.phase === 'paused' && (
+                      {/* Only a walk that stopped with objects still queued offers "continue". */}
+                      {canContinueSync && (
                         <Button
                           size="sm" variant="outline"
                           onClick={() => void runSyncBatches(selected, false)}
@@ -717,7 +805,7 @@ export function AdminStorageProvidersPanel() {
                     </div>
 
                     {/* Where the server thinks this walk stands, independent of this browser session. */}
-                    {entry.sync && syncRun.phase === 'idle' && (
+                    {entry.sync && shownRun.phase === 'idle' && (
                       <p className="text-[11px] text-muted-foreground">
                         {entry.sync.hasMore
                           ? t('adminProviders.storage.sync.storedIncomplete', {
@@ -731,7 +819,7 @@ export function AdminStorageProvidersPanel() {
                       </p>
                     )}
 
-                    <SyncProgressView run={syncRun} />
+                    <SyncProgressView run={shownRun} />
                   </div>
                 )}
               </>
@@ -741,7 +829,7 @@ export function AdminStorageProvidersPanel() {
       </div>
 
       <AlertDialog open={forceRemoveOpen} onOpenChange={setForceRemoveOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 text-destructive" />
@@ -767,10 +855,10 @@ export function AdminStorageProvidersPanel() {
       </AlertDialog>
 
       <AlertDialog open={forcePromoteOpen} onOpenChange={setForcePromoteOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-amber-400" />
+              <ShieldAlert className="h-4 w-4 text-amber-700 dark:text-amber-400" />
               {t('adminProviders.storage.forcePromoteTitle')}
             </AlertDialogTitle>
             <AlertDialogDescription className="text-muted-foreground">
@@ -792,7 +880,7 @@ export function AdminStorageProvidersPanel() {
       </AlertDialog>
 
       <AlertDialog open={removeOpen} onOpenChange={setRemoveOpen}>
-        <AlertDialogContent className="admin-scope bg-card border-border text-foreground">
+        <AlertDialogContent className="bg-card border-border text-foreground">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-foreground">
               {t('adminProviders.storage.removeTitle')}

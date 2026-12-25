@@ -4,8 +4,9 @@
  * Visible to workspace owners/admins only (the API enforces this too).
  * Online minutes are no longer recorded — their table,
  * `operator_activity_samples`, is dropped (database/migrations/223) — so the
- * online-time tile, columns and CSV columns show only when the server says
- * it records them (`online_time_tracked`); they used to read zero under a
+ * online-time tile, columns, CSV columns and the detailed export (whose
+ * details are the online time of each day) show only when the server says it
+ * records them (`online_time_tracked`); they used to read zero under a
  * subtitle promising "accurate online time" (R-25). "Online now" is live
  * presence (a panel or app open), each operator's badge too; "Available
  * now" is what their status and schedule say. Assignments and message
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 
 import { useI18n, useTranslation } from '@/i18n';
+import { readableError } from '@/lib/errorText';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useWorkspaceRole, isWorkspaceAdmin } from '@/hooks/useWorkspaceRole';
 import {
@@ -137,20 +139,22 @@ export default function OperatorActivityPage() {
             variant="outline"
             className="h-9 gap-2 text-xs"
             disabled={!data?.operators.length}
-            onClick={() => data && exportSummaryCsv(data)}
+            onClick={() => data && exportSummaryCsv(data, t)}
           >
             <Download className="h-4 w-4" />
             {t('operatorActivity.export.summary')}
           </Button>
-          <Button
-            size="sm"
-            className="h-9 gap-2 text-xs"
-            disabled={!data?.operators.length}
-            onClick={() => data && exportDetailedCsv(data)}
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-            {t('operatorActivity.export.detailed')}
-          </Button>
+          {tracked && (
+            <Button
+              size="sm"
+              className="h-9 gap-2 text-xs"
+              disabled={!data?.operators.length}
+              onClick={() => data && exportDetailedCsv(data, t)}
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              {t('operatorActivity.export.detailed')}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -176,7 +180,7 @@ export default function OperatorActivityPage() {
 
       {isError && (
         <Card className="border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-          {(error as Error)?.message || t('operatorActivity.loadError')}
+          {readableError(error, t('operatorActivity.loadError'))}
         </Card>
       )}
 
@@ -300,7 +304,7 @@ export default function OperatorActivityPage() {
                     className="h-8 w-8 shrink-0"
                     title={t('operatorActivity.export.one')}
                     aria-label={t('operatorActivity.export.one')}
-                    onClick={() => data && exportOperatorCsv(op, data)}
+                    onClick={() => data && exportOperatorCsv(op, data, t)}
                   >
                     <Download className="h-4 w-4" />
                   </Button>

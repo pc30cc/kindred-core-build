@@ -54,8 +54,9 @@ import { isUnreadableEntitlementReason } from '../services/billing/entitlementPa
 import { loadEffectiveCallEntitlements } from '../services/calls/entitlementComposer.js';
 import { checkPlanConcurrencyCeiling } from '../services/calls/concurrencyLimit.js';
 import { checkPlanMonthlyMinutesCeiling } from '../services/calls/monthlyMinutesLimit.js';
+import { CALL_PLAN_UNREADABLE_BODY } from '../services/calls/planAnswers.js';
 import { resolveEffectiveCallProvider } from '../services/calls/providerResolver.js';
-import { CallProviderNotReadyError } from '../services/calls/providers/types.js';
+import { CallProviderNotReadyError, CallProviderUnreachableError } from '../services/calls/providers/types.js';
 import { CALL_ERROR_CODES, CALL_ERROR_HTTP_STATUS, callErrorBody } from '../services/calls/errorCodes.js';
 import { emitCallMetric } from '../services/calls/metrics.js';
 import { publicMemberName } from '../services/calls/operatorIdentity.js';
@@ -223,6 +224,13 @@ async function answerWithCall(
 function failure(res: Response, where: string, err: unknown): void {
   console.error(`[team-calls ${where}] error:`, err instanceof Error ? err.message : err);
   if (res.headersSent) return;
+  // Set up but not answering: try again. The apps show either one as a failed call.
+  if (err instanceof CallProviderUnreachableError) {
+    res.status(CALL_ERROR_HTTP_STATUS.provider_unreachable).json(
+      callErrorBody(CALL_ERROR_CODES.PROVIDER_UNREACHABLE, 'The call server did not answer.', { provider: err.providerId }),
+    );
+    return;
+  }
   if (err instanceof CallProviderNotReadyError) {
     res.status(CALL_ERROR_HTTP_STATUS.provider_not_ready).json(
       callErrorBody(CALL_ERROR_CODES.PROVIDER_NOT_READY, err.message, { provider: err.providerId }),
@@ -262,7 +270,9 @@ async function current(config: ServerConfig, row: TeamCallRow): Promise<TeamCall
 // ═══ POST /api/team-calls ═══════════════════════════════════════════
 const createSchema = z.object({
   workspace_id: z.string().uuid(),
-  callee_id: z.string().uuid(),
+  // As the database writes it (lower case): it is compared as text with the
+  // caller's id and the hidden pairs, and stored in the call's metadata.
+  callee_id: z.string().uuid().toLowerCase(),
   channel: z.enum(['audio', 'video']),
 });
 
@@ -299,13 +309,14 @@ teamCallsRouter.post('/', callerLimiter, async (req, res) => {
     ]);
     // An unreadable entitlement is an outage to retry, not a plan to upgrade.
     if (isUnreadableEntitlementReason(feature.reason)) {
-      return res.status(503).json({ error: 'entitlement_status_unavailable', retryable: true });
+      return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
     }
     if (!feature.allowed) {
       return res.status(403).json({ error: 'upgrade_required', feature: 'team_calls', upgrade_required: true });
     }
     const channelAllowed = channel === 'video' ? eff.video_enabled : eff.voice_enabled;
     if (!channelAllowed) {
+      if (eff.unreadable) return res.status(503).json(CALL_PLAN_UNREADABLE_BODY);
       // Which half said no: the plan (voice_video, the channel) or the
       // platform's or workspace's switches.
       const planAllows = eff.plan.voice_video && (channel === 'video' ? eff.plan.video : eff.plan.voice);

@@ -23,6 +23,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import type { ServerConfig } from '../../../server/config';
+import { PUSH_EVENT_TYPES as OFFERED_EVENT_TYPES } from '@/hooks/useAdminNotifications';
 
 type Row = Record<string, unknown>;
 type Edition = 'iran' | 'international';
@@ -33,6 +34,8 @@ const state = vi.hoisted(() => ({
   /** Every query: the table, the operation and its filters. */
   log: [] as Array<{ table: string; op: string; filters: Array<[string, unknown]> }>,
   seq: 0,
+  /** A table whose reads fail. */
+  unreadable: null as string | null,
   shipped: {
     iran: { versionName: '1.4.0', versionCode: 14, sha256: 'a'.repeat(64), sizeBytes: 10, releasedAt: null },
     international: null,
@@ -49,6 +52,7 @@ vi.mock('../../../server/supabase.js', () => ({
       let limit = Number.POSITIVE_INFINITY;
       const run = () => {
         state.log.push({ table, op, filters: [...filters] });
+        if (op === 'select' && table === state.unreadable) return { data: null, count: null, error: { message: 'unreadable' } };
         const rows = (state.tables[table] ??= []);
         const match = (r: Record<string, unknown>) => filters.every(([c, v]) => r[c] === v);
         let result: Array<Record<string, unknown>>;
@@ -123,6 +127,7 @@ const macos = await import('../../../server/services/desktopApp/macosSettings.js
 const campaigns = await import('../../../server/services/desktopApp/campaigns.js');
 const mobile = await import('../../../server/services/mobileApp/settings.js');
 const push = await import('../../../server/services/push/platformSettings.js');
+const { PUSH_EVENT_TYPES } = await import('../../../server/services/push/recipients.js');
 const retention = await import('../../../server/services/push/logRetention.js');
 const { NATIVE_APP_BRANDS } = await import('../../../shared/nativeAppBrands.js');
 
@@ -164,6 +169,7 @@ function resetCaches() {
 beforeEach(() => {
   state.edition = 'iran';
   state.log = [];
+  state.unreadable = null;
   state.seq = 0;
   state.tables = {
     desktop_app_settings: [
@@ -380,6 +386,20 @@ describe('mobile app settings', () => {
     expect(JSON.stringify(res.body.settings)).not.toMatch(/webyar/i);
   });
 
+  it('checks one value of a pair beside the stored other one', async () => {
+    state.edition = 'iran';
+    state.tables.mobile_app_settings = [{ ...webyarRow(), android_min_sdk: 26, android_target_sdk: 35, android_firebase_app_id: '1:123456789012:android:0123456789abcdef', android_firebase_sender_id: '123456789012' }];
+    const before = snapshot('mobile_app_settings', 'iran');
+    const put = (body: Row) => request(app()).put('/api/admin/mobile-app/settings').send(body);
+    for (const [body, path] of [[{ android_min_sdk: 36 }, 'android_min_sdk'], [{ android_target_sdk: 25 }, 'android_min_sdk'], [{ android_firebase_sender_id: '999999999999' }, 'android_firebase_sender_id']] as const) {
+      const res = await put(body);
+      expect([body, res.status, res.body.issues?.map((i: Row) => i.path)]).toEqual([body, 400, [path]]);
+    }
+    expect(snapshot('mobile_app_settings', 'iran')).toEqual(before);
+    expect((await put({ android_min_sdk: 28 })).status).toBe(200);
+    expect((await put({ android_firebase_sender_id: null })).status).toBe(200);
+  }, 15_000);
+
   it("the first save abroad creates RESPOK's row with RESPOK's identity, and leaves WebYar's alone", async () => {
     state.tables.mobile_app_settings = [webyarRow()];
     const iranBefore = snapshot('mobile_app_settings', 'iran');
@@ -420,6 +440,30 @@ describe('mobile app settings', () => {
     await request(app()).post('/api/admin/mobile-app/checklist').send({ key: 'screenshots', done: true });
     expect(rowOf('mobile_app_settings', 'international')?.checklist).toMatchObject({ screenshots: { done: true, by: 'admin-1' } });
     expect(rowOf('mobile_app_settings', 'iran')?.checklist).toBeUndefined();
+  });
+
+  it('a refused save names every field it refused, and writes nothing', async () => {
+    state.tables.mobile_app_settings = [webyarRow()];
+    const res = await request(app()).put('/api/admin/mobile-app/settings')
+      .send({ ads_max_per_day: 30, ios_app_support_url: 't.me/x', app_name: 'Webyar' });
+    expect(res.status).toBe(400);
+    // The page shows `error`: the eleven tabs save as one, so it has to say which field.
+    expect(res.body.error).toContain('ads_max_per_day: ');
+    expect(res.body.error).toContain('ios_app_support_url: https, mailto: or tel: required');
+    expect(res.body.issues.map((i: { path: string }) => i.path)).toEqual(['ads_max_per_day', 'ios_app_support_url']);
+    expect(writes()).toEqual([]);
+  });
+
+  it('a promotion keeps a link the app can open: a bare domain gets https, another scheme is refused', async () => {
+    state.tables.mobile_app_settings = [webyarRow()];
+    const save = (cta_url: string) => request(app()).put('/api/admin/mobile-app/settings')
+      .send({ ads_banner: { cta_url, image_url: '', text: { en: { title: 'Hi' } } } });
+    expect((await save('example.com/pricing')).status).toBe(200);
+    expect(rowOf('mobile_app_settings', 'iran')?.ads_banner)
+      .toEqual({ cta_url: 'https://example.com/pricing', image_url: null, text: { en: { title: 'Hi' } } });
+    const refused = await save('http://example.com/pricing');
+    expect(refused.status).toBe(400);
+    expect(refused.body.error).toContain('ads_banner.cta_url: ');
   });
 
   it('the Iranian edition is exactly as before', async () => {
@@ -468,6 +512,41 @@ describe('push policy (Super Admin → Notifications)', () => {
     expect(rowOf('push_platform_settings', 'iran')).toEqual(iranBefore);
   });
 
+  it.each(['iran', 'international'] as const)('%s: what the page was given can be saved back whole, the shipped categories included', async (edition) => {
+    state.edition = edition;
+    state.tables.push_platform_settings = [];
+    const { updated_at: _at, ...given } = (await request(app()).get('/api/admin/notifications/settings')).body.settings;
+    expect(given.categories).toEqual(push.DEFAULT_CATEGORIES);
+    const put = await request(app()).put('/api/admin/notifications/settings').send({ ...given, push_enabled: false });
+    expect(put.body).toMatchObject({ success: true, settings: { ...given, push_enabled: false } });
+    expect(put.status).toBe(200);
+    // …and once more from the row it made.
+    const { updated_at: _again, ...stored } = (await request(app()).get('/api/admin/notifications/settings')).body.settings;
+    expect((await request(app()).put('/api/admin/notifications/settings').send(stored)).status).toBe(200);
+  });
+
+  it('a category takes every event the page offers and every one the server sends, and no other', async () => {
+    const category = (eventTypes: string[]) => ({ categories: [{ id: 'WEBYAR_ALL', eventTypes, actions: [] }] });
+    const save = (eventTypes: string[]) => request(app()).put('/api/admin/notifications/settings').send(category(eventTypes));
+    expect(PUSH_EVENT_TYPES).toEqual(expect.arrayContaining(OFFERED_EVENT_TYPES));
+    for (const events of [OFFERED_EVENT_TYPES, [...PUSH_EVENT_TYPES]]) {
+      const put = await save(events);
+      expect(put.status).toBe(200);
+      expect(put.body.settings.categories[0].eventTypes).toEqual(events);
+    }
+    expect((await save(['new_message', 'no_such_event'])).status).toBe(400);
+  });
+
+  it('the zone of the quiet hours is one that exists, or none', async () => {
+    const save = (zone: string | null) => request(app()).put('/api/admin/notifications/settings').send({ default_quiet_hours_timezone: zone });
+    expect((await save('Europe/Istanbul')).body.settings.default_quiet_hours_timezone).toBe('Europe/Istanbul');
+    const refused = await save('Mars/Olympus');
+    expect(refused.status).toBe(400);
+    expect(refused.body.issues).toEqual(['default_quiet_hours_timezone']);
+    expect(rowOf('push_platform_settings', 'iran')).toMatchObject({ default_quiet_hours_timezone: 'Europe/Istanbul' });
+    expect((await save(null)).status).toBe(200);
+  });
+
   it('dispatch uses the running edition’s policy, across a switch', async () => {
     state.tables.push_platform_settings.push({ id: 'p-intl', edition: 'international', created_at: '2026-10-09T00:00:00Z', sound_name: 'respok.caf' });
     expect((await push.loadPushPlatformSettings(CONFIG)).sound_name).toBe('webyar.caf');
@@ -477,6 +556,19 @@ describe('push policy (Super Admin → Notifications)', () => {
     state.log = [];
     expect(await push.loadPushPlatformSettings(CONFIG)).toEqual(push.PUSH_PLATFORM_DEFAULTS);
     expect(readsOf('push_platform_settings')).toEqual([]);
+  });
+
+  it('counts that cannot be read are a failed read, and do not turn a finished cleanup into one', async () => {
+    state.unreadable = 'push_dispatch_log';
+    expect((await request(app()).get('/api/admin/notifications/log/stats?days=30')).status).toBe(500);
+    const purge = await request(app()).post('/api/admin/notifications/log/purge').send({ days: 30 });
+    expect(purge.status).toBe(200);
+    expect(purge.body).toMatchObject({ success: true, removed: 0, days: 30, stats: null });
+  });
+
+  it('each push transport is reported by itself', async () => {
+    const { transport } = (await request(app()).get('/api/admin/notifications/settings')).body;
+    expect(transport).toMatchObject({ configured: false, apns: { configured: false } });
   });
 
   it('the log cleanup goes by the running edition’s retention, and records the run on its row', async () => {

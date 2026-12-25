@@ -133,6 +133,15 @@ describe('the chat loader: open intent and the first open', () => {
     expect(requested(/runtime\.0123abcd\.js$/)).toHaveLength(1);
   });
 
+  it('the chat starts with the session token in use at the open, not the page view\'s', async () => {
+    const launcher = await boot();
+    (w.__gs_token as { set: (t: string) => void }).set('renewed-since');
+    launcher.click();
+    await tick(16);
+    expect(init).toHaveBeenCalledTimes(1);
+    expect((init.mock.calls[0][0] as { _sessionToken: string })._sessionToken).toBe('renewed-since');
+  });
+
   it('a launcher that appears under a resting cursor (enter, no movement) warms nothing', async () => {
     const launcher = await boot();
     pointer(launcher, 'pointerenter', 30, 30);

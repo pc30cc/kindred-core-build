@@ -14,11 +14,13 @@
 import { Router } from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import crypto from 'node:crypto';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
+import { invalidateDepartmentCache } from '../services/calls/departments.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
 import {
   createSession,
@@ -28,7 +30,8 @@ import {
   SESSION_COOKIE_NAME,
 } from '../services/auth/sessions.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
-import { hashPassword } from '../services/auth/password.js';
+import { hashPassword, verifyPassword } from '../services/auth/password.js';
+import { canonicalPassword } from '../../shared/latinKeyboard.js';
 import { allowedOrigins } from '../services/platformOrigins.js';
 import { getClientIp, hashIp } from '../utils/clientIp.js';
 import {
@@ -49,7 +52,9 @@ import {
   PROOF_COOKIE_NAME,
   CONTEXT_COOKIE_NAME,
 } from '../services/invitations/tokens.js';
-import { isEmailVerified } from '../services/auth/identity.js';
+import { toAsciiDigits } from '../services/phoneVerification/phone.js';
+import { findIdentityById, isEmailVerified } from '../services/auth/identity.js';
+import { areHiddenFromEachOther } from '../services/teamVisibility.js';
 import { returnEmailQuota, takeEmailQuota, type EmailQuota, type EmailQuotaVerdict } from '../services/email/sendQuota.js';
 import {
   peekCommitted,
@@ -157,26 +162,27 @@ async function requireInvitationManager(req: Request, res: Response, workspaceId
   return false;
 }
 
-/** The workspace (and current contact) of a v2 invitation, or null. */
+/** The workspace (and current contact and end) of a v2 invitation, or null. */
 async function invitationWorkspace(
   config: ServerConfig,
   id: string,
   v2Only: boolean,
-): Promise<{ workspaceId: string; email: string | null; phone: string | null } | null> {
+): Promise<{ workspaceId: string; email: string | null; phone: string | null; expiresAt: string | null } | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   let query = getServiceClient(config)
     .from('workspace_invitations')
-    .select('workspace_id, invited_email_normalized, invited_phone_e164')
+    .select('workspace_id, invited_email_normalized, invited_phone_e164, expires_at')
     .eq('id', id);
   // The RPCs check the flow version themselves; only the detail read is v2-only.
   if (v2Only) query = query.eq('invitation_flow_version', 2);
   const { data } = await query.maybeSingle();
-  const row = data as { workspace_id?: string | null; invited_email_normalized?: string | null; invited_phone_e164?: string | null } | null;
+  const row = data as { workspace_id?: string | null; invited_email_normalized?: string | null; invited_phone_e164?: string | null; expires_at?: string | null } | null;
   if (!row?.workspace_id) return null;
   return {
     workspaceId: String(row.workspace_id),
     email: row.invited_email_normalized ?? null,
     phone: row.invited_phone_e164 ?? null,
+    expiresAt: row.expires_at ?? null,
   };
 }
 
@@ -281,6 +287,23 @@ async function resolveEffectiveLocale(
 
   // 3. the existing resolver's own last resort
   return LAST_RESORT_LOCALE;
+}
+
+/**
+ * The language the invitation was written in, for the page it opens (the web
+ * app uses it while the person has picked none themselves); null when it
+ * cannot be read.
+ */
+async function invitationLocale(config: ServerConfig, preview: unknown): Promise<string | null> {
+  const id = field(preview, 'invitation_id');
+  if (typeof id !== 'string') return null;
+  const { data, error } = await getServiceClient(config)
+    .from('workspace_invitations')
+    .select('locale')
+    .eq('id', id)
+    .maybeSingle();
+  if (error) console.error('[workspace-invitations] invitation language not read:', error.message);
+  return normalizeLocale(field(data, 'locale'));
 }
 
 interface PolicyVersionRow {
@@ -398,6 +421,41 @@ async function takeInvitationMail(
   return uses;
 }
 
+/**
+ * Whether [email] already belongs to a member of the workspace (its owner
+ * included): an invitation could add nothing, the role of a member stays when
+ * they accept one. A suspended member has a code of their own: what they need
+ * is the suspension lifted. A member hidden from the inviter
+ * (services/teamVisibility.ts) is not named, and a read that failed says
+ * nothing: the invitation then goes its usual way.
+ */
+async function memberByEmail(
+  config: ServerConfig,
+  workspaceId: string,
+  actorId: string,
+  email: string,
+): Promise<'ALREADY_MEMBER' | 'MEMBER_SUSPENDED' | null> {
+  try {
+    const sb = getServiceClient(config);
+    const { data: profile, error: profileError } = await sb.from('profiles').select('id').eq('email', email).maybeSingle();
+    if (profileError) throw new Error(profileError.message);
+    const personId = (profile as { id?: string } | null)?.id;
+    if (!personId) return null;
+    const [{ data: member, error: memberError }, { data: workspace, error: workspaceError }] = await Promise.all([
+      sb.from('workspace_members').select('suspended_at').eq('workspace_id', workspaceId).eq('user_id', personId).maybeSingle(),
+      sb.from('workspaces').select('owner_id').eq('id', workspaceId).maybeSingle(),
+    ]);
+    if (memberError || workspaceError) throw new Error((memberError ?? workspaceError)?.message);
+    const owner = (workspace as { owner_id?: string | null } | null)?.owner_id === personId;
+    if (!member && !owner) return null;
+    if (await areHiddenFromEachOther(config, workspaceId, actorId, personId)) return null;
+    return !owner && (member as { suspended_at?: string | null } | null)?.suspended_at ? 'MEMBER_SUSPENDED' : 'ALREADY_MEMBER';
+  } catch (e) {
+    console.error('[workspace-invitations] membership of the invited address not read:', (e as Error)?.message);
+    return null;
+  }
+}
+
 const createSchema = z.object({
   workspaceId: z.string().uuid(),
   firstName: z.string().trim().min(1).max(80),
@@ -408,7 +466,7 @@ const createSchema = z.object({
   phone: z.string().trim().regex(/^\+[1-9]\d{6,14}$/).optional().nullable(),
   memberType: z.enum(['staff', 'customer_facing']),
   role: z.string().trim().min(1).max(40),
-  departmentIds: z.array(z.string().uuid()).max(50).optional(),
+  departmentIds: boundedArray(z.string().uuid(), 50).optional(),
   jobTitle: z.string().trim().max(120).optional().nullable(),
   staffCode: z.string().trim().max(60).optional().nullable(),
   /**
@@ -481,10 +539,12 @@ workspaceInvitationsRouter.post('/', requireOrigin, rejectTokenInUrl, requireUse
   const body = parsed.data;
   const config = cfg(req);
   if (!(await requireInvitationManager(req, res, body.workspaceId))) return;
+  const email = body.email.toLowerCase();
+  const member = await memberByEmail(config, body.workspaceId, authUserOf(req).id, email);
+  if (member) return res.status(409).json({ error: member });
   const uses = await takeInvitationMail(config, res, body.workspaceId, authUserOf(req).id);
   if (!uses) return;
 
-  const email = body.email.toLowerCase();
   const manualToken = randomToken();
   const expiry = resolveExpiry(body.expiresInDays, body.neverExpires);
 
@@ -607,7 +667,7 @@ workspaceInvitationsRouter.get('/:id', rejectTokenInUrl, requireUser, async (req
 
   if (!(await requireInvitationOfManager(req, res, true))) return;
 
-  const [{ data: safe }, { data: deliveries }, { data: departments }] = await Promise.all([
+  const [{ data: safe }, { data: deliveries }, { data: departments, error: departmentsError }] = await Promise.all([
     sb.rpc('wi_safe_invitation', { _invitation_id: id }),
     sb.from('workspace_invitation_deliveries')
       .select('id, channel, status, attempt_number, provider_name, error_code, safe_error_message, created_at, provider_accepted_at, sent_at, delivered_at, failed_at')
@@ -616,6 +676,8 @@ workspaceInvitationsRouter.get('/:id', rejectTokenInUrl, requireUser, async (req
       .limit(50),
     sb.from('workspace_invitation_departments').select('department_id').eq('invitation_id', id),
   ]);
+  // The edit form starts from these: a failed read is not "no departments".
+  if (departmentsError) return res.status(500).json({ error: 'INTERNAL_ERROR' });
 
   return res.json({
     invitation: safe,
@@ -643,9 +705,16 @@ workspaceInvitationsRouter.patch('/:id', requireOrigin, rejectTokenInUrl, requir
   // A changed address or phone makes edit_workspace_invitation_v2 queue a new
   // invitation mail (and SMS), so it is a send like create and resend: the
   // same verified-account rule and the same daily/hourly allowances. An edit
-  // that keeps the contact sends nothing and takes nothing.
-  const contactChanged = inv.email !== email || (inv.phone ?? null) !== (body.phone ?? null);
+  // that keeps the contact sends nothing and takes nothing. The panel's form
+  // has no phone: an edit that names none keeps the invitation's.
+  const phone = body.phone === undefined ? inv.phone : body.phone;
+  const contactChanged = inv.email !== email || inv.phone !== phone;
+  // An edit that names no expiry keeps the invitation's own.
+  const keepsExpiry = body.expiresInDays === undefined && body.neverExpires === undefined && !!inv.expiresAt;
   let uses: InvitationUses = [];
+  // Another address is another person: the same rule as a new invitation.
+  const member = inv.email !== email ? await memberByEmail(config, inv.workspaceId, authUserOf(req).id, email) : null;
+  if (member) return res.status(409).json({ error: member });
   if (contactChanged) {
     if (!(await isEmailVerified(config, authUserOf(req).id))) {
       return res.status(403).json({ error: 'email_verification_required' });
@@ -664,7 +733,7 @@ workspaceInvitationsRouter.patch('/:id', requireOrigin, rejectTokenInUrl, requir
     fingerprintInput: {
       invitationId: id,
       email,
-      phone: body.phone ?? null,
+      phone,
       memberType: body.memberType,
       role: body.role,
       departmentIds,
@@ -672,22 +741,22 @@ workspaceInvitationsRouter.patch('/:id', requireOrigin, rejectTokenInUrl, requir
       lastName: body.lastName,
       jobTitle: body.jobTitle ?? null,
       staffCode: body.staffCode ?? null,
-      expiresInDays: body.expiresInDays ?? 7,
+      expiresInDays: keepsExpiry ? 'unchanged' : body.expiresInDays ?? 7,
       neverExpires: body.neverExpires ?? body.expiresInDays === 0,
     },
     args: {
       first_name: body.firstName,
       last_name: body.lastName,
       email_normalized: email,
-      phone_e164: body.phone ?? null,
+      phone_e164: phone,
       member_type: body.memberType,
       role: body.role,
-      expires_at: resolveExpiry(body.expiresInDays, body.neverExpires).invitationExpiresAt,
+      expires_at: keepsExpiry ? inv.expiresAt : resolveExpiry(body.expiresInDays, body.neverExpires).invitationExpiresAt,
       department_ids: departmentIds,
       email_job_idempotency_key: sha256Hex(`email|${id}|${email}|${nonce}`),
-      sms_job_idempotency_key: sha256Hex(`sms|${id}|${body.phone ?? ''}|${nonce}`),
+      sms_job_idempotency_key: sha256Hex(`sms|${id}|${phone ?? ''}|${nonce}`),
       email_destination_hash: destinationHash(email),
-      sms_destination_hash: destinationHash(body.phone ?? ''),
+      sms_destination_hash: destinationHash(phone ?? ''),
       job_title: body.jobTitle ?? null,
       staff_code: body.staffCode ?? null,
     },
@@ -843,12 +912,14 @@ workspaceInvitationsRouter.post('/:id/archive', requireOrigin, rejectTokenInUrl,
  *
  * The whole removal is ONE service_role RPC, `wi_delete_invitation`, in one
  * transaction and the canonical lock order: authorisation, the accepted-
- * invitation guard, the consent and idempotency-ledger cleanup, the delete
- * itself (the invitation-scoped child tables cascade) and the audit row. The
- * router never touches the ledger or the consent evidence directly.
+ * invitation guard, the idempotency-ledger cleanup, the delete itself (the
+ * invitation-scoped child tables cascade, a consent record stays without its
+ * invitation) and the audit row. The router never touches the ledger or the
+ * consent evidence directly.
  *
- * An ACCEPTED invitation is never deleted — the membership it produced
- * references it, and deleting it would rewrite the workspace's staff history.
+ * An ACCEPTED invitation is not deleted while its member is there — the
+ * membership it produced references it, and deleting it would rewrite the
+ * workspace's staff history.
  */
 const DELETE_ERRORS: Record<string, { status: number; code: string }> = {
   INVITATION_NOT_FOUND: { status: 404, code: 'INVITATION_NOT_FOUND' },
@@ -889,9 +960,11 @@ const tokenBody = z.object({
 });
 
 /** The workspace a preview projection belongs to, when there is one. */
-/** A new member joined: the widget's team stack and availability follow. */
+/** A new member joined: routing's member lists, the widget's team stack and availability follow. */
 function publishMemberSetChange(workspaceId: string | null): void {
-  if (workspaceId) publishCacheInvalidation([`widget:${workspaceId}`]);
+  if (!workspaceId) return;
+  invalidateDepartmentCache(workspaceId);
+  publishCacheInvalidation([`widget:${workspaceId}`]);
 }
 
 function workspaceIdOf(preview: unknown): string | null {
@@ -903,6 +976,18 @@ function tokenHashOf(token: string): string {
   return sha256Hex(token);
 }
 
+/**
+ * Why an invitation could not be read, for the person who opened its link:
+ * 404 says nothing about the reason (unknown, expired, revoked, used), and is
+ * final. A read that failed, or a request still running, is not that answer.
+ */
+function publicReadFailure(res: Response, error: { message?: string } | null | undefined) {
+  const { code } = error ? mapRpcError(error.message) : { code: 'INVITATION_NOT_FOUND' };
+  if (code === 'INTERNAL_ERROR') return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  if (code === 'IDEMPOTENCY_IN_PROGRESS') return res.status(409).json({ error: code });
+  return res.status(404).json(PUBLIC_ERROR);
+}
+
 workspaceInvitationsRouter.post('/preview', requireOrigin, rejectTokenInUrl, publicLimiter, async (req, res) => {
   const parsed = tokenBody.safeParse(req.body);
   if (!parsed.success) return res.status(404).json(PUBLIC_ERROR);
@@ -912,13 +997,12 @@ workspaceInvitationsRouter.post('/preview', requireOrigin, rejectTokenInUrl, pub
     _token_hash: tokenHashOf(parsed.data.token),
     _purpose: parsed.data.purpose,
   });
-  if (error || !data) return res.status(404).json(PUBLIC_ERROR);
+  if (error || !data) return publicReadFailure(res, error);
 
   const locale = await resolveEffectiveLocale(config, workspaceIdOf(data), req.body?.locale);
   const policies = await activePolicyVersions(config, locale);
 
-
-  return res.json({ preview: data, policies });
+  return res.json({ preview: data, policies, locale: await invitationLocale(config, data) });
 });
 
 workspaceInvitationsRouter.post('/login-context', requireOrigin, rejectTokenInUrl, publicLimiter, async (req, res) => {
@@ -945,7 +1029,7 @@ workspaceInvitationsRouter.post('/login-context', requireOrigin, rejectTokenInUr
       expires_at: new Date(Date.now() + CONTEXT_TTL_MS).toISOString(),
     },
   });
-  if (outcome.error) return res.status(404).json(PUBLIC_ERROR);
+  if (outcome.error) return publicReadFailure(res, outcome.error);
 
   res.cookie(CONTEXT_COOKIE_NAME, handle, {
     httpOnly: true,
@@ -970,11 +1054,11 @@ workspaceInvitationsRouter.post('/context-preview', requireOrigin, rejectTokenIn
   const { data, error } = await getServiceClient(config).rpc('wi_preview_login_context', {
     _handle_hash: sha256Hex(String(handle)),
   });
-  if (error || !data) return res.status(404).json(PUBLIC_ERROR);
+  if (error || !data) return publicReadFailure(res, error);
   const contextLocale = await resolveEffectiveLocale(config, workspaceIdOf(data), req.body?.locale);
   const policies = await activePolicyVersions(config, contextLocale);
 
-  return res.json({ preview: data, policies });
+  return res.json({ preview: data, policies, locale: await invitationLocale(config, data) });
 });
 
 workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl, otpLimiter, async (req, res) => {
@@ -992,7 +1076,7 @@ workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl,
     _token_hash: invitationHash,
     _purpose: 'manual_handoff',
   });
-  if (probeError || !probe) return res.status(404).json(PUBLIC_ERROR);
+  if (probeError || !probe) return publicReadFailure(res, probeError);
 
   const invitationId = String(field(probe, 'invitation_id'));
   // Deterministic OTP identity + code (v5.1 B.5): the code is NEVER stored and
@@ -1023,7 +1107,7 @@ workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl,
     // Uniform response: never reveal invitation/account existence.
     if (mapped.code === 'OTP_RATE_LIMITED') return res.status(429).json({ error: 'OTP_RATE_LIMITED' });
     if (mapped.code === 'IDEMPOTENCY_KEY_REUSED') return res.status(409).json({ error: 'IDEMPOTENCY_KEY_REUSED' });
-    return res.status(404).json(PUBLIC_ERROR);
+    return publicReadFailure(res, outcome.error);
   }
 
   // Delivery is owned by the durable outbox worker; the OTP row and its job
@@ -1031,7 +1115,7 @@ workspaceInvitationsRouter.post('/otp/request', requireOrigin, rejectTokenInUrl,
   return res.json({ ok: true, expiresInSeconds: Math.floor(OTP_TTL_MS / 1000), replayed: outcome.replayed });
 });
 
-const otpVerifySchema = tokenBody.extend({ code: z.string().trim().regex(/^\d{6}$/) });
+const otpVerifySchema = tokenBody.extend({ code: z.string().trim().transform(toAsciiDigits).pipe(z.string().regex(/^\d{6}$/)) });
 
 workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, otpLimiter, async (req, res) => {
   const parsed = otpVerifySchema.safeParse(req.body);
@@ -1045,7 +1129,7 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
     _token_hash: invitationHash,
     _purpose: 'manual_handoff',
   });
-  if (probeError || !probe) return res.status(404).json(PUBLIC_ERROR);
+  if (probeError || !probe) return publicReadFailure(res, probeError);
 
   // Deterministic proof: a retry re-issues the identical HttpOnly cookie
   // instead of minting a second proof row. The raw proof is never stored.
@@ -1097,6 +1181,9 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
       code_digest: otpDigest(String(field(probe, 'invitation_id')), parsed.data.code, verifyKeyVersion),
       proof_hash: sha256Hex(proof),
       proof_expires_at: new Date(Date.now() + PROOF_TTL_MS).toISOString(),
+      // A refused code is read from the answer, so its attempt stays counted
+      // (migration 318).
+      refusal_as_answer: true,
     },
   });
 
@@ -1106,7 +1193,7 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
     if (mapped.code === 'OTP_INVALID') return res.status(400).json({ error: 'OTP_INVALID' });
     if (mapped.code === 'OTP_RATE_LIMITED') return res.status(429).json({ error: 'OTP_RATE_LIMITED' });
     if (mapped.code === 'IDEMPOTENCY_KEY_REUSED') return res.status(409).json({ error: 'IDEMPOTENCY_KEY_REUSED' });
-    return res.status(404).json(PUBLIC_ERROR);
+    return publicReadFailure(res, outcome.error);
   }
 
   // The proof travels ONLY in an HttpOnly cookie — never in JSON or a URL.
@@ -1122,7 +1209,8 @@ workspaceInvitationsRouter.post('/otp/verify', requireOrigin, rejectTokenInUrl, 
 });
 
 const acceptNewSchema = tokenBody.extend({
-  password: z.string().min(10).max(200),
+  // The length counts for the form that is stored.
+  password: z.string().max(200).refine((v) => canonicalPassword(v).length >= 10),
   consent: z.literal(true),
   termsVersionId: z.string().uuid(),
   privacyVersionId: z.string().uuid(),
@@ -1130,20 +1218,37 @@ const acceptNewSchema = tokenBody.extend({
   requestId: z.string().trim().uuid(),
 });
 
-async function issueSessionFor(config: ServerConfig, req: Request, res: Response, userId: string): Promise<boolean> {
+/**
+ * The session an accepted invitation opens. Signing in decides who may have
+ * one (POST /api/auth/login) and this path keeps its rule: never a disabled
+ * account, and, when a request that was already accepted is sent again
+ * (`passwordToCheck`), only while its password is still the account's.
+ */
+async function issueSessionFor(
+  config: ServerConfig,
+  req: Request,
+  res: Response,
+  userId: string,
+  passwordToCheck: string | null,
+): Promise<'created' | 'disabled' | 'login_required'> {
   try {
-    const sb = getServiceClient(config);
-    const { data: profile } = await sb.from('profiles').select('email').eq('id', userId).maybeSingle();
+    const identity = await findIdentityById(config, userId);
+    if (!identity) return 'login_required';
+    if (identity.status !== 'active') return 'disabled';
+    if (passwordToCheck !== null
+      && !(identity.passwordHash && await verifyPassword(identity.passwordHash, passwordToCheck))) {
+      return 'login_required';
+    }
     const session = await createSession(config, {
       userId,
-      email: String(profile?.email || ''),
+      email: identity.email,
       ipAddress: getClientIp(req),
       userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
     });
     setSessionCookie(res, session.token, session.expiresAt);
-    return true;
+    return 'created';
   } catch {
-    return false;
+    return 'login_required';
   }
 }
 
@@ -1225,13 +1330,15 @@ workspaceInvitationsRouter.post('/accept-new', requireOrigin, rejectTokenInUrl, 
 
   // Replay of a committed acceptance: the membership/consent already exist, so
   // recover the logical result and mint a FRESH session for the same user
-  // instead of failing with INVITATION_NOT_FOUND.
+  // instead of failing with INVITATION_NOT_FOUND, if that user may still sign
+  // in with this password.
   const safe: RpcRecord = outcome.safeResult;
   const result = (outcome.replayed ? safe : outcome.result) as RpcRecord | null;
   const recoveredUserId = String(field(result, 'user_id') || field(safe, 'user_id') || userId);
 
-  const created = await issueSessionFor(config, req, res, recoveredUserId);
-  if (!created) {
+  const session = await issueSessionFor(config, req, res, recoveredUserId, outcome.replayed ? body.password : null);
+  if (session === 'disabled') return res.status(403).json({ error: 'ACCOUNT_DISABLED' });
+  if (session !== 'created') {
     return res.status(200).json({ ...result, replayed: outcome.replayed, session: 'SESSION_CREATE_FAILED_LOGIN_REQUIRED' });
   }
 
@@ -1249,6 +1356,37 @@ const acceptExistingSchema = z.object({
   requestId: z.string().trim().uuid(),
 });
 
+/**
+ * Whether this account must verify its e-mail address before it joins through
+ * this login context. The link handed over by hand says nothing about who
+ * holds the mailbox: a new account answers with the mailed code (/accept-new),
+ * an existing one with its verified address. The link mailed to the address is
+ * its own proof. Another account's invitation is the RPC's to refuse
+ * (WRONG_ACCOUNT): verifying would not help there. Throws when a read fails.
+ */
+async function needsVerifiedEmail(
+  config: ServerConfig,
+  handleHash: string,
+  session: { userId: string; email: string },
+): Promise<boolean> {
+  const sb = getServiceClient(config);
+  const { data: context, error } = await sb
+    .from('workspace_invitation_contexts')
+    .select('purpose, invitation_id')
+    .eq('handle_hash', handleHash)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (field(context, 'purpose') !== 'manual_handoff') return false;
+  const { data: invitation, error: invitationError } = await sb
+    .from('workspace_invitations')
+    .select('invited_email_normalized')
+    .eq('id', String(field(context, 'invitation_id')))
+    .maybeSingle();
+  if (invitationError) throw new Error(invitationError.message);
+  if (field(invitation, 'invited_email_normalized') !== session.email.toLowerCase()) return false;
+  return !(await isEmailVerified(config, session.userId));
+}
+
 workspaceInvitationsRouter.post('/accept-existing', requireOrigin, rejectTokenInUrl, acceptLimiter, async (req, res) => {
   const parsed = acceptExistingSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1259,12 +1397,26 @@ workspaceInvitationsRouter.post('/accept-existing', requireOrigin, rejectTokenIn
   const body = parsed.data;
   const config = cfg(req);
 
-  const session = await validateSessionToken(config, readSessionToken(req).token);
+  // A failed read is not "sign in first": the same request can be sent again.
+  let session: Awaited<ReturnType<typeof validateSessionToken>>;
+  try {
+    session = await validateSessionToken(config, readSessionToken(req).token);
+  } catch {
+    return res.status(503).json({ error: 'INTERNAL_ERROR' });
+  }
   if (!session) return res.status(401).json({ error: 'SESSION_REQUIRED' });
 
   const handle = req.cookies?.[CONTEXT_COOKIE_NAME];
   if (!handle) return res.status(404).json(PUBLIC_ERROR);
   const handleHash = sha256Hex(String(handle));
+
+  try {
+    if (await needsVerifiedEmail(config, handleHash, session)) {
+      return res.status(403).json({ error: 'email_verification_required' });
+    }
+  } catch {
+    return res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
 
   // Read-only projection: resolves the workspace so the persisted consent
   // locale inherits the configured site default. It never consumes the context.

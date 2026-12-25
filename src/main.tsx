@@ -21,6 +21,7 @@ import { applyNativeShellClasses } from "./lib/native";
 import { installNativeAppearance, hideSplashWhenReady } from "./lib/appearance";
 import { hydrateMobileSession } from "./lib/mobileSession";
 import { installAuthTransport } from "./lib/authFetch";
+import { installAccessWatch } from "./lib/accessWatch";
 import { applyUiPreferences, loadPlatformUiDefaults, loadUiPreferences, resolveUiPreferences } from "./lib/ui-preferences";
 import { registerServiceWorker } from "./lib/pwa";
 
@@ -82,6 +83,7 @@ async function bootstrap() {
   // Bearer transport BEFORE the first authenticated request. No-op on web.
   await hydrateMobileSession();
   installAuthTransport();
+  installAccessWatch();
 
   const initialTranslations = await loadLocaleMessages(storedLocale);
 

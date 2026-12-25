@@ -81,8 +81,6 @@ async function look(times = 1): Promise<void> {
   while (times--) await worker.processBatch();
 }
 
-const NOT_RECEIVED = '📎 The customer sent a file that could not be received. If you need it, ask them to send it again.';
-
 describe("a customer's file", () => {
   it('is kept with its message', async () => {
     await received('one');
@@ -131,7 +129,8 @@ describe("a customer's file", () => {
     await received('one');
     downloads.one = [[404, {}]];
     await look();
-    expect(message().body).toBe(NOT_RECEIVED);
+    // Every screen says it from the entry; what the customer wrote stays theirs.
+    expect(message()).toMatchObject({ body: '', metadata: { attachments: [{ fileId: 'one', status: 'failed' }] } });
     expect(jobs()[0]).toMatchObject({ status: 'succeeded', attempt_count: 1 });
   });
 
@@ -142,7 +141,7 @@ describe("a customer's file", () => {
     expect(jobs()[0].attempt_count).toBe(jobs()[0].max_attempts);
     expect(files()).toHaveLength(1);
     expect(message()).toMatchObject({
-      body: NOT_RECEIVED,
+      body: '',
       metadata: { attachment_id: files()[0].id, attachments: [{ fileId: 'one', status: 'stored' }, { fileId: 'two', status: 'failed' }] },
     });
     expect(operation().status).toBe('succeeded');

@@ -15,11 +15,13 @@ import { getServiceClient } from '../supabase.js';
 import { resolveSubject } from '../services/privacy/identity.js';
 import { issueReauthToken, consumeReauthToken } from '../services/privacy/reauth.js';
 import { writePrivacyAudit } from '../services/privacy/audit.js';
-import { readLegacyArtifact, deleteLegacyArtifact } from '../services/privacy/artifactStore.js';
-import { resolvePrivacyStoragePolicy } from '../services/privacy/storageResolver.js';
-import { downloadWithConfig, deleteWithConfig, logWorkspaceStorageUsage, isWorkspaceWritable, isUserWritable } from '../services/storage/index.js';
+import { readLegacyArtifact } from '../services/privacy/artifactStore.js';
+import { purgeOne, type ExpiredJobRow } from '../services/privacy/expirySweep.js';
+import { PrivacyStorageNotConfigured, resolvePrivacyStoragePolicy } from '../services/privacy/storageResolver.js';
+import { downloadWithConfig, isWorkspaceWritable, isUserWritable } from '../services/storage/index.js';
 import type { PrivacyAction, PrivacySubjectType } from '../services/privacy/types.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
+import { canonicalWorkspaceId } from '../lib/workspaceId.js';
 import { findIdentityById } from '../services/auth/identity.js';
 import { verifyPassword } from '../services/auth/password.js';
 
@@ -157,6 +159,22 @@ privacyRouter.post('/jobs', async (req, res) => {
     return res.status(409).json({ error: 'Account is being deleted; new privacy jobs are disabled' });
   }
 
+  // ─── Somewhere to put the export ──────────────────────────────
+  // An export that no storage is set for ends in the worker without a file:
+  // said now, before the password step and the hourly allowance are spent.
+  // A setting that could not be read is not a "no": the request is taken and
+  // the worker asks again.
+  if (body.action === 'export') {
+    try {
+      await resolvePrivacyStoragePolicy(config, body.workspace_id ?? null);
+    } catch (e) {
+      if (e instanceof PrivacyStorageNotConfigured) {
+        console.error('[privacy] export refused: no storage for it', { workspaceId: body.workspace_id ?? null, reason: e.message });
+        return res.status(409).json({ error: 'Exports are not available right now', code: 'EXPORT_UNAVAILABLE' });
+      }
+    }
+  }
+
   // ─── Reauth requirement ───────────────────────────────────────
   // Required for: any delete job, and user-subject self-export.
   const needsReauth = body.action === 'delete' || (body.action === 'export' && body.subject_type === 'user');
@@ -167,7 +185,8 @@ privacyRouter.post('/jobs', async (req, res) => {
   }
 
   // ─── Rate limit ──────────────────────────────────────────────
-  const wsKey = body.workspace_id || `user:${me.userId}`;
+  // One allowance per workspace, however the request spells its id.
+  const wsKey = canonicalWorkspaceId(body.workspace_id) ?? (body.workspace_id || `user:${me.userId}`);
   const ok =
     body.action === 'export'
       ? rateLimit(rlExport, wsKey, 5)
@@ -177,10 +196,13 @@ privacyRouter.post('/jobs', async (req, res) => {
   // ─── Self-delete ownership guard (user-subject) ──────────────
   if (body.action === 'delete' && body.subject_type === 'user') {
     const sb = getServiceClient(config);
-    const { data: ownedAccounts } = await sb.from('accounts').select('id').eq('owner_id', me.userId).limit(1);
-    if (ownedAccounts && ownedAccounts.length > 0) {
+    // The rule of the deletion itself (delete_own_account): a workspace is a
+    // company's data and is handed over first.
+    const { data: owned, error: ownedError } = await sb.from('workspaces').select('id').eq('owner_id', me.userId).limit(1);
+    if (ownedError) return res.status(500).json({ error: 'workspaces_unreadable' });
+    if (owned?.length) {
       return res.status(409).json({
-        error: 'Cannot self-delete while owning an account. Transfer ownership first.',
+        error: 'Cannot self-delete while owning a workspace. Transfer ownership first.',
         code: 'OWNS_ACCOUNT',
       });
     }
@@ -219,7 +241,16 @@ privacyRouter.post('/jobs', async (req, res) => {
     userId: me.userId,
     action: body.action === 'export' ? 'privacy.export.requested' : 'privacy.delete.requested',
     jobId: job.id,
-    metadata: { subject_type: body.subject_type, subject_id: body.subject_id, resolved },
+    metadata: {
+      subject_type: body.subject_type,
+      subject_id: body.subject_id,
+      // Counts, never the addresses: the audit log outlives an erasure.
+      resolved: {
+        contacts: resolved.contact_ids.length,
+        visitors: resolved.visitor_ids.length,
+        emails: resolved.emails.length,
+      },
+    },
     ip: req.ip,
   });
 
@@ -246,7 +277,18 @@ privacyRouter.get('/jobs', async (req, res) => {
 
   const { data, error } = await query;
   if (error) return res.status(500).json({ error: error.message });
-  return res.json({ jobs: data });
+
+  // Who asked, by name: the page lists requests of a team.
+  const jobs = (data ?? []) as Array<{ actor_user_id: string | null; download_token_hash?: string | null }>;
+  const actorIds = [...new Set(jobs.map((j) => j.actor_user_id).filter((id): id is string => !!id))];
+  const { data: people } = workspaceId && actorIds.length
+    ? await sb.from('profiles').select('id, full_name, email').in('id', actorIds)
+    : { data: null };
+  const nameOf = new Map((people ?? []).map((p) => [String(p.id), p.full_name || p.email || null]));
+  return res.json({
+    // Without download_token_hash, as a single job is answered.
+    jobs: jobs.map(({ download_token_hash: _hash, ...j }) => ({ ...j, actor_name: nameOf.get(String(j.actor_user_id)) ?? null })),
+  });
 });
 
 // ─── GET /api/privacy/jobs/:id ──────────────────────────────────────
@@ -303,6 +345,8 @@ privacyRouter.post('/jobs/:id/cancel', async (req, res) => {
     .select('*')
     .maybeSingle();
   if (error) return res.status(500).json({ error: error.message });
+  // It started between the read and the update: nothing was cancelled.
+  if (!updated) return res.status(409).json({ error: 'Only pending jobs can be cancelled' });
 
   await writePrivacyAudit(config, {
     workspaceId: job.workspace_id,
@@ -366,7 +410,8 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
   if (job.expires_at && new Date(job.expires_at) < new Date()) {
     return res.status(410).json({ error: 'Export expired' });
   }
-  if ((job.download_count ?? 0) >= 3) {
+  const downloads: number = job.download_count ?? 0;
+  if (downloads >= 3) {
     return res.status(429).json({ error: 'Download limit reached' });
   }
 
@@ -374,6 +419,18 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
   if (!job.download_token_hash || expectedHash !== job.download_token_hash) {
     return res.status(403).json({ error: 'Invalid token' });
   }
+
+  // Single use: the token is spent, and the download counted, by the one
+  // update that accepts it, before the file is read.
+  const { data: taken, error: takeError } = await sb
+    .from('privacy_jobs')
+    .update({ download_token_hash: null, download_count: downloads + 1 })
+    .eq('id', job.id)
+    .eq('download_token_hash', expectedHash)
+    .eq('download_count', downloads)
+    .select('id');
+  if (takeError) return res.status(500).json({ error: 'Internal server error' });
+  if (!taken?.length) return res.status(403).json({ error: 'Invalid token' });
 
   // Resolve artifact bytes — provider-based for new jobs, legacy local
   // disk for jobs created before the storage-provider refactor.
@@ -389,7 +446,7 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
       // unchanged policy). Provider name mismatch falls through to a
       // 410 below.
       if (policy.provider === job.artifact_storage_provider) {
-        const dl = await downloadWithConfig(policy.config, job.artifact_storage_key);
+        const dl = await downloadWithConfig(policy.config, job.artifact_storage_key, { maxBytes: Number(job.artifact_size_bytes) || undefined });
         if (dl.success && dl.data) buf = dl.data;
       }
     } catch {
@@ -399,13 +456,15 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
     // Legacy on-disk artifact (pre-refactor jobs)
     buf = readLegacyArtifact(job.id);
   }
-  if (!buf) return res.status(410).json({ error: 'Artifact missing' });
-
-  // Single-use: invalidate the token immediately + bump count.
-  await sb
-    .from('privacy_jobs')
-    .update({ download_token_hash: null, download_count: (job.download_count ?? 0) + 1 })
-    .eq('id', job.id);
+  if (!buf) {
+    // Nothing was downloaded: the count goes back, the token stays spent.
+    await sb
+      .from('privacy_jobs')
+      .update({ download_count: downloads })
+      .eq('id', job.id)
+      .eq('download_count', downloads + 1);
+    return res.status(410).json({ error: 'Artifact missing' });
+  }
 
   await writePrivacyAudit(config, {
     workspaceId: job.workspace_id,
@@ -416,34 +475,14 @@ privacyRouter.get('/exports/:job_id/download', async (req, res) => {
     ip: req.ip,
   });
 
-  // Auto-purge after first download — through whichever store actually holds it.
-  if (job.artifact_storage_provider && job.artifact_storage_key) {
-    try {
-      const policy = await resolvePrivacyStoragePolicy(config, job.workspace_id);
-      if (policy.provider === job.artifact_storage_provider) {
-        await deleteWithConfig(policy.config, job.artifact_storage_key);
-        // Mirror expirySweep.ts's symmetric delete-side logging — see
-        // server/services/storage/categoryPolicy.ts's 'privacy_export' entry.
-        if (job.workspace_id) {
-          await logWorkspaceStorageUsage(config, {
-            workspaceId: job.workspace_id,
-            providerName: policy.provider,
-            operation: 'delete',
-            fileKey: job.artifact_storage_key,
-            fileSize: job.artifact_size_bytes ?? null,
-            success: true,
-          });
-        }
-      }
-    } catch {
-      // best-effort delete; TTL sweep will retry later
-    }
-  } else {
-    deleteLegacyArtifact(job.id);
-  }
+  // Auto-purge after first download, through whichever store actually holds
+  // it. The row keeps the file's key until the file is gone: a failed delete
+  // makes the export expire now, and the expiry sweep tries it every hour.
+  const purged = await purgeOne(config, job as ExpiredJobRow);
+  if (!purged.ok) console.warn('[privacy] the downloaded export stays for the expiry sweep:', job.id, purged.reason);
   await sb
     .from('privacy_jobs')
-    .update({ artifact_path: null, artifact_storage_key: null })
+    .update(purged.ok ? { artifact_path: null, artifact_storage_key: null } : { expires_at: new Date().toISOString() })
     .eq('id', job.id);
 
   res.setHeader('Content-Type', 'application/zip');

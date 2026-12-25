@@ -13,6 +13,7 @@
 
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
+import { MAX_PAGE, isPastLastRow, wholeNumberIn } from '../../../lib/pageParams.js';
 import { getProvider } from '../index.js';
 import { getPlatformEdition } from '../../platformRegion.js';
 import { getBillingRegion } from '../edition.js';
@@ -23,7 +24,7 @@ import {
   buildBoundVerifyParams,
   providerRefMatchesIntent,
 } from '../gatewayVerification.js';
-import { extractProviderRefCandidates, requiresReferenceBinding } from '../providerBinding.js';
+import { extractProviderRefCandidates, getProviderReferenceContract, requiresReferenceBinding } from '../providerBinding.js';
 import { IRANIAN_PAYMENT_PROVIDERS } from '../../../../shared/edition.js';
 import type { BillingProviderConfig, WebhookEvent } from '../types.js';
 import type { Edition } from '../../../../shared/edition.js';
@@ -153,6 +154,8 @@ export interface LedgerRow {
   buyer: Record<string, unknown> | null;
   seller: Record<string, unknown> | null;
   description: Record<string, unknown>;
+  /** Who acted: read by the Super Admin only (toWorkspaceLedger). */
+  actor_id?: string | null;
   created_at: string;
   /** The plan a plan, renewal or upgrade row paid for (history only). */
   plan_name?: string | null;
@@ -211,7 +214,7 @@ function toAccount(row: Record<string, unknown>): AccountRow {
   };
 }
 
-function toPayment(row: Record<string, unknown>): AccountPaymentRow {
+export function toPayment(row: Record<string, unknown>): AccountPaymentRow {
   return {
     ...(row as unknown as AccountPaymentRow),
     amount_minor: num(row.amount_minor),
@@ -232,9 +235,11 @@ function toPayment(row: Record<string, unknown>): AccountPaymentRow {
   };
 }
 
+/** A ledger row without its idempotency key, which nobody is sent. */
 function toLedger(row: Record<string, unknown>): LedgerRow {
+  const { idempotency_key: _key, ...rest } = row;
   return {
-    ...(row as unknown as LedgerRow),
+    ...(rest as unknown as LedgerRow),
     amount_minor: num(row.amount_minor),
     balance_after: num(row.balance_after),
     net_minor: row.net_minor === null || row.net_minor === undefined ? null : num(row.net_minor),
@@ -242,6 +247,18 @@ function toLedger(row: Record<string, unknown>): LedgerRow {
     tax_percent: row.tax_percent === null || row.tax_percent === undefined ? null : num(row.tax_percent),
     description: asRecord(row.description),
   };
+}
+
+/**
+ * The row as the workspace reads it: without who acted, and without what a
+ * Super Admin wrote with a manual credit or debit (reason, category), which
+ * the form promises to other admins only.
+ */
+function toWorkspaceLedger(row: LedgerRow): LedgerRow {
+  const { actor_id: _actor, ...rest } = row;
+  if (row.kind === 'admin_credit' || row.kind === 'admin_debit') return { ...rest, description: {} };
+  const { approved_by: _approver, ...description } = row.description;
+  return { ...rest, description };
 }
 
 function dbError(e: { message?: string } | null | undefined, fallback: string): never {
@@ -405,13 +422,27 @@ export async function getAccountView(config: ServerConfig, workspaceId: string):
   };
 }
 
-export async function listLedger(
+/** Puts the name (and its translations) of the plan `planOf` says beside each row that has one. */
+async function namePlans(config: ServerConfig, rows: LedgerRow[], planOf: (row: LedgerRow) => string | null): Promise<void> {
+  const planIds = [...new Set(rows.map(planOf).filter((id): id is string => Boolean(id)))];
+  if (!planIds.length) return;
+  const { data: plans } = await getServiceClient(config).from('billing_plans').select('id, name, localized').in('id', planIds);
+  const byId = new Map(((plans as Record<string, unknown>[] | null) ?? []).map((p) => [String(p.id), p]));
+  for (const row of rows) {
+    const plan = byId.get(planOf(row) ?? '');
+    row.plan_name = plan ? String(plan.name ?? '') : null;
+    row.plan_localized = plan ? asRecord(plan.localized) : null;
+  }
+}
+
+/** The account's history with who acted and what they wrote: for the Super Admin only. */
+export async function listFullLedger(
   config: ServerConfig,
   workspaceId: string,
   page: { page: number; pageSize: number },
 ): Promise<{ items: LedgerRow[]; total: number; page: number; pageSize: number }> {
-  const pageSize = Math.min(Math.max(Math.trunc(page.pageSize) || 20, 1), 100);
-  const current = Math.max(Math.trunc(page.page) || 1, 1);
+  const pageSize = wholeNumberIn(page.pageSize, 20, 1, 100);
+  const current = wholeNumberIn(page.page, 1, 1, MAX_PAGE);
   const from = (current - 1) * pageSize;
   const { data, error, count } = await getServiceClient(config)
     .from('billing_account_ledger')
@@ -419,19 +450,18 @@ export async function listLedger(
     .eq('workspace_id', workspaceId)
     .order('created_at', { ascending: false })
     .range(from, from + pageSize - 1);
+  if (isPastLastRow(error)) {
+    const all = await getServiceClient(config)
+      .from('billing_account_ledger')
+      .select('id', { count: 'exact', head: true })
+      .eq('workspace_id', workspaceId);
+    if (all.error) dbError(all.error, 'ledger read failed');
+    return { items: [], total: all.count ?? 0, page: current, pageSize };
+  }
   if (error) dbError(error, 'ledger read failed');
   const items = ((data as Record<string, unknown>[] | null) ?? []).map(toLedger);
   // The plan each row paid for, by name, so the history says what it was.
-  const planIds = [...new Set(items.map((i) => i.plan_id).filter((id): id is string => Boolean(id)))];
-  if (planIds.length) {
-    const { data: plans } = await getServiceClient(config).from('billing_plans').select('id, name, localized').in('id', planIds);
-    const byId = new Map(((plans as Record<string, unknown>[] | null) ?? []).map((p) => [String(p.id), p]));
-    for (const item of items) {
-      const plan = item.plan_id ? byId.get(item.plan_id) : undefined;
-      item.plan_name = plan ? String(plan.name ?? '') : null;
-      item.plan_localized = plan ? asRecord(plan.localized) : null;
-    }
-  }
+  await namePlans(config, items, (item) => item.plan_id);
   return {
     items,
     total: count ?? 0,
@@ -440,8 +470,24 @@ export async function listLedger(
   };
 }
 
-/** One ledger row of this workspace that carries a receipt, or null. */
+/** The account's history as the workspace reads it (toWorkspaceLedger). */
+export async function listLedger(
+  config: ServerConfig,
+  workspaceId: string,
+  page: { page: number; pageSize: number },
+): Promise<{ items: LedgerRow[]; total: number; page: number; pageSize: number }> {
+  const result = await listFullLedger(config, workspaceId, page);
+  return { ...result, items: result.items.map(toWorkspaceLedger) };
+}
+
+/** One ledger row of this workspace that carries a receipt, as the workspace reads it, or null. */
 export async function getReceipt(config: ServerConfig, workspaceId: string, ledgerId: string): Promise<LedgerRow | null> {
+  const row = await getFullReceipt(config, workspaceId, ledgerId);
+  return row ? toWorkspaceLedger(row) : null;
+}
+
+/** The same row with who acted: for the Super Admin only. */
+export async function getFullReceipt(config: ServerConfig, workspaceId: string, ledgerId: string): Promise<LedgerRow | null> {
   const { data, error } = await getServiceClient(config)
     .from('billing_account_ledger')
     .select('*')
@@ -451,7 +497,11 @@ export async function getReceipt(config: ServerConfig, workspaceId: string, ledg
   if (error) dbError(error, 'receipt read failed');
   if (!data) return null;
   const row = toLedger(data as Record<string, unknown>);
-  return row.receipt_number ? row : null;
+  if (!row.receipt_number) return null;
+  // A payment made for a plan is booked as money in; the plan is what it was opened for.
+  const paidFor = row.description.plan_id;
+  await namePlans(config, [row], () => row.plan_id ?? (typeof paidFor === 'string' ? paidFor : null));
+  return row;
 }
 
 // ─── Gateway attempts ──────────────────────────────────────────────────────
@@ -665,6 +715,8 @@ export interface VerifyOutcome {
   /** A payment for a plan, renewal or upgrade: what spending it did ({ action } or { error }). */
   purpose?: string;
   purposeResult?: Record<string, unknown> | null;
+  /** With the reason NOT_PAID_YET: the gateway's page, where the payment can still be made. */
+  paymentUrl?: string;
 }
 
 /** Adds what the payment was spent on to a success, so the return page can say whether it happened. */
@@ -723,6 +775,31 @@ function acceptsAlreadyVerified(payment: AccountPaymentRow): boolean {
     && Boolean((payment.provider_ref || '').trim());
 }
 
+/**
+ * The AUTHORITY_KEYED_VERIFY gateways that need nothing but the stored
+ * reference, so the server may ask them without the customer (recheck.ts).
+ * PayPing is not one: its verify needs the payment reference that only the
+ * customer's return carries.
+ */
+export const RETURN_BY_REFERENCE_PROVIDERS: ReadonlySet<string> = new Set([...AUTHORITY_KEYED_VERIFY].filter((name) => name !== 'payping'));
+
+/**
+ * What the customer's return would carry for this payment, from its stored
+ * reference (and, for IDPay, which verifies the pair, the order id sent at
+ * checkout: the payment's id); null when the gateway cannot be asked so.
+ */
+export function returnParamsOf(payment: Pick<AccountPaymentRow, 'id' | 'provider' | 'provider_ref'>): Record<string, string> | null {
+  const ref = (payment.provider_ref || '').trim();
+  if (!ref || !RETURN_BY_REFERENCE_PROVIDERS.has(payment.provider)) return null;
+  return { [getProviderReferenceContract(payment.provider).callbackKeys[0]]: ref, order_id: payment.id };
+}
+
+/** verifyAccountPayment's reason when the gateway has seen no payment yet (the page then says so, with the way back to it). */
+export const NOT_PAID_YET = 'not_paid_yet';
+
+/** verifyAccountPayment's reason when a gateway did not answer an `onlyConfirm` question. */
+export const GATEWAY_UNREACHABLE = 'gateway_unreachable';
+
 /** Card gateways send back their own reference; Iranian gateways must echo ours exactly. */
 function isCardGateway(providerName: string): boolean {
   return !IRANIAN.has(providerName);
@@ -748,7 +825,10 @@ function isCardGateway(providerName: string): boolean {
  *     (unique per provider): one real payment settles one attempt;
  *   - a charge made on a saved card has no checkout to ask about: an upgrade
  *     charge is looked up on the card's subscription (resolveCardCharge), a
- *     renewal Paddle charged is settled by its own events only.
+ *     renewal Paddle charged is settled by its own events only;
+ *   - asked without the customer (`onlyConfirm`, recheck.ts), only a
+ *     confirmation has an effect: any other answer, or none, leaves the
+ *     payment exactly as it is.
  */
 export async function verifyAccountPayment(
   config: ServerConfig,
@@ -756,6 +836,7 @@ export async function verifyAccountPayment(
     payment: AccountPaymentRow;
     providerConfig: BillingProviderConfig;
     params: unknown;
+    onlyConfirm?: boolean;
   },
 ): Promise<VerifyOutcome> {
   const { payment } = input;
@@ -782,18 +863,27 @@ export async function verifyAccountPayment(
     if (binding.ok === false) return { status: 'failed', reason: 'REFERENCE_MISMATCH' };
   }
 
-  const result = await provider.verifyPayment(
-    input.providerConfig,
-    buildBoundVerifyParams(bindable, input.params, quotedAmountOf(payment)),
-  );
+  let result: Awaited<ReturnType<typeof provider.verifyPayment>>;
+  try {
+    result = await provider.verifyPayment(
+      input.providerConfig,
+      buildBoundVerifyParams(bindable, input.params, quotedAmountOf(payment)),
+    );
+  } catch (e) {
+    if (!input.onlyConfirm) throw e;
+    console.warn(`[billing-account] payment=${payment.id} provider=${payment.provider} not asked again now:`, e instanceof Error ? e.message : e);
+    return { status: 'pending', reason: GATEWAY_UNREACHABLE };
+  }
 
   if (!result.verified) {
+    if (input.onlyConfirm) return { status: 'pending' };
     const status = result.status || 'pending';
     if (payment.status === 'pending' && (status === 'canceled' || status === 'failed' || status === 'expired')) {
       await failAccountPayment(config, payment.id, status === 'canceled' ? 'canceled' : 'failed', `gateway_${status}`);
       return { status: 'failed', reason: `gateway_${status}` };
     }
     if (payment.status !== 'pending') return { status: 'failed', reason: payment.failure_reason || payment.status };
+    if (result.notPaidYet) return { status: 'pending', reason: NOT_PAID_YET, ...(result.paymentUrl ? { paymentUrl: result.paymentUrl } : {}) };
     return { status: 'pending' };
   }
 
@@ -834,6 +924,7 @@ export async function verifyAccountPayment(
   }
   if (confirmed === null || confirmed !== expected || currency !== payment.currency || !gatewayTxn) {
     console.error(`[billing-account] REVIEW payment=${payment.id} provider=${payment.provider} gateway ${confirmed} ${currency} ref=${gatewayTxn || '-'} != ${payment.amount_minor} ${payment.currency}`);
+    if (input.onlyConfirm) return { status: 'pending', reason: 'PAYMENT_AMOUNT_MISMATCH' };
     if (payment.status === 'pending') await failAccountPayment(config, payment.id, 'failed', 'gateway_amount_mismatch');
     return { status: 'failed', reason: 'PAYMENT_AMOUNT_MISMATCH' };
   }
@@ -901,7 +992,12 @@ export async function handleAccountPaymentWebhook(
     }
     if (!refundId || amount === null || !Number.isFinite(amount) || amount <= 0) return 'ignored';
     const { data, error } = await getServiceClient(config).rpc(call.name, call.args);
-    if (error) throw new Error(error.message || 'refund failed');
+    if (error) {
+      if (error.message?.includes('billing_refund_unsettled_payment')) {
+        console.warn(`[billing-account] refund ${refundId} payment=${payment.id} provider=${payment.provider}: the payment is ${payment.status}, not settled; not acknowledged, so the gateway sends it again`);
+      }
+      throw new Error(error.message || 'refund failed');
+    }
     const res = asRecord(data);
     // A running total already covered (an earlier total, or this one again): nothing taken.
     if (res.ignored === true) return 'ignored';
@@ -1041,21 +1137,32 @@ async function afterCardRefund(config: ServerConfig, payment: AccountPaymentRow,
   }
 }
 
-/** The account payment a provider transaction settled (refunds name the transaction, not our id). */
+/**
+ * The account payment a provider transaction is about (refunds name the
+ * transaction, not our id). `provider_payment_id` is written when a payment
+ * is confirmed. A Paddle payment's stored reference is the transaction itself,
+ * so one that is not confirmed yet is found by it: its refund is then refused
+ * (billing_refund_unsettled_payment) and delivered again, never taken for
+ * another installation's.
+ */
 export async function findAccountPaymentByProviderPayment(
   config: ServerConfig,
   providerName: string,
   providerPaymentId: string,
 ): Promise<AccountPaymentRow | null> {
   if (!providerPaymentId) return null;
-  const { data, error } = await getServiceClient(config)
-    .from('billing_account_payments')
-    .select('*')
-    .eq('provider', providerName)
-    .eq('provider_payment_id', providerPaymentId)
-    .maybeSingle();
-  if (error) dbError(error, 'payment read failed');
-  return data ? toPayment(data as Record<string, unknown>) : null;
+  const columns = CARD_EVENT_PROVIDERS.has(providerName) ? ['provider_payment_id', 'provider_ref'] : ['provider_payment_id'];
+  for (const column of columns) {
+    const { data, error } = await getServiceClient(config)
+      .from('billing_account_payments')
+      .select('*')
+      .eq('provider', providerName)
+      .eq(column, providerPaymentId)
+      .maybeSingle();
+    if (error) dbError(error, 'payment read failed');
+    if (data) return toPayment(data as Record<string, unknown>);
+  }
+  return null;
 }
 
 /** A payment the customer opened a checkout for (as opposed to a charge on a saved card). */

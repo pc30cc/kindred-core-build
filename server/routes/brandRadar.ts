@@ -31,6 +31,8 @@ import { AiBillingError } from '../services/ai-billing/errors.js';
 
 export const brandRadarRouter = Router();
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function configOf(req: Request): ServerConfig {
   return (req as Request & { serverConfig?: ServerConfig }).serverConfig as ServerConfig;
 }
@@ -161,6 +163,7 @@ brandRadarRouter.delete('/:workspaceId/topics/:topicId', requireModule('brand_ra
   const { workspaceId, topicId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
+  if (!UUID_RE.test(topicId)) return res.status(400).json({ error: 'invalid_topic_id' });
   await deleteTopic(configOf(req), workspaceId, topicId);
   res.json({ ok: true });
 });
@@ -171,7 +174,7 @@ brandRadarRouter.get('/:workspaceId/ai-visibility', requireModule('brand_radar')
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const rows = await getLatestAiChecksByTopic(configOf(req), workspaceId);
+  const rows = await getLatestAiChecksByTopic(configOf(req), workspaceId, await getSettings(configOf(req), workspaceId));
   res.json({ rows });
 });
 
@@ -218,7 +221,8 @@ brandRadarRouter.get('/:workspaceId/web-visibility', requireModule('brand_radar'
   const { workspaceId } = req.params;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
   if (!auth) return;
-  const [rows, available] = await Promise.all([getLatestWebChecks(configOf(req), workspaceId), isWebVisibilityAvailable(configOf(req))]);
+  const settings = await getSettings(configOf(req), workspaceId);
+  const [rows, available] = await Promise.all([getLatestWebChecks(configOf(req), workspaceId, settings), isWebVisibilityAvailable(configOf(req))]);
   res.json({ available, rows });
 });
 

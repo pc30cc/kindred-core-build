@@ -89,12 +89,22 @@ export function recordingErrorMessage(t: TFn, error: unknown): string {
     'recording_not_active',
     'recording_finalizing',
     'recording_disabled',
+    'call_permission_denied',
   ];
   // Longest-first so `recording_disabled` never shadows a more specific code.
   for (const code of codes) {
     if (raw.includes(code)) return t(`callCenter.rec.errors.${code}` as TranslationKey);
   }
   return t('callCenter.rec.errors.generic');
+}
+
+/**
+ * Why answering, declining or ending a call was refused, or a change of the
+ * operator's own availability: a sentence, never the server's code.
+ */
+export function callActionErrorMessage(t: TFn, error: unknown): string {
+  const code = (error as { code?: unknown } | null | undefined)?.code;
+  return lookup(t, 'callCenter.callErrors', typeof code === 'string' ? code : null) ?? t('callCenter.callErrors.generic');
 }
 
 /** Media-console error codes → operator-readable sentence. */
@@ -107,6 +117,15 @@ export function consoleErrorMessage(t: TFn, code: string | null | undefined): st
 /** `composite` / `individual` / `audio_only` → localized recording type. */
 export function recordingTypeLabel(t: TFn, type: string | null | undefined): string {
   return resolve(t, 'callCenter.recordingTypes', type, 'callCenter.recordingTypes.unknown');
+}
+
+/**
+ * A recording with a picture. The panel records every call as `composite`,
+ * so the call says it: a voice call's recording is sound only.
+ */
+export function isVideoRecording(recordingType: string | null, callType: string | null | undefined): boolean {
+  if (callType) return callType === 'video' && recordingType !== 'audio_only';
+  return recordingType === 'composite' || recordingType === 'individual';
 }
 
 /** `pending` / `in_progress` / … → localized callback status. */

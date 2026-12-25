@@ -5,13 +5,18 @@
  *     addresses, In-Reply-To / References, attachment filename) can inject a
  *     header line or a MIME part;
  *   - inbound: decoded RFC 2047 words cannot smuggle CR/LF into a subject;
+ *   - inbound: a file or picture without a filename is an attachment too;
+ *   - inbound: Gmail's HTML-escaped snippets are plain text once read, for
+ *     the thread list and for a thread, and no client decodes them again;
  *   - sync checkpoint: never advances past a message that failed to land,
  *     unless the job is on its final attempt (bounded blocking).
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   buildGmailAuthUrl,
   buildRawGmailMessage,
+  createGmailAdapter,
   encodeHeaderWord,
   mimeFilenameParams,
   parseGmailMessage,
@@ -107,6 +112,65 @@ describe('Gmail inbound subject decoding', () => {
   });
 });
 
+describe('Gmail inbound attachments', () => {
+  const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64url');
+  const parse = (parts: Array<Record<string, unknown>>) =>
+    parseGmailMessage({ id: '1', threadId: 't', payload: { mimeType: 'multipart/mixed', parts } });
+
+  it('lists a part Gmail keeps apart even when it has no filename, named after its type', () => {
+    const parsed = parse([
+      {
+        partId: '0', mimeType: 'multipart/related', parts: [
+          { partId: '0.0', mimeType: 'text/html', filename: '', body: { size: 30, data: b64('<img src="cid:logo@x">') } },
+          { partId: '0.1', mimeType: 'image/png', filename: '', headers: [{ name: 'Content-ID', value: '<logo@x>' }], body: { size: 10, attachmentId: 'a1' } },
+        ],
+      },
+      { partId: '1', mimeType: 'application/pdf', filename: '', body: { size: 20, attachmentId: 'a2' } },
+      { partId: '2', mimeType: 'message/rfc822', filename: '', body: { size: 30, attachmentId: 'a3' }, parts: [{ partId: '2.0', mimeType: 'text/plain', body: { data: b64('inner') } }] },
+      { partId: '3', mimeType: 'image/jpeg', filename: '', body: { size: 40, attachmentId: 'a4' } },
+      { partId: '4', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', filename: '', body: { size: 50, attachmentId: 'a5' } },
+      { partId: '5', mimeType: 'application/pdf', filename: 'offer.pdf', body: { size: 60, attachmentId: 'a6' } },
+    ]);
+    expect(parsed.attachments.map((a) => [a.partId, a.filename, a.contentId])).toEqual([
+      ['0.1', 'image.png', 'logo@x'],
+      ['1', 'attachment.pdf', null],
+      ['2', 'message.eml', null],
+      ['3', 'image.jpg', null],
+      ['4', 'attachment', null],
+      ['5', 'offer.pdf', null],
+    ]);
+    expect(parsed.htmlBody).toBe('<img src="cid:logo@x">');
+    expect(parsed.textBody).toBeNull();
+  });
+
+  it('keeps the mail\'s own text out of the attachments', () => {
+    const parsed = parse([
+      { partId: '0', mimeType: 'text/plain', filename: '', body: { size: 5, data: b64('Hello'), attachmentId: 'b1' } },
+      { partId: '1', mimeType: 'text/plain', filename: 'notes.txt', body: { size: 9, attachmentId: 'b2' } },
+    ]);
+    expect(parsed.textBody).toBe('Hello');
+    expect(parsed.attachments.map((a) => a.filename)).toEqual(['notes.txt']);
+  });
+});
+
+describe('Gmail snippets', () => {
+  const escaped = 'We&#39;re open &quot;24&#x2F;7&quot; &lt;b&gt; R&amp;D &amp;lt; &nope; &#0; &#xFFFFFFF; سلام';
+  const plain = 'We\'re open "24/7" <b> R&D &lt; &nope; &#0; &#xFFFFFFF; سلام';
+
+  it('are plain text, decoded once, in a thread and in the list', async () => {
+    expect(parseGmailMessage({ id: 'm', threadId: 't', snippet: escaped, payload: {} }).snippet).toBe(plain);
+    const fetchImpl = (async () => new Response(JSON.stringify({ threads: [{ id: 't1', snippet: escaped }, { id: 't2' }] }), { status: 200 })) as typeof fetch;
+    const gmail = createGmailAdapter({ clientId: 'c', clientSecret: 's', redirectUri: 'https://x/cb' }, { fetchImpl });
+    expect((await gmail.listThreads('token')).threads.map((t) => t.snippet)).toEqual([plain, null]);
+  });
+
+  it('are drawn by the web as they come', () => {
+    const page = readFileSync('src/pages/app/email/EmailInboxPage.tsx', 'utf8');
+    expect(page).toContain('{thread.lastMessageSnippet}</div>');
+    expect(page).not.toContain('decodeEntities');
+  });
+});
+
 describe('Gmail history checkpoint', () => {
   it('advances only when every message landed', () => {
     expect(gmailCheckpointDecision({ failedCount: 0, attemptCount: 1, maxAttempts: 8 })).toBe('advance');
@@ -125,8 +189,7 @@ describe('Gmail history checkpoint', () => {
     expect(isGmailMessageGone(new Error('Gmail 404'))).toBe(false);
   });
 
-  it('is no longer used: the worker imports no Gmail content (docs/EMAIL_INBOX_ARCHITECTURE.md)', async () => {
-    const { readFileSync } = await import('node:fs');
+  it('is no longer used: the worker imports no Gmail content (docs/EMAIL_INBOX_ARCHITECTURE.md)', () => {
     const worker = readFileSync('worker/channels/index.ts', 'utf8');
     expect(worker).not.toContain('/internal/channels/gmail/upsert-thread-message');
     expect(worker).not.toContain('/internal/channels/gmail/attachment-ingest');

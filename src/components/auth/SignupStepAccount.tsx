@@ -1,4 +1,4 @@
-import { toLatinKeyboard } from '@/lib/latinKeyboard';
+import { canonicalPassword, toLatinKeyboard } from '@/lib/latinKeyboard';
 import { useState, useMemo } from 'react';
 import { useTranslation } from '@/i18n';
 import { Label } from '@/components/ui/label';
@@ -6,10 +6,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Button } from '@/components/ui/button';
 import { Eye, EyeOff, Loader2, ArrowRight, ShieldCheck, User, Mail, Lock, Check, AlertCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isSignupEmail } from '@/lib/signupEmail';
 
 function getPasswordStrength(pw: string): { score: number; label: string; color: string } {
-  let score = 0;
-  if (pw.length >= 6) score++;
+  // Shorter than the server takes (8) is never more than weak.
+  if (pw.length < 8) return { score: 1, label: 'weak', color: 'bg-destructive' };
+  let score = 1;
   if (pw.length >= 10) score++;
   if (/[A-Z]/.test(pw)) score++;
   if (/[0-9]/.test(pw)) score++;
@@ -19,8 +21,6 @@ function getPasswordStrength(pw: string): { score: number; label: string; color:
   if (score <= 3) return { score: 3, label: 'good', color: 'bg-blue-500' };
   return { score: 4, label: 'strong', color: 'bg-green-500' };
 }
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface SignupStepAccountProps {
   firstName: string;
@@ -48,7 +48,7 @@ export default function SignupStepAccount({
   const [focused, setFocused] = useState<string | null>(null);
   const [emailTouched, setEmailTouched] = useState(false);
   const pwStrength = useMemo(() => (password ? getPasswordStrength(password) : null), [password]);
-  const emailValid = useMemo(() => EMAIL_RE.test(email.trim()), [email]);
+  const emailValid = useMemo(() => isSignupEmail(email), [email]);
   const showEmailError = emailTouched && email.length > 0 && !emailValid;
 
   const strengthLabels: Record<string, string> = {
@@ -219,7 +219,7 @@ export default function SignupStepAccount({
               type="button"
               onClick={() => setShowPassword(!showPassword)}
               className="text-muted-foreground hover:text-foreground transition-colors p-1 -mr-1"
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
               tabIndex={-1}
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -231,7 +231,7 @@ export default function SignupStepAccount({
               type={showPassword ? 'text' : 'password'}
               placeholder={t('auth.passwordPlaceholder')}
               value={password}
-              onChange={(e) => setPassword(toLatinKeyboard(e.target.value))}
+              onChange={(e) => setPassword(canonicalPassword(e.target.value))}
               onFocus={() => setFocused('password')}
               onBlur={() => setFocused(null)}
               dir="ltr"

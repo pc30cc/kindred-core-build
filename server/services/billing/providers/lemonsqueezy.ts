@@ -1,7 +1,7 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import crypto from 'crypto';
 import { minorFromProvider, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { isSettingOn, missingSettings, providerFetch, settingText } from './providerHttp.js';
+import { isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 
 /**
  * A Lemon Squeezy store sells in ONE currency (set when the store is created)
@@ -77,7 +77,7 @@ function readLemonSqueezyCheckout(body: unknown): { id: string; url: string } | 
   return { id, url };
 }
 
-async function lsApi(config: BillingProviderConfig, path: string, method = 'GET', body?: unknown) {
+async function lsApi(config: BillingProviderConfig, path: string, method = 'GET', body?: unknown): Promise<unknown> {
   const res = await providerFetch('Lemon Squeezy', `https://api.lemonsqueezy.com/v1${path}`, {
     method,
     headers: {
@@ -87,7 +87,10 @@ async function lsApi(config: BillingProviderConfig, path: string, method = 'GET'
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  return res.json();
+  const data = await readProviderJson('Lemon Squeezy', res, `${method} ${path}`);
+  // An error status whose body names no error is still an error.
+  if (!res.ok && readLemonSqueezyError(data) === null) throw new Error(`Lemon Squeezy gateway unreachable: ${method} ${path} failed (HTTP ${res.status})`);
+  return data;
 }
 
 // --- Webhook signature verification -------------------------------------

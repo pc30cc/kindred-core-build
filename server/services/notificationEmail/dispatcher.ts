@@ -34,7 +34,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { sendEmail } from '../email/index.js';
+import { sendEmail, type SendResult } from '../email/index.js';
 import { localNumber } from '../email/layout.js';
 import { emailRetryDelayMs } from '../email/outbox.js';
 import { readEmailProviderConfig } from '../email/providerConfigStore.js';
@@ -50,8 +50,9 @@ import { NOTIFICATION_EMAILS, isNotificationEmailType, type NotificationEmailDef
 import { escapeHtml, notificationFooter, unsubscribeBaseUrl, unsubscribeUrl } from './unsubscribe.js';
 import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
-import { operatorLocaleFrom, operatorMailLocale, type OperatorLocale } from '../operatorLocale.js';
+import { operatorLocaleFrom, operatorMailLocale, personLocale, type OperatorLocale } from '../operatorLocale.js';
 import { resolveWorkspaceAppUrl } from '../auth-email.js';
+import { isAccountBlocked } from '../auth/blockedAccounts.js';
 import { canUseInbox } from '../../../shared/chatRoles.js';
 import { keptRowsFrom, transcriptRow } from '../transcriptEmailRows.js';
 
@@ -243,35 +244,7 @@ async function deliver(
     }
   }
 
-  // The job's language (a transcript is rendered in it), else the
-  // operator's own when the panel offers it, else the platform's: never
-  // English by default on a Persian platform (operatorLocale.ts). Then the
-  // language the template is sent in (operatorMailLocale: the visitors'
-  // languages, Iran Persian only), which every value below is written in:
-  // an English operator on a WebYar panel opened to English still gets the
-  // Persian template, with Persian digits, words and footer in it.
-  const locale = await operatorMailLocale(config, await operatorLocaleFrom(config, job.locale || recipient.locale));
-  const { templateData, htmlData } = templateValues(job.payload, recipient.name || recipient.email, locale);
-
-  const unsubscribe = unsubscribeUrl(ctx.linkBase, job.user_id, type);
-  const settingsPage = unsubscribe ? null : await resolveWorkspaceAppUrl(config, job.workspace_id, '/settings/notifications').catch(() => null);
-  const footer = notificationFooter(locale, type, { unsubscribe, settings: settingsPage });
-
-  const send = await sendEmail(config, {
-    // Platform mail (an announcement, a recipient with no workspace) goes
-    // as platform mail: never in a workspace's email log it does not
-    // belong to.
-    workspaceId: job.workspace_id ?? null,
-    to: recipient.email,
-    templateSlug: definition.slug,
-    templateData,
-    htmlData,
-    locale,
-    category: definition.category,
-    providerConfigKey: ctx.providerConfigKey,
-    ...(unsubscribe ? { listUnsubscribe: { url: unsubscribe } } : {}),
-    footer,
-  });
+  const send = await mailNotification(config, job, type, recipient, ctx);
 
   const attempts = job.attempts + 1;
   if (send.success) {
@@ -286,6 +259,68 @@ async function deliver(
     return { kind: 'failed' };
   }
   return retryOrFail(config, job, attempts, error);
+}
+
+/** Writes one notification email to `recipient` and hands it to the provider. */
+async function mailNotification(
+  config: ServerConfig,
+  job: Pick<JobRow, 'user_id' | 'workspace_id' | 'payload' | 'locale'>,
+  type: NotificationEmailType,
+  recipient: Recipient,
+  ctx: Pick<PassContext, 'providerConfigKey' | 'linkBase'>,
+): Promise<SendResult> {
+  const definition = NOTIFICATION_EMAILS[type];
+  // The job's language (a transcript is rendered in it), else the
+  // operator's own when the panel offers it, else the platform's: never
+  // English by default on a Persian platform (operatorLocale.ts). Then the
+  // language the template is sent in (operatorMailLocale: the visitors'
+  // languages, Iran Persian only), which every value below is written in:
+  // an English operator on a WebYar panel opened to English still gets the
+  // Persian template, with Persian digits, words and footer in it.
+  const locale = await operatorMailLocale(config, await operatorLocaleFrom(config, job.locale || recipient.locale));
+  const { templateData, htmlData } = templateValues(job.payload, recipient.name || recipient.email, locale);
+
+  const unsubscribe = unsubscribeUrl(ctx.linkBase, job.user_id, type);
+  const settingsPage = unsubscribe ? null : await resolveWorkspaceAppUrl(config, job.workspace_id, '/settings/notifications').catch(() => null);
+  const footer = notificationFooter(locale, type, { unsubscribe, settings: settingsPage });
+
+  return sendEmail(config, {
+    // Platform mail (an announcement, a recipient with no workspace) goes
+    // as platform mail: never in a workspace's email log it does not
+    // belong to.
+    workspaceId: job.workspace_id ?? null,
+    to: recipient.email,
+    templateSlug: definition.slug,
+    templateData,
+    htmlData,
+    locale,
+    category: definition.category,
+    providerConfigKey: ctx.providerConfigKey,
+    ...(unsubscribe ? { listUnsubscribe: { url: unsubscribe } } : {}),
+    footer,
+  });
+}
+
+/**
+ * An announcement as its operators will get it, to the Super Admin who is
+ * writing it and nobody else: nothing is queued or written down. Null when
+ * that account has no address.
+ */
+export async function sendAnnouncementTest(
+  config: ServerConfig,
+  userId: string,
+  announcement: { title: string; body: string },
+): Promise<{ to: string; result: SendResult } | null> {
+  const recipient = await resolveRecipient(config, userId);
+  if (!recipient?.email) return null;
+  const result = await mailNotification(
+    config,
+    { user_id: userId, workspace_id: null, payload: { ...announcement }, locale: null },
+    'product_updates',
+    recipient,
+    { providerConfigKey: await operatorNoticeProviderKey(config), linkBase: await unsubscribeBaseUrl(config) },
+  );
+  return { to: recipient.email, result };
 }
 
 /** The transcript's own words, in the reader's language. */
@@ -516,7 +551,8 @@ export async function purgeFinishedJobs(config: ServerConfig, now: Date = new Da
 }
 
 /**
- * Why this person may not get this mail now, or null when they may.
+ * Why this person may not get this mail now, or null when they may. Never to
+ * an account the platform blocked.
  *
  * About a workspace: only while an active (not suspended) member of it,
  * still in the type's audience (an invoice notice to an owner or admin, a
@@ -530,6 +566,7 @@ async function memberStanding(
   workspaceId: string | null,
   definition: NotificationEmailDefinition,
 ): Promise<string | null> {
+  if (await isAccountBlocked(config, userId)) return 'account blocked';
   const { data, error } = await sb(config)
     .from('workspace_members')
     .select('workspace_id, role, suspended_at')
@@ -566,13 +603,13 @@ interface Recipient {
 async function resolveRecipient(config: ServerConfig, userId: string): Promise<Recipient | null> {
   const { data, error } = await sb(config)
     .from('profiles')
-    .select('email, full_name, preferred_locale')
+    .select('email, full_name, preferred_locale, signup_locale')
     .eq('id', userId)
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
-  const row = data as { email: string | null; full_name: string | null; preferred_locale: string | null };
-  return { email: row.email, name: row.full_name, locale: row.preferred_locale };
+  const row = data as { email: string | null; full_name: string | null; preferred_locale: string | null; signup_locale: string | null };
+  return { email: row.email, name: row.full_name, locale: await personLocale(config, row) };
 }
 
 /**

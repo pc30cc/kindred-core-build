@@ -278,7 +278,7 @@ describe('a bot', () => {
     telegramApi();
     void ask('telegram', 'connect', { bot_token: TOKEN });
     await until(() => stackDb.rows('channel_jobs').length === 1);
-    stackDb.rows('channel_jobs')[0].status = 'failed';
+    Object.assign(stackDb.rows('channel_jobs')[0], { status: 'failed', updated_at: new Date(Date.now() - 60_000).toISOString() });
     operations('connect')[0].created_at = new Date(Date.now() - 60_000).toISOString();
 
     expect((await connectBot(ROTATED)).status).toBe(200);
@@ -296,7 +296,7 @@ describe('a bot', () => {
     };
     /** Its job ended without a word, a while ago. */
     const abandon = (operation: Row) => {
-      for (const job of stackDb.rows('channel_jobs')) job.status = 'failed';
+      for (const job of stackDb.rows('channel_jobs')) Object.assign(job, { status: 'failed', updated_at: new Date(Date.now() - 60_000).toISOString() });
       operation.created_at = new Date(Date.now() - 60_000).toISOString();
     };
     const answerOf = async (operation: Row) =>
@@ -340,7 +340,10 @@ describe('a bot', () => {
 
 /** Its job ended without a word, long enough ago. */
 function abandon(operation: Row, minutes = 1): void {
-  for (const job of stackDb.rows('channel_jobs')) if (job.status !== 'succeeded') job.status = 'failed';
+  for (const job of stackDb.rows('channel_jobs')) {
+    if (job.status !== 'succeeded') job.status = 'failed';
+    job.updated_at = new Date(Date.now() - minutes * 60_000).toISOString();
+  }
   operation.created_at = new Date(Date.now() - minutes * 60_000).toISOString();
 }
 
@@ -589,7 +592,8 @@ describe('the list of commands of a bot', () => {
     await until(() => operations('profile_sync').length === 1);
     expect((await drive(ask('telegram', 'profile', { name: 'Acme support' }))).status).toBe(200);
     expect(telegram.calls.find(({ url }) => url.pathname.endsWith('/setMyName'))?.body).toMatchObject({ name: 'Acme support' });
-    expect(sent(telegram)).toHaveLength(1);
+    // The branding publishes the saved list beside it: the same one.
+    expect(new Set(sent(telegram)).size).toBe(1);
   });
 
   it('and an emptied description is emptied there too', async () => {
@@ -844,13 +848,13 @@ describe('an Instagram account', () => {
       expect((await internal('operation-result', { operation_id: (data as Row).id, status: 'succeeded', result })).status).toBe(200);
       return stackDb.rows('contacts')[0];
     };
-    // Not with the next message either: in an hour. So is a customer Instagram said nothing of.
+    // Not with the next message either: after a while. So is a customer Instagram said nothing of.
     for (const said of [{}, { name: null, username: null }]) {
       await db.from('contacts').update({ metadata: { channel_user_id: '900', channel_first_name: null } }).eq('id', 'c-1');
       const before = await answer({ no_photo: true, ...said });
       expect(before.name).toBeNull();
-      const askedAgainIn = Date.parse(String((before.metadata as Row).channel_profile_at)) + 7 * 24 * 60 * 60_000 - Date.now();
-      expect(Math.abs(askedAgainIn - 60 * 60_000)).toBeLessThan(60_000);
+      expect(before.metadata).not.toHaveProperty('channel_profile_at');
+      expect(Date.now() - Date.parse(String((before.metadata as Row).channel_profile_failed_at))).toBeLessThan(60_000);
     }
     expect(await answer({ no_photo: true, name: 'Sara', username: 'sara.k' })).toMatchObject({
       name: 'Sara', metadata: { channel_username: 'sara.k', channel_profile_at: expect.any(String) },

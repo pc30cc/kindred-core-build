@@ -148,6 +148,9 @@ export async function attachWorkspaceListFaces(
 ): Promise<Row[]> {
   try {
     if (rows.length === 0) return rows;
+    const { data: states } = await sb.from('workspaces').select('id, status').in('id', rows.map((r) => String(r.id ?? '')).filter(Boolean));
+    const statusOf = new Map(((states ?? []) as Row[]).map((r) => [String(r.id), r.status]));
+    for (const row of rows) row.status = statusOf.get(String(row.id)) ?? null;
     const resolver = createStorageUrlResolver(config);
     const logos = await workspaceLogoMap(resolver, sb, rows.map((r) => String(r.id ?? '')).filter(Boolean));
     const owners = await userCardMap(resolver, sb, [...new Set(rows.map((r) => String(r.owner_id ?? '')).filter(Boolean))]);

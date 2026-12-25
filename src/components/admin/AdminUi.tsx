@@ -22,7 +22,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { WorkspaceMark } from '@/components/ui/workspace-mark';
-import { Copy } from 'lucide-react';
+import { Copy, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 
@@ -41,7 +41,8 @@ export function SummaryCard({
   label: string;
   icon: ElementType;
   tone: Tone;
-  value: number | undefined;
+  /** `null`: it could not be read, which is no zero. */
+  value: number | null | undefined;
   share: number | null;
   selected: boolean;
   onSelect: () => void;
@@ -69,7 +70,7 @@ export function SummaryCard({
       <div className="flex items-end justify-between gap-2">
         {value === undefined
           ? <Skeleton className="h-7 w-16" />
-          : <span className="text-2xl font-bold tabular-nums tracking-tight">{value.toLocaleString()}</span>}
+          : <span className="text-2xl font-bold tabular-nums tracking-tight">{value === null ? '—' : value.toLocaleString()}</span>}
         {pct != null && <span className="text-xs font-medium tabular-nums text-muted-foreground">{pct}%</span>}
       </div>
       <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
@@ -207,12 +208,16 @@ export function PlanFigure({ label, value }: { label: string; value: ReactNode }
 }
 
 export function ConfirmDialog({
-  open, onOpenChange, title, description, destructive, onConfirm,
+  open, onOpenChange, title, description, warnings = [], checking = false, destructive, onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
+  /** What is missing or would go wrong, each on its own line under the description. */
+  warnings?: string[];
+  /** Whether there is something to warn of is still being read: the answer waits for it. */
+  checking?: boolean;
   destructive?: boolean;
   onConfirm: () => void;
 }) {
@@ -224,12 +229,19 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {warnings.length > 0 && (
+          <ul className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+            {warnings.map((warning) => <li key={warning}>{warning}</li>)}
+          </ul>
+        )}
         <AlertDialogFooter className={dir === 'rtl' ? 'sm:flex-row-reverse sm:justify-start' : undefined}>
           <AlertDialogCancel>{t('admin.users.cancelAction')}</AlertDialogCancel>
           <AlertDialogAction
             onClick={onConfirm}
+            disabled={checking}
             className={destructive ? 'bg-destructive text-destructive-foreground hover:bg-destructive/90' : undefined}
           >
+            {checking && <Loader2 className="me-2 h-4 w-4 animate-spin" />}
             {t('admin.users.confirmAction')}
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -324,7 +336,7 @@ export function AdminPanel({
   /** Content runs edge to edge (a table, a list). */
   flush?: boolean;
   className?: string;
-  children: ReactNode;
+  children?: ReactNode;
   testId?: string;
 }) {
   return (

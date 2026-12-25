@@ -10,19 +10,23 @@ import { useIsMobile } from '@/hooks/use-mobile';
 import { useI18n } from '@/i18n';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { WorkspaceNotFound } from '@/features/workspace/WorkspaceNotFound';
+import { WorkspaceAccessNotice } from '@/features/workspace/WorkspaceAccessNotice';
+import { useWorkspaceAccess } from '@/hooks/useWorkspaceAccess';
 import { WorkspaceRedirect } from '@/features/workspace/WorkspaceRedirect';
 import { useAuth } from '@/features/auth/AuthContext';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { Locale } from '@/i18n/config';
 import { SUPPORTED_LOCALES, LOCALE_CONFIG } from '@/i18n/config';
 import { AlertTriangle, CheckCircle2, Loader2, MailCheck, X } from 'lucide-react';
-import { resendMyVerificationEmail, ResendVerificationError } from '@/lib/api';
+import { resendWait, resendWaitText } from '@/features/auth/resendVerification';
+import { resendMyVerificationEmail } from '@/lib/api';
 import { toast } from '@/lib/toast';
 import { useState, useEffect } from 'react';
 import DegradedModeBanner from '@/components/realtime/DegradedModeBanner';
 import { LockedDataBanner } from '@/components/layout/LockedDataBanner';
 import { SeatLockGate } from '@/components/members/SeatLocked';
 import { OperatorCallProvider } from '@/features/calls/OperatorCallContext';
+import { DeskCallProvider } from '@/features/calls/DeskCallContext';
 import { FloatingOperatorCallWindow } from '@/features/calls/FloatingOperatorCallWindow';
 import { OnboardingHost } from '@/features/onboarding/OnboardingHost';
 import { TeamCallProvider } from '@/features/teamCalls/TeamCallContext';
@@ -32,6 +36,7 @@ import { useOperatorInboxAlerts } from '@/features/notifications/useOperatorInbo
 import { fetchSignupPolicy } from '@/lib/emailOtp';
 import { EmailOtpDialog } from '@/components/auth/EmailOtpDialog';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ToastsBelow } from '@/components/ui/toast-place';
 import { PhoneVerificationFlow } from '@/features/phone-verification/PhoneVerificationFlow';
 import { useEdition } from '@/hooks/useEdition';
 import { usePhoneVerificationStatus } from '@/features/phone-verification/hooks';
@@ -122,11 +127,10 @@ function EmailVerificationBar() {
         description: t('auth.resendCheckInbox').replace('{email}', result.email || user?.email || ''),
       });
     } catch (err) {
-      if (err instanceof ResendVerificationError && err.code === 'too_many_requests') {
-        startCooldown((err.retryAfterSeconds || 60) * 1000);
-        toast.warning(
-          t('auth.resendCooldownSeconds').replace('{seconds}', String(err.retryAfterSeconds || 60)),
-        );
+      const wait = resendWait(err);
+      if (wait !== null) {
+        startCooldown(wait * 1000);
+        toast.warning(resendWaitText(t, wait));
       } else {
         toast.error(t('auth.resendFailed'));
       }
@@ -143,13 +147,10 @@ function EmailVerificationBar() {
 
   if (hiddenMs > 0) return null;
 
-  const cooldownSeconds = Math.ceil(cooldownMs / 1000);
   const buttonLabel = sending
     ? t('auth.resendSending')
     : isCoolingDown
-      ? cooldownSeconds >= 60
-        ? t('auth.resendCooldown').replace('{minutes}', String(Math.ceil(cooldownSeconds / 60)))
-        : t('auth.resendCooldownSeconds').replace('{seconds}', String(cooldownSeconds))
+      ? resendWaitText(t, Math.ceil(cooldownMs / 1000))
       : t('auth.resendEmail');
 
   return (
@@ -200,7 +201,7 @@ function EmailVerificationBar() {
 
         <button
           onClick={dismiss}
-          aria-label="dismiss"
+          aria-label={t('common.close')}
           data-notice-dismiss
           className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground"
         >
@@ -267,7 +268,6 @@ function PhoneVerificationBar() {
             <DialogDescription>{t('phoneVerification.accountDialogBody')}</DialogDescription>
           </DialogHeader>
           <PhoneVerificationFlow
-            key={data.activeChallengeId ?? 'new'}
             context={ctx}
             initialPhoneMasked={data.phoneMasked ?? null}
             initialResendAfterSeconds={data.resendAfterSeconds ?? 0}
@@ -285,11 +285,18 @@ function PhoneVerificationBar() {
   );
 }
 
+/** The Live Desk's call goes on whatever the shell shows: another page, another workspace, its skeleton. */
 export function AppLayout() {
+  return <DeskCallProvider><AppShell /></DeskCallProvider>;
+}
+
+function AppShell() {
   const { t, dir } = useI18n();
   const { user } = useAuth();
-  const { workspace, notFound, isLoading } = useActiveWorkspace();
+  const { workspace, workspaces, notFound, isLoading } = useActiveWorkspace();
   const { slug: routeSlug } = useParams<{ slug: string }>();
+  // Suspended here, or no member any more: said in place of the page.
+  const access = useWorkspaceAccess({ workspace, workspaces, notFound, slug: routeSlug });
   // Boot gate: user + workspace + plan only. See useAppShellReady.
   const shellReady = useAppShellReady(workspace?.id, isLoading);
   // The panel theme the Super Admin chose (or this tab is previewing), with
@@ -335,6 +342,16 @@ export function AppLayout() {
     window.addEventListener('pointermove', onMove, { passive: true });
     return () => window.removeEventListener('pointermove', onMove);
   }, []);
+
+  if (access.lost) {
+    return (
+      <WorkspaceAccessNotice
+        lost={access.lost}
+        name={access.name}
+        others={workspaces.filter((w) => w.id !== workspace?.id)}
+      />
+    );
+  }
 
   if (!isLoading && notFound) {
     // `/app/<page>` (OAuth callbacks, payment returns) outranks `/app/*` as
@@ -423,6 +440,7 @@ export function AppLayout() {
         )}
         <div data-shell="frame" className="flex flex-1 flex-col overflow-hidden">
           <AppTopBar />
+          <ToastsBelow />
           <DegradedModeBanner />
           {/* Data the plan's limits lock (phase 4): owner and admins only. */}
           <LockedDataBanner workspaceId={workspace?.id} />

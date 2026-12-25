@@ -14,15 +14,9 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { normalizePath, getSessionCount, readCapped, type DateRange } from './reportService.js';
-
-const ROW_CAP = 20_000;
-
-function rangeToTimestamps(range: DateRange): { startIso: string; endIso: string } {
-  const start = new Date(`${range.startDate}T00:00:00.000Z`);
-  const end = new Date(`${range.endDate}T23:59:59.999Z`);
-  return { startIso: start.toISOString(), endIso: end.toISOString() };
-}
+import { normalizeDomain } from '../../utils/domain.js';
+import { normalizePath, getSessionCount, readLatest, sincePartReadByAll } from './reportService.js';
+import { analyticsTimeZone, rangeBounds, type DateRange } from './days.js';
 
 // ─── Ingestion ──────────────────────────────────────────────────────────
 
@@ -83,25 +77,25 @@ interface EventRow {
   event_name: string;
   properties: Record<string, unknown>;
   created_at: string;
+  /** When the session it fired in began. */
+  visitor_session: { started_at: string | null } | null;
 }
 
 async function loadEvents(config: ServerConfig, workspaceId: string, range: DateRange, eventName?: string): Promise<{ events: EventRow[]; truncated: boolean }> {
   const sb = getServiceClient(config);
-  const { startIso, endIso } = rangeToTimestamps(range);
-  // Paged up to ROW_CAP (+1 to know it was hit): the data layer caps a single
-  // read at DATABASE_MAX_ROWS (1000).
-  const { rows, truncated, error } = await readCapped<EventRow & { id: string }>((from, to) => {
+  const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
+  const { rows, truncated, error } = await readLatest<EventRow & { id: string }>((from, to) => {
     let query = sb.from('web_analytics_events')
-      .select('id, visitor_session_id, event_name, properties, created_at')
+      .select<string, EventRow & { id: string }>('id, visitor_session_id, event_name, properties, created_at, visitor_session:visitor_sessions(started_at)')
       .eq('workspace_id', workspaceId)
       .gte('created_at', startIso)
       .lte('created_at', endIso);
     if (eventName) query = query.eq('event_name', eventName);
     return query
-      .order('created_at', { ascending: true })
-      .order('id', { ascending: true })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
       .range(from, to);
-  }, ROW_CAP);
+  });
   if (error) throw new Error(`web_analytics_events_query_failed: ${error.message}`);
   return { events: rows, truncated };
 }
@@ -110,20 +104,28 @@ export interface TrackedEventRow {
   eventName: string;
   count: number;
   uniqueSessions: number;
-  /** Fraction (0-1) of the range's sessions in which this event fired at least once. */
+  /**
+   * Fraction (0-1) of the range's sessions in which this event fired at least
+   * once. A session that began before the range (or before the part of it that
+   * was read) is not one of them, also when the event fired in it.
+   */
   conversionRate: number;
 }
 
 export async function getTrackedEvents(config: ServerConfig, workspaceId: string, range: DateRange): Promise<{ rows: TrackedEventRow[]; truncated: boolean }> {
-  const [{ events, truncated }, totalSessions] = await Promise.all([
-    loadEvents(config, workspaceId, range),
-    getSessionCount(config, workspaceId, range),
-  ]);
-  const byName = new Map<string, { count: number; sessions: Set<string> }>();
+  const { events, truncated } = await loadEvents(config, workspaceId, range);
+  const since = truncated && events[0] ? events[0].created_at : rangeBounds(range, await analyticsTimeZone(config)).startIso;
+  const totalSessions = await getSessionCount(config, workspaceId, range, since);
+  const sinceMs = new Date(since).getTime();
+  const byName = new Map<string, { count: number; sessions: Set<string>; begunSince: Set<string> }>();
   for (const e of events) {
-    const bucket = byName.get(e.event_name) || { count: 0, sessions: new Set<string>() };
+    const bucket = byName.get(e.event_name) || { count: 0, sessions: new Set<string>(), begunSince: new Set<string>() };
     bucket.count += 1;
-    if (e.visitor_session_id) bucket.sessions.add(e.visitor_session_id);
+    if (e.visitor_session_id) {
+      bucket.sessions.add(e.visitor_session_id);
+      const began = e.visitor_session?.started_at;
+      if (began && new Date(began).getTime() >= sinceMs) bucket.begunSince.add(e.visitor_session_id);
+    }
     byName.set(e.event_name, bucket);
   }
   const rows = Array.from(byName.entries())
@@ -131,7 +133,7 @@ export async function getTrackedEvents(config: ServerConfig, workspaceId: string
       eventName,
       count: v.count,
       uniqueSessions: v.sessions.size,
-      conversionRate: totalSessions > 0 ? v.sessions.size / totalSessions : 0,
+      conversionRate: totalSessions > 0 ? v.begunSince.size / totalSessions : 0,
     }))
     .sort((a, b) => b.count - a.count);
   return { rows, truncated };
@@ -193,11 +195,44 @@ function isValidStep(s: unknown): s is FunnelStep {
 }
 
 export class FunnelValidationError extends Error {
-  reason: 'invalid_steps' | 'invalid_name' | 'limit_reached' | 'not_found';
+  reason: 'invalid_steps' | 'invalid_name' | 'foreign_address' | 'limit_reached' | 'not_found';
   constructor(reason: FunnelValidationError['reason']) {
     super(reason);
     this.reason = reason;
   }
+}
+
+/**
+ * The pages of the workspace's own site are tracked by their path, so a step
+ * with a full address of it becomes that path; null for another site's
+ * address. A workspace that lists no site has nothing to compare with: the
+ * address is taken for its own.
+ */
+function stepOnOwnSite(step: FunnelStep, hosts: string[]): FunnelStep | null {
+  if (step.type !== 'pageview') return step;
+  const typed = step.value.trim();
+  const own = (host: string) => hosts.some((h) => host === h || host.endsWith(`.${h}`));
+  const full = /^(https?:)?\/\//i.test(typed);
+  // "shop.com/cart", as a browser's address bar shows it, is an address only when it names the site.
+  if (!full && (typed.startsWith('/') || !own(normalizeDomain(typed.split(/[/?#]/)[0])))) return step;
+  let url: URL;
+  try { url = new URL(full ? typed.replace(/^\/\//, 'https://') : `https://${typed}`); } catch { return null; }
+  if (full && hosts.length > 0 && !own(normalizeDomain(url.hostname))) return null;
+  let value = url.pathname;
+  try { value = decodeURI(value); } catch { /* kept as it is */ }
+  // The home page alone: every path contains "/".
+  return { ...step, value, ...(url.pathname === '/' ? { matcher: 'exact' as const } : {}) };
+}
+
+/** What a workspace's page steps count; `foreign` when one names another site. */
+async function stepsOnOwnSite(config: ServerConfig, workspaceId: string, steps: FunnelStep[]): Promise<{ steps: FunnelStep[]; foreign: boolean }> {
+  // A path (/cart) is the usual step, and needs no look at the sites.
+  if (steps.every((s) => s.type !== 'pageview' || /^\/(?!\/)/.test(s.value.trim()))) return { steps, foreign: false };
+  const { data, error } = await getServiceClient(config).from('workspace_domains').select('domain').eq('workspace_id', workspaceId);
+  if (error) throw new Error(`funnel_sites_failed: ${error.message}`);
+  const hosts = ((data || []) as Array<{ domain: string }>).map((d) => normalizeDomain(d.domain)).filter(Boolean);
+  const own = steps.map((step) => stepOnOwnSite(step, hosts));
+  return { steps: own.map((step, i) => step ?? steps[i]), foreign: own.includes(null) };
 }
 
 export async function listFunnels(config: ServerConfig, workspaceId: string): Promise<FunnelRow[]> {
@@ -215,23 +250,28 @@ export async function createFunnel(
   if (!Array.isArray(args.steps) || args.steps.length < 2 || args.steps.length > 10 || !args.steps.every(isValidStep)) {
     throw new FunnelValidationError('invalid_steps');
   }
+  const { steps, foreign } = await stepsOnOwnSite(config, args.workspaceId, args.steps);
+  if (foreign) throw new FunnelValidationError('foreign_address');
   const sb = getServiceClient(config);
-  const { count } = await sb.from('web_analytics_funnels').select('id', { count: 'exact', head: true }).eq('workspace_id', args.workspaceId);
-  if ((count || 0) >= args.maxFunnels) throw new FunnelValidationError('limit_reached');
-
-  const { data, error } = await sb.from('web_analytics_funnels').insert({
-    workspace_id: args.workspaceId,
-    name,
-    steps: args.steps,
-    created_by: args.userId,
-  }).select('*').single();
-  if (error || !data) throw new Error(`create_funnel_failed: ${error?.message}`);
-  return data as FunnelRow;
+  // Counted and written under the workspace's lock (migration 388), so
+  // funnels saved at once stay within the plan too.
+  const { data, error } = await sb.rpc('web_analytics_funnel_create', {
+    p_workspace_id: args.workspaceId,
+    p_name: name,
+    p_steps: steps,
+    p_created_by: args.userId,
+    p_max_funnels: args.maxFunnels,
+  });
+  const answer = data as { verdict?: string; funnel?: FunnelRow } | null;
+  if (answer?.verdict === 'limit_reached') throw new FunnelValidationError('limit_reached');
+  if (error || !answer?.funnel) throw new Error(`create_funnel_failed: ${error?.message}`);
+  return answer.funnel;
 }
 
 export async function deleteFunnel(config: ServerConfig, workspaceId: string, funnelId: string): Promise<void> {
   const sb = getServiceClient(config);
-  await sb.from('web_analytics_funnels').delete().eq('workspace_id', workspaceId).eq('id', funnelId);
+  const { error } = await sb.from('web_analytics_funnels').delete().eq('workspace_id', workspaceId).eq('id', funnelId);
+  if (error) throw new Error(`delete_funnel_failed: ${error.message}`);
 }
 
 export interface FunnelStepResult {
@@ -241,59 +281,83 @@ export interface FunnelStepResult {
   conversionFromStart: number;
 }
 
+/**
+ * A page as people read and type it: without its query string, its last slash
+ * and percent-encoding. The browser reports /%D9%85..., the panel shows /م...
+ */
+function readablePath(url: string): string {
+  const path = normalizePath(url);
+  try { return decodeURI(path); } catch { return path; }
+}
+
+/** Whether a page (its readablePath) is the one a step names, written with or without its last slash. */
+function pageStepMatcher(step: Extract<FunnelStep, { type: 'pageview' }>): (path: string) => boolean {
+  const typed = step.value.trim().split(/[?#]/)[0];
+  if (!typed) return () => false;
+  const asked = readablePath(typed);
+  if (step.matcher === 'exact') return (path) => path === asked;
+  // "/blog/" is /blog and the pages under it, not /blogger.
+  if (typed.length > 1 && typed.endsWith('/')) return (path) => `${path}/`.includes(`${asked}/`);
+  return (path) => path.includes(asked);
+}
+
 export async function computeFunnel(
   config: ServerConfig, workspaceId: string, funnelId: string, range: DateRange,
-): Promise<{ funnel: FunnelRow; results: FunnelStepResult[] } | null> {
+): Promise<{ funnel: FunnelRow; results: FunnelStepResult[]; truncated: boolean } | null> {
   const sb = getServiceClient(config);
   const { data: funnelRow, error: funnelError } = await sb
     .from('web_analytics_funnels').select('*').eq('workspace_id', workspaceId).eq('id', funnelId).maybeSingle();
   if (funnelError) throw new Error(`get_funnel_failed: ${funnelError.message}`);
   if (!funnelRow) return null;
   const funnel = funnelRow as FunnelRow;
-  const steps = funnel.steps;
+  // A funnel saved with a full address before is read as its path too.
+  const { steps } = await stepsOnOwnSite(config, workspaceId, funnel.steps);
 
-  const { startIso, endIso } = rangeToTimestamps(range);
+  const { startIso, endIso } = rangeBounds(range, await analyticsTimeZone(config));
   const [pageViewsRes, eventsRes] = await Promise.all([
-    // Up to ROW_CAP rows each, page by page: the data layer caps a single
-    // read at DATABASE_MAX_ROWS (1000).
-    readCapped<{ visitor_session_id: string; url: string; viewed_at: string }>((from, to) => sb.from('visitor_page_views')
+    readLatest<{ visitor_session_id: string; url: string; viewed_at: string }>((from, to) => sb.from('visitor_page_views')
       .select('id, visitor_session_id, url, viewed_at').eq('workspace_id', workspaceId).gte('viewed_at', startIso).lte('viewed_at', endIso)
-      .order('viewed_at', { ascending: true }).order('id', { ascending: true }).range(from, to), ROW_CAP),
-    readCapped<{ visitor_session_id: string | null; event_name: string; created_at: string }>((from, to) => sb.from('web_analytics_events')
+      .order('viewed_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
+    readLatest<{ visitor_session_id: string | null; event_name: string; created_at: string }>((from, to) => sb.from('web_analytics_events')
       .select('id, visitor_session_id, event_name, created_at').eq('workspace_id', workspaceId).gte('created_at', startIso).lte('created_at', endIso)
-      .order('created_at', { ascending: true }).order('id', { ascending: true }).range(from, to), ROW_CAP),
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
   ]);
   if (pageViewsRes.error) throw new Error(`funnel_page_views_query_failed: ${pageViewsRes.error.message}`);
   if (eventsRes.error) throw new Error(`funnel_events_query_failed: ${eventsRes.error.message}`);
 
+  // Of the part of the range both reads cover: a page without the event that
+  // came before it would be a visit that never took that step.
+  const covered = sincePartReadByAll(
+    { truncated: pageViewsRes.truncated, firstAt: pageViewsRes.rows[0]?.viewed_at },
+    { truncated: eventsRes.truncated, firstAt: eventsRes.rows[0]?.created_at },
+  );
   type TimelineEntry = { type: 'pageview' | 'event'; value: string; at: string };
   const bySession = new Map<string, TimelineEntry[]>();
   for (const pv of pageViewsRes.rows) {
+    if (!covered(pv.viewed_at)) continue;
     const list = bySession.get(pv.visitor_session_id) || [];
-    list.push({ type: 'pageview', value: normalizePath(pv.url), at: pv.viewed_at });
+    list.push({ type: 'pageview', value: readablePath(pv.url), at: pv.viewed_at });
     bySession.set(pv.visitor_session_id, list);
   }
   for (const e of eventsRes.rows) {
-    if (!e.visitor_session_id) continue;
+    if (!e.visitor_session_id || !covered(e.created_at)) continue;
     const list = bySession.get(e.visitor_session_id) || [];
     list.push({ type: 'event', value: e.event_name, at: e.created_at });
     bySession.set(e.visitor_session_id, list);
   }
   for (const list of bySession.values()) list.sort((a, b) => (a.at < b.at ? -1 : 1));
 
-  function stepMatches(step: FunnelStep, entry: TimelineEntry): boolean {
-    if (step.type === 'event') return entry.type === 'event' && entry.value === step.eventName;
-    if (entry.type !== 'pageview') return false;
-    return step.matcher === 'exact' ? entry.value === step.value : entry.value.includes(step.value);
-  }
+  const stepMatchers = steps.map((step): ((entry: TimelineEntry) => boolean) => {
+    const matches = step.type === 'event' ? (name: string) => name === step.eventName.trim() : pageStepMatcher(step);
+    return (entry) => entry.type === step.type && matches(entry.value);
+  });
 
   const stepSessionCounts: number[] = new Array(steps.length).fill(0);
   for (const timeline of bySession.values()) {
     let cursor = -1;
     let matchedThrough = 0;
     for (let i = 0; i < steps.length; i++) {
-      const step = steps[i];
-      const foundIndex = timeline.findIndex((entry, idx) => idx > cursor && stepMatches(step, entry));
+      const foundIndex = timeline.findIndex((entry, idx) => idx > cursor && stepMatchers[i](entry));
       if (foundIndex === -1) break;
       cursor = foundIndex;
       matchedThrough = i + 1;
@@ -309,5 +373,5 @@ export async function computeFunnel(
     conversionFromStart: startCount > 0 ? Math.round((stepSessionCounts[i] / startCount) * 1000) / 10 : 0,
   }));
 
-  return { funnel, results };
+  return { funnel, results, truncated: pageViewsRes.truncated || eventsRes.truncated };
 }

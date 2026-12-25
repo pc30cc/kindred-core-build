@@ -1,11 +1,18 @@
 /**
- * SEO metadata extractor — regex-based, matching the same lightweight style
- * as server/services/ai-agent/crawler/extractText.ts (no cheerio/linkedom in
- * production). This is the ONLY place that reads raw HTML; every other part
- * of the SEO feature (rules engine, scoring, UI) only ever sees the
- * normalized `ParsedPage` shape this module produces.
+ * SEO metadata extractor — a light reader over shared/markupScan.ts, in the
+ * same style as server/services/ai-agent/crawler/extractText.ts (no
+ * cheerio/linkedom in production). This is the ONLY place that reads raw
+ * HTML; every other part of the SEO feature (rules engine, scoring, UI) only
+ * ever sees the normalized `ParsedPage` shape this module produces.
+ *
+ * The page is somebody else's and one worker reads every workspace's pages:
+ * nothing here may look through the page again for each tag it holds.
  */
-const STRIP_BLOCK_RE = /<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi;
+import {
+  attributesOf, decodeEntities, elements, removeElements, replaceTags, splitPage, startTags, stripTags,
+} from '../../../../shared/markupScan.js';
+import { declaredLang, linkBase } from '../../ai-agent/crawler/extractText.js';
+import { declaredCharset } from '../../ai-agent/crawler/pageText.js';
 
 export interface ParsedLink {
   href: string;
@@ -40,113 +47,122 @@ export interface ParsedPage {
   hasOpenGraph: boolean;
   hasTwitterCard: boolean;
   structuredData: StructuredDataResult;
+  /** Something the browser loads with the page is at an http: address (a link to one is not). */
+  loadsOverHttp: boolean;
   htmlSizeBytes: number;
 }
 
-function firstAttr(tag: string, name: string): string | null {
-  const re = new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i');
-  const m = re.exec(tag);
-  if (!m) return null;
-  return (m[2] ?? m[3] ?? '').trim();
+type Attributes = Map<string, string>;
+
+/** What a meta tag is about, in lower case; one tag may carry both names (`name="twitter:title" property="og:title"`). */
+function metaNames(meta: Attributes): string[] {
+  return [meta.get('name') ?? '', meta.get('property') ?? ''].map((name) => name.trim().toLowerCase());
 }
 
-function decodeEntities(s: string): string {
-  return s
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+function metaContent(metas: Attributes[], wanted: string): string | null {
+  return metas.find((meta) => metaNames(meta).includes(wanted) && meta.has('content'))?.get('content')?.trim() ?? null;
 }
 
-function metaContent(html: string, matchAttr: (attr: string) => boolean): string | null {
-  const metaRe = /<meta\b([^>]*)>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = metaRe.exec(html)) !== null) {
-    const tag = m[1];
-    const name = (firstAttr(tag, 'name') || firstAttr(tag, 'property') || '').toLowerCase();
-    if (matchAttr(name)) {
-      const content = firstAttr(tag, 'content');
-      if (content !== null) return decodeEntities(content).trim();
-    }
+/** What every robots tag says, together: a theme and a plugin may each write one, and search engines obey them all. */
+function robotsDirectives(metas: Attributes[]): string | null {
+  return metas.filter((meta) => metaNames(meta).includes('robots'))
+    .map((meta) => meta.get('content')?.trim()).filter(Boolean).join(', ') || null;
+}
+
+/** The attributes that name what a browser loads for an element. */
+const LOADED_BY: Record<string, readonly string[]> = {
+  img: ['src', 'srcset'], source: ['src', 'srcset'], video: ['src', 'poster'], audio: ['src'], track: ['src'],
+  iframe: ['src'], frame: ['src'], embed: ['src'], object: ['data'], input: ['src'],
+};
+/** Of a `<link>`: what its rel must say for the address to be loaded, not only named. */
+const LOADED_RELS = new Set(['stylesheet', 'icon', 'apple-touch-icon', 'preload', 'modulepreload', 'manifest']);
+
+function loadsOverHttp(markup: string, scripts: { attrs: string }[], base: string): boolean {
+  const isHttp = (address: string) => {
+    try { return new URL(address, base).protocol === 'http:'; } catch { return false; }
+  };
+  const named = (attrs: Attributes, names: readonly string[]) => names.some((name) =>
+    (name === 'srcset' ? (attrs.get(name) ?? '').split(/[\s,]+/) : [attrs.get(name)?.trim()])
+      .some((address) => !!address && isHttp(address)));
+  if (scripts.some(({ attrs }) => named(attributesOf(attrs), ['src']))) return true;
+  for (const [element, names] of Object.entries(LOADED_BY)) {
+    for (const tag of startTags(markup, element)) if (named(attributesOf(tag), names)) return true;
   }
-  return null;
+  for (const tag of startTags(markup, 'link')) {
+    const attrs = attributesOf(tag);
+    const rels = attrs.get('rel')?.toLowerCase().split(/\s+/) ?? [];
+    if (rels.some((rel) => LOADED_RELS.has(rel)) && named(attrs, ['href'])) return true;
+  }
+  return false;
+}
+
+function plainText(html: string): string {
+  return decodeEntities(html).replace(/\s+/g, ' ').trim();
 }
 
 export function parseHtml(html: string, baseUrl: string): ParsedPage {
   const htmlSizeBytes = Buffer.byteLength(html, 'utf8');
 
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const title = titleMatch ? decodeEntities(titleMatch[1]).replace(/\s+/g, ' ').trim().slice(0, 500) || null : null;
+  const { markup, scripts } = splitPage(html);
+  const base = linkBase(markup, baseUrl);
 
-  const metaDescription = metaContent(html, (n) => n === 'description');
-  const metaRobots = metaContent(html, (n) => n === 'robots');
+  const [titleElement] = elements(markup, 'title');
+  const title = titleElement ? plainText(titleElement.inner).slice(0, 500) || null : null;
 
-  const canonicalRe = /<link\b([^>]*\brel\s*=\s*("canonical"|'canonical')[^>]*)>/i;
-  const canonicalMatch = canonicalRe.exec(html);
+  const metas = Array.from(startTags(markup, 'meta'), attributesOf);
+  const metaDescription = metaContent(metas, 'description');
+  const metaRobots = robotsDirectives(metas);
+
   let canonicalUrl: string | null = null;
-  if (canonicalMatch) {
-    const href = firstAttr(canonicalMatch[1], 'href');
+  for (const tag of startTags(markup, 'link')) {
+    const attrs = attributesOf(tag);
+    if (!attrs.get('rel')?.toLowerCase().split(/\s+/).includes('canonical')) continue;
+    const href = attrs.get('href')?.trim();
     if (href) {
-      try { canonicalUrl = new URL(href, baseUrl).toString(); } catch { canonicalUrl = href; }
+      try { canonicalUrl = new URL(href, base).toString(); } catch { canonicalUrl = href; }
     }
+    break;
   }
 
-  const htmlLangMatch = /<html\b[^>]*\blang\s*=\s*("([^"]+)"|'([^']+)')/i.exec(html);
-  const lang = (htmlLangMatch?.[2] || htmlLangMatch?.[3] || '').toLowerCase().slice(0, 12) || null;
-
-  const charsetMetaMatch = /<meta\b[^>]*\bcharset\s*=\s*("([^"]+)"|'([^']+)'|([a-zA-Z0-9_-]+))/i.exec(html);
-  const httpEquivCharsetMatch = /<meta\b[^>]*http-equiv\s*=\s*("content-type"|'content-type')[^>]*content\s*=\s*("([^"]*)"|'([^']*)')/i.exec(html);
-  let charset = (charsetMetaMatch?.[2] || charsetMetaMatch?.[3] || charsetMetaMatch?.[4] || '').toLowerCase() || null;
-  if (!charset && httpEquivCharsetMatch) {
-    const ctVal = httpEquivCharsetMatch[3] || httpEquivCharsetMatch[4] || '';
-    const csMatch = /charset=([a-zA-Z0-9_-]+)/i.exec(ctVal);
-    if (csMatch) charset = csMatch[1].toLowerCase();
+  let lang: string | null = null;
+  for (const tag of startTags(markup, 'html')) {
+    lang = declaredLang(tag)?.slice(0, 12) ?? null;
+    if (lang) break;
   }
 
-  const h1Matches = Array.from(html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1>/gi));
-  const h1Count = h1Matches.length;
-  const h1 = h1Count > 0
-    ? decodeEntities(h1Matches[0][1].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 500) || null
-    : null;
-  const h2Count = (html.match(/<h2\b[^>]*>/gi) || []).length;
+  const charset = declaredCharset(metas);
 
-  // Links — collected before stripping any blocks.
+  const h1Elements = [...elements(markup, 'h1')];
+  const h1Count = h1Elements.length;
+  const h1 = h1Count > 0 ? plainText(stripTags(h1Elements[0].inner, ' ')).slice(0, 500) || null : null;
+  const h2Count = [...startTags(markup, 'h2')].length;
+
   const links: ParsedLink[] = [];
-  const linkRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let lm: RegExpExecArray | null;
-  while ((lm = linkRe.exec(html)) !== null) {
-    const attrs = lm[1];
-    const href = firstAttr(attrs, 'href');
+  for (const { attrs: tag, inner } of elements(markup, 'a')) {
+    const attrs = attributesOf(tag);
+    const href = attrs.get('href')?.trim();
     if (!href) continue;
     if (href.startsWith('#') || /^(mailto|tel|javascript):/i.test(href)) continue;
     let resolved: string;
-    try { resolved = new URL(href, baseUrl).toString(); } catch { continue; }
-    const anchorText = decodeEntities(lm[2].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 300);
-    const rel = firstAttr(attrs, 'rel');
-    links.push({ href: resolved, anchorText, rel: rel ? rel.toLowerCase() : null });
+    try { resolved = new URL(href, base).toString(); } catch { continue; }
+    const anchorText = plainText(stripTags(inner, ' ')).slice(0, 300);
+    links.push({ href: resolved, anchorText, rel: attrs.get('rel')?.trim().toLowerCase() || null });
   }
 
   // Images.
   const images: ParsedImage[] = [];
-  const imgRe = /<img\b([^>]*)>/gi;
-  let im: RegExpExecArray | null;
-  while ((im = imgRe.exec(html)) !== null) {
-    const attrs = im[1];
-    const src = firstAttr(attrs, 'src') || firstAttr(attrs, 'data-src') || '';
-    const alt = firstAttr(attrs, 'alt');
-    images.push({ src, hasAlt: alt !== null && alt.trim().length > 0 });
+  for (const tag of startTags(markup, 'img')) {
+    const attrs = attributesOf(tag);
+    images.push({ src: (attrs.get('src') || attrs.get('data-src') || '').trim(), hasAlt: !!attrs.get('alt')?.trim() });
   }
 
-  const hasOpenGraph = /<meta\b[^>]*\bproperty\s*=\s*("|')og:/i.test(html);
-  const hasTwitterCard = /<meta\b[^>]*\bname\s*=\s*("|')twitter:card/i.test(html);
+  const hasOpenGraph = metas.some((meta) => metaNames(meta).some((name) => name.startsWith('og:')));
+  const hasTwitterCard = metas.some((meta) => metaNames(meta).includes('twitter:card'));
 
-  const structuredData = extractStructuredData(html);
+  const structuredData = extractStructuredData(scripts);
 
-  // Word count from visible text (script/style/template stripped, tags removed).
-  const stripped = html.replace(STRIP_BLOCK_RE, ' ');
-  const text = decodeEntities(stripped.replace(/<\/?[a-zA-Z][^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+  // Word count from visible text.
+  const text = plainText(replaceTags(removeElements(markup, ['noscript'], ' '), () => ' '));
   const wordCount = text ? text.split(' ').filter(Boolean).length : 0;
 
   return {
@@ -165,21 +181,22 @@ export function parseHtml(html: string, baseUrl: string): ParsedPage {
     hasOpenGraph,
     hasTwitterCard,
     structuredData,
+    loadsOverHttp: loadsOverHttp(markup, scripts, base),
     htmlSizeBytes,
   };
 }
 
 const MAX_STRUCTURED_DATA_BLOCKS = 20;
 
-function extractStructuredData(html: string): StructuredDataResult {
+function extractStructuredData(scripts: { attrs: string; inner: string }[]): StructuredDataResult {
   const types = new Set<string>();
   const errors: string[] = [];
-  const blockRe = /<script\b[^>]*\btype\s*=\s*("application\/ld\+json"|'application\/ld\+json')[^>]*>([\s\S]*?)<\/script>/gi;
-  let m: RegExpExecArray | null;
   let count = 0;
-  while ((m = blockRe.exec(html)) !== null && count < MAX_STRUCTURED_DATA_BLOCKS) {
+  for (const { attrs, inner } of scripts) {
+    if (count >= MAX_STRUCTURED_DATA_BLOCKS) break;
+    if (attributesOf(attrs).get('type')?.trim().toLowerCase() !== 'application/ld+json') continue;
     count++;
-    const raw = m[2].trim();
+    const raw = inner.trim();
     if (!raw) continue;
     try {
       const parsed = JSON.parse(raw);

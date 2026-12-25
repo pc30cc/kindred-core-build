@@ -20,6 +20,8 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { chatHolder, markedAiManaged } from './conversationHold.js';
+import { isMenuTap } from './messageAuthor.js';
 import { maybeRunAiAssistantAfterVisitorMessage, type MaybeRunResult } from './engine.js';
 import {
   claimReplyNow, completeReplyNowClaim, failReplyNowClaim, readReplyNowClaim,
@@ -86,7 +88,8 @@ interface LatestVisitorMessage {
 
 /**
  * The message the AI must answer: the newest visitor-authored message in the
- * conversation. Returns null when the visitor has not said anything yet —
+ * conversation; a tap on a channel's menu only when they wrote nothing else
+ * lately. Returns null when the visitor has not said anything yet —
  * there is nothing to answer and the UI disables the action.
  */
 export async function findLatestVisitorMessage(
@@ -96,18 +99,19 @@ export async function findLatestVisitorMessage(
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('conversation_messages')
-    .select('id,body,sender_type,created_at')
+    .select('id,body,sender_type,created_at,metadata')
     .eq('conversation_id', conversationId)
     .in('sender_type', VISITOR_SENDER_TYPES)
     .order('created_at', { ascending: false })
-    .limit(1);
+    .limit(20);
   // A failed read is NOT "the visitor never wrote". Dropping this error is
   // exactly what let an invalid enum literal masquerade as
   // `no_visitor_message` on every call. The sole caller
   // (checkReplyNowEligibility) turns this into its own blocked reason, so the
   // rejection never reaches the Express 4 route, which would hang on it.
   if (error) throw new Error(`findLatestVisitorMessage failed: ${error.message}`);
-  const row = (data || [])[0] as any;
+  const rows = (data || []) as Array<{ id: string; body: string | null; metadata?: Record<string, unknown> | null }>;
+  const row = rows.find((m) => !isMenuTap(m)) ?? rows[0];
   if (!row?.id) return null;
   const body = String(row.body || '').trim();
   if (!body) return null;
@@ -130,29 +134,17 @@ export function checkAiOwnership(
   const meta = (metadata || {}) as Record<string, unknown>;
   const state = typeof meta.ai_state === 'string' ? meta.ai_state : null;
 
-  if (state === 'human_active' || meta.human_takeover_at) {
-    return { owned: false, reason: 'human_active' };
-  }
-  if (state === 'human_assigned') {
-    return { owned: false, reason: 'human_active' };
-  }
-  if (state === 'needs_human') {
-    return { owned: false, reason: 'handoff_in_progress' };
-  }
-  // An active (unresolved) handoff request, whatever the mirrored state is.
-  if (meta.ai_handoff_requested === true) {
-    return { owned: false, reason: 'handoff_in_progress' };
-  }
+  // Who holds it is the one rule (conversationHold.ts), without the owner's
+  // switches: an operator asked, so the strict reading applies.
+  const holder = chatHolder({ assignedTo: null, metadata: meta, personHasWritten: false });
+  if (holder === 'person') return { owned: false, reason: 'human_active' };
+  if (holder === 'waiting') return { owned: false, reason: 'handoff_in_progress' };
   if (state === 'closed') {
     return { owned: false, reason: 'conversation_closed' };
   }
   // Only the canonical AI-owned state qualifies. Conversations that were
   // never AI-managed are not a Human Guidance surface.
-  const aiOwned =
-    state === 'ai_managed' ||
-    meta.managed_by_ai === true ||
-    meta.ai_managed_by_ai === true;
-  if (!aiOwned) return { owned: false, reason: 'not_ai_managed' };
+  if (!markedAiManaged(meta)) return { owned: false, reason: 'not_ai_managed' };
   return { owned: true, reason: null };
 }
 
@@ -179,11 +171,11 @@ export async function checkReplyNowEligibility(
     .eq('workspace_id', args.workspaceId)
     .maybeSingle();
   if (!conv) return { eligible: false, reason: 'conversation_not_found', visitorMessage: null };
-  if (String((conv as any).status || '') === 'closed') {
+  const { status, metadata } = conv as { status: string | null; metadata: Record<string, unknown> | null };
+  if (status === 'closed') {
     return { eligible: false, reason: 'conversation_closed', visitorMessage: null };
   }
-  const meta = (((conv as any).metadata || {}) as Record<string, unknown>);
-  const ownership = checkAiOwnership(meta);
+  const ownership = checkAiOwnership(metadata || {});
   if (!ownership.owned) {
     return { eligible: false, reason: ownership.reason, visitorMessage: null };
   }
@@ -258,14 +250,20 @@ export async function replyNowWithGuidance(
         await new Promise((r) => setTimeout(r, PEER_POLL_MS));
         const peer = await readReplyNowClaim<ReplyNowResult>(config, scope);
         if (peer.status === 'completed' && peer.result) return asDeduplicated(peer.result);
-        if (peer.status === 'failed') break;
+        if (peer.status === 'failed') {
+          if (peer.result) return peer.result;
+          break;
+        }
       }
       return { ok: false, reason: 'reply_now_in_progress' };
     }
 
     try {
       const result = await runReplyNow(config, input);
-      await completeReplyNowClaim(config, scope, result);
+      // Only an answer is final for its key. A refusal wrote nothing to the
+      // visitor and its cause passes, so the same key may ask again.
+      if (result.ok) await completeReplyNowClaim(config, scope, result);
+      else await failReplyNowClaim(config, scope, result);
       return result;
     } catch (err) {
       await failReplyNowClaim(config, scope);
@@ -274,9 +272,10 @@ export async function replyNowWithGuidance(
   })();
 
   inFlight.set(localKey, { promise, at: now });
-  void promise.catch(() => undefined).finally(() => {
-    const entry = inFlight.get(localKey);
-    if (entry) inFlight.set(localKey, { ...entry, at: Date.now() });
+  void promise.catch(() => null).then((result) => {
+    if (inFlight.get(localKey)?.promise !== promise) return;
+    if (result?.ok) inFlight.set(localKey, { promise, at: Date.now() });
+    else inFlight.delete(localKey);
   });
   return promise;
 }
@@ -330,6 +329,7 @@ async function runReplyNow(
     visitorMessageId: eligibility.visitorMessage.id,
     question: eligibility.visitorMessage.body,
     operatorReplyNow: true,
+    operatorRequestId: input.idempotencyKey ?? null,
     operatorId: input.operatorId,
   });
 

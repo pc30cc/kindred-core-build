@@ -33,3 +33,12 @@ export class LostAnswerError extends TelegramApiError {
 export function transportFailure(message: string, response: Response | null): TelegramApiError {
   return response?.ok ? new LostAnswerError(message) : new TelegramApiError(message, 0, null, null, true);
 }
+
+/**
+ * A question the provider understood and answered with no: this person's
+ * profile is not given, there is no such user. Trouble on the way, a limit and
+ * an access that no longer works tell nothing of what was asked.
+ */
+export function isAnsweredNo(err: unknown): boolean {
+  return err instanceof TelegramApiError && !err.retryable && err.httpStatus >= 400 && err.httpStatus !== 401 && err.errorCode !== 190;
+}

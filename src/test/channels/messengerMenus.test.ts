@@ -391,7 +391,7 @@ describe('a list longer than one screen', () => {
     }
   });
 
-  it('opens an article as it was written, without the marks of its HTML', async () => {
+  it('opens an article as it was written, its links included, without the marks of its HTML', async () => {
     withMenu('telegram');
     const article = (id: string, content: string) => ({
       id, workspace_id: WS, status: 'published', locale: 'en', updated_at: '2026-01-01', title: 'Terms & prices', excerpt: '', content,
@@ -403,7 +403,7 @@ describe('a list longer than one screen', () => {
     expect((await tap('telegram', 'tg:kb:a:a-1')).text)
       .toBe('<b>Terms &amp; prices</b>\n\nTerms &amp; Conditions\nDial *780*1# or write to my_shop@example.com.\n• 5 &lt; 10');
     // Markdown, as older articles are written.
-    expect((await tap('telegram', 'tg:kb:a:a-2')).text).toBe('<b>Terms &amp; prices</b>\n\nPrices\n\nFree for everybody');
+    expect((await tap('telegram', 'tg:kb:a:a-2')).text).toBe('<b>Terms &amp; prices</b>\n\nPrices\n\nFree for <a href="https://example.com">everybody</a>');
   });
 
   it('fits on one screen where it can', async () => {
@@ -496,9 +496,8 @@ describe('the pictures of an album', () => {
     });
     const operations = [await fetchFor('m-1'), await fetchFor('m-2')];
     expect(rows('channel_jobs').filter((job) => job.job_type === 'provider_operation')).toHaveLength(2);
-    // The database allows one open operation of a kind per integration_id, so
-    // these leave it empty, and whoever reads one still learns the account.
-    expect(rows('channel_provider_operations').map((row) => row.integration_id)).toEqual([null, null]);
+    // Any number of them may be open for one account (migration 401).
+    expect(rows('channel_provider_operations').map((row) => row.integration_id)).toEqual(['int-1', 'int-1']);
     for (const { id } of operations) expect((await getOperation(config, id))?.integration_id).toBe('int-1');
   });
 });

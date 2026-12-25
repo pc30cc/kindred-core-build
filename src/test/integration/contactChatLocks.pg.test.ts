@@ -151,6 +151,7 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
     locks = await import('../../../server/services/contactChatLocks.js');
     const { contactsRouter } = await import('../../../server/routes/contacts.js');
     const { conversationsRouter } = await import('../../../server/routes/conversations.js');
+    const { visitorsAdminRouter } = await import('../../../server/routes/visitors.js');
     const { widgetRouter } = await import('../../../server/routes/widget.js');
     app = express();
     app.use(express.json());
@@ -158,6 +159,7 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
     app.use('/api/contacts', contactsRouter);
     app.use('/api/conversations', conversationsRouter);
     app.use('/api/widget', widgetRouter);
+    app.use('/api/visitor-intel', visitorsAdminRouter);
   }, 600_000);
 
   afterAll(async () => {
@@ -240,6 +242,29 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
     }
   });
 
+  it("a locked contact's place, device and address are not read by its id either", async () => {
+    await q(`INSERT INTO public.visitor_sessions (workspace_id, visitor_id, contact_id, ip_hash, geo_country_code, geo_city)
+             SELECT $1, 'net-' || c, c, 'hash-' || c, 'NL', 'Amsterdam' FROM unnest($2::uuid[]) c`, [ws, [ct.c1, ct.c3]]);
+    const single = (id: string) => request(app).get('/api/visitor-intel/network').query({ workspace_id: ws, contact_id: id });
+    const batch = async (ids: string[] = [ct.c1, ct.c3]) => Object.keys((await request(app).post('/api/visitor-intel/network/batch')
+      .send({ workspace_id: ws, contact_ids: ids })).body.by_contact);
+    // However the id is written.
+    expect((await single(ct.c3.toUpperCase())).status).toBe(403);
+    expect((await single(ct.c3.replace(/-/g, ''))).status).toBe(403);
+    expect(await batch([ct.c3.toUpperCase()])).toEqual([]);
+    const refused = await single(ct.c3);
+    expect([refused.status, refused.body]).toEqual([403, expect.objectContaining({ error: 'contact_locked', limit: 2 })]);
+    expect((await single(ct.c1)).body.profile.geo.city).toBe('Amsterdam');
+    expect(await batch()).toEqual([ct.c1]);
+    await switchTo(false);
+    try {
+      expect((await single(ct.c3)).body.profile.geo.city).toBe('Amsterdam');
+      expect((await batch()).sort()).toEqual([ct.c1, ct.c3].sort());
+    } finally {
+      await switchTo(true);
+    }
+  });
+
   it("an unlocked contact's chat past retention is listed without its content", async () => {
     const res = await request(app).get(`/api/contacts/${ct.c1}/conversations`);
     expect(res.status).toBe(200);
@@ -257,11 +282,11 @@ suite('contacts, chats and widget over the plan (phase 4)', () => {
     expect(fresh.locked_by_retention).toBe(false);
     expect((fresh.last_message as Row).body).toBe('hello there');
     const contact = fresh.contacts as Row;
-    expect(contact).toMatchObject({ id: ct.c3, locked: true, name: null, email: null });
-    // Only the columns the list always carried (plus `locked`).
-    expect(contact).not.toHaveProperty('phone');
+    expect(contact).toMatchObject({ id: ct.c3, locked: true, name: null, email: null, phone: null });
     expect(contact).not.toHaveProperty('is_spam');
     expect((old.contacts as Row)).toMatchObject({ id: ct.c1, locked: false, name: 'Ada' });
+    // The Inbox's search finds an open contact by phone.
+    expect((old.contacts as Row).phone).toMatch(/^\+1555000010\d$/);
     // GET /:id has the same shape.
     const one_ = await request(app).get(`/api/conversations/${conv.old}`).query({ workspace_id: ws });
     expect(one_.body.conversation).toMatchObject({ id: conv.old, locked_by_retention: true, last_message: null });

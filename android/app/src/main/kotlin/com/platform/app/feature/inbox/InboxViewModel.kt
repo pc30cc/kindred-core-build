@@ -2,6 +2,7 @@ package com.platform.app.feature.inbox
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.platform.app.core.WorkspaceRows
 import com.platform.app.core.cache.CacheScope
 import com.platform.app.core.model.ChannelInbox
 import com.platform.app.core.model.Conversation
@@ -47,7 +48,7 @@ class InboxViewModel(
     /** Last-but-one so a caller can write `InboxViewModel(api) { language }`. */
     private val sync: SyncGraph = SyncGraph.inMemory(api),
     private val language: () -> Language,
-) : ViewModel() {
+) : ViewModel(), WorkspaceRows {
 
     private val _state = MutableStateFlow<InboxState>(InboxState.Loading)
     val state: StateFlow<InboxState> = _state.asStateFlow()
@@ -127,6 +128,32 @@ class InboxViewModel(
         if (this.workspaceId == workspaceId) return
         this.workspaceId = workspaceId
         scope = sync.scope(workspaceId)
+        forgetLast()
+        observe()
+        observeCounts()
+        observeUnread()
+        load()
+        loadChannels()
+    }
+
+    /** The counts and the channels go with the rows. */
+    override fun unbind(): Boolean {
+        if (workspaceId == null) return false
+        workspaceId = null
+        scope = null
+        listJob?.cancel()
+        countsJob?.cancel()
+        unreadJob?.cancel()
+        loaded = null
+        everRead = false
+        failure = null
+        forgetLast()
+        _colleaguesShown.value = false
+        publish()
+        return true
+    }
+
+    private fun forgetLast() {
         // A different workspace is a different plan and a different list, so
         // nothing from the old one carries over — including the channel
         // filter, which may name a plugin this workspace has never installed.
@@ -144,11 +171,6 @@ class InboxViewModel(
         // Another workspace's count is never shown under this one, not even
         // for the moment before its own cache answers.
         _openUnread.value = OpenUnread()
-        observe()
-        observeCounts()
-        observeUnread()
-        load()
-        loadChannels()
     }
 
     /**

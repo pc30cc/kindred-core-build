@@ -23,8 +23,9 @@ import {
 } from '../middleware/security.js';
 import { z } from 'zod';
 import { issueVerificationEmail } from '../services/auth-email.js';
+import { takeAuthLinkQuota } from '../services/auth/linkQuota.js';
 import { findIdentityByEmail, findIdentityById } from '../services/auth/identity.js';
-import { hashPassword, verifyPassword, needsRehash, InvalidPasswordError } from '../services/auth/password.js';
+import { hashPassword, matchTypedPassword, needsRehash, InvalidPasswordError } from '../services/auth/password.js';
 import { redeemImpersonationToken } from '../services/auth/impersonation.js';
 import {
   createSession,
@@ -36,16 +37,17 @@ import {
   revokeAllSessions,
   SESSION_COOKIE_NAME,
   IMPERSONATOR_COOKIE_NAME,
-  setImpersonatorCookie,
+  setImpersonationCookies,
   clearImpersonatorCookie,
 } from '../services/auth/sessions.js';
-import { isGlobalAdmin } from '../middleware/adminBypass.js';
+import { isGlobalAdmin, isGlobalAdminOrThrow } from '../middleware/adminBypass.js';
 import { readSessionToken } from '../lib/sessionTransport.js';
 import { allowsMobileTokenIssuance, mutationOrigins } from '../services/platformOrigins.js';
 import { checkNewWebsite } from '../services/ownerWebsite.js';
 import { getSignupVerificationPolicy } from '../services/auth/signupPolicy.js';
 import { getClientIp } from '../utils/clientIp.js';
 import { serverConfigOf } from '../lib/workspaceAuth.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
 
 /** Shape of the `captcha_provider` row in app_runtime_config. */
 interface CaptchaSettings {
@@ -87,9 +89,8 @@ export const authSecurityRouter = Router();
 const loginSchema = z.object({
   email: z.string().email().max(255),
   password: z.string().min(1).max(255),
-  captchaToken: z.string().optional(),
   // Native (Capacitor) clients ask for a Bearer-transport session instead of
-  // a cookie. Everything else about this endpoint — brute force, captcha,
+  // a cookie. Everything else about this endpoint — brute force,
   // Argon2id verification, rehash, disabled-account checks, auditing — is
   // the SAME code path; only the session's transport and lifetime policy
   // differ. There is no separate mobile login handler.
@@ -102,7 +103,6 @@ const signupSchema = z.object({
   fullName: z.string().trim().max(120).optional(),
   website: z.string().trim().max(255).optional().default(''),
   locale: z.string().trim().min(2).max(10).optional(),
-  captchaToken: z.string().optional(),
   metadata: z.record(z.any()).optional(),
 });
 
@@ -119,14 +119,19 @@ authSecurityRouter.post('/check-brute-force', authRateLimiter, async (req, res) 
     blocked: result.blocked || !!result.accountLocked,
     retryAfter: Math.max(result.retryAfter || 0, result.accountLocked ? result.accountRetryAfter || 0 : 0),
     failCount: result.failCount || 0,
-    requiresCaptcha: (result.failCount || 0) >= 3,
+    // No client can show a captcha, so no sign-in asks for one.
+    requiresCaptcha: false,
   });
 });
 
 /**
  * POST /api/auth/login
- * Real first-party login: brute force + captcha, Argon2id password
- * verification against `user_credentials`, then an application session.
+ * Real first-party login: brute force, Argon2id password verification
+ * against `user_credentials`, then an application session.
+ *
+ * No captcha step: no web or native client can show one, so asking for one
+ * after a few failures would only lock people out. The locks of
+ * checkBruteForce are the protection (middleware/security.ts).
  */
 authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
   try {
@@ -136,7 +141,7 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten().fieldErrors });
     }
 
-    const { password, captchaToken } = parsed.data;
+    const { password } = parsed.data;
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
     const sb = getServiceClient(config);
 
@@ -157,32 +162,6 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
         error: 'Account temporarily locked due to too many failed attempts.',
         retryAfter: bruteCheck.accountRetryAfter,
       });
-    }
-
-    // 3+ recent failures requires a verified captcha before we even touch credentials.
-    if ((bruteCheck.failCount || 0) >= 3) {
-      const { data: captchaConfig } = await sb
-        .from('app_runtime_config')
-        .select('value')
-        .eq('key', 'captcha_provider')
-        .single();
-
-      if (captchaConfig?.value) {
-        const captchaSettings = captchaConfig.value as CaptchaSettings;
-        if (!captchaToken) {
-          return res.status(400).json({ error: 'Captcha verification required', requiresCaptcha: true });
-        }
-        const verification = await verifyCaptcha(
-          captchaToken,
-          captchaSettings.provider || 'turnstile',
-          captchaSettings.secretKey,
-          req.ip
-        );
-        if (!verification.success) {
-          await logSecurityEvent(req, 'captcha_failed', 'warn', { email: normalizedEmail, provider: captchaSettings.provider });
-          return res.status(400).json({ error: 'Captcha verification failed' });
-        }
-      }
     }
 
     const genericInvalid = async () => {
@@ -219,8 +198,8 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
       return res.status(403).json({ error: 'Password setup required', passwordSetupRequired: true });
     }
 
-    const validPassword = await verifyPassword(identity.passwordHash, password);
-    if (!validPassword) return genericInvalid();
+    const matchedPassword = await matchTypedPassword(identity.passwordHash, password);
+    if (matchedPassword === null) return genericInvalid();
     if (identity.status === 'disabled') return disabledAnswer();
 
     // POLICY DECISION — email verification is NOT required to log in.
@@ -251,10 +230,11 @@ authSecurityRouter.post('/login', authRateLimiter, async (req, res) => {
     recordLoginAttempt(req, normalizedEmail, true);
     await insertLoginAttempt(config, sb, req, normalizedEmail, true);
 
-    // Silent rehash-on-login when stored params are weaker than current policy.
+    // Silent rehash-on-login when stored params are weaker than current policy:
+    // of the form that matched, so the password itself stays what it was.
     if (needsRehash(identity.passwordHash)) {
       try {
-        const upgradedHash = await hashPassword(password);
+        const upgradedHash = await hashPassword(matchedPassword);
         await sb.from('user_credentials').update({ password_hash: upgradedHash }).eq('user_id', identity.id);
       } catch (rehashErr) {
         console.error('[auth] Rehash-on-login failed (non-fatal):', rehashErr);
@@ -409,7 +389,7 @@ authSecurityRouter.post('/signup', authRateLimiter, async (req, res) => {
       passwordHash = await hashPassword(password);
     } catch (err) {
       if (err instanceof InvalidPasswordError) {
-        return res.status(400).json({ error: err.message });
+        return res.status(400).json({ error: err.message, code: err.code });
       }
       throw err;
     }
@@ -454,6 +434,8 @@ authSecurityRouter.post('/signup', authRateLimiter, async (req, res) => {
     //                   Generic Verification Core). No link is ever sent
     //                   in this mode.
     if (policy.method === 'link') {
+      // The first of this account's links; the "resend" buttons count on from it.
+      await takeAuthLinkQuota(config, 'verify', newUserId);
       const verificationResult = await issueVerificationEmail(config, {
         userId: newUserId,
         email: normalizedEmail,
@@ -481,7 +463,7 @@ authSecurityRouter.post('/signup', authRateLimiter, async (req, res) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[auth] Signup error:', message, err);
-    return res.status(500).json({ error: message || 'Internal error' });
+    return res.status(500).json({ error: 'Internal error' });
   }
 });
 
@@ -495,17 +477,23 @@ authSecurityRouter.get('/session', async (req, res) => {
   try {
     const config: ServerConfig = serverConfigOf(req);
     const { token, transport } = readSessionToken(req);
+    // `user: null` means "nobody is signed in", and the apps drop their
+    // session on it: a failed read throws and is answered 503 below.
     const session = await validateSessionToken(config, token);
-    if (!session) return res.json({ user: null });
-
-    const identity = await findIdentityById(config, session.userId);
-    if (!identity) return res.json({ user: null });
+    const identity = session ? await findIdentityById(config, session.userId) : null;
+    if (!session || !identity) {
+      // Signed out: the admin session parked beside the one that ended
+      // ("Login as user") does not stay behind the login page.
+      if (transport === 'cookie' && req.cookies?.[IMPERSONATOR_COOKIE_NAME]) clearImpersonatorCookie(res);
+      return res.json({ user: null });
+    }
 
     // "Login as user": tell the panel who is really behind this session so
     // it can show the banner with "back to Super Admin".
     let impersonator: { id: string; email: string } | null = null;
     if (transport === 'cookie') {
-      const admin = await resolveImpersonator(config, req, session.userId);
+      // Only the banner: a failed lookup never costs the session's own answer.
+      const admin = await resolveImpersonator(config, req, session.userId).catch(() => null);
       if (admin) impersonator = { id: admin.session.userId, email: admin.session.email };
     }
 
@@ -520,7 +508,7 @@ authSecurityRouter.get('/session', async (req, res) => {
     });
   } catch (err) {
     console.error('[auth] Session check error:', err);
-    return res.status(500).json({ error: 'Internal error' });
+    return res.status(503).json({ error: 'Service temporarily unavailable', retryable: true });
   }
 });
 
@@ -562,7 +550,11 @@ authSecurityRouter.post('/logout', sessionActionRateLimiter, async (req, res) =>
     await logSecurityEvent(req, 'session_revoked', 'info', { userId: session.userId, reason: 'logout' });
     clearSessionCookie(res);
     clearImpersonatorCookie(res);
-    return res.json({ success: true });
+    res.json({ success: true });
+    // Another tab of this session would hold the person's realtime presence
+    // until its token ran out. Their other devices connect again at once.
+    void disconnectMember(config, session.userId);
+    return;
   } catch (err) {
     console.error('[auth] Logout error:', err);
     return res.status(500).json({ error: 'Internal error' });
@@ -584,6 +576,7 @@ authSecurityRouter.post('/logout-all', sessionActionRateLimiter, async (req, res
     const session = await validateSessionToken(config, token);
     if (!session) {
       clearSessionCookie(res);
+      clearImpersonatorCookie(res);
       return res.status(401).json({ error: 'Not authenticated' });
     }
     const revokedCount = await revokeAllSessions(config, session.userId, 'logout_all');
@@ -604,7 +597,8 @@ const IMPERSONATION_SESSION_TTL_MS = 8 * 60 * 60 * 1000;
  * The Super Admin behind the current impersonation, from the
  * `gs_impersonator` cookie: their session must still be valid, belong to
  * someone other than the signed-in (impersonated) user, and that someone
- * must still be a platform admin. Anything else → null.
+ * must still be a platform admin. Anything else → null; a lookup that fails
+ * throws, so nothing is closed on the strength of it.
  */
 async function resolveImpersonator(
   config: ServerConfig,
@@ -615,7 +609,7 @@ async function resolveImpersonator(
   if (typeof raw !== 'string' || !raw) return null;
   const session = await validateSessionToken(config, raw);
   if (!session || session.userId === currentUserId) return null;
-  if (!(await isGlobalAdmin(config, session.userId))) return null;
+  if (!(await isGlobalAdminOrThrow(config, session.userId))) return null;
   return { token: raw, session };
 }
 
@@ -632,7 +626,8 @@ async function resolveImpersonator(
  * `gs_impersonator`, when switching from one user to another) must be the
  * token's creator, and still a platform admin. The admin's session is then
  * parked in `gs_impersonator` and `gs_session` becomes a fresh, 8-hour
- * session of the target user.
+ * session of the target user, which ends with the admin's own session and
+ * with the admin's role (migration 413c).
  */
 const impersonateRedeemSchema = z.object({ token: z.string().min(1).max(512) });
 
@@ -703,9 +698,9 @@ authSecurityRouter.post('/impersonate', sessionActionRateLimiter, async (req, re
       ipAddress: getClientIp(req) || null,
       userAgent: (req.headers['user-agent'] as string | undefined) || null,
       ttlMs: IMPERSONATION_SESSION_TTL_MS,
+      impersonatorSessionId: adminSession.sessionId,
     });
-    setImpersonatorCookie(res, adminToken, adminSession.expiresAt);
-    setSessionCookie(res, session.token, session.expiresAt);
+    setImpersonationCookies(res, session, { token: adminToken, expiresAt: adminSession.expiresAt });
     await logSecurityEvent(req, 'admin_impersonation', 'warn', {
       userId: identity.id,
       adminUserId: adminSession.userId,
@@ -748,10 +743,10 @@ authSecurityRouter.post('/impersonate/stop', sessionActionRateLimiter, async (re
     if (current && (!admin || current.userId !== admin.session.userId)) {
       await revokeSession(config, current.sessionId, 'logout');
     }
-    clearImpersonatorCookie(res);
 
     if (!admin) {
       clearSessionCookie(res);
+      clearImpersonatorCookie(res);
       return res.json({ success: true, restored: false, redirect: '/auth/login' });
     }
     setSessionCookie(res, admin.token, admin.session.expiresAt);
@@ -769,7 +764,8 @@ authSecurityRouter.post('/impersonate/stop', sessionActionRateLimiter, async (re
 
 /**
  * POST /api/auth/verify-captcha
- * Standalone captcha verification for signup and other actions
+ * Checks one captcha answer against the configured provider. No page calls it
+ * today (see POST /login).
  */
 authSecurityRouter.post('/verify-captcha', authRateLimiter, async (req, res) => {
   try {

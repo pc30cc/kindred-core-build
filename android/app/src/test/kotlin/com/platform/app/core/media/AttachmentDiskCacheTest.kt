@@ -81,6 +81,48 @@ class AttachmentDiskCacheTest {
         assertTrue(files.all { it == files.first() && it != null })
     }
 
+    /** Kept in place whatever was there, half a mail's file would be opened on every later tap. */
+    @Test
+    fun `a mail's file whose write stopped half-way is downloaded again, not opened`() = runBlocking {
+        val broken = runCatching {
+            cache.mailFile(scope, "0a1b2c3d-e5f6", "invoice.pdf") {
+                it.writeBytes(bytes(4))
+                throw IOException("write failed")
+            }
+        }
+        assertTrue(broken.isFailure)
+        assertTrue("half a file was left", root.walkTopDown().none { it.isFile })
+
+        val whole = cache.mailFile(scope, "0a1b2c3d-e5f6", "invoice.pdf") { it.writeBytes(bytes(10)) }!!
+        assertArrayEquals(bytes(10), whole.readBytes())
+        assertEquals("0a1b2c3d-e5f-invoice.pdf", whole.name)
+        assertEquals(whole, cache.mailFile(scope, "0a1b2c3d-e5f6", "invoice.pdf") { error("downloaded again") })
+    }
+
+    @Test
+    fun `a mail's file is not seen while it is still being written`() = runBlocking {
+        val halfWay = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val first = async {
+            cache.mailFile(scope, "m1", "photo.jpg") {
+                it.writeBytes(bytes(4))
+                halfWay.complete(Unit)
+                delay(50)
+                it.writeBytes(bytes(10))
+            }
+        }
+        halfWay.await()
+        val second = cache.mailFile(scope, "m1", "photo.jpg") { error("a second download") }
+
+        assertArrayEquals(bytes(10), second!!.readBytes())
+        assertEquals(second, first.await())
+    }
+
+    @Test
+    fun `a mail's file stays in its own folder whatever it is called`() = runBlocking {
+        val file = cache.mailFile(scope, "../../m1", "../../../name فاکتور.pdf") { it.writeBytes(bytes(10)) }!!
+        assertEquals(File(cache.directory(scope), "mail").canonicalPath, file.canonicalFile.parent)
+    }
+
     @Test
     fun `a download abandoned by its screen does not strand the one waiting on it`() = runBlocking {
         val started = kotlinx.coroutines.CompletableDeferred<Unit>()

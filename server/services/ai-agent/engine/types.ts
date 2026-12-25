@@ -11,7 +11,16 @@ export interface MaybeRunInput {
   conversationId: string;
   visitorMessageId: string;
   question: string;
+  /** The language to answer in, when the caller has decided it (a bot's menu language). */
   locale?: string;
+  /** The language the visitor's widget shows: followed when the message does not say its own. */
+  shownLocale?: string | null;
+  /**
+   * The visitor tapped the bot's /start and `question` is the greeting line
+   * that stands for it: they asked nothing, so the question before it keeps
+   * its own turn, and whatever they send next takes the greeting's place.
+   */
+  menuTap?: boolean;
   /** E2C — sanitized visitor page context from the widget. */
   pageContext?: {
     currentPageUrl?: string | null;
@@ -38,6 +47,12 @@ export interface MaybeRunInput {
    * exist to stop the AI from speaking *unasked*.
    */
   operatorReplyNow?: boolean;
+  /**
+   * The operator's request this forced turn answers (the reply-now
+   * idempotencyKey). Each request is one billable operation; without it every
+   * forced turn counts as a new one.
+   */
+  operatorRequestId?: string | null;
   /** Operator who requested the forced turn (telemetry only). */
   operatorId?: string | null;
   /**

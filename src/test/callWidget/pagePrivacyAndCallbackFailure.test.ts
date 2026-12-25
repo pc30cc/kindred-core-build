@@ -5,6 +5,8 @@
  *    fragment and no credential or contact detail in its query, whatever the
  *    case of the name (shared/pageUrlPrivacy.ts; the server strips them again
  *    before storing). It sent `location.href` as it was.
+ *  - The title it sends with a call is that page's too, read when the visitor
+ *    calls: a single-page site changes both without a page load.
  *  - A callback request that never gets an answer it can read (a network
  *    error, a 503 page that is not JSON) says so in the widget's language and
  *    keeps the form; it used to leave the form as if nothing had happened.
@@ -49,6 +51,8 @@ function mount(url: string, answer?: (url: string) => Promise<Answer> | undefine
   win.CallCenterWidget.mount({
     apiBase: 'https://api.example',
     origin: 'https://api.example',
+    // As a loader from before sends it: the title when the page loaded.
+    pageTitle: 'Home',
     bootstrap: {
       status: 'ok',
       provider_ready: true,
@@ -103,6 +107,17 @@ describe('the page sent with a call or a callback', () => {
     (root.querySelector('[data-action="voice"]') as HTMLButtonElement).click();
     await vi.waitFor(() => expect(bodies['/api/call-widget/calls/request']).toBeTruthy());
     expect(bodies['/api/call-widget/calls/request'].page_url).toBe('https://customer.example/p?q=1');
+  });
+});
+
+describe('the title sent with a call', () => {
+  it('is the page the visitor called from, not the one the widget was mounted on', async () => {
+    const { root, bodies, dom } = mount('https://customer.example/');
+    dom.window.history.pushState({}, '', '/pricing');
+    dom.window.document.title = 'Pricing';
+    (root.querySelector('[data-action="voice"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(bodies['/api/call-widget/calls/request']).toBeTruthy());
+    expect(bodies['/api/call-widget/calls/request']).toMatchObject({ page_url: 'https://customer.example/pricing', page_title: 'Pricing' });
   });
 });
 

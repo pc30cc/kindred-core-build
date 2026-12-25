@@ -344,4 +344,8 @@ export const pluginsErrorsEn = {
     title: 'The product sync is already running',
     body: 'There is no need to start it again. Wait until it has finished.',
   },
+  store_catalog_too_large: {
+    title: 'The store has too many products',
+    body: 'We can keep up to 200,000 products of one store. Contact support if you need more.',
+  },
 } satisfies Record<PluginErrorKey | 'generic', { title: string; body: string }>;

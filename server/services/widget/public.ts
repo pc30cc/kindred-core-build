@@ -11,6 +11,8 @@ const CACHE_TTL = 60_000;
  *  added a domain must not wait a full TTL, and an attacker probing random
  *  hosts must not be able to pin long-lived entries. */
 const NEGATIVE_CACHE_TTL = 15_000;
+/** Origin rules built while the plan could not be read are asked again soon. */
+const UNREADABLE_PLAN_TTL = 5_000;
 
 /**
  * These two caches are keyed by request-derived values (hostname / workspace
@@ -200,6 +202,8 @@ export function normalizeBaseUrl(input: string | null | undefined): string | nul
 
   try {
     const url = new URL(input.trim());
+    // A stored value that is no web address counts as none.
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
     return `${url.protocol}//${url.host}${url.pathname}`.replace(/\/$/, '');
   } catch {
     return null;
@@ -373,13 +377,18 @@ export async function getWorkspaceOriginRules(config: ServerConfig, workspaceId:
 
   // Plan gate: when the plan does not include the embed domain allowlist the
   // workspace list is ignored entirely (the feature is off, not enforced).
+  // Only a plan that was read can say so: while it cannot be, the stored list
+  // stays in force, for seconds, and the plan is asked again.
   let allowlistGranted = true;
+  let planUnreadable = false;
   try {
-    const { resolveWidgetEntitlements } = await import('./entitlements.js');
-    const ent = await resolveWidgetEntitlements(config, workspaceId);
-    allowlistGranted = ent.features.widget_domain_allowlist !== false;
+    const { resolveWidgetCapability } = await import('./entitlements.js');
+    const granted = await resolveWidgetCapability(
+      config, workspaceId, 'widget_domain_allowlist', () => { planUnreadable = true; },
+    );
+    allowlistGranted = granted || planUnreadable;
   } catch {
-    /* best-effort: keep the stored rules on resolution failure */
+    planUnreadable = true;
   }
 
   // The allow-list is the one Widget → Domains shows. Only while it names a
@@ -404,7 +413,10 @@ export async function getWorkspaceOriginRules(config: ServerConfig, workspaceId:
   };
 
 
-  originRulesCache.set(workspaceId, { ...result, ts: Date.now() });
+  originRulesCache.set(workspaceId, {
+    ...result,
+    ts: planUnreadable ? Date.now() - CACHE_TTL + UNREADABLE_PLAN_TTL : Date.now(),
+  });
   boundCache(originRulesCache);
   return result;
 }

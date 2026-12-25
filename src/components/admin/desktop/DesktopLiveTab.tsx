@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { toast } from '@/hooks/use-toast';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { StatTile } from '@/components/admin/AdminUi';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { SettingsSection, FieldGrid, TextField, TextAreaField } from '@/components/admin/settings/SettingsFields';
@@ -39,7 +40,7 @@ const EMPTY_DRAFT = { title: '', body: '', severity: 'info' as CampaignSeverity,
 
 export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}) {
   const { t, locale } = useTranslation();
-  const { data, isLoading } = useDesktopLive(platform);
+  const { data, isError, refetch } = useDesktopLive(platform);
   const send = useSendDesktopBroadcast(platform);
   const remove = useDeleteDesktopBroadcast();
   const [draft, setDraft] = useState(EMPTY_DRAFT);
@@ -71,6 +72,14 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
     }
   };
 
+  const onRemove = (id: string) => remove.mutate(id, {
+    onError: (e) => toast({
+      title: t('admin.desktopApp.common.deleteFailed'),
+      description: e instanceof Error ? e.message : undefined,
+      variant: 'destructive',
+    }),
+  });
+
   return (
     <div className="space-y-4">
       <SettingsSection
@@ -84,7 +93,9 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
           </Badge>
         }
       >
-        {isLoading || !live ? (
+        {isError && !live ? (
+          <LoadFailed message={t('admin.desktopApp.common.loadFailed')} onRetry={() => { void refetch(); }} />
+        ) : !live ? (
           <Skeleton className="h-24 w-full" />
         ) : (
           <>
@@ -135,9 +146,9 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
         <FieldGrid>
           <TextField label={t('admin.desktopApp.campaigns.titleField')} value={draft.title} onChange={(title) => setDraft({ ...draft, title })} />
           <div className="grid gap-1.5">
-            <Label>{t('admin.desktopApp.campaigns.severityLabel')}</Label>
+            <Label htmlFor="live-severity">{t('admin.desktopApp.campaigns.severityLabel')}</Label>
             <Select value={draft.severity} onValueChange={(severity) => setDraft({ ...draft, severity: severity as CampaignSeverity })}>
-              <SelectTrigger>
+              <SelectTrigger id="live-severity">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -195,7 +206,7 @@ export function DesktopLiveTab({ platform }: { platform?: DesktopPlatform } = {}
                   </div>
                   {b.body && <p className="mt-1 text-sm text-muted-foreground">{b.body}</p>}
                 </div>
-                <Button size="icon" variant="ghost" className="rounded-full text-destructive" onClick={() => remove.mutate(b.id)}>
+                <Button size="icon" variant="ghost" className="rounded-full text-destructive" onClick={() => onRemove(b.id)}>
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </div>

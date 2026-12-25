@@ -258,7 +258,7 @@ describe('a live system frame the visitor cannot see: toast, announcement and pu
 });
 
 describe('a quoted system row reads in the visitor\'s language', () => {
-  it('reply_to with a kind is written from it; any other quote keeps its text', async () => {
+  it('reply_to with a kind is written from it; any other quote keeps its text; each with its direction', async () => {
     const h = boot({
       renderer: 'default',
       conversations: [{ id: 'c1' }],
@@ -281,8 +281,8 @@ describe('a quoted system row reads in the visitor\'s language', () => {
     const quotes = (h.runtime.__test.chatState().messages as Array<{ replyTo: { id: string; text: string } | null }>)
       .map((m) => m.replyTo);
     expect(quotes).toEqual([
-      { id: 'sys-1', text: 'پیام شما در صف پشتیبانی قرار گرفت.', senderType: 'system' },
-      { id: 'a-1', text: 'سفارشتان ارسال شد.', senderType: 'agent' },
+      { id: 'sys-1', text: 'پیام شما در صف پشتیبانی قرار گرفت.', senderType: 'system', dir: 'rtl' },
+      { id: 'a-1', text: 'سفارشتان ارسال شد.', senderType: 'agent', dir: 'auto' },
     ]);
   });
   it('a quoted kind this Core cannot write draws no quote at all (never the English body)', async () => {

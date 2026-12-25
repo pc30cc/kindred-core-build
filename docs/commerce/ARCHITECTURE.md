@@ -72,7 +72,7 @@ This is not a parallel stack. Concretely:
 | SSRF protection | `shared/net/hostGuard.ts` (`checkOutboundUrl`, `isSafeOutboundUrl`) | Used unmodified by the Commerce Gateway before every live call to a merchant's plugin origin. |
 | Tenant/workspace authorization | `server/lib/workspaceAuth.ts` (`authorizeWorkspaceAccess`, `is_workspace_member` RPC) | All commerce admin routes go through this; fails closed on error. |
 | Guest order identity verification | `server/services/verification/` (Generic Verification Core v1) | A new purpose (`commerce_order_lookup`) is registered in `types.ts` — this is exactly the "future consumer" the module's own docs anticipate. No second OTP system was built. |
-| Billing / entitlement gating | `server/services/billing/capabilityRegistry.ts` + `server/middleware/featureGating.ts` | New `commerce`, `commerce_woocommerce`, `commerce_orders`, `commerce_customer_history`, `commerce_max_connected_stores` capability entries, enforced the same way every other module is. |
+| Billing / entitlement gating | `server/services/billing/capabilityRegistry.ts` + `server/middleware/featureGating.ts` | New `commerce`, `commerce_woocommerce`, `commerce_orders`, `commerce_customer_history`, `commerce_max_connected_stores` capability entries. The plugin catalogue's install asks for `commerce`, the gateway for `commerce` and the feature before every read. A pairing does not ask: a shop's plugin also puts the chat on the shop's pages, which needs no commerce module. The number of connected stores is not counted against `commerce_max_connected_stores` yet. |
 | Audit logging | `server/services/privacy/audit.ts` pattern (`audit_logs` table) | `server/services/commerce/audit.ts` mirrors it exactly: best-effort, workspace-scoped, never throws. |
 | Widget visitor identity | `server/services/widget/visitorIdentity.ts` | The customer-identity bridge binds a verified WooCommerce customer to the existing signed `dvsid` visitor cookie; no new visitor-identity mechanism. |
 | Background jobs | `worker/index.ts` table-polling convention | New `commerce-sync` worker kind, new `commerce_sync_jobs` table, same shape as `ai_source_sync_jobs`. |
@@ -88,7 +88,7 @@ else decides it:
 
 | | WooCommerce (indexed) | OpenCart (direct) |
 |---|---|---|
-| Product search | canonical index in Postgres (`commerce_products`), revalidated live | live, on the store, per question |
+| Product search | canonical index in Postgres (`commerce_products`): every match of the shop ranked by how many of the shopper's words it holds, folded on both sides (`commerce_search_products`, migration 378b), revalidated live | live, on the store, per question |
 | Catalogue sync / events / reconcile | yes (`commerce-sync` worker) | **none**: the worker's reconcile only sweeps `catalogIndexedProviders()` |
 | Periodic health | yes | **none**: recorded from real calls (transitions only), plus a manual check rate-limited across replicas |
 | `catalog_ready` gate | yes | not applicable |
@@ -174,7 +174,7 @@ gone. A store connected again at the same address has its pages back.
 |---|---|---|---|
 | Switched off in Plugins (`workspace_plugin_installations.status = 'disabled'`) | selection, gateways, sync, checks, sign-ins; the store's events are acknowledged and dropped | the connection, its key, permissions and catalogue copy | the waiting sync, customer links (ended) |
 | Switched on again | | the same | the sync cursor: a full sync is queued, since changes were dropped meanwhile |
-| Another store connected (WooCommerce, WHMCS: one per workspace) | the first store | nothing of it | its connection row, and everything about it by foreign key |
+| Another store connected (WooCommerce, WHMCS: one per workspace) | the first store | nothing of it | its installation, and by foreign key its connection row and everything about it |
 | The same store connected again | | its row, permissions and catalogue copy; a full sync is queued | the waiting sync and the sync cursor, its old key and what was proven with it |
 | Disconnected, from either side | everything | the row (`revoked_at`), its permissions, conversations, audit | its key, the waiting sync, the catalogue copy; customer links are ended |
 

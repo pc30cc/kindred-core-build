@@ -24,10 +24,12 @@ import { resolveLockState } from '../billing/locks/state.js';
 import { isMemberLocked } from '../billing/locks/predicates.js';
 import { billingRecipient, formatBillingMoney } from '../billing/account/notify.js';
 import { operatorLocales, operatorMailLocale, type OperatorLocale } from '../operatorLocale.js';
-import { operatorSystemText } from '../operatorSystemText.js';
+import { operatorErasedText, operatorSystemText } from '../operatorSystemText.js';
+import { blockedAccounts } from '../auth/blockedAccounts.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
 import { ANON_CONTACT_NAME } from '../widget/anonymousContact.js';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject.js';
+import { readAllPages } from '../privacy/pagedRead.js';
 
 function sb(config: ServerConfig) {
   return getServiceClient(config);
@@ -42,9 +44,9 @@ function slices<T>(items: T[], size: number): T[][] {
 
 /**
  * Every operator who may hear about this workspace, honouring the audience
- * (the unread digest only to roles with an Inbox). Suspended members and
- * members whose seat the plan has paused (simple billing phase 4) hear
- * nothing.
+ * (the unread digest only to roles with an Inbox). Suspended members, blocked
+ * accounts and members whose seat the plan has paused (simple billing phase
+ * 4) hear nothing.
  */
 export async function audienceFor(
   config: ServerConfig,
@@ -65,10 +67,10 @@ export async function audienceFor(
   const rows = (data ?? []) as Array<{ user_id: string; role: string | null }>;
   const audience = NOTIFICATION_EMAILS[type].audience;
   const skip = new Set(exclude);
-  const locks = await resolveLockState(config, workspaceId, ['member']);
+  const [locks, blocked] = await Promise.all([resolveLockState(config, workspaceId, ['member']), blockedAccounts(config)]);
 
   return rows
-    .filter((r) => !skip.has(String(r.user_id)))
+    .filter((r) => !skip.has(String(r.user_id)) && !blocked.has(String(r.user_id)))
     .filter((r) => !isMemberLocked(locks, String(r.user_id)))
     .filter((r) => audience !== 'admins' || ['owner', 'admin'].includes(String(r.role ?? '')))
     .filter((r) => audience !== 'inbox' || canUseInbox(r.role))
@@ -762,7 +764,7 @@ async function renderTranscript(config: ServerConfig, conversationId: string, lo
   const rows = ((data ?? []) as Array<{ sender_type: string; body: string | null; created_at: string | null; metadata?: unknown }>).reverse();
   const lines: string[] = [];
   for (const m of rows) {
-    const text = m.sender_type === 'system' ? operatorSystemText(m.metadata, locale) : String(m.body ?? '');
+    const text = m.sender_type === 'system' ? operatorSystemText(m.metadata, locale) : operatorErasedText(m, locale) ?? String(m.body ?? '');
     if (text === null) continue;
     const mark = m.sender_type === 'contact' ? '←' : m.sender_type === 'system' ? '·' : '→';
     lines.push(`${mark} ${text.slice(0, 2000)}`);
@@ -985,6 +987,22 @@ export async function fanOutAnnouncements(
     if (budget <= 0) break;
   }
   return out;
+}
+
+/**
+ * How many operators an announcement sent now is for, by the same rule as
+ * its fan-out: each person once, not one suspended everywhere, and not one
+ * who turned announcements off. Null when that cannot be read.
+ */
+export async function countAnnouncementRecipients(config: ServerConfig): Promise<number | null> {
+  const members = await readAllPages<{ user_id: string }>((from, to) => sb(config)
+    .from('workspace_members').select('user_id').is('suspended_at', null).order('id', { ascending: true }).range(from, to));
+  const optedOut = await readAllPages<{ user_id: string }>((from, to) => sb(config)
+    .from('user_email_notification_prefs').select('user_id').eq('product_updates', false).order('user_id', { ascending: true }).range(from, to));
+  if (members.error || optedOut.error) return null;
+  const people = new Set(members.data.map((row) => String(row.user_id)));
+  for (const row of optedOut.data) people.delete(String(row.user_id));
+  return people.size;
 }
 
 async function cancelAnnouncement(config: ServerConfig, id: string): Promise<void> {

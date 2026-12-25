@@ -29,7 +29,7 @@ extension TestAPIBase {
     func setStatus(_ status: ConversationStatus, conversationID: String, workspaceID: String) async throws { throw APIError.transport }
     func takeOverConversation(conversationID: String, workspaceID: String) async throws { throw APIError.transport }
     func setSpam(_ spam: Bool, conversationID: String, workspaceID: String) async throws { throw APIError.transport }
-    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice) async throws { throw APIError.transport }
+    func aiSayNow(conversationID: String, body: String, voice: SayNowVoice, clientMessageID: String) async throws { throw APIError.transport }
     func claim(conversationID: String, workspaceID: String) async throws { throw APIError.transport }
     func inboxCounts(workspaceID: String, scope: String) async throws -> InboxCounts { throw APIError.transport }
     func emailThreadsPage(workspaceID: String, filter: EmailListFilter, before: String?, mailbox: String?, folder: String?) async throws -> EmailThreadsResponse { throw APIError.transport }
@@ -45,7 +45,7 @@ extension TestAPIBase {
     func channelInboxes(workspaceID: String) async throws -> [ChannelInbox] { throw APIError.transport }
     func colleagues(workspaceID: String) async throws -> ColleaguesResponse { throw APIError.transport }
     func teamThread(workspaceID: String, peerID: String) async throws -> TeamThreadResponse { throw APIError.transport }
-    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, attachmentID: String?) async throws { throw APIError.transport }
+    func sendTeamMessage(workspaceID: String, recipientID: String, body: String, clientMessageID: String, attachmentID: String?) async throws { throw APIError.transport }
     func markTeamThreadRead(workspaceID: String, peerID: String) async throws { throw APIError.transport }
     func cannedResponses(workspaceID: String, locale: String, query: String) async throws -> [CannedResponse] { throw APIError.transport }
     func trackCannedResponseUse(id: String, workspaceID: String) async throws { throw APIError.transport }
@@ -62,7 +62,7 @@ extension TestAPIBase {
     func addNote(conversationID: String, workspaceID: String, body: String) async throws { throw APIError.transport }
     func deleteNote(conversationID: String, workspaceID: String, noteID: String) async throws { throw APIError.transport }
     func inviteToCall(conversationID: String, workspaceID: String, channel: CallChannel) async throws -> CallInvitation { throw APIError.transport }
-    func cancelInvitation(id: String) async throws { throw APIError.transport }
+    func cancelInvitation(id: String) async throws -> CallInvitation { throw APIError.transport }
     func invitation(id: String) async throws -> CallInvitation { throw APIError.transport }
     func callToken(callSessionID: String, displayName: String?) async throws -> CallToken { throw APIError.transport }
     func hangUp(callSessionID: String) async throws { throw APIError.transport }
@@ -89,7 +89,7 @@ extension TestAPIBase {
     func unregisterPushDevice(deviceID: String) async throws { throw APIError.transport }
     func deleteAccount(password: String) async throws -> AccountDeletion { throw APIError.transport }
     func notificationPrefs() async throws -> NotificationPrefs { throw APIError.transport }
-    func updateNotificationPrefs(_ prefs: NotificationPrefs) async throws -> NotificationPrefs { throw APIError.transport }
+    func updateNotificationPrefs(_ changes: NotificationPrefsUpdate) async throws -> NotificationPrefs { throw APIError.transport }
     func mobileAppConfig() async throws -> MobileAppConfig { throw APIError.transport }
     /// Nothing known about the role or the AI and call-center switches, as when
     /// every read behind it failed.

@@ -12,8 +12,19 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.platform.app.core.runCatchingUnlessCancelled
+import com.platform.app.core.typedSince
 import com.platform.app.core.sync.TeamSignal
+import com.platform.app.core.sync.UnsentFile
+import com.platform.app.core.sync.UnsentStore
+import com.platform.app.core.sync.UnsentText
+import com.platform.app.core.sync.newMessageId
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 sealed interface TeamThreadState {
     data object Loading : TeamThreadState
@@ -30,6 +41,15 @@ sealed interface TeamThreadState {
  */
 class TeamThreadViewModel(
     private val api: ServerApi,
+    /**
+     * Where a send and an upload run: the app's scope when there is one. In
+     * this model's own they would be cancelled the moment the operator left
+     * the thread, and nobody would be told.
+     */
+    private val outlive: CoroutineScope? = null,
+    /** Where what did not go is kept: the app's, so that the next opening of the thread can say so. */
+    private val unsent: UnsentStore = UnsentStore(),
+    /** Last, so a caller can write `TeamThreadViewModel(api) { language }`. */
     private val language: () -> Language,
 ) : ViewModel() {
 
@@ -66,8 +86,41 @@ class TeamThreadViewModel(
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
+    /** A file for this colleague that did not go: [retryFile] or [discardFile]. */
+    private val _unsentFile = MutableStateFlow<UnsentFile?>(null)
+    val unsentFile: StateFlow<UnsentFile?> = _unsentFile.asStateFlow()
+
+    /** One send at a time, in the order they were made. */
+    private val turn = Mutex()
+
+    /** Sends made and not yet finished, for [sending]. */
+    private var underWay = 0
+
+    /** Moves at every [open], and when this model goes: what a send was made in is still on screen only while it has not. */
+    private var opening = 0
+
+    /** A message as it was last sent, and the id it went under. */
+    private class Attempt(val thread: String, val body: String, val clientMessageId: String)
+
+    /**
+     * The message still without an answer: it may have arrived with only its
+     * answer lost, so sent again unchanged it is the same one. Once its words
+     * are gone from the box, the same words written anew are another message.
+     */
+    private var attempt: Attempt? = null
+    private var unsentJob: Job? = null
+
     private var workspaceId: String? = null
     private var peerId: String? = null
+
+    /**
+     * Reads of the thread, numbered as they are asked for, and the newest one
+     * on screen. Several can be on their way at once — the poll's, and the one
+     * after a send — and an older one answered last must not put back a
+     * transcript without the message just sent.
+     */
+    private var asked = 0
+    private var shown = 0
 
     /** Whether [pollWhileVisible] has run before: the next run is a return. */
     private var visibleBefore = false
@@ -78,11 +131,37 @@ class TeamThreadViewModel(
         this.peerId = peerId
         _state.value = TeamThreadState.Loading
         _draft.value = ""
+        attempt = null
+        opening++
+        followUnsent(UnsentStore.team(workspaceId, peerId))
         load()
+    }
+
+    override fun onCleared() {
+        opening++
+    }
+
+    /**
+     * What did not reach this colleague, whichever visit to the thread it was
+     * sent in: a file waits over the composer, and words go back into it.
+     */
+    private fun followUnsent(thread: String) {
+        unsentJob?.cancel()
+        _unsentFile.value = null
+        unsentJob = viewModelScope.launch {
+            launch { unsent.files.collect { _unsentFile.value = it[thread]?.firstOrNull() } }
+            unsent.texts.collect {
+                val text = unsent.takeText(thread) ?: return@collect
+                attempt = Attempt(thread, text.body, text.clientMessageId)
+                _draft.update { typed -> if (typed.isBlank()) text.body else text.body + "\n" + typed }
+                failed(text.error)
+            }
+        }
     }
 
     fun setDraft(value: String) {
         _draft.value = value
+        if (value.isBlank()) attempt = null
     }
 
     fun dismissSendError() {
@@ -100,15 +179,17 @@ class TeamThreadViewModel(
     private fun load() {
         val workspace = workspaceId ?: return
         val peer = peerId ?: return
+        val read = ++asked
         viewModelScope.launch {
             val result = runCatching { api.teamThread(workspace, peer) }
             // Opened again under another workspace while this was on its
             // way — a notification tap that switches workspace keeps the
             // same colleague's screen, and this model with it. The answer is
             // the old workspace's thread, and the new one's own load has the say.
-            if (workspace != workspaceId || peer != peerId) return@launch
+            if (workspace != workspaceId || peer != peerId || read < shown) return@launch
             result
                 .onSuccess {
+                    shown = read
                     _me.value = it.me
                     _state.value = TeamThreadState.Loaded(it.messages)
                     // Tell the server after the thread is on screen, not
@@ -116,7 +197,12 @@ class TeamThreadViewModel(
                     // is a lie.
                     runCatching { api.markTeamThreadRead(workspace, peer) }
                 }
-                .onFailure { _state.value = TeamThreadState.Failed(it.displayText(language())) }
+                .onFailure {
+                    // A thread that another read has put on screen stays there.
+                    if (_state.value !is TeamThreadState.Loaded) {
+                        _state.value = TeamThreadState.Failed(it.displayText(language()))
+                    }
+                }
         }
     }
 
@@ -135,9 +221,11 @@ class TeamThreadViewModel(
     private suspend fun reload() {
         val workspace = workspaceId ?: return
         val peer = peerId ?: return
+        val read = ++asked
         runCatching { api.teamThread(workspace, peer) }.onSuccess {
             // As in [load]: an answer for the workspace this was, not the one it is.
-            if (workspace != workspaceId || peer != peerId) return
+            if (workspace != workspaceId || peer != peerId || read < shown) return
+            shown = read
             _me.value = it.me
             _state.value = TeamThreadState.Loaded(it.messages)
             // New from them, and on screen: read. Otherwise the colleagues'
@@ -183,12 +271,12 @@ class TeamThreadViewModel(
             pollMs = POLL_MILLIS,
             wanted = { signal -> peerId?.let(signal::involves) == true },
             immediately = returning,
-        ) {
-            // Not while a send is in flight: the reload that follows the send
-            // is the authoritative one, and a poll landing in between puts the
-            // pre-send transcript back for a moment.
-            if (!_sending.value) reload()
-        }
+            // While a send is in flight too: an upload can take minutes, and
+            // what the colleague writes meanwhile is read as it arrives. The
+            // read after the send is newer than any of these ([shown]), so
+            // none of them can take the message just sent off the screen.
+            refresh = ::reload,
+        )
     }
 
     fun send() {
@@ -204,19 +292,55 @@ class TeamThreadViewModel(
             return
         }
 
+        val session = unsent.session
+        val madeIn = opening
+        val thread = UnsentStore.team(workspace, peer)
+        val message = attempt?.takeIf { it.thread == thread && it.body == body }
+            ?: Attempt(thread, body, newMessageId())
+        attempt = message
+        inTurn(
+            session,
+            send = { api.sendTeamMessage(workspace, peer, body, message.clientMessageId) },
+            sent = {
+                if (attempt === message) attempt = null
+                // Only what went: the composer stays live during the send,
+                // and words typed while it was on its way are the next
+                // message, not this one.
+                if (madeIn == opening) _draft.update { typedSince(typed, it) }
+            },
+            notSent = { error ->
+                // On screen, the words are still in the box.
+                if (madeIn == opening) failed(error)
+                else unsent.keep(session, thread, UnsentText(body, error, message.clientMessageId))
+            },
+        )
+    }
+
+    /**
+     * Makes a send, after any made before it, wherever the operator goes
+     * meanwhile. The thread is read again only while it is on screen: that
+     * read marks what it finds as read.
+     *
+     * A session that ended takes its sends with it — one that had to wait its
+     * turn would otherwise go out as whoever signed in next.
+     */
+    private fun inTurn(session: Int, send: suspend () -> Unit, sent: () -> Unit, notSent: (Throwable) -> Unit) {
+        val madeIn = opening
+        underWay++
         _sending.value = true
         _sendFailed.value = false
-        viewModelScope.launch {
-            runCatching { api.sendTeamMessage(workspace, peer, body, attachmentId = null) }
-                .onSuccess {
-                    // Cleared only if it is still what went: the composer
-                    // stays live during the send, and words typed while it
-                    // was on its way are the next message, not this one.
-                    _draft.compareAndSet(typed, "")
-                    reload()
-                }
-                .onFailure(::failed)
-            _sending.value = false
+        (outlive ?: viewModelScope).launch {
+            try {
+                runCatchingUnlessCancelled { turn.withLock { if (unsent.session == session) send() } }
+                    .onSuccess {
+                        sent()
+                        if (madeIn == opening) viewModelScope.launch { reload() }.join()
+                    }
+                    .onFailure(notSent)
+            } finally {
+                underWay--
+                _sending.value = underWay > 0
+            }
         }
     }
 
@@ -244,29 +368,54 @@ class TeamThreadViewModel(
      * hand the id to the message. The reservation carries no conversation — an
      * internal file belongs to the workspace and to the operator who uploaded
      * it, and the server checks both before it will let a message name it.
+     *
+     * One made while another send is on its way waits for it. One that fails
+     * is kept ([unsentFile]): a voice note exists nowhere else once recorded.
      */
-    fun sendAttachment(bytes: ByteArray, fileName: String, mimeType: String) {
+    fun sendAttachment(bytes: ByteArray, fileName: String, mimeType: String) =
+        sendFile(UnsentFile(bytes, fileName, mimeType))
+
+    fun retryFile() = takeUnsentFile(::sendFile)
+
+    fun discardFile() = takeUnsentFile {}
+
+    private fun takeUnsentFile(then: (UnsentFile) -> Unit) {
         val workspace = workspaceId ?: return
         val peer = peerId ?: return
-        if (_sending.value) return
+        val file = _unsentFile.value ?: return
+        // Once: a second tap finds it gone.
+        if (unsent.take(UnsentStore.team(workspace, peer), file)) then(file)
+    }
 
-        _sending.value = true
-        _sendFailed.value = false
-        viewModelScope.launch {
-            runCatching {
-                val attachmentId = api.uploadAttachment(
+    private fun sendFile(file: UnsentFile) {
+        val workspace = workspaceId ?: return
+        val peer = peerId ?: return
+        val session = unsent.session
+        val madeIn = opening
+        inTurn(
+            session,
+            send = {
+                val attachmentId = file.attachmentId ?: api.uploadAttachment(
                     conversationId = null,
                     workspaceId = workspace,
-                    fileName = fileName,
-                    mimeType = mimeType,
-                    bytes = bytes,
+                    fileName = file.fileName,
+                    mimeType = file.mimeType,
+                    bytes = file.bytes,
                 )
-                api.sendTeamMessage(workspace, peer, body = "", attachmentId = attachmentId)
-            }
-                .onSuccess { reload() }
-                .onFailure(::failed)
-            _sending.value = false
-        }
+                file.attachmentId = attachmentId
+                if (unsent.session == session) {
+                    api.sendTeamMessage(workspace, peer, body = "", file.clientMessageId, attachmentId)
+                }
+            },
+            sent = {},
+            notSent = { error ->
+                // Refused rather than lost on the way: the server may no
+                // longer hold the file, so the next try uploads it again.
+                if (error !is ApiError.Transport) file.attachmentId = null
+                unsent.keep(session, UnsentStore.team(workspace, peer), file)
+                if (madeIn == opening) failed(error)
+            },
+        )
     }
 
     suspend fun attachment(id: String): ByteArray? =

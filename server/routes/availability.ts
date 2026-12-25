@@ -16,6 +16,7 @@
 
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
@@ -27,7 +28,7 @@ import {
 } from '../services/widget/customerAvailability.js';
 import { requireUser as requireSessionUser, authorizeWorkspaceAccessFor } from '../lib/workspaceAuth.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
-import type { Edition } from '../../shared/edition.js';
+import { editionDefaultTimeZone, type Edition } from '../../shared/edition.js';
 import { isMissingColumnError } from '../lib/missingColumn.js';
 
 export const availabilityRouter = Router();
@@ -85,13 +86,13 @@ function validTimeZone(tz: unknown): string | null {
 
 /**
  * The zone of an operator who never saved one. Iranian edition (or an
- * unknown edition): by UI locale, exactly as before. International: the
- * browser's zone when the client sent it, else UTC — Persian never means
- * Tehran there.
+ * unknown edition): by UI locale, and the edition's own zone for a client
+ * that names no locale (the phone apps). International: the browser's zone
+ * when the client sent it, else UTC — Persian never means Tehran there.
  */
 export function defaultTimezone(locale?: unknown, edition: Edition | null = 'iran', browserTz?: unknown): string {
-  const key = typeof locale === 'string' ? locale.slice(0, 2).toLowerCase() : '';
-  if (edition !== 'international') return LOCALE_TIMEZONES[key] || 'UTC';
+  const key = typeof locale === 'string' ? locale.trim().slice(0, 2).toLowerCase() : '';
+  if (edition !== 'international') return key ? LOCALE_TIMEZONES[key] || 'UTC' : editionDefaultTimeZone('iran');
   return validTimeZone(browserTz) || 'UTC';
 }
 
@@ -193,9 +194,26 @@ const intervalSchema = z.object({
   to: z.string().regex(TIME_RE),
 });
 
+/**
+ * An interval of a day that is on ends after it starts, as in the
+ * workspace's chat hours (widgetSettings.ts): one that does not never
+ * matches, so the operator would be off all day without knowing. A day that
+ * is off applies to nothing, so turning it off is never refused.
+ */
 const daySchema = z.object({
   enabled: z.boolean(),
-  intervals: z.array(intervalSchema).max(8),
+  intervals: boundedArray(intervalSchema, 8),
+}).superRefine((day, ctx) => {
+  if (!day.enabled) return;
+  const minutes = (time: string) => {
+    const [h, m] = time.split(':').map(Number);
+    return h * 60 + m;
+  };
+  day.intervals.forEach((it, i) => {
+    if (minutes(it.to) <= minutes(it.from)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['intervals', i], message: 'interval_end_before_start' });
+    }
+  });
 });
 
 const weeklySchema = z.object({
@@ -238,12 +256,13 @@ availabilityRouter.patch('/', async (req, res) => {
     }
     const sb = getServiceClient(config);
 
-    const { data: existing } = await sb
+    const { data: existing, error: readError } = await sb
       .from('user_availability_prefs')
       .select('*')
       .eq('user_id', user.id)
       .is('workspace_id', null)
       .maybeSingle();
+    if (readError) return res.status(500).json({ error: readError.message });
 
     // Merge weekly_schedule patches with the current row so a partial
     // PATCH (e.g. just toggling Tuesday) doesn't wipe other days.
@@ -253,9 +272,24 @@ availabilityRouter.patch('/', async (req, res) => {
       patch.weekly_schedule = { ...current, ...parsed.data.weekly_schedule };
     }
 
+    // What this operator sees for a zone they never picked (as GET answers).
+    // The schedule is read in the stored zone, so a change that starts it, or
+    // finds it on, or sets its hours, stores the one shown; until then a
+    // status choice stores none, and the zone keeps following the operator's
+    // language (migration 323).
+    const edition = existing?.timezone ? 'iran' : await getPlatformEditionOrNull(config);
+    const { locale, tz } = req.query;
+    const scheduled = parsed.data.schedule_enabled ?? existing?.schedule_enabled;
+    if (!existing?.timezone && !patch.timezone && (scheduled || parsed.data.weekly_schedule)) {
+      patch.timezone = defaultTimezone(locale, edition, tz);
+    }
+
+    // A first row carries the week the page shows, never the column's default.
     const write = (values: Record<string, unknown>) => (existing?.id
       ? sb.from('user_availability_prefs').update(values).eq('id', existing.id).select('*').maybeSingle()
-      : sb.from('user_availability_prefs').insert({ user_id: user.id, workspace_id: null, ...values }).select('*').maybeSingle());
+      : sb.from('user_availability_prefs')
+        .insert({ user_id: user.id, workspace_id: null, weekly_schedule: DEFAULT_WEEKLY, ...values })
+        .select('*').maybeSingle());
     let { data: row, error } = await write(patch);
     // Before migration 282 there is no manual_away: the rest of the change is
     // saved (Online / Appear offline), and the row returned says what is.
@@ -263,11 +297,16 @@ availabilityRouter.patch('/', async (req, res) => {
       const { manual_away: _away, ...rest } = patch;
       ({ data: row, error } = await write(rest));
     }
+    // Two first saves at once: the second changes the row the first one made.
+    if (error?.code === '23505') {
+      ({ data: row, error } = await sb.from('user_availability_prefs').update(patch)
+        .eq('user_id', user.id).is('workspace_id', null).select('*').maybeSingle());
+    }
     if (error) return res.status(500).json({ error: error.message });
 
     // Every workspace whose widget shows this operator.
     publishCacheInvalidation([`user:${user.id}`]);
-    const prefs = mergeWithDefaults(row);
+    const prefs = mergeWithDefaults(row, locale, edition, tz);
     const status = computeLiveStatus(prefs);
     return res.json({ prefs, status });
   } catch (err: unknown) {

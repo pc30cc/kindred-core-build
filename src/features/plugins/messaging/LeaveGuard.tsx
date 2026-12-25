@@ -1,14 +1,15 @@
 /**
  * Asks before unsaved changes of a messenger are left behind: when the tab is
- * closed, and at every link of the panel that leads to another page. The
- * router (BrowserRouter) has no blocker of its own, so the click is held back
- * before the link sees it. Other sections of this page keep the draft, and
+ * closed, and at every link of the panel that leads to another page (the
+ * click is held back before the link sees it). The browser's Back and a
+ * sign-out are asked about by the panel's own gate (UnsavedChangesGate). Other sections of this page keep the draft, and
  * are not asked about. A save on its way goes on when the page is left, and
  * says how it ended wherever one is by then: only closing the tab cuts it off.
  */
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 import { ConfirmDialog } from '../ui';
 import { useUnsavedDrafts } from './useDraft';
 
@@ -23,7 +24,12 @@ function linkAway(event: MouseEvent): HTMLAnchorElement | null {
 /** For a messenger's page, whatever section of it is open. */
 export function UnsavedGuard({ workspaceId, provider }: { workspaceId: string; provider: string }) {
   const { unsaved, saving, discardAll } = useUnsavedDrafts(workspaceId, provider);
-  return unsaved || saving ? <LeaveGuard unsaved={unsaved} onLeave={discardAll} /> : null;
+  const letGo = useUnsavedChanges(unsaved);
+  const leave = () => {
+    letGo();
+    discardAll();
+  };
+  return unsaved || saving ? <LeaveGuard unsaved={unsaved} onLeave={leave} /> : null;
 }
 
 function LeaveGuard({ unsaved, onLeave }: { unsaved: boolean; onLeave: () => void }) {

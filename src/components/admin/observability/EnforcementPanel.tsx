@@ -29,6 +29,9 @@ import {
 } from '@/lib/admin-enforcement-api';
 import { AlertTriangle, GitMerge, History, ListChecks, Play, Power, ShieldAlert, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
+import { refusalText } from '@/lib/refusedFields';
 
 function fmtTime(iso: string, locale: string): string {
   return new Date(iso).toLocaleString(locale);
@@ -80,7 +83,9 @@ export default function EnforcementPanel() {
     onError: (e: Error) =>
       toast({
         title: t('admin.observability.enforcement.updateFailed' as TranslationKey),
-        description: e.message,
+        description: refusalText(e, t, t('settings.errors.generic'), {
+          max_concurrent: t('admin.observability.enforcement.safety.maxConcurrent' as TranslationKey),
+        }),
         variant: 'destructive',
       }),
   });
@@ -94,7 +99,11 @@ export default function EnforcementPanel() {
     onError: (e: Error) =>
       toast({
         title: t('admin.observability.enforcement.ruleUpdateFailed' as TranslationKey),
-        description: e.message,
+        description: refusalText(e, t, t('settings.errors.generic'), {
+          cooldown_seconds: t('admin.observability.enforcement.rules.cooldown' as TranslationKey),
+          ttl_seconds: t('admin.observability.enforcement.rules.ttl' as TranslationKey),
+          priority: t('admin.observability.enforcement.rules.priority' as TranslationKey),
+        }),
         variant: 'destructive',
       }),
   });
@@ -150,6 +159,9 @@ export default function EnforcementPanel() {
       <AdminPanel icon={ShieldAlert} title={t('admin.observability.enforcement.safety.title' as TranslationKey)} description={t('admin.observability.enforcement.safety.description' as TranslationKey)}>
         <div className="space-y-4">
           {flagsQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
+          {flagsQ.isError && !flags && (
+            <p role="alert" className="text-destructive text-sm">{t('admin.observability.metrics.loadFailed' as TranslationKey)}</p>
+          )}
           {flags && (
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="flex items-center justify-between rounded-md border border-border p-3">
@@ -185,9 +197,11 @@ export default function EnforcementPanel() {
                   defaultValue={flags.max_concurrent}
                   className="mt-2"
                   onBlur={(e) => {
-                    const v = parseInt(e.target.value, 10);
+                    const field = e.currentTarget;
+                    const v = parseInt(field.value, 10);
                     if (Number.isFinite(v) && v !== flags.max_concurrent) {
-                      flagsMut.mutate({ max_concurrent: v });
+                      // What was not saved does not stay in the field.
+                      flagsMut.mutate({ max_concurrent: v }, { onError: () => { field.value = String(flags.max_concurrent); } });
                     }
                   }}
                 />
@@ -199,7 +213,7 @@ export default function EnforcementPanel() {
           )}
           <div className="flex items-center justify-between border-t border-border pt-3">
             <div className="flex items-center gap-2">
-              {flags?.kill_switch ? (
+              {!flags ? null : flags.kill_switch ? (
                 <Badge className="bg-destructive/15 text-destructive">
                   <ShieldOff className="me-1 h-3 w-3" /> {t('admin.observability.enforcement.disabled' as TranslationKey)}
                 </Badge>
@@ -225,24 +239,24 @@ export default function EnforcementPanel() {
       <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="space-y-4">
         <AdminTabsList>
           <AdminTabsTrigger value="overview">
-            {t('admin.observability.enforcement.tabs.active' as TranslationKey, { count: active.length })}
+            {t('admin.observability.enforcement.tabs.active' as TranslationKey, { count: activeQ.data ? active.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="rules">
-            {t('admin.observability.enforcement.tabs.rules' as TranslationKey, { count: rules.length })}
+            {t('admin.observability.enforcement.tabs.rules' as TranslationKey, { count: rulesQ.data ? rules.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="breaches">
-            {t('admin.observability.enforcement.tabs.breaches' as TranslationKey, { count: openBreaches.length })}
+            {t('admin.observability.enforcement.tabs.breaches' as TranslationKey, { count: breachesQ.data ? openBreaches.length : '—' })}
           </AdminTabsTrigger>
           <AdminTabsTrigger value="history">{t('admin.observability.enforcement.tabs.history' as TranslationKey)}</AdminTabsTrigger>
           <AdminTabsTrigger value="normalizations">
-            {t('admin.observability.enforcement.tabs.normalizations' as TranslationKey, { count: norms.length })}
+            {t('admin.observability.enforcement.tabs.normalizations' as TranslationKey, { count: normsQ.data ? norms.length : '—' })}
           </AdminTabsTrigger>
         </AdminTabsList>
 
         {/* Active enforcement actions */}
         <TabsContent value="overview" className="mt-0">
           <AdminPanel icon={ShieldCheck} tone="warning" title={t('admin.observability.enforcement.active.title' as TranslationKey)} description={t('admin.observability.enforcement.active.description' as TranslationKey)}>
-              {active.length === 0 ? (
+              {!activeQ.data ? <ReadPending query={pollState(activeQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /> : active.length === 0 ? (
                 <p className="text-muted-foreground text-sm">
                   {t('admin.observability.enforcement.active.empty' as TranslationKey)}
                 </p>
@@ -252,6 +266,7 @@ export default function EnforcementPanel() {
                     <TableRow>
                       <TableHead>{t('admin.observability.enforcement.action' as TranslationKey)}</TableHead>
                       <TableHead>{t('admin.observability.enforcement.rule' as TranslationKey)}</TableHead>
+                      <TableHead>{t('admin.observability.enforcement.scope' as TranslationKey)}</TableHead>
                       <TableHead>{t('admin.observability.enforcement.started' as TranslationKey)}</TableHead>
                       <TableHead>{t('admin.observability.enforcement.expires' as TranslationKey)}</TableHead>
                       <TableHead></TableHead>
@@ -262,6 +277,9 @@ export default function EnforcementPanel() {
                       <TableRow key={a.id}>
                         <TableCell data-primary className="font-mono text-xs max-md:[overflow-wrap:anywhere]">{a.action_type}</TableCell>
                         <TableCell data-label={t('admin.observability.enforcement.rule' as TranslationKey)} className="text-xs">{a.trigger_rule_slug || '—'}</TableCell>
+                        <TableCell data-label={t('admin.observability.enforcement.scope' as TranslationKey)} className="text-xs">
+                          {String(a.details?.scope_type ?? 'platform')}:{String(a.details?.scope_key ?? 'platform').slice(0, 12)}
+                        </TableCell>
                         <TableCell data-label={t('admin.observability.enforcement.started' as TranslationKey)} className="text-xs">{fmtTime(a.started_at, locale)}</TableCell>
                         <TableCell data-label={t('admin.observability.enforcement.expires' as TranslationKey)} className="text-xs">{fmtTime(a.expires_at, locale)}</TableCell>
                         <TableCell>
@@ -333,9 +351,10 @@ export default function EnforcementPanel() {
                         max={86_400}
                         defaultValue={r.cooldown_seconds}
                         onBlur={(e) => {
-                          const v = parseInt(e.target.value, 10);
+                          const field = e.currentTarget;
+                          const v = parseInt(field.value, 10);
                           if (Number.isFinite(v) && v !== r.cooldown_seconds) {
-                            ruleMut.mutate({ id: r.id, patch: { cooldown_seconds: v } });
+                            ruleMut.mutate({ id: r.id, patch: { cooldown_seconds: v } }, { onError: () => { field.value = String(r.cooldown_seconds); } });
                           }
                         }}
                       />
@@ -350,9 +369,10 @@ export default function EnforcementPanel() {
                         max={86_400}
                         defaultValue={r.ttl_seconds}
                         onBlur={(e) => {
-                          const v = parseInt(e.target.value, 10);
+                          const field = e.currentTarget;
+                          const v = parseInt(field.value, 10);
                           if (Number.isFinite(v) && v !== r.ttl_seconds) {
-                            ruleMut.mutate({ id: r.id, patch: { ttl_seconds: v } });
+                            ruleMut.mutate({ id: r.id, patch: { ttl_seconds: v } }, { onError: () => { field.value = String(r.ttl_seconds); } });
                           }
                         }}
                       />
@@ -367,9 +387,10 @@ export default function EnforcementPanel() {
                         max={1000}
                         defaultValue={r.priority}
                         onBlur={(e) => {
-                          const v = parseInt(e.target.value, 10);
+                          const field = e.currentTarget;
+                          const v = parseInt(field.value, 10);
                           if (Number.isFinite(v) && v !== r.priority) {
-                            ruleMut.mutate({ id: r.id, patch: { priority: v } });
+                            ruleMut.mutate({ id: r.id, patch: { priority: v } }, { onError: () => { field.value = String(r.priority); } });
                           }
                         }}
                       />
@@ -377,7 +398,8 @@ export default function EnforcementPanel() {
                   </div>
                 </div>
               ))}
-              {rules.length === 0 && (
+              {!rulesQ.data && <ReadPending query={pollState(rulesQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
+              {rulesQ.data && rules.length === 0 && (
                 <p className="text-muted-foreground text-sm">
                   {t('admin.observability.enforcement.rules.empty' as TranslationKey)}
                 </p>
@@ -423,7 +445,12 @@ export default function EnforcementPanel() {
                       <TableCell data-label={t('admin.observability.enforcement.breaches.lastBreach' as TranslationKey)} className="text-xs">{fmtTime(b.last_breach_at, locale)}</TableCell>
                     </TableRow>
                   ))}
-                  {breaches.length === 0 && (
+                  {!breachesQ.data && (
+                    <TableRow>
+                      <TableCell colSpan={5}><ReadPending query={pollState(breachesQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /></TableCell>
+                    </TableRow>
+                  )}
+                  {breachesQ.data && breaches.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={5} className="text-muted-foreground text-center text-sm">
                         {t('admin.observability.enforcement.breaches.empty' as TranslationKey)}
@@ -470,7 +497,12 @@ export default function EnforcementPanel() {
                       </TableCell>
                     </TableRow>
                   ))}
-                  {actions.length === 0 && (
+                  {!actionsQ.data && (
+                    <TableRow>
+                      <TableCell colSpan={5}><ReadPending query={pollState(actionsQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} /></TableCell>
+                    </TableRow>
+                  )}
+                  {actionsQ.data && actions.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={5} className="text-muted-foreground text-center text-sm">
                         {t('admin.observability.enforcement.history.empty' as TranslationKey)}
@@ -486,7 +518,8 @@ export default function EnforcementPanel() {
         <TabsContent value="normalizations" className="mt-0">
           <AdminPanel icon={GitMerge} title={t('admin.observability.enforcement.normalizations.title' as TranslationKey)} description={t('admin.observability.enforcement.normalizations.description' as TranslationKey)}>
             <div className="space-y-3">
-              {norms.length === 0 && (
+              {!normsQ.data && <ReadPending query={pollState(normsQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
+              {normsQ.data && norms.length === 0 && (
                 <p className="text-muted-foreground text-sm">
                   {t('admin.observability.enforcement.normalizations.empty' as TranslationKey)}
                 </p>

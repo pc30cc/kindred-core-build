@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Phase 1 characterization — C1 (AI disabled), C2 (platform kill switch),
  * C3 (entitlement boundary), plus wiring tests tying runtimePolicy's
@@ -316,6 +317,19 @@ describe('wiring: engine acts correctly on decideRuntime output', () => {
     expect(result.action).toBe('suggested');
     expect(insertAiMessageCalls).toHaveLength(0);
     expect(fakeSb.__store['ai_agent_suggestions']).toHaveLength(1);
+  });
+
+  it('the delivered, suggested and logged answer is plain text', async () => {
+    aiResponseImpl = async () => makeAIResponse({ text: 'It is **ready**: [your order](https://example.com/o/1).' });
+    const plain = 'It is ready: your order: https://example.com/o/1.';
+    settingsFixture = makeSettings({ mode: 'auto_reply_always' });
+    await maybeRunAiAssistantAfterVisitorMessage(CONFIG, baseInput());
+    expect(insertAiMessageCalls[0].body).toBe(plain);
+    expect(logRunCalls[0].outputText).toBe(plain);
+
+    settingsFixture = makeSettings({ mode: 'suggest_only' });
+    await maybeRunAiAssistantAfterVisitorMessage(CONFIG, baseInput());
+    expect(JSON.stringify(fakeSb.__store['ai_agent_suggestions'])).toContain(plain);
   });
 
   it('auto_reply_when_offline + operators offline -> auto-replies to the visitor', async () => {

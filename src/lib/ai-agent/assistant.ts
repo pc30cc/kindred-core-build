@@ -36,6 +36,8 @@ export interface AiAgentCapabilities {
   effective_ai_kb_builder_available?: boolean;
 
   operator_assist_enabled: boolean;
+  /** The workspace's own switch, on the Operator Assist page. */
+  operator_assist_on?: boolean;
   auto_answer_enabled: boolean;
   learning_enabled: boolean;
   files_enabled: boolean;

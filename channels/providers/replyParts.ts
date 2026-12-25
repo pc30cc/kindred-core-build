@@ -10,13 +10,16 @@ export type TextPart = { text: string; left: string };
 
 /**
  * Cuts a text into messages the provider takes, in order: between paragraphs
- * where it can, else between lines, else between words, and inside a word only
+ * where it can, else between lines, sentences or words, and inside a word only
  * when there is nothing else. `sizeOf` counts one character the way the limit
- * is counted. Cutting what is `left` after a part gives the parts after it.
+ * is counted. A text that fits is left as written; of a longer one only the
+ * spaces and line breaks at a cut go. Cutting what is `left` after a part
+ * gives the parts after it.
  */
 export function splitText(text: string, limit: number, sizeOf: (character: string) => number): TextPart[] {
+  if (!text.trim()) return [];
   const parts: TextPart[] = [];
-  let left = text.trim();
+  let left = text;
   while (left) {
     let end = 0;
     let size = 0;
@@ -25,25 +28,40 @@ export function splitText(text: string, limit: number, sizeOf: (character: strin
       if (size > limit) break;
       end += character.length;
     }
-    if (end < left.length) end = lastBoundary(left, end);
+    if (end >= left.length) {
+      parts.push({ text: left, left: '' });
+      break;
+    }
+    end = lastBoundary(left, end) || end || 1;
     const part = left.slice(0, end).trimEnd();
     left = left.slice(end).trimStart();
-    parts.push({ text: part, left });
+    if (part) parts.push({ text: part, left });
   }
   return parts;
 }
 
+/** Where a text may be cut, best first; each expression ends at the cut. */
+const BORDERS: readonly RegExp[] = [
+  /\n[^\S\n]*\n/g, // a paragraph
+  /\n/g, // a line
+  // a sentence (not a list's "1."); a row of marks is read once, from its start
+  /(?:(?<![.!?؟؛。…\p{Nd}])|(?<=\p{Nd}[.!?؟؛。…]))[.!?؟؛。…]+[)\]"'»”’]*(?=\s)/gu,
+  /\s/g, // a word
+];
+
 /** The best place to cut at or before `end`: one that leaves the part at least half full, if there is any. */
 function lastBoundary(text: string, end: number): number {
-  for (const boundary of ['\n\n', '\n', ' ']) {
-    const at = text.lastIndexOf(boundary, end);
-    if (at >= end / 2) return at;
+  // One more character, so a border right behind a full message counts.
+  const window = text.slice(0, end + 1);
+  for (const border of BORDERS) {
+    let cut = 0;
+    for (const match of window.matchAll(border)) cut = Math.min(match.index + match[0].length, end);
+    // The last kind, a word, is taken wherever it is: a word that does not fit is a
+    // long one, a link most likely, which opens nothing in two halves.
+    if (cut > 0 && (cut >= end / 2 || border === BORDERS[BORDERS.length - 1])) return cut;
   }
-  // The word that does not fit is a long one, a link most likely, which opens nothing in two halves.
-  const wordsEnd = Math.max(text.lastIndexOf('\n', end), text.lastIndexOf(' ', end));
-  if (wordsEnd > 0) return wordsEnd;
   // Not inside an emoji, or between a letter and its marks.
-  return new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text).containing(end)?.index || end;
+  return new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text.slice(0, end + 64)).containing(end)?.index || end;
 }
 
 type SentMessage = { message_id: number | string };

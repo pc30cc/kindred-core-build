@@ -1,8 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useActiveWorkspace } from '@/hooks/useWorkspace';
 import { useAiAgentAnalytics, useAiAgentRuns } from '@/hooks/useAiAgent';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { useTranslation } from '@/i18n';
+import { formatDateTime } from '@/lib/date';
 import { aiAgentApi } from '@/lib/ai-agent-api';
+import { runReasonKey } from '@/lib/ai-agent/runReason';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { BarChart3, Loader2 } from 'lucide-react';
@@ -15,11 +18,27 @@ function humanizeCode(code: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** What this page reads of an `ai_agent_runs` row. */
+interface AnalyticsRun {
+  id: string;
+  run_type: string;
+  status: string;
+  input_text: string | null;
+  output_text: string | null;
+  skip_reason: string | null;
+  confidence: number | null;
+  metadata: {
+    topics?: { detectedTopics?: Array<{ name?: string; slug?: string }> };
+    handoffReason?: string;
+  } | null;
+  created_at: string;
+}
+
 export default function AnalyticsPage() {
   const { workspace } = useActiveWorkspace();
   const { t, dir } = useTranslation();
-  const { data: stats, isLoading: l1 } = useAiAgentAnalytics(workspace?.id);
-  const { data: runsData, isLoading: l2 } = useAiAgentRuns(workspace?.id);
+  const statsQ = useAiAgentAnalytics(workspace?.id);
+  const runsQ = useAiAgentRuns(workspace?.id);
   const overview = useQuery({
     queryKey: ['ai-overview', workspace?.id],
     queryFn: () => aiAgentApi.getOverview(workspace!.id),
@@ -27,11 +46,20 @@ export default function AnalyticsPage() {
     staleTime: 30_000,
   });
 
-  if (l1 || l2 || overview.isLoading) {
+  const { data: stats } = statsQ;
+  const { data: runsData } = runsQ;
+
+  if (statsQ.isLoading || runsQ.isLoading || overview.isLoading) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
   }
 
-  const runs = runsData?.runs || [];
+  // A figure that could not be read is not a zero.
+  const failed = [statsQ, runsQ, overview].filter((q) => q.isError && !q.data);
+  if (failed.length > 0) {
+    return <LoadFailed title={t('aiAgent.loadFailed')} onRetry={() => Promise.all(failed.map((q) => q.refetch()))} />;
+  }
+
+  const runs: AnalyticsRun[] = runsData?.runs || [];
   const s = stats || { total: 0, replies: 0, handoffs: 0, no_answer: 0 };
   const c = overview.data?.counts;
 
@@ -39,11 +67,13 @@ export default function AnalyticsPage() {
   const handoffReasons: Record<string, number> = {};
   const noAnswerInputs: string[] = [];
   const lowConfidence: Array<{ q: string; conf: number }> = [];
-  for (const r of runs as any[]) {
-    const meta = (r.metadata || {}) as any;
-    const rawTopics = meta?.topics ?? meta?.detectedTopics?.map?.((t: any) => t.slug) ?? [];
-    const topics: string[] = Array.isArray(rawTopics) ? rawTopics : [];
-    for (const t of topics) topicTally[t] = (topicTally[t] || 0) + 1;
+  for (const r of runs) {
+    const meta = r.metadata || {};
+    const topics = meta?.topics?.detectedTopics;
+    for (const topic of Array.isArray(topics) ? topics : []) {
+      const label = topic?.name || topic?.slug;
+      if (label) topicTally[label] = (topicTally[label] || 0) + 1;
+    }
     if (r.status === 'handoff') {
       const reason = r.skip_reason || meta?.handoffReason || 'unspecified';
       handoffReasons[reason] = (handoffReasons[reason] || 0) + 1;
@@ -73,22 +103,9 @@ export default function AnalyticsPage() {
     no_answer: t('aiAgent.codes.status.no_answer'),
     failed: t('aiAgent.codes.status.failed'),
   };
-  const handoffReasonLabels: Record<string, string> = {
-    disabled_or_off: t('aiAgent.codes.handoffReason.disabled_or_off'),
-    mode_suggest_only: t('aiAgent.codes.handoffReason.mode_suggest_only'),
-    operators_online: t('aiAgent.codes.handoffReason.operators_online'),
-    human_already_joined: t('aiAgent.codes.handoffReason.human_already_joined'),
-    pending_handoff: t('aiAgent.codes.handoffReason.pending_handoff'),
-    max_replies_reached: t('aiAgent.codes.handoffReason.max_replies_reached'),
-    rate_limited: t('aiAgent.codes.handoffReason.rate_limited'),
-    human_request: t('aiAgent.codes.handoffReason.human_request'),
-    ok: t('aiAgent.codes.handoffReason.ok'),
-    explicit_human_request: t('aiAgent.codes.handoffReason.explicit_human_request'),
-    routing_rule: t('aiAgent.codes.handoffReason.routing_rule'),
-    human_only_action: t('aiAgent.codes.handoffReason.human_only_action'),
-    owner_policy: t('aiAgent.codes.handoffReason.owner_policy'),
-    insufficient_verified_info_requires_human: t('aiAgent.codes.handoffReason.insufficient_verified_info_requires_human'),
-    unspecified: t('aiAgent.codes.handoffReason.unspecified'),
+  const reasonLabel = (code: string) => {
+    const key = runReasonKey(code);
+    return key ? t(key) : humanizeCode(code);
   };
 
   const cards = [
@@ -122,7 +139,7 @@ export default function AnalyticsPage() {
         ))}
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">{t('aiAgent.analytics.topTopics.title')}</CardTitle>
@@ -134,9 +151,9 @@ export default function AnalyticsPage() {
             ) : (
               <div className="space-y-1.5">
                 {topTopics.map(([slug, count]) => (
-                  <div key={slug} className="flex items-center justify-between text-sm">
+                  <div key={slug} className="flex items-center justify-between gap-2 text-sm">
                     <span className="truncate">{slug}</span>
-                    <Badge variant="secondary">{count}</Badge>
+                    <Badge variant="secondary" className="shrink-0">{count}</Badge>
                   </div>
                 ))}
               </div>
@@ -152,9 +169,9 @@ export default function AnalyticsPage() {
             ) : (
               <div className="space-y-1.5">
                 {topReasons.map(([reason, count]) => (
-                  <div key={reason} className="flex items-center justify-between text-sm">
-                    <span className="truncate">{handoffReasonLabels[reason] || humanizeCode(reason)}</span>
-                    <Badge variant="outline">{count}</Badge>
+                  <div key={reason} className="flex items-center justify-between gap-2 text-sm">
+                    <span className="truncate">{reasonLabel(reason)}</span>
+                    <Badge variant="outline" className="shrink-0">{count}</Badge>
                   </div>
                 ))}
               </div>
@@ -206,15 +223,16 @@ export default function AnalyticsPage() {
             <p className="text-sm text-muted-foreground py-6 text-center">{t('aiAgent.analytics.recentRuns.empty')}</p>
           ) : (
             <div className="divide-y">
-              {runs.slice(0, 30).map((r: any) => (
-                <div key={r.id} className="py-2.5 flex items-start gap-3 text-sm">
+              {runs.slice(0, 30).map((r) => (
+                <div key={r.id} className="py-2.5 flex flex-wrap items-start gap-x-3 gap-y-1.5 text-sm sm:flex-nowrap">
                   <Badge variant="outline" className="shrink-0">{runTypeLabels[r.run_type] || humanizeCode(r.run_type)}</Badge>
                   <Badge variant="secondary" className="shrink-0">{statusLabels[r.status] || humanizeCode(r.status)}</Badge>
-                  <div className="flex-1 min-w-0">
+                  {/* On a phone under the badges and the date, on its own line. */}
+                  <div className="order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1">
                     <p className="truncate text-foreground">{r.input_text || <span className="text-muted-foreground">—</span>}</p>
                     {r.output_text && <p className="truncate text-xs text-muted-foreground mt-0.5">{r.output_text}</p>}
                   </div>
-                  <span className="text-xs text-muted-foreground shrink-0">{new Date(r.created_at).toLocaleString()}</span>
+                  <span className="ms-auto text-xs text-muted-foreground shrink-0">{formatDateTime(r.created_at)}</span>
                 </div>
               ))}
             </div>

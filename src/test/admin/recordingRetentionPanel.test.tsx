@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Frontend operability test — Recording Retention admin panel.
  *
@@ -84,7 +85,7 @@ describe('RecordingRetentionPanel', () => {
   });
 
   it('legal-hold toggle hits the correct endpoint with the correct body', async () => {
-    let calls: Array<{ url: string; init?: RequestInit }> = [];
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
     vi.spyOn(global, 'fetch' as any).mockImplementation(async (url: any, init?: any) => {
       calls.push({ url: String(url), init });
       if (String(url).includes('/legal-hold')) {
@@ -518,6 +519,20 @@ describe('RecordingRetentionPanel', () => {
     expect(body.days).toBe(0);
   });
 
+  it('an empty days box is asked for, never sent as 0', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ items: FIXTURE_ROWS, total: FIXTURE_ROWS.length, limit: 25, offset: 0 }),
+    } as Response);
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('retention-override-open-rec-1'));
+    fireEvent.change(await screen.findByTestId('retention-override-days-rec-1'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('retention-override-submit-rec-1'));
+    const dialog = screen.getByTestId('retention-override-dialog-rec-1');
+    await waitFor(() => expect(dialog.textContent).toContain('daysValidation'));
+    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes('/retention-override'))).toBe(false);
+  });
+
   it('override dialog exposes no delete/purge/backfill or legal-hold mutation', async () => {
     vi.spyOn(global, 'fetch' as any).mockResolvedValue({
       ok: true,
@@ -620,7 +635,9 @@ describe('RecordingRetentionPanel', () => {
 
   it('shows Adopt retention only on legacy rows and posts to the adopt endpoint', async () => {
     const mixed = [
-      { ...FIXTURE_ROWS[3], id: 'rec-legacy', retention_policy: null, retention_expires_at: null, status: 'legacy_unmanaged' },
+      // The column is NOT NULL: a row from before retention carries its default.
+      { ...FIXTURE_ROWS[3], id: 'rec-legacy', retention_policy: 'default', retention_expires_at: null, status: 'legacy_unmanaged' },
+      { ...FIXTURE_ROWS[3], id: 'rec-unlimited', retention_policy: 'unlimited', retention_expires_at: null, status: 'legacy_unmanaged' },
       { ...FIXTURE_ROWS[0], id: 'rec-plain', retention_policy: '30d' },
       { ...FIXTURE_ROWS[0], id: 'rec-ov', retention_policy: 'override:90d' },
     ];
@@ -650,6 +667,7 @@ describe('RecordingRetentionPanel', () => {
     renderPanel();
     expect(await screen.findByTestId('retention-adopt-open-rec-legacy')).toBeInTheDocument();
     // Managed rows (plain Nd or override:*) MUST NOT expose the adopt control.
+    expect(screen.queryByTestId('retention-adopt-open-rec-unlimited')).toBeNull();
     expect(screen.queryByTestId('retention-adopt-open-rec-plain')).toBeNull();
     expect(screen.queryByTestId('retention-adopt-open-rec-ov')).toBeNull();
 

@@ -3,8 +3,9 @@
  *
  * Pipeline (all bounded by job.plan_snapshot):
  *   1. Crawl: BFS within job.source_domain only, http/https only,
- *      max pages / depth from snapshot. Blocks private IPs, redirects
- *      outside the allowed domain, non-text/html, oversized bodies.
+ *      max pages / depth from snapshot, and a limit on the tries and the
+ *      time one scan may take. Blocks private IPs, redirects outside the
+ *      allowed domain, non-text/html, oversized bodies.
  *   2. Extract: strip HTML to plain text; respect maxChars.
  *   3. Generate: for each page (or merged chunk), call the existing
  *      backend AI provider through the workspace's resolved AI config.
@@ -27,17 +28,37 @@ import { executeAICompletion, resolveAIConfig } from '../../server/services/ai/i
 import { logGateBypass } from '../../server/middleware/adminBypass.js';
 import { isAllowanceExhausted } from '../../server/services/ai-billing/errors.js';
 import { DbJobQueueProvider } from '../../server/services/ai-kb/queue.js';
-import type { AiKbJobRow } from '../../server/services/ai-kb/types.js';
+import type { AiKbJobRow, PlanSnapshot } from '../../server/services/ai-kb/types.js';
 import { envFlagEnabled, type ServerConfig } from '../../server/config.js';
+import { selfHostBillingUnlimited } from '../../server/lib/selfHostMode.js';
+import { aiKbFailure, type AiKbPublicErrorCode } from '../../server/services/ai-kb/dto.js';
 import { normalizeArticleHtml } from '../../server/services/ai-kb/htmlNormalize.js';
 import { workerLog } from './index.js';
+import { linkBase } from '../../server/services/ai-agent/crawler/extractText.js';
 import { safeCrawlFetch, type SafeCrawlFetchOptions } from '../../server/services/ai-agent/crawler/safeCrawlFetch.js';
+import { intFromEnv } from '../../server/services/jobs/idleBackoff.js';
 import { normalizeHostname } from '../../shared/net/hostGuard.js';
+import { attributesOf, elements, removeElements, splitPage, startTags, stripTags } from '../../shared/markupScan.js';
+import { cutText } from '../../shared/cutText.js';
+import { limitOrCeiling } from '../../shared/planLimits.js';
+import { UNLIMITED_IS } from '../../server/services/billing/servicePlanLimits.js';
 
 const TIMEOUT_MS = parseInt(process.env.CRAWLER_TIMEOUT_MS || '15000', 10);
 const MAX_BYTES = parseInt(process.env.CRAWLER_MAX_BYTES || '2000000', 10); // 2 MB
 const USER_AGENT = process.env.CRAWLER_USER_AGENT || 'AiKbBuilder/1.0 (+self-hosted)';
 const MAX_REDIRECTS = 5;
+
+/**
+ * How far one scan goes. Only pages that could be read count against the
+ * plan's pages; dead links and slow answers have limits of their own, because
+ * every workspace's scans share this worker's few places
+ * (AI_KB_WORKER_MAX_CONCURRENT).
+ */
+const CRAWL_TRIES_PER_PAGE = 5;
+const CRAWL_MIN_TRIES = 25;
+const CRAWL_BUDGET_MS = intFromEnv(process.env.CRAWLER_JOB_BUDGET_MS, 15 * 60_000, 60_000, 2 * 60 * 60_000);
+/** Links to files: the crawler reads pages, so they are not asked for. */
+const FILE_PATH = /\.(?:pdf|docx?|xlsx?|pptx?|csv|txt|xml|json|zip|rar|7z|gz|tar|exe|msi|dmg|apk|jpe?g|png|gif|webp|avif|svg|ico|bmp|mp4|webm|mov|avi|mp3|wav|ogg)$/i;
 
 // SSRF policy: every fetch goes through the shared hardened crawler transport
 // (safeCrawlFetch). It validates EVERY redirect hop (scheme, same-root-domain,
@@ -52,21 +73,41 @@ function sameOrSubdomain(host: string, root: string): boolean {
   return host === root || host.endsWith('.' + root);
 }
 
+const withoutWww = (host: string): string => host.replace(/^www\./, '');
+
+/** One page, one key: the scheme and `www.` do not make another page of it. */
+function pageKey(url: string): string {
+  const u = new URL(url);
+  return `${withoutWww(u.host)}${u.pathname}${u.search}`;
+}
+
+/**
+ * The address the page asked for at `asked` was read from, once its redirects
+ * ended at `reached`: its links are relative to it. When only `www.` or the
+ * scheme differs it is the same site, and the host stays as it was asked, so
+ * a page keeps the one address its earlier drafts are stored under.
+ */
+function addressRead(asked: string, reached: string | undefined): string {
+  const a = new URL(asked);
+  const b = new URL(reached || asked);
+  const origin = withoutWww(a.host) === withoutWww(b.host) ? a.origin : b.origin;
+  return `${origin}${b.pathname}${b.search}`;
+}
+
 function hash(s: string): string {
   return createHash('sha256').update(s).digest('hex').slice(0, 32);
 }
 
-function stripHtml(html: string): { text: string; title: string; links: string[] } {
-  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = (titleMatch?.[1] || '').trim().slice(0, 200);
+export function stripHtml(html: string): { text: string; title: string; links: string[] } {
+  const { markup } = splitPage(html);
+  const [titleElement] = elements(markup, 'title');
+  const title = cutText((titleElement?.inner || '').trim(), 200);
   const links: string[] = [];
-  const linkRe = /<a\s+[^>]*href\s*=\s*["']([^"']+)["']/gi;
-  let m: RegExpExecArray | null;
-  while ((m = linkRe.exec(html)) !== null) links.push(m[1]);
-  const text = html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
+  for (const tag of startTags(markup, 'a')) {
+    const href = attributesOf(tag).get('href');
+    if (href) links.push(href);
+  }
+  const text = stripTags(removeElements(html, ['script', 'style'], ' '), ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return { text, title, links };
@@ -94,6 +135,8 @@ export async function fetchPage(
   deps: Pick<SafeCrawlFetchOptions, 'fetchImpl' | 'lookupImpl'> = {},
 ): Promise<{
   ok: boolean; status?: number; html?: string; bytes?: number; reason?: string; detail?: string;
+  /** Where the redirects ended (a page that was read). */
+  finalUrl?: string;
 }> {
   let parsed: URL;
   try { parsed = new URL(url); } catch { return { ok: false, reason: 'invalid_url' }; }
@@ -128,7 +171,8 @@ export async function fetchPage(
     ok: true,
     status: result.status,
     html: result.html,
-    bytes: Buffer.byteLength(result.html, 'utf8'),
+    bytes: result.bytes,
+    finalUrl: result.finalUrl,
   };
 }
 
@@ -171,6 +215,12 @@ type GenerateDraftFailure = Extract<GenerateDraftResult, { ok: false }>;
 
 function isDraftFailure(result: GenerateDraftResult): result is GenerateDraftFailure {
   return result.ok === false;
+}
+
+/** What the panel is told about a page that gave no draft. */
+function draftFailureCode(result: GenerateDraftFailure): AiKbPublicErrorCode {
+  if (result.allowanceExhausted) return 'credits_exhausted';
+  return result.reason === 'ai_call_failed' ? 'provider_unavailable' : 'generation_failed';
 }
 
 /** `value` is whatever JSON.parse produced; fields are read defensively. */
@@ -352,16 +402,56 @@ If the source is thin, still produce a useful article from what is there — nev
   return {
     ok: true,
     draft: {
-      title: String(v.title).slice(0, 200),
+      title: cutText(String(v.title), 200),
       slug: String(v.slug || '').slice(0, 80),
-      excerpt: String(v.excerpt || '').slice(0, 300),
+      excerpt: cutText(String(v.excerpt || ''), 300),
       content_md: normalizeArticleHtml(rawContent),
-      confidence: Number(v.confidence) || 0.7,
+      confidence: draftConfidence(v.confidence),
       model: res.model,
       provider: res.provider,
       locale: detectedLocale || undefined,
     },
   };
+}
+
+interface EarlierDraft { id: string; status: string; kb_article_id: string | null }
+
+/**
+ * The newest draft an earlier scan of this workspace made of the page, if any.
+ *
+ * The page's address alone decides. The article is written in the page's own
+ * language, so the language a scan was started in says nothing about it. A
+ * rejected draft counts too (the team said no to it); one whose article was
+ * deleted since does not, nothing is left of it.
+ */
+async function findEarlierDraft(
+  sb: SupabaseClient,
+  workspaceId: string,
+  pageUrl: string,
+): Promise<{ draft: EarlierDraft | null; error?: string }> {
+  try {
+    const { data, error } = await sb
+      .from('ai_kb_generated_articles')
+      .select('id, status, kb_article_id')
+      .eq('workspace_id', workspaceId)
+      // source_urls is jsonb, so the value goes as JSON text: the client turns
+      // an array argument into a PostgreSQL array literal, which jsonb refuses.
+      .contains('source_urls', JSON.stringify([pageUrl]))
+      .or('kb_article_id.not.is.null,status.in.(pending,rejected)')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) return { draft: null, error: error.message || error.code || 'read_failed' };
+    return { draft: (data as EarlierDraft | null) ?? null };
+  } catch (e) {
+    return { draft: null, error: (e as Error)?.message || 'read_failed' };
+  }
+}
+
+/** The model's confidence as a share of one (the column is numeric(4,3)); some models answer in percent. */
+function draftConfidence(value: unknown): number {
+  const n = Number(value) || 0.7;
+  return Math.min(1, Math.max(0, n > 1 ? n / 100 : n));
 }
 
 /** A claimed ai_kb_jobs row, plus admin-override columns some deployments carry. */
@@ -379,7 +469,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     corsOrigins: ['*'],
     rateLimitWindowMs: 60000,
     rateLimitMax: 100,
-    selfHostBillingUnlimited: false,
+    selfHostBillingUnlimited: selfHostBillingUnlimited(),
     // Provider isolation: Core/worker never calls a provider directly, it
     // calls the AI Runtime. Without these the worker's AI calls fail with
     // `runtime_not_configured`.
@@ -403,7 +493,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     pluginSecretsMasterKey: process.env.PLUGIN_SECRETS_MASTER_KEY || undefined,
   };
   const jobQueue = new DbJobQueueProvider(sb);
-  const snap = job.plan_snapshot || {};
+  const snap: Partial<PlanSnapshot> = job.plan_snapshot || {};
   const root = String(job.source_domain).toLowerCase();
   const seedUrl = `https://${root}/`;
 
@@ -412,9 +502,11 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   let pagesBlocked = 0;
   let articlesGenerated = 0;
   let generationFailed = 0;
+  let duplicatesSkipped = 0;
   let creditsUsed = 0;
   let lastGenerationError: string | null = null;
   let lastGenerationReason: string | null = null;
+  let lastGenerationCode: AiKbPublicErrorCode | null = null;
 
   await jobQueue.updateJob(job.id, { status: 'crawling', progress: 5 });
   await jobQueue.recordEvent(job.id, job.workspace_id, 'info', 'Crawl started', { domain: root });
@@ -422,16 +514,23 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
 
   // BFS crawl
   const crawlQueue: Array<{ url: string; depth: number }> = [{ url: seedUrl, depth: 0 }];
-  const seen = new Set<string>();
-  const fetched: Array<{ url: string; html: string; title: string; text: string }> = [];
-  const maxPages = Math.max(1, snap.maxPages || 3);
-  const maxDepth = Math.max(0, snap.maxDepth || 1);
+  const fetched: Array<{ url: string; title: string; text: string }> = [];
+  // A job queued before the limits were resolved to numbers may still say -1 (unlimited).
+  const maxPages = Math.max(1, limitOrCeiling(snap.maxPages ?? 3, UNLIMITED_IS.ai_kb_max_pages));
+  const maxDepth = limitOrCeiling(snap.maxDepth ?? 1, UNLIMITED_IS.ai_kb_max_depth);
+  /** Every page queued so far (pageKey), each once: never more than maxTries, so the scan ends. */
+  const known = new Set<string>([pageKey(seedUrl)]);
+  const maxTries = Math.max(CRAWL_MIN_TRIES, maxPages * CRAWL_TRIES_PER_PAGE);
+  /** The pages that were read, by the address asked for and by the one it redirected to. */
+  const read = new Set<string>();
+  const crawlUntil = Date.now() + CRAWL_BUDGET_MS;
+  let tried = 0;
 
-  while (crawlQueue.length && fetched.length < maxPages) {
+  while (crawlQueue.length && fetched.length < maxPages && Date.now() < crawlUntil) {
     const { url, depth } = crawlQueue.shift()!;
+    if (read.has(pageKey(url))) continue; // a redirect led here already
     const urlHash = hash(url);
-    if (seen.has(urlHash)) continue;
-    seen.add(urlHash);
+    tried += 1;
 
     try {
       await sb.from('ai_kb_job_pages').insert({
@@ -448,16 +547,24 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
           error_message: r.detail ? `${r.reason}: ${r.detail}`.slice(0, 500) : r.reason,
         })
         .eq('job_id', job.id).eq('url_hash', urlHash);
-      await sb.from('ai_kb_jobs').update({ pages_failed: (job.pages_failed || 0) + 1 }).eq('id', job.id);
       pagesBlocked += 1;
+      await sb.from('ai_kb_jobs').update({ pages_failed: pagesBlocked }).eq('id', job.id);
       workerLog('page blocked', { jobId: job.id, url, reason: r.reason, detail: r.detail, status: r.status });
       await jobQueue.recordEvent(job.id, job.workspace_id, 'warn', 'Page blocked', {
         url, reason: r.reason, detail: r.detail, status: r.status,
       });
       continue;
     }
+    const address = addressRead(url, r.finalUrl);
+    if (read.has(pageKey(address))) {
+      // Another address of a page this scan has: one draft is enough.
+      await sb.from('ai_kb_job_pages').update({ status: 'fetched', http_status: r.status })
+        .eq('job_id', job.id).eq('url_hash', urlHash);
+      continue;
+    }
+    read.add(pageKey(url)).add(pageKey(address));
     const { text, title, links } = stripHtml(r.html);
-    fetched.push({ url, html: r.html, title, text });
+    fetched.push({ url, title, text });
     pagesFetched += 1;
     workerLog('page fetched', { jobId: job.id, url, status: r.status, textLength: text.length });
     await sb.from('ai_kb_job_pages').update({
@@ -466,27 +573,37 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     }).eq('job_id', job.id).eq('url_hash', urlHash);
 
     if (depth < maxDepth) {
+      const base = linkBase(splitPage(r.html).markup, address);
       for (const href of links) {
+        if (known.size >= maxTries) break;
         try {
-          const next = new URL(href, url).toString().split('#')[0];
+          const next = new URL(href, base).toString().split('#')[0];
           const np = new URL(next);
-          if (sameOrSubdomain(np.hostname, root) && /^https?:$/.test(np.protocol)) {
-            crawlQueue.push({ url: next, depth: depth + 1 });
-          }
+          if (!sameOrSubdomain(np.hostname, root) || !/^https?:$/.test(np.protocol)) continue;
+          if (FILE_PATH.test(np.pathname) || known.has(pageKey(next))) continue;
+          known.add(pageKey(next));
+          crawlQueue.push({ url: next, depth: depth + 1 });
         } catch { /* skip */ }
       }
     }
 
     await jobQueue.updateJob(job.id, {
-      pages_discovered: seen.size,
+      pages_discovered: tried,
       pages_crawled: fetched.length,
       progress: Math.min(50, 5 + Math.floor((fetched.length / maxPages) * 45)),
     });
   }
 
+  if (Date.now() >= crawlUntil) {
+    await jobQueue.recordEvent(job.id, job.workspace_id, 'warn', 'Crawl stopped at its time limit', {
+      tried, pagesCrawled: pagesFetched,
+    });
+    workerLog('crawl stopped at its time limit', { jobId: job.id, tried, pagesCrawled: pagesFetched });
+  }
+
   // ── Crawl-only test job: maxArticles explicitly 0 → no generation. ──
   // Preserve explicit zero (Math.max(1, 0||3) was wrong).
-  const maxArticles = typeof snap.maxArticles === 'number' ? snap.maxArticles : 3;
+  const maxArticles = limitOrCeiling(typeof snap.maxArticles === 'number' ? snap.maxArticles : 3, UNLIMITED_IS.ai_kb_max_articles);
 
   if (maxArticles === 0) {
     await jobQueue.updateJob(job.id, {
@@ -514,7 +631,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   if (!aiCfg) {
     const msg = 'AI provider is not configured';
     await jobQueue.recordEvent(job.id, job.workspace_id, 'error', msg, {});
-    await jobQueue.failJob(job.id, msg);
+    await jobQueue.failJob(job.id, aiKbFailure('provider_unavailable', msg));
     await sb.from('ai_kb_usage').insert({
       workspace_id: job.workspace_id, job_id: job.id,
       event_type: 'job_failed', credits: 0,
@@ -550,36 +667,42 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   for (const page of fetched) {
     if (articlesGenerated >= maxArticles) break;
 
-    // Dedup: if a generated article already exists for the same workspace +
-    // locale + source URL, skip re-generation. This prevents repeat scans
-    // from creating duplicate KB drafts/articles for unchanged pages.
-    const dedupLocale = job.locale || 'en';
-    try {
-      const { data: existingDup } = await sb
-        .from('ai_kb_generated_articles')
-        .select('id, status, kb_article_id')
-        .eq('workspace_id', job.workspace_id)
-        .eq('locale', dedupLocale)
-        .contains('source_urls', [page.url])
-        .limit(1)
-        .maybeSingle();
-      if (existingDup?.id) {
-        workerLog('draft skipped — duplicate source url', {
-          jobId: job.id, pageUrl: page.url, existingId: existingDup.id, status: existingDup.status,
-        });
-        await jobQueue.recordEvent(job.id, job.workspace_id, 'info',
-          'Skipped duplicate page', {
-            url: page.url, locale: dedupLocale,
-            existing_generated_id: existingDup.id,
-            existing_status: existingDup.status,
-            existing_kb_article_id: existingDup.kb_article_id,
-          });
-        continue;
-      }
-    } catch (e) {
-      workerLog('dedup check failed (continuing)', {
-        jobId: job.id, pageUrl: page.url, error: (e as Error)?.message,
+    // A page an earlier scan already made a draft of is not generated, and
+    // not charged, again (findEarlierDraft).
+    const earlier = await findEarlierDraft(sb, job.workspace_id, page.url);
+    if (earlier.error) {
+      // Not knowing is not "new": generating here could charge for a page
+      // that already has its draft.
+      generationFailed += 1;
+      lastGenerationReason = 'duplicate_check_failed';
+      lastGenerationCode = 'job_failed';
+      lastGenerationError = 'Could not check for an earlier draft of the page';
+      workerLog('duplicate check failed, page skipped', { jobId: job.id, pageUrl: page.url, error: earlier.error });
+      await jobQueue.recordEvent(job.id, job.workspace_id, 'warn',
+        'Duplicate check failed; page skipped', { url: page.url, error: earlier.error });
+      continue;
+    }
+    if (earlier.draft) {
+      duplicatesSkipped += 1;
+      workerLog('draft skipped — duplicate source url', {
+        jobId: job.id, pageUrl: page.url, existingId: earlier.draft.id, status: earlier.draft.status,
       });
+      await sb.from('ai_kb_job_pages').update({ status: 'skipped' })
+        .eq('job_id', job.id).eq('url_hash', hash(page.url));
+      if (earlier.draft.status === 'pending') {
+        // Nobody has reviewed it yet, and the panel lists the drafts of the
+        // latest scan only: it moves to this one instead of dropping out of sight.
+        await sb.from('ai_kb_generated_articles').update({ job_id: job.id })
+          .eq('id', earlier.draft.id).eq('workspace_id', job.workspace_id).eq('status', 'pending');
+      }
+      await jobQueue.recordEvent(job.id, job.workspace_id, 'info',
+        'Skipped duplicate page', {
+          url: page.url,
+          existing_generated_id: earlier.draft.id,
+          existing_status: earlier.draft.status,
+          existing_kb_article_id: earlier.draft.kb_article_id,
+        });
+      continue;
     }
 
     workerLog('draft generation attempt', {
@@ -601,6 +724,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     if (isDraftFailure(result)) {
       generationFailed += 1;
       lastGenerationReason = result.reason;
+      lastGenerationCode = draftFailureCode(result);
       lastGenerationError = result.errorMessage || result.reason;
 
       if (result.allowanceExhausted) {
@@ -665,7 +789,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     // migration 047, so it refused every draft after the wallet had paid
     // for it, and the customer got nothing.
 
-    const { data: ins } = await sb.from('ai_kb_generated_articles').insert({
+    const { data: ins, error: insertError } = await sb.from('ai_kb_generated_articles').insert({
       workspace_id: job.workspace_id,
       job_id: job.id,
       title: draft.title,
@@ -678,6 +802,20 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
       model: draft.model,
       credits_used: adminOverride ? 0 : 1,
     }).select('id').single();
+
+    if (insertError) {
+      // Not an article of this job: the client reports a refused write, it does not throw.
+      generationFailed += 1;
+      lastGenerationReason = 'draft_not_saved';
+      lastGenerationCode = 'generation_failed';
+      lastGenerationError = 'The draft could not be saved';
+      workerLog('draft not saved', { jobId: job.id, pageUrl: page.url, code: insertError.code, error: insertError.message });
+      await jobQueue.recordEvent(job.id, job.workspace_id, 'error', lastGenerationError, { url: page.url, code: insertError.code });
+      // Values this draft carries (class 22, 23) say nothing about the next
+      // one. Anything else would refuse the next draft too, after it was paid for.
+      if (/^2[23]/.test(insertError.code || '')) continue;
+      break;
+    }
 
     articlesGenerated += 1;
     creditsUsed += adminOverride ? 0 : 1;
@@ -693,7 +831,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     await jobQueue.updateJob(job.id, {
       articles_generated: articlesGenerated,
       credits_used: creditsUsed,
-      progress: Math.min(95, 55 + Math.floor((articlesGenerated / maxArticles) * 40)),
+      progress: Math.min(95, 55 + Math.floor((articlesGenerated / Math.min(maxArticles, fetched.length)) * 40)),
     });
     await sb.from('ai_kb_usage').insert({
       workspace_id: job.workspace_id, job_id: job.id, generated_article_id: ins?.id || null,
@@ -711,15 +849,24 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
   let finalError: string | null = null;
   let completionReason: string;
 
-  if (articlesGenerated === 0) {
+  // Pages an earlier scan covered owed this one nothing.
+  const newPages = pagesFetched - duplicatesSkipped;
+  if (articlesGenerated === 0 && duplicatesSkipped > 0 && newPages === 0) {
+    finalStatus = 'completed';
+    completionReason = 'no_new_pages';
+  } else if (articlesGenerated === 0) {
     // No drafts produced — never report this as a successful completion.
     finalStatus = 'failed';
-    finalError = lastGenerationError
-      || (pagesFetched === 0 ? 'No pages were crawled successfully' : 'No AI drafts were generated');
+    finalError = aiKbFailure(
+      lastGenerationCode || (pagesFetched === 0 ? 'crawl_failed' : 'generation_failed'),
+      lastGenerationError || (pagesFetched === 0 ? 'No pages were crawled successfully' : 'No AI drafts were generated'),
+    );
     completionReason = lastGenerationReason || (pagesFetched === 0 ? 'no_pages_crawled' : 'no_drafts');
-  } else if (creditExhausted || articlesGenerated < Math.min(maxArticles, pagesFetched)) {
+  } else if (creditExhausted || articlesGenerated < Math.min(maxArticles, newPages)) {
     finalStatus = 'partial';
     completionReason = creditExhausted ? 'credits_exhausted' : 'partial_generation';
+    // The drafts made so far stay; the panel says why there are no more.
+    if (creditExhausted) finalError = aiKbFailure('credits_exhausted', lastGenerationError || 'AI credit exhausted');
   } else {
     finalStatus = 'completed';
     completionReason = 'completed';
@@ -744,6 +891,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
       pages_crawled: pagesFetched,
       pages_blocked: pagesBlocked,
       generation_failed: generationFailed,
+      duplicates_skipped: duplicatesSkipped,
       credits_used: creditsUsed,
       status: finalStatus,
       completion_reason: completionReason,
@@ -758,6 +906,7 @@ export async function processJob(sb: SupabaseClient, env: WorkerEnv, job: Proces
     pagesBlocked,
     articlesGenerated,
     generationFailed,
+    duplicatesSkipped,
     creditsUsed,
     reason: completionReason,
     ...(finalError ? { error: finalError } : {}),

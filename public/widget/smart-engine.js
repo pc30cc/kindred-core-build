@@ -52,6 +52,23 @@ var __gs_smart_engine_module = (() => {
     const n = Number(v);
     return isFinite(n) ? n : NaN;
   }
+  function readableAddress(value) {
+    return String(value == null ? "" : value).replace(/(?:%[2-9a-f][0-9a-f])+/gi, (run) => {
+      try {
+        return decodeURI(run);
+      } catch (e) {
+        return run;
+      }
+    });
+  }
+  function asciiHostname(value) {
+    if (/^[\x00-\x7f]*$/.test(value)) return value;
+    try {
+      return new URL(`http://${value.trim()}`).hostname;
+    } catch (e) {
+      return value;
+    }
+  }
   function compareCondition(actualRaw, operator, expectedRaw) {
     if (operator === "gt" || operator === "lt") {
       const a = numeric(actualRaw);
@@ -72,8 +89,6 @@ var __gs_smart_engine_module = (() => {
         return expected === "" || actual.indexOf(expected) === -1;
       case "starts_with":
         return actual.indexOf(expected) === 0;
-      // The length check first: a value one character shorter than the
-      // suffix, and without it, has lastIndexOf -1 === length - expected.length.
       case "ends_with":
         return expected !== "" && actual.length >= expected.length && actual.lastIndexOf(expected) === actual.length - expected.length;
       default:
@@ -83,13 +98,13 @@ var __gs_smart_engine_module = (() => {
   function fieldValue(field, ctx) {
     switch (field) {
       case "page_url":
-        return ctx.page.url || "";
+        return readableAddress(ctx.page.url);
       case "page_path":
-        return ctx.page.path || "";
+        return readableAddress(ctx.page.path);
       case "page_hostname":
         return ctx.page.hostname || "";
       case "referrer":
-        return ctx.referrer || "";
+        return readableAddress(ctx.referrer);
       case "utm_source":
         return ctx.utm && ctx.utm.source || "";
       case "utm_medium":
@@ -114,6 +129,18 @@ var __gs_smart_engine_module = (() => {
         return "";
     }
   }
+  function expectedValue(c) {
+    switch (c.field) {
+      case "page_url":
+      case "page_path":
+      case "referrer":
+        return readableAddress(c.value);
+      case "page_hostname":
+        return asciiHostname(String(c.value || ""));
+      default:
+        return c.value;
+    }
+  }
   function evaluateAudienceGroup(group, ctx) {
     if (!group) return true;
     const conditions = group.conditions || [];
@@ -121,7 +148,7 @@ var __gs_smart_engine_module = (() => {
     const results = [];
     for (let i = 0; i < conditions.length; i++) {
       const c = conditions[i];
-      results.push(compareCondition(fieldValue(c.field, ctx), c.operator, c.value));
+      results.push(compareCondition(fieldValue(c.field, ctx), c.operator, expectedValue(c)));
     }
     for (let i = 0; i < groups.length; i++) {
       results.push(evaluateAudienceGroup({ match: groups[i].match, conditions: groups[i].conditions }, ctx));
@@ -192,10 +219,10 @@ var __gs_smart_engine_module = (() => {
     if (weekdays.length || from !== null || to !== null) {
       const parts = zonedParts(now, s.timezone);
       if (weekdays.length && weekdays.indexOf(parts.weekday) === -1) return { state: "outside_window" };
-      if (from !== null && to !== null) {
-        const inWindow = from <= to ? parts.minutes >= from && parts.minutes <= to : parts.minutes >= from || parts.minutes <= to;
-        if (!inWindow) return { state: "outside_window" };
-      }
+      const first = from != null ? from : 0;
+      const last = to != null ? to : 24 * 60 - 1;
+      const inWindow = first <= last ? parts.minutes >= first && parts.minutes <= last : parts.minutes >= first || parts.minutes <= last;
+      if (!inWindow) return { state: "outside_window" };
     }
     return { state: "active" };
   }
@@ -240,7 +267,8 @@ var __gs_smart_engine_module = (() => {
     return String(input || "").replace(
       /\{\{\s*([a-z0-9_.]+)\s*(?:\|\s*default\s*:\s*"([^"]*)"\s*)?\}\}/gi,
       (_all, key, fallback) => {
-        const value = vars[key.toLowerCase()];
+        const name = key.toLowerCase();
+        const value = name === "page.path" ? readableAddress(vars[name]) : vars[name];
         const resolved = value == null || String(value).trim() === "" ? fallback || "" : String(value);
         return resolved;
       }
@@ -387,7 +415,7 @@ var __gs_smart_engine_module = (() => {
     active: { maxPerSession: 3, cooldownSeconds: 90 }
   };
   function normalizePath(path) {
-    const p = String(path || "/").split("?")[0].split("#")[0];
+    const p = readableAddress(path || "/").split("?")[0].split("#")[0];
     return p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p || "/";
   }
   function normalizeTopicFromPath(path) {
@@ -395,15 +423,25 @@ var __gs_smart_engine_module = (() => {
     const seg = p.split("/").filter(Boolean)[0] || "home";
     return seg.toLowerCase().slice(0, 40);
   }
+  function matchesGlob(text, glob) {
+    const parts = glob.split("*");
+    if (parts.length === 1) return text === glob;
+    if (!text.startsWith(parts[0])) return false;
+    let at = parts[0].length;
+    for (let i = 1; i < parts.length - 1; i++) {
+      const found = text.indexOf(parts[i], at);
+      if (found === -1) return false;
+      at = found + parts[i].length;
+    }
+    const last = parts[parts.length - 1];
+    return text.length - last.length >= at && text.endsWith(last);
+  }
   function matchesPathPattern(path, pattern) {
     const p = normalizePath(path);
     const raw = String(pattern || "").trim();
     if (!raw) return false;
-    if (raw.endsWith("*")) {
-      const prefix = normalizePath(raw.slice(0, -1) || "/");
-      return p === prefix || p.startsWith(prefix === "/" ? "/" : prefix + "/") || p.startsWith(prefix);
-    }
-    return p === normalizePath(raw);
+    const glob = normalizePath(/^[/*]/.test(raw) ? raw : `/${raw}`).replace(/\*{2,}/g, "*");
+    return matchesGlob(p, glob) || glob.endsWith("/*") && matchesGlob(p, glob.slice(0, -2));
   }
   function isPathTargeted(path, config) {
     const excludes = config.excludePaths || [];
@@ -418,6 +456,7 @@ var __gs_smart_engine_module = (() => {
     return false;
   }
   function computeAiProactiveScore(ctx, journey) {
+    var _a;
     let score = 0;
     if (ctx.visitor.isReturning) score += 15;
     if (ctx.signals.elapsedMs >= 45e3) score += 15;
@@ -432,7 +471,7 @@ var __gs_smart_engine_module = (() => {
     if (distinctPaths.size >= 3) score += 20;
     const topic = normalizeTopicFromPath(journey.current.path);
     const prev = journey.previousNudge;
-    if (prev && prev.topic === topic && prev.dismissed) score -= 50;
+    if (prev && ((_a = prev.bucket) != null ? _a : prev.topic) === topic && prev.dismissed) score -= 50;
     return score;
   }
   function computeAiProactiveFingerprint(journey) {
@@ -474,8 +513,7 @@ var __gs_smart_engine_module = (() => {
       return fail(isExcluded ? "AI_PATH_EXCLUDED" : "AI_PATH_NOT_INCLUDED");
     }
     const fs = freqState || {};
-    const dismissedTopics = fs.dismissedTopics || [];
-    if (config.stopAfterDismiss !== false && dismissedTopics.indexOf(topicBucket) !== -1) {
+    if (config.stopAfterDismiss !== false && (fs.dismissedTopics || []).length > 0) {
       return fail("AI_TOPIC_DISMISSED");
     }
     if ((fs.shownInSession || 0) >= Math.max(0, config.maxPerSession)) return fail("AI_MAX_PER_SESSION");
@@ -522,7 +560,7 @@ window.__gs_smart_engine = __gs_smart_engine_module.SmartEngine || __gs_smart_en
  * ES5 with no build step of its own: scripts/build-smart-engine.mjs appends
  * it to public/widget/smart-engine.js, after the engine, so it arrives with
  * the engine in the same request, and only on a site whose workspace has
- * active rules (public/widget/loader.js, startSmart). It used to live in the
+ * active rules or the AI nudge (public/widget/loader.js, startSmart). It used to live in the
  * loader, which every page view of every site downloads.
  *
  * It reads the loader's state through `host` (loader.js startSmart): plain
@@ -539,6 +577,9 @@ window.__gs_smart_start = function (host, config) {
   var injectPresentationFonts = host.injectPresentationFonts, onOpenIntent = host.onOpenIntent;
   var isPhoneViewport = host.isPhoneViewport, preloadRuntimeForSmart = host.preloadRuntimeForSmart;
   var triggerOpen = host.triggerOpen, onHistoryChange = host.onHistoryChange;
+  // The page took the launcher away (`['hide']`): no bubble stands beside it,
+  // and nothing opens by itself. A loader older than this file does not say.
+  function launcherHidden() { return !!(host.hidden && host.hidden()); }
   function returningVisitor() { var isNew = host.visitorIsNew(); return isNew === null ? false : !isNew; }
 
   // The bubble's look, which was in the loader's shell stylesheet. Its
@@ -566,11 +607,12 @@ window.__gs_smart_start = function (host, config) {
     "border-bottom:1px solid rgba(15,23,42,.06);border-bottom-right-radius:3px;",
     "transform:rotate(45deg);}",
     ".smart-nudge{font-family:inherit;}",
+    ".smart-nudge .smart-title,.smart-nudge .smart-body,.smart-nudge .smart-cta{unicode-bidi:plaintext;}",
     ".smart-nudge .smart-title{font-weight:700;font-size:13.5px;line-height:1.6;}",
     ".smart-nudge .smart-body{color:#475569;font-weight:700;white-space:pre-wrap;word-break:break-word;}",
     ".smart-nudge .smart-cta{align-self:flex-start;border:none;cursor:pointer;padding:8px 16px;",
-    "border-radius:999px;font:inherit;font-weight:700;font-size:12.5px;color:#fff;margin-top:4px;",
-    "background:var(--gs-primary,#3b82f6);box-shadow:0 6px 16px -8px var(--gs-primary,#3b82f6);",
+    "border-radius:999px;font:inherit;font-weight:700;font-size:12.5px;color:var(--gs-on-primary,#fff);margin-top:4px;",
+    "background:var(--gs-primary-aa,var(--gs-primary,#3b82f6));box-shadow:0 6px 16px -8px var(--gs-primary,#3b82f6);",
     "transition:filter .15s ease,transform .15s ease;}",
     ".smart-nudge .smart-cta:hover{filter:brightness(1.06);transform:translateY(-1px);}",
     /* Close control always sits OUTSIDE the bubble, top-right, in every dir. */
@@ -672,25 +714,37 @@ window.__gs_smart_start = function (host, config) {
   function writeJson(store, key, value) {
     if (tracks()) try { store.setItem(key, JSON.stringify(value)); } catch (_) {}
   }
-  function dayKey() { return new Date().toISOString().slice(0, 10); }
+  // A browser that keeps nothing of the site's throws when the storage itself
+  // is read, or has none: what is counted then lives as long as the page.
+  function storage(name) {
+    try { var kept = window[name]; kept.getItem(""); return kept; } catch (_) {}
+    var memory = {};
+    return {
+      getItem: function (key) { return memory[key] || null; },
+      setItem: function (key, value) { memory[key] = value; },
+    };
+  }
+  var sessionStore = storage("sessionStorage"), localStore = storage("localStorage");
+  // The visitor's own day, for a daily cap: the same clock as the week's.
+  function dayKey() { var d = new Date(); return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate(); }
   function weekKey() { return isoWeekKey(new Date()); }
   function ruleVersion(rule) { return rule.version || 1; }
 
   var sessionKey = buildSessionKey(WORKSPACE_ID);
-  var session = readJson(window.sessionStorage, sessionKey);
+  var session = readJson(sessionStore, sessionKey);
   if (!session.rules) session.rules = {};
   session.pages = (Number(session.pages) || 0) + 1;
   if (!session.seed) session.seed = String(Date.now()) + "-" + Math.random().toString(36).slice(2, 8);
-  writeJson(window.sessionStorage, sessionKey, session);
+  writeJson(sessionStore, sessionKey, session);
 
   // No identity data is ever stored here — only counters/flags keyed by
   // workspace + rule + rule VERSION, so publishing a new version starts
   // with a clean slate (never inherits the old version's state).
   function readRuleRecord(rule) {
-    return readJson(window.localStorage, buildFrequencyKey(WORKSPACE_ID, rule.id, ruleVersion(rule)));
+    return readJson(localStore, buildFrequencyKey(WORKSPACE_ID, rule.id, ruleVersion(rule)));
   }
   function writeRuleRecord(rule, rec) {
-    writeJson(window.localStorage, buildFrequencyKey(WORKSPACE_ID, rule.id, ruleVersion(rule)), rec);
+    writeJson(localStore, buildFrequencyKey(WORKSPACE_ID, rule.id, ruleVersion(rule)), rec);
   }
 
   function frequencyState(rule) {
@@ -715,7 +769,7 @@ window.__gs_smart_start = function (host, config) {
     rec.last = Date.now();
     writeRuleRecord(rule, rec);
     session.rules[rule.id] = (Number(session.rules[rule.id]) || 0) + 1;
-    writeJson(window.sessionStorage, sessionKey, session);
+    writeJson(sessionStore, sessionKey, session);
   }
   function markRule(rule, field) {
     var rec = readRuleRecord(rule);
@@ -739,21 +793,27 @@ window.__gs_smart_start = function (host, config) {
   var pageStart = host.startedAt;
   var lastActivity = host.startedAt;
   var scrollPercent = 0;
+  var fitsSince = null;       // since when the whole page fits in the window
   var exitIntent = false;
   var lastSurfaceAt = null;
   var activeSurface = null;   // { ruleId, el }
+  var pendingSurface = null;  // a surface waiting for the runtime (showPanelSurface)
+  var refusedAt = {};         // rule id -> when the panel did not take it (tick)
   var suppressedThisPage = {}; // dedupe: "ruleId::reason" -> true
 
   function resetPageSignals() {
     pageStart = Date.now();
     lastActivity = Date.now();
     scrollPercent = 0;
+    fitsSince = null;
     exitIntent = false;
     suppressedThisPage = {};
+    refusedAt = {};
     session.pages = (Number(session.pages) || 0) + 1;
     navGeneration++;
+    countAiVisit();
     recordJourneyPage();
-    writeJson(window.sessionStorage, sessionKey, session);
+    writeJson(sessionStore, sessionKey, session);
   }
 
   // ─── AI Proactive Nudge — bounded visitor journey (additive) ──────────
@@ -762,9 +822,16 @@ window.__gs_smart_start = function (host, config) {
   // keeps them equal).
   var AI_JOURNEY_MAX_PAGES = 12;
   if (!session.journey) session.journey = [];
-  if (!session.aiFreq) {
-    session.aiFreq = { shownInSession: 0, lastShownAt: null, dismissedTopics: [], lastTopic: null, lastEngaged: false, lastFingerprint: null, lastEvalAt: null };
+  // What this tab knows of the visit's nudges. A visit is over once half an
+  // hour passed between two pages, as on the server: a tab kept open longer
+  // starts counting again.
+  function countAiVisit() {
+    if (!session.aiFreq || Date.now() - session.aiFreq.pageAt >= 1800000) {
+      session.aiFreq = { shownInSession: 0, lastShownAt: null, dismissedTopics: [], lastTopic: null, lastEngaged: false, lastFingerprint: null, lastEvalAt: null };
+    }
+    session.aiFreq.pageAt = Date.now();
   }
+  countAiVisit();
   var navGeneration = 0;
   var aiNudgeInFlight = false;
   var aiCfg = (config.smart && config.smart.aiProactive) || { enabled: false, mode: "off" };
@@ -781,7 +848,7 @@ window.__gs_smart_start = function (host, config) {
   }
   // Record the initial page load (subsequent navigations go through resetPageSignals above).
   recordJourneyPage();
-  writeJson(window.sessionStorage, sessionKey, session);
+  writeJson(sessionStore, sessionKey, session);
 
   function aiJourneyContext() {
     var current = session.journey.length ? session.journey[session.journey.length - 1] : { path: window.location.pathname || "/", title: document.title || "", ts: Date.now() };
@@ -799,12 +866,11 @@ window.__gs_smart_start = function (host, config) {
 
   // Client-side eligibility is a CHEAP pre-filter only — it exists purely
   // so a visitor navigating many pages does not trigger a network call on
-  // every single one. It intentionally does NOT know the workspace's real
-  // frequency ceilings (those stay server-side, see policy.ts) — it uses
-  // conservative local placeholders. The server independently re-runs the
-  // SAME evaluateAiProactiveEligibility function with the real, clamped
-  // policy before ever spending an AI call; this local check can only
-  // ever be MORE permissive than the server, never less safe.
+  // every single one. It counts what this tab showed against the workspace's
+  // own limits (an older server does not send them: loose placeholders). The
+  // server independently re-runs the SAME evaluateAiProactiveEligibility
+  // function, over every page and tab of the visit, before ever spending an
+  // AI call: it stays the judge.
   function aiEligibilityCheck(ctx) {
     if (!SmartEngineRef || !SmartEngineRef.evaluateAiProactiveEligibility) return null;
     if (!aiCfg.enabled || aiCfg.mode === "off") return null;
@@ -818,11 +884,11 @@ window.__gs_smart_start = function (host, config) {
     };
     var localCfg = {
       mode: aiCfg.mode,
-      maxPerSession: 5,
-      cooldownSeconds: 30,
-      stopAfterDismiss: true,
-      stopAfterWidgetOpen: true,
-      stopAfterConversation: true,
+      maxPerSession: aiCfg.maxPerSession == null ? 5 : aiCfg.maxPerSession,
+      cooldownSeconds: aiCfg.cooldownSeconds == null ? 30 : aiCfg.cooldownSeconds,
+      stopAfterDismiss: aiCfg.stopAfterDismiss === true,
+      stopAfterWidgetOpen: true, // no bubble shows beside an open panel; once it closes the page asks again
+      stopAfterConversation: !aiCfg.duringConversation,
       mobileEnabled: true,
     };
     try {
@@ -874,18 +940,18 @@ window.__gs_smart_start = function (host, config) {
   }
 
   function showAiNudge(data) {
-    if (!host.shellContentEl() || activeSurface) return false;
+    if (!host.shellContentEl() || activeSurface || launcherHidden()) return false;
     bubble("ai:" + data.nudgeId, { title: "", body: data.message, cta_label: data.cta && data.cta.label }, true, 25,
       function () {
         if (data.topic && session.aiFreq.dismissedTopics.indexOf(data.topic) === -1) {
           session.aiFreq.dismissedTopics.push(data.topic);
-          writeJson(window.sessionStorage, sessionKey, session);
+          writeJson(sessionStore, sessionKey, session);
         }
         reportAiEvent(data.nudgeId, "dismissed");
       },
       function () {
         session.aiFreq.lastEngaged = true;
-        writeJson(window.sessionStorage, sessionKey, session);
+        writeJson(sessionStore, sessionKey, session);
         reportAiEvent(data.nudgeId, "cta_clicked");
         runAiNudgeAction(data);
       });
@@ -894,7 +960,7 @@ window.__gs_smart_start = function (host, config) {
     session.aiFreq.lastShownAt = Date.now();
     session.aiFreq.lastTopic = data.topic || null;
     session.aiFreq.lastEngaged = false;
-    writeJson(window.sessionStorage, sessionKey, session);
+    writeJson(sessionStore, sessionKey, session);
     lastSurfaceAt = Date.now();
     reportAiEvent(data.nudgeId, "shown");
     return true;
@@ -907,6 +973,15 @@ window.__gs_smart_start = function (host, config) {
     var ctx = buildContext();
     var capturedGen = navGeneration;
     var token = (window.__gs_token && window.__gs_token.get()) || host.sessionToken();
+    // Every attempt counts for this context, answered or not: one that
+    // failed waits the engine's duplicate-context window too, it is not
+    // sent again on the next tick.
+    function settled() {
+      aiNudgeInFlight = false;
+      session.aiFreq.lastFingerprint = eligibility.fingerprint;
+      session.aiFreq.lastEvalAt = Date.now();
+      writeJson(sessionStore, sessionKey, session);
+    }
     fetch(apiBase + "/api/widget/nudge/evaluate", {
       method: "POST",
       credentials: "include",
@@ -933,20 +1008,17 @@ window.__gs_smart_start = function (host, config) {
     })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        aiNudgeInFlight = false;
-        session.aiFreq.lastFingerprint = eligibility.fingerprint;
-        session.aiFreq.lastEvalAt = Date.now();
-        writeJson(window.sessionStorage, sessionKey, session);
+        settled();
         // Discard a stale response if the visitor already moved to
         // another page, opened the widget, or another surface appeared
-        // while this request was in flight.
+        // (or waits for the runtime) while this request was in flight.
         if (capturedGen !== navGeneration) return;
-        if (activeSurface) return;
+        if (activeSurface || pendingSurface) return;
         if (interactionSnapshot().widgetOpen) return;
         if (!data || data.decision !== "show" || !data.nudgeId || !data.message) return;
         showAiNudge(data);
       })
-      .catch(function () { aiNudgeInFlight = false; });
+      .catch(settled);
   }
 
   function maybeTryAiNudge(ctx) {
@@ -960,9 +1032,16 @@ window.__gs_smart_start = function (host, config) {
     try {
       var doc = document.documentElement;
       var max = (doc.scrollHeight || 0) - (window.innerHeight || 0);
-      if (max <= 0) { scrollPercent = 100; return; }
+      if (max <= 0) { if (fitsSince == null) fitsSince = Date.now(); return; }
+      fitsSince = null;
       scrollPercent = Math.max(scrollPercent, Math.min(100, ((window.pageYOffset || doc.scrollTop || 0) / max) * 100));
     } catch (_) {}
+  }
+
+  // A page that fits in the window is seen whole, once it has settled: one
+  // still loading is just as short, until its content arrives.
+  function seenPercent() {
+    return fitsSince != null && Date.now() - fitsSince >= 2000 ? 100 : scrollPercent;
   }
 
   function currentQuery() {
@@ -990,8 +1069,9 @@ window.__gs_smart_start = function (host, config) {
     if (!inst || typeof inst.getSmartInteractionState !== "function") return;
     try {
       runtimeInteraction = inst.getSmartInteractionState();
+      refusedAt = {};
       if (typeof inst.onSmartInteractionChange === "function") {
-        inst.onSmartInteractionChange(function (next) { runtimeInteraction = next; });
+        inst.onSmartInteractionChange(function (next) { runtimeInteraction = next; refusedAt = {}; });
       }
     } catch (_) {}
   }
@@ -1039,7 +1119,11 @@ window.__gs_smart_start = function (host, config) {
   function buildContext() {
     var q = currentQuery();
     var ua = navigator.userAgent || "";
-    var device = /iPad|Tablet/i.test(ua) ? "tablet" : (/Mobi|Android/i.test(ua) ? "mobile" : "desktop");
+    // An iPad asks for the desktop site as a Mac (only its touch screen tells
+    // it apart), and an Android tablet is the one that does not say "Mobile".
+    var tablet = /iPad|Tablet/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ||
+      (/Android/i.test(ua) && !/Mobi/i.test(ua));
+    var device = tablet ? "tablet" : (/Mobi/i.test(ua) ? "mobile" : "desktop");
     var snap = interactionSnapshot();
     return {
       masterEnabled: true,
@@ -1077,7 +1161,7 @@ window.__gs_smart_start = function (host, config) {
       },
       signals: {
         elapsedMs: Date.now() - pageStart,
-        scrollPercent: scrollPercent,
+        scrollPercent: seenPercent(),
         inactiveMs: Date.now() - lastActivity,
         exitIntent: exitIntent,
         pageHidden: typeof document !== "undefined" ? !!document.hidden : false,
@@ -1096,8 +1180,10 @@ window.__gs_smart_start = function (host, config) {
     try {
       var occurrence = nextOccurrence(rule, type);
       var token = (window.__gs_token && window.__gs_token.get()) || host.sessionToken();
+      // keepalive: a rule's button may open the next page in this tab.
       fetch(apiBase + "/api/widget/smart/event", {
         method: "POST",
+        keepalive: true,
         credentials: "include",
         headers: vh({ "Content-Type": "application/json", "X-Widget-Token": token }),
         body: JSON.stringify({
@@ -1153,8 +1239,10 @@ window.__gs_smart_start = function (host, config) {
   // `home_card`, `chat_message` and `open_widget` are ALWAYS handed to
   // the runtime (inst.showSmart) so they render inside the real widget
   // chrome — the loader never paints a floating announcement itself.
-  function clearSurface() {
+  // With `id`, only while it is that rule's (or nudge's) own.
+  function clearSurface(id) {
     var surface = activeSurface;
+    if (id && surface && surface.ruleId !== id) return;
     activeSurface = null;
     if (!surface || !surface.el || !surface.el.parentNode) return;
     // Sink the bubble back into the launcher instead of yanking it out of
@@ -1192,6 +1280,21 @@ window.__gs_smart_start = function (host, config) {
     });
   }
 
+  // The accent's ink for the bubble's button. The panel's runtime puts it on
+  // the shell (`--gs-on-primary`, runtime.js Util.readableAccent), but the
+  // bubble comes before that one: until then a light colour (luminance over
+  // 0.3) gets the same dark ink here, any other keeps the sheet's white.
+  function accentInk(shell) {
+    var hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(shell.style.getPropertyValue("--gs-primary").trim());
+    if (!hex || shell.style.getPropertyValue("--gs-on-primary")) return;
+    var h = hex[1].length === 3 ? hex[1].replace(/./g, "$&$&") : hex[1];
+    var v = [0, 2, 4].map(function (i) {
+      var x = parseInt(h.substr(i, 2), 16) / 255;
+      return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    });
+    if (0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2] > 0.3) shell.style.setProperty("--gs-on-primary", "#1c2024");
+  }
+
   // One bubble beside the launcher: a rule's nudge, an AI nudge, the
   // preview of a rule meant for the panel. A live region (role=status: a
   // screen reader hears it once it is filled), in the widget's language
@@ -1204,6 +1307,7 @@ window.__gs_smart_start = function (host, config) {
     el.setAttribute("role", "status");
     el.lang = lang;
     el.dir = ["fa", "ar", "he", "ur"].indexOf(lang) >= 0 ? "rtl" : "ltr";
+    accentInk(host.shellContentEl());
     host.shellContentEl().appendChild(el);
     el.innerHTML = surfaceHtml(content, dismissible);
     // Drop the intro class once it has played so a late-arriving template
@@ -1237,7 +1341,7 @@ window.__gs_smart_start = function (host, config) {
   // A rule's bubble. With `open`, it is the preview of a surface meant for
   // the panel (showPanelSurface): a tap on it opens the panel there.
   function showNudge(rule, content, open) {
-    if (!host.shellContentEl()) return false;
+    if (!host.shellContentEl() || launcherHidden()) return false;
     injectPresentationFonts(configData.presentationFontsUrl || "");
     // A template newer than the edition's first one dresses the bubble in
     // its own stylesheet: load the template now, as an open intent does
@@ -1291,10 +1395,16 @@ window.__gs_smart_start = function (host, config) {
     if (pres.mode === "open_widget") { onResult(preview ? showNudge(rule, content, tap) : true); return; }
     // The surface waits in the runtime, booted silently for a preview.
     preloadRuntimeForSmart();
+    // One wait at a time: no pass of the loop picks a surface until this one
+    // has its outcome, however long the runtime takes, and a new page drops
+    // it (onNav): it was picked for the page the visitor has left.
+    var mine = pendingSurface = {};
     var tries = 0;
     (function waitReady() {
+      if (pendingSurface !== mine) return;
       var inst = runtimeInstance();
       if (inst && inst.showSmart) {
+        pendingSurface = null;
         var delivered = inst.showSmart({
           id: rule.id,
           mode: pres.mode,
@@ -1305,12 +1415,13 @@ window.__gs_smart_start = function (host, config) {
           onDismiss: function () {
             markRule(rule, "dismissed");
             report(rule, "dismissed");
-            activeSurface = null;
+            // With its preview beside the launcher, when that is still up.
+            clearSurface(rule.id);
           },
           onCta: function () {
             markRule(rule, "cta");
             report(rule, "cta_clicked");
-            activeSurface = null;
+            clearSurface(rule.id);
             runAction(rule);
           },
         });
@@ -1319,7 +1430,7 @@ window.__gs_smart_start = function (host, config) {
         onResult(delivered);
         return;
       }
-      if (tries++ > 60) { onResult(false); return; }
+      if (tries++ > 60) { pendingSurface = null; onResult(false); return; }
       setTimeout(waitReady, 150);
     })();
   }
@@ -1360,6 +1471,7 @@ window.__gs_smart_start = function (host, config) {
     }
     showPanelSurface(rule, rendered, function (delivered) {
       if (delivered) onShown();
+      else refusedAt[rule.id] = Date.now();
     });
   }
 
@@ -1368,8 +1480,12 @@ window.__gs_smart_start = function (host, config) {
   var ticking = null;
 
   function tick() {
-    if (!SmartEngineRef || activeSurface || !tracks()) return;
+    // Shown in the open panel, a surface has no bubble and no timer: it holds
+    // the others back while the panel is open, and lets go once it closes.
+    if (activeSurface && !activeSurface.el && !interactionSnapshot().widgetOpen) activeSurface = null;
+    if (!SmartEngineRef || activeSurface || pendingSurface || !tracks()) return;
     measureScroll();
+    if (launcherHidden()) return;
     var ctx = buildContext();
     var now = new Date();
     var best = null;
@@ -1381,6 +1497,10 @@ window.__gs_smart_start = function (host, config) {
         reportSuppressed(rule, result.reasons[result.reasons.length - 1].code);
       }
       if (result.outcome !== "matched") continue;
+      // The panel did not take it (a conversation is on, the runtime never
+      // came): the next one has its turn, for half a minute or until the
+      // panel's state or the page changes.
+      if (Date.now() - refusedAt[rule.id] < 30000) continue;
       if (!best) { best = rule; continue; }
       var dp = (Number(rule.priority) || 0) - (Number(best.priority) || 0);
       if (dp > 0 || (dp === 0 && String(rule.id) < String(best.id))) best = rule;
@@ -1405,8 +1525,20 @@ window.__gs_smart_start = function (host, config) {
 
     // SPA navigation — treat every route change as a fresh page. Uses the
     // shared history bus so pushState/replaceState are patched only once
-    // process-wide (shared with startTracking's page-view pings).
+    // process-wide (shared with startTracking's page-view pings). A route
+    // change is a new address: routers and page scripts also make history
+    // calls on the page the visitor is on (a saved scroll position, a menu
+    // following the scroll). A hash counts only when it is a route.
+    var pageAddress = function () {
+      var l = window.location;
+      return l.pathname + l.search + (/^#[\/!]/.test(l.hash) ? l.hash : "");
+    };
+    var lastAddress = pageAddress();
     var onNav = function () {
+      var address = pageAddress();
+      if (address === lastAddress) return;
+      lastAddress = address;
+      pendingSurface = null;
       clearSurface();
       resetPageSignals();
       setTimeout(tick, 60);
@@ -1423,6 +1555,7 @@ window.__gs_smart_start = function (host, config) {
   }
   log("smart: engine ready with", rules.length, "rule(s)");
   injectCss();
+  host.onHide = function () { clearSurface(); };
   attachSignals();
   tick();
 };

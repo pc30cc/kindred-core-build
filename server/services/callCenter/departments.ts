@@ -9,6 +9,10 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { resolveLockState } from '../billing/locks/state.js';
+import { isMemberLocked } from '../billing/locks/predicates.js';
+import { isAccountBlocked } from '../auth/blockedAccounts.js';
+import { CALL_OPERATOR_ROLES, answeringOperators } from './operators.js';
 import { syncAgentActiveCallCount } from '../calls/callStateGuards.js';
 
 export type RoutingMode = 'broadcast' | 'round_robin' | 'least_busy';
@@ -33,6 +37,7 @@ interface WorkspaceDepartmentRow {
   id: string;
   workspace_id: string;
   name: string;
+  enabled?: boolean | null;
   sort_order?: number | null;
   cc_voice_enabled?: boolean | null;
   cc_video_enabled?: boolean | null;
@@ -75,7 +80,8 @@ interface DepartmentMemberRow {
 
 function toCcDepartment(row: WorkspaceDepartmentRow | null | undefined): CcDepartment | null | undefined {
   if (!row) return row as null | undefined;
-  const cc_enabled = !!(row.cc_voice_enabled || row.cc_video_enabled || row.cc_callback_enabled);
+  // Switched on in Team & Departments, and for at least one channel here.
+  const cc_enabled = row.enabled !== false && !!(row.cc_voice_enabled || row.cc_video_enabled || row.cc_callback_enabled);
   return {
     id: row.id,
     workspace_id: row.workspace_id,
@@ -180,7 +186,12 @@ export async function addDepartmentAgent(..._args: unknown[]): Promise<never> { 
 export async function updateDepartmentAgent(..._args: unknown[]): Promise<never> { throw MANAGEMENT_MOVED; }
 export async function removeDepartmentAgent(..._args: unknown[]): Promise<never> { throw MANAGEMENT_MOVED; }
 
-// ── Agent presence (unchanged — Call Center owned) ────────────────────────
+// ── Agent presence (Call Center owned) ────────────────────────────────────
+/**
+ * The desk: every operator's status. One who cannot answer a call
+ * (operators.ts: suspended, seat paused) reads offline, whatever they chose
+ * last.
+ */
 export async function getAgentPresence(config: ServerConfig, workspaceId: string) {
   const sb = getServiceClient(config);
   const { data, error } = await sb
@@ -188,7 +199,10 @@ export async function getAgentPresence(config: ServerConfig, workspaceId: string
     .select('*')
     .eq('workspace_id', workspaceId);
   if (error) throw error;
-  return data || [];
+  const rows = (data || []) as Array<Record<string, unknown> & { user_id: string; status: string }>;
+  if (!rows.length) return rows;
+  const answering = new Set((await answeringOperators(config, workspaceId)).map((m) => m.user_id));
+  return rows.map((row) => (answering.has(row.user_id) ? row : { ...row, status: 'offline' }));
 }
 
 export async function updateMyAgentPresence(
@@ -256,12 +270,13 @@ export async function decrementAgentActiveCallCount(
   await syncAgentActiveCallCount(config, workspaceId, userId);
 }
 
-const ASSIGNABLE_ROLES = new Set(['owner', 'admin', 'agent', 'support_agent', 'team_lead']);
-
 /**
- * Validate that an agent UUID is assignable to a call. Allowed when the user
- * is a workspace member with operator-capable role, OR when they are an
- * enabled member of the target department in the canonical table.
+ * Validate that an agent UUID can be given a call: a workspace member with an
+ * operator role (operators.ts), whatever department the call is in. When the
+ * request names a department for them too ([departmentId]), they must take its
+ * calls, or be the owner or an admin. A member who cannot act on the
+ * workspace (suspended, seat paused, account blocked) could not answer it, and
+ * is refused like someone who is not there.
  */
 export async function assertAssignableAgent(
   config: ServerConfig,
@@ -271,28 +286,28 @@ export async function assertAssignableAgent(
   const sb = getServiceClient(config);
   const { data: member } = await sb
     .from('workspace_members')
-    .select('role')
+    .select('role, suspended_at')
     .eq('workspace_id', workspaceId)
     .eq('user_id', agentId)
     .maybeSingle();
-  if (!member) throw new DepartmentException('agent_not_found', 404);
+  if (!member || (member as { suspended_at?: string | null }).suspended_at
+    || isMemberLocked(await resolveLockState(config, workspaceId, ['member']), agentId)
+    || await isAccountBlocked(config, agentId)) {
+    throw new DepartmentException('agent_not_found', 404);
+  }
   const role = String((member as { role?: string | null }).role || '');
-  const isOperatorRole = ASSIGNABLE_ROLES.has(role);
-
-  if (departmentId) {
-    const { data: dm } = await sb
-      .from('workspace_department_members')
-      .select('call_center_enabled')
-      .eq('workspace_id', workspaceId)
-      .eq('department_id', departmentId)
-      .eq('user_id', agentId)
-      .maybeSingle();
-    const enabledInDept = !!dm && (dm as { call_center_enabled?: boolean | null }).call_center_enabled !== false;
-    const isElevated = role === 'owner' || role === 'admin';
-    if (!enabledInDept && !isElevated) {
-      throw new DepartmentException('operator_permission_required', 403);
-    }
-  } else if (!isOperatorRole) {
+  if (!CALL_OPERATOR_ROLES.has(role)) {
+    throw new DepartmentException('operator_permission_required', 403);
+  }
+  if (!departmentId || role === 'owner' || role === 'admin') return;
+  const { data: dm } = await sb
+    .from('workspace_department_members')
+    .select('call_center_enabled')
+    .eq('workspace_id', workspaceId)
+    .eq('department_id', departmentId)
+    .eq('user_id', agentId)
+    .maybeSingle();
+  if (!dm || (dm as { call_center_enabled?: boolean | null }).call_center_enabled === false) {
     throw new DepartmentException('operator_permission_required', 403);
   }
 }

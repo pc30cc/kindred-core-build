@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import EmailTemplatesTab from '@/components/admin/EmailTemplatesTab';
+import { SettingsUnread } from '@/features/providers/SettingsUnread';
 import { BrandAssetUploads } from '@/components/admin/BrandAssetUploads';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -8,10 +9,8 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
-import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter,
 } from '@/components/ui/dialog';
@@ -32,6 +31,9 @@ import {
   type PlatformDomains,
 } from '@/hooks/usePlatformBranding';
 import { useI18n, useTranslation } from '@/i18n';
+import { fieldProblemText } from '@/lib/refusedFields';
+import { changedFieldProblems, type FieldProblem } from '../../../shared/platformFields';
+import { WIDGET_COLOR_PATTERN } from '../../../shared/widgetColor';
 import { useInternationalMode } from '@/lib/internationalMode';
 import { UI_ACCENT_SWATCH, UI_FONT_SIZE_PX, type UiAccent, type UiFontSize } from '@/lib/ui-preferences';
 
@@ -47,18 +49,38 @@ import { UI_ACCENT_SWATCH, UI_FONT_SIZE_PX, type UiAccent, type UiFontSize } fro
  */
 interface PlatformSettingsRow {
   region_mode?: string | null;
-  maintenance_mode?: boolean | null;
-  maintenance_message?: string | null;
-  locale_billing_providers?: Record<string, string> | null;
   [key: string]: unknown;
 }
 
+/**
+ * A first read that failed: what is stored is not known, so its form is not
+ * drawn (a save would put the form's own defaults in its place). `null` is an
+ * answer, no row yet, and a failed re-read keeps what is on screen.
+ */
+const isUnread = (stored: unknown, failed: boolean) => failed && stored === undefined;
+
+/** Asked when a save is answered: whether what was sent is still what the form holds. What was typed meanwhile waits for its own save. */
+function useStillHeld<T>(form: T) {
+  const latest = useRef(form);
+  latest.current = form;
+  return (sent: T) => latest.current === sent;
+}
+
+/** A row that is not there yet, and the fields of one its form never writes. */
+const NO_ROW = {};
+const NO_CHOICES: Record<string, string> = {};
+const ROW_KEPT = ['id', 'created_at', 'updated_at'] as const;
+const BRANDING_NOT_EDITED = [...ROW_KEPT, 'logo_url', 'favicon_url', 'pwa_icon_url'] as const;
+
 // ── Reusable field row ──
 function FieldRow({
-  label, desc, value, onChange, type = 'text', placeholder,
+  label, desc, value, onChange, type = 'text', placeholder, problem,
 }: {
   label: string; desc?: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string;
+  /** What is wrong with the value typed (shared/platformFields.ts): said under the field. */
+  problem?: FieldProblem;
 }) {
+  const { t } = useTranslation();
   return (
     <div className="grid gap-1.5">
       <Label className="text-sm font-medium text-foreground">{label}</Label>
@@ -66,13 +88,14 @@ function FieldRow({
       <div className="flex gap-2">
         {type === 'color' ? (
           <>
-            <Input type="color" value={value || '#3B82F6'} onChange={(e) => onChange(e.target.value)} className="w-12 h-10 p-1 shrink-0" />
-            <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="#3B82F6" className="font-mono" />
+            <Input type="color" value={WIDGET_COLOR_PATTERN.test(value) ? value : '#3B82F6'} onChange={(e) => onChange(e.target.value)} className="w-12 h-10 p-1 shrink-0" />
+            <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="#3B82F6" className="font-mono" aria-label={label} aria-invalid={!!problem} />
           </>
         ) : (
-          <Input type={type} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
+          <Input type={type} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} aria-invalid={!!problem} />
         )}
       </div>
+      {problem && <p role="alert" className="text-xs text-destructive">{fieldProblemText(t, problem)}</p>}
     </div>
   );
 }
@@ -80,22 +103,24 @@ function FieldRow({
 // ── Visual Identity Section ──
 function VisualIdentitySection() {
   const { t } = useTranslation();
-  const { data: branding, isLoading } = usePlatformBranding();
+  const { data: branding, isLoading, isError, refetch } = usePlatformBranding();
   const update = useUpdatePlatformBranding();
-  const [form, setForm] = useState<Partial<PlatformBranding>>({});
-  const [dirty, setDirty] = useState(false);
+  // The old URL fields are not edited here any more (only cleared, below): a
+  // save never writes them back.
+  const { draft, set: change, changes, dirty, adoptSaved } = useSettingsDraft<Partial<PlatformBranding>>(
+    branding ?? (branding === null ? NO_ROW : undefined), BRANDING_NOT_EDITED);
+  const form: Partial<PlatformBranding> = draft ?? NO_ROW;
+  useUnsavedChanges(dirty);
 
-  // A refetch never overwrites edits not saved yet.
-  useEffect(() => { if (branding && !dirty) setForm(branding); }, [branding, dirty]);
+  const set = (key: keyof PlatformBranding, val: string | boolean) => change({ [key]: val });
 
-  const set = (key: keyof PlatformBranding, val: string | boolean) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
+  // Colours typed here that are none; one stored earlier may stay.
+  const problems = changedFieldProblems(form as Record<string, unknown>, branding as unknown as Record<string, unknown> | null);
+  const problemOf = (field: string) => problems.find((p) => p.field === field);
 
   const handleSave = () => {
-    // The old URL fields are not edited here any more (only cleared, below):
-    // a save never writes them back.
-    const { id, created_at, updated_at, logo_url, favicon_url, pwa_icon_url, ...rest } = form;
-    update.mutate(rest, {
-      onSuccess: () => { toast({ title: t('admin.brandingPage.identity.saved') }); setDirty(false); },
+    update.mutate(changes, {
+      onSuccess: (saved) => { toast({ title: t('admin.brandingPage.identity.saved') }); adoptSaved(form, saved ?? form); },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
     });
   };
@@ -118,6 +143,7 @@ function VisualIdentitySection() {
   };
 
   if (isLoading) return <LoadingCard />;
+  if (isUnread(branding, isError)) return <SettingsUnread failed onRetry={() => void refetch()} />;
 
   return (
     <AdminPanel
@@ -125,7 +151,7 @@ function VisualIdentitySection() {
       tone="info"
       title={t('admin.brandingPage.identity.title')}
       description={t('admin.brandingPage.identity.description')}
-      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
+      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending || problems.length > 0}>
             {update.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}{t('admin.brandingPage.common.save')}
           </Button>
     >
@@ -155,8 +181,8 @@ function VisualIdentitySection() {
 
         <Separator />
         <div className="grid gap-5 md:grid-cols-2">
-          <FieldRow label={t('admin.brandingPage.identity.primaryColor')} type="color" value={form.primary_color ?? '#3B82F6'} onChange={(v) => set('primary_color', v)} />
-          <FieldRow label={t('admin.brandingPage.identity.secondaryColor')} type="color" value={form.secondary_color ?? '#6366F1'} onChange={(v) => set('secondary_color', v)} />
+          <FieldRow label={t('admin.brandingPage.identity.primaryColor')} type="color" value={form.primary_color ?? '#3B82F6'} onChange={(v) => set('primary_color', v)} problem={problemOf('primary_color')} />
+          <FieldRow label={t('admin.brandingPage.identity.secondaryColor')} type="color" value={form.secondary_color ?? '#6366F1'} onChange={(v) => set('secondary_color', v)} problem={problemOf('secondary_color')} />
         </div>
 
         <Separator />
@@ -172,7 +198,7 @@ function VisualIdentitySection() {
           </div>
           <div className="grid gap-5 md:grid-cols-2">
             <FieldRow label={t('admin.brandingPage.identity.pwaShortName')} desc={t('admin.brandingPage.identity.pwaShortNameHint')} value={form.pwa_short_name ?? ''} onChange={(v) => set('pwa_short_name', v)} placeholder={t('admin.brandingPage.identity.pwaShortNamePlaceholder')} />
-            <FieldRow label={t('admin.brandingPage.identity.pwaBackgroundColor')} type="color" value={form.pwa_background_color ?? '#ffffff'} onChange={(v) => set('pwa_background_color', v)} />
+            <FieldRow label={t('admin.brandingPage.identity.pwaBackgroundColor')} type="color" value={form.pwa_background_color ?? '#ffffff'} onChange={(v) => set('pwa_background_color', v)} problem={problemOf('pwa_background_color')} />
           </div>
         </div>
 
@@ -199,30 +225,29 @@ function VisualIdentitySection() {
 function UiDefaultsSection() {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { data: branding, isLoading } = usePlatformBranding();
+  const { data: branding, isLoading, isError, refetch } = usePlatformBranding();
   const update = useUpdatePlatformBranding();
-  const [form, setForm] = useState<Record<string, string>>({});
-  const [dirty, setDirty] = useState(false);
-
-  useEffect(() => {
-    if (!branding) return;
-    const row = branding as unknown as Record<string, string | null>;
-    setForm({
-      default_ui_font_size: row.default_ui_font_size || 'md',
-      default_ui_accent: row.default_ui_accent || 'blue',
-      default_ui_chroma: row.default_ui_chroma || 'color',
-      default_ui_skin: row.default_ui_skin || 'cloud',
-    });
-    setDirty(false);
+  const stored = useMemo(() => {
+    if (branding === undefined) return undefined;
+    const row = branding as unknown as Record<string, string | null> | null;
+    return {
+      default_ui_font_size: row?.default_ui_font_size || 'md',
+      default_ui_accent: row?.default_ui_accent || 'blue',
+      default_ui_chroma: row?.default_ui_chroma || 'color',
+      default_ui_skin: row?.default_ui_skin || 'cloud',
+    } as Record<string, string>;
   }, [branding]);
+  const { draft, set: change, changes, dirty, adoptSaved } = useSettingsDraft<Record<string, string>>(stored, []);
+  const form = draft ?? NO_CHOICES;
+  useUnsavedChanges(dirty);
 
-  const set = (key: string, val: string) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
+  const set = (key: string, val: string) => change({ [key]: val });
 
   const handleSave = () => {
-    update.mutate(form, {
+    update.mutate(changes, {
       onSuccess: () => {
         toast({ title: t('admin.brandingPage.uiDefaults.saved') });
-        setDirty(false);
+        adoptSaved(form, form);
         qc.invalidateQueries({ queryKey: ['platform_ui_defaults'] });
       },
       onError: (e: Error) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
@@ -230,6 +255,7 @@ function UiDefaultsSection() {
   };
 
   if (isLoading) return <LoadingCard />;
+  if (isUnread(branding, isError)) return <SettingsUnread failed onRetry={() => void refetch()} />;
 
   const fontSizes: UiFontSize[] = ['xs', 'sm', 'md', 'lg', 'xl'];
 
@@ -335,38 +361,12 @@ const ALL_LOCALES = [
   { code: 'ku', labelKey: 'ku', flag: '🏳️' },
 ];
 
-const BILLING_PROVIDERS = [
-  { value: 'none', label: '' },
-  { value: 'stripe', label: 'Stripe' },
-  { value: 'paypal', label: 'PayPal' },
-  { value: 'paddle', label: 'Paddle' },
-  { value: 'paddle_sandbox', label: 'Paddle — Sandbox (test)' },
-  { value: 'internal_test', label: 'Internal Test Gateway (Simulator)' },
-  { value: 'zarinpal', label: 'ZarinPal' },
-  { value: 'zarinpal_test', label: 'ZarinPal-Test (Sandbox)' },
-  { value: 'iranpardakht_sandbox', label: 'IranPardakht-Sandbox' },
-  { value: 'payping', label: 'PayPing' },
-  { value: 'nextpay', label: 'NextPay' },
-  { value: 'idpay', label: 'IDPay' },
-  { value: 'idpay_test', label: 'IDPay-Test (Sandbox)' },
-  { value: 'sep', label: 'SEP (Saman)' },
-  { value: 'zibal', label: 'Zibal' },
-  { value: 'iyzico', label: 'iyzico' },
-  { value: 'paytr', label: 'PayTR' },
-  { value: 'craftgate', label: 'Craftgate' },
-  { value: 'sipay', label: 'Sipay' },
-  { value: 'paratika', label: 'Paratika' },
-  { value: 'lemonsqueezy', label: 'Lemon Squeezy' },
-];
-
 const LOCALIZED_FIELDS: { key: keyof PlatformBrandingLocalized; hasDescription?: boolean }[] = [
   { key: 'platform_name', hasDescription: true },
   { key: 'meta_title', hasDescription: true },
   { key: 'meta_description', hasDescription: true },
   { key: 'social_share_title', hasDescription: true },
   { key: 'social_share_description' },
-  { key: 'browser_title_format', hasDescription: true },
-  { key: 'public_site_title' },
   { key: 'legal_company_display_name', hasDescription: true },
   { key: 'footer_company_text', hasDescription: true },
 ];
@@ -374,15 +374,24 @@ const LOCALIZED_FIELDS: { key: keyof PlatformBrandingLocalized; hasDescription?:
 // base title" and "Support label" (widget_display_name, knowledge_base_title,
 // support_label). Nothing drew them: the chat widget's header shows the
 // workspace's own name (Widget → Appearance), the knowledge base its own
-// title. The save no longer accepts them (server/routes/adminManagement.ts).
+// title. Nor "Browser title format" and "Public site title"
+// (browser_title_format, public_site_title): the tab shows the meta title.
+// The save no longer accepts them (server/routes/adminManagement.ts).
+// Nor the platform's "Maintenance mode" with its message and a payment
+// gateway per language (maintenance_mode, maintenance_message,
+// locale_billing_providers): nothing holds traffic, and a payment's gateways
+// come from Finance → Gateways and the account's currency.
 
-import { Globe, Wrench, CreditCard, Languages, Flag } from 'lucide-react';
+import { Globe, Wrench, Languages, Flag } from 'lucide-react';
 import { REGION_MODES, REGION_LOCALES, REGION_CURRENCY, isRegionMode, setCachedRegionMode, type RegionMode } from '@/lib/region';
-import { isProviderAllowedInEdition, resolveEdition } from '../../../shared/edition';
 import { PANEL_LOCALES, isPanelLocale, panelLanguagesFor } from '../../../shared/panelLanguages';
 import { PLATFORM_PUBLIC_CONFIG_QUERY_KEY } from '@/lib/platformPublicConfig';
 import { TimeZoneSelect } from '@/components/common/TimeZoneSelect';
+import { timeZoneSelectLabels } from '@/lib/timeZones';
 import type { PlatformRegionSettings } from '@/hooks/usePlatformRegion';
+import { changedPart } from '@/lib/changedPart';
+import { useSettingsDraft } from '@/hooks/useSettingsDraft';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const REGION_META: Record<RegionMode, { flag: string; languages: string }> = {
   multi: {
@@ -403,11 +412,13 @@ const REGION_META: Record<RegionMode, { flag: string; languages: string }> = {
   },
 };
 
+const SETTINGS_TABS = ['general', 'region', 'languages', 'localized'];
+
 function SettingsSection() {
   const { t } = useTranslation();
   const { locale: uiLocale, setLocale } = useI18n();
-  const { data: rows, isLoading: brandingLoading } = usePlatformBrandingLocalized();
-  const { data: settings, isLoading: settingsLoading } = useQuery({
+  const { data: rows, isLoading: brandingLoading, isError: brandingFailed, refetch: refetchBranding } = usePlatformBrandingLocalized();
+  const { data: settings, isLoading: settingsLoading, isError: settingsFailed, refetch: refetchSettings } = useQuery({
     queryKey: ['platform_settings'],
     queryFn: async () => {
       const body = await adminFetch<{ settings: PlatformSettingsRow }>('/api/admin/management/platform-settings');
@@ -419,8 +430,10 @@ function SettingsSection() {
 
   const [activeLocale, setActiveLocale] = useState('en');
   const [forms, setForms] = useState<Record<string, Partial<PlatformBrandingLocalized>>>({});
+  /** The rows the edits started from, by language: a save sends what differs from them. */
+  const seenRows = useRef<Record<string, Partial<PlatformBrandingLocalized>>>({});
   const [dirtyLocales, setDirtyLocales] = useState<Set<string>>(new Set());
-  const [settingsTab, setSettingsTab] = useSessionTab('branding-settings-tab', 'general');
+  const [settingsTab, setSettingsTab] = useSessionTab('branding-settings-tab', 'general', SETTINGS_TABS);
 
   // Settings form state
   const [defaultLocale, setDefaultLocale] = useState('en');
@@ -431,17 +444,18 @@ function SettingsSection() {
   const [timezone, setTimezone] = useState('UTC');
   const [siteMode, setSiteMode] = useState('multi_language');
   const [regionMode, setRegionMode] = useState<RegionMode>('multi');
-  const [maintenanceMode, setMaintenanceMode] = useState(false);
-  const [maintenanceMessage, setMaintenanceMessage] = useState('');
-  const [localeBillingProviders, setLocaleBillingProviders] = useState<Record<string, string>>({});
   // Signup verification (method/gate) now lives in Super Admin →
   // Verification & OTP (SignupDeliveryCard) — never written from here, so
   // saving general settings can't overwrite it with a stale value.
   const [settingsDirty, setSettingsDirty] = useState(false);
-
+  useUnsavedChanges(settingsDirty || dirtyLocales.size > 0);
+  // What is being edited, for the reads below: they fill the form only where
+  // nothing waits to be saved.
+  const editing = useRef({ settings: settingsDirty, forms, locales: dirtyLocales });
+  editing.current = { settings: settingsDirty, forms, locales: dirtyLocales };
 
   useEffect(() => {
-    if (settings) {
+    if (settings && !editing.current.settings) {
       // None stored reads as the panel does: Iran Persian, Multi all three.
       const storedActive: string[] = Array.isArray(settings.active_locales) && settings.active_locales.length
         ? (settings.active_locales as string[])
@@ -461,11 +475,6 @@ function SettingsSection() {
       setTimezone((settings.timezone as string) || 'UTC');
       setSiteMode((settings.site_mode as string) || 'multi_language');
       setRegionMode(isRegionMode(settings.region_mode) ? (settings.region_mode as RegionMode) : 'multi');
-      setMaintenanceMode(settings.maintenance_mode ?? false);
-      setMaintenanceMessage(settings.maintenance_message ?? '');
-      setLocaleBillingProviders(settings.locale_billing_providers ?? {});
-      setSettingsDirty(false);
-
     }
   }, [settings]);
 
@@ -473,8 +482,13 @@ function SettingsSection() {
     if (rows) {
       const map: Record<string, Partial<PlatformBrandingLocalized>> = {};
       rows.forEach((r) => (map[r.locale] = r));
-      setForms(map);
-      setDirtyLocales(new Set());
+      const kept = Object.fromEntries([...editing.current.locales].map((locale) => [locale, seenRows.current[locale] ?? {}]));
+      seenRows.current = { ...map, ...kept };
+      // Saving one language re-reads them all: the others keep their edits.
+      setForms((p) => {
+        for (const locale of editing.current.locales) if (p[locale]) map[locale] = p[locale];
+        return map;
+      });
     }
   }, [rows]);
 
@@ -487,47 +501,40 @@ function SettingsSection() {
     const row = forms[locale];
     if (!row) return;
     const { id, created_at, updated_at, ...rest } = row;
-    upsert.mutate({ ...rest, locale }, {
-      onSuccess: () => { toast({ title: t('admin.brandingPage.settings.localized.saved', { locale: locale.toUpperCase() }) }); setDirtyLocales((p) => { const n = new Set(p); n.delete(locale); return n; }); },
+    const changes = changedPart(seenRows.current[locale] ?? {}, rest);
+    upsert.mutate({ ...changes, locale }, {
+      onSuccess: (saved) => {
+        seenRows.current[locale] = { ...seenRows.current[locale], ...changes };
+        toast({ title: t('admin.brandingPage.settings.localized.saved', { locale: locale.toUpperCase() }) });
+        // Text typed while it was being saved still waits for its own save.
+        if (editing.current.forms[locale] !== row) return;
+        if (saved) {
+          seenRows.current[locale] = saved;
+          setForms((p) => ({ ...p, [locale]: saved }));
+        }
+        setDirtyLocales((p) => { const n = new Set(p); n.delete(locale); return n; });
+      },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
     });
   };
 
-  // The edition follows the region chosen here: outside `iran` (the
-  // International edition) no Iranian gateway can be picked for any language,
-  // Persian included, and a stored one is dropped on the next save.
-  const edition = resolveEdition(regionMode);
-  const billingProviders = BILLING_PROVIDERS.filter(
-    (p) => p.value === 'none' || isProviderAllowedInEdition(p.value, edition),
-  );
-  const shownBillingProvider = (code: string) => {
-    const v = localeBillingProviders[code];
-    return v && isProviderAllowedInEdition(v, edition) ? v : 'none';
-  };
+  const payload = JSON.stringify({
+    default_locale: defaultLocale,
+    active_locales: activeLocales,
+    timezone,
+    site_mode: siteMode,
+    region_mode: regionMode,
+    region_currency: REGION_CURRENCY[regionMode],
+  });
+  const settingsStillHeld = useStillHeld(payload);
 
   const handleSaveSettings = async () => {
-    const payload = {
-      default_locale: defaultLocale,
-      active_locales: activeLocales,
-      timezone,
-      site_mode: siteMode,
-      region_mode: regionMode,
-      region_currency: REGION_CURRENCY[regionMode],
-      maintenance_mode: maintenanceMode,
-      maintenance_message: maintenanceMessage || null,
-      locale_billing_providers:
-        edition === 'iran'
-          ? localeBillingProviders
-          : Object.fromEntries(
-              Object.entries(localeBillingProviders).filter(([, v]) => isProviderAllowedInEdition(v, edition)),
-            ),
-    };
-
+    let saved: PlatformSettingsRow | null | undefined;
     try {
-      await adminFetch('/api/admin/management/platform-settings', {
+      ({ settings: saved } = await adminFetch<{ settings?: PlatformSettingsRow | null }>('/api/admin/management/platform-settings', {
         method: 'PUT',
-        body: JSON.stringify(payload),
-      });
+        body: payload,
+      }));
     } catch (e) {
       toast({ title: t('admin.brandingPage.common.error'), description: e instanceof Error ? e.message : t('admin.brandingPage.common.saveFailed'), variant: 'destructive' });
       return;
@@ -557,7 +564,8 @@ function SettingsSection() {
     if (defaultChanged) setLocale(uiLocale, { remember: false });
     setCachedRegionMode(regionMode);
     setAutoAdded(null);
-    setSettingsDirty(false);
+    if (saved) qc.setQueryData(['platform_settings'], saved);
+    if (settingsStillHeld(payload)) setSettingsDirty(false);
     const language = t(`admin.brandingPage.languages.${after.defaultLocale}` as never);
     toast({
       title: t('admin.brandingPage.settings.saved'),
@@ -599,8 +607,12 @@ function SettingsSection() {
   };
 
   if (brandingLoading || settingsLoading) return <LoadingCard />;
+  if (isUnread(settings, settingsFailed)) return <SettingsUnread failed onRetry={() => void refetchSettings()} />;
 
-  const current = forms[activeLocale] ?? {};
+  // The language on screen is always one of the active ones.
+  const shownLocale = activeLocales.includes(activeLocale) ? activeLocale
+    : activeLocales.includes(defaultLocale) ? defaultLocale : activeLocales[0] ?? defaultLocale;
+  const current = forms[shownLocale] ?? {};
   // Turkey and Global pin one language. Iran keeps WebYar's brand, Toman and
   // gateways whatever the dashboard's languages are (shared/panelLanguages.ts).
   const languagesPinned = regionMode === 'turkey' || regionMode === 'global';
@@ -649,7 +661,6 @@ function SettingsSection() {
           <AdminTabsTrigger value="general"><Wrench className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.general')}</AdminTabsTrigger>
           <AdminTabsTrigger value="region"><Flag className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.region')}</AdminTabsTrigger>
           <AdminTabsTrigger value="languages"><Languages className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.languages')}</AdminTabsTrigger>
-          <AdminTabsTrigger value="billing"><CreditCard className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.billing')}</AdminTabsTrigger>
           <AdminTabsTrigger value="localized"><Globe className="h-4 w-4" />{t('admin.brandingPage.settings.tabs.localized')}</AdminTabsTrigger>
         </AdminTabsList>
 
@@ -687,12 +698,7 @@ function SettingsSection() {
                     value={timezone}
                     onChange={(zone) => { setTimezone(zone); setSettingsDirty(true); }}
                     locale={uiLocale}
-                    labels={{
-                      search: t('admin.brandingPage.settings.general.timezoneSearch'),
-                      noResults: t('admin.brandingPage.settings.general.timezoneNoResults'),
-                      suggested: t('admin.brandingPage.settings.general.timezoneSuggested'),
-                      all: t('admin.brandingPage.settings.general.timezoneAll'),
-                    }}
+                    labels={timeZoneSelectLabels(t)}
                   />
                 </div>
                 <div className="grid gap-1.5">
@@ -706,26 +712,6 @@ function SettingsSection() {
                     </SelectContent>
                   </Select>
                 </div>
-              </div>
-
-              <Separator />
-
-
-
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <Label className="text-sm font-medium">{t('admin.brandingPage.settings.general.maintenanceMode')}</Label>
-                    <p className="text-xs text-muted-foreground">{t('admin.brandingPage.settings.general.maintenanceModeHint')}</p>
-                  </div>
-                  <Switch checked={maintenanceMode} onCheckedChange={(v) => { setMaintenanceMode(v); setSettingsDirty(true); }} />
-                </div>
-                {maintenanceMode && (
-                  <div className="grid gap-1.5">
-                    <Label>{t('admin.brandingPage.settings.general.maintenanceMessage')}</Label>
-                    <Textarea value={maintenanceMessage} onChange={e => { setMaintenanceMessage(e.target.value); setSettingsDirty(true); }} placeholder={t('admin.brandingPage.settings.general.maintenancePlaceholder')} className="min-h-[80px]" />
-                  </div>
-                )}
               </div>
             </div>
           </AdminPanel>
@@ -838,71 +824,16 @@ function SettingsSection() {
           </AdminPanel>
         </TabsContent>
 
-        {/* ── Payment Gateways per Locale ── */}
-        <TabsContent value="billing" className="mt-4">
-          <AdminPanel
-            icon={CreditCard}
-            tone="warning"
-            title={t('admin.brandingPage.settings.billing.title')}
-            description={t('admin.brandingPage.settings.billing.description')}
-            action=<Button size="sm" onClick={handleSaveSettings} disabled={!settingsDirty}>
-                  <Save className="h-4 w-4 me-1" />{t('admin.brandingPage.common.save')}
-                </Button>
-          >
-          <div>
-              <Table className="admin-table-cards">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('admin.brandingPage.settings.billing.language')}</TableHead>
-                    <TableHead>{t('admin.brandingPage.settings.billing.gateway')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {activeLocales.map(code => {
-                    const l = ALL_LOCALES.find(x => x.code === code);
-                    return (
-                      <TableRow key={code}>
-                        <TableCell className="font-medium" data-primary data-label={t('admin.brandingPage.settings.billing.language')}>
-                          <span className="inline-flex items-center gap-2">
-                            <span>{l?.flag}</span>{l ? localeLabel(l.code) : code}
-                            {code === defaultLocale && <Badge variant="outline" className="text-[10px]">{t('admin.brandingPage.common.default')}</Badge>}
-                          </span>
-                        </TableCell>
-                        <TableCell data-label={t('admin.brandingPage.settings.billing.gateway')}>
-                          <Select
-                            value={shownBillingProvider(code)}
-                            onValueChange={(v) => {
-                              setLocaleBillingProviders(prev => ({ ...prev, [code]: v }));
-                              setSettingsDirty(true);
-                            }}
-                          >
-                            <SelectTrigger className="w-52 max-w-full"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              {billingProviders.map(p => (
-                                <SelectItem key={p.value} value={p.value}>{p.value === 'none' ? t('admin.brandingPage.settings.billing.none') : p.label}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          </AdminPanel>
-        </TabsContent>
-
         {/* ── Localized Text ── */}
         <TabsContent value="localized" className="mt-4">
-          <AdminPanel
+          {isUnread(rows, brandingFailed) ? <SettingsUnread failed onRetry={() => void refetchBranding()} /> : <AdminPanel
             icon={Globe}
             tone="violet"
             title={t('admin.brandingPage.settings.localized.title')}
             description={t('admin.brandingPage.settings.localized.description')}
           >
             <div className="space-y-4">
-              <Tabs value={activeLocale} onValueChange={setActiveLocale}>
+              <Tabs value={shownLocale} onValueChange={setActiveLocale}>
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <AdminTabsList className="sm:max-w-[calc(100%-10rem)]">
                     {activeLocales.map((code) => {
@@ -916,9 +847,9 @@ function SettingsSection() {
                       );
                     })}
                   </AdminTabsList>
-                  <Button size="sm" onClick={() => handleSaveBranding(activeLocale)} disabled={!dirtyLocales.has(activeLocale) || upsert.isPending}>
+                  <Button size="sm" onClick={() => handleSaveBranding(shownLocale)} disabled={!dirtyLocales.has(shownLocale) || upsert.isPending}>
                     {upsert.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
-                    {t('admin.brandingPage.settings.localized.saveLocale', { locale: activeLocale.toUpperCase() })}
+                    {t('admin.brandingPage.settings.localized.saveLocale', { locale: shownLocale.toUpperCase() })}
                   </Button>
                 </div>
                 {activeLocales.map((code) => (
@@ -933,7 +864,7 @@ function SettingsSection() {
                 ))}
               </Tabs>
             </div>
-          </AdminPanel>
+          </AdminPanel>}
         </TabsContent>
       </Tabs>
     </div>
@@ -951,29 +882,31 @@ const DOMAIN_FIELDS: { key: keyof PlatformDomains; placeholder: string }[] = [
   { key: 'api_base_url', placeholder: 'https://api.example.com' },
   { key: 'public_base_url', placeholder: 'https://example.com' },
   { key: 'help_center_base_url', placeholder: 'https://help.example.com' },
-  { key: 'email_base_url', placeholder: 'https://example.com' },
 ];
 
 function DomainUrlsSection() {
   const { t } = useTranslation();
-  const { data: domains, isLoading } = usePlatformDomains();
+  const { data: domains, isLoading, isError, refetch } = usePlatformDomains();
   const update = useUpdatePlatformDomains();
-  const [form, setForm] = useState<Partial<PlatformDomains>>({});
-  const [dirty, setDirty] = useState(false);
+  const { draft, set: change, changes, dirty, adoptSaved } = useSettingsDraft<Partial<PlatformDomains>>(
+    domains ?? (domains === null ? NO_ROW : undefined), ROW_KEPT);
+  const form: Partial<PlatformDomains> = draft ?? NO_ROW;
+  useUnsavedChanges(dirty);
 
-  useEffect(() => { if (domains) { setForm(domains); setDirty(false); } }, [domains]);
+  const set = (key: keyof PlatformDomains, val: string) => change({ [key]: val });
 
-  const set = (key: keyof PlatformDomains, val: string) => { setForm((p) => ({ ...p, [key]: val })); setDirty(true); };
+  // Addresses typed here that are none; one stored earlier may stay.
+  const problems = changedFieldProblems(form as Record<string, unknown>, domains as unknown as Record<string, unknown> | null);
 
   const handleSave = () => {
-    const { id, created_at, updated_at, ...rest } = form;
-    update.mutate(rest, {
-      onSuccess: () => { toast({ title: t('admin.brandingPage.domains.saved') }); setDirty(false); },
+    update.mutate(changes, {
+      onSuccess: (saved) => { toast({ title: t('admin.brandingPage.domains.saved') }); adoptSaved(form, saved ?? form); },
       onError: (e) => toast({ title: t('admin.brandingPage.common.error'), description: e.message, variant: 'destructive' }),
     });
   };
 
   if (isLoading) return <LoadingCard />;
+  if (isUnread(domains, isError)) return <SettingsUnread failed onRetry={() => void refetch()} />;
 
   return (
     <AdminPanel
@@ -981,14 +914,14 @@ function DomainUrlsSection() {
       tone="neutral"
       title={t('admin.brandingPage.domains.title')}
       description={t('admin.brandingPage.domains.description')}
-      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending}>
+      action=<Button size="sm" onClick={handleSave} disabled={!dirty || update.isPending || problems.length > 0}>
             {update.isPending ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}{t('admin.brandingPage.common.save')}
           </Button>
     >
     <div>
         <div className="grid gap-5 md:grid-cols-2">
           {DOMAIN_FIELDS.map((f) => (
-            <FieldRow key={f.key} label={t(`admin.brandingPage.domains.fields.${f.key}.label` as never)} desc={t(`admin.brandingPage.domains.fields.${f.key}.hint` as never)} value={(form as Record<string, unknown>)?.[f.key] as string ?? ''} onChange={(v) => set(f.key, v)} placeholder={f.placeholder} />
+            <FieldRow key={f.key} label={t(`admin.brandingPage.domains.fields.${f.key}.label` as never)} desc={t(`admin.brandingPage.domains.fields.${f.key}.hint` as never)} value={(form as Record<string, unknown>)?.[f.key] as string ?? ''} onChange={(v) => set(f.key, v)} placeholder={f.placeholder} problem={problems.find((p) => p.field === f.key)} />
           ))}
         </div>
       </div>
@@ -1013,12 +946,14 @@ function DomainUrlsSection() {
  * A tab kept for this browser tab's session: switching the dashboard's
  * language re-mounts the app while the new messages load (src/i18n), and the
  * page should come back where it was (a new default saved under Settings →
- * General switches it).
+ * General switches it). A kept name that is none of the page's tabs opens
+ * the first one.
  */
-function useSessionTab(key: string, initial: string): [string, (next: string) => void] {
+function useSessionTab(key: string, initial: string, tabs: readonly string[]): [string, (next: string) => void] {
   const [value, setValue] = useState(() => {
     try {
-      return window.sessionStorage.getItem(key) || initial;
+      const kept = window.sessionStorage.getItem(key);
+      return kept && tabs.includes(kept) ? kept : initial;
     } catch {
       return initial;
     }
@@ -1046,9 +981,11 @@ function LoadingCard() {
 }
 
 // ── Main Page ──
+const PAGE_TABS = ['identity', 'settings', 'email-templates', 'ui-defaults', 'domains'];
+
 export default function AdminBrandingPage() {
   const { t } = useTranslation();
-  const [tab, setTab] = useSessionTab('branding-tab', 'identity');
+  const [tab, setTab] = useSessionTab('branding-tab', 'identity', PAGE_TABS);
   // Another tab unmounts the email templates' editor, edits and all: leaving
   // it with unsaved changes asks first.
   const [emailTemplatesDirty, setEmailTemplatesDirty] = useState(false);

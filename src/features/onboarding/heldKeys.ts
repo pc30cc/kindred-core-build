@@ -1,4 +1,5 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { isSearchKey } from '@/lib/shortcuts';
 
 /**
  * A key held down repeats: in the guide's cards its repeats decide nothing
@@ -28,6 +29,6 @@ function isShortcut(e: KeyboardEvent): boolean {
 export function holdPanelShortcuts(e: KeyboardEvent): boolean {
   if (!isShortcut(e)) return false;
   e.stopPropagation();
-  if (e.key.toLowerCase() === 'k') e.preventDefault();
+  if (isSearchKey(e)) e.preventDefault();
   return true;
 }

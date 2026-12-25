@@ -36,6 +36,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { Readable } from 'node:stream';
 import { isBlockedHostname, isBlockedIpAddress, normalizeHostname } from '../../../lib/workspaceAuth.js';
+import { pageText } from './pageText.js';
 
 export type CrawlFetchFailure =
   | 'invalid_url'
@@ -52,6 +53,8 @@ export type CrawlFetchFailure =
 export interface SafeCrawlFetchResult {
   ok: boolean;
   html?: string;
+  /** Size of the body as it was sent, whatever its encoding. */
+  bytes?: number;
   status?: number;
   error?: CrawlFetchFailure | string;
   finalUrl?: string;
@@ -74,6 +77,8 @@ export interface SafeCrawlFetchOptions {
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+/** Statuses a `Response` may only carry without a body. */
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 const DEFAULT_MAX_REDIRECTS = 3;
 
 function allowLocal(): boolean {
@@ -138,15 +143,26 @@ export function pinnedFetch(input: string | URL, init: RequestInit = {}): Promis
         agent: new mod.Agent({ keepAlive: false, lookup: lookup as unknown as LookupFunction }),
       },
       (res) => {
-        const outHeaders = new Headers();
-        for (const [k, v] of Object.entries(res.headers)) {
-          if (typeof v === 'string') outHeaders.set(k, v);
-          else if (Array.isArray(v)) outHeaders.set(k, v.join(', '));
+        // This runs in the socket's callback, not in the promise: whatever it
+        // throws has to be turned into a rejection here, or it ends the process.
+        try {
+          const status = res.statusCode ?? 0;
+          // `Response` takes 200-599 only; a site may send any number.
+          if (status < 200 || status > 599) throw new Error(`http_${status}`);
+          const outHeaders = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (typeof v === 'string') outHeaders.set(k, v);
+            else if (Array.isArray(v)) outHeaders.set(k, v.join(', '));
+          }
+          const noBody = NULL_BODY_STATUSES.has(status) || init.method === 'HEAD';
+          if (noBody) res.resume(); // read to its end, so the socket is released
+          const body = noBody ? null : (Readable.toWeb(res) as unknown as ReadableStream);
+          resolve(new Response(body, { status, headers: outHeaders }));
+        } catch (err) {
+          signal?.removeEventListener('abort', onAbort);
+          res.destroy();
+          reject(err);
         }
-        const status = res.statusCode || 502;
-        const noBody = status === 204 || status === 304 || init.method === 'HEAD';
-        const body = noBody ? null : (Readable.toWeb(res) as unknown as ReadableStream);
-        resolve(new Response(body, { status, headers: outHeaders }));
       },
     );
     const onAbort = () => req.destroy(Object.assign(new Error('aborted'), { name: 'AbortError' }));
@@ -155,6 +171,9 @@ export function pinnedFetch(input: string | URL, init: RequestInit = {}): Promis
       signal?.removeEventListener('abort', onAbort);
       reject(signal?.aborted ? Object.assign(new Error('aborted'), { name: 'AbortError' }) : err);
     });
+    // A 101 with an Upgrade header closes the socket with neither an answer nor
+    // an error, and so could never be timed out. After an answer this is a no-op.
+    req.on('close', () => reject(new Error('connection_closed')));
     req.end();
   });
 }
@@ -192,13 +211,12 @@ export async function assertHopAllowed(
   return null;
 }
 
-/** Reads a response body with a hard streaming byte cap. Exported for other hardened-transport callers (e.g. the SEO crawler). */
-export async function readCapped(res: Response, maxBytes: number): Promise<string | null> {
+/** Reads a response body with a hard streaming byte cap; null when it is longer. Exported for other hardened-transport callers (e.g. the SEO crawler). */
+export async function readCappedBytes(res: Response, maxBytes: number): Promise<Uint8Array | null> {
   const body = res.body as ReadableStream<Uint8Array> | null;
   if (!body || typeof body.getReader !== 'function') {
     const buf = await res.arrayBuffer();
-    if (buf.byteLength > maxBytes) return null;
-    return new TextDecoder('utf-8', { fatal: false }).decode(buf);
+    return buf.byteLength > maxBytes ? null : new Uint8Array(buf);
   }
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -217,7 +235,7 @@ export async function readCapped(res: Response, maxBytes: number): Promise<strin
   const merged = new Uint8Array(total);
   let offset = 0;
   for (const c of chunks) { merged.set(c, offset); offset += c.byteLength; }
-  return new TextDecoder('utf-8', { fatal: false }).decode(merged);
+  return merged;
 }
 
 /** Cancels a response body that will not be read, releasing its socket. Never throws. */
@@ -296,9 +314,9 @@ export async function safeCrawlFetch(
         return { ok: false, status: res.status, error: 'page_too_large', finalUrl: url };
       }
 
-      let html: string | null;
+      let bytes: Uint8Array | null;
       try {
-        html = await readCapped(res, opts.maxBytes);
+        bytes = await readCappedBytes(res, opts.maxBytes);
       } catch (caught: unknown) {
         const aborted = (caught as { name?: string } | null)?.name === 'AbortError' || ctrl.signal.aborted;
         return {
@@ -308,8 +326,8 @@ export async function safeCrawlFetch(
           error: aborted ? 'timeout' : 'fetch_error',
         };
       }
-      if (html === null) return { ok: false, status: res.status, error: 'page_too_large', finalUrl: url };
-      return { ok: true, html, status: res.status, finalUrl: url };
+      if (bytes === null) return { ok: false, status: res.status, error: 'page_too_large', finalUrl: url };
+      return { ok: true, html: pageText(bytes, ct), bytes: bytes.byteLength, status: res.status, finalUrl: url };
     } finally {
       clearTimeout(timer);
     }

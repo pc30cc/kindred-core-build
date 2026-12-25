@@ -46,6 +46,7 @@ vi.mock('@/hooks/useConversations', () => ({
 }));
 vi.mock('@/hooks/useTeamChat', () => ({
   useColleagues: (ws: string | undefined) => { who.colleaguesFor.push(ws); return { data: ws ? { colleagues: [], total_unread: 2, me: 'u-1' } : undefined }; },
+  useTeamNews: (ws: string | undefined) => !!ws,
 }));
 // The sections the nav reads, built by the real rules from the role.
 vi.mock('@/hooks/useWorkspaceSections', () => ({

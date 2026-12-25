@@ -4,6 +4,7 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { readRows } from '../../lib/pagedRows.js';
+import { MAX_PAGE, isPastLastRow, wholeNumberIn } from '../../lib/pageParams.js';
 import { redactSecrets } from '../../lib/redactSecrets.js';
 
 export interface LogRunInput {
@@ -57,11 +58,24 @@ export async function logRun(config: ServerConfig, input: LogRunInput): Promise<
   if (!error) return data?.id || null;
 
   // A diagnostic/enrichment field must never suppress an otherwise ready AI
-  // reply. Some retrieval sources carry non-article identifiers, and older
-  // self-host schemas can reject one of the optional observability fields.
-  // Retry with the stable core contract so delivery still has a durable run
-  // id; preserve the redacted first error for operators to diagnose.
+  // reply: older self-host schemas can lack one of the optional columns, or
+  // refuse a value. First without what was refused, and nothing else, so the
+  // run keeps its model, tokens, confidence, sources and topics; then the
+  // stable core contract, so delivery still has a durable run id. The redacted
+  // first error stays in the row for operators to diagnose.
   const firstError = redactErrorMessage(error.message) || 'run_log_insert_failed';
+  const degraded = { log_enrichment_degraded: true, log_enrichment_error: firstError };
+  const refused = refusedColumn(error.message);
+  if (refused) {
+    console.warn(`[ai-agent] logRun insert failed; retrying without ${refused}:`, firstError);
+    const { [refused]: _refused, ...kept } = fullRow;
+    const { data: keptData, error: keptError } = await sb
+      .from('ai_agent_runs')
+      .insert({ ...kept, ...(refused === 'metadata' ? {} : { metadata: { ...fullRow.metadata, ...degraded } }) })
+      .select('id')
+      .single();
+    if (!keptError) return keptData?.id || null;
+  }
   console.warn('[ai-agent] full logRun insert failed; retrying core row:', firstError);
   const { data: fallbackData, error: fallbackError } = await sb
     .from('ai_agent_runs')
@@ -77,10 +91,7 @@ export async function logRun(config: ServerConfig, input: LogRunInput): Promise<
       skip_reason: input.skipReason ?? null,
       error_message: redactErrorMessage(input.errorMessage),
       credits_used: input.creditsUsed ?? 0,
-      metadata: {
-        log_enrichment_degraded: true,
-        log_enrichment_error: firstError,
-      },
+      metadata: degraded,
     })
     .select('id')
     .single();
@@ -89,6 +100,16 @@ export async function logRun(config: ServerConfig, input: LogRunInput): Promise<
     return null;
   }
   return fallbackData?.id || null;
+}
+
+/** The columns a run can do without (the core row keeps the others). */
+const OPTIONAL_RUN_COLUMNS = ['kb_article_ids', 'provider', 'model', 'prompt_tokens', 'completion_tokens', 'confidence', 'metadata'] as const;
+
+/** The optional column a refused insert is about: the article ids for a value that is no uuid, else the one it names. */
+function refusedColumn(message: string | null | undefined): typeof OPTIONAL_RUN_COLUMNS[number] | null {
+  const text = String(message || '');
+  if (/type uuid/i.test(text)) return 'kb_article_ids';
+  return OPTIONAL_RUN_COLUMNS.find((column) => new RegExp(`\\b${column}\\b`).test(text)) ?? null;
 }
 
 /**
@@ -152,15 +173,25 @@ export async function listRuns(
   const sb = getServiceClient(config);
   const { data, error } = await sb
     .from('ai_agent_runs')
-    .select('*')
+    .select(`${RUN_LIST_COLUMNS},output_text,metadata`)
     .eq('workspace_id', workspaceId)
     .order('created_at', { ascending: false })
-    .limit(Math.min(opts.limit ?? 50, 200));
+    .limit(wholeNumberIn(opts.limit, 50, 1, 200));
   if (error) throw new Error(error.message);
-  return data || [];
+  return ((data || []) as unknown as Array<Record<string, unknown> & { metadata: Record<string, unknown> | null }>)
+    .map((run) => ({ ...run, metadata: runListMetadata(run.metadata) }));
 }
 
 const RUN_LIST_COLUMNS = 'id,run_type,mode,status,input_text,skip_reason,error_message,confidence,created_at,conversation_id';
+
+/** What the Analytics page counts of a run's metadata. The rest (the prompt, the retrieval) is the run inspector's. */
+function runListMetadata(metadata: Record<string, unknown> | null): Record<string, unknown> {
+  const kept: Record<string, unknown> = {};
+  for (const key of ['topics', 'detectedTopics', 'handoffReason']) {
+    if (metadata?.[key] !== undefined) kept[key] = metadata[key];
+  }
+  return kept;
+}
 
 const RUN_FILTER_STATUSES: Record<string, string[]> = {
   answered: ['replied'],
@@ -181,27 +212,29 @@ export async function listRunsPaged(
   opts: { page?: number; pageSize?: number; search?: string; filter?: string } = {},
 ) {
   const sb = getServiceClient(config);
-  const pageSize = Math.min(Math.max(opts.pageSize ?? 20, 1), 200);
-  const page = Math.max(opts.page ?? 1, 1);
+  const pageSize = wholeNumberIn(opts.pageSize, 20, 1, 200);
+  const page = wholeNumberIn(opts.page, 1, 1, MAX_PAGE);
   const from = (page - 1) * pageSize;
 
-  let q = sb
-    .from('ai_agent_runs')
-    .select(RUN_LIST_COLUMNS, { count: 'exact' })
-    .eq('workspace_id', workspaceId);
-
   const statuses = opts.filter && opts.filter !== 'all' ? RUN_FILTER_STATUSES[opts.filter] : undefined;
-  if (statuses) q = q.in('status', statuses);
-
   const search = (opts.search || '').trim();
-  if (search) {
-    const safe = search.replace(/[%,()]/g, ' ').slice(0, 120);
-    q = q.ilike('input_text', `%${safe}%`);
-  }
+  const matching = (head: boolean) => {
+    let q = sb
+      .from('ai_agent_runs')
+      .select(RUN_LIST_COLUMNS, { count: 'exact', head })
+      .eq('workspace_id', workspaceId);
+    if (statuses) q = q.in('status', statuses);
+    if (search) {
+      const safe = search.replace(/[%,()]/g, ' ').slice(0, 120);
+      q = q.ilike('input_text', `%${safe}%`);
+    }
+    return q;
+  };
 
-  const { data, error, count } = await q
+  let { data, error, count } = await matching(false)
     .order('created_at', { ascending: false })
     .range(from, from + pageSize - 1);
+  if (isPastLastRow(error)) ({ data, error, count } = await matching(true));
   if (error) throw new Error(error.message);
   const total = count ?? 0;
   return {

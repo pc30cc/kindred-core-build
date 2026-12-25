@@ -63,11 +63,11 @@ import { getServiceClient } from '../../supabase.js';
 import { resolveCallProvider } from './providerResolver.js';
 import type { CallProviderId } from './providers/types.js';
 import { CALL_PROVIDER_CLASSIFICATION } from './providers/types.js';
-import { syncAgentActiveCallCount } from './callStateGuards.js';
+import { closeQueueEntryOfEndedCall, syncAgentActiveCallCount } from './callStateGuards.js';
 import { clearInCallOf } from './availability.js';
 import { acquireTickerLease, releaseTickerLease } from '../observability/tickerLease.js';
 import { publishOperatorEvent } from '../realtime/publish.js';
-import { publishCallEvent as publishCallCenterCallEvent } from '../callCenter/realtime.js';
+import { publishQueueEvent } from '../callCenter/realtime.js';
 
 /**
  * How long a call must show no sign of life before the sweep may end it.
@@ -272,6 +272,7 @@ async function afterEnded(
       payload: { reason: REASON, end_reason: 'system_ended', ended_at: endedAt, end_time_source: source, duration_seconds: durationSeconds },
     });
   } catch { /* best effort */ }
+  await closeQueueEntryOfEndedCall(config, row.workspace_id, row.id);
   await clearInCallOf(config, row.workspace_id, row.id);
   if (row.assigned_agent_id) await syncAgentActiveCallCount(config, row.workspace_id, row.assigned_agent_id);
   if (row.context_type === 'conversation' && row.context_id) {
@@ -287,11 +288,7 @@ async function afterEnded(
       ended_at: endedAt,
     }, { skipConversationChannel: true }).catch(() => {});
   }
-  await publishCallCenterCallEvent(config, row.workspace_id, row.id, 'call_ended', {
-    call_id: row.id,
-    state: 'ended',
-    reason: REASON,
-  });
+  await publishQueueEvent(config, row.workspace_id, 'call_ended', { call_id: row.id });
 }
 
 /** One pass. Exported for its tests; startStaleActiveSweep's timer runs it. Never throws. */

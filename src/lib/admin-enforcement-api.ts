@@ -105,7 +105,7 @@ async function get<T>(path: string): Promise<T> {
   return res.json();
 }
 
-async function send<T>(path: string, method: string, body?: any): Promise<T> {
+async function send<T>(path: string, method: string, body?: object): Promise<T> {
   const headers = {};
   const res = await fetch(`${API_BASE}/api/admin/enforcement${path}`, {credentials: 'include', 
     method,
@@ -114,7 +114,7 @@ async function send<T>(path: string, method: string, body?: any): Promise<T> {
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(typeof data.error === 'string' ? data.error : `Request failed: ${res.status}`);
+    throw Object.assign(new Error(typeof data.error === 'string' ? data.error : `Request failed: ${res.status}`), { status: res.status, body: data });
   }
   return res.json();
 }
@@ -149,7 +149,7 @@ export const updateEnforcementFlags = (
 ) => send<{ ok: true }>('/flags', 'POST', patch);
 
 export const evaluateEnforcementNow = () =>
-  send<{ ok: true; slo: any; enforcement: any }>('/evaluate', 'POST');
+  send<{ ok: true; slo?: { opened?: number }; enforcement?: { triggered?: number } }>('/evaluate', 'POST');
 
 export const overrideEnforcementAction = (eventId: string) =>
   send<{ ok: true }>(`/actions/${eventId}/override`, 'POST');

@@ -69,10 +69,10 @@ type BootstrapBody = {
 
 let jar: Record<string, string> = {};
 let lastSetCookies: string[] = [];
-function boot(query = `workspaceId=${WS}`, ip = '203.0.113.7'): Promise<{ status: number; body: BootstrapBody }> {
+function boot(query = `workspaceId=${WS}`, ip = '203.0.113.7', agent = 'Mozilla/5.0'): Promise<{ status: number; body: BootstrapBody }> {
   return new Promise((resolve, reject) => {
     const cookie = Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
-    const req = http.request({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, path: `/api/call-widget/bootstrap?${query}`, method: 'GET', headers: { origin: ORIGIN, cookie, 'x-forwarded-for': ip } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, path: `/api/call-widget/bootstrap?${query}`, method: 'GET', headers: { origin: ORIGIN, cookie, 'x-forwarded-for': ip, 'user-agent': agent } }, (res) => {
       let d = ''; res.on('data', (c) => (d += c)); res.on('end', () => {
         lastSetCookies = ([] as string[]).concat(res.headers['set-cookie'] || []);
         for (const sc of lastSetCookies) {
@@ -153,6 +153,15 @@ describe('call widget bootstrap: database work per page view', () => {
     expect(cookieless.ops.filter((o) => /contacts|call_sessions/.test(o))).toEqual([]);
   });
 
+  it('a crawler Bot analytics names gets the widget and is no visitor', async () => {
+    jar = {};
+    resetLog();
+    const res = await boot(undefined, undefined, 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)');
+    expect(res.body.status).toBe('ok');
+    expect(log.filter((o) => /visitor_sessions|visitor_presence/.test(o) && !o.startsWith('select'))).toEqual([]);
+    jar = {};
+  });
+
   it('a page view never creates the settings row, and a malformed id costs no query', async () => {
     const noRow = await pageView(`workspaceId=${WS_WITHOUT_ROW}`);
     expect(noRow.body).toEqual({ status: 'disabled', reason: 'workspace_disabled', message: null });
@@ -172,7 +181,7 @@ describe('call widget bootstrap: database work per page view', () => {
     expect(Object.keys(body).sort()).toEqual([
       'active_call', 'assets', 'assets_version', 'calendar', 'callback_policy', 'capabilities', 'config',
       'departments', 'edition', 'i18n', 'powered_by_logo', 'presence', 'provider_ready', 'queue_experience', 'recording',
-      'session', 'status', 'time_zone', 'visitor', 'workspace_id',
+      'session', 'status', 'time_zone', 'visitor', 'visitor_cookie', 'visitor_credential', 'workspace_id',
     ]);
     expect(Object.keys(body.assets).sort()).toEqual([
       'font_style_url', 'presentation_panel_script_url', 'presentation_panel_style_url',

@@ -20,11 +20,15 @@ import type { ServerConfig } from '../../../config.js';
 import { decideStrategy, countClarificationAttempts, isStrictKbNoGrounding } from '../answerStrategy.js';
 import { answersBusinessHoursFromSettings } from '../actions/readOnly.js';
 import { logRun } from '../logs.js';
+import { articleIdsOf } from '../runSources.js';
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { markAiManaged, commitNeedsHuman, routeAfterHandoff, type HandoffCommit, type HandoffReason } from '../handoffState.js';
+import { heldReason, holderOfState } from '../conversationHold.js';
+import { checkGenerationFreshness, freshnessMeta } from '../freshness.js';
 import { updateRuntimeFlags } from '../runtime/conversationState.js';
 import { pickTemplate } from '../runtime/templates.js';
 import { runSemanticOffTopicGuard } from '../topics/semanticGuard.js';
+import { needsOffTopicCheck } from '../topics/detector.js';
 import {
   evaluateRoutingRulesForTriggerTypes, applyStrictKbApplicability, rewriteKeepAiToSkip,
   buildRoutingMetadata, mergeRoutingMetadata, POST_STRATEGY_ROUTING_TRIGGER_TYPES,
@@ -59,6 +63,73 @@ export interface AnswerStageResult {
   routingMeta: ReturnType<typeof buildRoutingMetadata>;
   /** Clarifying questions the conversation already has (the prompt's limit, clarification.ts). */
   clarificationAttemptCount: number;
+}
+
+/**
+ * Is this turn still the one to speak to the visitor? Retrieval and the
+ * semantic guard take seconds, and an operator may have taken the chat, or
+ * the visitor written on, meanwhile (freshness.ts). Null: go ahead. Else the
+ * turn's end, logged. Asked before every reply and handoff made without the
+ * answer model; the generation and delivery stages ask for their own.
+ */
+async function standDownIfStale(
+  config: ServerConfig,
+  input: MaybeRunInput,
+  pre: PreflightResult,
+  ctxStage: ContextStageResult,
+): Promise<{ terminal: MaybeRunResult } | null> {
+  const { workspaceId, conversationId, visitorMessageId } = input;
+  const verdict = await checkGenerationFreshness(config, {
+    workspaceId, conversationId, visitorMessageId, checkpoint: 'pre_delivery',
+    settings: pre.settings, assignedTo: ctxStage.state?.assignedTo,
+  });
+  if (verdict.fresh) return null;
+  const reason = `stale_${verdict.reason || 'superseded'}`;
+  pre.decisionTimeline.push(reason);
+  const runId = await logRun(config, {
+    workspaceId, conversationId, visitorMessageId,
+    runType: 'skip', mode: pre.settings.mode, status: 'skipped',
+    inputText: (input.question || '').trim(),
+    skipReason: reason,
+    metadata: { decision_timeline: pre.decisionTimeline, ...freshnessMeta(verdict), language: ctxStage.languageMeta },
+  });
+  return { terminal: { ran: false, action: 'skipped', reason, runId } };
+}
+
+/** The fixed reply to a topic the owner declines. No model writes it, so a turn without AI credit still sends it. */
+export async function sendOffTopicDecline(
+  config: ServerConfig,
+  input: MaybeRunInput,
+  pre: PreflightResult,
+  ctxStage: ContextStageResult,
+  decline: { reason: 'topic_decline' | 'topic_decline_semantic'; extra?: Record<string, unknown>; metadata: Record<string, unknown> },
+): Promise<{ terminal: MaybeRunResult }> {
+  const stale = await standDownIfStale(config, input, pre, ctxStage);
+  if (stale) return stale;
+  const { workspaceId, conversationId, visitorMessageId } = input;
+  const { settings } = pre;
+  const { locale, languageMeta } = ctxStage;
+  const body = pickTemplate('off_topic_decline', locale);
+  const runId = await logRun(config, {
+    workspaceId, conversationId, visitorMessageId,
+    runType: 'auto_reply', mode: settings.mode, status: 'replied',
+    inputText: (input.question || '').trim(), outputText: body,
+    kbArticleIds: [], confidence: 1,
+    metadata: {
+      ...decline.metadata,
+      answer_strategy: { decision_type: 'declined', reason: decline.reason, ...(decline.extra || {}) },
+      locale, language: languageMeta,
+    },
+  });
+  const display = deriveAgentDisplay(settings);
+  const inserted = await insertAiMessage(config, {
+    workspaceId, conversationId, body, source: 'ai_agent', runId,
+    mode: settings.mode, kbArticleIds: [], qnaIds: [],
+    confidence: 1, provider: null, model: null, handoff: false,
+    agentName: display.agentName, agentLogoUrl: display.agentLogoUrl,
+  });
+  await markAiManaged(config, { workspaceId, conversationId }).catch(() => {});
+  return { terminal: { ran: true, action: 'replied' as const, runId, messageId: inserted.id } };
 }
 
 const EMPTY_ROUTING_RESULT: RoutingEvaluationResult = {
@@ -119,47 +190,26 @@ export async function runAnswerStage(
   // Both layers below converge on the exact same fixed reply and both run
   // BEFORE decideStrategy/retrieval-driven answer logic, so a matching
   // turn never reaches the generation stage's answer-model provider call.
-  const sendOffTopicDecline = async (reason: 'topic_decline' | 'topic_decline_semantic', extra?: Record<string, unknown>) => {
-    const body = pickTemplate('off_topic_decline', locale);
-    const runId = await logRun(config, {
-      workspaceId, conversationId, visitorMessageId,
-      runType: 'auto_reply', mode: settings.mode, status: 'replied',
-      inputText: question, outputText: body,
-      kbArticleIds: [], confidence: 1,
-      metadata: {
-        ...baseRuntimeMeta(),
-        answer_strategy: { decision_type: 'declined', reason, ...(extra || {}) },
-        locale, language: languageMeta, retrieval: queryMeta,
-      },
-    });
-    const display = deriveAgentDisplay(settings);
-    const inserted = await insertAiMessage(config, {
-      workspaceId, conversationId, body, source: 'ai_agent', runId,
-      mode: settings.mode, kbArticleIds: [], qnaIds: [],
-      confidence: 1, provider: null, model: null, handoff: false,
-      agentName: display.agentName, agentLogoUrl: display.agentLogoUrl,
-    });
-    await markAiManaged(config, { workspaceId, conversationId }).catch(() => {});
-    return { terminal: { ran: true, action: 'replied' as const, runId, messageId: inserted.id } };
-  };
+  const declineMetadata = () => ({ ...baseRuntimeMeta(), retrieval: queryMeta });
 
   // Layer 1 — deterministic keyword/example match (./topics/detector.ts).
   // Zero cost, zero latency, no network dependency: catches the obvious
   // cases and is the ONLY layer that still works if the AI provider is
   // down or the workspace is out of credits.
   if (ctxStage.topTopicAction === 'decline' && decision.canAutoReply) {
-    return sendOffTopicDecline('topic_decline');
+    return sendOffTopicDecline(config, input, pre, ctxStage, { reason: 'topic_decline', metadata: declineMetadata() });
   }
 
   // Layer 2 — semantic guard (./topics/semanticGuard.ts), one small
   // temperature-0 classifier call. Only runs when layer 1 found NO topic
-  // at all for this turn (a message that already matched some other
-  // configured topic, e.g. pricing/support, is clearly on-topic — spending
-  // a second provider call on it would be pure waste) AND the workspace
+  // for this turn by more than one plain sign (a message that clearly is
+  // about some other configured topic, e.g. pricing/support, is on-topic —
+  // spending a second provider call on it would be pure waste; one word,
+  // "card" or "plan", is no such proof) AND the workspace
   // has at least one 'decline' topic configured (nothing to enforce
   // otherwise). Paraphrases and multi-turn drift that the keyword layer
   // cannot see are exactly what this layer exists to catch.
-  if (decision.canAutoReply && !ctxStage.topTopicSlug) {
+  if (decision.canAutoReply && needsOffTopicCheck(detectedTopicsMeta.detectedTopics)) {
     const declineTopics = (runtimeCfg?.topics || [])
       .filter((t) => t.enabled && t.action === 'decline')
       .map((t) => ({ name: t.name, description: t.description }));
@@ -173,9 +223,13 @@ export async function runAnswerStage(
       });
       if (verdict?.offTopic) {
         decisionTimeline.push('topic_decline_semantic');
-        return sendOffTopicDecline('topic_decline_semantic', {
-          semantic_matched_category: verdict.matchedCategory,
-          semantic_confidence: verdict.confidence,
+        return sendOffTopicDecline(config, input, pre, ctxStage, {
+          reason: 'topic_decline_semantic',
+          extra: {
+            semantic_matched_category: verdict.matchedCategory,
+            semantic_confidence: verdict.confidence,
+          },
+          metadata: declineMetadata(),
         });
       }
     }
@@ -203,6 +257,7 @@ export async function runAnswerStage(
     // Semantic evidence only — a retrieval ATTEMPT never makes a turn
     // business-specific (page context alone must not force strict-KB).
     businessSignalDetected: retrieval.businessSignalDetected,
+    openSearch: retrieval.retrievalDecisionReason === 'open_question',
     answeredBySettings: answersBusinessHoursFromSettings(availability, question),
   });
   console.log('[ai-agent] strategy decision', {
@@ -286,6 +341,8 @@ export async function runAnswerStage(
   // ─── E2C — page intent without a usable match → short honest reply ───
   // Avoid hallucinating from unrelated KB. We do this BEFORE the LLM call.
   if (isPageIntent && pageIntentOverride && pageIntentOverride !== 'answer' && decision.canAutoReply) {
+    const stale = await standDownIfStale(config, input, pre, ctxStage);
+    if (stale) return stale;
     const body = pageIntentOverride === 'no_url'
       ? pickPageNoUrl(locale)
       : pickPageNotIndexed(locale);
@@ -355,7 +412,11 @@ export async function runAnswerStage(
     }
   }
   const postKeepAi = postRoutingResult.keepAi;
-  const postHardHandoff = postRoutingResult.hardHandoff;
+  // A chat a person holds, or one that already waited for the team when this
+  // message came, is not handed off (again) by a rule (conversationHold.ts).
+  const mayHandOff = !state || holderOfState(state, settings) === null;
+  const postHardHandoff = postRoutingResult.hardHandoff && mayHandOff;
+  if (postRoutingResult.hardHandoff && !mayHandOff) decisionTimeline.push('post_routing_handoff_skipped_chat_held');
 
   // Cross-phase precedence (Follow-up 9E.2, product-decision-closed):
   // 1. PRE hard handoff (already terminal upstream, before this stage runs)
@@ -389,10 +450,26 @@ export async function runAnswerStage(
     buildRoutingMetadata(postRoutingResult, 'post_strategy'),
   );
 
+  // A workflow for "the AI has no answer" that writes to the visitor and stops
+  // the AI (a question) is this turn's reply, as in runtimeDecisionStage.ts:
+  // what the visitor answers opens the next turn.
+  const endWithWorkflowReply = async (messageId: string | null): Promise<{ terminal: MaybeRunResult }> => {
+    const runId = await logRun(config, {
+      workspaceId, conversationId, visitorMessageId,
+      runType: 'auto_reply', mode: settings.mode, status: 'replied',
+      inputText: question, outputText: '[workflow]',
+      kbArticleIds: [], confidence: strategy.confidence,
+      metadata: { ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta, retrieval: queryMeta, workflow_only: true },
+    });
+    return { terminal: { ran: true, action: 'replied', runId, messageId } };
+  };
+
   // ─── Decisions that don't require an LLM call ─────────────────────────
   if (strategy.decisionType === 'no_answer_silent') {
+    const stale = decision.canAutoReply ? await standDownIfStale(config, input, pre, ctxStage) : null;
+    if (stale) return stale;
     // C2B — evaluate ai_no_answer triggers/workflows/tools.
-    await evaluateNoAnswerHooks({
+    const hooks = await evaluateNoAnswerHooks({
       config, workspaceId, conversationId, locale, settings,
       buildEvalCtx, runtimeCfg, decisionTimeline,
       strategyMeta: { action: 'no_answer', confidence: strategy.confidence, reason: strategy.reason },
@@ -400,6 +477,7 @@ export async function runAnswerStage(
       workflowMetaRef: { get: () => workflowMeta, set: (v) => { workflowMeta = v; } },
       toolMetaRef: { get: () => toolMeta, set: (v) => { toolMeta = v; } },
     });
+    if (hooks.workflowStoppedAi) return endWithWorkflowReply(hooks.lastMessageId);
     const runId = await logRun(config, {
       workspaceId,
       conversationId,
@@ -409,7 +487,7 @@ export async function runAnswerStage(
       status: 'no_answer',
       inputText: question,
       skipReason: strategy.reason,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: { ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta, retrieval: queryMeta },
     });
@@ -429,6 +507,10 @@ export async function runAnswerStage(
       strategy.decisionType = 'answer';
       strategy.reason = `${strategy.reason || 'low_confidence'}_keep_ai`;
     } else {
+    // Before the hooks and the handoff below, both of which speak to the
+    // visitor and move the chat.
+    const stale = decision.canAutoReply ? await standDownIfStale(config, input, pre, ctxStage) : null;
+    if (stale) return stale;
     const noAnsResult = await evaluateNoAnswerHooks({
       config, workspaceId, conversationId, locale, settings,
       buildEvalCtx, runtimeCfg, decisionTimeline,
@@ -437,6 +519,8 @@ export async function runAnswerStage(
       workflowMetaRef: { get: () => workflowMeta, set: (v) => { workflowMeta = v; } },
       toolMetaRef: { get: () => toolMeta, set: (v) => { toolMeta = v; } },
     });
+    // The owner's own rule for "no answer: hand off" stays above the question.
+    if (noAnsResult.workflowStoppedAi && !postHardHandoff) return endWithWorkflowReply(noAnsResult.lastMessageId);
     const runId = await logRun(config, {
       workspaceId,
       conversationId,
@@ -446,7 +530,7 @@ export async function runAnswerStage(
       status: 'handoff',
       inputText: question,
       skipReason: strategy.reason,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds: articleIdsOf(sources),
       confidence: strategy.confidence,
       metadata: { ...baseRuntimeMeta(), answer_strategy: strategyMeta, locale, language: languageMeta, retrieval: queryMeta },
     });
@@ -485,7 +569,13 @@ export async function runAnswerStage(
         workspaceId,
         conversationId,
         reason: strategy.reason as HandoffReason,
+        settings,
       }).catch(() => ({ ok: false, routingDeferred: false } as HandoffCommit));
+      if (commit.held) {
+        // The team got the chat since: nothing to hand off, nothing to say.
+        decisionTimeline.push(`handoff_not_needed_${heldReason(commit.held)}`);
+        return { terminal: { ran: false, action: 'skipped', reason: heldReason(commit.held), runId } };
+      }
       decisionTimeline.push(commit.ok ? 'handoff_state_committed' : 'handoff_state_commit_failed');
       // Visitor-facing ack mirrors the EXISTING PRE hard-handoff mode
       // semantics (runtimeDecisionStage.ts's HANDOFF branch): suppressed in

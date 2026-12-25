@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Webyar.Core.Api;
 using Webyar.Core.Localization;
 
@@ -49,8 +50,10 @@ public static class Display
     /// <summary>
     /// A one-line preview of the last message; attachments get a sentence instead of an empty line.
     /// A system notice is written from its kind in the operator's language: its stored body is English.
+    /// "You" is <paramref name="me"/> alone: a colleague's file, and the AI's, are named as theirs, as in
+    /// the web panel's list. <paramref name="visitor"/> is the contact's name.
     /// </summary>
-    public static string Preview(MessagePreview? last, Strings s)
+    public static string Preview(MessagePreview? last, string? me, string? visitor, Strings s)
     {
         if (last is null) return string.Empty;
         if (!string.IsNullOrEmpty(last.SystemKind) && last.SystemMeta is { ValueKind: JsonValueKind.Object } meta)
@@ -62,8 +65,14 @@ public static class Display
         var body = OneLine(last.Body);
         if (body.Length > 0) return body;
         if (string.IsNullOrEmpty(last.AttachmentKind)) return string.Empty;
-        var outgoing = last.SenderType is SenderTypes.Agent or SenderTypes.Ai or SenderTypes.Bot;
-        return AttachmentPreview(last.AttachmentKind, outgoing, last.SenderName, s);
+        var mine = last.SenderType == SenderTypes.Agent && !string.IsNullOrEmpty(last.SenderId) && last.SenderId == me;
+        var sender = last.SenderType switch
+        {
+            SenderTypes.Agent => string.IsNullOrWhiteSpace(last.SenderName) ? s["previewColleague"] : last.SenderName,
+            SenderTypes.Ai or SenderTypes.Bot => s["aiReply"],
+            _ => visitor,
+        };
+        return AttachmentPreview(last.AttachmentKind, mine, sender, s);
     }
 
     /// <summary>"You sent a photo" / "Sara sent a photo" — windows/src/renderer/src/lib/format.ts, word for word.</summary>
@@ -75,9 +84,26 @@ public static class Display
         return s.Get($"previewSentBy{k}", "name", sender);
     }
 
+    /// <summary>
+    /// A colleague's role in the app's language; empty for one it has no word for
+    /// (staff), never the server's code. Every team role reads as an operator, as
+    /// on the web's team page and the Mac.
+    /// </summary>
+    public static string RoleLabel(string? role, Strings s) => role switch
+    {
+        "owner" => s["roleOwner"],
+        "admin" => s["roleAdmin"],
+        "agent" or "operator" or "team_lead" or "support_agent" or "sales_agent" => s["roleAgent"],
+        _ => string.Empty,
+    };
+
     /// <summary>Any run of whitespace, line breaks included, becomes one space.</summary>
     public static string OneLine(string? text) =>
         string.Join(' ', (text ?? string.Empty).Split((char[])[' ', '\r', '\n', '\t', '\u00A0'], StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>"Berlin, Germany": the parts that are known, with the comma of the operator's language.</summary>
+    public static string Place(Strings s, IEnumerable<string?> parts) =>
+        string.Join(s.IsRightToLeft ? "، " : ", ", parts.Where(p => !string.IsNullOrWhiteSpace(p)));
 
     /// <summary>
     /// The stamp beside a conversation: the time today, "Yesterday", the weekday
@@ -119,6 +145,12 @@ public static class Display
 /// <summary>The words an error shows — the same mapping as the iOS app and the Electron client.</summary>
 public static class ErrorText
 {
+    /// <summary>
+    /// Several routes answer with a code (<c>seat_locked</c>, <c>email_provider_error</c>) instead of
+    /// words. Lower case with no spaces is never a sentence, so it reads as its status.
+    /// </summary>
+    private static readonly Regex MachineCode = new("^[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*$", RegexOptions.CultureInvariant);
+
     public static string For(Exception error, Strings s, string? unauthorized = null)
     {
         if (error is not ApiException e) return s["offlineBody"];
@@ -127,7 +159,8 @@ public static class ErrorText
             ApiFailure.Transport => s["offlineBody"],
             ApiFailure.Unauthorized => unauthorized ?? s["sessionExpired"],
             ApiFailure.Decoding => s["errorUnreadableAnswer"],
-            _ when s.Language == Language.En && e.ServerMessage is { Length: > 0 } m => m,
+            _ when e.IsNotAiManaged => s["sayNowNotAiManaged"],
+            _ when s.Language == Language.En && e.ServerMessage is { Length: > 0 } m && !MachineCode.IsMatch(m) => m,
             _ => (e.Status ?? 500) switch
             {
                 400 or 422 => s["errorInvalidInput"],

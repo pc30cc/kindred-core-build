@@ -86,7 +86,7 @@
                     <TextBlock x:Name="NotesPrivacy" Style="{StaticResource MutedText}" FontSize="11.5" />
                     <StackPanel x:Name="NotesList" Spacing="8" />
                     <TextBlock x:Name="NoNotes" Style="{StaticResource MutedText}" />
-                    <TextBox x:Name="NoteInput" Style="{StaticResource RoundTextBox}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="160" />
+                    <TextBox x:Name="NoteInput" TextChanged="OnNoteChanged" Style="{StaticResource RoundTextBox}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" MaxHeight="160" />
                     <Button x:Name="AddNoteButton" Style="{StaticResource PillButton}" HorizontalAlignment="Stretch" Click="OnAddNote" />
                 </StackPanel>
 

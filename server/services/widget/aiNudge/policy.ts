@@ -53,6 +53,12 @@ const ROW_DEFAULTS: WidgetAiNudgeSettingsRow = {
   mobile_enabled: true,
 };
 
+/** What widget_ai_nudge_settings may hold (its CHECK constraints). */
+export const AI_NUDGE_SETTING_RANGES = {
+  max_per_session: { min: 0, max: 10 },
+  cooldown_seconds: { min: 0, max: 3600 },
+} as const;
+
 export interface EffectiveAiNudgePolicy {
   /** Whether AI proactive nudges may run at all for this workspace right now. */
   available: boolean;
@@ -67,11 +73,16 @@ export interface EffectiveAiNudgePolicy {
   useReturningVisitor: boolean;
   maxPerSession: number;
   cooldownSeconds: number;
+  /** The most messages per session, and the shortest cooldown, a workspace may choose: what the settings form offers. */
+  maxPerSessionCeiling: number;
+  minCooldownSeconds: number;
   stopAfterDismiss: boolean;
   stopAfterWidgetOpen: boolean;
   stopAfterConversation: boolean;
   mobileEnabled: boolean;
   maxEvaluationsPerSession: number;
+  /** Paid evaluations of the whole workspace in 24 hours. */
+  maxEvaluationsPerDay: number;
   maxMessageLength: number;
   minConfidenceFloor: number;
 }
@@ -88,11 +99,14 @@ const SAFE_DISABLED: EffectiveAiNudgePolicy = {
   useReturningVisitor: true,
   maxPerSession: 0,
   cooldownSeconds: 3600,
+  maxPerSessionCeiling: AI_NUDGE_SETTING_RANGES.max_per_session.max,
+  minCooldownSeconds: AI_NUDGE_SETTING_RANGES.cooldown_seconds.min,
   stopAfterDismiss: true,
   stopAfterWidgetOpen: true,
   stopAfterConversation: true,
   mobileEnabled: false,
   maxEvaluationsPerSession: 0,
+  maxEvaluationsPerDay: 0,
   maxMessageLength: 200,
   minConfidenceFloor: 1,
 };
@@ -101,12 +115,12 @@ export async function getWidgetAiNudgeSettings(config: ServerConfig, workspaceId
   try {
     const sb = getServiceClient(config);
     const { data } = await sb
-      .from('widget_ai_nudge_settings' as any)
+      .from('widget_ai_nudge_settings')
       .select('*')
       .eq('workspace_id', workspaceId)
       .maybeSingle();
     if (!data) return ROW_DEFAULTS;
-    return { ...ROW_DEFAULTS, ...(data as any) };
+    return { ...ROW_DEFAULTS, ...(data as WidgetAiNudgeSettingsRow) };
   } catch {
     return ROW_DEFAULTS;
   }
@@ -130,20 +144,27 @@ export async function resolveEffectiveAiNudgePolicy(
       isAutoAnswerAllowedForWorkspace(config, workspaceId),
     ]);
 
+    const { max_per_session: perSession, cooldown_seconds: cooldown } = AI_NUDGE_SETTING_RANGES;
+    const choice = {
+      maxPerSessionCeiling: clampInt(platform.ai_proactive_max_per_session_ceiling, perSession.min, perSession.max),
+      minCooldownSeconds: clampInt(platform.ai_proactive_min_cooldown_seconds_ceiling, cooldown.min, cooldown.max),
+    };
+    const disabled = { ...SAFE_DISABLED, ...choice };
+
     if (platform.ai_proactive_nudge_enabled !== true) {
-      return { ...SAFE_DISABLED, unavailableReason: 'platform_disabled' };
+      return { ...disabled, unavailableReason: 'platform_disabled' };
     }
     if (!entitlements.features.widget_smart_engagement) {
-      return { ...SAFE_DISABLED, unavailableReason: 'smart_engagement_not_entitled' };
+      return { ...disabled, unavailableReason: 'smart_engagement_not_entitled' };
     }
     if (!entitlements.features.ai_proactive_nudge) {
-      return { ...SAFE_DISABLED, unavailableReason: 'not_entitled' };
+      return { ...disabled, unavailableReason: 'not_entitled' };
     }
     if (aiGate.allowed !== true) {
-      return { ...SAFE_DISABLED, unavailableReason: `ai_agent_unavailable:${(aiGate as any).reason || 'unknown'}` };
+      return { ...disabled, unavailableReason: `ai_agent_unavailable:${aiGate.reason || 'unknown'}` };
     }
     if (!row.enabled || row.mode === 'off') {
-      return { ...SAFE_DISABLED, unavailableReason: 'workspace_disabled' };
+      return { ...disabled, unavailableReason: 'workspace_disabled' };
     }
 
     const mode = row.mode;
@@ -175,11 +196,13 @@ export async function resolveEffectiveAiNudgePolicy(
       useReturningVisitor: row.use_returning_visitor !== false,
       maxPerSession,
       cooldownSeconds,
+      ...choice,
       stopAfterDismiss: row.stop_after_dismiss !== false,
       stopAfterWidgetOpen: row.stop_after_widget_open !== false,
       stopAfterConversation: row.stop_after_conversation !== false,
       mobileEnabled: row.mobile_enabled !== false,
       maxEvaluationsPerSession: platform.ai_proactive_max_evaluations_per_session_ceiling,
+      maxEvaluationsPerDay: platform.ai_proactive_max_evaluations_per_day_ceiling,
       maxMessageLength,
       minConfidenceFloor,
     };

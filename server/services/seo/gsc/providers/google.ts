@@ -15,7 +15,7 @@
  * rather than throwing. Re-verify field names against a real response on
  * first live test.
  */
-import { GscError } from '../types.js';
+import { GscAccessTokenRefusedError, GscError } from '../types.js';
 
 export const GSC_TIMEOUT_MS = 20_000;
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -48,6 +48,10 @@ export interface GoogleSiteEntry {
   permissionLevel: string | null;
 }
 
+/** Google's two error envelopes: the token endpoint's flat one, and every resource API's. */
+type GoogleErrorBody = { error?: unknown; error_description?: unknown };
+type GoogleApiErrorBody = { error?: { message?: string; status?: string; errors?: Array<{ reason?: string }> } };
+
 async function requestJson(
   url: string,
   init: RequestInit,
@@ -58,10 +62,13 @@ async function requestJson(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetchImpl(url, { ...init, signal: controller.signal });
-    if (res.status === 401 || res.status === 403) {
-      let body: any = null;
+    // The token endpoint refuses with a 400 as often as with a 401: a
+    // withdrawn grant (`invalid_grant`) is a 400 there.
+    const refusedByTokenEndpoint = url === GOOGLE_TOKEN_URL && res.status === 400;
+    if (res.status === 401 || res.status === 403 || refusedByTokenEndpoint) {
+      let body: GoogleErrorBody | null = null;
       try { body = await res.json(); } catch { /* ignore */ }
-      // Two different Google error envelopes share this 401/403 branch:
+      // Two different Google error envelopes share this branch:
       //   - OAuth token endpoint (oauth2.googleapis.com/token): flat
       //     { error: "invalid_grant", error_description: "..." }.
       //   - Every resource API (Search Console, userinfo, ...) — including
@@ -77,8 +84,8 @@ async function requestJson(
       //     actually-bad token.
       const flatReason = typeof body?.error === 'string' ? body.error : '';
       const flatDescription = typeof body?.error_description === 'string' ? body.error_description : '';
-      const structuredMessage = typeof body?.error?.message === 'string' ? body.error.message : null;
-      const structuredStatus = typeof body?.error?.status === 'string' ? body.error.status : null;
+      const structuredMessage = typeof (body as GoogleApiErrorBody)?.error?.message === 'string' ? (body as GoogleApiErrorBody).error.message : null;
+      const structuredStatus = typeof (body as GoogleApiErrorBody)?.error?.status === 'string' ? (body as GoogleApiErrorBody).error.status : null;
       const reasonText =
         structuredMessage || structuredStatus ||
         [flatReason, flatDescription].filter(Boolean).join(': ') ||
@@ -93,6 +100,15 @@ async function requestJson(
       if (/insufficient authentication scopes|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(reasonText)) {
         throw new GscError('gsc_insufficient_scope', undefined, detail);
       }
+      // The account is fine and this one property is not its to read: listed
+      // without being verified, or a permission taken back in Search Console.
+      // Any other 403 (the API switched off, a quota) says a reason of its own.
+      const reasons = (body as GoogleApiErrorBody)?.error?.errors;
+      if (res.status === 403 && url.startsWith(`${WEBMASTERS_API_BASE}/sites/`)
+        && (/sufficient permission for site/i.test(reasonText) || (Array.isArray(reasons) && reasons[0]?.reason === 'forbidden'))) {
+        throw new GscError('gsc_property_forbidden', undefined, detail);
+      }
+      if (res.status === 401 && url !== GOOGLE_TOKEN_URL) throw new GscAccessTokenRefusedError(detail);
       throw new GscError('gsc_auth_failed', undefined, detail);
     }
     if (res.status === 429) throw new GscError('gsc_rate_limited');
@@ -156,7 +172,11 @@ export function createGoogleAdapter(config: GoogleOAuthConfig, options: GoogleAd
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
-    }, fetchImpl, timeoutMs)) as Record<string, unknown>;
+    }, fetchImpl, timeoutMs).catch((err: unknown) => {
+      // `invalid_grant` about a code: it expired or was used. There is no grant yet to withdraw.
+      if (err instanceof GscError && err.code === 'gsc_token_revoked') throw new GscError('gsc_invalid_state', undefined, err.detail);
+      throw err;
+    })) as Record<string, unknown>;
     const accessToken = typeof json.access_token === 'string' ? json.access_token : null;
     if (!accessToken) throw new GscError('gsc_auth_failed');
     return {

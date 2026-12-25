@@ -16,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { CalendarPlus, ShieldCheck, FlaskConical, RefreshCw, Layers } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isolateLtr } from '@/lib/bidi';
 import {
   getPartitionDiagnostics, ensurePartitions, validatePartitionLayout, previewPartitionRetention,
   type PartitionHealthDto, type PartitionInventoryDto, type PartitionRetentionCandidateDto,
@@ -23,10 +24,10 @@ import {
 } from '@/lib/api';
 
 function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B';
+  if (!bytes) return isolateLtr('0 B');
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  return isolateLtr(`${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`);
 }
 
 const healthVariant = (h: string) => (h === 'ok' ? 'default' : h === 'attention' ? 'secondary' : 'destructive');
@@ -81,6 +82,8 @@ export default function PartitionsPanel({ policies }: { policies: RetentionPolic
   const doPreview = async (parentTable: string) => {
     const policy = policies.find((p) => p.table_name === parentTable);
     if (!policy) { toast.error(t('admin.retention.partitions.noPolicy')); return; }
+    // The preview names no month for a policy that is off: that is not "nothing to remove".
+    if (!policy.enabled) { toast.warning(t('admin.retention.partitions.previewDisabled')); return; }
     setBusy(`preview:${parentTable}`);
     try {
       const { candidates } = await previewPartitionRetention(policy.policy_key);

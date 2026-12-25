@@ -299,7 +299,7 @@ describe('touch devices without hover: the panel at idle (§2.3)', () => {
         Object.defineProperty(w.document, 'fonts', { configurable: true, value: { load: (font: string, text: string) => { loads.push(`${font}|${text}`); return faces; } } });
         const real = w.getComputedStyle.bind(w);
         (w as unknown as { getComputedStyle: unknown }).getComputedStyle = (el: Element, p?: string | null) => (
-          el.classList && el.classList.contains('ccw-root') ? { fontFamily: "'IRANSans', 'InterWY', sans-serif" } : real(el, p));
+          el.classList && el.classList.contains('ccw-root') ? { fontFamily: "'IRANSansWY', 'InterWY', sans-serif" } : real(el, p));
       },
     });
     idle[0]();
@@ -312,7 +312,7 @@ describe('touch devices without hover: the panel at idle (§2.3)', () => {
     expect(m.qa('#ccw-panel .scr')).toHaveLength(0);
     // The tap: its touchstart is the intent, as a desktop's pointer is.
     m.q('.ccw-launcher-wrap')!.dispatchEvent(new m.win.Event('touchstart'));
-    expect(loads).toEqual(['400 16px \'IRANSans\'|سلام', '500 16px \'IRANSans\'|سلام', '700 16px \'IRANSans\'|سلام']);
+    expect(loads).toEqual(['400 16px \'IRANSansWY\'|سلام', '500 16px \'IRANSansWY\'|سلام', '700 16px \'IRANSansWY\'|سلام']);
     m.open();
     await flush(m.win);
     // No visible swap: the panel waits for its faces (at most 500 ms), the launcher says it is busy.

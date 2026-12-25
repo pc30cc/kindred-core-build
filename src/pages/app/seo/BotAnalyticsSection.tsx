@@ -11,7 +11,7 @@
  * against a maintained bot signature table
  * (server/services/botAnalytics/signatures.ts) — nothing is simulated.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Bot, Sparkles, Search, Wrench, Share2, HelpCircle, UploadCloud, FileText, Trash2,
   AlertTriangle, Globe2, Layers,
@@ -28,50 +28,39 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction,
 } from '@/components/ui/alert-dialog';
 import { SkeletonStats, SkeletonTable } from '@/components/common/Skeletons';
+import { ReadPending } from '@/components/common/ReadPending';
 import { PlanLockedOverlay } from '@/components/plan/PlanLockedOverlay';
 import { toast } from '@/lib/toast';
 import {
   useBotOverview, useBotCategories, useCrawledPages, useAiBots,
   useBotImports, useUploadBotLog, useDeleteBotImport, useBotAnalyticsLimits,
 } from '@/hooks/useBotAnalytics';
-import { BotAnalyticsApiError } from '@/lib/botAnalytics-api';
+import { useAnalyticsRange, type RangePreset } from '@/hooks/useAnalyticsRange';
+import { BotAnalyticsApiError, type BotImportSummary } from '@/lib/botAnalytics-api';
 import { GradientStatCard } from './SeoPage';
 import { useArtCharts } from '@/themes/art/charts/useArtCharts';
 import { ArtTrend } from '@/themes/art/charts/ArtTrend';
 import { ArtBarList } from '@/themes/art/charts/ArtBarList';
 import { prettyUrl } from '@/lib/prettyUrl';
+import { useReportFormat } from './reportFormat';
+import { limitIsUnlimited } from '@/lib/planLimitLabel';
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as ReTooltip,
 } from 'recharts';
 
-// ─── Date range (mirrors WebAnalyticsSection.tsx) ──────────────────────
-
-type RangePreset = '7d' | '28d' | '90d';
-
-function isoDate(d: Date): string { return d.toISOString().slice(0, 10); }
-
-function rangeForPreset(preset: RangePreset): { startDate: string; endDate: string } {
-  const end = new Date();
-  const days = preset === '7d' ? 7 : preset === '28d' ? 28 : 90;
-  const start = new Date(end);
-  start.setUTCDate(start.getUTCDate() - (days - 1));
-  return { startDate: isoDate(start), endDate: isoDate(end) };
-}
-
-function formatCompact(v: number): string {
-  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(v);
-}
+// ─── Formatting ─────────────────────────────────────────────────────────
 
 function formatDateTime(iso: string): string {
   try { return new Date(iso).toLocaleString(); } catch { return iso; }
 }
 
-function botAnalyticsErrorMessage(err: unknown, t: (k: TranslationKey) => string): string {
+function botAnalyticsErrorMessage(err: unknown, t: (k: TranslationKey, params?: Record<string, string>) => string): string {
   if (err instanceof BotAnalyticsApiError) {
-    if (err.upgradeRequired) return t('seo.botAnalytics.errors.limit_reached');
+    if (err.uploadedAt) return t('seo.botAnalytics.errors.bot_import_duplicate_on', { date: new Date(err.uploadedAt).toLocaleDateString() });
     const key = `seo.botAnalytics.errors.${err.code}`;
     const translated = t(key as TranslationKey);
     if (translated !== key) return translated;
+    if (err.upgradeRequired) return t('seo.botAnalytics.errors.bot_import_not_in_plan');
   }
   return t('seo.botAnalytics.errors.generic');
 }
@@ -97,7 +86,7 @@ export function BotAnalyticsSection({ workspaceId, subsectionKey }: { workspaceI
 function BotAnalyticsInner({ workspaceId, subsectionKey }: { workspaceId: string; subsectionKey: string }) {
   const { t } = useTranslation();
   const [preset, setPreset] = useState<RangePreset>('28d');
-  const range = useMemo(() => rangeForPreset(preset), [preset]);
+  const range = useAnalyticsRange(preset);
 
   return (
     <div className="flex flex-col gap-4">
@@ -149,6 +138,12 @@ function NoImportsEmptyState({ workspaceId }: { workspaceId: string }) {
   );
 }
 
+/** Until a report has its answer: a skeleton, or a retry when it could not be read. */
+function ReportPending({ query, skeleton }: { query: { isError: boolean; refetch: () => unknown }; skeleton: React.ReactNode }) {
+  const { t } = useTranslation();
+  return <ReadPending query={query} skeleton={skeleton} title={t('seo.webAnalytics.errors.generic')} />;
+}
+
 function ReportCard({ title, description, truncated, children }: { title: string; description?: string; truncated?: boolean; children: React.ReactNode }) {
   const { t } = useTranslation();
   return (
@@ -156,7 +151,7 @@ function ReportCard({ title, description, truncated, children }: { title: string
       <CardHeader>
         <CardTitle className="text-base">{title}</CardTitle>
         {description && <CardDescription>{description}</CardDescription>}
-        {truncated && <Badge variant="outline" className="mt-1 w-fit gap-1 text-[10px] text-amber-600"><AlertTriangle className="h-3 w-3" />{t('seo.webAnalytics.truncatedNotice')}</Badge>}
+        {truncated && <Badge variant="outline" className="mt-1 w-fit gap-1 text-[10px] text-amber-600"><AlertTriangle className="h-3 w-3" />{t('seo.webAnalytics.truncatedLatest')}</Badge>}
       </CardHeader>
       <CardContent>{children}</CardContent>
     </Card>
@@ -174,14 +169,15 @@ type ChartTooltipProps = {
 
 function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 shadow-lg">
-      <p className="mb-1 text-xs font-medium text-foreground">{label}</p>
+      <p className="mb-1 text-xs font-medium text-foreground">{f.day(label, 'tooltip')}</p>
       <div className="flex items-center gap-2 text-xs">
         <span className="h-2 w-2 rounded-full" style={{ backgroundColor: payload[0]?.color }} />
         <span className="text-muted-foreground">{t('seo.botAnalytics.column.visits')}</span>
-        <span className="ms-auto font-semibold tabular-nums text-foreground">{formatCompact(payload[0]?.value ?? 0)}</span>
+        <span className="ms-auto font-semibold tabular-nums text-foreground">{f.compact(payload[0]?.value ?? 0)}</span>
       </div>
     </div>
   );
@@ -189,12 +185,13 @@ function OverviewChartTooltip({ active, payload, label }: ChartTooltipProps) {
 
 function OverviewView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t, locale } = useTranslation();
-  const { data, isLoading } = useBotOverview(workspaceId, range);
+  const f = useReportFormat();
+  const query = useBotOverview(workspaceId, range);
+  const { data } = query;
   // Art draws the trend and the two top lists with its chart kit (src/themes/art/charts); null in Classic.
   const art = useArtCharts();
 
-  if (isLoading) return <SkeletonStats count={4} />;
-  if (!data) return null;
+  if (!data) return <ReportPending query={query} skeleton={<SkeletonStats count={4} />} />;
   if (!data.hasImports) return <NoImportsEmptyState workspaceId={workspaceId} />;
 
   const aiVisits = data.topCategories.find((c) => c.key === 'ai_assistant')?.visits || 0;
@@ -203,10 +200,10 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <GradientStatCard icon={Bot} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={formatCompact(data.totalVisits)} label={t('seo.botAnalytics.stat.totalVisits')} />
-        <GradientStatCard icon={Layers} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={formatCompact(data.uniqueBots)} label={t('seo.botAnalytics.stat.uniqueBots')} />
-        <GradientStatCard icon={Globe2} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={formatCompact(data.uniquePaths)} label={t('seo.botAnalytics.stat.uniquePaths')} />
-        <GradientStatCard icon={Sparkles} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={`${aiShare}%`} label={t('seo.botAnalytics.stat.aiShare')} />
+        <GradientStatCard icon={Bot} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={f.compact(data.totalVisits)} label={t('seo.botAnalytics.stat.totalVisits')} />
+        <GradientStatCard icon={Layers} iconGradient="from-sky-500 to-cyan-500" blobColor="bg-sky-500/15" value={f.compact(data.uniqueBots)} label={t('seo.botAnalytics.stat.uniqueBots')} />
+        <GradientStatCard icon={Globe2} iconGradient="from-emerald-500 to-teal-500" blobColor="bg-emerald-500/15" value={f.compact(data.uniquePaths)} label={t('seo.botAnalytics.stat.uniquePaths')} />
+        <GradientStatCard icon={Sparkles} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={f.percent(aiShare)} label={t('seo.botAnalytics.stat.aiShare')} />
       </div>
 
       {data.totalVisits === 0 ? (
@@ -218,7 +215,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
           <Card>
             <CardHeader>
               <CardTitle className="text-base">{t('seo.botAnalytics.overview.trendTitle')}</CardTitle>
-              {data.truncated && <Badge variant="outline" className="mt-1 w-fit gap-1 text-[10px] text-amber-600"><AlertTriangle className="h-3 w-3" />{t('seo.webAnalytics.truncatedNotice')}</Badge>}
+              {data.truncated && <Badge variant="outline" className="mt-1 w-fit gap-1 text-[10px] text-amber-600"><AlertTriangle className="h-3 w-3" />{t('seo.webAnalytics.truncatedLatest')}</Badge>}
             </CardHeader>
             <CardContent>
               {art ? (
@@ -236,7 +233,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-border/40" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} tickFormatter={(d: string) => d.slice(5)} />
+                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} tickFormatter={(d: string) => f.day(d)} />
                     <YAxis tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickLine={false} axisLine={false} width={40} />
                     <ReTooltip content={<OverviewChartTooltip />} />
                     <Area type="monotone" dataKey="visits" stroke="hsl(var(--primary))" strokeWidth={2.5} fill="url(#botVisitsFill)" />
@@ -262,7 +259,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
                   {data.topBots.map((b) => (
                     <div key={b.key} className="flex items-center justify-between text-sm">
                       <span className="truncate text-foreground">{b.label}</span>
-                      <span className="tabular-nums text-muted-foreground">{formatCompact(b.visits)}</span>
+                      <span className="tabular-nums text-muted-foreground">{f.compact(b.visits)}</span>
                     </div>
                   ))}
                 </div>
@@ -280,7 +277,7 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
                       const Icon = CATEGORY_ICON[c.key] || HelpCircle;
                       return {
                         key: c.key,
-                        label: <span className="inline-flex items-center gap-2"><Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />{c.label}</span>,
+                        label: <span className="inline-flex items-center gap-2"><Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />{f.botCategory(c)}</span>,
                         value: c.visits,
                         display: art.compact(c.visits),
                       };
@@ -292,8 +289,8 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
                     const Icon = CATEGORY_ICON[c.key] || HelpCircle;
                     return (
                       <div key={c.key} className="flex items-center justify-between text-sm">
-                        <span className="flex items-center gap-2 truncate text-foreground"><Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />{c.label}</span>
-                        <span className="tabular-nums text-muted-foreground">{formatCompact(c.visits)}</span>
+                        <span className="flex items-center gap-2 truncate text-foreground"><Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />{f.botCategory(c)}</span>
+                        <span className="tabular-nums text-muted-foreground">{f.compact(c.visits)}</span>
                       </div>
                     );
                   })}
@@ -312,16 +309,18 @@ function OverviewView({ workspaceId, range }: { workspaceId: string; range: { st
 
 function CategoriesView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data: overview } = useBotOverview(workspaceId, range);
-  const { data, isLoading } = useBotCategories(workspaceId, range);
+  const query = useBotCategories(workspaceId, range);
+  const { data } = query;
 
   if (overview && !overview.hasImports) return <NoImportsEmptyState workspaceId={workspaceId} />;
 
   return (
     <ReportCard title={t('seo.nav.item.categories')} description={t('seo.botAnalytics.categories.description')} truncated={data?.truncated}>
-      {isLoading ? (
-        <SkeletonTable rows={5} columns={3} />
-      ) : (data?.rows.length || 0) === 0 ? (
+      {!data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={5} columns={3} />} />
+      ) : data.rows.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>
       ) : (
         <Table>
@@ -333,13 +332,13 @@ function CategoriesView({ workspaceId, range }: { workspaceId: string; range: { 
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(data?.rows || []).map((r) => {
+            {data.rows.map((r) => {
               const Icon = CATEGORY_ICON[r.key] || HelpCircle;
               return (
                 <TableRow key={r.key}>
-                  <TableCell className="font-medium"><span className="flex items-center gap-2"><Icon className="h-3.5 w-3.5 text-muted-foreground" />{r.label}</span></TableCell>
-                  <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.uniqueBots)}</TableCell>
-                  <TableCell className="text-end tabular-nums">{formatCompact(r.visits)}</TableCell>
+                  <TableCell className="font-medium"><span className="flex items-center gap-2"><Icon className="h-3.5 w-3.5 text-muted-foreground" />{f.botCategory(r)}</span></TableCell>
+                  <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.uniqueBots)}</TableCell>
+                  <TableCell className="text-end tabular-nums">{f.compact(r.visits)}</TableCell>
                 </TableRow>
               );
             })}
@@ -354,16 +353,18 @@ function CategoriesView({ workspaceId, range }: { workspaceId: string; range: { 
 
 function CrawledPagesView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data: overview } = useBotOverview(workspaceId, range);
-  const { data, isLoading } = useCrawledPages(workspaceId, range);
+  const query = useCrawledPages(workspaceId, range);
+  const { data } = query;
 
   if (overview && !overview.hasImports) return <NoImportsEmptyState workspaceId={workspaceId} />;
 
   return (
     <ReportCard title={t('seo.nav.item.crawledPages')} truncated={data?.truncated}>
-      {isLoading ? (
-        <SkeletonTable rows={8} columns={3} />
-      ) : (data?.rows.length || 0) === 0 ? (
+      {!data ? (
+        <ReportPending query={query} skeleton={<SkeletonTable rows={8} columns={3} />} />
+      ) : data.rows.length === 0 ? (
         <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.webAnalytics.empty.noData')}</p>
       ) : (
         <Table>
@@ -376,12 +377,12 @@ function CrawledPagesView({ workspaceId, range }: { workspaceId: string; range: 
             </TableRow>
           </TableHeader>
           <TableBody>
-            {(data?.rows || []).map((r) => (
+            {data.rows.map((r) => (
               <TableRow key={r.path}>
-                <TableCell className="max-w-[320px] truncate font-medium" dir="ltr" title={prettyUrl(r.path)}>{prettyUrl(r.path)}</TableCell>
+                <TableCell className="max-w-[320px] truncate font-medium" dir="ltr" data-latin-digits title={prettyUrl(r.path)}>{prettyUrl(r.path)}</TableCell>
                 <TableCell className="text-muted-foreground">{r.topBot}</TableCell>
-                <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.uniqueBots)}</TableCell>
-                <TableCell className="text-end tabular-nums">{formatCompact(r.visits)}</TableCell>
+                <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.uniqueBots)}</TableCell>
+                <TableCell className="text-end tabular-nums">{f.compact(r.visits)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -395,8 +396,10 @@ function CrawledPagesView({ workspaceId, range }: { workspaceId: string; range: 
 
 function AiBotsView({ workspaceId, range }: { workspaceId: string; range: { startDate: string; endDate: string } }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const { data: overview } = useBotOverview(workspaceId, range);
-  const { data, isLoading } = useAiBots(workspaceId, range);
+  const query = useAiBots(workspaceId, range);
+  const { data } = query;
 
   if (overview && !overview.hasImports) return <NoImportsEmptyState workspaceId={workspaceId} />;
 
@@ -405,15 +408,15 @@ function AiBotsView({ workspaceId, range }: { workspaceId: string; range: { star
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={formatCompact(data?.totalAiVisits || 0)} label={t('seo.botAnalytics.aiBots.totalAiVisits')} />
-        <GradientStatCard icon={Bot} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={data?.rows.length || 0} label={t('seo.botAnalytics.aiBots.distinctBots')} />
-        <GradientStatCard icon={Layers} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={`${share}%`} label={t('seo.botAnalytics.stat.aiShare')} />
+        <GradientStatCard icon={Sparkles} iconGradient="from-fuchsia-500 to-purple-500" blobColor="bg-fuchsia-500/15" value={data ? f.compact(data.totalAiVisits) : '—'} label={t('seo.botAnalytics.aiBots.totalAiVisits')} />
+        <GradientStatCard icon={Bot} iconGradient="from-indigo-500 to-violet-500" blobColor="bg-indigo-500/15" value={data ? f.number(data.rows.length) : '—'} label={t('seo.botAnalytics.aiBots.distinctBots')} />
+        <GradientStatCard icon={Layers} iconGradient="from-amber-500 to-orange-500" blobColor="bg-amber-500/15" value={data ? f.percent(share) : '—'} label={t('seo.botAnalytics.stat.aiShare')} />
       </div>
 
       <ReportCard title={t('seo.nav.item.aiBots')} description={t('seo.botAnalytics.aiBots.description')} truncated={data?.truncated}>
-        {isLoading ? (
-          <SkeletonTable rows={6} columns={4} />
-        ) : (data?.rows.length || 0) === 0 ? (
+        {!data ? (
+          <ReportPending query={query} skeleton={<SkeletonTable rows={6} columns={4} />} />
+        ) : data.rows.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted-foreground">{t('seo.botAnalytics.aiBots.empty')}</p>
         ) : (
           <Table>
@@ -426,11 +429,11 @@ function AiBotsView({ workspaceId, range }: { workspaceId: string; range: { star
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(data?.rows || []).map((r) => (
+              {data.rows.map((r) => (
                 <TableRow key={r.botName}>
                   <TableCell className="font-medium"><span className="flex items-center gap-2"><Sparkles className="h-3.5 w-3.5 text-fuchsia-500" />{r.botName}</span></TableCell>
-                  <TableCell className="text-end tabular-nums">{formatCompact(r.visits)}</TableCell>
-                  <TableCell className="text-end tabular-nums text-muted-foreground">{formatCompact(r.uniquePaths)}</TableCell>
+                  <TableCell className="text-end tabular-nums">{f.compact(r.visits)}</TableCell>
+                  <TableCell className="text-end tabular-nums text-muted-foreground">{f.compact(r.uniquePaths)}</TableCell>
                   <TableCell className="text-end text-xs text-muted-foreground">{formatDateTime(r.lastSeen)}</TableCell>
                 </TableRow>
               ))}
@@ -459,27 +462,45 @@ function readFileAsBase64(file: File): Promise<string> {
 
 function ImportLogButton({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
+  const f = useReportFormat();
   const [open, setOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { data: limitsData } = useBotAnalyticsLimits(workspaceId);
-  const { data: importsData, isLoading: importsLoading } = useBotImports(workspaceId);
+  const importsQuery = useBotImports(workspaceId);
   const uploadLog = useUploadBotLog(workspaceId);
   const deleteImport = useDeleteBotImport(workspaceId);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   const maxLines = limitsData?.limits.bot_analytics_max_log_lines ?? 0;
-  const imports = importsData?.imports || [];
+  const imports = importsQuery.data?.imports || [];
+
+  /** What of the file is not in the reports: nothing here means all of it was read. */
+  const leftOutNotes = (imp: BotImportSummary): string[] => [
+    ...(imp.truncated ? [t('seo.botAnalytics.import.cutAtLimit', { count: f.number(imp.totalLines) })] : []),
+    ...(imp.unparsedLines > 0 ? [t('seo.botAnalytics.import.unreadableLines', { count: f.number(imp.unparsedLines) })] : []),
+  ];
 
   const handleUpload = async () => {
     if (!selectedFile) return;
     try {
       const base64Data = await readFileAsBase64(selectedFile);
       const result = await uploadLog.mutateAsync({ filename: selectedFile.name, base64Data });
-      toast.success(t('seo.botAnalytics.import.uploaded', { count: result.import.matchedBotLines }));
+      const done = t('seo.botAnalytics.import.uploaded', { count: f.number(result.import.matchedBotLines) });
+      const leftOut = leftOutNotes(result.import);
+      if (leftOut.length > 0) toast.warning(done, { description: leftOut.join(' ') });
+      else toast.success(done);
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     } catch (err) {
       toast.error(botAnalyticsErrorMessage(err, t));
+    }
+  };
+
+  const handleDelete = async (importId: string) => {
+    try {
+      await deleteImport.mutateAsync(importId);
+    } catch {
+      toast.error(t('common.deleteFailed'));
     }
   };
 
@@ -505,8 +526,8 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
               onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
               className="text-xs file:me-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-xs file:font-medium"
             />
-            {maxLines > 0 && (
-              <p className="text-[11px] text-muted-foreground">{t('seo.botAnalytics.import.maxLinesNote', { count: maxLines })}</p>
+            {maxLines !== 0 && (
+              <p className="text-[11px] text-muted-foreground">{limitIsUnlimited(limitsData, 'bot_analytics_max_log_lines') ? t('seo.limits.unlimitedHint') : t('seo.botAnalytics.import.maxLinesNote', { count: f.number(maxLines) })}</p>
             )}
           </div>
 
@@ -517,8 +538,8 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
 
           <div className="border-t border-border/60 pt-3">
             <h4 className="mb-2 text-xs font-semibold text-muted-foreground">{t('seo.botAnalytics.import.recentImports')}</h4>
-            {importsLoading ? (
-              <SkeletonTable rows={2} columns={2} />
+            {!importsQuery.data ? (
+              <ReadPending query={importsQuery} skeleton={<SkeletonTable rows={2} columns={2} />} />
             ) : imports.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-foreground">{t('seo.botAnalytics.import.noImports')}</p>
             ) : (
@@ -526,11 +547,14 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
                 {imports.map((imp) => (
                   <div key={imp.id} className="flex items-center gap-2 rounded-lg border border-border/60 px-2.5 py-1.5 text-xs">
                     <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate font-medium" title={imp.filename}>{imp.filename}</span>
-                    <span className="shrink-0 tabular-nums text-muted-foreground">{formatCompact(imp.matchedBotLines)}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium" title={imp.filename}>{imp.filename}</p>
+                      {leftOutNotes(imp).map((note) => <p key={note} className="text-[11px] text-amber-600">{note}</p>)}
+                    </div>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">{f.compact(imp.matchedBotLines)}</span>
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
-                        <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-muted-foreground hover:text-destructive">
+                        <Button variant="ghost" size="sm" className="h-6 w-6 shrink-0 p-0 text-muted-foreground hover:text-destructive" aria-label={t('seo.botAnalytics.import.delete')}>
                           <Trash2 className="h-3 w-3" />
                         </Button>
                       </AlertDialogTrigger>
@@ -541,7 +565,7 @@ function ImportLogButton({ workspaceId }: { workspaceId: string }) {
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                           <AlertDialogCancel>{t('seo.gsc.disconnectConfirm.cancel')}</AlertDialogCancel>
-                          <AlertDialogAction onClick={() => deleteImport.mutate(imp.id)}>{t('seo.botAnalytics.import.delete')}</AlertDialogAction>
+                          <AlertDialogAction onClick={() => { void handleDelete(imp.id); }}>{t('seo.botAnalytics.import.delete')}</AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>

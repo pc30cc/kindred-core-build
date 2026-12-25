@@ -7,7 +7,7 @@
  *     refuses unknown keys; a backend without 277 returns none), and the new
  *     controls wait (disabled, with a note) until the server has them;
  *   - the launcher style picker, the five placements (a stored older
- *     spelling shown as its placement and resent untouched), the edge note
+ *     spelling shown as its placement and left as stored), the edge note
  *     and the chat-side hint;
  *   - callback hours: the slots switch, the shared weekly editor, slot length,
  *     days offered, callbacks per slot, a legacy value kept read-only until
@@ -80,14 +80,6 @@ const PLATFORM = {
 const DESIGN = {
   launcher_style: 'round_label', callback_slots_enabled: false, callback_slot_minutes: 30, callback_days_ahead: 4, callback_slot_capacity: null,
 };
-// `enabled` is not among them: the workspace's switch is the owner's, in the
-// call center's masthead (owner, 2026-11-28).
-const OLD_KEYS = [
-  'display_name', 'voice_enabled', 'video_enabled', 'callback_enabled', 'pre_call_form_enabled',
-  'offline_behavior', 'recording_enabled', 'recording_consent_required', 'routing_mode', 'widget_position',
-  'widget_template_id', 'widget_theme', 'pre_call_form_schema', 'default_department_id', 'widget_default_locale',
-  'widget_enabled_locales', 'widget_custom_texts', 'operator_video_visible_to_visitor',
-];
 const DESIGN_KEYS = Object.keys(DESIGN);
 
 function settings(over: Record<string, unknown> = {}): CallCenterWorkspaceSettings {
@@ -102,12 +94,13 @@ function settings(over: Record<string, unknown> = {}): CallCenterWorkspaceSettin
   } as CallCenterWorkspaceSettings;
 }
 
-function mount(rowOver: Record<string, unknown> = {}, opts: { design?: boolean; platform?: Record<string, unknown>; locale?: 'en' | 'fa' } = {}) {
+function mount(rowOver: Record<string, unknown> = {}, opts: { design?: boolean; platform?: Record<string, unknown>; plan?: Record<string, boolean> | null; locale?: 'en' | 'fa' } = {}) {
   h.data = {
     settings: settings({ ...(opts.design === false ? {} : DESIGN), ...rowOver }),
     platform: { ...PLATFORM, ...(opts.platform || {}) },
     effective: {},
     recording: null,
+    ...(opts.plan === undefined ? {} : { plan_channels: opts.plan }),
   };
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -155,7 +148,7 @@ interface PreviewBoot {
 
 /** The preview's bootstrap, as the frame's mount reads it. */
 function previewBoot(container: HTMLElement = document.body) {
-  const frame = container.querySelector<HTMLIFrameElement>('iframe[title="Call Widget live preview"]')!;
+  const frame = container.querySelector<HTMLIFrameElement>('[data-preview-frame] > iframe[title]')!;
   const doc = new DOMParser().parseFromString(frame.getAttribute('srcdoc') || '', 'text/html');
   const json = doc.getElementById('ccw-preview-bootstrap')!.textContent || '';
   return { frame, doc, boot: JSON.parse(json) as PreviewBoot };
@@ -177,12 +170,12 @@ afterEach(() => {
 });
 
 describe('rolling deploy: the migration-277 settings', () => {
-  it('loaded without them (old backend or no 277): a save sends the old keys only, and the new controls wait with a note', async () => {
+  it('loaded without them (old backend or no 277): a save sends none of them, and the new controls wait with a note', async () => {
     mount({}, { design: false });
     fireEvent.change(displayName(), { target: { value: 'Help desk' } });
     const patch = await save();
-    expect(patch.display_name).toBe('Help desk');
-    expect(Object.keys(patch).sort()).toEqual([...OLD_KEYS].sort());
+    // Only what was changed is sent, so a field another admin saved meanwhile stays theirs.
+    expect(patch).toEqual({ display_name: 'Help desk' });
     for (const k of [...DESIGN_KEYS, 'business_hours']) expect(patch).not.toHaveProperty(k);
     openTab(S.tabs.presentation);
     for (const b of document.querySelectorAll<HTMLButtonElement>('[data-call-launcher-style]')) expect(b.disabled).toBe(true);
@@ -246,12 +239,12 @@ describe('placement (General)', () => {
     expect(names).toEqual([S.positionOptions.right, S.positionOptions.left, S.positionOptions.top_right, S.positionOptions.top_left, S.positionOptions.bottom_center]);
   });
 
-  it('a stored older spelling shows as its placement and is resent untouched', async () => {
+  it('a stored older spelling shows as its placement and is left as stored', async () => {
     mount({ widget_position: 'bottom-left' });
     expect(document.querySelector<HTMLElement>('[data-call-position]')!.textContent).toBe(S.positionOptions.left);
     fireEvent.change(displayName(), { target: { value: 'Help desk' } });
     const patch = await save();
-    expect(patch.widget_position).toBe('bottom-left');
+    expect(patch).not.toHaveProperty('widget_position');
   });
 
   it('a chosen placement is stored as its canonical id', async () => {
@@ -335,11 +328,12 @@ describe('callback hours (Availability)', () => {
     expect(document.querySelector('[data-callback-hours]')).toBeNull();
   });
 
-  it('turning slots on with no hours yet: the edition default hours (Iran: Tehran, Saturday first) are sent with it', async () => {
+  it('turning slots on with no hours yet: the edition default hours (Iran: Tehran, Saturday to Wednesday) are sent with it', async () => {
     mount();
     openTab(S.tabs.availability);
     const section = document.querySelector<HTMLElement>('[data-callback-hours]')!;
-    expect([...section.querySelectorAll('[data-hours-day]')].map((d) => d.getAttribute('data-hours-day'))[0]).toBe('sat');
+    // Listed in the language's order (English: from Monday).
+    expect([...section.querySelectorAll('[data-hours-day]')].map((d) => d.getAttribute('data-hours-day'))[0]).toBe('mon');
     for (const c of section.querySelectorAll<HTMLInputElement>('input[type="time"]')) expect(c.disabled).toBe(true);
     fireEvent.click(section.querySelector<HTMLElement>('[data-callback-slots]')!);
     for (const c of section.querySelectorAll<HTMLInputElement>('input[type="time"]')) expect(c.disabled).toBe(false);
@@ -479,6 +473,38 @@ describe('text overrides', () => {
     const { container } = mount({ callback_enabled: false });
     expect(container.querySelector('[data-cc-text="request_callback"]')).toBeNull();
     expect(container.querySelector('[data-cc-text="offline_title"]')).not.toBeNull();
+  });
+});
+
+describe('Channels: what the plan includes', () => {
+  /** A channel's row: its switch, and the line that says why it waits. */
+  const row = (label: string) => {
+    const el = screen.getByText(label).closest('.border-b') as HTMLElement;
+    return { sw: within(el).getByRole('switch') as HTMLButtonElement, note: within(el).queryByText(en.dashboard.moduleLocked) };
+  };
+
+  it('a channel the plan does not include says so and waits; the others are the workspace\'s', () => {
+    mount({}, { plan: { voice: true, video: false, callback: false } });
+    // The preview offers what the site's widget would.
+    expect(previewBoot().boot.capabilities).toMatchObject({ voice: true, video: false, callback: false });
+    openTab(S.tabs.channels);
+    expect(row(S.voiceCalls)).toMatchObject({ sw: expect.objectContaining({ disabled: false }), note: null });
+    for (const label of [S.videoCalls, S.callbackRequests]) {
+      expect(row(label).sw.disabled, label).toBe(true);
+      expect(row(label).note, label).toBeTruthy();
+    }
+  });
+
+  it('an unread plan (null) and an older backend (absent) lock nothing', () => {
+    for (const plan of [null, undefined]) {
+      mount({}, { plan });
+      openTab(S.tabs.channels);
+      for (const label of [S.voiceCalls, S.videoCalls, S.callbackRequests]) {
+        expect(row(label).sw.disabled, label).toBe(false);
+        expect(row(label).note, label).toBeNull();
+      }
+      cleanup();
+    }
   });
 });
 

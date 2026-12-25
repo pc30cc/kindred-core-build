@@ -35,6 +35,7 @@ export interface PlatformAiAgentSettings {
   ai_proactive_max_per_session_ceiling: number;
   ai_proactive_min_cooldown_seconds_ceiling: number;
   ai_proactive_max_evaluations_per_session_ceiling: number;
+  ai_proactive_max_evaluations_per_day_ceiling: number;
   ai_proactive_max_message_length: number;
   ai_proactive_min_confidence_floor: number;
 }
@@ -43,7 +44,7 @@ export interface PlatformAiAgentSettings {
 export interface PlatformAiProactiveStats {
   workspacesUsing: number;
   counters: { shown: number; dismissed: number; cta_clicked: number; widget_opened: number; conversation_started: number };
-  aiUsage: { costUsd: number; chargeIrr: number; runs: number };
+  aiUsage: { costUsd: number; chargeIrr: number; chargeUsd?: number | null; runs: number };
   last24h: {
     evaluated: number; suppressed: number; shown: number;
     timeout: number; invalid_response: number; billing_denied: number; provider_unavailable: number;

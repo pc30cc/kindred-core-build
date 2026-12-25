@@ -155,25 +155,28 @@ function signedBy(canonicalPath: string) {
 const whoOf = (res: Response): Resolved => res.locals.who as Resolved;
 
 /**
- * Re-runs the capability handshake — Web Yar calls the store's /health.
+ * Re-runs the capability handshake — Web Yar calls the store's /health — and
+ * answers what it found.
  *
  * WHMCS and OpenCart show their admin "connected" for a 200 and a failed
  * check for anything else, so a check that failed is not a 200 (nor a 502:
  * see /test in connections.ts). WordPress only says that the test was
  * requested, and calls every other status a refusal of the request itself:
- * it gets its 200 either way.
+ * it gets its 200 either way. A check that could not be made is a 500, never
+ * a 401, 403 or 404: the plugins read those as a refused credential or an
+ * old server.
  */
 commercePluginActionsRouter.post('/test', rawJson, actionIpLimiter, signedBy('/api/commerce/connection/test'), actionLimiter, async (req, res) => {
   const who = whoOf(res);
   if (who.paused) return res.status(409).json({ error: 'plugin_paused' });
   try {
     const check = await runCapabilityHandshake(serverConfigOf(req), who.connectionId);
-    if (!check) return res.status(403).json({ error: 'commerce_not_connected' });
+    if (!check) return res.status(500).json({ error: 'handshake_failed' });
     if (check.error && who.providerType !== 'woocommerce') return res.status(424).json({ error: check.error });
     res.json({ ok: true });
   } catch (err) {
     console.error('[commerce.pluginActions] handshake failed:', err);
-    res.status(500).json({ error: 'internal_error' });
+    res.status(500).json({ error: 'handshake_failed' });
   }
 });
 

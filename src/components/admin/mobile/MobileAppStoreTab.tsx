@@ -4,8 +4,9 @@
  * Every requirement Apple applies to this app, grouped, with a live verdict:
  *   pass    — verified from the saved settings or from the project on disk
  *   fail    — a value is missing or wrong; the fix text says exactly which
- *   manual  — only a human can confirm it (screenshots uploaded, tested on a
- *             real device); acknowledging it records who confirmed and when
+ *   manual  — not verified: most of these only a human can confirm
+ *             (screenshots uploaded, tested on a real device); acknowledging
+ *             one records who confirmed and when
  *
  * The verdicts come from the server so the same rules apply to a CI check as
  * to this screen; the prose is local so every requirement reads in the
@@ -19,6 +20,7 @@ import { AdminPanel, StatusPill } from '@/components/admin/AdminUi';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { cn } from '@/lib/utils';
 import {
@@ -45,6 +47,11 @@ export function MobileAppStoreTab({
   const { t } = useTranslation();
   const acknowledge = useAcknowledgeRequirement();
   const [filter, setFilter] = useState<FilterMode>('all');
+  const saveFailed = (e: unknown) => toast({
+    title: t('admin.mobileApp.common.saveFailed'),
+    description: e instanceof Error ? e.message : undefined,
+    variant: 'destructive',
+  });
 
   const visible = checks.filter((check) => {
     if (filter === 'todo') return check.status !== 'pass';
@@ -120,7 +127,7 @@ export function MobileAppStoreTab({
                   key={check.id}
                   check={check}
                   acknowledged={Boolean(settings.checklist?.[check.id]?.done)}
-                  onAcknowledge={(done) => acknowledge.mutate({ key: check.id, done })}
+                  onAcknowledge={(done) => acknowledge.mutate({ key: check.id, done }, { onError: saveFailed })}
                   pending={acknowledge.isPending}
                 />
               ))}
@@ -155,10 +162,6 @@ function CheckRow({
       : check.status === 'fail'
         ? 'text-destructive'
         : 'text-warning';
-
-  // A manual requirement can be acknowledged; a failing one is a real
-  // configuration gap and must be fixed, not ticked off.
-  const acknowledgeable = check.status === 'manual' || acknowledged;
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -214,7 +217,9 @@ function CheckRow({
                 {check.evidence}
               </p>
             )}
-            {acknowledgeable && (
+            {/* Only what a tick settles (the server says which); anything else is
+                a value to fill in or a configuration gap to fix. */}
+            {check.acknowledgeable && (
               <Button
                 size="sm"
                 variant={acknowledged ? 'outline' : 'default'}

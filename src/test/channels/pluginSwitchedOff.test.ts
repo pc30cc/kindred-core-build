@@ -91,7 +91,10 @@ describe('what comes in', () => {
 
   it('off: a new message is acknowledged and dropped, and what was sent before still gets its status', async () => {
     world('whatsapp', 'disabled');
-    rows('conversation_messages').push({ id: MESSAGE, conversation_id: CONVERSATION, metadata: { channel_message_id: 'wamid.OUT', channel_delivery: 'sent' } });
+    rows('conversation_messages').push({
+      id: MESSAGE, conversation_id: CONVERSATION, 'conversations.workspace_id': WS,
+      metadata: { channel_message_id: 'wamid.OUT', channel_delivery: 'sent' },
+    });
     const res = await ingest();
     expect([res.status, res.body]).toEqual([200, { accepted: false, reason: 'plugin_paused' }]);
     expect(rows('channel_jobs')).toEqual([]);

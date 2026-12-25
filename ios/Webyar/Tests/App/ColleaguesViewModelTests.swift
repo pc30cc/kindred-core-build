@@ -7,12 +7,15 @@ private actor ColleaguesAPI: TestAPIBase {
     private(set) var reads = 0
     private var unread: [String: Int] = ["u2": 2, "u3": 0]
     private var failing = false
+    private var held = false
 
+    func hold(_ value: Bool) { held = value }
     func setUnread(_ id: String, _ count: Int) { unread[id] = count }
     func setFailing(_ value: Bool) { failing = value }
 
     func colleagues(workspaceID: String) async throws -> ColleaguesResponse {
         reads += 1
+        while held { try? await Task.sleep(nanoseconds: 5_000_000) }
         if failing { throw APIError.transport }
         let rows = [("u2", "Sara Karimi", "sara@webyar.app"), ("u3", "Ali Rezaei", "ali@webyar.app")].map { id, name, email in
             Colleague(
@@ -124,6 +127,18 @@ final class ColleaguesViewModelTests: XCTestCase {
         await vm.load(workspaceID: "w2", appState: appState)
         XCTAssertNil(vm.state.value, "w1's colleagues are never shown under w2")
         XCTAssertEqual(vm.unreadTotal, 0)
+    }
+
+    func testAnAnswerAfterTheLastWorkspaceWasLeftBringsNobodyBack() async throws {
+        let vm = model()
+        await vm.load(workspaceID: "w1", appState: appState)
+        await api.hold(true)
+        let late = Task { await vm.refresh(workspaceID: "w1") }
+        while await api.reads < 2 { try await Task.sleep(nanoseconds: 5_000_000) }
+        await vm.load(workspaceID: nil, appState: appState)
+        await api.hold(false)
+        await late.value
+        XCTAssertEqual(vm.state.value?.count, 0)
     }
 
     func testOpeningAThreadClearsItsBadgeAtOnce() async {

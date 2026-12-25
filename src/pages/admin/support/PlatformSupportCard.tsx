@@ -21,6 +21,7 @@ import { toast } from '@/hooks/use-toast';
 import { adminFetch } from '@/hooks/useAdmin';
 import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
+import { useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 interface SupportWorkspace {
   id: string;
@@ -50,6 +51,7 @@ export default function PlatformSupportCard() {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [dirty, setDirty] = useState(false);
+  useUnsavedChanges(dirty);
   const [saving, setSaving] = useState(false);
 
   const { data, isLoading, isError } = useQuery({

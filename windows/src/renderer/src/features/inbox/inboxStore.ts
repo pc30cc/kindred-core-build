@@ -2,7 +2,8 @@ import { create } from 'zustand'
 import { api, ApiError, type InboxFilter } from '@/api/client'
 import type { Conversation, ConversationStatus, InboxCounts, VisitorProfile } from '@/api/types'
 import { attachmentPreview, channelKeyOf, parseDate, preview, systemText } from '@/lib/format'
-import type { Language } from '@/i18n'
+import { forgetWithAccount } from '@/lib/accountData'
+import { translate, type Language } from '@/i18n'
 
 export interface FieldFilter {
   name: string
@@ -39,6 +40,7 @@ interface InboxStore {
 }
 
 let loadToken = 0
+let channelsToken = 0
 
 export const useInbox = create<InboxStore>((set, get) => ({
   workspaceId: null,
@@ -91,13 +93,15 @@ export const useInbox = create<InboxStore>((set, get) => ({
   },
 
   async loadChannels(workspaceId) {
+    const token = ++channelsToken
     try {
       const channels = await api.channelInboxes(workspaceId)
+      if (token !== channelsToken) return
       set({ channels })
       const current = get().channel
       if (current && !channels.includes(current)) set({ channel: null })
     } catch {
-      set({ channels: [] })
+      if (token === channelsToken) set({ channels: [] })
     }
   },
 
@@ -111,7 +115,7 @@ export const useInbox = create<InboxStore>((set, get) => ({
     // Optimistic: the row leaves the queue at once, and comes back if the server says no.
     const previous = get().state
     if (previous.kind === 'loaded') {
-      const leaves = !(get().filter === 'resolved' && status === 'resolved')
+      const leaves = get().filter === 'needsHuman' ? status === 'closed' : !(get().filter === 'resolved' && status === 'resolved')
       set({
         state: {
           kind: 'loaded',
@@ -142,9 +146,22 @@ export const useInbox = create<InboxStore>((set, get) => ({
   },
 
   reset() {
-    set({ workspaceId: null, state: { kind: 'loading' }, counts: null, visitors: {}, channel: null, channels: [], filter: 'open', search: '' })
+    set({
+      workspaceId: null,
+      state: { kind: 'loading' },
+      counts: null,
+      visitors: {},
+      refreshedAt: null,
+      channel: null,
+      channels: [],
+      filter: 'open',
+      search: '',
+      fields: { name: '', email: '', subject: '' },
+      quick: 'all',
+    })
   },
 }))
+forgetWithAccount(() => useInbox.getState().reset())
 
 async function loadVisitors(conversations: Conversation[], workspaceId: string) {
   if (!conversations.length) return
@@ -190,12 +207,19 @@ export function aiStateOf(c: Conversation): 'ai_managed' | 'needs_human' | 'huma
   return raw === 'ai_managed' || raw === 'needs_human' || raw === 'human_active' ? raw : null
 }
 
-export function conversationPreview(c: Conversation, language: Language): string {
+/** The line under a name. "You" is `me` alone: a colleague's file, and the AI's, are named as theirs, as in the web panel's list. */
+export function conversationPreview(c: Conversation, language: Language, me: string | null | undefined): string {
   const last = c.last_message
   const sys = systemText(last?.system_meta ?? null, language)
   if (sys) return sys
   if (last?.attachment_kind && !preview(last.body)) {
-    return attachmentPreview(last.attachment_kind, last.sender_type === 'agent', last.sender_name ?? c.contacts?.name, language)
+    const mine = last.sender_type === 'agent' && !!last.sender_id && last.sender_id === me
+    const name =
+      last.sender_type === 'agent' ? last.sender_name?.trim() || translate(language, 'previewColleague')
+      : last.sender_type === 'ai' || last.sender_type === 'bot' ? translate(language, 'aiReply')
+      // The server names its own team only: a visitor's name is the contact's.
+      : c.contacts?.name
+    return attachmentPreview(last.attachment_kind, mine, name, language)
   }
   return preview(last?.body) || preview(c.subject)
 }

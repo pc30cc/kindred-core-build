@@ -30,6 +30,7 @@ import { assignmentActions } from '@/lib/inboxAccess';
 import {
   departmentTargets, matchesTransferQuery, memberName, operatorDot, transferCandidates,
 } from '@/lib/inboxTransfer';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { PresenceDot } from '@/components/inbox/PresenceIndicator';
 
 type T = (key: string, vars?: Record<string, string>) => string;
@@ -37,6 +38,8 @@ type T = (key: string, vars?: Record<string, string>) => string;
 interface Props {
   workspaceId: string;
   conversationId: string;
+  /** A change made here is about to be asked for. */
+  onChange?: () => void;
   assignedTo: string | null;
   departmentId?: string | null;
   departmentName?: string | null;
@@ -58,13 +61,17 @@ function assignmentErrorText(err: unknown, t: T): string {
 }
 
 export function ConversationAssignee({
-  workspaceId, conversationId, assignedTo, departmentId, departmentName,
+  workspaceId, conversationId, onChange, assignedTo, departmentId, departmentName,
   viewerId, viewerRole, t, dir, locale,
 }: Props) {
   const qc = useQueryClient();
-  const { data: members = [], isLoading: membersLoading } = useWorkspaceMembers(workspaceId);
+  const memberList = useWorkspaceMembers(workspaceId);
+  const members = useMemo(() => memberList.data ?? [], [memberList.data]);
   const { data: team } = useTeamPresence(workspaceId);
-  const { data: departments } = useInboxDepartments(workspaceId);
+  const departmentList = useInboxDepartments(workspaceId);
+  const departments = departmentList.data;
+  // Whom a conversation can go to, when that could not be read: said, not left out.
+  const unread = [memberList, departmentList].filter((q) => q.isError && !q.data);
   const updateConv = useUpdateConversation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -78,10 +85,10 @@ export function ConversationAssignee({
     if (!assignedTo) return null;
     const m = members.find((x) => x.user_id === assignedTo);
     return {
-      name: m ? memberName(m) : assignedTo.slice(0, 8),
-      dot: operatorDot(presence?.find((p) => p.user_id === assignedTo)),
+      name: m ? memberName(m) : memberList.data ? assignedTo.slice(0, 8) : '—',
+      dot: presence ? operatorDot(presence.find((p) => p.user_id === assignedTo)) : null,
     };
-  }, [assignedTo, members, presence]);
+  }, [assignedTo, members, memberList.data, presence]);
 
   const operators = useMemo(
     () => transferCandidates(members, presence, { viewerId, assignedTo, locale })
@@ -107,6 +114,7 @@ export function ConversationAssignee({
 
   const run = async (action: () => Promise<unknown>, done: string) => {
     setBusy(true);
+    onChange?.();
     try {
       await action();
       toast({ title: done });
@@ -155,7 +163,7 @@ export function ConversationAssignee({
       t('inbox.unassignedDone'),
     );
 
-  const nothingFound = open && actions.transfer && !operators.length && !depts.length && !!query.trim();
+  const nothingFound = open && actions.transfer && !operators.length && !depts.length && !!query.trim() && !unread.length;
 
   return (
     <div data-inbox="assignee" className="px-3 py-2 space-y-1.5" dir={dir}>
@@ -164,8 +172,8 @@ export function ConversationAssignee({
         <div data-inbox="assignee-current" className="flex min-w-0 flex-1 items-center gap-1.5 text-[11.5px] font-medium text-foreground">
           {assignee ? (
             <>
-              <PresenceDot state={assignee.dot} size={8} />
-              <span className="truncate">{assignee.name}</span>
+              {assignee.dot && <PresenceDot state={assignee.dot} size={8} />}
+              <span dir="auto" className="truncate">{assignee.name}</span>
             </>
           ) : (
             <span className="text-muted-foreground">{t('inbox.unassigned') || 'Unassigned'}</span>
@@ -179,7 +187,7 @@ export function ConversationAssignee({
             data-inbox="transfer-toggle"
             aria-expanded={open}
             className="h-7 shrink-0 gap-1 px-2 text-[11px]"
-            disabled={busy || membersLoading}
+            disabled={busy || memberList.isLoading}
             onClick={() => setOpen((v) => !v)}
           >
             {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <ArrowLeftRight className="h-3 w-3" />}
@@ -231,12 +239,14 @@ export function ConversationAssignee({
                   disabled={busy || c.isCurrent}
                   onClick={() => toOperator(c.userId, c.name)}
                 >
-                  <PresenceDot
-                    state={c.presence}
-                    size={8}
-                    title={c.presence === 'online' ? t('inbox.online')
-                      : c.presence === 'idle' ? t(c.manualAway ? 'inbox.operatorAway' : 'inbox.operatorIdle') : t('inbox.offline')}
-                  />
+                  {presence && (
+                    <PresenceDot
+                      state={c.presence}
+                      size={8}
+                      title={c.presence === 'online' ? t('inbox.online')
+                        : c.presence === 'idle' ? t(c.manualAway ? 'inbox.operatorAway' : 'inbox.operatorIdle') : t('inbox.offline')}
+                    />
+                  )}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate">
                       {c.name}{c.isViewer ? ` (${t('inbox.you')})` : ''}
@@ -262,14 +272,20 @@ export function ConversationAssignee({
                   title={t('inbox.transferDepartmentHint')}
                 >
                   <Building2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">{d.name}</span>
-                  <span className={cn('shrink-0 text-[10px]', d.onlineCount > 0 ? 'text-success' : 'text-muted-foreground')}>
-                    {t('inbox.transferDepartmentOnline', { count: String(d.onlineCount) })}
-                  </span>
+                  <span dir="auto" className="min-w-0 flex-1 truncate">{d.name}</span>
+                  {presence && memberList.data && (
+                    <span className={cn('shrink-0 text-[10px]', d.onlineCount > 0 ? 'text-success' : 'text-muted-foreground')}>
+                      {t('inbox.transferDepartmentOnline', { count: String(d.onlineCount) })}
+                    </span>
+                  )}
                   {d.isCurrent && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
                 </PickerItem>
               ))}
             </PickerGroup>
+          )}
+
+          {actions.transfer && unread.length > 0 && (
+            <LoadFailed compact title={t('common.loadFailed')} onRetry={() => Promise.all(unread.map((q) => q.refetch()))} />
           )}
 
           {nothingFound && (

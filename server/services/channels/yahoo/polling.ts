@@ -45,9 +45,24 @@ export async function startYahooPolling(config: ServerConfig, integration: Chann
     payload: {
       email_address: integration.external_account_id,
       since_uid: uid(integration.metadata?.yahoo_last_uid),
+      uid_validity: uid(integration.metadata?.yahoo_uid_validity),
       spam_since_uid: uid(integration.metadata?.yahoo_last_spam_uid),
-    },
+      spam_uid_validity: uid(integration.metadata?.yahoo_spam_uid_validity),
+    } satisfies { email_address: string | null } & YahooReadingMarks,
   });
+}
+
+/** A mail that holds a checkpoint back, with how often it was tried (worker/channels/yahooMail.ts). */
+export type HeldMail = { uid: number; uid_validity: number | null; tries: number };
+
+/** Where the reading is, as it travels with the job: per folder a UID and the numbering it was read under. */
+export interface YahooReadingMarks {
+  since_uid: number | null;
+  uid_validity: number | null;
+  spam_since_uid: number | null;
+  spam_uid_validity: number | null;
+  held?: HeldMail[];
+  spam_held?: HeldMail[];
 }
 
 /** What the Worker says after a look. */
@@ -55,8 +70,7 @@ export interface YahooPollReport {
   integrationId: string;
   workspaceId: string;
   emailAddress: string;
-  sinceUid: number | null;
-  spamSinceUid: number | null;
+  marks: YahooReadingMarks;
   delayMs: number;
   /** Why the look failed, and how many in a row did. */
   errorCode: string | null;
@@ -97,8 +111,7 @@ export async function continueYahooPolling(
     integrationId: integration.id,
     payload: {
       email_address: report.emailAddress,
-      since_uid: report.sinceUid,
-      spam_since_uid: report.spamSinceUid,
+      ...report.marks,
       ...(report.failures ? { failures: report.failures } : {}),
     },
     availableAt: new Date(Date.now() + (stopped ? Math.max(report.delayMs, PLAN_STOPPED_DELAY_MS) : report.delayMs)),

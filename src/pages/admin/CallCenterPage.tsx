@@ -1,11 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   useCallCenterAdminPlatform, useUpdateCallCenterAdminPlatform, useCallCenterAdminWorkspaces,
 } from '@/hooks/useCallCenter';
 import { callCenterAdminApi, callCenterDiagnosticsApi, type CallCenterPlatformSettings, type LiveKitDiagnostics } from '@/lib/call-center-api';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AdminPageHeader, AdminPanel, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill, ToolbarSearch } from '@/components/admin/AdminUi';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -16,7 +15,11 @@ import { AlertCircle, ShieldCheck, Server, Building2, Search, Activity, Loader2,
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { RecordingRetentionPanel } from '@/components/admin/calls/RecordingRetentionPanel';
 import { useTranslation } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Link } from 'react-router-dom';
+import { refusalText } from '@/lib/refusedFields';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 function DiagRow({ label, value, mono, ok }: { label: string; value: string; mono?: boolean; ok?: boolean }) {
   return (
@@ -31,17 +34,33 @@ function DiagRow({ label, value, mono, ok }: { label: string; value: string; mon
   );
 }
 
+type Settings = Partial<CallCenterPlatformSettings>;
+
+/** The fields of `draft` that differ from the settings it started from. */
+function unsaved(draft: Settings, base: Settings): Settings {
+  return Object.fromEntries(
+    Object.entries(draft).filter(([k, v]) => !sameInput(v, base[k as keyof Settings])),
+  );
+}
+
+/** What an audio upload stores by itself. */
+function uploadedFields(kind: 'music' | 'announcement' | 'queue', saved: Settings, draft: Settings, position?: number): Settings {
+  if (kind === 'music') {
+    const { ringback_music_path, ringback_music_url, ringback_mode, ringback_enabled } = saved;
+    return { ringback_music_path, ringback_music_url, ringback_mode, ringback_enabled };
+  }
+  if (kind === 'announcement') return { ringback_announcement_audio_path: saved.ringback_announcement_audio_path };
+  const key = String(position);
+  const path = saved.ringback_queue_audio_paths?.[key];
+  return { ringback_queue_audio_paths: { ...draft.ringback_queue_audio_paths, ...(path ? { [key]: path } : {}) } };
+}
+
 export default function AdminCallCenterPage() {
   const { t } = useTranslation();
-  const { data, isLoading } = useCallCenterAdminPlatform();
+  const platform = useCallCenterAdminPlatform();
+  const { data } = platform;
   const update = useUpdateCallCenterAdminPlatform();
-  const { data: ws } = useCallCenterAdminWorkspaces();
-  const LOCALES: Array<{ key: string; label: string; placeholder: string }> = [
-    { key: 'default', label: t('callCenter.adminPage.disabledMessage.defaultLocale'), placeholder: t('callCenter.adminPage.disabledMessage.placeholder') },
-    { key: 'en', label: t('callCenter.adminPage.languages.names.en'), placeholder: t('callCenter.adminPage.disabledMessage.placeholders.en') },
-    { key: 'tr', label: t('callCenter.adminPage.languages.names.tr'), placeholder: t('callCenter.adminPage.disabledMessage.placeholders.tr') },
-    { key: 'fa', label: t('callCenter.adminPage.languages.names.fa'), placeholder: t('callCenter.adminPage.disabledMessage.placeholders.fa') },
-  ];
+  const { data: ws, isError: wsFailed, refetch: readWs } = useCallCenterAdminWorkspaces();
   const WIDGET_LOCALES: Array<{ code: 'en' | 'fa' | 'tr'; label: string; native: string }> = [
     { code: 'en', label: t('callCenter.adminPage.languages.names.en'), native: 'English' },
     { code: 'fa', label: t('callCenter.adminPage.languages.names.fa'), native: 'فارسی' },
@@ -89,9 +108,6 @@ export default function AdminCallCenterPage() {
     ['queue_offer_callback_after_seconds', t('callCenter.adminPage.ringback.offerCallback'), t('callCenter.adminPage.ringback.offerCallbackHint')],
   ];
   const [draft, setDraft] = useState<Partial<CallCenterPlatformSettings>>({});
-  const [jsonText, setJsonText] = useState('{}');
-  const [messages, setMessages] = useState<Record<string, string>>({});
-  const [jsonError, setJsonError] = useState<string | null>(null);
   const [wsSearch, setWsSearch] = useState('');
   const [diag, setDiag] = useState<LiveKitDiagnostics | null>(null);
   const [diagBusy, setDiagBusy] = useState(false);
@@ -115,38 +131,36 @@ export default function AdminCallCenterPage() {
     }
   }
 
+  // The settings the draft started from. When the page reads them again (the
+  // window regains focus, say), what was changed since and not saved stays.
+  const base = useRef<Partial<CallCenterPlatformSettings>>({});
   useEffect(() => {
     if (data?.settings) {
-      setDraft({ ...data.settings });
-      const dm = (data.settings.disabled_message || {}) as Record<string, string>;
-      setJsonText(JSON.stringify(dm, null, 2));
-      setMessages({
-        default: dm.default || '',
-        en: dm.en || '',
-        tr: dm.tr || '',
-        fa: dm.fa || '',
-      });
+      const before = base.current;
+      base.current = data.settings;
+      setDraft((d) => ({ ...data.settings, ...unsaved(d, before) }));
     }
   }, [data?.settings]);
 
-  function updateMessage(key: string, value: string) {
-    const next = { ...messages, [key]: value };
-    setMessages(next);
-    const cleaned = Object.fromEntries(Object.entries(next).filter(([, v]) => v.trim()));
-    setDraft((d) => ({ ...d, disabled_message: cleaned }));
-    setJsonText(JSON.stringify(cleaned, null, 2));
-    setJsonError(null);
-  }
-  if (isLoading || !data) return <p className="text-sm text-muted-foreground">{t('callCenter.common.loading')}</p>;
+  useUnsavedChanges(Object.keys(unsaved(draft, base.current)).length > 0);
+
+  if (!data) return <ReadPending query={platform} skeleton={<p className="text-sm text-muted-foreground">{t('callCenter.common.loading')}</p>} />;
 
   async function save() {
-    if (jsonError) { toast({ title: t('callCenter.adminPage.toasts.invalidJson'), variant: 'destructive' }); return; }
+    const labels = Object.fromEntries([...LIMITS, ...CALLBACK_NUMBERS, ...QUEUE_NUMBERS].map(([field, label]) => [field, label]));
+    const refused = (err: unknown) => toast({ title: t('callCenter.adminPage.toasts.saveFailed'), description: refusalText(err, t, t('settings.errors.generic'), labels), variant: 'destructive' });
+    // What was changed here only: another admin may have changed the rest since.
+    const changes = unsaved(draft, base.current);
+    const empty = Object.keys(labels).filter((field) => field in changes && (changes as Record<string, unknown>)[field] === null);
+    if (empty.length) { refused({ fields: empty.map((field) => ({ field, code: 'required' })) }); return; }
     try {
-      await update.mutateAsync(draft);
+      if (Object.keys(changes).length) await update.mutateAsync(changes);
+      base.current = { ...base.current, ...changes };
+      // Drawn again, so the page knows that nothing waits any more.
+      setDraft((d) => ({ ...d }));
       toast({ title: t('callCenter.adminPage.toasts.saved'), description: t('callCenter.adminPage.toasts.cacheInvalidated') + '.' });
     } catch (err) {
-      const e = err as Error;
-      toast({ title: t('callCenter.adminPage.toasts.saveFailed'), description: e.message, variant: 'destructive' });
+      refused(err);
     }
   }
   async function invalidate() {
@@ -160,7 +174,11 @@ export default function AdminCallCenterPage() {
     setAudioBusy(key);
     try {
       const r = await callCenterAdminApi.uploadRingbackAudio({ kind, file, queue_position: queuePosition });
-      setDraft({ ...r.settings });
+      // The upload saved its own fields only: every other change on the page
+      // is still waiting for Save.
+      const uploaded = (d: Partial<CallCenterPlatformSettings>) => ({ ...d, ...uploadedFields(kind, r.settings, d, queuePosition) });
+      base.current = uploaded(base.current);
+      setDraft(uploaded);
       toast({ title: t('callCenter.adminPage.ringback.audioUploaded'), description: t('callCenter.adminPage.ringback.audioUploadedHint') });
     } catch (err) {
       const e = err as Error;
@@ -195,14 +213,16 @@ export default function AdminCallCenterPage() {
       />
     </div>
   );
-  const numberField = (k: keyof CallCenterPlatformSettings, label: string, hint?: string, clamp = true) => (
+  const numberField = (k: keyof CallCenterPlatformSettings, label: string, hint?: string) => (
     <div key={k as string} className="space-y-1.5">
       <Label>{label}</Label>
       <Input
         type="number"
-        min={clamp ? 0 : undefined}
-        value={String(draftFields[k] ?? 0)}
-        onChange={(e) => setDraft({ ...draft, [k]: clamp ? Math.max(0, parseInt(e.target.value || '0', 10)) : parseInt(e.target.value || '0', 10) } as Partial<CallCenterPlatformSettings>)}
+        min={0}
+        aria-label={label}
+        value={String(draftFields[k] ?? '')}
+        // An emptied box stays empty, and save() asks for its number: 0 is a limit of its own.
+        onChange={(e) => setDraft({ ...draft, [k]: e.target.value === '' ? null : parseInt(e.target.value, 10) } as Partial<CallCenterPlatformSettings>)}
       />
       {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
     </div>
@@ -246,39 +266,7 @@ export default function AdminCallCenterPage() {
             title={t('callCenter.adminPage.kill.title')}
             description={t('callCenter.adminPage.kill.hint')}
             action={<Switch checked={!!draft.call_center_enabled} onCheckedChange={(v) => setDraft({ ...draft, call_center_enabled: v })} />}
-          >
-            <div className="space-y-3">
-              <div>
-                <Label>{t('callCenter.adminPage.disabledMessage.label')}</Label>
-                <p className="text-xs text-muted-foreground">{t('callCenter.adminPage.disabledMessage.hint')}</p>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {LOCALES.map((l) => (
-                  <div key={l.key} className="space-y-1.5">
-                    <Label className="text-xs">{l.label}</Label>
-                    <Input value={messages[l.key] || ''} onChange={(e) => updateMessage(l.key, e.target.value)} placeholder={l.placeholder} />
-                  </div>
-                ))}
-              </div>
-              <Collapsible className="rounded-lg border bg-muted/20 px-3 py-2">
-                <CollapsibleTrigger className="text-xs font-medium text-muted-foreground hover:text-foreground">{t('callCenter.adminPage.disabledMessage.advancedJson')}</CollapsibleTrigger>
-                <CollapsibleContent>
-                  <textarea
-                    dir="ltr"
-                    className={`mt-2 min-h-[100px] w-full rounded border bg-background p-2 font-mono text-xs ${jsonError ? 'border-destructive' : 'border-input'}`}
-                    value={jsonText}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setJsonText(v);
-                      try { const parsed = JSON.parse(v); setDraft((d) => ({ ...d, disabled_message: parsed })); setJsonError(null); }
-                      catch (err) { setJsonError((err as Error).message); }
-                    }}
-                  />
-                  {jsonError && <p className="mt-1 text-xs text-destructive">{t('callCenter.adminPage.disabledMessage.jsonError')} {jsonError}</p>}
-                </CollapsibleContent>
-              </Collapsible>
-            </div>
-          </AdminPanel>
+          />
         </TabsContent>
 
         <TabsContent value="recording" className="mt-0 space-y-4">
@@ -333,7 +321,7 @@ export default function AdminCallCenterPage() {
         <TabsContent value="limits" className="mt-0 space-y-4">
           <AdminPanel icon={Gauge} title={t('callCenter.adminPage.limits.title')} description={t('callCenter.adminPage.limits.hint')}>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {LIMITS.map(([k, label]) => numberField(k, label, undefined, false))}
+              {LIMITS.map(([k, label]) => numberField(k, label))}
             </div>
           </AdminPanel>
         </TabsContent>
@@ -620,7 +608,12 @@ export default function AdminCallCenterPage() {
                     <TableCell data-label={t('callCenter.adminPage.workspacesPanel.headers.updated')} className="text-muted-foreground">{w.updated_at ? new Date(w.updated_at).toLocaleDateString() : '—'}</TableCell>
                   </TableRow>
                 ))}
-                {(!ws || ws.workspaces.length === 0) && (
+                {!ws && (
+                  <TableRow><TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
+                    {wsFailed ? <LoadFailed onRetry={() => void readWs()} /> : t('callCenter.common.loading')}
+                  </TableCell></TableRow>
+                )}
+                {ws?.workspaces.length === 0 && (
                   <TableRow><TableCell colSpan={9} className="py-8 text-center text-muted-foreground">{t('callCenter.adminPage.workspacesPanel.empty')}</TableCell></TableRow>
                 )}
               </TableBody>

@@ -12,7 +12,7 @@ export class BrandRadarApiError extends Error {
   code: string;
   upgradeRequired?: boolean;
   retryAfterHours?: number;
-  constructor(status: number, body: any) {
+  constructor(status: number, body: { error?: unknown; upgrade_required?: unknown; retryAfterHours?: unknown } | null) {
     const code = typeof body?.error === 'string' ? body.error : 'brand_radar_request_failed';
     super(code);
     this.name = 'BrandRadarApiError';
@@ -31,11 +31,11 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const text = await res.text();
   const body = text ? safeJson(text) : null;
-  if (!res.ok) throw new BrandRadarApiError(res.status, body);
+  if (!res.ok) throw new BrandRadarApiError(res.status, body as ConstructorParameters<typeof BrandRadarApiError>[1]);
   return body as T;
 }
 
-function safeJson(t: string): any {
+function safeJson(t: string): unknown {
   try { return JSON.parse(t); } catch { return null; }
 }
 
@@ -53,6 +53,8 @@ export interface DateRangeParams {
 export interface BrandRadarLimits {
   planSlug: string | null;
   planName: string | null;
+  /** The keys of `limits` the plan does not limit; their number is the most the platform does. */
+  unlimited?: string[];
   limits: {
     brand_radar_max_topics: number;
     brand_radar_max_competitors: number;

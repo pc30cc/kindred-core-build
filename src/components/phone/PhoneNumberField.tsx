@@ -9,7 +9,8 @@
  *   code ("tur", "Türkiye", "ترکیه", "TR", "+90", "90").
  * - Opens on the detected country (src/lib/phoneCountryDefault.ts); the
  *   user's pick is remembered in this browser.
- * - Pasting a whole international number (+90… / 0090…) selects its country.
+ * - A whole international number (+90… / 0090…), pasted or typed, selects its
+ *   country.
  * - The trunk 0 typed at home ("0530…") is dropped from the E.164 value.
  *
  * The parent owns `country` and `national`; the E.164 value is
@@ -28,6 +29,7 @@ import {
   dialCountry,
   flagUrl,
   nationalDigits,
+  startsInternational,
 } from '@/lib/dialCountries';
 import { buildCountryEntries, filterCountryEntries, type CountryEntry as Entry } from '@/lib/countrySearch';
 import { rememberPhoneCountry } from '@/lib/phoneCountryDefault';
@@ -86,6 +88,9 @@ export function PhoneNumberField({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  // The option Enter picks: the first match of what is typed, until the arrow
+  // keys (or the pointer) move it. '' leaves the choice to cmdk (the first one).
+  const [highlighted, setHighlighted] = useState('');
   const numberRef = useRef<HTMLInputElement>(null);
   const entries = useMemo(() => buildCountryEntries(locale), [locale]);
   const selected = dialCountry(country) ?? DIAL_COUNTRIES[0];
@@ -98,8 +103,16 @@ export function PhoneNumberField({
     return codes.map((c) => entries.find((e) => e.country.code === c)).filter((e): e is Entry => Boolean(e));
   }, [entries, query, selected.code, suggested]);
 
+  const search = (text: string) => {
+    const first = text ? filterCountryEntries(entries, text)[0] : undefined;
+    setQuery(text);
+    setHighlighted(first ? `a-${first.country.code}` : '');
+  };
+
   useEffect(() => {
-    if (!open) setQuery('');
+    if (open) return;
+    setQuery('');
+    setHighlighted('');
   }, [open]);
 
   const choose = (code: string) => {
@@ -113,7 +126,7 @@ export function PhoneNumberField({
   const handleNumber = (raw: string) => {
     const trimmed = raw.trim();
     // A whole international number pasted or typed: take its country.
-    if (/^(\+|00)/.test(trimmed)) {
+    if (startsInternational(trimmed)) {
       const digits = nationalDigits(trimmed).replace(/^00/, '');
       const found = countryOfInternationalNumber(`+${digits}`, selected.code);
       if (found) {
@@ -122,7 +135,9 @@ export function PhoneNumberField({
         return;
       }
     }
-    onNationalChange(raw.replace(/[^\d\s\-()۰-۹٠-٩]/g, '').slice(0, 24));
+    // A leading + stays until its calling code names a country.
+    const plus = trimmed.startsWith('+') ? '+' : '';
+    onNationalChange(plus + raw.replace(/[^\d\s\-()۰-۹٠-٩]/g, '').slice(0, 24));
   };
 
   const renderItem = (entry: Entry, keyPrefix: string) => (
@@ -190,22 +205,16 @@ export function PhoneNumberField({
         style={{ width: 'var(--radix-popper-anchor-width)' }}
         onOpenAutoFocus={(e) => e.preventDefault()}
       >
-        <Command shouldFilter={false} className="rounded-xl">
+        <Command shouldFilter={false} value={highlighted} onValueChange={setHighlighted} className="rounded-xl">
           <div className="flex items-center gap-2 border-b border-border px-3">
             <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
             <input
               autoFocus
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => search(e.target.value)}
               placeholder={labels.search}
               data-testid="phone-country-search"
               className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && visible.length > 0 && query) {
-                  e.preventDefault();
-                  choose(visible[0].country.code);
-                }
-              }}
             />
           </div>
           <CommandList className="max-h-72">

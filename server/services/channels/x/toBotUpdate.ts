@@ -42,15 +42,11 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
     if (!event.dmConversationId || !event.senderId) continue;
     if (sameAccountId(event.senderId, selfUserId)) continue;
 
-    const attachments: Record<string, unknown> = {};
-    for (const media of event.mediaUrls) {
-      if (media.kind === 'photo') {
-        attachments.photo = [{ file_id: media.url, file_size: null }];
-      } else {
-        attachments[media.kind] = { file_id: media.url, mime_type: null, file_name: null, file_size: null };
-      }
-    }
-
+    // One message may carry several files; the envelope has room for one of a
+    // kind, so each after the first is a message of its own.
+    const files = event.mediaUrls.map(({ kind, url }): Record<string, unknown> => (kind === 'photo'
+      ? { photo: [{ file_id: url, file_size: null }] }
+      : { [kind]: { file_id: url, mime_type: null, file_name: null, file_size: null } }));
     const messageId = shortMessageId(event.id);
     const date = event.createdAt ? Math.floor(new Date(event.createdAt).getTime() / 1000) : Math.floor(Date.now() / 1000);
     const from = {
@@ -66,17 +62,16 @@ export function xDmEventsToBotUpdates(events: XDmEvent[], selfUserId: string): B
     // becomes the Bot-API chat id every downstream feature stores and reuses.
     const chat = { id: event.dmConversationId, type: 'private' };
 
-    updates.push({
-      update_id: event.id,
-      message: {
-        message_id: messageId,
-        from,
-        chat,
-        date,
-        ...(event.text ? { text: event.text } : {}),
-        ...attachments,
-        ...(!event.text && !event.mediaUrls.length ? { notice: { kind: 'unsupported' } satisfies MessageNotice } : {}),
-      },
+    const first = {
+      ...(event.text ? { text: event.text } : {}),
+      ...(!event.text && !files.length ? { notice: { kind: 'unsupported' } satisfies MessageNotice } : {}),
+      ...files[0],
+    };
+    [first, ...files.slice(1)].forEach((content, index) => {
+      updates.push({
+        update_id: `${event.id}${index ? `:${index + 1}` : ''}`,
+        message: { message_id: messageId, from, chat, date, ...content },
+      });
     });
   }
 

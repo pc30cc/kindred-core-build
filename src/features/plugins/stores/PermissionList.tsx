@@ -18,7 +18,8 @@ export function PermissionList({ provider, permissions, features, disabled = fal
   permissions: Permissions;
   features: StoreFeatures;
   disabled?: boolean;
-  onChange: (permissions: Permissions) => void;
+  /** The set as it is with the switch pressed, and the keys that switch set. */
+  onChange: (permissions: Permissions, pressed: Permissions) => void;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -42,7 +43,7 @@ export function PermissionList({ provider, permissions, features, disabled = fal
                 checked={checked}
                 disabled={disabled || !usable}
                 aria-describedby={hint}
-                onCheckedChange={(allowed) => onChange(allow(row, permissions, allowed))}
+                onCheckedChange={(allowed) => onChange(allow(row, permissions, allowed), allow(row, {}, allowed))}
               />
             </label>
             <div id={hint} className="mt-1 space-y-1.5 pe-14">

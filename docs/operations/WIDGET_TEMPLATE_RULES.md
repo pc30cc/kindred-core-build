@@ -271,6 +271,14 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   when text on screen needs one of its characters. Only a family's LAST face
   may omit the range (the fallback for a browser without unicode-range). No
   face may claim emoji or symbol blocks.
+- Every family has a name of the widgets' own, ending in `WY`: `IRANSansWY`,
+  `InterWY`, `FigtreeWY`. The faces sit in the customer's own `<head>`, after
+  the site's CSS, and family names are the page's: a face declared under the
+  typeface's plain name would redraw the text of a site that uses the same
+  typeface (IRANSans is common on Iranian sites). Every `font-family` of the
+  widgets' stylesheets and every `document.fonts.load()` of a renderer uses
+  that name (`templateRules.test.ts`); below, IRANSans, Inter and Figtree are
+  the typefaces.
 - Font files: woff2 only, under `public/widget/fonts/`, at most 45 KB each,
   every file named by a fonts stylesheet (no dead weight), no two files with
   the same bytes (point two weights at one file instead).
@@ -285,6 +293,16 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   Until 2026-10 the faces were `data:` URIs, so `font-src 'self' data:` was
   enough; such a page now shows both widgets in the system font (they still
   work) and logs one CSP error per face. Say so to a customer who reports it.
+- The whole list such a site needs for the chat widget is on the panel's
+  Widget → Install page, with the brand's own addresses (`widgetCspLines`,
+  `src/lib/widgetEmbed.ts`): the asset host in `script-src`, `style-src` and
+  `font-src`, `'unsafe-inline'` in `style-src` (the launcher's rules are inline
+  styles), `https: data: blob:` pictures, `https: blob:` sound, and in
+  `connect-src` the asset host, the API and the realtime sockets
+  (`https://app.webyar.ai https://api.webyar.ai wss://*.webyar.ai`,
+  `https://app.respok.app https://api.respok.app wss://*.respok.app`). A
+  widget file that needs another kind of source changes that list with it
+  (`e2e/widgetPages.spec.ts` runs the widget under it).
 - Prefer the shared faces (IRANSans for Persian, InterWY for Latin; Figtree
   for the International skins only): a new family is downloaded by every
   visitor of that template.
@@ -307,9 +325,9 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   ğ ş İ): en 18.5 KB, tr 20.9 KB. Code in articles is the system monospace
   (no DM Mono), as is the call widget's reference code.
 - Call widget faces: the family stacks live in the skins only (the call
-  scripts name no family; `designContract.test.ts`). WebYar: `IRANSans`
+  scripts name no family; `designContract.test.ts`). WebYar: `IRANSansWY`
   first in RTL, `InterWY` first in LTR (an English page never downloads
-  IRANSans); Respok: `Figtree` first in LTR, `IRANSans` first in RTL. At page
+  IRANSans); Respok: `FigtreeWY` first in LTR, `IRANSansWY` first in RTL. At page
   load the host stays hidden until both stylesheets have loaded and, for a
   launcher that shows text (every style but `round` and `dark_square`), the
   faces that text needs are in (1 s at most; Persian: IRANSans 400 + 700;
@@ -346,6 +364,24 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   reply-time lines there). The state a browser without it keeps must read
   right (`templateRules.test.ts` checks every template stylesheet,
   `e2e/widgetHasFallback.spec.ts` the chat header).
+- A chat stylesheet's lengths (and those of the rules the loader and Smart
+  Engagement write) are px, never `rem`: `rem` is the font size of the
+  customer's `<html>` (62.5% in many themes), also inside a shadow root, so a
+  part sized in it shrinks beside its px text. A custom property it
+  reads is one a stylesheet or script of the widget defines. A help article's
+  code block and table, wider than the panel, scroll in their own box: the
+  panel's scroller hides what is past its edge
+  (`templateSheets.test.ts`, `e2e/widgetHostPage.spec.ts`).
+- A height in `dvh` has the same height in `vh` before it: a browser that
+  does not know the unit (Chrome < 108, Safari < 15.4, Firefox < 101) drops
+  the declaration, and a panel without a limit stands above a short window
+  with its close button.
+- A help article's numbered step stacks its paragraphs and lists (the `li` is
+  never a flex or grid row). A template that draws the numbers itself starts
+  its counter at `var(--wy-ol, 0)`: Core's sanitizer writes that on a list
+  with a `start` of its own or a `reversed` one, the step sets it back to
+  `initial` for a list inside it, and `ol[reversed]` counts down
+  (`templateSheets.test.ts`, `e2e/widgetHostPage.spec.ts`).
 - Avatars (owner, 2026-10-24): a person without a photo (an operator, a
   team member, an article's author) is the platform's person silhouette and
   the workspace without a logo its storefront (`shared/avatarGlyphs.ts`),
@@ -375,13 +411,27 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   thread is drawn, the composer hidden). The availability itself is read
   again while the panel is open (`GET /api/widget/availability`), so a
   template drawing it from `config.availability` and the presence store
-  follows it.
+  follows it. The status labels the owner wrote in the visitor's language
+  (`availability.labels.own`) and the offline message stand in
+  `config.words` under the templates' names for them (`online`, `on`,
+  `off`, `away`, `awayEmail`, `awayT`; `ownWords` in `runtime.js`): a
+  template with words of its own reads that map first. A text of the owner's
+  set in a line of the widget's comes with its own direction in it
+  (`ownText`: isolates, only when it differs from the widget's); a block that
+  is the owner's text alone gets it from `runtime.css`. And, above a thread
+  whose history did not come, Core's own
+  line with its Retry (`.wy-empty` with a `.wy-btn-outline`, in the chat
+  frame, the composer staying): a template's stylesheet styles both classes.
 - What else every chat template gets from Core (2026-10, round C3):
   - a visitor message with `threadStart: true` opened a new conversation
     under one that had ended (closed): the template draws a "New
     conversation" divider before it (`wyNewConversation`) and starts a new
     run there; a template that draws the closed line (`closedNotice`) may
     leave it out right under that line (default and t1 do);
+  - the microphone is on only while the composer that shows it is in front
+    of the visitor: closing the panel, another view, a hidden or locked
+    composer, or a full-size call stops the recording, and the note waits
+    in the composer, unsent;
   - the panel's `lang` (the widget's language) and its readable accent:
     `--gs-primary-aa` (the colour the loader put on the shell, the kit's in
     place of the uncustomised one, darkened until white on it reaches
@@ -389,8 +439,11 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
     ink), set on `.shell` (runtime.js `Util.readableAccent`), where a
     stylesheet resolves its `--wy-accent` (a custom property inherits its
     value: a token on `.panel` changes nothing below it). `default` and
-    `intl` wear them (`e2e/widgetAccentContrast.spec.ts`); t1 and t2
-    compute their own;
+    `intl` wear them (`e2e/widgetAccentContrast.spec.ts`), so whatever
+    stands on the accent there is `--wy-on-accent`, never white; t1 and t2
+    compute their own. The Smart Engagement bubble beside the launcher comes
+    before Core: until Core has set the ink, `smartClient.js` puts the same
+    dark one on the shell for a light colour;
   - on a phone the open panel is modal (`aria-modal`, Tab kept inside);
   - the operator's typing in `[data-typing-row]` / `[data-typing-label]`
     (shown 3.5 s per signal), which `default` draws visibly above its composer;
@@ -417,6 +470,18 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
     next page when its scroller nears the end, and the place in the list
     stays across the repaint; a category (`kbCategories`) shows the server's
     count and its own articles (`kbStore.catArticles`), read when opened.
+- Three pages of Core every template follows:
+  - the preview of a reply beside the closed launcher (`.gs-toast`) is one
+    card for all, drawn by `runtime.css`; no template styles it;
+  - away with "show only the offline message" and nobody (the AI neither) to
+    answer a new conversation, `homeHtml` gets `chatEnabled: false` and
+    `notice` (the message, also as `welcomeMessage`): draw the message where
+    the start button was, no button, and no line that promises an answer
+    (the headers read `config.availability.offline_mode`); help's
+    chat button follows `hideChatCta`;
+  - `pageHtml(inner)` (optional) wraps a page Core draws itself (the
+    department picker): the workspace's name, the way back home, `inner` in
+    the view's scroller, the footer.
 - One conversation per visitor (owner, 2026-10-23/24; Core's rules in
   `docs/chat-widget-handoff/IMPLEMENTATION_NOTES.md`). The mode is the
   renderer's capability, never a feature flag: Core runs it for a renderer

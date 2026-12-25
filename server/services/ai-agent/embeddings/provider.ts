@@ -7,6 +7,7 @@
  */
 
 import type { AiRunContext } from '../../ai-billing/runContext.js';
+import { cutText } from '../../../../shared/cutText.js';
 
 export interface EmbedOptions {
   /** Soft hint for the caller; providers may ignore. */
@@ -26,6 +27,8 @@ export interface EmbeddingProvider {
   model: string;
   /** Embedding dimensionality. Must match the DB vector column. */
   dimensions: number;
+  /** Whose provider it is: the workspace's own (its key, its vendor), or the platform's. */
+  scope?: 'workspace' | 'platform';
   /** Returns one vector per input text. May return [] when disabled. */
   embedTexts(texts: string[], opts?: EmbedOptions): Promise<number[][]>;
 }
@@ -38,5 +41,5 @@ export const EMBED_BATCH_SIZE = 32;
 export function clipForEmbedding(text: string, max = EMBED_MAX_CHARS): string {
   const t = (text || '').trim();
   if (t.length <= max) return t;
-  return t.slice(0, max);
+  return cutText(t, max);
 }

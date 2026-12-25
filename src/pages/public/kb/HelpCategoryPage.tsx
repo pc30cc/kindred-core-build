@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams, Navigate } from 'react-router-dom';
-import { applySeoHead } from '@/lib/seoHead';
-import { fetchKbCategories, type KbCategory } from '@/lib/kb-api';
-import { API_BASE } from '@/lib/api';
+import { Link, useParams } from 'react-router-dom';
+import { applySeoHead, clearSeoHead } from '@/lib/seoHead';
+import { fetchKbCategories, fetchKbCategoryArticles, type KbArticleSummary, type KbCategory } from '@/lib/kb-api';
 import { SUPPORTED_LOCALES, type Locale, isRtl } from '@/i18n/config';
 import { KbSearchBox } from './KbSearchBox';
 import { HelpBrandHead } from './HelpBrandHead';
+import { HelpNotFound } from './HelpNotFound';
+import { HelpUnavailable } from './HelpUnavailable';
 import { HelpDefaultRedirect } from '@/components/help/HelpDefaultRedirect';
 
 const HELP_LABEL: Record<Locale, string> = {
@@ -14,39 +15,39 @@ const HELP_LABEL: Record<Locale, string> = {
   tr: 'Yardım merkezi',
 };
 
-interface ArticleSummary { title: string; slug: string; excerpt?: string | null }
-
 export default function HelpCategoryPage() {
   const { locale, slug } = useParams<{ locale: string; slug: string }>();
   const norm = (locale || '').toLowerCase();
   const valid = (SUPPORTED_LOCALES as readonly string[]).includes(norm) ? (norm as Locale) : null;
   const [cat, setCat] = useState<KbCategory | null | undefined>(undefined);
-  const [arts, setArts] = useState<ArticleSummary[]>([]);
+  const [arts, setArts] = useState<KbArticleSummary[]>([]);
+  // The read failed; `attempt` asks again.
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!valid || !slug) return;
     let alive = true;
+    setFailed(false);
     (async () => {
       const cats = await fetchKbCategories(valid);
       const found = cats.find((c) => c.slug === slug) || null;
       if (!alive) return;
       setCat(found);
       if (!found) return;
-      // Articles for this category — fetched from the public probe endpoint.
-      try {
-        const res = await fetch(
-          `${API_BASE}/api/widget/kb/category-articles?locale=${encodeURIComponent(valid)}&slug=${encodeURIComponent(slug)}`,
-          { credentials: 'include' },
-        );
-        if (res.ok) {
-          const data = await res.json();
-          if (alive) setArts(data.articles || []);
-        }
-      } catch { /* noop */ }
-    })();
+      const articles = await fetchKbCategoryArticles(valid, slug);
+      if (alive) setArts(articles);
+    })().catch(() => {
+      if (!alive) return;
+      // Nothing of the category shown before stays under this one's address.
+      setCat((shown) => (shown?.slug === slug ? shown : undefined));
+      setArts([]);
+      setFailed(true);
+    });
     return () => { alive = false; };
-  }, [valid, slug]);
+  }, [valid, slug, attempt]);
 
+  useEffect(() => clearSeoHead, []);
   useEffect(() => {
     if (!valid || !slug || !cat) return;
     const origin = window.location.origin;
@@ -73,7 +74,7 @@ export default function HelpCategoryPage() {
   }, [valid, slug, cat]);
 
   if (!valid) return <HelpDefaultRedirect />;
-  if (cat === null) return <Navigate to={`/help/${valid}`} replace />;
+  if (cat === null) return <HelpNotFound locale={valid} what="category" />;
 
   return (
     <div className="container max-w-3xl py-10" dir={isRtl(valid) ? 'rtl' : 'ltr'}>
@@ -86,6 +87,7 @@ export default function HelpCategoryPage() {
       <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-foreground mb-3">{cat?.name}</h1>
       {cat?.description ? <p className="text-muted-foreground mb-6">{cat.description}</p> : null}
       <KbSearchBox locale={valid} />
+      {failed ? <HelpUnavailable locale={valid} onRetry={() => setAttempt((n) => n + 1)} /> : null}
       <div className="mt-6 grid gap-3">
         {arts.map((a) => (
           <Link

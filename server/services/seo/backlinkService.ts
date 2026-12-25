@@ -1,19 +1,21 @@
 /**
  * SEO Backlinks — business logic. Owns `seo_backlink_scans` and
  * `seo_backlinks`; mirrors server/services/seo/crawlService.ts's shape
- * exactly (resolve site → resolve limits → check concurrency/frequency →
- * enqueue a background_jobs row → return the created scan row).
+ * exactly (resolve site → resolve limits → start the run with its
+ * background_jobs row in one step, startRun.ts → return the scan row).
  *
- * The generic `background_jobs` row only ever carries `{ scanId }` in its
- * payload — everything else the worker needs lives in the
- * `seo_backlink_scans` row this module creates.
+ * The generic `background_jobs` row names the site only (`{ siteId, host }`):
+ * the worker finds the scan by its job and reads everything else from the
+ * `seo_backlink_scans` row.
  */
-import { cooldownRetryAfterSeconds } from './cooldown.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
-import { enqueueJob, requestJobCancel, cancelQueuedJob, getJob } from '../jobs/queue.js';
+import { requestJobCancel, cancelQueuedJob, getJob, hasJobEnded } from '../jobs/queue.js';
 import { resolveWorkspaceSite, SiteResolutionError } from './siteResolver.js';
-import { resolveBacklinksLimits, countActiveWorkspaceBacklinkScans, getMostRecentBacklinkScanStart } from './backlinksLimits.js';
+import { resolveBacklinksLimits } from './backlinksLimits.js';
+import { startSeoRun } from './startRun.js';
+import { readLatestRuns, type LatestRuns } from './latestRun.js';
+import { readCountedPage } from '../../lib/pageParams.js';
 
 export type BacklinkScanLimitReason = 'workspace_concurrency_limit' | 'frequency_limit' | 'module_not_available';
 
@@ -65,50 +67,25 @@ export async function createBacklinkScan(
     throw new BacklinkScanLimitError('module_not_available', 'Backlink analysis is not available on this plan');
   }
 
-  const workspaceActive = await countActiveWorkspaceBacklinkScans(config, args.workspaceId);
-  if (workspaceActive >= limits.seo_backlinks_workspace_concurrent_scans) {
-    throw new BacklinkScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent backlink scan limit');
-  }
-  const scanWait = cooldownRetryAfterSeconds(
-    await getMostRecentBacklinkScanStart(config, site.id),
-    limits.seo_backlinks_scan_frequency_hours,
-  );
-  if (scanWait > 0) {
-    throw new BacklinkScanLimitError('frequency_limit', 'This site was scanned too recently', scanWait);
-  }
-
-  const sb = getServiceClient(config);
-
-  // job_id is NOT NULL + FK'd on seo_backlink_scans, so the background_jobs
-  // row must exist first. Per background_jobs' own contract, the worker
-  // looks the scan up by job_id and reads every business detail (target
-  // URL, max_backlinks) from the seo_backlink_scans row itself — payload
-  // stays generic (just {siteId}, for job-list observability).
-  const job = await enqueueJob(config, {
-    workspaceId: args.workspaceId,
-    jobType: 'seo_backlink_scan',
-    subjectType: 'seo_site',
-    subjectId: site.id,
-    createdBy: args.userId,
-    payload: { siteId: site.id },
-  });
-
-  const { data, error } = await sb
-    .from('seo_backlink_scans')
-    .insert({
-      job_id: job.id,
+  const started = await startSeoRun<SeoBacklinkScanRow>(config, {
+    kind: 'seo_backlink_scan',
+    run: {
       workspace_id: args.workspaceId,
       website_id: site.id,
       target_url: site.canonicalUrl,
       provider: 'dataforseo',
       max_backlinks: limits.seo_backlinks_max_per_scan,
       created_by: args.userId,
-    })
-    .select('*')
-    .single();
-  if (error || !data) throw new Error(`create_backlink_scan_failed: ${error?.message}`);
-
-  return data as SeoBacklinkScanRow;
+    },
+    host: site.canonicalHost,
+    maxWorkspace: limits.seo_backlinks_workspace_concurrent_scans,
+    cooldownHours: limits.seo_backlinks_scan_frequency_hours,
+  });
+  if (started.verdict === 'started') return started.run;
+  if (started.verdict === 'frequency_limit') {
+    throw new BacklinkScanLimitError('frequency_limit', 'This site was scanned too recently', started.retryAfterSeconds);
+  }
+  throw new BacklinkScanLimitError('workspace_concurrency_limit', 'Workspace has reached its concurrent backlink scan limit');
 }
 
 export async function getBacklinkScan(config: ServerConfig, workspaceId: string, scanId: string): Promise<SeoBacklinkScanRow | null> {
@@ -117,17 +94,8 @@ export async function getBacklinkScan(config: ServerConfig, workspaceId: string,
   return (data as SeoBacklinkScanRow | null) ?? null;
 }
 
-export async function getLatestBacklinkScanForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<SeoBacklinkScanRow | null> {
-  const sb = getServiceClient(config);
-  const { data } = await sb
-    .from('seo_backlink_scans')
-    .select('*')
-    .eq('workspace_id', workspaceId)
-    .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  return (data as SeoBacklinkScanRow | null) ?? null;
+export function getLatestBacklinkScanForSite(config: ServerConfig, workspaceId: string, siteId: string): Promise<LatestRuns<SeoBacklinkScanRow>> {
+  return readLatestRuns<SeoBacklinkScanRow>(config, 'seo_backlink_scans', { workspace_id: workspaceId, website_id: siteId });
 }
 
 export async function listBacklinkScansForSite(
@@ -139,13 +107,12 @@ export async function listBacklinkScansForSite(
   const sb = getServiceClient(config);
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
   const offset = Math.max(opts.offset ?? 0, 0);
-  const { data, count, error } = await sb
+  const { data, count, error } = await readCountedPage(sb
     .from('seo_backlink_scans')
     .select('*', { count: 'exact' })
     .eq('workspace_id', workspaceId)
     .eq('website_id', siteId)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+    .order('created_at', { ascending: false }), offset, limit);
   if (error) throw new Error(`list_backlink_scans_failed: ${error.message}`);
   return { scans: (data || []) as SeoBacklinkScanRow[], total: count || 0 };
 }
@@ -166,7 +133,7 @@ export async function listBacklinks(config: ServerConfig, workspaceId: string, s
   if (filters.dofollowOnly) query = query.eq('is_dofollow', true);
   if (typeof filters.isNew === 'boolean') query = query.eq('is_new', filters.isNew);
   if (filters.search) query = query.ilike('source_domain', `%${filters.search}%`);
-  const { data, count, error } = await query.order('domain_rank', { ascending: false, nullsFirst: false }).range(offset, offset + limit - 1);
+  const { data, count, error } = await readCountedPage(query.order('domain_rank', { ascending: false, nullsFirst: false }), offset, limit);
   if (error) throw new Error(`list_backlinks_failed: ${error.message}`);
   return { backlinks: data || [], total: count || 0 };
 }
@@ -180,7 +147,7 @@ export async function requestBacklinkScanCancel(config: ServerConfig, workspaceI
   await requestJobCancel(config, scan.job_id);
   await cancelQueuedJob(config, scan.job_id);
   const job = await getJob(config, scan.job_id);
-  if (job && job.status === 'cancelled') {
+  if (job && hasJobEnded(job)) {
     await sb.from('seo_backlink_scans').update({ status: 'cancelled', finished_at: new Date().toISOString() }).eq('id', scanId).in('status', ['queued', 'running', 'processing']);
   }
   return { ok: true };

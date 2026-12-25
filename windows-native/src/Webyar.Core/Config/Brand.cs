@@ -40,6 +40,11 @@ public static class Brand
     /// Persian is only right-to-left text, so its dates are Gregorian in Persian digits.
     /// </summary>
     public const bool JalaliDates = false;
+    /// <summary>
+    /// Minutes ahead of UTC of the zone the server counts analytics days in
+    /// (docs/operations/EDITIONS.md): RESPOK's days are UTC.
+    /// </summary>
+    public const int AnalyticsUtcOffsetMinutes = 0;
 #else
     public const string Id = "webyar";
     public const string Name = "Webyar";
@@ -54,5 +59,7 @@ public static class Brand
     public const Localization.Language FallbackLanguage = Localization.Language.Fa;
     public const bool FollowsSystemLanguage = false;
     public const bool JalaliDates = true;
+    /// <summary>Tehran keeps one offset all year.</summary>
+    public const int AnalyticsUtcOffsetMinutes = 210;
 #endif
 }

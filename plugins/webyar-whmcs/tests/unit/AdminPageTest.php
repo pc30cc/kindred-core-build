@@ -51,6 +51,38 @@ final class AdminPageTest extends TestCase
         } finally { Capsule::table('tbladmins')->where('id', $id)->delete(); }
     }
 
+    /** @dataProvider languages */
+    public function test_the_page_speaks_the_language_whmcs_is_set_to($language, $word, $dir): void
+    {
+        Platform::$settingsOverride['Language'] = $language;
+        $_SESSION['adminid'] = 987655; // no preference of their own
+        $page = $this->render();
+        $this->assertStringContainsString($word, $page);
+        $this->assertStringContainsString('dir="' . $dir . '"', $page);
+    }
+
+    public function languages(): array
+    {
+        return array(
+            array('turkish', 'Bilgi bankası', 'ltr'), array('tr_TR', 'Bilgi bankası', 'ltr'),
+            array('farsi', 'پایگاه دانش', 'rtl'), array('persian', 'پایگاه دانش', 'rtl'),
+            array('english', 'Knowledge base', 'ltr'), array('german', 'Knowledge base', 'ltr'), array('', 'Knowledge base', 'ltr'),
+        );
+    }
+
+    public function test_every_language_has_every_text(): void
+    {
+        $texts = function ($language) {
+            $_ADDONLANG = array();
+            require __DIR__ . '/../../modules/addons/webyar/lang/' . $language . '.php';
+            return array_filter($_ADDONLANG, 'strlen');
+        };
+        $keys = array_keys($texts('english'));
+        foreach (array('farsi', 'persian', 'turkish') as $language) {
+            $this->assertSame(array(), array_values(array_diff($keys, array_keys($texts($language)))), $language);
+        }
+    }
+
     public function test_forged_post_cannot_change_addresses_and_invalid_csrf_cannot_toggle(): void
     {
         $_SERVER['REQUEST_METHOD'] = 'POST';

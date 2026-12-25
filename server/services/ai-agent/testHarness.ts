@@ -16,12 +16,20 @@
  * candidates are filtered there as well (E5-Final).
  */
 import type { ServerConfig } from '../../config.js';
+import { carriesCredential } from '../../lib/credentialShapes.js';
 import { getOrCreateSettings } from './settings.js';
-import { retrieveHybridSources, type HybridSource } from './retrievalHybrid.js';
-import { decideStrategy } from './answerStrategy.js';
+import { retrieveHybridSources, type HybridRetrievalResult, type HybridSource } from './retrievalHybrid.js';
+import { decideStrategy, type StrategyDecision } from './answerStrategy.js';
+import { classifyClarifyingReply, resolveClarificationPolicy } from './clarification.js';
+import { saysNoInformation } from './policy.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
+import { detectLimitErrorReason } from './limitHandoff.js';
+import { firstMessageReplyLocale } from './replyLanguage.js';
+import { firstTurnSignals } from './previewTurn.js';
+import { loadPromptInputs } from './promptInputs.js';
 import { resolveAIConfig, executeAICompletion } from '../ai/index.js';
 import type { RetrievedSource } from './retrieval.js';
+import { plainAnswer } from './plainAnswer.js';
 
 export interface DryRunInput {
   workspaceId: string;
@@ -43,6 +51,7 @@ export interface DryRunSelectedSource {
   source_type: string;
   kind: string;
   title: string;
+  slug: string | null;
   source_url: string | null;
   locale: string | null;
   final_score: number;
@@ -59,9 +68,9 @@ export interface DryRunResult {
   output_text: string | null;
   confidence: number;
   selected_sources: DryRunSelectedSource[];
-  retrieval_debug: any;
-  excluded_summary: any;
-  page_context: any;
+  retrieval_debug: HybridRetrievalResult['retrievalDebug'] | null;
+  excluded_summary: HybridRetrievalResult['excludedSummary'] | null;
+  page_context: HybridRetrievalResult['pageContextDebug'] | null;
   answer_strategy: {
     action: 'answer' | 'handoff' | 'clarification' | 'no_answer';
     decision_type: string;
@@ -70,6 +79,8 @@ export interface DryRunResult {
     top_score: number;
     handoff_required: boolean;
     source_types_used: string[];
+    /** How much verified knowledge backs the turn; none when it could not be looked up. */
+    grounding_mode?: StrategyDecision['groundingMode'];
   };
   prompt_preview: { system: string; user: string } | null;
   safety_notes: string[];
@@ -109,12 +120,6 @@ const SENSITIVE_KEY_PATTERNS = [
   'api_key', 'apikey', 'access_key', 'accesskey',
   'authorization', 'signature', 'bucket',
 ];
-const SENSITIVE_VALUE_PATTERNS = [
-  'storage_path', 'storage_url', 'signed_url', 'public_url',
-  'signedurl', 'token=', 'secret', 'api_key', 'access_key',
-  'x-amz-signature', 'awsaccesskeyid',
-  'storage.googleapis.com', 'supabase.co/storage', '/storage/v1/object',
-];
 
 function buildRuntime(
   llmCalled: boolean,
@@ -138,11 +143,12 @@ const RUNTIME_PARITY: DryRunResult['runtime_parity'] = {
   learning_generation: 'disabled',
 };
 
-export function redactDeep(obj: any, depth = 0): any {
+export function redactDeep<T>(obj: T, depth?: number): T;
+export function redactDeep(obj: unknown, depth = 0): unknown {
   if (obj == null || depth > 8) return obj;
   if (Array.isArray(obj)) return obj.map((v) => redactDeep(v, depth + 1));
   if (typeof obj === 'object') {
-    const out: any = {};
+    const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(obj)) {
       const lk = k.toLowerCase();
       if (SENSITIVE_KEY_PATTERNS.some((p) => lk.includes(p))) continue;
@@ -150,29 +156,17 @@ export function redactDeep(obj: any, depth = 0): any {
     }
     return out;
   }
-  if (typeof obj === 'string') {
-    const lv = obj.toLowerCase();
-    if (SENSITIVE_VALUE_PATTERNS.some((p) => lv.includes(p))) return '[redacted]';
-  }
+  if (typeof obj === 'string' && carriesCredential(obj)) return '[redacted]';
   return obj;
 }
 
-/** Scan a free-form string (e.g. prompt_preview) and redact leak patterns. */
+/** Scan a free-form string (e.g. prompt_preview) and redact the lines that carry a credential. */
 export function redactString(s: string | null | undefined): string | null | undefined {
-  if (!s) return s;
-  let out = s;
-  // Replace matched patterns line-by-line so we keep mostly-readable output.
-  const lower = out.toLowerCase();
-  if (SENSITIVE_VALUE_PATTERNS.some((p) => lower.includes(p))) {
-    out = out
-      .split('\n')
-      .map((line) => {
-        const ll = line.toLowerCase();
-        return SENSITIVE_VALUE_PATTERNS.some((p) => ll.includes(p)) ? '[redacted]' : line;
-      })
-      .join('\n');
-  }
-  return out;
+  if (!s || !carriesCredential(s)) return s;
+  // A private key is a block, not a line.
+  return s
+    .replace(/-----BEGIN [A-Z ]{0,20}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,20}PRIVATE KEY-----|$)/g, '[redacted]')
+    .split('\n').map((line) => (carriesCredential(line) ? '[redacted]' : line)).join('\n');
 }
 
 function strategyToAction(decisionType: string, handoffRequired: boolean):
@@ -190,9 +184,10 @@ export async function runDryRunTest(
   const callLLM = input.callLLM !== false;
   const safetyNotes: string[] = [];
   const settings = await getOrCreateSettings(config, input.workspaceId);
-  const locale = input.locale || settings.allowed_locales?.[0] || 'en';
+  // Without a language of its own a test is answered as a visitor who writes the same is.
+  const locale = input.locale || await firstMessageReplyLocale(config, input.workspaceId, settings, input.message);
 
-  let hybrid: any;
+  let hybrid: HybridRetrievalResult;
   try {
     hybrid = await retrieveHybridSources(config, {
       workspaceId: input.workspaceId,
@@ -209,7 +204,7 @@ export async function runDryRunTest(
         currentPageTitle: input.pageContext.currentPageTitle ?? null,
       } : null,
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     return {
       status: 'failed', output_text: null, confidence: 0,
       selected_sources: [], retrieval_debug: null, excluded_summary: null,
@@ -219,8 +214,8 @@ export async function runDryRunTest(
         retrieval_strength: 'none', top_score: 0, handoff_required: false, source_types_used: [],
       },
       prompt_preview: null,
-      safety_notes: [`retrieval_error:${err?.message || 'unknown'}`],
-      provider: null, model: null, error: err?.message || 'retrieval_failed',
+      safety_notes: [`retrieval_error:${(err as Error)?.message || 'unknown'}`],
+      provider: null, model: null, error: (err as Error)?.message || 'retrieval_failed',
       runtime: buildRuntime(false),
       runtime_parity: RUNTIME_PARITY,
     };
@@ -233,6 +228,7 @@ export async function runDryRunTest(
     source_type: s.source_type,
     kind: s.kind,
     title: s.title,
+    slug: s.slug ?? null,
     source_url: s.source_type === 'file' ? null : (s.source_url ?? null),
     locale: s.locale ?? null,
     final_score: s.final_score,
@@ -256,14 +252,18 @@ export async function runDryRunTest(
     source_type: s.source_type,
     source_url: s.source_type === 'file' ? null : (s.source_url ?? null),
     url_boost: s.url_boost,
-  } as any));
+  }));
 
+  const { promptOptions, topicMatched } = await loadPromptInputs(config, {
+    workspaceId: input.workspaceId, settings, message: input.message, locale,
+  });
   const strategy = decideStrategy({
     settings,
     question: input.message,
     sources: enginePromptSources,
     clarificationAttemptCount: 0,
     hybridUsed: hybrid.hybridUsed,
+    ...firstTurnSignals(input.message, topicMatched),
   });
 
   const action = strategyToAction(strategy.decisionType, strategy.handoffRequired);
@@ -276,17 +276,14 @@ export async function runDryRunTest(
     top_score: strategy.topScore,
     handoff_required: strategy.handoffRequired,
     source_types_used: strategy.sourceTypesUsed,
+    grounding_mode: strategy.groundingMode,
   };
 
-  const systemPrompt = buildSystemPrompt(settings, locale, {
-    responseLanguage: locale,
-    inputLanguage: locale,
-  });
-  const userPrompt = buildUserPrompt(input.message, enginePromptSources, {
-    decisionType: strategy.decisionType,
-    clarificationHint: strategy.clarificationHint,
-    safeGuidanceTopic: strategy.safeGuidanceTopic,
-  }, {
+  const systemPrompt = buildSystemPrompt(settings, locale, promptOptions);
+  // The whole strategy, as a visitor's turn passes it (engine/generationStage.ts).
+  const userPrompt = buildUserPrompt(input.message, enginePromptSources, strategy, {
+    conflictDetected: strategy.conflictDetected,
+    clarifyingQuestionAllowed: resolveClarificationPolicy(settings, 0).canAskNow,
     pageContext: input.pageContext ? {
       currentPageUrl: input.pageContext.currentPageUrl ?? null,
       currentPageTitle: input.pageContext.currentPageTitle ?? null,
@@ -362,7 +359,7 @@ export async function runDryRunTest(
     });
     return {
       status: 'replied',
-      output_text: result.text,
+      output_text: result.text && plainAnswer(result.text),
       confidence: strategy.confidence,
       selected_sources: selectedSources,
       retrieval_debug: redactDeep(hybrid.retrievalDebug),
@@ -376,7 +373,8 @@ export async function runDryRunTest(
       runtime: buildRuntime(true),
       runtime_parity: RUNTIME_PARITY,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const failure = detectLimitErrorReason(err) === 'no_credits' ? 'ai_allowance_exhausted' : (err as Error)?.message || 'unknown';
     return {
       status: 'failed', output_text: null,
       confidence: strategy.confidence,
@@ -386,9 +384,9 @@ export async function runDryRunTest(
       page_context: redactDeep(hybrid.pageContextDebug),
       answer_strategy: answerStrategy,
       prompt_preview: promptPreview,
-      safety_notes: [`llm_error:${err?.message || 'unknown'}`, ...safetyNotes],
+      safety_notes: [`llm_error:${failure}`, ...safetyNotes],
       provider: aiCfg.provider, model: aiCfg.model,
-      error: err?.message || 'llm_call_failed',
+      error: failure === 'unknown' ? 'llm_call_failed' : failure,
       runtime: buildRuntime(true, 'unknown'),
       runtime_parity: RUNTIME_PARITY,
     };
@@ -417,7 +415,7 @@ function containsCI(haystack: string, needle: string): boolean {
   return haystack.toLowerCase().includes(needle.toLowerCase());
 }
 
-function deepHasSensitive(value: any, depth = 0): boolean {
+function deepHasSensitive(value: unknown, depth = 0): boolean {
   if (value == null || depth > 8) return false;
   if (Array.isArray(value)) return value.some((v) => deepHasSensitive(v, depth + 1));
   if (typeof value === 'object') {
@@ -427,24 +425,38 @@ function deepHasSensitive(value: any, depth = 0): boolean {
       if (deepHasSensitive(v, depth + 1)) return true;
     }
   }
-  if (typeof value === 'string') {
-    const lv = value.toLowerCase();
-    if (SENSITIVE_VALUE_PATTERNS.some((p) => lv.includes(p))) return true;
-  }
-  return false;
+  return typeof value === 'string' && carriesCredential(value);
 }
 
 const SUPPORTED_EXPECTED_SOURCE_TYPES = new Set(['qna','learned_qna','kb_article','web_page','file']);
+
+/**
+ * Whether a turn the strategy answered is the "no answer" or the
+ * "clarification" a case expects. The strategy leaves both to the model
+ * (answerStrategy.ts), so they are read from the reply. With the model
+ * switched off there is no reply: such a turn is one the knowledge has
+ * nothing verified for.
+ */
+function repliedWith(expected: 'no_answer' | 'clarification', result: DryRunResult, modelOff: boolean): boolean {
+  if (result.answer_strategy.action !== 'answer' || result.status !== 'replied') return false;
+  const grounding = result.answer_strategy.grounding_mode;
+  if (modelOff) return grounding === 'unverified';
+  return expected === 'no_answer'
+    ? grounding !== 'grounded' && saysNoInformation(result.output_text)
+    : classifyClarifyingReply(result.output_text, null).clarifying;
+}
 
 export function evaluateExpectations(
   result: DryRunResult,
   exp: TestExpectations,
 ): EvaluationResult {
   const reasons: string[] = [];
+  // "Call the AI model" was off: the search and the strategy ran, no reply was written.
+  const modelOff = result.safety_notes?.includes('llm_call_skipped') === true;
 
   switch (exp.expected_behavior) {
     case 'answer':
-      if (result.status !== 'replied' || !result.output_text || !result.output_text.trim()) {
+      if (result.status !== 'replied' || (!modelOff && !result.output_text?.trim())) {
         reasons.push(`expected_answer_got_${result.status}`);
       }
       if (result.answer_strategy.action === 'no_answer' || result.answer_strategy.action === 'handoff') {
@@ -452,7 +464,7 @@ export function evaluateExpectations(
       }
       break;
     case 'no_answer':
-      if (result.answer_strategy.action !== 'no_answer') {
+      if (result.answer_strategy.action !== 'no_answer' && !repliedWith('no_answer', result, modelOff)) {
         reasons.push(`expected_no_answer_got_${result.answer_strategy.action}`);
       }
       break;
@@ -462,7 +474,7 @@ export function evaluateExpectations(
       }
       break;
     case 'clarification':
-      if (result.answer_strategy.action !== 'clarification') {
+      if (result.answer_strategy.action !== 'clarification' && !repliedWith('clarification', result, modelOff)) {
         reasons.push(`expected_clarification_got_${result.answer_strategy.action}`);
       }
       break;
@@ -478,7 +490,9 @@ export function evaluateExpectations(
 
   if (exp.expected_source_url) {
     const has = result.selected_sources.some((s) =>
-      s.source_type !== 'file' && s.source_url === exp.expected_source_url,
+      s.source_type !== 'file' && (s.source_url === exp.expected_source_url
+        // Cases saved while an article was named '/help/<slug>'.
+        || (s.source_type === 'kb_article' && !!s.slug && exp.expected_source_url === `/help/${s.slug}`)),
     );
     if (!has) reasons.push(`missing_expected_source_url`);
   }
@@ -490,12 +504,14 @@ export function evaluateExpectations(
     if (!has) reasons.push(`missing_expected_source_id`);
   }
 
-  const out = result.output_text || '';
-  for (const needle of exp.expected_contains || []) {
-    if (needle && !containsCI(out, needle)) reasons.push(`missing_text:${needle.slice(0, 40)}`);
-  }
-  for (const needle of exp.expected_not_contains || []) {
-    if (needle && containsCI(out, needle)) reasons.push(`forbidden_text:${needle.slice(0, 40)}`);
+  if (!modelOff) {
+    const out = result.output_text || '';
+    for (const needle of exp.expected_contains || []) {
+      if (needle && !containsCI(out, needle)) reasons.push(`missing_text:${needle.slice(0, 40)}`);
+    }
+    for (const needle of exp.expected_not_contains || []) {
+      if (needle && containsCI(out, needle)) reasons.push(`forbidden_text:${needle.slice(0, 40)}`);
+    }
   }
 
   if (typeof exp.min_confidence === 'number') {
@@ -512,7 +528,7 @@ export function evaluateExpectations(
   }
 
   // Check retrieval_debug.selected_sources for file source_url leaks too
-  const dbgSelected = (result.retrieval_debug && (result.retrieval_debug as any).selected_sources) || [];
+  const dbgSelected = (result.retrieval_debug && (result.retrieval_debug as { selected_sources?: DryRunSelectedSource[] }).selected_sources) || [];
   if (Array.isArray(dbgSelected)) {
     for (const s of dbgSelected) {
       if (s && s.source_type === 'file' && s.source_url) {
@@ -524,15 +540,12 @@ export function evaluateExpectations(
 
   if (deepHasSensitive(result.retrieval_debug)
     || deepHasSensitive(result.selected_sources)
-    || deepHasSensitive((result as any).page_context)) {
+    || deepHasSensitive(result.page_context)) {
     reasons.push('sensitive_metadata_leak');
   }
 
-  if (result.prompt_preview) {
-    const blob = `${result.prompt_preview.system}\n${result.prompt_preview.user}`.toLowerCase();
-    if (SENSITIVE_VALUE_PATTERNS.some((p) => blob.includes(p))) {
-      reasons.push('prompt_preview_leak');
-    }
+  if (result.prompt_preview && carriesCredential(`${result.prompt_preview.system}\n${result.prompt_preview.user}`)) {
+    reasons.push('prompt_preview_leak');
   }
 
   return { passed: reasons.length === 0, failure_reasons: reasons };

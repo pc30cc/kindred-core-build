@@ -17,6 +17,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../shared/systemMessages';
 import {
   baseSettings, enText, resetStore, store, type Patch,
 } from './helpers/personaPage';
@@ -40,6 +41,7 @@ vi.mock('@/hooks/usePlatformRegion', async () => {
 });
 // The AI model card has its own tests (aiModelChoiceCard.test.tsx) and its own query.
 vi.mock('@/pages/app/ai-agent/persona/ModelChoiceSection', () => ({ ModelChoiceSection: () => null }));
+vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => false }));
 vi.mock('@/hooks/useAiAgent', async () => {
   const React = await import('react');
   const h = await import('./helpers/personaPage');
@@ -135,6 +137,16 @@ describe('a save sends only what the owner changed', () => {
     expect(await save()).toEqual({ fallback_message: 'New fallback text' });
   });
 
+  it("the untouched hand-over line shows the built-in one in the workspace's language, and is not sent", async () => {
+    resetStore(baseSettings({ allowed_locales: ['fa'], fallback_message: DEFAULT_AI_FALLBACK_MESSAGE }));
+    store.workspace = { id: 'ws-1', slug: 'acme', default_locale: 'fa' };
+    await renderPage();
+    openGroup('knowledge');
+    expect(byId('persona-fallback-message')).toHaveValue('');
+    expect(byId('persona-fallback-message')).toHaveAttribute('placeholder', 'برای پاسخ دقیق‌تر، شما را به یک کارشناس وصل می‌کنم.');
+    expect(saveButton()).toBeDisabled();
+  });
+
   it('changing only the name sends only agent_name', async () => {
     await renderPage();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New Bot Name' } });
@@ -216,10 +228,10 @@ describe('the mode is never sent unless the owner picked one', () => {
 });
 
 describe('instructions: only the edited keys travel', () => {
-  it('a legacy free-text tone shows as its nearest preset and survives an unrelated save untouched', async () => {
+  it('a legacy free-text tone shows with no preset chosen and survives an unrelated save untouched', async () => {
     resetStore(baseSettings({ instructions: { tone: 'warm and playfully sarcastic', max_answer_length: 'medium' } }));
     await renderPage();
-    expect(radio('Friendly')).toHaveAttribute('data-state', 'checked');
+    expect(radio('Friendly')).toHaveAttribute('data-state', 'unchecked');
 
     fireEvent.click(switchNamed(enText('aiAgent.persona.behavior.clarify')));
     const patch = await save();

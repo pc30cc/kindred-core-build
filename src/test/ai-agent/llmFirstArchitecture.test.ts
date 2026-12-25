@@ -8,7 +8,17 @@
  *   4. identity questions are answered from Assistant Config, for arbitrary
  *      phrasings that appear in no list anywhere in the codebase
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterAll, describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ServerConfig } from '../../../server/config.js';
+import type * as AnswerStrategy from '../../../server/services/ai-agent/answerStrategy.js';
+import type { MaybeRunInput } from '../../../server/services/ai-agent/engine/types.js';
+import type * as HandoffState from '../../../server/services/ai-agent/handoffState.js';
+import type { LogRunInput } from '../../../server/services/ai-agent/logs.js';
+import type { BuiltRetrievalQuery } from '../../../server/services/ai-agent/queryBuilder.js';
+import type { InsertAiMessageInput } from '../../../server/services/ai-agent/responder.js';
+import type { AiAgentRuntimeConfig } from '../../../server/services/ai-agent/runtimeConfig.js';
+import type { AgentSettings } from '../../../server/services/ai-agent/settings.js';
+import type { TopicRecord } from '../../../server/services/ai-agent/topics/types.js';
 import {
   makeFakeSupabase,
   makeSettings,
@@ -24,27 +34,49 @@ import {
 } from './helpers/engineFixtures.js';
 import { isBusinessEvidenceReason } from '../../../server/services/ai-agent/retrievalDecision.js';
 
+/** A run as the engine logs it, with the metadata these tests read. */
+type LoggedRun = Omit<LogRunInput, 'metadata'> & {
+  metadata?: {
+    answer_strategy?: {
+      decision_type?: string;
+      reason?: string;
+      grounding_mode?: string;
+      handoff_required?: boolean;
+      requires_business_knowledge?: boolean;
+    };
+    retrieval?: ReplyRetrievalMeta;
+  };
+};
+type MarkNeedsHumanInput = Parameters<typeof HandoffState.markNeedsHuman>[1];
+/** What the run's metadata says about the search for this turn. */
+interface ReplyRetrievalMeta {
+  retrieval_attempted?: boolean;
+  retrieval_decision_reason?: string;
+  business_signal_detected?: boolean;
+}
+type StrategyMeta = NonNullable<LoggedRun['metadata']>['answer_strategy'];
+
 let settingsFixture = makeSettings();
 let conversationStateFixture = makeConversationState();
 let availabilityFixture = makeAvailability();
-let hybridImpl: () => Promise<any> = async () => makeHybridResult({ sources: [] });
-let builtQueryImpl: () => Promise<any> = async () => makeBuiltQuery();
-const logRunCalls: any[] = [];
-const insertAiMessageCalls: any[] = [];
-const markNeedsHumanCalls: any[] = [];
+let hybridImpl: () => Promise<ReturnType<typeof makeHybridResult>> = async () => makeHybridResult({ sources: [] });
+let builtQueryImpl: () => Promise<ReturnType<typeof makeBuiltQuery>> = async () => makeBuiltQuery();
+const logRunCalls: LoggedRun[] = [];
+const insertAiMessageCalls: InsertAiMessageInput[] = [];
+const markNeedsHumanCalls: MarkNeedsHumanInput[] = [];
 let aiCallCount = 0;
-const aiCalls: any[][] = [];
+const aiCalls: unknown[][] = [];
 let fakeSb: ReturnType<typeof makeFakeSupabase>;
 
 vi.mock('../../../server/supabase.js', () => ({ getServiceClient: () => fakeSb }));
 
 vi.mock('../../../server/services/ai/index.js', () => ({
-  executeAICompletion: async (...args: any[]) => {
+  executeAICompletion: async (...args: unknown[]) => {
     aiCallCount++;
     aiCalls.push(args);
     return makeAIResponse();
   },
-  executeAICompletionWithConfig: async (...args: any[]) => {
+  executeAICompletionWithConfig: async (...args: unknown[]) => {
     aiCallCount++;
     aiCalls.push(args);
     return makeAIResponse();
@@ -66,17 +98,17 @@ vi.mock('../../../server/services/ai-agent/retrieval.js', () => ({
 
 let hybridCallCount = 0;
 vi.mock('../../../server/services/ai-agent/retrievalHybrid.js', () => ({
-  retrieveHybridSources: (...args: any[]) => { hybridCallCount++; return hybridImpl(); },
+  retrieveHybridSources: (...args: unknown[]) => { hybridCallCount++; return hybridImpl(); },
 }));
 
 vi.mock('../../../server/services/ai-agent/answerStrategy.js', async (importOriginal) => {
-  const actual = await importOriginal<any>();
+  const actual = await importOriginal<typeof AnswerStrategy>();
   return { ...actual, countClarificationAttempts: async () => 0 };
 });
 
 vi.mock('../../../server/services/ai-agent/logs.js', () => ({
   finalizeRun: async () => ({ ok: true as const, attempts: 1 }),
-  logRun: async (_config: any, input: any) => {
+  logRun: async (_config: ServerConfig, input: LoggedRun) => {
     logRunCalls.push(input);
     return `run-${logRunCalls.length}`;
   },
@@ -92,11 +124,11 @@ vi.mock('../../../server/services/ai-agent/availability.js', () => ({
 }));
 
 vi.mock('../../../server/services/ai-agent/responder.js', () => ({
-  insertAiMessage: async (_config: any, input: any) => {
+  insertAiMessage: async (_config: ServerConfig, input: InsertAiMessageInput) => {
     insertAiMessageCalls.push(input);
     return { id: `msg-${insertAiMessageCalls.length}` };
   },
-  deriveAgentDisplay: (settings: any) => ({
+  deriveAgentDisplay: (settings: AgentSettings) => ({
     agentName: settings.agent_name || 'AI Assistant',
     agentLogoUrl: settings.agent_logo_url || null,
   }),
@@ -104,14 +136,14 @@ vi.mock('../../../server/services/ai-agent/responder.js', () => ({
 
 vi.mock('../../../server/services/ai-agent/handoffState.js', () => ({
   markAiManaged: vi.fn(async () => {}),
-  markNeedsHuman: async (_config: any, input: any) => {
+  markNeedsHuman: async (_config: ServerConfig, input: MarkNeedsHumanInput) => {
     markNeedsHumanCalls.push(input);
   },
 
   // vNext blocker 1 — handoff is a two-phase commit; the engine calls
   // commitNeedsHuman() then routeAfterHandoff(). Both are recorded here so
   // these suites keep asserting on handoff side effects.
-  commitNeedsHuman: async (_config: any, input: any) => {
+  commitNeedsHuman: async (_config: ServerConfig, input: MarkNeedsHumanInput) => {
     markNeedsHumanCalls.push(input);
     return { ok: true, routingDeferred: false };
   },
@@ -123,10 +155,11 @@ vi.mock('../../../server/services/ai-agent/spamGuard.js', () => ({
 }));
 
 vi.mock('../../../server/services/ai-agent/queryBuilder.js', () => ({
-  buildRetrievalQuery: (...args: any[]) => builtQueryImpl(),
+  buildRetrievalQuery: (...args: unknown[]) => builtQueryImpl(),
 }));
 
-let runtimeCfgFixture: any = null;
+/** One test leaves the knowledge counts out. */
+let runtimeCfgFixture: AiAgentRuntimeConfig | Omit<AiAgentRuntimeConfig, 'knowledgeStatus'> | null = null;
 vi.mock('../../../server/services/ai-agent/runtimeConfig.js', () => ({
   loadAiAgentRuntimeConfig: async () => runtimeCfgFixture,
 }));
@@ -160,9 +193,9 @@ const CONFIG = {
   supabaseUrl: 'https://example.supabase.co',
   supabaseAnonKey: 'ANON_KEY',
   supabaseServiceRoleKey: 'SERVICE_KEY',
-} as any;
+} as ServerConfig;
 
-function baseInput(overrides: Record<string, any> = {}) {
+function baseInput(overrides: Partial<MaybeRunInput> = {}) {
   return {
     workspaceId: DEFAULT_WORKSPACE_ID,
     conversationId: DEFAULT_CONVERSATION_ID,
@@ -179,6 +212,8 @@ function lastPromptText(): string {
 }
 
 beforeEach(() => {
+  // One message a turn here: nothing to wait for.
+  vi.stubEnv('AI_RESPONSE_DEBOUNCE_MS', '0');
   settingsFixture = makeSettings({
     mode: 'auto_reply_always',
     agent_name: 'Nova',
@@ -204,6 +239,8 @@ beforeEach(() => {
   });
   vi.clearAllMocks();
 });
+
+afterAll(() => { vi.unstubAllEnvs(); });
 
 describe('LLM-first — missing knowledge is not an escalation', () => {
   it('A1 — business question with zero KB results and no owner rule: the model answers, NO handoff', async () => {
@@ -303,59 +340,101 @@ describe('LLM-first — no intent phrases anywhere', () => {
 
 
 /** Metadata the engine persisted for the auto_reply run. */
-function replyRetrievalMeta(): any {
+function replyRetrievalMeta(): ReplyRetrievalMeta {
   const log = logRunCalls.find((c) => c.runType === 'auto_reply');
   return log?.metadata?.retrieval || {};
 }
 
 describe('Signal-based retrieval decision — no message-shape heuristics', () => {
-  async function ask(question: string, built: Record<string, any> = {}) {
+  async function ask(question: string, built: Partial<BuiltRetrievalQuery> = {}) {
     builtQueryImpl = async () => makeBuiltQuery({
       originalMessage: question, retrievalQuery: question, expandedQuery: question, ...built,
     });
     return maybeRunAiAssistantAfterVisitorMessage(CONFIG, baseInput({ question }));
   }
 
-  it('C1 — long conversational message ("چه کارهایی می‌تونی برای من انجام بدی؟") answers with NO retrieval', async () => {
-    const result = await ask('چه کارهایی می‌تونی برای من انجام بدی؟');
+  /**
+   * The knowledge is searched for these too (no list of words tells them from
+   * a real question), and a search by meaning always finds a nearest passage.
+   * It is no evidence: the turn stays conversational, whatever the owner
+   * chose for business questions without an answer.
+   */
+  function withNearestPassageOnly() {
+    settingsFixture = { ...settingsFixture, handoff_when_no_kb_match: true, handoff_on_low_confidence: true };
+    hybridImpl = async () => makeHybridResult({
+      sources: [makeHybridSource({ final_score: 0.24, keyword_score: 0, vector_score: 0.2 })],
+    });
+  }
+  function expectConversational(result: { action?: string }) {
     expect(result.action).toBe('replied');
     expect(aiCallCount).toBe(1);
-    expect(hybridCallCount).toBe(0);
-    expect(replyRetrievalMeta().retrieval_attempted).toBe(false);
-    expect(replyRetrievalMeta().retrieval_decision_reason).toBe('no_business_signal');
+    expect(hybridCallCount).toBe(1);
+    expect(replyRetrievalMeta().retrieval_decision_reason).toBe('open_question');
+    expect(replyRetrievalMeta().business_signal_detected).toBe(false);
+    const strategy = logRunCalls.find((c) => c.runType === 'auto_reply')?.metadata.answer_strategy;
+    expect(strategy).toMatchObject({ requires_business_knowledge: false, reason: 'no_verified_evidence', handoff_required: false });
     expect(markNeedsHumanCalls.length).toBe(0);
+  }
+
+  it('C1 — a long conversational message ("چه کارهایی می‌تونی برای من انجام بدی؟") stays conversational', async () => {
+    withNearestPassageOnly();
+    expectConversational(await ask('چه کارهایی می‌تونی برای من انجام بدی؟'));
   });
 
-  it('C2 — identity question with a question mark ("اسمت چیه؟") answers from config with NO retrieval', async () => {
-    const result = await ask('اسمت چیه؟');
-    expect(result.action).toBe('replied');
-    expect(hybridCallCount).toBe(0);
-    expect(replyRetrievalMeta().retrieval_attempted).toBe(false);
+  it('C2 — an identity question ("اسمت چیه؟") is answered from config', async () => {
+    withNearestPassageOnly();
+    expectConversational(await ask('اسمت چیه؟'));
     expect(lastPromptText()).toContain('Nova');
   });
 
-  it('C3 — a number alone ("من 25 سالمه") does not trigger business retrieval', async () => {
-    const result = await ask('من 25 سالمه');
-    expect(result.action).toBe('replied');
-    expect(hybridCallCount).toBe(0);
-    expect(replyRetrievalMeta().retrieval_attempted).toBe(false);
+  it('C3 — a number alone ("من 25 سالمه") makes no business question', async () => {
+    withNearestPassageOnly();
+    expectConversational(await ask('من 25 سالمه'));
   });
 
-  it('C4 — conversational referential follow-up after an identity turn: NO retrieval', async () => {
+  it('C4 — a conversational referential follow-up after an identity turn stays conversational', async () => {
+    withNearestPassageOnly();
     const result = await ask('اون قسمت آخر رو بیشتر توضیح بده', {
       followUpDetected: true,
       conversationContextUsed: true,
       conversationTurnsUsed: 2,
       contextTurns: [
         { role: 'visitor', text: 'خودتو معرفی کن' },
-        { role: 'assistant', text: 'من دستیار Nova هستم', metadata: { kb_article_ids: [], qna_ids: [] } },
+        // The reply names the passage its search found; the turn was no business turn.
+        { role: 'assistant', text: 'من دستیار Nova هستم', metadata: { kb_article_ids: ['kb-1'], qna_ids: [], answer_strategy: { requires_business_knowledge: false } } },
       ],
       clarification: { asked: false, question: null, originalIntent: 'خودتو معرفی کن', followUpResponse: null },
     });
-    expect(result.action).toBe('replied');
-    expect(hybridCallCount).toBe(0);
-    expect(replyRetrievalMeta().retrieval_attempted).toBe(false);
+    expectConversational(result);
   });
+
+  it.each([
+    'ساعت کاری شما چیه؟', 'گارانتی دارید؟', 'آدرس مغازه کجاست؟', 'سلام، چطور وردپرس رو وصل کنم؟',
+    'Do you ship to Canada?', 'What are your opening hours?', 'Is there a warranty?',
+    'Kargo kaç günde gelir?', 'Mağazanız nerede?', '42 numara var mı?',
+  ])('C4b — a question no topic and no vocabulary covers is answered from the knowledge that has it: "%s"', async (question) => {
+    hybridImpl = async () => makeHybridResult({ sources: [makeHybridSource({ content: 'THE ANSWER IS HERE' })] });
+    const result = await ask(question);
+    expect(result.action).toBe('replied');
+    expect(lastPromptText()).toContain('THE ANSWER IS HERE');
+    const strategy = logRunCalls.find((c) => c.runType === 'auto_reply')?.metadata.answer_strategy;
+    expect(strategy).toMatchObject({ requires_business_knowledge: true, grounding_mode: 'grounded' });
+  });
+
+  it.each(['سلام', 'ممنون', 'باشه', 'hi', 'thanks!', 'Merhaba', 'Teşekkürler', '👍'])(
+    'C4c — "%s" is small talk also where the owner has a topic for greetings: no search, and no hand-over for want of an answer', async (question) => {
+      settingsFixture = { ...settingsFixture, handoff_when_no_kb_match: true };
+      runtimeCfgFixture = {
+        settings: settingsFixture, instructions: {}, guidanceRules: [], routingRules: [], messageTriggers: [], workflows: [], internalTools: [],
+        topics: [{ id: 't', slug: 'greeting', name: 'Greeting', enabled: true, action: 'label_only', keywords: ['سلام', 'ممنون', 'hi', 'merhaba', '👍'], examples: [], confidence_threshold: 0.1, priority: 1 } as TopicRecord & { priority: number }],
+        warnings: [], loadedAt: Date.now(),
+      };
+      const result = await ask(question);
+      expect(result.action).toBe('replied');
+      expect(hybridCallCount).toBe(0);
+      expect(replyRetrievalMeta().retrieval_decision_reason).toBe('no_business_signal');
+      expect(markNeedsHumanCalls.length).toBe(0);
+    });
 
   it('C5 — a real business question ("پلن حرفه‌ای شما چه امکاناتی دارد؟") DOES retrieve', async () => {
     const result = await ask('پلن حرفه‌ای شما چه امکاناتی دارد؟');
@@ -399,7 +478,7 @@ describe('Signal-based retrieval decision — no message-shape heuristics', () =
 describe('Page context present is not a business-knowledge requirement', () => {
   const PAGE = { currentPageUrl: 'https://acme.test/pricing', currentPageTitle: 'Pricing' };
 
-  async function askOnPage(question: string, built: Record<string, any> = {}) {
+  async function askOnPage(question: string, built: Partial<BuiltRetrievalQuery> = {}) {
     builtQueryImpl = async () => makeBuiltQuery({
       originalMessage: question, retrievalQuery: question, expandedQuery: question, ...built,
     });
@@ -408,7 +487,7 @@ describe('Page context present is not a business-knowledge requirement', () => {
     );
   }
 
-  function strategyMeta(): any {
+  function strategyMeta(): StrategyMeta {
     const log = logRunCalls.find((c) => c.runType === 'auto_reply');
     return log?.metadata?.answer_strategy || {};
   }
@@ -427,10 +506,27 @@ describe('Page context present is not a business-knowledge requirement', () => {
   it('D-B — identity question on /pricing: assistant name reaches the model, no strict-KB refusal', async () => {
     const result = await askOnPage('اسمت چیه؟');
     expect(result.action).toBe('replied');
-    expect(hybridCallCount).toBe(0);
-    expect(replyRetrievalMeta().retrieval_attempted).toBe(false);
+    expect(replyRetrievalMeta().business_signal_detected).toBe(false);
     expect(lastPromptText()).toContain('Nova');
     expect(markNeedsHumanCalls.length).toBe(0);
+  });
+
+  it('D-B2 — the indexed page ranks first whatever is asked on it, and is no proof of an answer', async () => {
+    settingsFixture = { ...settingsFixture, handoff_when_no_kb_match: true, handoff_on_low_confidence: true };
+    const page = makeHybridSource({ id: 'page', source_id: 'page', source_type: 'web_page', content: 'THIS PAGE', final_score: 0.76, page_share: 0.55, url_boost: 1 });
+    hybridImpl = async () => makeHybridResult({ sources: [page] });
+    expect((await askOnPage('اسمت چیه؟')).action).toBe('replied');
+    expect(strategyMeta()).toMatchObject({ requires_business_knowledge: false, grounding_mode: 'unverified', retrieval_strength: 'weak' });
+    // What it says is still in front of the model, as what it is.
+    expect(lastPromptText()).toContain('THIS PAGE');
+    expect(lastPromptText()).toContain('a loose match');
+    expect(lastPromptText()).not.toContain('Verified business information for this question is present');
+    expect(markNeedsHumanCalls.length).toBe(0);
+
+    logRunCalls.length = 0;
+    hybridImpl = async () => makeHybridResult({ sources: [page, makeHybridSource({ final_score: 0.74 })] });
+    await askOnPage('Do you ship to Canada?');
+    expect(strategyMeta()).toMatchObject({ requires_business_knowledge: true, grounding_mode: 'grounded' });
   });
 
   it('D-C — "ممنون" on /pricing stays conversational', async () => {
@@ -532,7 +628,7 @@ describe('Domain vocabulary triggers retrieval but is not business evidence', ()
     });
     return maybeRunAiAssistantAfterVisitorMessage(CONFIG, baseInput({ question }));
   }
-  function strategyMeta(): any {
+  function strategyMeta(): StrategyMeta {
     const log = logRunCalls.find((c) => c.runType === 'auto_reply');
     return log?.metadata?.answer_strategy || {};
   }
@@ -571,6 +667,7 @@ describe('Domain vocabulary triggers retrieval but is not business evidence', ()
     expect(isBusinessEvidenceReason('page_context_referenced')).toBe(true);
     expect(isBusinessEvidenceReason('business_follow_up')).toBe(true);
     expect(isBusinessEvidenceReason('domain_vocabulary_match')).toBe(false);
+    expect(isBusinessEvidenceReason('open_question')).toBe(false);
     expect(isBusinessEvidenceReason('no_business_signal')).toBe(false);
   });
 });

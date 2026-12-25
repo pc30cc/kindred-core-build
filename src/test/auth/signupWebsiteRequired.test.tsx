@@ -57,7 +57,7 @@ describe('signup step 2 (SignupStepCompany)', () => {
       <SignupStepCompany
         companyName="Acme" setCompanyName={() => undefined}
         websiteDomain={website} setWebsiteDomain={() => undefined}
-        loading={false} onSubmit={(e) => e.preventDefault()} brandName="Platform"
+        loading={false} onSubmit={(e) => e.preventDefault()} onBack={() => undefined} brandName="Platform"
       />, locale,
     ));
   }
@@ -72,10 +72,10 @@ describe('signup step 2 (SignupStepCompany)', () => {
     expect((screen.getByRole('button', { name: en.auth.completeSignup }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it.each(['en', 'fa'] as const)('says nothing new about it (%s): only the labels and the two hints', (locale) => {
+  it.each(['en', 'fa'] as const)('says nothing new about it (%s): only the labels, the two hints and the way back', (locale) => {
     const A = (locale === 'fa' ? fa : en).auth;
     const view = step('', locale);
-    expect(view.container.textContent).toBe(A.companyNameLabel + A.companyNameHint + A.websiteDomainLabel + A.websiteDomainHint + A.completeSignup);
+    expect(view.container.textContent).toBe(A.companyNameLabel + A.companyNameHint + A.websiteDomainLabel + A.websiteDomainHint + A.completeSignup + (locale === 'fa' ? fa : en).common.back);
   });
 });
 
@@ -104,8 +104,8 @@ describe('signup page: a refused website', () => {
     expect(auth.signIn).not.toHaveBeenCalled();
   });
 
-  it('any other failure keeps its message', async () => {
+  it('any other failure is said in the words of the panel', async () => {
     await signUpWith('Failed to create account');
-    expect(toastError).toHaveBeenCalledWith(en.auth.signupFailed, { description: 'Failed to create account' });
+    expect(toastError).toHaveBeenCalledWith(en.auth.signupFailed, { description: en.auth.errGeneric });
   });
 });

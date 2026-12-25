@@ -25,7 +25,7 @@ import crypto from 'crypto';
 import type { ServerConfig } from '../../config.js';
 import { loadControlPlane, type RealtimeProviderId } from './controlPlane.js';
 import { loadFailoverState } from './failoverState.js';
-import { isActionActive } from '../observability/autoActionsCache.js';
+import { isActionActive, type AutoActionType } from '../observability/autoActionsCache.js';
 import { loadCallControlPlane, loadEffectiveCallChannels, type EffectiveCallChannels } from '../calls/controlPlane.js';
 
 export type EffectiveProviderWire =
@@ -96,6 +96,9 @@ export interface EffectivePolicySnapshot {
 /** TTL the client may treat the snapshot as fresh for. */
 const POLICY_SNAPSHOT_TTL_MS = 60_000;
 
+/** The version of the fallback snapshot: a real one is a digest. */
+export const SAFE_DEFAULT_POLICY_VERSION = 'safe-default';
+
 const SAFE_DEFAULT: EffectivePolicySnapshot = {
   effective_provider: 'centrifugo',
   provider_locked: false,
@@ -121,7 +124,7 @@ const SAFE_DEFAULT: EffectivePolicySnapshot = {
   visitor_initiated_video: false,
   pre_chat_required: false,
   failover_epoch: 'safe-default',
-  policy_version: 'safe-default',
+  policy_version: SAFE_DEFAULT_POLICY_VERSION,
   expires_at: Date.now() + POLICY_SNAPSHOT_TTL_MS,
 };
 
@@ -246,16 +249,18 @@ export async function resolveEffectivePolicy(
       policy.realtime_provider_lock ?? state.effective_provider;
     let effective: EffectiveProviderWire = toWireVendor(targetId);
 
-    // 2. Auto-actions overlay. Hot-path safe — no DB call.
-    const forcePollingAction = isActionActive('force_polling_mode');
-    const typingSuppressed = isActionActive('disable_typing_temporarily');
-    const degradedMode = isActionActive('mark_system_degraded');
-    const backoffActionActive = isActionActive('increase_reconnect_backoff');
+    // 2. Auto-actions overlay: those for the platform and those for this
+    // workspace. Hot-path safe — no DB call.
+    const isActive = (action: AutoActionType) => isActionActive(action, opts?.workspaceId);
+    const forcePollingAction = isActive('force_polling_mode');
+    const typingSuppressed = isActive('disable_typing_temporarily');
+    const degradedMode = isActive('mark_system_degraded');
+    const backoffActionActive = isActive('increase_reconnect_backoff');
     // Phase 7.5 — enforcement actions overlay.
-    const throttle_new_conversations = isActionActive('throttle_new_conversations');
-    const slow_mode_messages = isActionActive('slow_mode_messages');
-    const operator_load_shedding = isActionActive('operator_load_shedding');
-    const priority_only_mode = isActionActive('priority_only_mode');
+    const throttle_new_conversations = isActive('throttle_new_conversations');
+    const slow_mode_messages = isActive('slow_mode_messages');
+    const operator_load_shedding = isActive('operator_load_shedding');
+    const priority_only_mode = isActive('priority_only_mode');
 
     // Combine with control-plane degradation toggles. The control-plane
     // booleans are intent flags — they only take effect when the platform
@@ -292,10 +297,10 @@ export async function resolveEffectivePolicy(
     // Phase 8A — call policy overlay. We only surface intent flags here;
     // actual call routing is done in /api/calls via the call provider
     // resolver. Clients use these to decide whether to render call UI.
-    const callDegraded = isActionActive('mark_system_degraded') && (callCp?.enabled ?? false);
-    const audio_only_mode = isActionActive('audio_only_mode');
-    const video_disabled = isActionActive('video_disabled') || audio_only_mode;
-    const recording_forced = isActionActive('recording_forced');
+    const callDegraded = isActive('mark_system_degraded') && (callCp?.enabled ?? false);
+    const audio_only_mode = isActive('audio_only_mode');
+    const video_disabled = isActive('video_disabled') || audio_only_mode;
+    const recording_forced = isActive('recording_forced');
     const effective_call_provider = (callCp?.enabled ? callCp.primary_provider : 'disabled');
     const call_failover_epoch = crypto
       .createHash('sha1')

@@ -24,6 +24,7 @@ import {
   checkEntitlementFromDB,
   checkModuleAccess,
 } from '../../middleware/featureGating.js';
+import { isUnreadableEntitlementReason } from '../billing/entitlementParse.js';
 
 export interface PlanCallEntitlements {
   voice_video: boolean;     // module
@@ -52,6 +53,14 @@ export interface EffectiveCallEntitlements {
   callbacks_enabled: boolean;
   /** True iff any of the above are usable. Convenience for module-level gating. */
   call_center_enabled: boolean;
+  /**
+   * True when the plan or the runtime switches could not be read: what they
+   * would have allowed is off above, and that "off" is an outage to try
+   * again (planAnswers.ts), not a plan to upgrade. The routes that make a
+   * call refuse either way; what only describes the workspace must not call
+   * it a denial (callCenter/planChannels.ts).
+   */
+  unreadable: boolean;
   plan: PlanCallEntitlements;
   runtime: EffectiveCallChannels;
 }
@@ -63,6 +72,7 @@ export interface EffectiveCallEntitlements {
 export function composeCallEntitlements(
   plan: PlanCallEntitlements,
   runtime: EffectiveCallChannels,
+  unreadable = false,
 ): EffectiveCallEntitlements {
   const voice = plan.voice_video && plan.voice && runtime.voice_enabled;
   const video = plan.voice_video && plan.video && runtime.video_enabled;
@@ -89,17 +99,29 @@ export function composeCallEntitlements(
     queue_enabled: queue,
     callbacks_enabled: callbacks,
     call_center_enabled: queue || callbacks,
+    unreadable,
     plan,
     runtime,
   };
 }
+
+/** What unreadable switches allow: nothing. */
+const CHANNELS_UNREAD: EffectiveCallChannels = {
+  voice_enabled: false,
+  video_enabled: false,
+  recording_enabled: false,
+  queue_enabled: false,
+  visitor_initiated_audio: false,
+  visitor_initiated_video: false,
+};
 
 /**
  * Async resolver. Reads plan entitlements via the existing RPC layer
  * (`check_module_access`, `check_channel_access`,
  * `check_workspace_entitlement`) and composes them with the runtime
  * control plane. Fail-closed: any RPC error collapses the
- * corresponding plan flag to false.
+ * corresponding plan flag to false, unreadable switches are all off, and
+ * `unreadable` says so.
  */
 export async function loadEffectiveCallEntitlements(
   config: ServerConfig,
@@ -108,6 +130,7 @@ export async function loadEffectiveCallEntitlements(
   const url = config.supabaseUrl;
   const key = config.supabaseServiceRoleKey;
 
+  let runtimeUnread = false;
   const [
     voiceVideoMod,
     callCenterMod,
@@ -125,7 +148,11 @@ export async function loadEffectiveCallEntitlements(
     checkEntitlementFromDB(url, key, workspaceId, 'call_recording'),
     checkEntitlementFromDB(url, key, workspaceId, 'call_queue'),
     checkEntitlementFromDB(url, key, workspaceId, 'call_callbacks'),
-    loadEffectiveCallChannels(config, workspaceId),
+    loadEffectiveCallChannels(config, workspaceId).catch((err: unknown) => {
+      console.warn('[calls] call switches unreadable:', err instanceof Error ? err.message : err);
+      runtimeUnread = true;
+      return CHANNELS_UNREAD;
+    }),
   ]);
 
   const plan: PlanCallEntitlements = {
@@ -138,5 +165,9 @@ export async function loadEffectiveCallEntitlements(
     call_callbacks: !!callbacksFeat.allowed,
   };
 
-  return composeCallEntitlements(plan, runtime);
+  const unreadable = runtimeUnread
+    || [voiceVideoMod, callCenterMod, voiceCh, videoCh, recordingFeat, queueFeat, callbacksFeat]
+      .some((answer) => isUnreadableEntitlementReason(answer.reason) || answer.plan === 'error');
+
+  return composeCallEntitlements(plan, runtime, unreadable);
 }

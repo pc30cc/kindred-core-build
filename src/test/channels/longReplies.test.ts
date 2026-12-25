@@ -2,8 +2,8 @@
 /**
  * A reply longer than one message of Telegram or Bale: it leaves in parts,
  * whole and in order, the keyboard under the last and a file with as much of
- * its text as a caption holds. What the bot shows on its own (a FAQ answer)
- * always fits one message. A picture that is too large for one goes as a file.
+ * its text as a caption holds. What the bot shows on its own (a FAQ answer) is
+ * whole too: the worker cuts it (longRepliesWorker.test.ts). A picture that is too large for one goes as a file.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerConfig } from '../../../server/config.js';
@@ -156,7 +156,7 @@ describe('a part the provider does not take at once', () => {
   });
 });
 
-it('a FAQ answer the bot shows fits one message, whatever was saved', async () => {
+it('a FAQ answer the bot shows is whole, whatever was saved', async () => {
   const db = createFakeServiceDb();
   holder.db = db;
   db.tables.ai_agent_qna = [
@@ -165,7 +165,6 @@ it('a FAQ answer the bot shows fits one message, whatever was saved', async () =
   ];
   const items = await listFaqItems({} as ServerConfig, 'ws-1', 'en');
   const screens = items.map((_, index) => buildFaqAnswer(parseTelegramSettings({}), items, 'en', index).text.replace(/<\/?b>/g, ''));
-  expect(screens[0].length).toBe(4096);
-  expect(screens[0].endsWith('…')).toBe(true);
+  expect(screens[0]).toBe(`${'q'.repeat(500)}\n\n${'a'.repeat(4000)}`);
   expect(screens[1]).toBe('When?\n\nToday.');
 });

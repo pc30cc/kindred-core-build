@@ -4,6 +4,7 @@
  */
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { getSeoPlatformUsage } from './platformUsage.js';
 
 export interface PerformancePlatformStats {
   totalAudits: number;
@@ -17,25 +18,21 @@ export interface PerformancePlatformStats {
 export async function getPerformancePlatformStats(config: ServerConfig): Promise<PerformancePlatformStats> {
   const sb = getServiceClient(config);
 
-  const [total, completed, running, failed, workspaceRows, sumRows] = await Promise.all([
+  const [total, completed, running, failed, usage] = await Promise.all([
     sb.from('seo_performance_audits').select('id', { count: 'exact', head: true }),
     sb.from('seo_performance_audits').select('id', { count: 'exact', head: true }).eq('status', 'completed'),
     sb.from('seo_performance_audits').select('id', { count: 'exact', head: true }).in('status', ['queued', 'running', 'processing']),
     sb.from('seo_performance_audits').select('id', { count: 'exact', head: true }).eq('status', 'failed'),
-    sb.from('seo_performance_audits').select('workspace_id'),
-    sb.from('seo_performance_audits').select('pages_audited').eq('status', 'completed'),
+    getSeoPlatformUsage(config, 'performance'),
   ]);
-
-  const uniqueWorkspaces = new Set((workspaceRows.data || []).map((r: { workspace_id: string }) => r.workspace_id));
-  const totalPagesAudited = (sumRows.data || []).reduce((sum: number, r: { pages_audited: number | null }) => sum + (r.pages_audited || 0), 0);
 
   return {
     totalAudits: total.count || 0,
     completedAudits: completed.count || 0,
     runningAudits: running.count || 0,
     failedAudits: failed.count || 0,
-    workspacesUsed: uniqueWorkspaces.size,
-    totalPagesAudited,
+    workspacesUsed: usage.workspaces,
+    totalPagesAudited: usage.results,
   };
 }
 
@@ -52,6 +49,9 @@ export interface RecentPerformanceAuditRow {
   finished_at: string | null;
 }
 
+/** The row as it is read, its workspace embedded. */
+type PerformanceAuditRead = Omit<RecentPerformanceAuditRow, 'workspace_name'> & { workspaces: { name: string } | null };
+
 export async function listRecentPerformanceAuditsAcrossWorkspaces(config: ServerConfig, limit = 20): Promise<RecentPerformanceAuditRow[]> {
   const sb = getServiceClient(config);
   const { data, error } = await sb
@@ -60,7 +60,7 @@ export async function listRecentPerformanceAuditsAcrossWorkspaces(config: Server
     .order('created_at', { ascending: false })
     .limit(Math.min(Math.max(limit, 1), 100));
   if (error) throw new Error(`list_recent_performance_audits_failed: ${error.message}`);
-  return ((data || []) as any[]).map((row) => ({
+  return ((data || []) as unknown as PerformanceAuditRead[]).map((row) => ({
     id: row.id,
     workspace_id: row.workspace_id,
     workspace_name: row.workspaces?.name ?? null,

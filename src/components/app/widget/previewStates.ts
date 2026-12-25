@@ -4,9 +4,9 @@
  * behaviour, the owner's offline message in the widget's language.
  */
 import type { WidgetPrechatSettings } from '@/hooks/useWidgetIdentity';
-import { effectivePrechat } from '../../../../shared/prechatPolicy';
+import { effectivePrechat, type PrechatPrivacy, type PrechatPrivacyRow } from '../../../../shared/prechatPolicy';
 
-type PrechatRow = Partial<Pick<WidgetPrechatSettings, 'ask_name' | 'ask_email' | 'ask_phone' | 'require_name' | 'require_email' | 'require_phone'>>;
+type PrechatRow = Partial<Pick<WidgetPrechatSettings, 'ask_name' | 'ask_email' | 'ask_phone' | 'require_name' | 'require_email' | 'require_phone'>> & PrechatPrivacyRow;
 
 /**
  * The pre-chat form a visitor is asked, by the server's rule
@@ -15,7 +15,8 @@ type PrechatRow = Partial<Pick<WidgetPrechatSettings, 'ask_name' | 'ask_email' |
  * forces a field on or off, a plan without `widget_prechat_form` drops the
  * workspace's row (only forced fields are asked), without a row the
  * policy's defaults (name and email, both required), and a field is
- * required only while it is asked.
+ * required only while it is asked; with the workspace's privacy line, if it
+ * shows one.
  */
 export function previewPrechatForm(
   row: PrechatRow | null | undefined,
@@ -24,11 +25,13 @@ export function previewPrechatForm(
 ): {
   asked: Record<'name' | 'email' | 'phone', boolean>;
   required: Record<'name' | 'email' | 'phone', boolean>;
+  privacy?: PrechatPrivacy;
 } {
   const form = effectivePrechat(row, policy, opts);
   return {
     asked: { name: form.ask_name, email: form.ask_email, phone: form.ask_phone },
     required: { name: form.require_name, email: form.require_email, phone: form.require_phone },
+    privacy: form.privacy,
   };
 }
 

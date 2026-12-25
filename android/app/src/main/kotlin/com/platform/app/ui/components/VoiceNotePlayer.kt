@@ -51,6 +51,22 @@ class VoiceNotePlayer private constructor(
     private var focus: AudioFocusRequest? = null
 
     /**
+     * A call, or another app that wants the speaker for itself, stops the
+     * note where it is. A notification's chime does not: that one only asks
+     * for a moment of quiet, and a note that stopped for each would never be
+     * heard to its end.
+     */
+    private val onFocusChange = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) pause()
+    }
+
+    /**
+     * Whether it played to its end: the player's own word, because a file
+     * that does not say how long it is has no end to compare a position with.
+     */
+    private var finished = false
+
+    /**
      * Set once the codec has gone back. Every call into a released
      * `MediaPlayer` — `isPlaying`, `currentPosition`, `duration` — throws
      * `IllegalStateException`, and a tap or a tick can still arrive in the
@@ -61,12 +77,28 @@ class VoiceNotePlayer private constructor(
     private var released = false
 
     /**
-     * Read once, while the player is known to be prepared: [of] refuses a
-     * file with no length, and the length of a file does not change. Asked
-     * of the `MediaPlayer` on every read, it would be a native call twelve
-     * times a second — and one that throws once the player has been released.
+     * Read once, while the player is known to be prepared: the length of a
+     * file does not change. Asked of the `MediaPlayer` on every read, it
+     * would be a native call twelve times a second — and one that throws
+     * once the player has been released.
+     *
+     * Zero when the file does not say: a browser's live recording has no
+     * length in its header. Such a note plays, with its time counting up and
+     * nothing to scrub.
      */
     val durationSeconds: Double = player.duration.takeIf { it > 0 }?.let { it / 1000.0 } ?: 0.0
+
+    init {
+        player.setOnCompletionListener {
+            if (!released) {
+                finished = true
+                stopped()
+                // Finished rather than paused: park the bar at the end so it
+                // does not look like it stopped halfway.
+                if (durationSeconds > 0) elapsedSeconds = durationSeconds
+            }
+        }
+    }
 
     /**
      * The number under the bar: how far in while playing, how long in total
@@ -85,21 +117,25 @@ class VoiceNotePlayer private constructor(
             return
         }
         // Replaying after it finished starts from the top, not from the end.
-        if (player.currentPosition >= player.duration - 50) {
-            player.seekTo(0)
+        if (finished || atKnownEnd()) {
+            runCatching { player.seekTo(0) }
             elapsedSeconds = 0.0
         }
+        // Not while the operator is recording: the microphone would take the
+        // note down with their voice. Nor while the speaker is refused, which
+        // is what a phone call does.
+        if (microphoneOpen || !requestFocus()) return
         // One voice at a time. Two notes talking over each other — a second
         // tapped while the first still plays, or a thread's note under the
         // recording being reviewed in the composer — is noise nobody can
         // follow; the one already playing stops where it is, as it does in
         // every messenger.
         current?.takeIf { it !== this }?.pause()
-        requestFocus()
         runCatching { player.start() }.onFailure {
             abandonFocus()
             return
         }
+        finished = false
         isPlaying = true
         current = this
     }
@@ -108,17 +144,26 @@ class VoiceNotePlayer private constructor(
     private fun pause() {
         if (released) return
         runCatching { if (player.isPlaying) player.pause() }
+        stopped()
+    }
+
+    private fun stopped() {
         isPlaying = false
         abandonFocus()
         if (current === this) current = null
     }
 
+    private fun atKnownEnd(): Boolean =
+        durationSeconds > 0 && player.currentPosition >= player.duration - 50
+
+    /** Jumps to a place in the note; nothing without a length to take the ratio of. */
     fun seekTo(ratio: Float) {
-        if (released) return
+        if (released || durationSeconds <= 0) return
         val clamped = ratio.coerceIn(0f, 1f)
         val target = (clamped * player.duration).toInt()
         runCatching { player.seekTo(target) }
         elapsedSeconds = target / 1000.0
+        finished = false
     }
 
     /** Called from the composition's tick while playing. */
@@ -126,14 +171,9 @@ class VoiceNotePlayer private constructor(
         if (released) return
         elapsedSeconds = player.currentPosition / 1000.0
         if (!player.isPlaying) {
-            isPlaying = false
-            abandonFocus()
-            if (current === this) current = null
-            // Finished rather than paused: park the bar at the end so it does
-            // not look like it stopped halfway.
-            if (player.currentPosition >= player.duration - 50) {
-                elapsedSeconds = durationSeconds
-            }
+            stopped()
+            // The tick can see the end before the player reports it.
+            if (atKnownEnd()) elapsedSeconds = durationSeconds
         }
     }
 
@@ -142,9 +182,7 @@ class VoiceNotePlayer private constructor(
         released = true
         runCatching { player.stop() }
         player.release()
-        isPlaying = false
-        abandonFocus()
-        if (current === this) current = null
+        stopped()
     }
 
     /**
@@ -154,23 +192,26 @@ class VoiceNotePlayer private constructor(
      * underneath it, is the kind of thing an operator notices once and never
      * forgives. `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` is the same intent as
      * iOS's `.duckOthers`.
+     *
+     * False when it is refused, as it is during a phone call.
      */
-    private fun requestFocus() {
-        val manager = audio ?: return
+    private fun requestFocus(): Boolean {
+        val manager = audio ?: return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(SPEECH)
+                .setOnAudioFocusChangeListener(onFocusChange)
                 .build()
-            focus = request
-            manager.requestAudioFocus(request)
-        } else {
-            @Suppress("DEPRECATION")
-            manager.requestAudioFocus(
-                null,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
-            )
+            val granted = manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+            if (granted) focus = request
+            return granted
         }
+        @Suppress("DEPRECATION")
+        return manager.requestAudioFocus(
+            onFocusChange,
+            AudioManager.STREAM_MUSIC,
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK,
+        ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     private fun abandonFocus() {
@@ -180,7 +221,7 @@ class VoiceNotePlayer private constructor(
             focus = null
         } else {
             @Suppress("DEPRECATION")
-            manager.abandonAudioFocus(null)
+            manager.abandonAudioFocus(onFocusChange)
         }
     }
 
@@ -203,6 +244,18 @@ class VoiceNotePlayer private constructor(
         private var current: VoiceNotePlayer? = null
 
         /**
+         * True while the operator's own voice is being recorded: the note
+         * that is playing stops, and none starts, so nobody else's voice
+         * reaches the microphone from the speaker. Set by the recorder, on
+         * the main thread like [current].
+         */
+        internal var microphoneOpen = false
+            set(value) {
+                field = value
+                if (value) current?.pause()
+            }
+
+        /**
          * Null when this phone has no decoder for the format — an Opus note
          * from Telegram on an older Android, say. The file is not broken and
          * the operator is told which of the two it is.
@@ -213,10 +266,6 @@ class VoiceNotePlayer private constructor(
                 player.setAudioAttributes(SPEECH)
                 player.setDataSource(file.absolutePath)
                 player.prepare()
-                // A file that decodes but reports no length is a file that
-                // cannot be scrubbed, and a transport with no timeline is
-                // worse than saying so.
-                check(player.duration > 0)
                 VoiceNotePlayer(player, ContextCompat.getSystemService(context, AudioManager::class.java))
             }.getOrElse {
                 player.release()

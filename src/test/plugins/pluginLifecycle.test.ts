@@ -165,7 +165,7 @@ describe('a mailbox', () => {
   const polls = () => jobsOf('mail').filter((job) => job.job_type === 'yahoo_poll_inbox');
 
   it('off stops its loop; on starts one from where it stopped, however often it is pressed', async () => {
-    channel('mail', 'yahoo', { external_account_id: 'team@test.local', metadata: { yahoo_last_uid: 41, yahoo_last_spam_uid: 7 } });
+    channel('mail', 'yahoo', { external_account_id: 'team@test.local', metadata: { yahoo_last_uid: 41, yahoo_uid_validity: 3, yahoo_last_spam_uid: 7, yahoo_spam_uid_validity: 5 } });
     rows('channel_jobs').push({ id: 'loop', provider: 'yahoo', job_type: 'yahoo_poll_inbox', workspace_id: WS, integration_id: 'mail', status: 'pending', payload: {} });
 
     await turn('yahoomail', false);
@@ -175,7 +175,7 @@ describe('a mailbox', () => {
     await turn('yahoomail', true);
     await turn('yahoomail', true);
     expect(polls()).toHaveLength(1);
-    expect(polls()[0].payload).toEqual({ email_address: 'team@test.local', since_uid: 41, spam_since_uid: 7 });
+    expect(polls()[0].payload).toEqual({ email_address: 'team@test.local', since_uid: 41, uid_validity: 3, spam_since_uid: 7, spam_uid_validity: 5 });
   });
 
   it('off cancels a mail that waits, never one that may have left', async () => {

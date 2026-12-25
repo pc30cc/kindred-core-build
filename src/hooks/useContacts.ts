@@ -4,6 +4,8 @@ import type { RealtimeSubscription } from '@/realtime/types';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Contact } from '@/types/models';
 import { contactsApi, isPlanLockedError, type ContactLockFields } from '@/lib/contacts-api';
+import { CONTACT_ROW_LIMITS } from '../../shared/contactRow';
+import { shouldRetryQuery } from '@/lib/queryRetry';
 
 /** A contact as the list returns it: `locked` when over the plan's limit (redacted). */
 export type ListedContact = Contact & ContactLockFields;
@@ -63,7 +65,7 @@ export function useContact(id: string | undefined) {
     enabled: !!id,
     // A contact locked by the plan (403 contact_locked) stays locked until an
     // upgrade or a delete: no retries, and a slower re-check.
-    retry: (count, err) => !isPlanLockedError(err) && count < 3,
+    retry: (count, err) => !isPlanLockedError(err) && shouldRetryQuery(count, err),
     refetchInterval: (q) => (isPlanLockedError(q.state.error) ? 60_000 : 10_000),
   });
   useContactUpdates(query.data?.workspace_id);
@@ -75,7 +77,7 @@ export function useContactConversations(contactId: string | undefined) {
     queryKey: ['contact-conversations', contactId],
     queryFn: () => contactsApi.getConversations(contactId!),
     enabled: !!contactId,
-    retry: (count, err) => !isPlanLockedError(err) && count < 3,
+    retry: (count, err) => !isPlanLockedError(err) && shouldRetryQuery(count, err),
   });
 }
 
@@ -87,9 +89,10 @@ export function useCreateContact(workspaceId: string | undefined) {
       // self-hosted server enforces max_contacts via requireLimit.
       return await contactsApi.create({
         workspace_id: workspaceId!,
-        email: contact.email ?? null,
-        name: contact.name ?? null,
-        phone: contact.phone ?? null,
+        // A field left empty is no value: the server refuses '' as an e-mail.
+        email: contact.email?.trim() || null,
+        name: contact.name?.trim() || null,
+        phone: contact.phone?.trim() || null,
         // No avatar field: a contact avatar is only ever stored by an
         // ingest path, which writes its canonical storage key.
         tags: contact.tags ?? [],
@@ -101,25 +104,58 @@ export function useCreateContact(workspaceId: string | undefined) {
   });
 }
 
+/** Characters of one import request: well below what the API takes, at two bytes each. */
+const IMPORT_REQUEST_CHARS = 10_000_000;
+
+/** An import in requests the API takes: CONTACT_ROW_LIMITS.rows contacts at most, and not too long. */
+function importRequests<T>(rows: T[]): T[][] {
+  const requests: T[][] = [];
+  let chars = Infinity;
+  for (const row of rows) {
+    const length = JSON.stringify(row).length;
+    const current = requests[requests.length - 1];
+    if (current && current.length < CONTACT_ROW_LIMITS.rows && chars + length <= IMPORT_REQUEST_CHARS) {
+      current.push(row);
+      chars += length;
+    } else {
+      requests.push([row]);
+      chars = length;
+    }
+  }
+  return requests;
+}
+
 export function useBulkCreateContacts(workspaceId: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
+    /**
+     * `failed` and `error` when a later request of a long file was refused:
+     * the contacts of the ones before it are in, `failed` rows are not.
+     */
     mutationFn: async (contacts: Partial<Contact>[]) => {
-      if (!contacts.length) return { inserted: 0 };
+      const done: { inserted: number; duplicates: number; failed: number; error?: unknown } = { inserted: 0, duplicates: 0, failed: 0 };
       // Canonical TS-first chokepoint: POST /api/contacts/bulk
-      // enforces max_contacts as all-or-nothing per batch.
-      const result = await contactsApi.bulkCreate(
-        workspaceId!,
-        contacts.map((c) => ({
-          email: c.email ?? null,
-          name: c.name ?? null,
-          phone: c.phone ?? null,
-          tags: c.tags ?? [],
-          notes: c.notes ?? null,
-          metadata: c.metadata ?? {},
-        })),
-      );
-      return { inserted: result.inserted };
+      // enforces max_contacts as all-or-nothing per request, and leaves out
+      // the people the workspace already has.
+      const requests = importRequests(contacts.map((c) => ({
+        email: c.email ?? null,
+        name: c.name ?? null,
+        phone: c.phone ?? null,
+        tags: c.tags ?? [],
+        notes: c.notes ?? null,
+        metadata: c.metadata ?? {},
+      })));
+      for (const [i, rows] of requests.entries()) {
+        try {
+          const result = await contactsApi.bulkCreate(workspaceId!, rows);
+          done.inserted += result.inserted;
+          done.duplicates += result.skipped_duplicates;
+        } catch (error) {
+          if (i === 0) throw error;
+          return { ...done, failed: requests.slice(i).reduce((n, r) => n + r.length, 0), error };
+        }
+      }
+      return done;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['contacts', workspaceId] }),
   });
@@ -132,6 +168,8 @@ export function useUpdateContact() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['contacts'] });
       qc.invalidateQueries({ queryKey: ['contact'] });
+      // The Inbox shows the contact's name and address with each conversation.
+      qc.invalidateQueries({ queryKey: ['conversations'] });
     },
   });
 }
@@ -144,10 +182,21 @@ export function useDeleteContact() {
   });
 }
 
+/** The most ids POST /api/contacts/bulk-delete takes in one call. */
+const BULK_DELETE_MAX = 1000;
+
 export function useBulkDeleteContacts() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (ids: string[]) => contactsApi.bulkDelete(ids),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['contacts'] }),
+    mutationFn: async (ids: string[]) => {
+      let deleted = 0;
+      for (let i = 0; i < ids.length; i += BULK_DELETE_MAX) {
+        deleted += (await contactsApi.bulkDelete(ids.slice(i, i + BULK_DELETE_MAX))).deleted;
+      }
+      return { deleted };
+    },
+    // Also after a failure: groups before it may be gone, and a contact a
+    // colleague deleted meanwhile leaves the list (and with it the selection).
+    onSettled: () => qc.invalidateQueries({ queryKey: ['contacts'] }),
   });
 }

@@ -81,6 +81,62 @@ describe('matchesPathPattern', () => {
   it('does not match a wildcard prefix for an unrelated path', () => {
     expect(matchesPathPattern('/about', '/features*')).toBe(false);
   });
+  it.each<[string, string, boolean]>([
+    // A closing "/*" is that page and everything under it, not its namesakes.
+    ['/shop', '/shop/*', true],
+    ['/shop/', '/shop/*', true],
+    ['/shop/shoes/red', '/shop/*', true],
+    ['/shopping', '/shop/*', false],
+    ['/shop-policy', '/shop/*', false],
+    ['/shopping', '/shop*', true],
+    ['/', '/*', true],
+    ['/anything/at/all', '/*', true],
+    ['/anything/at/all', '*', true],
+    // "*" holds wherever it stands in the line.
+    ['/fa/checkout', '*/checkout', true],
+    ['/checkout', '*/checkout', true],
+    ['/fa/checkout/', '*/checkout/', true],
+    ['/fa/checkout/done', '*/checkout', false],
+    ['/fa/checkout/done', '*/checkout/*', true],
+    ['/fa/checkouts', '*/checkout/*', false],
+    ['/fa/12/pay', '/fa/*/pay', true],
+    ['/fa/pay', '/fa/*/pay', false],
+    ['/en/12/pay', '/fa/*/pay', false],
+    ['/fa/my-checkout-page', '*checkout*', true],
+    ['/fa/cart', '*checkout*', false],
+    ['/a/b/c/b', '/a*b', true],
+    ['/aba', '/ab*ba', false],
+    ['/shop/x', '/shop/**', true],
+    ['/shop', '/shop?*', true],
+    ['/fa/سفارش/12/پرداخت', '/fa/*/پرداخت', true],
+    // Anything else in the line is itself.
+    ['/a.b', '/a.b*', true],
+    ['/axb', '/a.b*', false],
+    ['/a(b', '/a(b*', true],
+    // A page named without its first slash.
+    ['/pricing', 'pricing', true],
+    ['/pricing/pro', 'pricing/*', true],
+    ['/fa/pricing', 'pricing', false],
+    ['/pricing', '', false],
+  ])('%s on the line %s: %s', (path, pattern, expected) => {
+    expect(matchesPathPattern(path, pattern)).toBe(expected);
+    expect(matchesPathPattern(new URL(path, 'https://shop.example').pathname, pattern)).toBe(expected);
+  });
+  it('a long address and a line full of stars are settled at once', () => {
+    const started = Date.now();
+    expect(matchesPathPattern(`/${'a'.repeat(500)}`, `/${'*a'.repeat(140)}*b`)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+  it('an exclusion with a star in front keeps the AI nudge off those pages', () => {
+    const on = (path: string) => evaluateAiProactiveEligibility(
+      { mode: 'active', maxPerSession: 2, cooldownSeconds: 60, excludePaths: ['*/checkout'] },
+      baseCtx({ visitor: { isReturning: true, sessionPageCount: 3 }, signals: { elapsedMs: 60_000, scrollPercent: 80, inactiveMs: 0, exitIntent: false } }),
+      baseJourney({ current: { path, ts: 1 } }),
+      undefined,
+    ).reasons[0];
+    expect(on('/fa/checkout')).toBe('AI_PATH_EXCLUDED');
+    expect(on('/fa/cart')).toBe('AI_ELIGIBLE');
+  });
 });
 
 describe('computeAiProactiveScore', () => {
@@ -112,6 +168,11 @@ describe('computeAiProactiveScore', () => {
   it('penalizes a topic the visitor already dismissed', () => {
     const journey = baseJourney({ previousNudge: { topic: 'pricing', dismissed: true, engaged: false } });
     expect(computeAiProactiveScore(baseCtx(), journey)).toBe(-50);
+  });
+  it('penalizes the page whose nudge was dismissed, whatever slug the model gave it', () => {
+    const previousNudge = { topic: 'plan_comparison', bucket: 'pricing', dismissed: true, engaged: false };
+    expect(computeAiProactiveScore(baseCtx(), baseJourney({ previousNudge }))).toBe(-50);
+    expect(computeAiProactiveScore(baseCtx(), baseJourney({ previousNudge: { ...previousNudge, bucket: 'blog' } }))).toBe(0);
   });
   it('does not penalize when the previous nudge on this topic was engaged, not dismissed', () => {
     const journey = baseJourney({ previousNudge: { topic: 'pricing', dismissed: false, engaged: true } });
@@ -206,12 +267,22 @@ describe('evaluateAiProactiveEligibility — mode and targeting', () => {
 });
 
 describe('evaluateAiProactiveEligibility — frequency, cooldown, dedup', () => {
-  it('suppresses a topic the visitor already dismissed when stopAfterDismiss is true', () => {
+  it.each([
+    ['/pricing', 'pricing'],
+    ['/pricing', 'pricing-help'],
+    ['/products/shoes', 'shoe-size-help'],
+    ['/blog', 'plan_comparison'],
+  ])('stops once the visitor dismissed any nudge when stopAfterDismiss is true: on %s after "%s"', (path, topic) => {
     const config = baseConfig({ stopAfterDismiss: true });
-    const journey = baseJourney({ current: { path: '/pricing', ts: 1 } });
-    const result = evaluateAiProactiveEligibility(config, baseCtx(), journey, { dismissedTopics: ['pricing'] });
+    const journey = baseJourney({ current: { path, ts: 1 } });
+    const result = evaluateAiProactiveEligibility(config, baseCtx(), journey, { dismissedTopics: [topic] });
     expect(result.eligible).toBe(false);
     expect(result.reasons).toContain('AI_TOPIC_DISMISSED');
+  });
+
+  it('nothing dismissed: stopAfterDismiss stops nothing', () => {
+    const result = evaluateAiProactiveEligibility(baseConfig({ stopAfterDismiss: true }), baseCtx(), baseJourney(), { dismissedTopics: [] });
+    expect(result.reasons).not.toContain('AI_TOPIC_DISMISSED');
   });
 
   it('does not suppress a dismissed topic when stopAfterDismiss is false', () => {

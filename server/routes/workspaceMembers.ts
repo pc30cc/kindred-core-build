@@ -43,7 +43,7 @@ import { getServiceClient } from '../supabase.js';
 import { publishCacheInvalidation } from '../lib/cacheBus.js';
 import { requireLimit } from '../middleware/featureGating.js';
 import { usageFnForLimit } from '../services/billing/usageResolvers.js';
-import { requireUser as requireSessionUser, authorizeWorkspaceAccess, serverConfigOf } from '../lib/workspaceAuth.js';
+import { requireUser as requireSessionUser, authorizeWorkspaceAccess, serverConfigOf, type WorkspaceAuth } from '../lib/workspaceAuth.js';
 import { runIdempotent, peekCommitted } from '../services/invitations/idempotency.js';
 import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { clearLockStateCache, resolveLockState } from '../services/billing/locks/state.js';
@@ -54,6 +54,8 @@ import { afterMemberReleased, releaseMemberChats, releasedConversationIds } from
 import { canUseInbox } from '../../shared/chatRoles.js';
 import { readWithColumnFallback } from '../lib/missingColumn.js';
 import { hiddenMembersFor } from '../services/teamVisibility.js';
+import { disconnectMember } from '../services/realtime/memberConnections.js';
+import { takeMemberOutOfCalls } from '../services/calls/memberCalls.js';
 
 export const workspaceMembersRouter = Router();
 
@@ -125,6 +127,11 @@ const workspaceRoleSchema = z.enum([
 // an UPDATE policy on workspace_members at all). That equivalence is
 // intentional and preserved for ordinary team management.
 //
+// Admins themselves are the owner's to manage: only the owner makes,
+// changes, suspends or removes an admin. Invitations and offboarding keep
+// that rule in the database (wi_can_manage_invitation); mayManageRole()
+// keeps it for the role change and the suspension.
+//
 // But `workspaces.owner_id` designates exactly one canonical owner
 // per workspace (set once, atomically, at creation — see
 // create_workspace_atomic), and nothing in the schema keeps a
@@ -156,18 +163,50 @@ const OWNER_ROLE_ERROR = {
   message: 'The owner role cannot be granted through this endpoint. Ownership transfer is not currently supported.',
 };
 
-/** True when `userId` is the single canonical owner recorded on the workspace row. */
+const OWNER_REMOVAL_ERROR = {
+  error: 'cannot_remove_owner',
+  message: 'The workspace owner cannot be removed through this endpoint.',
+};
+
+const ADMIN_ROLE_ERROR = {
+  error: 'FORBIDDEN_ROLE_ESCALATION',
+  message: 'Only the workspace owner can add, change or remove admins.',
+};
+
+/** Whether the caller, already let in to manage the workspace, may manage a member of this role. */
+function mayManageRole(auth: WorkspaceAuth, role: string): boolean {
+  return auth.isAdmin || auth.role === 'owner' || (role !== 'admin' && role !== 'owner');
+}
+
+/** What offboard_workspace_member refuses, in the words of the routes above it. */
+function sendOffboardError(res, message: string) {
+  if (/FORBIDDEN_ROLE_ESCALATION/.test(message)) return res.status(403).json(ADMIN_ROLE_ERROR);
+  if (/CANNOT_REMOVE_WORKSPACE_OWNER/.test(message)) return res.status(403).json(OWNER_REMOVAL_ERROR);
+  if (/MEMBER_NOT_FOUND/.test(message)) return res.status(404).json({ error: 'member_not_found' });
+  return res.status(500).json({ error: message });
+}
+
+/**
+ * True when `userId` is the single canonical owner recorded on the workspace
+ * row. null after answering 500: a workspace that could not be read says
+ * nothing about who owns it, so the change must not be made.
+ */
 async function isCanonicalOwner(
   sb: ReturnType<typeof getServiceClient>,
+  res,
   workspaceId: string,
   userId: string,
-): Promise<boolean> {
-  const { data: workspace } = await sb
+): Promise<boolean | null> {
+  const { data: workspace, error } = await sb
     .from('workspaces')
     .select('owner_id')
     .eq('id', workspaceId)
     .maybeSingle();
-  return !!workspace && (workspace as { owner_id: string }).owner_id === userId;
+  if (error || !workspace) {
+    res.status(500).json({ error: 'workspace_unreadable' });
+    return null;
+  }
+  return (workspace as { owner_id: string }).owner_id === userId;
 }
 
 /**
@@ -283,16 +322,21 @@ workspaceMembersRouter.patch('/:memberId', async (req, res) => {
 
   const { data: member } = await sb
     .from('workspace_members')
-    .select('user_id')
+    .select('user_id, role')
     .eq('id', req.params.memberId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (!member) return res.status(404).json({ error: 'member_not_found' });
-  if (await isCanonicalOwner(sb, workspaceId, (member as { user_id: string }).user_id)) {
+  const isOwner = await isCanonicalOwner(sb, res, workspaceId, (member as { user_id: string }).user_id);
+  if (isOwner === null) return;
+  if (isOwner) {
     return res.status(403).json({
       error: 'cannot_modify_owner',
       message: 'The workspace owner cannot be demoted through this endpoint.',
     });
+  }
+  if (!mayManageRole(auth, (member as { role: string }).role) || !mayManageRole(auth, parsedBody.data.role)) {
+    return res.status(403).json(ADMIN_ROLE_ERROR);
   }
 
   const { error } = await sb
@@ -312,6 +356,8 @@ workspaceMembersRouter.patch('/:memberId', async (req, res) => {
       method: 'member_role_changed',
     });
   }
+  // Their open connections were joined with the old role's rights.
+  void disconnectMember(config, (member as { user_id: string }).user_id);
   publishCacheInvalidation([`widget:${workspaceId}`]);
   return res.json({ ok: true });
 });
@@ -327,7 +373,8 @@ const suspensionSchema = z.object({
 // authorizeWorkspaceAccess denies every workspace capability while the ban
 // is active. Their open and pending chats go back to routing (R-03: they
 // stayed theirs, invisible to colleagues, notifying nobody); finished ones
-// keep them as who handled them. The canonical owner can never be banned,
+// keep them as who handled them. They leave the call center's desk too:
+// offline until they choose a status again. The canonical owner can never be banned,
 // and an owner/admin cannot ban themselves (that would lock the workspace
 // out of management).
 workspaceMembersRouter.patch('/:memberId/suspension', async (req, res) => {
@@ -344,18 +391,23 @@ workspaceMembersRouter.patch('/:memberId/suspension', async (req, res) => {
 
   const { data: member } = await sb
     .from('workspace_members')
-    .select('user_id')
+    .select('user_id, role')
     .eq('id', req.params.memberId)
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (!member) return res.status(404).json({ error: 'member_not_found' });
   const targetUserId = (member as { user_id: string }).user_id;
 
-  if (await isCanonicalOwner(sb, workspaceId, targetUserId)) {
+  const isOwner = await isCanonicalOwner(sb, res, workspaceId, targetUserId);
+  if (isOwner === null) return;
+  if (isOwner) {
     return res.status(403).json({ error: 'cannot_modify_owner' });
   }
   if (targetUserId === auth.userId) {
     return res.status(403).json({ error: 'cannot_suspend_self' });
+  }
+  if (!mayManageRole(auth, (member as { role: string }).role)) {
+    return res.status(403).json(ADMIN_ROLE_ERROR);
   }
 
   const { error } = await sb
@@ -377,6 +429,14 @@ workspaceMembersRouter.patch('/:memberId/suspension', async (req, res) => {
   afterSeatChange(config, workspaceId);
   if (parsedBody.data.suspended) {
     void releaseMemberChats(config, { workspaceId, userId: targetUserId, method: 'member_suspended' });
+    void disconnectMember(config, targetUserId);
+    void takeMemberOutOfCalls(config, targetUserId, workspaceId);
+    const { error: deskError } = await sb
+      .from('call_center_agent_presence')
+      .update({ status: 'offline' })
+      .eq('workspace_id', workspaceId)
+      .eq('user_id', targetUserId);
+    if (deskError) console.warn('[workspace-members] call center status not set offline:', deskError.message);
   }
   publishCacheInvalidation([`widget:${workspaceId}`]);
   return res.json({ ok: true, suspended: parsedBody.data.suspended });
@@ -479,30 +539,32 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (!member) return res.status(404).json({ error: 'member_not_found' });
-  if (await isCanonicalOwner(sb, workspaceId, (member as { user_id: string }).user_id)) {
-    return res.status(403).json({
-      error: 'cannot_remove_owner',
-      message: 'The workspace owner cannot be removed through this endpoint.',
-    });
+  const isOwner = await isCanonicalOwner(sb, res, workspaceId, (member as { user_id: string }).user_id);
+  if (isOwner === null) return;
+  if (isOwner) {
+    return res.status(403).json(OWNER_REMOVAL_ERROR);
   }
 
   // Removing a member must also clear the invitation that seated them:
   // an already-accepted invitation is a spent record, and leaving it behind
   // both clutters the invitation list and collides with a fresh re-invite.
+  // It is the one this person accepted, whatever their address is by now.
+  // The consent record given with it stays (migration 319b). A failure is
+  // logged and changes nothing else: the member is removed already, and the
+  // list's own Delete still clears the invitation.
   const purgeAcceptedInvitation = async () => {
-    const { data: profile } = await sb
-      .from('profiles')
-      .select('email')
-      .eq('id', (member as { user_id: string }).user_id)
-      .maybeSingle();
-    const email = String(profile?.email || '').trim().toLowerCase();
-    if (!email) return;
-    await sb
-      .from('workspace_invitations')
-      .delete()
-      .eq('workspace_id', workspaceId)
-      .eq('invited_email_normalized', email)
-      .eq('status', 'accepted');
+    try {
+      const { error } = await sb
+        .from('workspace_invitations')
+        .delete()
+        .eq('workspace_id', workspaceId)
+        .eq('accepted_by', (member as { user_id: string }).user_id)
+        .eq('status', 'accepted');
+      if (error) throw new Error(error.message);
+    } catch (err) {
+      console.warn(`[workspace-members] accepted invitation not cleared in workspace ${workspaceId}:`,
+        err instanceof Error ? err.message : err);
+    }
   };
 
   // Offboarding released the member's open and pending chats in its own
@@ -510,7 +572,9 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
   // routed again. A database before 278b releases nothing itself, so they
   // are released here (the member is gone by now, which changes nothing).
   const removedUserId = (member as { user_id: string }).user_id;
-  const rerouteReleased = (result: unknown) => {
+  const afterRemoval = (result: unknown) => {
+    void disconnectMember(config, removedUserId);
+    void takeMemberOutOfCalls(config, removedUserId, workspaceId);
     const released = (result as { released_conversation_ids?: unknown } | null)?.released_conversation_ids;
     if (Array.isArray(released)) {
       void afterMemberReleased(config, {
@@ -528,10 +592,10 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
       _actor_id: auth.userId,
       _reason: reason,
     });
-    if (error) return res.status(500).json({ error: error.message });
-    await purgeAcceptedInvitation().catch(() => undefined);
+    if (error) return sendOffboardError(res, error.message);
+    await purgeAcceptedInvitation();
     afterSeatChange(config, workspaceId);
-    rerouteReleased(data);
+    afterRemoval(data);
     // The widget's team stack and availability follow the member set.
     publishCacheInvalidation([`widget:${workspaceId}`]);
     return res.json({ ok: true, replayed: false, offboarding: data });
@@ -548,12 +612,12 @@ workspaceMembersRouter.delete('/:memberId', async (req, res) => {
     if (/IDEMPOTENCY_CONFLICT/.test(outcome.error.message)) {
       return res.status(409).json({ error: 'IDEMPOTENCY_CONFLICT' });
     }
-    return res.status(500).json({ error: outcome.error.message });
+    return sendOffboardError(res, outcome.error.message);
   }
-  await purgeAcceptedInvitation().catch(() => undefined);
+  await purgeAcceptedInvitation();
   if (!outcome.replayed) {
     afterSeatChange(config, workspaceId);
-    rerouteReleased(outcome.result);
+    afterRemoval(outcome.result);
   }
   publishCacheInvalidation([`widget:${workspaceId}`]);
   return res.json({
@@ -663,11 +727,14 @@ workspaceMembersRouter.put('/user/:userId/departments', async (req, res) => {
     .eq('user_id', userId);
   if (delErr) return res.status(500).json({ error: delErr.message });
 
+  let insErr: { message: string } | null = null;
   if (department_ids.length > 0) {
     const rows = department_ids.map((department_id) => ({ workspace_id: workspaceId, user_id: userId, department_id }));
-    const { error: insErr } = await sb.from('workspace_department_members').insert(rows);
-    if (insErr) return res.status(500).json({ error: insErr.message });
+    ({ error: insErr } = await sb.from('workspace_department_members').insert(rows));
   }
+  // Routing's cached member lists follow at once, also when only the delete was written.
+  invalidateDepartmentCache(workspaceId);
+  if (insErr) return res.status(500).json({ error: insErr.message });
   return res.json({ ok: true });
 });
 

@@ -22,12 +22,18 @@ const state: {
   inserts: Array<{ table: string; row: Row }>;
   user: { data: { user: { id: string } | null }; error: null } | null;
   isMember: { data: boolean; error: { message: string } | null } | null;
+  role: string | null;
+  jobsPerMonth: number;
+  jobsUsed: number;
 } = {
   isAdmin: false,
   gateAllow: true,
   inserts: [],
   user: null,
   isMember: null,
+  role: null,
+  jobsPerMonth: 5,
+  jobsUsed: 0,
 };
 
 const sbMock = {
@@ -46,7 +52,7 @@ const sbMock = {
       // definition); its presence follows state.isMember.
       maybeSingle: async () =>
         table === "workspace_members"
-          ? { data: state.isMember?.data ? { role: null, suspended_at: null } : null, error: state.isMember?.error ?? null }
+          ? { data: state.isMember?.data ? { role: state.role, suspended_at: null } : null, error: state.isMember?.error ?? null }
           : { data: null, error: null },
       single: async () => ({
         data: { id: "job-1", workspace_id: "ws-uuid" },
@@ -141,11 +147,11 @@ vi.mock("../../../server/services/ai-kb/limits.js", () => ({
     ok: true,
     value: {
       planSlug: "pro",
-      limits: { jobsPerMonth: 5, maxPagesPerJob: 50, maxArticlesPerJob: 10 },
+      limits: { jobsPerMonth: state.jobsPerMonth, maxPagesPerJob: 50, maxArticlesPerJob: 10 },
     },
   }),
   countJobsThisMonth: async () => 0,
-  countJobsThisMonthDetailed: async () => ({ ok: true, value: 0 }),
+  countJobsThisMonthDetailed: async () => ({ ok: true, value: state.jobsUsed }),
 }));
 
 vi.mock("../../../server/services/ai-kb/credits.js", () => ({
@@ -245,5 +251,57 @@ describe("POST /api/ai-kb/jobs — admin bypass + cap gate", () => {
     expect(ins).toBeTruthy();
     expect(ins!.row.admin_override).toBe(false);
     expect(get().statusCode).toBe(201);
+  });
+});
+
+describe("GET /api/ai-kb/source — whether a scan may start", () => {
+  beforeEach(() => {
+    state.user = { data: { user: { id: "user-1" } }, error: null };
+    state.isMember = { data: true, error: null };
+    state.isAdmin = false;
+    state.role = "owner";
+  });
+
+  it.each([
+    [5, 4, true],
+    [5, 5, false],
+    [-1, 40, true],
+  ])("a plan of %i jobs a month with %i used: %s", async (jobsPerMonth, jobsUsed, canStart) => {
+    Object.assign(state, { jobsPerMonth, jobsUsed });
+    const { req, res, get } = makeReqRes({});
+    req.query = { workspaceId: "33333333-3333-3333-3333-333333333333" };
+    await getHandler("get", "/source")(req, res, () => {});
+    expect(get().jsonBody).toMatchObject({ plan: { jobs_used_this_month: jobsUsed, can_start_job: canStart } });
+  });
+});
+
+/**
+ * The test job skips the monthly cap and shares the worker's queue with every
+ * customer's scans, so it is the platform admins' tool; no screen offers it.
+ */
+describe("POST /api/ai-kb/jobs/test — platform admins only", () => {
+  beforeEach(() => {
+    state.user = { data: { user: { id: "user-1" } }, error: null };
+    state.isMember = { data: true, error: null };
+    state.isAdmin = false;
+    state.inserts = [];
+  });
+
+  it.each(["owner", "admin", "agent"])("a workspace's %s queues no test job", async (role) => {
+    state.role = role;
+    const { req, res, get } = makeReqRes({ workspaceId: "33333333-3333-3333-3333-333333333333", generate: true });
+    await getHandler("post", "/jobs/test")(req, res, () => {});
+    expect(get().statusCode).toBe(403);
+    expect(get().jsonBody).toEqual({ error: "admin_required" });
+    expect(state.inserts).toEqual([]);
+  });
+
+  it("a platform admin queues one page", async () => {
+    state.isAdmin = true;
+    const { req, res, get } = makeReqRes({ workspaceId: "33333333-3333-3333-3333-333333333333" });
+    await getHandler("post", "/jobs/test")(req, res, () => {});
+    expect(get().statusCode).toBe(201);
+    const job = state.inserts.find((i) => i.table === "ai_kb_jobs");
+    expect(job!.row).toMatchObject({ admin_override: true, plan_snapshot: { maxPages: 1, maxDepth: 0, maxArticles: 0 } });
   });
 });

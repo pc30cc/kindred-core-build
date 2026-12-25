@@ -69,7 +69,8 @@ export interface AvailabilitySnapshot {
   next_open_at: string | null; // ISO UTC
   timezone: string;
   offline_mode: OfflineMode;
-  labels: { online: string; offline: string };
+  /** `own`: only what the owner wrote in this language, when anything (the widget cannot tell it from the built-in). */
+  labels: { online: string; offline: string; own?: { online?: string; offline?: string } };
   offline_message: string;
   /**
    * The configured schedule, only when the caller asked for it
@@ -189,9 +190,11 @@ function isWithin(intervals: Array<{ from: string; to: string }>, h: number, min
 
 function nextOpenAt(weekly: WeeklyHours | null | undefined, overrides: HoursOverride[], now: Date, tz: string): string | null {
   // Walk up to 14 days forward looking for the next interval start strictly after `now`.
+  // Calendar days from today in the workspace's zone (a day there may have 23 or 25 hours).
+  const today = partsInTz(now, tz);
   for (let offset = 0; offset < 14; offset++) {
-    const probe = new Date(now.getTime() + offset * 86400000);
-    const parts = partsInTz(probe, tz);
+    const day = new Date(Date.UTC(today.y, today.mo - 1, today.d + offset));
+    const parts = { y: day.getUTCFullYear(), mo: day.getUTCMonth() + 1, d: day.getUTCDate(), dow: day.getUTCDay() };
     const { intervals } = intervalsForDate(weekly, overrides, parts);
     if (!intervals.length) continue;
     // Sort intervals by start time
@@ -378,9 +381,15 @@ async function snapshotFor(
   // in it (never the owner's English for a Persian visitor).
   const localeLabels = labelsSrc && typeof labelsSrc === 'object' ? (labelsSrc[locale] || {}) : {};
   const def = DEFAULT_LABELS[locale] || DEFAULT_LABELS.en;
+  const ownLabels: { online?: string; offline?: string } = {};
+  for (const kind of ['online', 'offline'] as const) {
+    const label = localeLabels[kind];
+    if (typeof label === 'string' && label.trim()) ownLabels[kind] = label.trim();
+  }
   const labels = {
     online: typeof localeLabels.online === 'string' && localeLabels.online ? localeLabels.online : def.online,
     offline: typeof localeLabels.offline === 'string' && localeLabels.offline ? localeLabels.offline : def.offline,
+    ...(Object.keys(ownLabels).length ? { own: ownLabels } : {}),
   };
 
   const offlineMessage = pickLocalized(localizedMsgSrc, locale, legacyOfflineMsg);

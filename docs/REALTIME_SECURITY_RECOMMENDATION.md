@@ -35,6 +35,34 @@ Auth:
 The recommendation to prefer Centrifugo still stands (per-subscription
 tokens, revocation on expiry), but Supabase is no longer publicly readable.
 
+## Update: a change of rights ends open connections (2026-12)
+
+The token routes check rights when they mint a token. After a member is
+suspended or removed, changes role, loses their seat to the plan, is blocked,
+or has their sessions revoked (sign out everywhere, password change, account
+deletion), the server also closes their Centrifugo connections
+(`server/services/realtime/memberConnections.ts`, the server API's
+`disconnect` for `op_<user id>`), once the change is committed. It is best
+effort and uses a code in 4000-4499, "connect again": the client asks for new
+tokens, which are given by today's rights, so whoever may still read a channel
+is back within seconds. A 403 for a channel is final for that channel. A paused
+seat's connections are closed once per pause, not at every run of the hourly
+job. For about two hours after another transport is saved (the longest a token
+lives), sockets opened on Centrifugo before it are still published to, and
+still closed this way.
+
+What stays: a connection or subscription token that was already minted is
+valid until it expires (`tokenTtlSeconds`, 1800 by default, 300 at the
+least; Super Admin). Our clients ask for new tokens after this disconnect, the
+connection's and every channel's (a panel tab opened before this release does
+so for the connection only, until it is reloaded); a shorter lifetime narrows
+it for any other client. Supabase Realtime has no such call, so there a kept
+topic is readable until its key rotates.
+
+A suspended, removed or blocked member's calls end too
+(`server/services/calls/memberCalls.ts`): colleague calls are hung up, and the
+member is taken out of the visitor calls they answer or have joined.
+
 ## Finding (original, pre-fix)
 
 Supabase Realtime broadcast channels, as currently wired, are **not

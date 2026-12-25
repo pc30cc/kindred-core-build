@@ -11,6 +11,9 @@ import type { TranslationKey } from '@/i18n';
 export const INVITATION_ERROR_CODES = [
   'INVITATION_DUPLICATE',
   'INVITATION_NOT_PENDING',
+  'INVITATION_ALREADY_ACCEPTED',
+  'ALREADY_MEMBER',
+  'MEMBER_SUSPENDED',
   'INVITATION_NOT_FOUND',
   'ACCOUNT_EXISTS_LOGIN_REQUIRED',
   'ACCOUNT_DISABLED',
@@ -45,6 +48,7 @@ export const INVITATION_ERROR_CODES = [
   'NETWORK_ERROR',
   'invalid_body',
   'invalid_workspace',
+  'email_verification_required',
 ] as const;
 
 export type InvitationErrorCode = (typeof INVITATION_ERROR_CODES)[number];

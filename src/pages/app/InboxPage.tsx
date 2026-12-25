@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type CSSProperties } from 'react';
+import { Fragment, useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
@@ -32,7 +32,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { Trash2 } from 'lucide-react';
+import { Phone, Trash2 } from 'lucide-react';
 import { useAuth } from '@/features/auth/AuthContext';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
@@ -43,7 +43,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
 import {
   Inbox, Send, CheckCircle2, Filter, MessageSquare,
-  ChevronDown, ChevronUp, Search, MoreHorizontal, Archive,
+  ChevronDown, ChevronUp, Search, Archive,
   UserCheck, AlertCircle, Clock, X,
   Mail, Globe, User, Eye, ChevronLeft, ChevronRight,
   Loader2, Bot, Copy, CornerUpLeft, Paperclip, RefreshCw,
@@ -58,6 +58,7 @@ import {
   readSendActionPref, writeSendActionPref, type PostSendAction,
 } from '@/lib/send-action-pref';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import { VisitorNetworkCard } from '@/features/visitors/VisitorNetworkCard';
 import { contactDisplayName, isAnonymousContact } from '@/lib/contact-display';
 import { localizedCountryName } from '@/lib/geo/countryLocalization';
@@ -69,19 +70,25 @@ import { ConversationActivityPanel } from '@/components/inbox/ConversationActivi
 import { AiSuggestionCard } from '@/components/inbox/AiSuggestionCard';
 import { OperatorAssistPanel } from '@/components/inbox/OperatorAssistPanel';
 import { aiAgentApi } from '@/lib/ai-agent-api';
+import { LoadFailed } from '@/components/inbox/LoadFailed';
 import { SidebarCallCard } from '@/components/inbox/SidebarCallCard';
 import { CannedResponsePicker, type CannedPickerHandle } from '@/components/canned-responses/CannedResponsePicker';
 import { interpolate, unresolvedPlaceholders } from '@/components/canned-responses/interpolation';
 import { useTrackCannedResponseUse } from '@/hooks/useCannedResponses';
+import { lockedReason, useComposerDraft } from '@/hooks/useComposerDraft';
 import type { CannedLocale, CannedResponse } from '@/lib/canned-responses-api';
 import { useProfile } from '@/hooks/useProfile';
 import { Zap } from 'lucide-react';
 import { OperatorSilhouette, WorkspaceGlyph } from '@/components/ui/avatar-glyphs';
 import { ContactAvatar } from '@/components/inbox/ContactAvatar';
+import { nameInitials } from '@/lib/nameInitials';
 import { FileOnTheWay, MessageAttachmentView, humanSize } from '@/components/inbox/MessageAttachmentView';
 import { MessageText } from '@/components/inbox/MessageText';
-import { NO_FILE, useReplyBox, type ReplyFile } from '@/components/inbox/replyBox';
+import { useReplyBox } from '@/components/inbox/replyBox';
 import { ChannelBadge, ChannelIdentityCard, resolveChannelKey } from '@/components/inbox/ChannelBadge';
+import { ChannelOffNotice, NotDeliveredLine } from '@/components/inbox/ChannelDelivery';
+import { MissingFiles } from '@/components/inbox/MissingFiles';
+import { missingFilesText, type MissingFile } from '../../../shared/channels/missingFile';
 import { resolveClientPlatform } from '@/components/inbox/clientPlatform';
 import { ContactDrawer } from '@/features/contacts/ContactDrawer';
 import { ReplyNotDelivered } from '@/features/plugins/ReplyNotDelivered';
@@ -93,11 +100,14 @@ import { useColleagues } from '@/hooks/useTeamChat';
 import { useWorkspaceSections } from '@/hooks/useWorkspaceSections';
 import { aiQueueVisible, colleaguesQueueVisible, needsHumanQueueVisible } from '@/lib/planAccess';
 import {
-  getOperatorMessageSoundEnabled,
   setOperatorMessageSoundEnabled,
+  useOperatorMessageSound,
 } from '@/features/notifications/operatorMessageSound';
 import { Volume2, VolumeX, Lock } from 'lucide-react';
 import { API_BASE as RESOLVED_API_BASE } from '@/lib/apiBase';
+import { useLinkedConversation } from '@/hooks/useLinkedConversation';
+import { useLeftConversation } from '@/hooks/useLeftConversation';
+import { usePhoneThreadHistory } from '@/hooks/usePhoneThreadHistory';
 import { useStickToBottom } from '@/hooks/useStickToBottom';
 import { useKeepScrollOnPrepend } from '@/hooks/useKeepScrollOnPrepend';
 import { usePanelTheme } from '@/themes/usePanelTheme';
@@ -105,20 +115,28 @@ import { isArtFamilyTheme } from '../../../shared/panelThemes';
 import {
   systemMessageText, attachmentPreviewText,
   type SystemMessageMeta, type AttachmentPreviewKind,
+  erasedMessageText,
 } from '@/lib/systemMessageText';
 import { SystemNoticeRow } from '@/components/inbox/SystemNoticeRow';
 // English placeholder subjects ("New conversation", "Offline message") show
 // as the localized "untitled" instead; the list is shared with the server's
 // emails.
+import { isBotProvider } from '../../../shared/channels/botProviders';
 import { isPlaceholderSubject } from '../../../shared/conversationSubject';
 import { MessageReactionChips, ReactionPickerButton } from '@/components/inbox/MessageReactions';
+import { PreviewWords } from '@/components/inbox/PreviewWords';
+import { ToastsBelow } from '@/components/ui/toast-place';
+import { MIN_DETAILS_WIDTH, MIN_LIST_WIDTH, useInboxColumns } from '@/hooks/useInboxColumns';
+import { ActiveCallWatch } from '@/features/calls/ActiveCallWatch';
+import { getUnconfirmedIdentifier } from '@/features/contacts/utils';
+import { matchesInboxSearch } from '@/lib/inboxSearch';
+import { tagLabel } from '@/lib/conversationTags';
 
 const API_BASE = RESOLVED_API_BASE || '';
 const ALLOWED_OPERATOR_MIMES = new Set([
   'image/png', 'image/jpeg', 'image/webp', 'image/gif',
   'application/pdf', 'text/plain',
 ]);
-const MAX_OPERATOR_BYTES = 25 * 1024 * 1024;
 
 
 // ─── Constants ───
@@ -164,6 +182,12 @@ interface ConversationMeta {
   [key: string]: unknown;
 }
 
+/** Copies and says so, or says that the browser did not let it. */
+async function copyWithToast(text: string, copied: string, failed: string): Promise<void> {
+  if (await copyText(text)) toast({ title: copied });
+  else toast({ title: failed, variant: 'destructive' });
+}
+
 /** The message of a thrown error, if it has one. */
 function errorText(e: unknown): string | undefined {
   return e instanceof Error ? e.message : undefined;
@@ -196,8 +220,9 @@ type SidebarTab = 'info' | 'activity';
  * Renders children into the app top bar slot when available.
  * Now that the filter tabs live inside the conversation list, the slot only
  * carries a compact context summary (current view + unread count).
+ * `onRoom` hears how wide the slot is.
  */
-function ToolbarPortal({ children }: { children: React.ReactNode }) {
+function ToolbarPortal({ children, onRoom }: { children: React.ReactNode; onRoom: (width: number) => void }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     const resolve = () => {
@@ -209,6 +234,12 @@ function ToolbarPortal({ children }: { children: React.ReactNode }) {
     mo.observe(document.body, { childList: true, subtree: true });
     return () => mo.disconnect();
   }, []);
+  useEffect(() => {
+    if (!slot || typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(() => onRoom(slot.clientWidth));
+    observer.observe(slot);
+    return () => observer.disconnect();
+  }, [slot, onRoom]);
   return slot && slot.isConnected ? createPortal(children, slot) : null;
 }
 
@@ -286,7 +317,15 @@ export default function InboxPage() {
     setSearchParams(next, { replace: true });
   }, [queueParam, searchParams, setSearchParams]);
 
+  // The conversation a link opened. It is read by its id and stays open
+  // though the list does not hold it, until the list does or another
+  // conversation, tab, filter or scope is chosen.
+  const [linkedId, setLinkedId] = useState<string | null>(null);
+
+  // The state of the page's history entry (usePhoneThreadHistory, below).
+  const entryState = useRef<{ current: unknown } | null>(null);
   const updateUrl = useCallback((updates: Record<string, string | null>) => {
+    setLinkedId(null);
     // Always derive from the latest URL. Portal-hosted tab clicks can happen
     // between location renders; closing over searchParams could otherwise
     // restore a stale filter and make the next tab appear unresponsive.
@@ -297,7 +336,7 @@ export default function InboxPage() {
         else next.set(k, v);
       }
       return next;
-    }, { replace: true });
+    }, { replace: true, state: entryState.current?.current });
   }, [setSearchParams]);
 
   const setFilter = useCallback((s: FilterStatus) => {
@@ -328,17 +367,18 @@ export default function InboxPage() {
   const canSwitchScope = canSeeAllConversations(wsRole);
   const [inboxScope, setInboxScope] = useState<InboxScope>(() => readStoredInboxScope());
   const chooseInboxScope = useCallback((next: InboxScope) => {
+    setLinkedId(null);
     setInboxScope(next);
     writeStoredInboxScope(next);
   }, []);
   const scope: InboxScope = effectiveInboxScope(wsRole, inboxScope);
+  // The reply being written, with its file: each conversation has its own.
+  const composer = useComposerDraft({
+    box: 'inbox', workspaceId: workspace?.id, threadId: selectedId, allowedMimes: ALLOWED_OPERATOR_MIMES,
+  });
+  const { text: message, setText: setMessage, attachment: att, removeAttachment, retryUpload } = composer;
   const [search, setSearch] = useState('');
   const isArt = isArtFamilyTheme(usePanelTheme().theme);
-  // Art: below 1024px the details are a drawer over the thread, so they wait
-  // to be asked for instead of covering every conversation that is opened.
-  const [showSidebar, setShowSidebar] = useState(
-    () => !(isArt && typeof window !== 'undefined' && !window.matchMedia('(min-width: 1024px)').matches),
-  );
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('info');
   const [showMobileList, setShowMobileList] = useState(true);
 
@@ -349,6 +389,26 @@ export default function InboxPage() {
     const saved = Number(localStorage.getItem('inbox.listWidth'));
     return saved >= 260 && saved <= 640 ? saved : 410;
   });
+  // Resizable right details panel (desktop only)
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('inbox.sidebarWidth'));
+    return saved >= 240 && saved <= 600 ? saved : 300;
+  });
+  const {
+    wide, sideBySide, listWidth: listShown, maxListWidth, detailsBeside, maxDetailsWidth, onePane, pageRef, fromStart,
+  } = useInboxColumns({ listWidth, detailsWidth: sidebarWidth, art: isArt });
+  // Beside the thread the details stay as the person left them (open at
+  // first). As a drawer they cover the thread, so they wait to be asked for.
+  const [detailsOpen, setDetailsOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const showSidebar = detailsBeside ? detailsOpen : drawerOpen;
+  const setShowSidebar = detailsBeside ? setDetailsOpen : setDrawerOpen;
+  const wereBeside = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (onePane === undefined) return;
+    if (wereBeside.current !== null && wereBeside.current !== detailsBeside) setDrawerOpen(false);
+    wereBeside.current = detailsBeside;
+  }, [onePane, detailsBeside]);
   // Default width = just a few pixels past the last top tab ("همکاران").
   useLayoutEffect(() => {
     if (hasSavedListWidth) return;
@@ -357,14 +417,14 @@ export default function InboxPage() {
     const fit = Math.round(el.scrollWidth) + 10;
     setListWidth(Math.min(640, Math.max(260, fit)));
   }, [hasSavedListWidth]);
+  const [topBarRoom, setTopBarRoom] = useState(0);
   const [isResizing, setIsResizing] = useState(false);
 
   useEffect(() => {
     if (!isResizing) return;
     const isRtl = document.documentElement.dir === 'rtl';
     const onMove = (e: MouseEvent) => {
-      const w = isRtl ? window.innerWidth - e.clientX : e.clientX;
-      setListWidth(Math.min(640, Math.max(260, w)));
+      setListWidth(Math.min(maxListWidth, Math.max(MIN_LIST_WIDTH, Math.round(fromStart(e.clientX, isRtl)))));
     };
     const onUp = () => setIsResizing(false);
     document.body.style.cursor = 'col-resize';
@@ -377,39 +437,28 @@ export default function InboxPage() {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [isResizing]);
+  }, [isResizing, maxListWidth, fromStart]);
   useEffect(() => {
     localStorage.setItem('inbox.listWidth', String(listWidth));
   }, [listWidth]);
-  const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches);
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 768px)');
-    const handler = () => setIsDesktop(mq.matches);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
-
-  // Resizable right details panel (desktop only)
-  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('inbox.sidebarWidth'));
-    return saved >= 240 && saved <= 600 ? saved : 300;
+  // On the small layout the thread covers the list: Back closes it.
+  const { linkState, keepState } = usePhoneThreadHistory({
+    phone: onePane,
+    threadId: selectedId && !showMobileList && extraChip !== 'colleagues' ? selectedId : null,
+    onOpen: useCallback((id: string) => { setSelectedId(id); setLinkedId(id); setShowMobileList(false); }, []),
+    onClose: useCallback(() => { setSelectedId(null); setShowMobileList(true); setDrawerOpen(false); }, []),
   });
+  entryState.current = keepState;
+
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const sidebarResizeStartRef = useRef({ pointerX: 0, width: 300 });
-  const [isLgDesktop, setIsLgDesktop] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches);
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1024px)');
-    const handler = () => setIsLgDesktop(mq.matches);
-    mq.addEventListener('change', handler);
-    return () => mq.removeEventListener('change', handler);
-  }, []);
   useEffect(() => {
     if (!isResizingSidebar) return;
     const isRtl = dir === 'rtl';
     const onMove = (e: PointerEvent) => {
       const delta = e.clientX - sidebarResizeStartRef.current.pointerX;
       const nextWidth = sidebarResizeStartRef.current.width + (isRtl ? delta : -delta);
-      setSidebarWidth(Math.min(600, Math.max(240, nextWidth)));
+      setSidebarWidth(Math.min(maxDetailsWidth, Math.max(MIN_DETAILS_WIDTH, nextWidth)));
     };
     const onUp = () => setIsResizingSidebar(false);
     document.body.style.cursor = 'col-resize';
@@ -424,13 +473,17 @@ export default function InboxPage() {
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [dir, isResizingSidebar]);
+  }, [dir, isResizingSidebar, maxDetailsWidth]);
   useEffect(() => {
     localStorage.setItem('inbox.sidebarWidth', String(sidebarWidth));
   }, [sidebarWidth]);
 
 
+  // The conversation of the operator's call. Its card is in the details; while
+  // they are closed the call goes on in its own window.
   const [activeCallConversationId, setActiveCallConversationId] = useState<string | null>(null);
+  const callConversation = useRef<string | null>(null);
+  const callChanged = useCallback((id: string | null) => { callConversation.current = id; setActiveCallConversationId(id); }, []);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContentRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -438,24 +491,43 @@ export default function InboxPage() {
   const pendingScrollConvRef = useRef<string | null>(null);
 
   // Deep link: /inbox?c=<conversationId> — open that conversation directly
-  // (e.g. coming from the contact detail page). We switch to the "all"
-  // status filter so the target conversation is guaranteed to be in the list.
+  // (e.g. coming from the contact detail page). Without a status of its own
+  // the "all" filter is taken, so the list shows it when it is in this queue
+  // and scope.
   const deepLinkConvId = searchParams.get('c');
   useEffect(() => {
     if (!deepLinkConvId) return;
     setSelectedId(deepLinkConvId);
+    setLinkedId(deepLinkConvId);
     setShowMobileList(false);
+    // The call's window sends back here to its card, which the details hold.
+    if (callConversation.current === deepLinkConvId) { setDetailsOpen(true); setDrawerOpen(true); }
+    // A cached "every status" list may predate the conversation.
+    if (workspace?.id) {
+      void qc.invalidateQueries({ queryKey: ['conversations', workspace.id], predicate: (q) => q.queryKey[3] === undefined });
+    }
     pendingScrollConvRef.current = deepLinkConvId;
     const next = new URLSearchParams(searchParams);
     next.delete('c');
-    next.set('status', 'all');
+    // A link that names its box keeps it.
+    if (!next.has('status')) next.set('status', 'all');
     // Nor may a department filter hide it.
     next.delete('department');
-    setSearchParams(next, { replace: true });
+    setSearchParams(next, { replace: true, state: linkState(deepLinkConvId) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepLinkConvId]);
 
-  const { data: listedConversations, isLoading: isLoadingConvos, isPlaceholderData: isStaleConvos } = useConversations(
+  const {
+    data: listedConversations,
+    isLoading: isLoadingConvos,
+    isPlaceholderData: isStaleConvos,
+    isFetching: isFetchingConvos,
+    isError: listFailed,
+    refetch: readListAgain,
+    hasOlder: listHasOlder,
+    loadingOlder: listLoadingOlder,
+    loadOlder: loadOlderConversations,
+  } = useConversations(
     workspace?.id,
     filter === 'all' ? undefined : filter === 'resolved' ? 'resolved,closed' : filter,
     queue,
@@ -468,14 +540,21 @@ export default function InboxPage() {
       : { scope },
   );
   const conversations = listedConversations as InboxConversation[] | undefined;
+  const linkHeld = !!linkedId && linkedId === selectedId;
+  const { data: linkedRows, isPending: isLinkPending } = useLinkedConversation(workspace?.id, linkHeld ? linkedId : null);
+  const rawSelected = conversations?.find((c) => c.id === selectedId)
+    ?? (linkHeld ? (linkedRows as InboxConversation[] | undefined)?.[0] : undefined);
   // A chat locked by the plan's retention (phase 4) is never read: the server
   // answers 403 conversation_locked, and the thread shows the locked panel.
-  const selectedLocked = !!conversations?.find((c) => c.id === selectedId)?.locked_by_retention;
+  const selectedLocked = !!rawSelected?.locked_by_retention;
   const {
     data: rawMessages,
     hasOlder: threadHasOlder,
     loadingOlder: threadLoadingOlder,
     loadOlder: loadOlderMessages,
+    isError: threadFailed,
+    refetch: readThreadAgain,
+    channelOff,
   } = useConversationMessages(selectedLocked ? undefined : (selectedId ?? undefined));
   // Reacting to a visitor's message (the server marks which: `can_react`).
   const react = useMessageReaction(selectedId ?? undefined, workspace?.id, () => {
@@ -483,9 +562,35 @@ export default function InboxPage() {
   });
   const sendMessage = useSendMessage();
   const updateConv = useUpdateConversation();
+  // A conversation's status, priority or tags. The row shows the change at
+  // once and goes back when it was refused: the operator is told, since they
+  // may be in another chat by then (hence mutateAsync, heard for every call).
+  const changeConversation = (change: Omit<Parameters<typeof updateConv.mutateAsync>[0], 'workspace_id'>) => {
+    if (!workspace?.id) return;
+    if (change.status) movedByMe(change.id);
+    updateConv.mutateAsync({ ...change, workspace_id: workspace.id }).catch((err: unknown) => {
+      toast({ title: t('inbox.actionFailed'), description: lockedReason(t, err), variant: 'destructive' });
+    });
+  };
   const deleteAll = useDeleteAllConversations();
   const markSeen = useMarkConversationSeen();
   const { data: isGlobalAdmin } = useIsGlobalAdmin();
+
+  // The team as the Inbox names its members (src/lib/operatorName.ts):
+  // colleagues from the directory, and the reader.
+  const { data: profile } = useProfile();
+  const { data: colleagueDir } = useColleagues(workspace?.id);
+  const operatorById = useMemo(() => {
+    const map = new Map<string, KnownOperator>();
+    for (const c of colleagueDir?.colleagues ?? []) map.set(c.user_id, { full_name: c.full_name, email: c.email });
+    if (user?.id) map.set(user.id, { full_name: profile?.full_name ?? null, email: profile?.email ?? user.email ?? null });
+    return map;
+  }, [colleagueDir, user?.id, user?.email, profile?.full_name, profile?.email]);
+  const { movedByMe, left: conversationLeft, notFound: linkNotFound } = useLeftConversation({
+    workspaceId: workspace?.id,
+    viewerId: user?.id,
+    nameOf: useCallback((id: string) => operatorDisplayName({ known: operatorById.get(id) }, t), [operatorById, t]),
+  });
 
   // Phase 7 — Mark conversation as seen the moment an operator selects it.
   // Honest semantics: this only fires on real user selection, never on
@@ -503,9 +608,8 @@ export default function InboxPage() {
   // too (or once they come back to the tab), so the Inbox badge never counts
   // the chat on their screen. Only while it is on screen (threadOnScreen):
   // under the Colleagues view, or behind the list on a phone, it stays unread.
-  const onScreen = threadOnScreen({ selectedId, view: extraChip, isDesktop, showList: showMobileList });
-  // What is written to this customer, and the one file beside it.
-  const { text: message, setText: setMessage, file: att, setFile: setAtt, takeReply, takeSuggestion } = useReplyBox(selectedId, onScreen);
+  const onScreen = threadOnScreen({ selectedId, view: extraChip, isDesktop: sideBySide, showList: showMobileList });
+  const { takeReply, takeSuggestion } = useReplyBox(composer, selectedId, onScreen);
   const keepSeen = useKeepThreadSeen(onScreen ? selectedId : null, markSeen.mutate);
   // The same thread back on screen: what arrived meanwhile is read once (a
   // new selection is marked by the effect above).
@@ -619,18 +723,18 @@ export default function InboxPage() {
   useGeoEnrichmentRealtime(workspace?.id);
 
   // Header mute toggle (per-device).
-  const [soundOn, setSoundOn] = useState<boolean>(() => getOperatorMessageSoundEnabled());
-  useEffect(() => {
-    const onChange = (e: Event) => {
-      const detail = (e as CustomEvent<{ enabled: boolean }>).detail;
-      if (detail) setSoundOn(detail.enabled);
-    };
-    window.addEventListener('operator-message-sound-changed', onChange as EventListener);
-    return () => window.removeEventListener('operator-message-sound-changed', onChange as EventListener);
-  }, []);
+  const { on: soundOn, paused: soundPaused } = useOperatorMessageSound();
 
   // Visitor presence (online/idle/offline + current page) — polling-safe via 10s refetch.
   const { data: presence } = useVisitorPresenceForConversation(workspace?.id, selectedId ?? undefined);
+
+  const typedEmail = rawSelected?.contacts ? getUnconfirmedIdentifier(rawSelected.contacts, 'email') : null;
+  const typedPhone = rawSelected?.contacts ? getUnconfirmedIdentifier(rawSelected.contacts, 'phone') : null;
+  const presenceMark = presence && presence.status !== 'unknown' ? (
+    <span data-inbox="presence" className="absolute -bottom-0.5 -end-0.5 rounded-full bg-card p-[1.5px] shadow-sm">
+      <PresenceDot state={presence.status as 'online' | 'idle' | 'offline'} size={12} />
+    </span>
+  ) : null;
 
   // A take-over that did not go through. 409 (`already_assigned`): routing
   // or a colleague assigned the conversation first — said as such, and the
@@ -655,19 +759,17 @@ export default function InboxPage() {
       const res = await deleteAll.mutateAsync(workspace.id);
       setSelectedId(null);
       toast({
-        title: 'Conversations deleted',
-        description: `${res.deleted} conversation(s) removed.`,
+        title: t('inbox.deleteAllDone', { count: res.deleted }),
       });
     } catch (e) {
       toast({
-        title: 'Error',
-        description: errorText(e) || 'Failed to delete conversations',
+        title: t('inbox.deleteAllFailed'),
+        description: errorText(e) || undefined,
         variant: 'destructive',
       });
     }
   };
 
-  const rawSelected = conversations?.find(c => c.id === selectedId);
   if (rawSelected) selectedSnapshotRef.current = rawSelected;
   const selected = rawSelected ?? (
     selectedId && activeCallConversationId === selectedId && selectedSnapshotRef.current?.id === selectedId
@@ -685,6 +787,8 @@ export default function InboxPage() {
 
   /* Human Guidance UX — guidance surfaces (composer mode switch + sidebar
      viewer) exist only while the AI still owns the conversation. */
+  /** Where its messages come from (`widget` when nothing says otherwise). */
+  const selectedChannel = resolveChannelKey(selected?.metadata);
   const aiManagedConversation = metaOf(selected).ai_state === 'ai_managed';
   const customer = { name: conversationTitle(selected, t, locale), channel: metaOf(selected).channel };
 
@@ -703,25 +807,37 @@ export default function InboxPage() {
   // current queue/filter (AI handoff, takeover, spam toggle, platform AI
   // disabled repair, filter change), clear the selection on desktop and
   // return to the list on mobile. We keep selection if the conversation
-  // is in an active call (handled by the snapshot fallback above).
+  // is in an active call (handled by the snapshot fallback above), or was
+  // opened by a link and is still being read, or lives in another list.
+  // One that left the very list it was open in was moved by somebody: the
+  // operator is told, unless it was their own doing (useLeftConversation).
+  const listView = JSON.stringify([workspace?.id, queue, filter, extraChip, scope]);
+  const heldIn = useRef<{ id: string; view: string; by: string | null } | null>(null);
+  const draftKept = !!message.trim() || att.status !== 'idle';
   useEffect(() => {
+    if (linkedId && linkedId !== selectedId) setLinkedId(null);
     if (!selectedId) return;
     if (!conversations) return; // still loading
     // Another tab's rows shown while this one loads say nothing about it.
     if (isStaleConvos) return;
-    const inList = conversations.some(c => c.id === selectedId);
-    if (inList) return;
-    if (activeCallConversationId === selectedId) return;
-    // An address names no queue, and the main one leaves out what the AI holds.
-    if (pendingScrollConvRef.current === selectedId) {
-      const inAiQueue = queue === 'main' && aiTabAllowed;
-      updateUrl({ queue: inAiQueue ? 'automated' : null });
-      if (inAiQueue) return;
-      pendingScrollConvRef.current = null;
+    const listed = conversations.find(c => c.id === selectedId);
+    // In a list read since the link: from here on it is a row like any other.
+    if (listed && linkedId && !isFetchingConvos) setLinkedId(null);
+    if (listed) {
+      // `by` is who had it when it was opened: its row may already show the next one.
+      if (heldIn.current?.id !== selectedId || heldIn.current.view !== listView) {
+        heldIn.current = { id: selectedId, view: listView, by: listed.assigned_to ?? null };
+      }
+      return;
     }
+    if (linkHeld && (isLinkPending || linkedRows?.length)) return;
+    if (activeCallConversationId === selectedId) return;
+    if (linkHeld && linkedRows) linkNotFound();
+    else if (heldIn.current?.id === selectedId && heldIn.current.view === listView) void conversationLeft(selectedId, heldIn.current.by, draftKept);
+    heldIn.current = null;
     setSelectedId(null);
     setShowMobileList(true);
-  }, [conversations, isStaleConvos, selectedId, activeCallConversationId, queue, aiTabAllowed, updateUrl]);
+  }, [conversations, isStaleConvos, isFetchingConvos, selectedId, activeCallConversationId, linkedId, linkHeld, isLinkPending, linkedRows, listView, draftKept, conversationLeft, linkNotFound]);
 
   // Deep-link scroll: once the target conversation is rendered in the list,
   // bring it into view (centered) so the operator lands right on it.
@@ -744,86 +860,20 @@ export default function InboxPage() {
   // enough.
   // The revision is the NEWEST message: an older page put before the rows
   // is no new message (useKeepScrollOnPrepend keeps the reader's place).
+  const newestMessage = rawMessages?.[rawMessages.length - 1];
   useStickToBottom(messagesContainerRef, messagesContentRef, {
     conversationKey: selectedId,
-    revision: rawMessages?.length ? rawMessages[rawMessages.length - 1]?.id : undefined,
+    revision: newestMessage?.id,
+    own: !!user && newestMessage?.sender_type === 'agent' && newestMessage.sender_id === user.id,
   });
   const keepScroll = useKeepScrollOnPrepend(messagesContainerRef, rawMessages);
 
-  // ─── Phase 2 — Operator attachment composer state ───
-  // Single pending attachment per draft (mirrors widget's design).
-  // State machine: idle → uploading → ready → (sent → idle) | error
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const beginUpload = useCallback(async (file: File) => {
-    if (!workspace?.id) return;
-    if (!ALLOWED_OPERATOR_MIMES.has(file.type)) {
-      toast({
-        title: t('inbox.attachInvalidType') || 'File type not allowed',
-        description: file.type || 'unknown',
-        variant: 'destructive',
-      });
-      return;
-    }
-    if (file.size > MAX_OPERATOR_BYTES) {
-      toast({
-        title: t('inbox.attachTooLarge') || 'File too large',
-        description: humanSize(MAX_OPERATOR_BYTES),
-        variant: 'destructive',
-      });
-      return;
-    }
-    setAtt({
-      file, attachmentId: null, fileName: file.name, mimeType: file.type,
-      sizeBytes: file.size, status: 'uploading', progress: 5, error: '',
-    });
-    // Only while this file is still the one picked.
-    const update = (change: (now: ReplyFile) => Partial<ReplyFile>) =>
-      setAtt((now) => (now.file === file ? { ...now, ...change(now) } : now));
-    try {
-      const init = await conversationsApi.initAttachment({
-        workspace_id: workspace.id,
-        conversation_id: selectedId ?? null,
-        file,
-      });
-      update(() => ({ attachmentId: init.attachment_id, progress: 20 }));
-      await conversationsApi.uploadAttachment({
-        workspace_id: workspace.id,
-        attachment_id: init.attachment_id,
-        file,
-        onProgress: (pct) => update((now) => ({ progress: Math.max(now.progress, pct) })),
-      });
-      update(() => ({ status: 'ready', progress: 100 }));
-    } catch (e) {
-      update(() => ({ status: 'error', error: errorText(e) || 'Upload failed' }));
-      toast({
-        title: t('inbox.attachUploadFailed') || 'Upload failed',
-        description: errorText(e) || '',
-        variant: 'destructive',
-      });
-    }
-  }, [workspace?.id, selectedId, setAtt, t]);
-
   const onFilePicked: React.ChangeEventHandler<HTMLInputElement> = (e) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // allow re-picking the same file later
-    if (file) beginUpload(file);
+    if (file) void composer.upload(file);
   };
-
-  const retryUpload = useCallback(() => {
-    if (att.file) beginUpload(att.file);
-  }, [att.file, beginUpload]);
-
-  const removeAttachment = useCallback(() => {
-    // Not one that left already: a message the customer has may hold it.
-    if (att.attachmentId && !att.sentOnce && workspace?.id) {
-      // Best-effort cleanup; ignore failures.
-      conversationsApi.deleteAttachment({
-        workspace_id: workspace.id, attachment_id: att.attachmentId,
-      }).catch(() => {});
-    }
-    setAtt(NO_FILE);
-  }, [att.attachmentId, att.sentOnce, workspace?.id, setAtt]);
 
   // Phase 1 — operator typing emit (throttled to ≤1 publish per 2s while typing).
   // Declared early so the canned-responses onMessageChange can reference it.
@@ -845,7 +895,6 @@ export default function InboxPage() {
 
   // ─── Phase 6 — Canned responses integration ───
   // Locale used to rank: profile preferred locale → UI locale → 'en'.
-  const { data: profile } = useProfile();
   const operatorLocale: CannedLocale = useMemo(() => {
     const candidates = [profile?.preferred_locale, (typeof window !== 'undefined' ? localStorage.getItem('app-locale') : null)];
     for (const c of candidates) {
@@ -857,13 +906,13 @@ export default function InboxPage() {
   // (the visitor's, else the widget's), not the operator's panel (I-14).
   const replyLocale: CannedLocale = useMemo(() => conversationReplyLocale({
     visitorTexts: (rawMessages ?? [])
-      .filter((m) => m.sender_type === 'contact')
+      .filter((m) => m.sender_type === 'contact' && !erasedMessageText(m, t))
       .map((m) => m.body)
       .reverse(),
     widgetLocale: workspace?.widget_locale,
     workspaceLocale: workspace?.default_locale,
     operatorLocale,
-  }), [rawMessages, workspace?.widget_locale, workspace?.default_locale, operatorLocale]);
+  }), [t, rawMessages, workspace?.widget_locale, workspace?.default_locale, operatorLocale]);
 
   const trackUseMut = useTrackCannedResponseUse(workspace?.id);
 
@@ -879,7 +928,8 @@ export default function InboxPage() {
   // Pending tracked rows: snippet of inserted body → row id.
   // We only fire track-use on real send AND only if the inserted snippet is
   // still present in the final message body (operator may have deleted it).
-  const pendingTrackRef = useRef<{ id: string; snippet: string }[]>([]);
+  // Each waits with the draft of the conversation it was inserted in.
+  const pendingTrackRef = useRef<{ conversationId: string | null; id: string; snippet: string }[]>([]);
 
   const closePicker = useCallback(() => {
     setPickerOpen(false);
@@ -889,7 +939,7 @@ export default function InboxPage() {
   }, []);
 
   // Reset picker when switching conversations.
-  useEffect(() => { closePicker(); pendingTrackRef.current = []; }, [selectedId, closePicker]);
+  useEffect(() => { closePicker(); }, [selectedId, closePicker]);
 
   // Slash-trigger detection on the current caret position.
   // A trigger exists when the character before the caret-token is line-start
@@ -928,7 +978,7 @@ export default function InboxPage() {
       // Slash got cancelled (user deleted '/' or typed a space).
       closePicker();
     }
-  }, [detectSlashTrigger, emitTyping, pickerSlash, closePicker, setMessage]);
+  }, [setMessage, detectSlashTrigger, emitTyping, pickerSlash, closePicker]);
 
   // Insert a canned row into the current draft.
   const insertCanned = useCallback((row: CannedResponse) => {
@@ -969,7 +1019,7 @@ export default function InboxPage() {
       const needsTrailingSpace = after.length > 0 && !/^\s/.test(after);
       const inserted = `${needsLeadingSep ? '\n' : ''}${expanded}${needsTrailingSpace ? ' ' : ''}`;
       // Track only the expanded body for later send-time verification.
-      pendingTrackRef.current.push({ id: row.id, snippet: expanded });
+      pendingTrackRef.current.push({ conversationId: selectedId, id: row.id, snippet: expanded });
       const next = before + inserted + after;
       // Restore caret after insertion.
       requestAnimationFrame(() => {
@@ -982,14 +1032,15 @@ export default function InboxPage() {
       return next;
     });
     closePicker();
-  }, [closePicker, pickerSlash, profile?.full_name, profile?.email, selected?.contacts, setMessage, user?.email, workspace?.name]);
+  }, [setMessage, selectedId, closePicker, pickerSlash, profile?.full_name, profile?.email, selected?.contacts, user?.email, workspace?.name]);
 
   // Fire track-use only for inserted rows whose body is still present in the
   // final sent message. We DO NOT track on preview / open / browse.
-  const flushPendingTrackUse = useCallback((sentBody: string) => {
+  const flushPendingTrackUse = useCallback((conversationId: string, sentBody: string) => {
     const remaining: typeof pendingTrackRef.current = [];
     const seenIds = new Set<string>();
     for (const entry of pendingTrackRef.current) {
+      if (entry.conversationId !== conversationId) { remaining.push(entry); continue; }
       if (sentBody.includes(entry.snippet) && !seenIds.has(entry.id)) {
         seenIds.add(entry.id);
         trackUseMut.mutate(entry.id);
@@ -1039,10 +1090,14 @@ export default function InboxPage() {
   // a new one. Replying here reopens it first, so the answer arrives in this
   // thread (ClosedConversationNotice says so above the composer).
   const selectedClosed = replyNeedsReopen(selected?.status);
-  const [reopening, setReopening] = useState(false);
+  const [reopeningId, setReopeningId] = useState<string | null>(null);
+  const reopening = !!selectedId && reopeningId === selectedId;
+  const openIdRef = useRef(selectedId);
+  openIdRef.current = selectedId;
   const reopenSelected = useCallback(async (): Promise<boolean> => {
     if (!workspace?.id || !selectedId) return false;
-    setReopening(true);
+    setReopeningId(selectedId);
+    movedByMe(selectedId);
     try {
       // One the AI held with nobody on it (the system's inactivity close
       // leaves the AI's hold as it was; only the Closed tab lists it):
@@ -1062,8 +1117,9 @@ export default function InboxPage() {
       // Reopened from the Resolved tab, it would drop out of that list (and
       // out of the selection) under the operator's hands: show every status,
       // read afresh (a cached "every status" list predates the reopen and
-      // would drop the selection before its refetch lands).
-      if (filter === 'resolved' || filter === 'closed') {
+      // would drop the selection before its refetch lands). Not when another
+      // conversation was opened meanwhile: that one's list stays.
+      if (openIdRef.current === selectedId && (filter === 'resolved' || filter === 'closed')) {
         qc.removeQueries({ queryKey: ['conversations', workspace.id], predicate: (q) => q.queryKey[3] === undefined });
         setFilter('all');
       }
@@ -1072,23 +1128,16 @@ export default function InboxPage() {
       toast({ title: t('inbox.reopenFailed'), variant: 'destructive' });
       return false;
     } finally {
-      setReopening(false);
+      setReopeningId((id) => (id === selectedId ? null : id));
     }
-  }, [workspace?.id, selectedId, selected, updateConv, qc, t, filter, setFilter, takeOverFailed]);
+  }, [workspace?.id, selectedId, selected, updateConv, qc, t, filter, setFilter, takeOverFailed, movedByMe]);
 
-  const sendDisabled =
-    sendMessage.isPending ||
-    reopening ||
-    att.status === 'uploading' ||
-    (!message.trim() && att.status !== 'ready');
+  // The open conversation's own send; one of another conversation is not waited for.
+  const sending = sendMessage.isPending && sendMessage.variables?.conversationId === selectedId;
+  const sendDisabled = sending || reopening || !composer.canSend;
 
   const handleSend = async (actionOverride?: PostSendAction) => {
-    if (!selectedId || !user || !workspace?.id) return;
-    const hasText = message.trim().length > 0;
-    const hasAttachment = att.status === 'ready' && !!att.attachmentId;
-    if (!hasText && !hasAttachment) return;
-    if (att.status === 'uploading') return; // wait for upload to finish
-    if (reopening) return;
+    if (!workspace?.id || !selectedId || !user || reopening || !composer.canSend) return;
     // A placeholder that did not resolve (a typo, an unknown variable) never
     // reaches the visitor as raw braces (I-08); the draft stays as it is.
     const leftover = unresolvedPlaceholders(message);
@@ -1100,67 +1149,77 @@ export default function InboxPage() {
       });
       return;
     }
-    // Reopen a closed conversation before the reply goes in; if that fails
-    // the draft stays where it is.
-    if (selectedClosed && !(await reopenSelected())) return;
-    // The box is emptied at once, so the operator can keep typing without
-    // waiting on the network round-trip. The realtime publish + React-Query
-    // invalidate (in useSendMessage) reconcile the message into the thread
-    // within milliseconds; if it is refused, it comes back into the box.
+    // Taken out of the composer at once, so the operator can keep typing
+    // without waiting on the network round-trip. From here on this message is
+    // about the conversation it was written in, whichever is open when the
+    // answers come. The realtime publish + React-Query invalidate (in
+    // useSendMessage) reconcile it into the thread; if it is refused, it comes
+    // back into its box.
+    const action = actionOverride ?? sendAction;
     const reply = takeReply(customer);
     if (!reply) return;
-    flushPendingTrackUse(reply.body);
-    sendMessage.mutate(
-      {
+    // Reopen a closed conversation before the reply goes in; if that fails
+    // (it says so itself) the draft is back where it was.
+    if (selectedClosed && !(await reopenSelected())) {
+      reply.putBack();
+      return;
+    }
+    flushPendingTrackUse(reply.conversationId, reply.body);
+    movedByMe(reply.conversationId);
+    // `mutateAsync`: every send hears its own answer, also when the next one
+    // is already waiting for it. A failure is `onFailed`'s to tell.
+    const sent = await sendMessage
+      .mutateAsync({
         ...reply,
         workspaceId: workspace.id,
         // Internal notes never travel through this composer path, and the
         // status transition is applied server-side only after the message row
         // really exists — a failed send leaves the status untouched.
-        postSendAction: actionOverride ?? sendAction,
-      },
-      {
-        onSuccess: (sent: unknown) => {
-          const res = sent as { post_send?: { changed?: boolean; blocked?: string | null } } | null;
-          const action = actionOverride ?? sendAction;
-          if (action === 'none') return;
-          // Status buckets changed → refresh tab counters immediately, and
-          // tell the operator when the server refused the transition
-          // (a newer customer message, or a failed provider delivery).
-          qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });
-          if (res?.post_send?.changed) {
-            toast({
-              title: action === 'resolve'
-                ? (t('inbox.sendAndResolve') || 'Send & resolve')
-                : (t('inbox.sendAndWait') || 'Send & wait for customer'),
-            });
-          } else if (res?.post_send?.blocked && res.post_send.blocked !== 'no_change') {
-            toast({
-              variant: 'destructive',
-              title: t('inbox.sendActionBlocked') || 'Status was not changed',
-              description: String(res.post_send.blocked),
-            });
-          }
-        },
-      },
-    );
-
-
+        postSendAction: action,
+      })
+      .catch(() => null);
+    if (!sent) return;
+    const res = sent as { attachment_unavailable?: boolean; post_send?: { changed?: boolean; blocked?: string | null } };
+    if (res?.attachment_unavailable) toast({ title: t('inbox.attachNotSent'), variant: 'destructive' });
+    if (action === 'none') return;
+    // Status buckets changed → refresh tab counters immediately, and
+    // tell the operator when the server refused the transition
+    // (a newer customer message, or a failed provider delivery).
+    qc.invalidateQueries({ queryKey: ['inbox-tab-counts'] });
+    if (res?.post_send?.changed) {
+      toast({
+        title: action === 'resolve'
+          ? (t('inbox.sendAndResolve') || 'Send & resolve')
+          : (t('inbox.sendAndWait') || 'Send & wait for customer'),
+      });
+    } else if (res?.post_send?.blocked && res.post_send.blocked !== 'no_change') {
+      toast({
+        variant: 'destructive',
+        title: t('inbox.sendActionBlocked') || 'Status was not changed',
+        description: res.post_send.blocked === 'customer_replied' ? t('inbox.sendActionCustomerReplied') : undefined,
+      });
+    }
   };
 
-  // Reset visitor typing indicator when switching conversations.
+  // The suggestion card's "Send now".
+  const sendSuggestion = async (text: string, action?: PostSendAction): Promise<boolean> => {
+    if (!workspace?.id || !selectedId || !user) return false;
+    if (selectedClosed && !(await reopenSelected())) return false;
+    const reply = takeSuggestion(text, customer);
+    if (!reply) return false;
+    movedByMe(reply.conversationId);
+    return sendMessage
+      .mutateAsync({ ...reply, workspaceId: workspace.id, postSendAction: action ?? sendAction })
+      .then(() => true, () => false);
+  };
+
+  // Reset the visitor typing indicator and the composer's mode when switching conversations.
   useEffect(() => {
     setComposerMode('reply');
     setGuidanceRequestId(null);
     setVisitorTypingUntil(0);
     lastTypingSentRef.current = 0;
   }, [selectedId]);
-
-  const getInitials = (name?: string | null, email?: string | null) => {
-    if (name) return name.charAt(0).toUpperCase();
-    if (email) return email.charAt(0).toUpperCase();
-    return '?';
-  };
 
   const timeAgo = (date: string) => {
     const diff = Date.now() - new Date(date).getTime();
@@ -1174,16 +1233,7 @@ export default function InboxPage() {
      server-side HEAD counts, not from the (filter-scoped) conversation list.
      This also keeps tab widths stable while switching filters. */
   const { data: tabCounts } = useInboxTabCounts(workspace?.id, scope);
-  const { data: colleagueDir } = useColleagues(workspace?.id);
   const colleagueUnread = colleagueDir?.total_unread ?? 0;
-  // The team as the Inbox names its members (src/lib/operatorName.ts):
-  // colleagues from the directory, and the reader.
-  const operatorById = useMemo(() => {
-    const map = new Map<string, KnownOperator>();
-    for (const c of colleagueDir?.colleagues ?? []) map.set(c.user_id, { full_name: c.full_name, email: c.email });
-    if (user?.id) map.set(user.id, { full_name: profile?.full_name ?? null, email: profile?.email ?? user.email ?? null });
-    return map;
-  }, [colleagueDir, user?.id, user?.email, profile?.full_name, profile?.email]);
   const stableCounts: Record<string, number> = tabCounts ?? {};
 
   /* Live tabs: when a tab's counter grows (new conversation/message landed in
@@ -1230,9 +1280,7 @@ export default function InboxPage() {
         if (ch !== channelParam) return false;
       }
       if (!matchesDepartmentFilter(c, departmentParam)) return false;
-      if (!search) return true;
-      const name = conversationTitle(c, t, locale);
-      return name.toLowerCase().includes(search.toLowerCase());
+      return matchesInboxSearch(search, conversationTitle(c, t, locale), c.contacts);
     });
 
     // Actionable first: threads where the customer is waiting for US
@@ -1262,10 +1310,10 @@ export default function InboxPage() {
 
   }, [conversations, search, t, locale, channelParam, departmentParam]);
 
-  const totalUnread = useMemo(() => {
-    if (!conversations) return 0;
-    return (conversations ?? []).reduce((n, c) => n + (c.unread_count ?? 0), 0);
-  }, [conversations]);
+  // The header counts the list below it, with its channel, department and
+  // search; "+" while the list goes on past the pages read.
+  const listedCount = conversations ? `${filteredConvos.length}${listHasOlder ? '+' : ''}` : '—';
+  const totalUnread = useMemo(() => filteredConvos.reduce((n, c) => n + (c.unread_count ?? 0), 0), [filteredConvos]);
 
   // One name per status on every operator surface (src/lib/conversationStatus.ts).
   const statusLabels: Record<string, string> = Object.fromEntries(
@@ -1313,8 +1361,12 @@ export default function InboxPage() {
 
 
   /* The top tab strip mirrors the conversation-list column: same width, and
-     it collapses to icon-only tabs when the column is dragged narrow. */
-  const compactTabs = isDesktop && listWidth < 330;
+     it collapses to icon-only tabs when the column is dragged narrow, or when
+     the top bar has no room for their names beside its own buttons. */
+  const toolbarWidth = isArt ? listWidth : listShown;
+  const narrowList = sideBySide && toolbarWidth < 330;
+  const inTopBar = wide && !isArt;
+  const compactTabs = narrowList || (inTopBar && topBarRoom > 0 && topBarRoom < (sideBySide ? Math.min(toolbarWidth, 400) : 400));
 
   const toolbarTabsNode = (
           <div
@@ -1439,11 +1491,15 @@ export default function InboxPage() {
   /* Top bar — only the three status tabs moved into the list; the other
      views stay here as tabs, next to a compact unread indicator. */
   const topBarSummary = (
-    <ToolbarPortal>
+    <ToolbarPortal onRoom={setTopBarRoom}>
       <div
         data-inbox="toolbar"
-        className="flex h-full shrink-0 items-end gap-2 overflow-hidden ps-0 pe-1 pb-0"
-        style={isDesktop ? { width: listWidth } : undefined}
+        className={cn(
+          'flex h-full items-end gap-2 ps-0 pe-1 pb-0',
+          // Never over the bar's own buttons: what is left out scrolls.
+          inTopBar ? 'min-w-0 overflow-x-auto [scrollbar-width:none]' : 'shrink-0 overflow-hidden',
+        )}
+        style={sideBySide ? { width: toolbarWidth } : undefined}
         dir={dir}
       >
         {toolbarTabsNode}
@@ -1456,16 +1512,17 @@ export default function InboxPage() {
   if (extraChip === 'colleagues') {
     return (
       <div
+        ref={pageRef}
         data-inbox="page"
         data-inbox-view="colleagues"
         className="flex h-full flex-col"
         dir={dir}
         // Art: the colleagues list keeps the conversation list's width, so the
         // column does not jump between the views (inbox.css).
-        style={isArt && isDesktop ? ({ '--art-inbox-list': `${listWidth}px` } as CSSProperties) : undefined}
+        style={isArt ? ({ '--art-inbox-list': sideBySide ? `${listShown}px` : '100%' } as CSSProperties) : undefined}
       >
         {topBarSummary}
-        <div className="flex-1 min-h-0 flex"><TeamChatPanel /></div>
+        <div className="flex-1 min-h-0 flex"><TeamChatPanel openPeerId={searchParams.get('peer')} onPeerOpened={() => updateUrl({ peer: null })} /></div>
       </div>
     );
   }
@@ -1474,6 +1531,7 @@ export default function InboxPage() {
 
   return (
     <div
+      ref={pageRef}
       data-inbox="page"
       // On a phone the open thread replaces the list (theme.css hides Art's
       // context bar meanwhile).
@@ -1482,15 +1540,16 @@ export default function InboxPage() {
       dir={dir}
     >
       {topBarSummary}
+      <ActiveCallWatch onChange={callChanged} />
 
       {/* ═══════ LEFT: Conversation List ═══════ */}
       <div
         data-inbox="list"
         className={cn(
           'w-full shrink-0 border-e border-border flex flex-col bg-card relative',
-          selectedId && !showMobileList ? 'hidden md:flex' : 'flex'
+          !sideBySide && selectedId && !showMobileList ? 'hidden' : 'flex'
         )}
-        style={isDesktop ? { width: listWidth } : undefined}
+        style={sideBySide ? { width: listShown } : undefined}
       >
         {/* Resize handle (desktop) */}
         <div
@@ -1498,7 +1557,8 @@ export default function InboxPage() {
           onMouseDown={() => setIsResizing(true)}
           onDoubleClick={() => setListWidth(340)}
           className={cn(
-            'hidden md:block absolute inset-y-0 w-1.5 cursor-col-resize z-20 hover:bg-primary/30 transition-colors',
+            sideBySide ? 'block' : 'hidden',
+            'absolute inset-y-0 w-1.5 cursor-col-resize z-20 hover:bg-primary/30 transition-colors',
             isResizing && 'bg-primary/40'
           )}
           style={{ insetInlineEnd: -3 }}
@@ -1508,12 +1568,12 @@ export default function InboxPage() {
 
         {/* Header */}
         <div data-inbox="list-header" className="p-3 border-b border-border space-y-2.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Inbox data-inbox="list-icon" className="w-[18px] h-[18px] text-primary" />
+          <div className="flex flex-wrap items-center justify-between gap-y-2">
+            <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+              <Inbox data-inbox="list-icon" className="w-[18px] h-[18px] shrink-0 text-primary" />
               <h2 className="text-[15px] font-bold text-foreground">{t('inbox.title') || 'Inbox'}</h2>
               <span data-inbox="list-count" className="text-[11px] bg-primary/15 text-primary px-1.5 py-0.5 rounded-full font-semibold tabular-nums">
-                {conversations?.length || 0}
+                {listedCount}
               </span>
               {totalUnread > 0 && (
                 <span
@@ -1525,12 +1585,12 @@ export default function InboxPage() {
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1">
+            <div className="ms-auto flex min-w-0 max-w-full items-center gap-1">
               <DepartmentFilter
                 options={departmentOptions}
                 value={departmentParam}
                 onChange={(v) => updateUrl({ department: v })}
-                compact={compactTabs}
+                compact={narrowList}
                 t={t}
                 dir={dir}
               />
@@ -1539,7 +1599,7 @@ export default function InboxPage() {
                 data-active={filter === 'all'}
                 title={t('inbox.all') || 'All'}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11.5px] font-medium cursor-pointer transition-colors',
+                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-1 text-[11.5px] font-medium cursor-pointer transition-colors',
                   filter === 'all'
                     ? 'border-primary/40 bg-primary/10 text-primary'
                     : 'border-border/60 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground',
@@ -1570,14 +1630,13 @@ export default function InboxPage() {
               <button
                 data-inbox="list-action"
                 aria-label={soundOn ? (t('inbox.muteSound') || 'Mute message sound') : (t('inbox.unmuteSound') || 'Unmute message sound')}
-                title={soundOn ? (t('inbox.muteSound') || 'Mute message sound') : (t('inbox.unmuteSound') || 'Unmute message sound')}
-                onClick={() => {
-                  const next = !soundOn;
-                  setOperatorMessageSoundEnabled(next);
-                  setSoundOn(next);
-                }}
+                title={soundPaused
+                  ? t('notifications.disableAllHelp')
+                  : soundOn ? (t('inbox.muteSound') || 'Mute message sound') : (t('inbox.unmuteSound') || 'Unmute message sound')}
+                disabled={soundPaused}
+                onClick={() => setOperatorMessageSoundEnabled(!soundOn)}
                 className={cn(
-                  'p-2 rounded-md hover:bg-secondary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  'p-2 rounded-md hover:bg-secondary transition-colors disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   soundOn ? 'text-muted-foreground hover:text-foreground' : 'text-destructive hover:text-destructive'
                 )}
               >
@@ -1590,7 +1649,7 @@ export default function InboxPage() {
                     data-inbox="list-action"
                     title={t('inbox.deleteAllTip') || 'Delete all conversations'}
                     aria-label={t('inbox.deleteAllTip') || 'Delete all conversations'}
-                    disabled={!conversations?.length || deleteAll.isPending}
+                    disabled={deleteAll.isPending}
                     className="p-2 rounded-md hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     {deleteAll.isPending
@@ -1602,7 +1661,7 @@ export default function InboxPage() {
                   <AlertDialogHeader>
                     <AlertDialogTitle>{t('inbox.deleteAllTitle') || 'Delete all conversations?'}</AlertDialogTitle>
                     <AlertDialogDescription>
-                      {(t('inbox.deleteAllDesc') || 'This will permanently delete all {{count}} conversation(s).').replace('{{count}}', String(conversations?.length || 0))}
+                      {t('inbox.deleteAllDesc') || 'This permanently deletes every conversation of this workspace, in every tab and of every operator, with its messages.'}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -1641,7 +1700,7 @@ export default function InboxPage() {
                 </>
               )}
               <span className="ms-auto text-[11px] bg-secondary text-foreground/70 px-1.5 py-0.5 rounded-full font-bold tabular-nums">
-                {conversations?.length || 0}
+                {listedCount}
               </span>
             </div>
           )}
@@ -1651,6 +1710,7 @@ export default function InboxPage() {
 
         </div>
 
+        <ToastsBelow />
         {/* Conversation items */}
         <ScrollArea
           data-inbox="rows"
@@ -1674,6 +1734,8 @@ export default function InboxPage() {
                 </div>
               ))}
             </div>
+          ) : listFailed && !conversations ? (
+            <LoadFailed title={t('inbox.listLoadFailed')} onRetry={readListAgain} />
           ) : !filteredConvos?.length ? (
             <div className="py-16 px-6 text-center flex flex-col items-center gap-3">
               <div data-inbox="list-empty" className="w-14 h-14 rounded-2xl bg-secondary/40 flex items-center justify-center">
@@ -1759,7 +1821,8 @@ export default function InboxPage() {
                     )} />
                   )}
                   <div className="flex items-start gap-3">
-                    {/* Avatar — gradient initials, online dot driven by status */}
+                    {/* Avatar — a dot on it means presence, which the list does not
+                        know: the status is a chip in the row. */}
                     <div className="relative shrink-0">
                       <ContactAvatar
                         name={conv.contacts?.name}
@@ -1776,11 +1839,6 @@ export default function InboxPage() {
                           : 'ring-border/50'
                         }
                       />
-                      {/* Status dot — small, neutral; uses semantic status color */}
-                      <span className={cn(
-                        'absolute -bottom-0.5 -end-0.5 w-3 h-3 rounded-full border-2 border-card',
-                        statusDots[conv.status ?? 'open'],
-                      )} />
                     </div>
 
                     {/* Content */}
@@ -1798,7 +1856,7 @@ export default function InboxPage() {
                               aria-label={t('inbox.unread') || 'Unread'}
                             />
                           )}
-                          <span className="truncate">{name}</span>
+                          <span dir="auto" className="truncate">{name}</span>
                           {(() => {
                             const ch = resolveChannelKey(conv?.metadata, conv?.contacts?.metadata);
                             if (ch === 'widget') return null;
@@ -1829,7 +1887,7 @@ export default function InboxPage() {
                         )}>
                           {(() => {
                             const last = conv?.last_message as
-                              | { body: string; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null }
+                              | { body: string; missing_files?: MissingFile[] | null; sender_type: string; sender_id?: string | null; sender_name?: string | null; attachment_kind?: string | null; system_kind?: string | null; system_meta?: SystemMessageMeta | null; erased?: boolean }
                               | null
                               | undefined;
                             // Every system notice is persisted in English and
@@ -1843,6 +1901,7 @@ export default function InboxPage() {
                               );
                               if (localized) return localized;
                             }
+                            if (last?.erased) return t('inbox.system.erased');
                             // Name the operator who actually wrote the last
                             // reply; only fall back to "You" when it was me.
                             const agentLabel = !last ? '' : previewOperatorLabel(
@@ -1851,12 +1910,16 @@ export default function InboxPage() {
                               t,
                             );
                             const prefix = !last ? '' :
-                              last.sender_type === 'agent' ? `${agentLabel}: `
-                              : (last.sender_type === 'ai' || last.sender_type === 'bot') ? `${t('inbox.previewAi') || 'AI'}: `
+                              last.sender_type === 'agent' ? `${agentLabel}:`
+                              : (last.sender_type === 'ai' || last.sender_type === 'bot') ? `${t('inbox.previewAi') || 'AI'}:`
                               : '';
                             // The body as written (a code «A1234» keeps its
                             // Latin digits in the Persian panel, I-04).
-                            if (last?.body) return <>{prefix}<span data-latin-digits="">{last.body}</span></>;
+                            if (last?.body) return <PreviewWords prefix={prefix}>{last.body}</PreviewWords>;
+                            // Nothing but files that did not come: which, and why.
+                            if (last?.missing_files?.length && !last.attachment_kind) {
+                              return missingFilesText(last.missing_files, t, locale);
+                            }
                             // Attachment-only turn: describe the media instead
                             // of falling through to "no messages yet". A whole
                             // sentence, not `prefix` + a verb fragment — the
@@ -1882,7 +1945,7 @@ export default function InboxPage() {
                             }
                             return isPlaceholderSubject(conv.subject)
                               ? (t('inbox.noMessages') || 'No messages yet')
-                              : conv.subject;
+                              : <PreviewWords>{conv.subject}</PreviewWords>;
 
                           })()}
                         </p>
@@ -1896,6 +1959,15 @@ export default function InboxPage() {
                           </span>
                         )}
                       </div>
+                      {conv.last_message?.delivery_failure && (
+                        <NotDeliveredLine
+                          reason={conv.last_message.delivery_failure}
+                          t={t}
+                          dir={dir as 'ltr' | 'rtl'}
+                          mark="row-not-delivered"
+                          className="mt-0 mb-1.5"
+                        />
+                      )}
                       {/* Row 3: Status + meta */}
                       <div data-inbox="row-meta" className="flex items-center gap-1.5 flex-wrap">
                         <span data-inbox="row-status" data-status={conv.status ?? 'open'} className={cn(
@@ -2004,6 +2076,7 @@ export default function InboxPage() {
                                 // operator can reply right away.
                                 setSelectedId(conv.id);
                                 setShowMobileList(false);
+                                movedByMe(conv.id);
                                 try {
                                   await aiAgentApi.takeOverConversation(workspace.id, conv.id, true);
                                   toast({ title: t('inbox.takenOverTitle') || 'Taken over', description: t('inbox.takenOverDesc') || 'AI will stop auto-replying.' });
@@ -2048,6 +2121,21 @@ export default function InboxPage() {
                 </div>
               );
             })
+          )}
+          {/* The list's further pages. Also under a search or a filter that
+              matches nothing yet: it looks through the rows read so far. */}
+          {listHasOlder && (
+            <div className="flex justify-center py-3" data-inbox="list-load-older">
+              <button
+                type="button"
+                className="rounded-full border border-border/60 bg-card px-3 py-1 text-xs text-muted-foreground hover:bg-secondary/60 disabled:opacity-60"
+                disabled={listLoadingOlder}
+                onClick={() => { void loadOlderConversations(); }}
+              >
+                {listLoadingOlder ? <Loader2 className="inline h-3 w-3 animate-spin" aria-hidden /> : null}
+                <span className={listLoadingOlder ? 'ms-1.5' : undefined}>{t('inbox.loadOlderConversations')}</span>
+              </button>
+            </div>
           )}
         </ScrollArea>
 
@@ -2097,7 +2185,7 @@ export default function InboxPage() {
       {/* ═══════ CENTER: Chat Panel ═══════ */}
       <div data-inbox="thread" className={cn(
         'flex-1 flex flex-col min-w-0',
-        !selectedId || showMobileList ? 'hidden md:flex' : 'flex'
+        !sideBySide && (!selectedId || showMobileList) ? 'hidden' : 'flex'
       )}>
         {selected?.locked_by_retention ? (
           <LockedConversationPanel
@@ -2134,9 +2222,10 @@ export default function InboxPage() {
         ) : (
           <>
             {/* ── Chat Header — Desktop ── */}
-            <div data-inbox="chat-header" className="hidden md:flex px-4 py-2.5 border-b border-border items-center justify-between shrink-0 bg-card/50">
-              <div className="flex items-center gap-2.5">
-                <div className="relative">
+            <div data-inbox="chat-header" className={cn(sideBySide ? 'flex' : 'hidden', 'flex-wrap gap-x-2 gap-y-1.5 px-4 py-2.5 [container-type:inline-size] border-b border-border items-center justify-between shrink-0 bg-card/50')}>
+              {/* The name keeps its room: what does not fit beside it goes to a second line. */}
+              <div className="flex min-w-0 flex-[1_1_14rem] items-center gap-2.5">
+                <div className="relative shrink-0">
                   <ContactAvatar
                     name={selected.contacts?.name}
                     email={selected.contacts?.email}
@@ -2147,25 +2236,21 @@ export default function InboxPage() {
                     countryName={localizedCountryName(selected?.visitor_country_code, locale, selected?.visitor_country_name)}
                     size="md"
                   />
-                  {presence && presence.status !== 'unknown' ? (
-                    <span className="absolute -bottom-0.5 -end-0.5 rounded-full bg-card p-[1.5px] shadow-sm">
-                      <PresenceDot state={presence.status as 'online' | 'idle' | 'offline'} size={12} />
-                    </span>
-                  ) : (
-                    <div className={cn('absolute -bottom-0.5 -end-0.5 w-3 h-3 rounded-full border-2 border-card', statusDots[selected.status ?? 'open'])} />
-                  )}
+                  {presenceMark}
                 </div>
-                <div>
+                <div className="min-w-0">
                   <button
                     type="button"
+                    dir="auto"
                     onClick={openContactProfile}
                     disabled={!selected?.contact_id || !contactsInPlan || contactLocked}
-                    className="text-[14.5px] font-bold text-foreground hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default text-start"
+                    className="block max-w-full truncate text-[14.5px] font-bold text-foreground hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default"
                     title={contactLocked ? t('inbox.locked.contactHidden') : (t('inbox.openContact') || 'View contact')}
                   >
                     {conversationTitle(selected, t, locale)}
                   </button>
-                  <div className="text-[12px] text-muted-foreground flex items-center gap-1.5">
+                  {/* The address gives way first, down to a few letters; then a chip goes to the next line. */}
+                  <div className="text-[12px] text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-1">
                     {contactLocked && (
                       <span data-inbox="contact-locked" className="inline-flex items-center gap-1 text-warning" title={t('inbox.locked.contactHidden')}>
                         <Lock className="w-3 h-3" />{t('inbox.locked.contactName')}
@@ -2177,10 +2262,17 @@ export default function InboxPage() {
                       const app = resolveClientPlatform(selected?.metadata, selected?.contacts?.metadata);
                       return <ChannelBadge channel={ch} t={t} clientPlatform={app} size="xs" />;
                     })()}
-                    {selected.contacts?.email && <span data-latin-digits="" className="truncate">{selected.contacts.email}</span>}
+                    {selected.contacts?.email && <span dir="ltr" data-latin-digits="" className="min-w-0 max-w-max flex-[1_1_4rem] truncate">{selected.contacts.email}</span>}
+                    {/* What they typed themselves, where nothing confirmed is known. */}
+                    {!selected.contacts?.email && (typedEmail || typedPhone) && (
+                      <span data-inbox="typed-address" className="flex min-w-0 max-w-max flex-[1_1_10rem] items-center gap-1">
+                        <bdi dir="ltr" data-latin-digits="" className="truncate">{typedEmail || typedPhone}</bdi>
+                        <span className="shrink-0 whitespace-nowrap">({t('inbox.notConfirmed')})</span>
+                      </span>
+                    )}
                     {presence && presence.status !== 'unknown' && (
                       <>
-                        {selected.contacts?.email && <span className="opacity-30">•</span>}
+                        {(selected.contacts?.email || typedEmail || typedPhone) && <span className="opacity-30">•</span>}
                         <PresenceBadge
                           state={presence.status as 'online' | 'idle' | 'offline'}
                           title={presence.current_page || undefined}
@@ -2197,11 +2289,13 @@ export default function InboxPage() {
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5 whitespace-nowrap">
                 {metaOf(selected).ai_state === 'ai_managed' && (
                   <>
-                    <Badge variant="secondary" className="text-[11px] gap-1">
-                      <Bot className="w-3.5 h-3.5" /> {t('inbox.aiManaged') || 'AI managed'}
+                    {/* A narrow header keeps the icon; the words stay its name and its tooltip. */}
+                    <Badge data-inbox="ai-managed" variant="secondary" className="text-[11px] gap-1" title={t('inbox.aiManaged')}>
+                      <Bot aria-hidden className="w-3.5 h-3.5 shrink-0" />
+                      <span className="sr-only [@container_(min-width:38rem)]:not-sr-only">{t('inbox.aiManaged')}</span>
                     </Badge>
                     <Button
                       size="sm"
@@ -2209,6 +2303,7 @@ export default function InboxPage() {
                       className="h-8 px-3 text-[11.5px] font-semibold"
                       onClick={async () => {
                         if (!workspace?.id || !selectedId) return;
+                        movedByMe(selectedId);
                         try {
                           await aiAgentApi.takeOverConversation(workspace.id, selectedId, true);
                           toast({ title: t('inbox.takenOverTitle') || 'Conversation taken over', description: t('inbox.takenOverDesc') || 'AI will stop auto-replying.' });
@@ -2244,6 +2339,7 @@ export default function InboxPage() {
                       className="h-8 px-3 text-[11.5px] font-semibold"
                       onClick={async () => {
                         if (!workspace?.id || !selectedId) return;
+                        movedByMe(selectedId);
                         try {
                           await aiAgentApi.takeOverConversation(workspace.id, selectedId, true);
                           toast({ title: t('inbox.takenOverTitle') || 'Conversation taken over', description: t('inbox.takenOverDesc') || 'Assigned to you.' });
@@ -2278,8 +2374,9 @@ export default function InboxPage() {
                   data-inbox="chat-action"
                   data-active={showSidebar}
                   aria-label={showSidebar ? (t('inbox.hideDetails') || 'Hide details') : (t('inbox.showDetails') || 'Show details')}
+                  aria-expanded={showSidebar}
                   title={showSidebar ? (t('inbox.hideDetails') || 'Hide details') : (t('inbox.showDetails') || 'Show details')}
-                  onClick={() => activeCallConversationId === selectedId ? setShowSidebar(true) : setShowSidebar(!showSidebar)}
+                  onClick={() => setShowSidebar(!showSidebar)}
                   className={cn(
                     'p-2 rounded-md transition-colors',
                     showSidebar ? 'text-primary bg-primary/10' : 'text-muted-foreground hover:text-foreground hover:bg-secondary'
@@ -2287,14 +2384,11 @@ export default function InboxPage() {
                 >
                   <Eye className="w-4 h-4" />
                 </button>
-                <button data-inbox="chat-action" className="p-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors">
-                  <MoreHorizontal className="w-4 h-4" />
-                </button>
               </div>
             </div>
 
             {/* ── Chat Header — Mobile ── */}
-            <div data-inbox="chat-header-mobile" className="md:hidden flex items-center gap-2 px-2 py-2 bg-card/60 border-b border-border/50 shrink-0">
+            <div data-inbox="chat-header-mobile" className={cn(sideBySide ? 'hidden' : 'flex', 'items-center gap-2 px-2 py-2 bg-card/60 border-b border-border/50 shrink-0')}>
               <button
                 aria-label={t('inbox.back') || 'Back to conversations'}
                 onClick={() => { setSelectedId(null); setShowMobileList(true); }}
@@ -2318,13 +2412,13 @@ export default function InboxPage() {
                   <img src={selected.contacts.avatar_url} alt="" className="w-full h-full object-cover" />
                 ) : (
                 <span className="text-sm font-bold text-primary">
-                  {getInitials(selected.contacts?.name, selected.contacts?.email)}
+                  {nameInitials(selected.contacts?.name || selected.contacts?.email || '', 1) || '?'}
                 </span>
                 )}
               </div>
               )}
               <div className="flex-1 min-w-0">
-                <div className="text-[14px] font-bold text-foreground truncate">
+                <div dir="auto" className="text-[14px] font-bold text-foreground truncate">
                   {conversationTitle(selected, t, locale)}
                 </div>
                 <div className="text-[11px] text-muted-foreground flex items-center gap-1">
@@ -2337,9 +2431,8 @@ export default function InboxPage() {
                 {(selected.status === 'open' || selected.status === 'pending') && (
                   <button
                     aria-label={t('inbox.markAwaitingReply') || 'Awaiting customer reply'}
-                    onClick={() => workspace?.id && selectedId && updateConv.mutate({
+                    onClick={() => changeConversation({
                       id: selectedId,
-                      workspace_id: workspace.id,
                       status: selected.status === 'pending' ? 'open' : 'pending',
                     })}
                     className={cn(
@@ -2353,7 +2446,7 @@ export default function InboxPage() {
                 {selected.status === 'open' && (
                   <button
                     aria-label={t('inbox.resolve') || 'Resolve'}
-                    onClick={() => workspace?.id && updateConv.mutate({ id: selectedId, workspace_id: workspace.id, status: 'resolved' })}
+                    onClick={() => changeConversation({ id: selectedId, status: 'resolved' })}
                     className="p-2 rounded-xl text-success hover:bg-success/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <CheckCircle2 className="w-5 h-5" />
@@ -2374,7 +2467,7 @@ export default function InboxPage() {
                 <button
                   aria-label={showSidebar ? (t('inbox.hideDetails') || 'Hide details') : (t('inbox.showDetails') || 'Show details')}
                   aria-expanded={showSidebar}
-                  onClick={() => activeCallConversationId === selectedId ? setShowSidebar(true) : setShowSidebar(!showSidebar)}
+                  onClick={() => setShowSidebar(!showSidebar)}
                   className="p-2 rounded-xl text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <Eye className="w-5 h-5" />
@@ -2382,6 +2475,7 @@ export default function InboxPage() {
               </div>
             </div>
 
+            <ToastsBelow />
             {/* ── Messages Area ──
                 Operator UI convention: "you" (agent/AI) align RIGHT, visitor LEFT.
                 Mirrors WhatsApp/Intercom/Crisp behavior so operators read their
@@ -2412,7 +2506,13 @@ export default function InboxPage() {
                   </button>
                 </div>
               )}
-              {rawMessages?.map((msg, idx) => {
+              {threadFailed && !rawMessages && (
+                <LoadFailed title={t('inbox.threadLoadFailed')} onRetry={readThreadAgain} />
+              )}
+              {rawMessages?.map((row, idx) => {
+                // Erased at the visitor's request: said in the reader's language wherever the text is used below.
+                const erased = erasedMessageText(row, t);
+                const msg = erased ? { ...row, body: erased } : row;
                 const isVisitor = msg.sender_type === 'contact';
                 const isAgent = !isVisitor;
                 const isAi = msg.sender_type === 'ai';
@@ -2475,16 +2575,29 @@ export default function InboxPage() {
                 // pill, not as an operator/visitor bubble.
                 const meta = (msg as { metadata?: Record<string, unknown> | null }).metadata || {};
 
+                // Before the first row of a day, whatever kind of row it is.
+                const daySeparator = showDaySeparator && (
+                  <div data-inbox="day" className="flex items-center gap-3 my-3">
+                    <div className="h-px flex-1 bg-border/70" />
+                    <span className="text-[11px] font-medium text-muted-foreground px-2.5 py-0.5 rounded-full bg-muted/60 border border-border/50">
+                      {dayLabel}
+                    </span>
+                    <div className="h-px flex-1 bg-border/70" />
+                  </div>
+                );
+
                 if (isMenuEvent(msg)) {
-                  if (prev && isMenuEvent(prev)) return null;
+                  // One strip per day.
+                  if (prev && isMenuEvent(prev) && !showDaySeparator) return null;
                   const run: typeof rawMessages = [];
                   for (let i = idx; i < (rawMessages?.length || 0); i++) {
-                    if (!isMenuEvent(rawMessages[i])) break;
+                    if (!isMenuEvent(rawMessages[i]) || dayKey(rawMessages[i].created_at) !== dayKey(msg.created_at)) break;
                     run.push(rawMessages[i]);
                   }
                   return (
-                    <div key={msg.id} className="flex justify-center my-3">
-
+                    <Fragment key={msg.id}>
+                    {daySeparator}
+                    <div className="flex justify-center my-3">
                       <div className="max-w-full">
                         <div className="flex items-center justify-center gap-1.5 flex-wrap px-1">
 
@@ -2505,6 +2618,7 @@ export default function InboxPage() {
                         </div>
                       </div>
                     </div>
+                    </Fragment>
                   );
                 }
 
@@ -2514,19 +2628,16 @@ export default function InboxPage() {
                 // centred notice — never an operator bubble with reply and
                 // copy, even for a kind this thread does not know yet.
                 if (msg.sender_type === 'system') {
-                  return <SystemNoticeRow key={msg.id} body={msg.body} meta={meta} t={t} />;
+                  return (
+                    <Fragment key={msg.id}>
+                      {daySeparator}
+                      <SystemNoticeRow body={msg.body} meta={meta} t={t} />
+                    </Fragment>
+                  );
                 }
                 return (
                   <div key={msg.id}>
-                  {showDaySeparator && (
-                    <div data-inbox="day" className="flex items-center gap-3 my-3">
-                      <div className="h-px flex-1 bg-border/70" />
-                      <span className="text-[11px] font-medium text-muted-foreground px-2.5 py-0.5 rounded-full bg-muted/60 border border-border/50">
-                        {dayLabel}
-                      </span>
-                      <div className="h-px flex-1 bg-border/70" />
-                    </div>
-                  )}
+                  {daySeparator}
                   <div
                     dir="ltr"
                     className={cn(
@@ -2573,7 +2684,7 @@ export default function InboxPage() {
                     <div className={cn('max-w-[82%] sm:max-w-[75%] flex flex-col min-w-0', isAgent ? 'items-end' : 'items-start')}>
                       <div className={cn('flex items-center gap-1 min-w-0 max-w-full', isAgent ? 'flex-row-reverse' : 'flex-row')}>
                       <div dir={dir} data-inbox="bubble" data-from={isAgent ? 'agent' : 'contact'} className={cn(
-                        'text-[14px] leading-[1.7]',
+                        'min-w-0 text-[14px] leading-[1.7]',
                         (() => {
                           const m = msg as { attachment?: unknown; attachments?: unknown[] | null };
                           const hasAtt = !!(m.attachment || (m.attachments && m.attachments.length));
@@ -2598,6 +2709,8 @@ export default function InboxPage() {
                         })()}
                         <FileOnTheWay metadata={msg.metadata} since={msg.created_at} t={t} />
 
+                        <MissingFiles files={msg.missing_files} t={t} locale={locale} dir={dir as 'ltr' | 'rtl'} />
+
                         {(() => {
                           // Quoted replies arrive as leading "> author: text" lines.
                           const raw = msg.body || '';
@@ -2615,7 +2728,7 @@ export default function InboxPage() {
                             // interface only (I-04), so an order code «A1234»
                             // stays copyable.
                             return raw ? (
-                              <p data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap [overflow-wrap:anywhere]')}><MessageText text={raw} /></p>
+                              <p dir="auto" data-latin-digits="" className={cn((msg as { attachment?: unknown }).attachment ? 'mt-2' : '', 'whitespace-pre-wrap [overflow-wrap:anywhere]')}><MessageText text={raw} /></p>
                             ) : null;
                           }
                           const qText = quoteLines.join('\n').trim();
@@ -2630,10 +2743,10 @@ export default function InboxPage() {
                                   ? 'bg-background/70 border-primary/60 text-muted-foreground'
                                   : 'bg-background/70 border-primary/60 text-muted-foreground',
                               )}>
-                                {qAuthor && <div data-latin-digits="" className="font-semibold text-[11px] mb-0.5 opacity-90">{qAuthor}</div>}
-                                <div data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{qBody}</div>
+                                {qAuthor && <div dir="auto" data-latin-digits="" className="[overflow-wrap:anywhere] font-semibold text-[11px] mb-0.5 opacity-90">{qAuthor}</div>}
+                                <div dir="auto" data-latin-digits="" className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{qBody}</div>
                               </div>
-                              {rest && <p data-latin-digits="" className="whitespace-pre-wrap [overflow-wrap:anywhere]"><MessageText text={rest} /></p>}
+                              {rest && <p dir="auto" data-latin-digits="" className="whitespace-pre-wrap [overflow-wrap:anywhere]"><MessageText text={rest} /></p>}
                             </>
                           );
                         })()}
@@ -2667,7 +2780,7 @@ export default function InboxPage() {
                           <CornerUpLeft className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => { navigator.clipboard.writeText(msg.body); toast({ title: t('inbox.copied') || 'Copied to clipboard' }); }}
+                          onClick={() => { void copyWithToast(msg.body, t('inbox.copied'), t('common.copyFailed')); }}
                           className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-muted/60"
                           aria-label={t('inbox.copy') || 'Copy message'}
                           title={t('inbox.copy') || 'Copy message'}
@@ -2698,9 +2811,11 @@ export default function InboxPage() {
                         )}>
                           <div dir={dir} className="text-[11px] text-muted-foreground flex items-center gap-1.5">
                             <span className="font-medium">
-                              {isAgent
-                                ? agentLabel
-                                : contactDisplayName(selected?.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)}
+                              <bdi>
+                                {isAgent
+                                  ? agentLabel
+                                  : contactDisplayName(selected?.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)}
+                              </bdi>
                             </span>
                             {isAi && (
                               <span className="px-1.5 py-px rounded bg-accent/40 text-accent-foreground text-[10px] font-semibold uppercase tracking-wide">
@@ -2742,7 +2857,7 @@ export default function InboxPage() {
                   <span className="w-1.5 h-1.5 rounded-full bg-primary/60 animate-bounce" style={{ animationDelay: '300ms' }} />
                 </span>
                 <span>
-                  {contactDisplayName(selected?.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)} {t('inbox.visitorTyping') || 'typing…'}
+                  <bdi>{contactDisplayName(selected?.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)}</bdi> {t('inbox.visitorTyping') || 'typing…'}
                 </span>
               </div>
             )}
@@ -2770,16 +2885,7 @@ export default function InboxPage() {
                     });
                   }}
                   sendAction={sendAction}
-                  
-                  onSendNow={async (text, action) => {
-                    if (selectedClosed && !(await reopenSelected())) return false;
-                    if (!user || !workspace?.id) return false;
-                    const reply = takeSuggestion(text, customer);
-                    return sendMessage
-                      .mutateAsync({ ...reply, workspaceId: workspace.id, postSendAction: action ?? sendAction })
-                      .then(() => true, () => false);
-                  }}
-
+                  onSendNow={sendSuggestion}
                 />
               )}
               {selectedId && !aiManagedConversation && (
@@ -2787,6 +2893,7 @@ export default function InboxPage() {
                   {workspace?.id && operatorAssistAllowed && (
                     <div className="[&>div]:mb-0">
                       <OperatorAssistPanel
+                        key={selectedId}
                         workspaceId={workspace.id}
                         conversationId={selectedId}
                         composerHasText={!!message.trim()}
@@ -2818,14 +2925,26 @@ export default function InboxPage() {
                 </div>
               )}
 
+              {channelOff && (
+                <ChannelOffNotice
+                  channel={selectedChannel}
+                  role={wsRole}
+                  t={t}
+                  dir={dir as 'ltr' | 'rtl'}
+                />
+              )}
+
               {selectedId && aiManagedConversation ? (
                 <GuidanceComposer
+                  key={selectedId}
+                  workspaceId={workspace?.id ?? ''}
                   conversationId={selectedId}
                   customer={customer}
                   onScreen={onScreen}
                   dir={dir as 'ltr' | 'rtl'}
                   answeringRequestId={guidanceRequestId}
-                  onClearAnsweringRequest={() => setGuidanceRequestId(null)}
+                  // Only the question that was answered: another one may be chosen by then.
+                  onClearAnsweringRequest={() => setGuidanceRequestId((id) => (id === guidanceRequestId ? null : id))}
                   onChanged={() => setGuidanceRefresh((n) => n + 1)}
                 />
               ) : (
@@ -2847,9 +2966,9 @@ export default function InboxPage() {
                       : <FileText className="w-4 h-4" />}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-[12px] font-medium text-foreground truncate">{att.fileName}</div>
+                    <div dir="auto" className="text-[12px] font-medium text-foreground truncate">{att.fileName}</div>
                     <div className="text-[10px] text-muted-foreground flex items-center gap-1.5">
-                      <span>{humanSize(att.sizeBytes)}</span>
+                      <span>{humanSize(att.sizeBytes, locale)}</span>
                       <span className="opacity-40">•</span>
                       <span className={cn(
                         att.status === 'error' ? 'text-destructive' :
@@ -2977,7 +3096,7 @@ export default function InboxPage() {
                     data-inbox="send"
                     className="h-9 gap-1.5 px-2.5 rounded-none transition-transform active:scale-95"
                   >
-                    {sendMessage.isPending || reopening
+                    {sending || reopening
                       ? <Loader2 className="w-4 h-4 animate-spin" />
                       : <Send className="w-4 h-4 rtl:-scale-x-100" />}
                     <span className="hidden md:inline text-[11px] font-medium max-w-[9rem] truncate">
@@ -2988,7 +3107,7 @@ export default function InboxPage() {
                   <DropdownMenu open={sendMenuOpen} onOpenChange={setSendMenuOpen}>
                     <DropdownMenuTrigger asChild>
                       <Button
-                        disabled={sendMessage.isPending}
+                        disabled={sending}
                         aria-label={t('inbox.sendActions') || 'Send actions'}
                         className="h-9 w-7 px-0 rounded-none border-s border-primary-foreground/20"
                       >
@@ -3014,9 +3133,7 @@ export default function InboxPage() {
                               // Picking an action with a draft ready sends
                               // right away — the operator expects one click,
                               // not "choose, then press Send".
-                              const ready = message.trim().length > 0
-                                || (att.status === 'ready' && !!att.attachmentId);
-                              if (ready && !sendDisabled) void handleSend(a);
+                              if (!sendDisabled) void handleSend(a);
                             }}
 
                             className="gap-2 items-start"
@@ -3056,19 +3173,20 @@ export default function InboxPage() {
       </div>
 
       {/* ═══════ RIGHT: Contact Sidebar ═══════
-          Desktop ≥lg: inline panel (280px)
-          Tablet/mobile: drawer overlay (slides from inline-end), backdrop tap closes */}
-      {selected && !selected.locked_by_retention && (showSidebar || activeCallConversationId === selectedId) && (
+          A column of its own where the thread keeps its room beside it, else
+          a drawer over the thread (from inline-end; a tap beside it closes). */}
+      {selected && !selected.locked_by_retention && showSidebar && (
         <>
-          {/* Mobile/tablet backdrop — only below lg */}
-          <button
-            type="button"
-            aria-label={t('inbox.closePanel') || 'Close panel'}
-            onClick={() => activeCallConversationId === selectedId ? setShowSidebar(true) : setShowSidebar(false)}
-            data-inbox="info-backdrop"
-            className="lg:hidden fixed inset-0 z-40 bg-foreground/30 backdrop-blur-[2px] animate-in fade-in"
-          />
-          {/* Resize divider (desktop only) — real flex column so the whole panel resizes */}
+          {!detailsBeside ? (
+            <button
+              type="button"
+              aria-label={t('inbox.closePanel') || 'Close panel'}
+              onClick={() => setShowSidebar(false)}
+              data-inbox="info-backdrop"
+              className="fixed inset-0 z-40 bg-foreground/30 backdrop-blur-[2px] animate-in fade-in"
+            />
+          ) : (
+          /* Resize divider — real flex column so the whole panel resizes */
           <div
             data-inbox="resize"
             onPointerDown={(event) => {
@@ -3081,32 +3199,30 @@ export default function InboxPage() {
               if (!isResizingSidebar) return;
               const delta = event.clientX - sidebarResizeStartRef.current.pointerX;
               const next = sidebarResizeStartRef.current.width + (dir === 'rtl' ? delta : -delta);
-              setSidebarWidth(Math.min(600, Math.max(240, next)));
+              setSidebarWidth(Math.min(maxDetailsWidth, Math.max(MIN_DETAILS_WIDTH, next)));
             }}
             onPointerUp={(event) => {
               (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
               setIsResizingSidebar(false);
             }}
-            onDoubleClick={() => setSidebarWidth(300)}
+            onDoubleClick={() => setSidebarWidth(Math.min(300, maxDetailsWidth))}
             className={cn(
-              'hidden lg:block shrink-0 w-1.5 cursor-col-resize touch-none select-none z-30 bg-border/40 hover:bg-primary/40 transition-colors',
+              'shrink-0 w-1.5 cursor-col-resize touch-none select-none z-30 bg-border/40 hover:bg-primary/40 transition-colors',
               isResizingSidebar && 'bg-primary/60'
             )}
             role="separator"
             aria-orientation="vertical"
           />
+          )}
           <div
             data-inbox="info"
+            data-drawer={!detailsBeside || undefined}
             className={cn(
-              'flex max-w-[88vw] border-s border-border flex-col bg-card shrink-0 overflow-hidden relative',
-              // Mobile/tablet: drawer
-              'fixed top-0 bottom-0 z-50 shadow-elevated lg:shadow-none',
-              dir === 'rtl' ? 'left-0' : 'right-0',
-              // Desktop: inline
-              'lg:static lg:z-auto',
-              !isLgDesktop && 'w-[300px]',
+              'flex border-s border-border flex-col bg-card shrink-0 overflow-hidden',
+              !detailsBeside && 'fixed top-0 bottom-0 z-50 w-[300px] max-w-[88vw] shadow-elevated',
+              !detailsBeside && (dir === 'rtl' ? 'left-0' : 'right-0'),
             )}
-            style={isLgDesktop ? {
+            style={detailsBeside ? {
               width: sidebarWidth,
               minWidth: sidebarWidth,
               maxWidth: sidebarWidth,
@@ -3118,13 +3234,13 @@ export default function InboxPage() {
 
 
           {/* Invitation-first call entry point (replaces legacy queue dock + panel) */}
-          {workspace?.id && selectedId && (
+          {/* An invitation is a card in the website's chat: neither a channel nor the support window shows one. */}
+          {workspace?.id && selectedId && !isBotProvider(selectedChannel) && selectedChannel !== 'platform_support' && (
             <div data-inbox="info-call" className="p-2.5 border-b border-border bg-card/40">
               <SidebarCallCard
                 workspaceId={workspace.id}
                 conversationId={selectedId}
                 contactName={selected?.contacts?.name ?? null}
-                onActiveCallChange={setActiveCallConversationId}
               />
             </div>
           )}
@@ -3149,14 +3265,14 @@ export default function InboxPage() {
                 {tab.label}
               </button>
             ))}
-            {/* Art: the drawer (below 1024px) closes from its own corner too. */}
-            {isArt && !isLgDesktop && (
+            {/* The drawer closes from its own corner too. */}
+            {!detailsBeside && (
               <button
                 type="button"
                 data-inbox="info-close"
                 aria-label={t('inbox.closePanel') || 'Close panel'}
                 title={t('inbox.closePanel') || 'Close panel'}
-                onClick={() => activeCallConversationId === selectedId ? setShowSidebar(true) : setShowSidebar(false)}
+                onClick={() => setShowSidebar(false)}
                 className="mx-1.5 my-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
                 <X className="h-4 w-4" />
@@ -3182,18 +3298,16 @@ export default function InboxPage() {
                         size="lg"
                         ringClassName="ring-2 ring-primary/20"
                       />
-                      <div className={cn(
-                        'absolute -bottom-0.5 -end-0.5 w-3 h-3 rounded-full border-2 border-card',
-                        statusDots[selected.status ?? 'open']
-                      )} />
+                      {presenceMark}
                     </div>
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
+                        dir="auto"
                         onClick={openContactProfile}
                         disabled={!selected?.contact_id || !contactsInPlan || contactLocked}
                         title={t('inbox.openContact') || 'View contact'}
-                        className="block w-full text-start text-[15px] font-bold text-foreground truncate hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default"
+                        className="block w-full text-[15px] font-bold text-foreground truncate hover:text-primary transition-colors disabled:hover:text-foreground disabled:cursor-default"
                       >
                         {contactDisplayName(selected.contacts, selected?.contact_id ?? selectedId, t, selected?.visitor_network?.geo, locale)}
                       </button>
@@ -3214,6 +3328,7 @@ export default function InboxPage() {
                         className="h-8 flex-1 px-2 text-[11.5px] font-semibold"
                         onClick={async () => {
                           if (!workspace?.id || !selectedId) return;
+                          movedByMe(selectedId);
                           try {
                             await conversationsApi.unmarkSpam({ workspace_id: workspace.id, conversation_id: selectedId });
                             toast({ title: t('inbox.removedFromSpam') || 'Removed from spam' });
@@ -3233,6 +3348,7 @@ export default function InboxPage() {
                         className="h-8 flex-1 px-2 text-[11.5px] font-semibold text-muted-foreground hover:text-warning hover:border-warning/40"
                         onClick={async () => {
                           if (!workspace?.id || !selectedId) return;
+                          movedByMe(selectedId);
                           try {
                             await conversationsApi.markSpam({ workspace_id: workspace.id, conversation_id: selectedId });
                             toast({
@@ -3267,7 +3383,7 @@ export default function InboxPage() {
                         variant="outline"
                         data-inbox="resolve"
                         className="h-8 flex-1 px-2 text-[11.5px] font-semibold bg-success/10 border-success/20 text-success hover:bg-success/20"
-                        onClick={() => workspace?.id && updateConv.mutate({ id: selectedId, workspace_id: workspace.id, status: 'resolved' })}
+                        onClick={() => changeConversation({ id: selectedId, status: 'resolved' })}
                       >
                         <CheckCircle2 className={cn('w-3.5 h-3.5', dir === 'rtl' ? 'ml-1' : 'mr-1')} />
                         {t('inbox.resolve') || 'Resolve'}
@@ -3294,9 +3410,8 @@ export default function InboxPage() {
                             ? (t('inbox.awaitingReplyActiveHint') || 'Waiting for the customer. Returns to Active automatically when they reply.')
                             : (t('inbox.markAwaitingReplyHint') || 'Park this thread until the customer replies.')
                         }
-                        onClick={() => workspace?.id && selectedId && updateConv.mutate({
+                        onClick={() => changeConversation({
                           id: selectedId,
-                          workspace_id: workspace.id,
                           status: selected.status === 'pending' ? 'open' : 'pending',
                         })}
                       >
@@ -3312,20 +3427,29 @@ export default function InboxPage() {
 
                 {/* Contact Details (Art leaves the card out when there is no email:
                     its rows join the profile card, inbox.css). */}
-                {(!isArt || !!selected.contacts?.email) && (
+                {(!isArt || !!(selected.contacts?.email || typedEmail || typedPhone)) && (
                 <div data-inbox-fact="email" className="rounded-xl border border-border/50 bg-card/60 divide-y divide-border/20">
                   {selected.contacts?.email && (
                     <div className="flex items-center gap-2.5 px-3 py-2.5 group/row hover:bg-secondary/20">
                       <Mail className="w-4 h-4 text-primary shrink-0" />
                       <span data-latin-digits="" className="text-[12.5px] text-foreground truncate flex-1 font-medium" dir="ltr">{selected.contacts.email}</span>
                       <button
-                        onClick={() => { navigator.clipboard.writeText(selected.contacts?.email || ''); toast({ title: t('inbox.copiedShort') || 'Copied!' }); }}
+                        onClick={() => { void copyWithToast(selected.contacts?.email || '', t('inbox.copiedShort'), t('common.copyFailed')); }}
                         className="opacity-0 group-hover/row:opacity-100 text-muted-foreground hover:text-foreground"
                       >
                         <Copy className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   )}
+                  {([[Mail, 'contacts.emailUnconfirmed', typedEmail], [Phone, 'contacts.phoneUnconfirmed', typedPhone]] as const).map(([Icon, label, value]) => value && (
+                    <div key={label} data-inbox="typed-row" className="flex items-center gap-2.5 px-3 py-2.5">
+                      <Icon className="w-4 h-4 text-muted-foreground shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11px] text-muted-foreground">{t(label)}</div>
+                        <div data-latin-digits="" dir="ltr" className="truncate text-[12.5px] font-medium text-foreground rtl:text-right">{value}</div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
                 )}
 
@@ -3356,12 +3480,12 @@ export default function InboxPage() {
                   <div className="grid grid-cols-2 gap-1.5">
                     <div className="bg-secondary/30 rounded-lg py-2 px-2 text-center border border-border/20">
                       {/* The messages loaded; "+" while earlier ones are not. */}
-                      <div className="text-lg font-extrabold text-foreground tabular-nums">{rawMessages?.length || 0}{threadHasOlder ? '+' : ''}</div>
+                      <div className="text-lg font-extrabold text-foreground tabular-nums">{rawMessages ? `${rawMessages.length}${threadHasOlder ? '+' : ''}` : '—'}</div>
                       <div className="text-[11px] text-muted-foreground">{t('inbox.messages') || 'Messages'}</div>
                     </div>
                     <div className="bg-secondary/30 rounded-lg py-2 px-2 text-center border border-border/20">
                       <div className="text-[13px] font-extrabold text-foreground">{selected.created_at ? timeAgo(selected.created_at) : '—'}</div>
-                      <div className="text-[11px] text-muted-foreground">{t('inbox.duration') || 'Duration'}</div>
+                      <div className="text-[11px] text-muted-foreground">{t('inbox.started')}</div>
                     </div>
                   </div>
                 </div>
@@ -3371,7 +3495,7 @@ export default function InboxPage() {
                   <div className="flex flex-wrap gap-1.5">
                     {selected.tags.map((tag: string) => (
                       <span key={tag} data-latin-digits="" className="text-xs px-2 py-1 rounded-lg bg-secondary/40 text-muted-foreground border border-border/40 font-medium">
-                        <Hash className="w-3 h-3 inline text-primary/50" />{tag}
+                        <Hash className="w-3 h-3 inline text-primary/50" />{tagLabel(tag, t)}
                       </span>
                     ))}
                   </div>
@@ -3380,6 +3504,7 @@ export default function InboxPage() {
                 {/* vNext — private operator guidance while the AI is handling this. */}
                 {selectedId && (
                   <AiGuidancePanel
+                    key={`guidance-${selectedId}`}
                     conversationId={selectedId}
                     aiManaged={aiManagedConversation}
                     dir={dir as 'ltr' | 'rtl'}
@@ -3393,6 +3518,7 @@ export default function InboxPage() {
 
                 {/* Phase 3 — Editable action panel */}
                 <ConversationActionPanel
+                  key={`actions-${selectedId}`}
                   conversationId={selectedId!}
                   workspaceId={workspace?.id ?? ''}
                   status={selected.status ?? 'open'}
@@ -3404,13 +3530,8 @@ export default function InboxPage() {
                   viewerRole={wsRole ?? null}
                   locale={locale}
                   tags={selected.tags ?? []}
-                  onMutate={(vars) =>
-                    workspace?.id && updateConv.mutate({
-                      id: selectedId!,
-                      workspace_id: workspace.id,
-                      ...vars,
-                    })
-                  }
+                  onMutate={(vars) => changeConversation({ id: selectedId!, ...vars })}
+                  onAssign={() => movedByMe(selectedId!)}
                   isPending={updateConv.isPending}
                   t={t}
                   dir={dir}
@@ -3426,6 +3547,7 @@ export default function InboxPage() {
 
             {sidebarTab === 'activity' && selectedId && workspace?.id && (
               <ConversationActivityPanel
+                key={selectedId}
                 conversationId={selectedId}
                 workspaceId={workspace.id}
                 currentUserId={user?.id ?? null}

@@ -31,8 +31,9 @@ public sealed partial class WebyarApi
 
     // Workspaces
 
+    /// <summary>The operator's workspaces; empty only when the server says they are in none (what this PC keeps goes by it).</summary>
     public async Task<IReadOnlyList<Workspace>> WorkspacesAsync(CancellationToken ct = default) =>
-        (await _client.GetAsync<WorkspacesResponse>("/api/workspaces", ct: ct).ConfigureAwait(false))?.Workspaces ?? [];
+        (await _client.GetAsync<WorkspacesResponse>("/api/workspaces", ct: ct).ConfigureAwait(false))?.Workspaces ?? throw new ApiException(ApiFailure.Decoding);
 
     // Conversations
 
@@ -195,6 +196,10 @@ public sealed partial class WebyarApi
     public Task<RealtimeSubscribe> RealtimePresenceSubscribeAsync(string workspaceId, CancellationToken ct = default) =>
         _client.PostAsync<RealtimeSubscribe>("/api/realtime/operator-presence-subscribe", new Dictionary<string, object?> { ["workspace_id"] = workspaceId }, ct);
 
+    /// <summary>Token for the operator's own channel, `ws:&lt;workspace&gt;:user:&lt;me&gt;`: team chat and platform support.</summary>
+    public Task<RealtimeSubscribe> RealtimeUserSubscribeAsync(string workspaceId, CancellationToken ct = default) =>
+        _client.PostAsync<RealtimeSubscribe>("/api/realtime/operator-user-subscribe", new Dictionary<string, object?> { ["workspace_id"] = workspaceId }, ct);
+
     public Task<Account> AccountAsync(CancellationToken ct = default) =>
         _client.GetAsync<Account>("/api/account/me", ct: ct);
 
@@ -293,14 +298,18 @@ public sealed partial class WebyarApi
     /// Hands a live call to another operator or to a department. The call stays
     /// up: the new operator joins the same room, and the one handing it on
     /// leaves without ending it. The reason goes only when there is one.
+    /// Returns the room identity the colleague will join under (operators join
+    /// as an opaque <c>operator:&lt;reference&gt;</c>, which the server names), or
+    /// null when it names none: nobody picked yet, or a server from before that.
     /// </summary>
-    public Task TransferCallAsync(string workspaceId, string callId, string? toAgentId, string? toDepartmentId, string? reason, CancellationToken ct = default)
+    public async Task<string?> TransferCallAsync(string workspaceId, string callId, string? toAgentId, string? toDepartmentId, string? reason, CancellationToken ct = default)
     {
         var body = new Dictionary<string, object?> { ["workspaceId"] = workspaceId };
         if (!string.IsNullOrEmpty(toAgentId)) body["to_agent_id"] = toAgentId;
         if (!string.IsNullOrEmpty(toDepartmentId)) body["to_department_id"] = toDepartmentId;
         if (!string.IsNullOrWhiteSpace(reason)) body["reason"] = reason.Trim();
-        return _client.SendAsync(HttpMethod.Post, $"/api/call-center/calls/{Uri.EscapeDataString(callId)}/transfer", body, [Q("workspaceId", workspaceId)], ct);
+        var result = await _client.SendAsync<CallTransferResult?>(HttpMethod.Post, $"/api/call-center/calls/{Uri.EscapeDataString(callId)}/transfer", [Q("workspaceId", workspaceId)], body, ct).ConfigureAwait(false);
+        return result?.AssignedParticipantIdentity is { Length: > 0 } identity ? identity : null;
     }
 
     public Task<RealtimeSubscribe> RealtimeInboxSubscribeAsync(string workspaceId, CancellationToken ct = default) =>
@@ -327,13 +336,20 @@ public sealed partial class WebyarApi
     /// <summary>
     /// The AI tells the visitor what the operator wrote, in the specialist's
     /// voice or its own ("specialist" | "assistant") — the iOS say-now.
+    /// One dictation keeps one <paramref name="clientMessageId"/> (8 to 64
+    /// characters) however often it is sent: the server answers a repeated one
+    /// with the message it already delivered. A conversation the AI no longer
+    /// holds is a 409, <see cref="ApiException.IsNotAiManaged"/>.
     /// </summary>
-    public Task AiSayNowAsync(string conversationId, string body, string attribution, string? locale = null, CancellationToken ct = default)
+    public Task AiSayNowAsync(string conversationId, string body, string attribution, string clientMessageId, string? locale = null, CancellationToken ct = default)
     {
-        var payload = new Dictionary<string, object?> { ["body"] = body, ["attribution"] = attribution };
+        var payload = new Dictionary<string, object?> { ["body"] = body, ["attribution"] = attribution, ["client_message_id"] = clientMessageId };
         if (!string.IsNullOrEmpty(locale)) payload["locale"] = locale;
-        return _client.SendAsync(HttpMethod.Post, $"/api/ai-agent/conversations/{Uri.EscapeDataString(conversationId)}/ai-say-now", payload, ct: ct);
+        return _client.SendAsync(HttpMethod.Post, $"/api/ai-agent/conversations/{Uri.EscapeDataString(conversationId)}/ai-say-now", payload, ct: ct, timeout: SayNowTimeout);
     }
+
+    /// <summary>The server answers when the AI has written the message, and may try a second model first: 40 s and more.</summary>
+    private static readonly TimeSpan SayNowTimeout = TimeSpan.FromSeconds(90);
 
     // People and notes
 
@@ -420,7 +436,7 @@ public sealed partial class WebyarApi
         }, ct).ConfigureAwait(false);
         if (string.IsNullOrEmpty(reserve?.AttachmentId)) throw new ApiException(ApiFailure.Decoding);
         await _client.SendAsync(HttpMethod.Post, $"/api/conversation-attachments/{Uri.EscapeDataString(reserve.AttachmentId)}/upload",
-            new Dictionary<string, object?> { ["workspace_id"] = workspaceId, ["data"] = Convert.ToBase64String(data) }, ct: ct).ConfigureAwait(false);
+            new Dictionary<string, object?> { ["workspace_id"] = workspaceId, ["data"] = Convert.ToBase64String(data) }, ct: ct, timeout: ApiClient.TransferTimeout).ConfigureAwait(false);
         return reserve.AttachmentId;
     }
 
@@ -550,17 +566,23 @@ public sealed partial class WebyarApi
     public Task SetEmailStarredAsync(string workspaceId, string threadId, bool starred, CancellationToken ct = default) =>
         _client.SendAsync(HttpMethod.Post, $"/api/email-inbox/{Uri.EscapeDataString(workspaceId)}/threads/{Uri.EscapeDataString(threadId)}/star", new Dictionary<string, object?> { ["starred"] = starred }, ct: ct);
 
-    public Task SendEmailAsync(string workspaceId, string? threadId, IReadOnlyList<string> to, string subject, string body, CancellationToken ct = default) =>
+    /// <summary>One mail keeps one <paramref name="clientRequestId"/> however often it is sent, so a retry after a lost answer does not reach the customer twice.</summary>
+    public Task SendEmailAsync(string workspaceId, string? threadId, IReadOnlyList<string> to, string subject, string body, string clientRequestId, CancellationToken ct = default) =>
         _client.SendAsync(HttpMethod.Post, $"/api/email-inbox/{Uri.EscapeDataString(workspaceId)}/send", new Dictionary<string, object?>
         {
             ["thread_id"] = threadId,
             ["to"] = to,
             ["subject"] = subject,
             ["text_body"] = body,
-        }, ct: ct);
+            ["client_request_id"] = clientRequestId,
+        }, ct: ct, timeout: SendEmailTimeout);
 
-    public async Task<GmailConnection?> GmailConnectionAsync(string workspaceId, CancellationToken ct = default) =>
-        (await _client.GetAsync<GmailConnectionResponse>("/api/plugins/gmail/connection", [Q("workspace_id", workspaceId)], ct).ConfigureAwait(false))?.Connection;
+    /// <summary>The mail provider is asked while the request waits, up to 20 s each time and more than once for a reply.</summary>
+    private static readonly TimeSpan SendEmailTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>The connected mailboxes; the first is the one the thread list, a thread and a send use when none is named.</summary>
+    public async Task<IReadOnlyList<EmailMailbox>> EmailMailboxesAsync(string workspaceId, CancellationToken ct = default) =>
+        (await _client.GetAsync<EmailMailboxesResponse>($"/api/email-inbox/{Uri.EscapeDataString(workspaceId)}/mailboxes", ct: ct).ConfigureAwait(false))?.Mailboxes ?? [];
 
     // Calls on a conversation
 
@@ -614,7 +636,7 @@ public sealed partial class WebyarApi
     private sealed record CallDepartmentsResponse(IReadOnlyList<CallDepartment>? Departments);
     private sealed record CannedResponsesResponse(IReadOnlyList<CannedResponse>? Items);
     private sealed record EmailThreadsResponse([property: System.Text.Json.Serialization.JsonPropertyName("threads")] IReadOnlyList<EmailThreadSummary>? Threads);
-    private sealed record GmailConnectionResponse([property: System.Text.Json.Serialization.JsonPropertyName("connection")] GmailConnection? Connection);
+    private sealed record EmailMailboxesResponse([property: System.Text.Json.Serialization.JsonPropertyName("mailboxes")] IReadOnlyList<EmailMailbox>? Mailboxes);
     private sealed record InvitationResponse(CallInvitation? Invitation);
     private sealed record SendMessageBody(string ConversationId, string WorkspaceId, string Body, string ClientMessageId, string? AttachmentId, string? ReplyToMessageId);
 }

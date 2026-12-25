@@ -32,7 +32,10 @@ that performs this AND. Two entry points:
   that reads plan flags via the existing RPC layer
   (`check_module_access`, `check_channel_access`,
   `check_workspace_entitlement`) and the runtime layer via
-  `loadEffectiveCallChannels`. Fail-closed on RPC errors.
+  `loadEffectiveCallChannels`. Fail-closed on RPC errors. What
+  could not be read is off and `unreadable` is true: the operator's routes
+  answer that `503 { error: 'entitlement_status_unavailable', retryable: true }`,
+  never `plan_forbidden` (`server/services/calls/planAnswers.ts`).
 
 Output (`EffectiveCallEntitlements`):
 
@@ -92,11 +95,11 @@ the moment a brand-new action is requested.
 | `POST /api/widget/call-queue/:entryId/cancel` | DO NOT GATE | Visitor cleanup. |
 | `POST /api/call-widget/calls/request` | **GATED** | Visitor-initiated new call request. Mapped to `eff.visitor_voice_enabled` / `eff.visitor_video_enabled`. Stable denial: `{ error: "plan_forbidden", capability: "voice" \| "video", upgrade_required: true }`. Runs before any DB insert / provider resolution so no half-created call objects are stranded. |
 | `POST /api/call-widget/callbacks/request` | **GATED** | Visitor-initiated new callback request. Mapped to `eff.callbacks_enabled`. Stable denial: `{ error: "plan_forbidden", capability: "call_callbacks", upgrade_required: true }`. |
-| `POST /api/widget-callbacks/request` | **GATED** | Same surface mounted under the unified widget router. Mapped to `eff.callbacks_enabled` with the same denial shape. |
+| `POST /api/widget-callbacks/request` | **GATED** | Same surface mounted under the unified widget router. Mapped to `eff.callbacks_enabled` with the same denial shape. After it the call center's own switches, platform and workspace (`feature_not_available`, 403), the platform's monthly ceiling (`limit_reached`, 429) and the department (the workspace's, switched on, taking callbacks) apply as on the call widget's route. |
 | `GET /api/widget-callbacks/status` | DO NOT GATE | Visitor read of own existing callback — required for cleanup / cooldown UI after a downgrade. |
 | `GET / PATCH /api/callbacks/:workspaceId(/...)` | DO NOT GATE | List + status patch (includes 'cancelled' / 'completed') — cleanup. |
 | `POST /api/call-center/callbacks/:id/{assign,complete,cancel}` | DO NOT GATE | All three operate on existing callback rows — cleanup / finalize. |
-| `POST /api/calls/create` | **GATED** (Phase: Operator Call Route Split + Selective Gating) | Pure new-action boundary. Mixed by `call_type`; split branch-by-branch via the canonical composer — `audio` → `eff.voice_enabled` (`capability: voice_video.voice`), `video` → `eff.video_enabled` (`capability: voice_video.video`). Composer runs before `resolveEffectiveCallProvider` and the `call_sessions` insert, so no half-created sessions are stranded. Stable denial: `{ error: "plan_forbidden", capability, upgrade_required: true }` (403). |
+| `POST /api/calls/create` | **GATED** (Phase: Operator Call Route Split + Selective Gating) | Pure new-action boundary. A chat's call only (`context_type: conversation` with its `context_id`): one between members is `POST /api/team-calls`. Mixed by `call_type`; split branch-by-branch via the canonical composer — `audio` → `eff.voice_enabled` (`capability: voice_video.voice`), `video` → `eff.video_enabled` (`capability: voice_video.video`). Composer runs before `resolveEffectiveCallProvider` and the `call_sessions` insert, so no half-created sessions are stranded. Stable denial: `{ error: "plan_forbidden", capability, upgrade_required: true }` (403). |
 | `POST /api/calls/:id/{accept,reject,hangup,end,token}` and `GET /api/calls/:id/state` | DO NOT GATE | Cleanup / lifecycle / read — must always remain reachable so in-flight calls can be drained after a plan downgrade. (A colleague call's row answers 404 on every `/api/calls/:id/*` route: it has its own.) |
 | `POST /api/team-calls` | **GATED** (2026-11-01, colleague calls) | Pure new-action boundary: `team_calls` (feature) ∧ the composer's `voice_enabled` (audio) / `video_enabled` (video), then `max_concurrent_calls` and `max_call_minutes_per_month` read as `POST /api/calls/create` reads them, all before the provider and the `call_sessions` insert. Denials: `{ error: "upgrade_required", feature: "team_calls" }` (403, with `capability: voice_video.voice\|voice_video.video` and `reason: plan\|runtime` when the composer said no), `{ error: "limit_reached", limit }` (422). docs/operations/TEAM_CALLS.md. |
 | `GET /api/team-calls/:id`, `POST /api/team-calls/:id/{accept,decline,cancel,hangup,token}` | DO NOT GATE | Continuity: an answered or ringing colleague call is never cut by a plan change. |
@@ -106,6 +109,29 @@ the moment a brand-new action is requested.
 | `widgetCallInvitations.ts` `POST /:id/{join,decline,end}` | ALREADY GUARDED | Already consults `loadCallControlPlane` + `loadWorkspaceCallOverrides` per channel. |
 | `callAvailability.ts`, `callCenter` settings/presence/departments | DO NOT GATE | Visibility/configuration surfaces — denial would block the very screens needed to manage a downgrade. |
 | `adminCalls.ts`, `callCenter` `/admin/*` | DO NOT GATE | Platform-admin only; already role-protected. |
+
+### The role, before the plan
+
+The gates above say what the workspace may do; which of its people may do it
+is asked first, and only then the plan:
+
+1. an active member (not suspended, seat not paused), or a platform admin;
+2. a role that works with calls: a chat's call and its invitations are the
+   Inbox's (`authorizeInboxAccess`), a call-centre call and the callbacks the
+   call-centre operators' (`OPERATOR_ROLES`);
+3. the role's own permission for the action (`role_permissions`: the
+   workspace's row, else the platform's, else the role's default in
+   `shared/callPermissions.ts`): start a voice or a video call
+   (`/api/calls/create`, `/api/call-invitations`), record (start and stop on
+   both routers), transfer (`/transfer`, and `/assign` to a colleague; taking
+   a call oneself is not a transfer). `{ error: "call_permission_denied",
+   permission }` (403), or `call_permissions_unavailable` (503) when it could
+   not be read.
+
+The owner and admins always may. Without a row an agent, a support agent and
+a team lead start, record and transfer calls, a sales agent starts and records
+them, a viewer does neither. The other four keys only decide who the visitor
+queue may offer a call to.
 
 ### Why the deferred routes stay deferred
 
@@ -544,16 +570,18 @@ blockers).
 - Never written by `endSession` / `room_finished` / hangup paths — a call that never connected stays non-billable, by design.
 - Trigger `tg_call_sessions_bill_minutes` remains the sole monthly-usage writer.
 
-**Enforcement boundaries (only these two):**
+**Enforcement boundaries (every route that starts a new call):**
 - `POST /api/calls/create` (operator) — `checkPlanMonthlyMinutesCeiling` after concurrency check, before provider/DB insert.
+- `POST /api/call-invitations` (operator, since 2026-12) — same helper, after the concurrency check: it is how every app and the panel start a chat call, so an invitation is a new call.
+- `POST /api/team-calls` (colleague calls) — same helper, answered as `422 limit_reached` (docs/operations/TEAM_CALLS.md).
 - `POST /api/widget/calls/request` (visitor) — same helper, same ordering relative to the widget knob + plan concurrency.
-- No other route gained a minutes gate. Queue/invite/accept paths are intentionally out of scope (continuity over deny-mid-flight).
+- The rest keep going (continuity over deny-mid-flight): queue and accept paths, a new invite to a call in progress, and the visitor's join of an invitation already sent (it lives ten minutes at most), so a call can pass the cap only by those already under way.
 
 **Denial contract:**
 ```
 HTTP 429 { error: 'plan_limit_reached', capability: 'max_call_minutes_per_month', limit, used, plan, upgrade_required: true }
 HTTP 403 { error: 'plan_forbidden',     capability: 'max_call_minutes_per_month', plan, upgrade_required: true }
-HTTP 403 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', ... }   // fail-closed
+HTTP 503 { error: 'usage_unavailable',  capability: 'max_call_minutes_per_month', ... }   // fail-closed: the plan or the count could not be read
 ```
 
 **Near-threshold behavior:** gate is `used >= limit` at create time. In-flight calls that settle after their own create-gate may push the total slightly past the cap; the next create attempt is then denied. No mid-call termination.

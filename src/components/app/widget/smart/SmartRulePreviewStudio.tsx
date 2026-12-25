@@ -43,6 +43,8 @@ export interface SmartRulePreviewStudioProps {
   brandName: string;
   /** The team visitors see (previewTeam.ts): the launcher's agent face and the stack, as the Appearance preview's. */
   teamMembers?: WidgetLivePreviewProps['teamMembers'];
+  /** The platform's credit as visitors see it (null: none), as the Appearance preview's. */
+  poweredBy?: WidgetLivePreviewProps['poweredBy'];
   locale: string;
   locales: string[];
   localeLabels: Record<string, string>;
@@ -59,7 +61,7 @@ const TIMELINE: SmartPreviewPhase[] = [
 ];
 
 export function SmartRulePreviewStudio({
-  draft, settings, brandName, teamMembers, locale, locales, localeLabels, kbArticles, kbCategories,
+  draft, settings, brandName, teamMembers, poweredBy, locale, locales, localeLabels, kbArticles, kbCategories,
 }: SmartRulePreviewStudioProps) {
   const { t, dir } = useTranslation();
 
@@ -249,10 +251,10 @@ export function SmartRulePreviewStudio({
   const explain = (r: SmartReason) => {
     const detail = r.detail || {};
     const label = t(`widgetPage.smart.studio.reason.${r.code}` as TranslationKey);
-    if (r.code === 'WAITING_FOR_DELAY' && detail.requiredMs != null) {
+    if ((r.code === 'WAITING_FOR_DELAY' || r.code === 'WAITING_FOR_INACTIVITY') && detail.required != null) {
       return `${label} — ${t('widgetPage.smart.studio.detail.elapsedOf', {
-        elapsed: Math.round(Number(detail.elapsedMs ?? elapsedMs) / 1000),
-        required: Math.round(Number(detail.requiredMs) / 1000),
+        elapsed: detail.elapsed ?? 0,
+        required: detail.required,
       })}`;
     }
     if (r.code === 'SCROLL_NOT_REACHED' && detail.required != null) {
@@ -260,6 +262,10 @@ export function SmartRulePreviewStudio({
         current: Math.round(Number(detail.current ?? scrollPercent)),
         required: Math.round(Number(detail.required)),
       })}`;
+    }
+    // Hours since it was last shown (a cooldown), or how often it was shown.
+    if (r.code === 'FREQUENCY_LIMITED' && detail.elapsed != null) {
+      return `${label} — ${t('widgetPage.smart.studio.detail.hoursOf', { elapsed: detail.elapsed, cap: detail.cap })}`;
     }
     if (r.code === 'FREQUENCY_LIMITED' && detail.cap != null) {
       return `${label} — ${t('widgetPage.smart.studio.detail.shownOf', {
@@ -510,6 +516,7 @@ export function SmartRulePreviewStudio({
             settings={previewSettings}
             workspaceName={brandName}
             platformName={brandName}
+            poweredBy={poweredBy}
             teamMembers={teamMembers}
             view={mode === 'chat_message' ? 'chat' : 'home'}
             kbArticles={kbArticles}

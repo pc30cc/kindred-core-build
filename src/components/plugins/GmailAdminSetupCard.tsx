@@ -13,6 +13,7 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { ReadPending } from '@/components/common/ReadPending';
 import { useTranslation } from '@/i18n';
 import { adminPluginsApi } from '@/lib/plugins-api';
 
@@ -40,10 +41,11 @@ function EnvRow({ label, hint, ok }: { label: string; hint: string; ok: boolean 
 
 export function GmailAdminSetupCard() {
   const { t } = useTranslation();
-  const { data, isLoading } = useQuery({
+  const status = useQuery({
     queryKey: ['admin', 'plugins', 'gmail', 'env-status'],
     queryFn: () => adminPluginsApi.gmailEnvStatus(),
   });
+  const { data } = status;
 
   return (
     <Card className="space-y-1 p-4">
@@ -52,47 +54,52 @@ export function GmailAdminSetupCard() {
         <p className="mt-1 text-xs text-muted-foreground">{t('plugins.admin.gmailSetup.intro')}</p>
       </div>
 
-      {isLoading ? (
-        <div className="space-y-2 pt-3">
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-10 w-full" />
-        </div>
+      {!data ? (
+        <ReadPending
+          query={status}
+          skeleton={(
+            <div className="space-y-2 pt-3">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          )}
+        />
       ) : (
         <>
           <div className="pt-2">
             <EnvRow
               label={t('plugins.admin.gmailSetup.googleOAuthClient.label')}
               hint={t('plugins.admin.gmailSetup.googleOAuthClient.hint')}
-              ok={!!data?.googleOAuthClientConfigured}
+              ok={data.googleOAuthClientConfigured}
             />
             <EnvRow
               label={t('plugins.admin.gmailSetup.gmailRedirectUri.label')}
               hint={t('plugins.admin.gmailSetup.gmailRedirectUri.hint')}
-              ok={!!data?.gmailRedirectUriConfigured}
+              ok={data.gmailRedirectUriConfigured}
             />
             <EnvRow
               label={t('plugins.admin.gmailSetup.pubsubTopic.label')}
               hint={t('plugins.admin.gmailSetup.pubsubTopic.hint')}
-              ok={!!data?.pubsubTopicConfigured}
+              ok={data.pubsubTopicConfigured}
             />
             <EnvRow
               label={t('plugins.admin.gmailSetup.pubsubPushAudience.label')}
               hint={t('plugins.admin.gmailSetup.pubsubPushAudience.hint')}
-              ok={!!data?.pubsubPushAudienceConfigured}
+              ok={data.pubsubPushAudienceConfigured}
             />
             <EnvRow
               label={t('plugins.admin.gmailSetup.pubsubPushServiceAccount.label')}
               hint={t('plugins.admin.gmailSetup.pubsubPushServiceAccount.hint')}
-              ok={!!data?.pubsubPushServiceAccountConfigured}
+              ok={data.pubsubPushServiceAccountConfigured}
             />
           </div>
 
           <div className="border-t border-border pt-3 text-xs">
-            <p className={data?.fullyConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-              {data?.fullyConfigured
+            <p className={data.fullyConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+              {data.fullyConfigured
                 ? t('plugins.admin.gmailSetup.allConfigured')
                 : t('plugins.admin.gmailSetup.someMissing')}
             </p>

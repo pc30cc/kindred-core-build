@@ -8,24 +8,23 @@
  * Strategy:
  *  - Normalize message (lower, strip diacritics for fa/ar where safe).
  *  - Score each enabled topic via:
- *      keyword hits (token-boundary aware for latin, substring for fa/tr)
+ *      keyword hits (words of the message, with their endings in fa/tr)
  *      example phrase contains
- *  - Confidence = clamp((kw_score * 0.65) + (example_score * 0.35), 0, 1)
- *  - Return topics whose confidence >= topic.confidence_threshold,
- *    sorted by confidence desc.
+ *  - One sign (a keyword, or an example written as it stands) is worth the
+ *    default threshold, 0.65: the plainest question about a topic finds it.
+ *    Two are worth 0.85, three 1; a threshold above the default asks for more.
+ *  - Two topics need two signs (half a keyword's worth each), because more
+ *    hangs on them: one that declines, and `human-request`.
+ *  - Return topics whose confidence >= topic.confidence_threshold; a topic
+ *    that only labels comes after the others.
  */
-import type { TopicRecord, DetectedTopic, DetectionResult } from './types.js';
-
-function detectScript(text: string): 'fa' | 'tr' | 'en' | 'other' {
-  if (/[\u0600-\u06FF]/.test(text)) return 'fa';
-  if (/[çğıöşüÇĞİÖŞÜ]/.test(text)) return 'tr';
-  if (/[a-zA-Z]/.test(text)) return 'en';
-  return 'other';
-}
+import { detectInputLanguage } from '../language.js';
+import { lowerCaseText } from '../../../lib/lowerCase.js';
+import type { TopicAction, TopicRecord, DetectedTopic, DetectionResult } from './types.js';
 
 function normalize(text: string): string {
-  return (text || '')
-    .toLowerCase()
+  return lowerCaseText(text)
+    .normalize('NFC')
     .replace(/\u200c/g, ' ') // Persian ZWNJ -> space
     .replace(/[\u064B-\u0652]/g, '') // Arabic diacritics
     .replace(/ي/g, 'ی')
@@ -34,18 +33,43 @@ function normalize(text: string): string {
     .trim();
 }
 
+/** One word of plain Latin letters. */
 function isLatinToken(s: string): boolean {
-  return /^[a-z0-9'’\-]+$/i.test(s);
+  return /^[a-z0-9'’-]+$/i.test(s);
 }
 
+/**
+ * What a Persian word may carry and still be that word: a plural, a
+ * possessive, "is", or the object marker, written onto it ("قیمتهاتون",
+ * "مشکلاتم", "خرابه", "قیمتو"). "جنگل" is not "جنگ" with an ending.
+ */
+const PERSIAN_ENDING = '(?:ها|ات|ا)?(?:یی|ی?(?:مون|تون|شون|مان|تان|شان|م|ت|ش)|ی)?(?:ه|و|رو|را)?';
+
+/**
+ * Whether a keyword is in the message as a word of it, not as letters inside
+ * another word:
+ *   - a plain Latin word stands alone, or goes on with a Turkish ı or ü
+ *     ("planı"); a letter of another script begins a new word ("demoمیخوام");
+ *   - a Latin phrase, or a word with Turkish letters, begins a word and stays
+ *     open, because Turkish builds on its words ("ücretleri");
+ *   - a Persian or Arabic word begins a word (an Arabic article may stand
+ *     before it) and carries nothing more than an ending; one of two letters
+ *     carries none ("بده" is "give", not "بد");
+ *   - other scripts, some of which put no space between words, are searched
+ *     as text.
+ */
 function keywordHit(textNorm: string, kwNorm: string): boolean {
   if (!kwNorm) return false;
+  const word = kwNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   if (isLatinToken(kwNorm)) {
-    // word-boundary match for short latin tokens
-    const re = new RegExp(`(^|[^a-z0-9])${kwNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`, 'i');
-    return re.test(textNorm);
+    return new RegExp(`(?<![\\p{Script=Latin}\\d])${word}(?=[ıü]|[^\\p{Script=Latin}\\d]|$)`, 'u').test(textNorm);
   }
-  // Persian/Turkish/multi-word: substring match (already normalized)
+  if (/^\p{Script=Latin}/u.test(kwNorm)) {
+    return new RegExp(`(?<![\\p{Script=Latin}\\d])${word}`, 'u').test(textNorm);
+  }
+  if (/^\p{Script=Arabic}/u.test(kwNorm)) {
+    return new RegExp(`(?<!\\p{L})(?:ال)?${word}${kwNorm.length > 2 ? PERSIAN_ENDING : ''}(?!\\p{L})`, 'u').test(textNorm);
+  }
   return textNorm.includes(kwNorm);
 }
 
@@ -90,20 +114,50 @@ export function exampleHit(textNorm: string, exNorm: string): boolean {
   return shared.length >= 2 && coverage >= 0.6 && contribution >= 0.5;
 }
 
+/** The example as it stands: the message itself, or whole words of it. */
+function exampleAsWritten(textNorm: string, exNorm: string): boolean {
+  if (exNorm.length < 3) return false;
+  const bare = (v: string) => v.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  if (bare(exNorm) && bare(textNorm) === bare(exNorm)) return true;
+  // "how do I…" stands for what follows it.
+  const word = exNorm.replace(/[\s.…]+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return !!word && new RegExp(`(?<![\\p{L}\\p{N}])${word}(?![\\p{L}\\p{N}])`, 'u').test(textNorm);
+}
 
-export function detectTopics(message: string, topics: TopicRecord[]): DetectionResult {
-  const language = detectScript(message);
+const DEFAULT_THRESHOLD = 0.65;
+
+/**
+ * The topics that say something about the turn beyond their name: all but a
+ * label that one plain sign found, which must not decide whether the
+ * knowledge is searched or how the answer is graded.
+ */
+export function topicEvidence<T extends { oneSign?: boolean; action: TopicAction }>(topics: readonly T[]): T[] {
+  return topics.filter((t) => !(t.oneSign && t.action === 'label_only'));
+}
+
+/** Whether the turn is checked for being off-topic: one word of a topic ("card", "plan") is no proof that it is not. */
+export function needsOffTopicCheck(topics: ReadonlyArray<{ oneSign?: boolean }>): boolean {
+  return topics.every((t) => t.oneSign);
+}
+
+/** `allowedLocales`: the languages the workspace answers in, for the message's own (language.ts DetectOptions). */
+export function detectTopics(message: string, topics: TopicRecord[], allowedLocales?: readonly string[]): DetectionResult {
+  const language = detectInputLanguage(message, { allowedLocales });
   const textNorm = normalize(message);
-  const out: DetectedTopic[] = [];
+  const found: Array<{ order: [number, number, number]; topic: DetectedTopic }> = [];
 
   for (const t of topics) {
     if (!t.enabled) continue;
     const matchedKeywords: string[] = [];
     const matchedExamples: string[] = [];
 
+    // A keyword listed twice (one spelling in two languages) is one keyword.
+    const seen = new Set<string>();
     let kwHits = 0;
     for (const kw of t.keywords || []) {
       const kn = normalize(kw);
+      if (seen.has(kn)) continue;
+      seen.add(kn);
       if (keywordHit(textNorm, kn)) {
         kwHits += 1;
         matchedKeywords.push(kw);
@@ -111,28 +165,35 @@ export function detectTopics(message: string, topics: TopicRecord[]): DetectionR
     }
 
     let exHits = 0;
+    let asWritten = false;
     for (const ex of t.examples || []) {
       const en = normalize(ex);
-      if (exampleHit(textNorm, en)) {
+      const whole = exampleAsWritten(textNorm, en);
+      if (whole || exampleHit(textNorm, en)) {
         exHits += 1;
+        asWritten ||= whole;
         matchedExamples.push(ex);
       }
     }
 
     if (kwHits === 0 && exHits === 0) continue;
 
-    const kwScore = Math.min(1, kwHits / 2);     // 1 hit ≈ 0.5, 2+ ≈ 1
-    const exScore = Math.min(1, exHits);         // any phrase hit is strong
-    const confidence = Math.max(0, Math.min(1, kwScore * 0.65 + exScore * 0.35));
+    const threshold = t.confidence_threshold ?? DEFAULT_THRESHOLD;
+    // Two signs: a keyword is half of 0.65, an example 0.35. Two keywords pass
+    // any threshold; one example alone does not ("سلام" is not a request for an
+    // operator because an example begins with it).
+    const strict = Math.min(1, kwHits / 2) * 0.65 + Math.min(1, exHits) * 0.35;
+    const bySigns = strict >= threshold || kwHits >= 2;
+    const signs = Math.min(2, kwHits) + Math.min(1, exHits);
+    const confidence = t.action === 'decline' || t.slug === 'human-request' ? strict
+      : signs === 1 && !kwHits && !asWritten ? strict
+      : [0.65, 0.85, 1][signs - 1];
+    if (!bySigns && confidence < threshold) continue;
 
-    // The configured threshold is authoritative. The only bypass left is a
-    // multi-keyword hit, which is real independent evidence. A single example
-    // hit no longer bypasses the threshold: combined with the containment fix
-    // above, that bypass let "سلام" match a long "…وصل کنید" example and
-    // classify the turn as `human-request`.
-    if (confidence >= (t.confidence_threshold ?? 0.65) || kwHits >= 2) {
-
-      out.push({
+    const labels = t.action === 'label_only';
+    found.push({
+      order: [labels ? 0 : 1, bySigns ? 1 : 0, strict],
+      topic: {
         id: t.id,
         name: t.name,
         slug: t.slug,
@@ -141,11 +202,15 @@ export function detectTopics(message: string, topics: TopicRecord[]): DetectionR
         matchedExamples,
         action: t.action,
         actionJson: t.action_json || {},
-      });
-    }
+        ...(bySigns ? {} : { oneSign: true }),
+      },
+    });
   }
 
-  out.sort((a, b) => b.confidence - a.confidence);
+  // A label after what the message is about ("help, what does it cost?"), and
+  // one plain sign after two: a topic that declines keeps its place.
+  found.sort((a, b) => b.order[0] - a.order[0] || b.order[1] - a.order[1] || b.order[2] - a.order[2]);
+  const out = found.map((f) => f.topic);
 
   const explanation = out.length === 0
     ? 'No topic matched the visitor message above its confidence threshold.'

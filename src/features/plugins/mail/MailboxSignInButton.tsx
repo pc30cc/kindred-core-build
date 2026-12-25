@@ -1,12 +1,16 @@
 /**
  * Sends the browser to Google's or Yahoo's own sign-in page, where a mailbox
  * is connected or connected again. The page it comes back to finishes the
- * connect (useConsentReturn.ts).
+ * connect (useConsentReturn.ts). A mail that was written and not sent lives
+ * in this page only, so the provider's page then opens in a tab beside it.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Loader2, Mail } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useUnsentMail } from '@/hooks/useMailDraft';
+import { useTranslation } from '@/i18n';
 import { startMailboxSignIn } from '@/lib/emailInbox-api';
+import { toast } from '@/lib/toast';
 import { usePluginErrors } from '../pluginErrors';
 import { usePluginNames } from '../pluginNames';
 import { mailPluginOf } from './mailboxes';
@@ -22,6 +26,8 @@ export function MailboxSignInButton({ workspaceId, pluginId, returnTo, size, var
   disabled?: boolean;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
+  const unsent = useUnsentMail(workspaceId);
   const { nameOf } = usePluginNames();
   const { toastError } = usePluginErrors(nameOf(pluginId));
   const [leaving, setLeaving] = useState(false);
@@ -34,11 +40,24 @@ export function MailboxSignInButton({ workspaceId, pluginId, returnTo, size, var
   }, []);
 
   const leave = async () => {
+    // Opened within the click, or the browser blocks it.
+    const tab = unsent ? window.open('', '_blank') : null;
+    if (unsent && !tab) {
+      toast.error(t('emailInbox.newTabBlocked'));
+      return;
+    }
     setLeaving(true);
     try {
       const { url } = await startMailboxSignIn(workspaceId, mailPluginOf(pluginId).mailbox, returnTo);
-      window.location.assign(url);
+      if (tab) {
+        tab.opener = null;
+        tab.location.href = url;
+        setLeaving(false);
+      } else {
+        window.location.assign(url);
+      }
     } catch (error) {
+      tab?.close();
       setLeaving(false);
       toastError(error);
     }

@@ -33,6 +33,7 @@ import {
 } from './crypto.js';
 import {
   ANY_E164_COUNTRY,
+  countryOfE164,
   maskE164,
   normalizeInternationalPhone,
   normalizePhoneToE164,
@@ -93,11 +94,13 @@ export async function getPhoneVerificationState(
   if (error) throw new PhoneVerificationError('phone_verification_unavailable', 500);
   const raw = asRecord(data);
   const method = str(raw.verificationMethod);
+  const phone = str(raw.phone);
   return {
     userId,
-    phone: str(raw.phone),
+    phone,
     phoneMasked: str(raw.phoneMasked),
-    country: str(raw.country),
+    // The number's own; none for a country outside the table.
+    country: countryOfE164(phone),
     verified: raw.verified === true,
     verifiedAt: str(raw.verifiedAt),
     verificationMethod: method === 'sms_otp' || method === 'admin_manual' ? method : null,
@@ -198,6 +201,8 @@ export async function getStatusForActor(
       required: true,
       satisfied: true,
       canVerify: false,
+      phoneSet: state.phone !== null,
+      phoneMasked: state.phoneMasked,
       verifiedAt: state.verifiedAt,
     };
   }

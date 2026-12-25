@@ -250,6 +250,8 @@ describe('the saved details, edited', () => {
     await answer(h, 'ali@example.com');
     click(h.q('[data-prechat-step-skip]'));
     await flush(20);
+    // Core puts the visitor in the composer 100 ms after the details are in.
+    await new Promise((r) => setTimeout(r, 120));
     click(h.q('[data-prechat-edit]'));
     await flush(20);
     expect(box(h)!.getAttribute('data-prechat-step')).toBe('name');
@@ -408,12 +410,13 @@ describe('the chat bar while the details are asked, and on the saved details', (
     expect(bar2(h)).toEqual({ ...STORE, face: 'workspace c4' });
   });
 
-  it('away: the store\'s own tile', async () => {
-    // (A capture: "show only the offline message" shows that message alone, no form.)
+  it('away: no question before the leave-a-message form (it asks for the details itself), on the store\'s own tile', async () => {
     const h = start({ config: { availability: { state: 'offline', offline_mode: 'capture_message' } } });
     await toChat(h);
-    expect(box(h)).not.toBeNull();
-    expect(bar2(h)).toEqual({ face: 'workspace c4', title: 'فروشگاه نیلوفر', status: 'آفلاین · پاسخ همین‌جا' });
+    expect(box(h)).toBeNull();
+    expect(h.q('[data-fb="message"]')).not.toBeNull();
+    expect(h.q('.wy-view-fallback .av.c4')).not.toBeNull();
+    expect(h.q('.wy-view-fallback')!.textContent).toContain('آفلاین · پاسخ همین‌جا');
   });
 
   it('t2 draws no lead in its bar: its view-model has no `prechat`, so the pre-chat repaints nothing there', async () => {
@@ -476,6 +479,19 @@ describe('the phone prefix comes from the edition', () => {
     expect(await phoneOf(null, '٠٩١٢٣٤٥٦٧٨٩')).toMatchObject({ phone: '+989123456789' });
     expect(await phoneOf('iran', '+44 20 7946 0958')).toMatchObject({ phone: '+442079460958' });
     expect(await phoneOf('iran', '0044 20 7946 0958')).toMatchObject({ phone: '+442079460958' });
+  });
+  it('Iran: a number that already begins with 98 gets no second prefix', async () => {
+    expect(await phoneOf('iran', '989123456789')).toMatchObject({ phone: '+989123456789', step: undefined });
+    expect(await phoneOf('iran', '۹۸ ۹۱۲ ۳۴۵ ۶۷۸۹')).toMatchObject({ phone: '+989123456789' });
+    // Ten digits beginning with 98 are a local number.
+    expect(await phoneOf('iran', '9812345678')).toMatchObject({ phone: '+989812345678' });
+  });
+  it('Iran: the leading 0 after the country code is no part of the number', async () => {
+    expect(await phoneOf('iran', '+98 0912 345 6789')).toMatchObject({ phone: '+989123456789' });
+    expect(await phoneOf('iran', '0098 0912 345 6789')).toMatchObject({ phone: '+989123456789' });
+  });
+  it('Iran: a short foreign number after 00 is not taken for ten local digits', async () => {
+    expect(await phoneOf('iran', '00298 123456')).toMatchObject({ phone: '+298123456' });
   });
   it('International: no prefix; too short is refused in place', async () => {
     expect(await phoneOf('international', '+1 (415) 555-0132')).toEqual({ pre: null, phone: '+14155550132', step: undefined });

@@ -4,7 +4,7 @@ import type {
 } from '../types.js';
 import crypto from 'crypto';
 import { minorFromProvider, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { missingSettings, providerFetch, settingText } from './providerHttp.js';
+import { missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 
 /** Local, Stripe-only helpers. Scope: checkout session create, billing portal, test connection. */
 function asStripeRecord(value: unknown): Record<string, unknown> | null {
@@ -213,7 +213,7 @@ export const stripeProvider: BillingProviderHandler = {
       headers,
       body: params.toString(),
     });
-    const data = await res.json();
+    const data = await readProviderJson('Stripe', res, 'create checkout');
     if (!res.ok) throw new Error(readStripeErrorMessage(data) || 'Stripe checkout failed');
     const paymentUrl = readStripeString(data, 'url');
     if (!paymentUrl) throw new Error('Stripe checkout failed');
@@ -379,7 +379,7 @@ export const stripeProvider: BillingProviderHandler = {
     const res = await providerFetch('Stripe', `https://api.stripe.com/v1/subscriptions/${subscriptionId}`, {
       headers: { 'Authorization': `Bearer ${config.secret_key}` },
     });
-    const sub = await res.json();
+    const sub = await readProviderJson('Stripe', res, 'read subscription');
     if (!res.ok) return { active: false, status: 'none' };
     const statusMap: Record<string, SubscriptionStatus['status']> = {
       active: 'active', trialing: 'trialing', past_due: 'past_due',
@@ -436,7 +436,7 @@ export const stripeProvider: BillingProviderHandler = {
       headers: { 'Authorization': `Bearer ${config.secret_key}`, 'Content-Type': 'application/x-www-form-urlencoded' },
       body: params.toString(),
     });
-    const data = await res.json();
+    const data = await readProviderJson('Stripe', res, 'refund payment');
     return { success: res.ok, refundId: readStripeString(data, 'id') };
   },
 
@@ -449,7 +449,7 @@ export const stripeProvider: BillingProviderHandler = {
       headers: { 'Authorization': `Bearer ${config.secret_key}`, 'Content-Type': 'application/x-www-form-urlencoded' },
       body: params.toString(),
     });
-    const data = await res.json();
+    const data = await readProviderJson('Stripe', res, 'open portal');
     if (!res.ok) throw new Error(readStripeErrorMessage(data) || 'Portal session failed');
     const url = readStripeString(data, 'url');
     if (!url) throw new Error('Portal session failed');

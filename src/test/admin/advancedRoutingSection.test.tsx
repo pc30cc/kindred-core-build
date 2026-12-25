@@ -150,7 +150,7 @@ describe('AdvancedRoutingSection', () => {
       await waitFor(() => expect(quietGroup().textContent).toContain('Close quiet conversations automatically'));
       // Every chat channel (owner, 2026-10-26; migration 286), never the App
       // Review account; the Email inbox has no open or closed state.
-      expect(quietGroup().textContent).toContain('Every chat channel: the website widget, Telegram, Bale, WhatsApp, Instagram, X and platform support; never spam, never the App Review account');
+      expect(quietGroup().textContent).toContain('Every chat channel: the website widget, the connected messengers and platform support; never spam, never the App Review account');
       expect(quietGroup().textContent).toContain('the Email inbox has no open or closed state and is not affected');
       expect(quietGroup().textContent).not.toContain('Website widget only');
       expect(quietGroup().textContent).toContain('never the AI');
@@ -183,6 +183,10 @@ describe('AdvancedRoutingSection', () => {
       fireEvent.click(sw);
       await waitFor(() => expect(platformPatches).toEqual([{ id: platform.id, inactivity_close_enabled: false }]));
       await waitFor(() => expect(switchNamed('Close quiet conversations automatically').getAttribute('aria-checked')).toBe('false'));
+      // The rules above it say that they were not read, and are read again.
+      routingReadFails = false;
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await waitFor(() => expect(document.querySelectorAll('[role="switch"]').length).toBeGreaterThan(1));
     });
 
     it('an earlier save refused after a later one succeeded: undone and said, never left showing', async () => {
@@ -252,7 +256,7 @@ describe('AdvancedRoutingSection', () => {
       await mount('fa');
       await waitFor(() => expect(quietGroup().textContent).toContain('بستن خودکار گفتگوهای بی‌پیام'));
       expect(quietGroup().textContent).not.toContain('بی‌پیام ویجت');
-      expect(quietGroup().textContent).toContain('همهٔ کانال‌های گفتگو: ویجت وب‌سایت، تلگرام، بله، واتس‌اپ، اینستاگرام، ایکس و پشتیبانی پلتفرم');
+      expect(quietGroup().textContent).toContain('همهٔ کانال‌های گفتگو: ویجت وب‌سایت، پیام‌رسان‌های متصل و پشتیبانی پلتفرم');
       expect(quietGroup().textContent).toContain('گفتگوهای بی‌پیام');
       expect(quietGroup().textContent).not.toContain('بی‌فعالیت');
     });

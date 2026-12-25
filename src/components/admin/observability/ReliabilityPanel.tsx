@@ -14,6 +14,8 @@ import {
 import { useState } from 'react';
 import { useToast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ReadPending } from '@/components/common/ReadPending';
+import { pollState } from '@/lib/queryRetry';
 
 function fmtPct(v: number | null | undefined, locale: string) {
   if (v == null || !Number.isFinite(v)) return '—';
@@ -76,9 +78,6 @@ export default function ReliabilityPanel() {
             try {
               await triggerReliabilityRollup();
               toast({ title: t('admin.observability.reliability.rollupTriggered' as TranslationKey) });
-              slaQ.refetch();
-              bizQ.refetch();
-              healthQ.refetch();
             } catch (e) {
               toast({
                 title: t('admin.observability.reliability.rollupFailed' as TranslationKey),
@@ -86,6 +85,10 @@ export default function ReliabilityPanel() {
                 variant: 'destructive',
               });
             }
+            // One of the two rollups may have run even when the other failed.
+            slaQ.refetch();
+            bizQ.refetch();
+            healthQ.refetch();
           }}
         >
           {t('admin.observability.reliability.runRollup' as TranslationKey)}
@@ -94,7 +97,7 @@ export default function ReliabilityPanel() {
 
       {/* SLA */}
       <AdminPanel icon={HeartPulse} tone="success" title={<>{t('admin.observability.reliability.platformSla' as TranslationKey)} · {t('admin.observability.ranges.day' as TranslationKey)}</>}>
-          {slaQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
+          {!slaQ.data && <ReadPending query={pollState(slaQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
           {sla && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <Stat label={t('admin.observability.reliability.uptime' as TranslationKey)} value={fmtPct(sla.uptime_pct, locale)} />
@@ -132,7 +135,7 @@ export default function ReliabilityPanel() {
 
       {/* Business metrics */}
       <AdminPanel icon={BarChart3} tone="sky" title={<>{t('admin.observability.reliability.businessKpis' as TranslationKey)} · {t('admin.observability.ranges.day' as TranslationKey)}</>}>
-          {bizQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
+          {!bizQ.data && <ReadPending query={pollState(bizQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
           {biz && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <Stat
@@ -174,7 +177,7 @@ export default function ReliabilityPanel() {
       {/* Workspace Health */}
       <AdminPanel icon={Activity} tone="violet" title={t('admin.observability.reliability.workspaceHealth' as TranslationKey)}>
         <div className="space-y-3">
-          {healthQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
+          {!healthQ.data && <ReadPending query={pollState(healthQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
           {healthQ.data && (
             <>
               <div className="flex items-center gap-2">
@@ -230,7 +233,7 @@ export default function ReliabilityPanel() {
 
       {/* SLOs */}
       <AdminPanel icon={Target} title={t('admin.observability.reliability.slos' as TranslationKey)}>
-          {slosQ.isLoading && <p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>}
+          {!slosQ.data && <ReadPending query={pollState(slosQ)} skeleton={<p className="text-muted-foreground text-sm">{t('admin.common.loading' as TranslationKey)}</p>} />}
           {slosQ.data && (
             <Table className="admin-table-cards">
               <TableHeader>

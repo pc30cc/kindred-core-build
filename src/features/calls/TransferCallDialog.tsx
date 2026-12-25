@@ -19,7 +19,9 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { ReadPending } from '@/components/common/ReadPending';
 import { cn } from '@/lib/utils';
+import { pollState } from '@/lib/queryRetry';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
 import {
@@ -27,7 +29,9 @@ import {
 } from '@/hooks/useCallCenter';
 import { useAuth } from '@/features/auth/AuthContext';
 import type { CallCenterAgentPresence, CallCenterPresenceStatus } from '@/lib/call-center-api';
-import { TONE_DOT, type Tone } from '@/features/calls/callCenterUi';
+import { callLayer } from '@/features/calls/callLayer';
+import { agentLabel } from '@/features/calls/handOver';
+import { PanelSkeleton, TONE_DOT, type Tone } from '@/features/calls/callCenterUi';
 
 /** Presence → the module's shared status vocabulary. */
 const PRESENCE_TONE: Record<CallCenterPresenceStatus | string, Tone> = {
@@ -36,10 +40,6 @@ const PRESENCE_TONE: Record<CallCenterPresenceStatus | string, Tone> = {
   away: 'warning',
   offline: 'neutral',
 };
-
-function agentLabel(p: CallCenterAgentPresence): string {
-  return p.full_name?.trim() || p.email?.trim() || p.user_id.slice(0, 8);
-}
 
 export function TransferCallDialog({
   workspaceId,
@@ -63,8 +63,10 @@ export function TransferCallDialog({
   const [departmentId, setDepartmentId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
 
-  const { data: presenceData } = useCallCenterAgentPresence(open ? workspaceId : undefined);
-  const { data: departmentsData } = useCallCenterDepartments(open ? workspaceId : undefined);
+  const presence = useCallCenterAgentPresence(open ? workspaceId : undefined);
+  const { data: presenceData } = presence;
+  const departmentList = useCallCenterDepartments(open ? workspaceId : undefined);
+  const { data: departmentsData } = departmentList;
   const transfer = useTransferCall(workspaceId);
 
   // Never offer the call back to the operator who is already handling it.
@@ -106,9 +108,10 @@ export function TransferCallDialog({
       setDepartmentId(null);
       setReason('');
     } catch (e: unknown) {
+      const refused = (e as { code?: unknown } | null)?.code === 'call_permission_denied';
       toast({
         title: t('callCenter.transfer.failed'),
-        description: e instanceof Error ? e.message : String(e),
+        description: refused ? t('callCenter.transfer.notAllowed') : e instanceof Error ? e.message : String(e),
         variant: 'destructive',
       });
     }
@@ -134,7 +137,7 @@ export function TransferCallDialog({
           <span className="ms-1.5">{t('callCenter.transfer.button')}</span>
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="sm:max-w-[440px]" container={callLayer()}>
         <DialogHeader>
           <DialogTitle>{t('callCenter.transfer.title')}</DialogTitle>
           <DialogDescription>{t('callCenter.transfer.description')}</DialogDescription>
@@ -147,7 +150,9 @@ export function TransferCallDialog({
           </TabsList>
 
           <TabsContent value="agent" className="mt-3">
-            {agents.length === 0 ? (
+            {!presenceData ? (
+              <ReadPending query={pollState(presence)} skeleton={<PanelSkeleton rows={3} />} />
+            ) : agents.length === 0 ? (
               <p className="text-sm text-muted-foreground py-6 text-center">
                 {t('callCenter.transfer.noAgents')}
               </p>
@@ -167,7 +172,7 @@ export function TransferCallDialog({
                   >
                     <span className={cn('h-2 w-2 shrink-0 rounded-full', TONE_DOT[PRESENCE_TONE[a.status] || 'neutral'])} />
                     <span className="flex-1 min-w-0">
-                      <span className="block text-sm font-medium truncate">{agentLabel(a)}</span>
+                      <span dir="auto" className="block text-sm font-medium truncate">{agentLabel(a)}</span>
                       <span className="block text-[11px] text-muted-foreground">
                         {t(`callCenter.overview.presence.${a.status === 'busy' ? 'onCallBusy' : a.status}` as never)}
                         {a.active_call_count > 0 && ` · ${a.active_call_count}`}
@@ -180,7 +185,9 @@ export function TransferCallDialog({
           </TabsContent>
 
           <TabsContent value="department" className="mt-3">
-            {departments.length === 0 ? (
+            {!departmentsData ? (
+              <ReadPending query={departmentList} skeleton={<PanelSkeleton rows={3} />} />
+            ) : departments.length === 0 ? (
               <p className="text-sm text-muted-foreground py-6 text-center">
                 {t('callCenter.transfer.noDepartments')}
               </p>
@@ -203,7 +210,7 @@ export function TransferCallDialog({
                       style={{ background: d.color || 'hsl(var(--primary))' }}
                     />
                     <span className="flex-1 min-w-0">
-                      <span className="block text-sm font-medium truncate">{d.name}</span>
+                      <span dir="auto" className="block text-sm font-medium truncate">{d.name}</span>
                       {d.description && (
                         <span className="block text-[11px] text-muted-foreground truncate">{d.description}</span>
                       )}

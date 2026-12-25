@@ -21,6 +21,10 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   auth: { userId: 'u-staff', isAdmin: false, role: 'analyst' as string | null },
   nextId: 1,
+  /** Files deleted from storage, `<workspace>:<key>`. */
+  deleted: [] as string[],
+  /** Updates that fail before one goes through. */
+  failUpdates: 0,
 }));
 
 /** Just enough of the supabase-js builder for these routes, over state.tables. */
@@ -63,8 +67,11 @@ function fakeClient() {
         delete: () => { op = 'delete'; return b; },
         maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
         single: async () => ({ data: run()[0] ?? null, error: null }),
-        then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) =>
-          Promise.resolve({ data: run(), error: null }).then(ok, ko),
+        then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) => {
+          const failed = op === 'update' && state.failUpdates > 0;
+          if (failed) state.failUpdates -= 1;
+          return Promise.resolve(failed ? { data: null, error: { message: 'db down' } } : { data: run(), error: null }).then(ok, ko);
+        },
       };
       return b;
     },
@@ -85,6 +92,7 @@ vi.mock('../../../server/services/billing/usageResolvers.js', () => ({
 }));
 vi.mock('../../../server/services/storage/index.js', () => ({
   uploadFile: async () => ({ success: true, provider: 'local' }),
+  deleteFile: async (_config: unknown, workspaceId: string, key: string) => { state.deleted.push(`${workspaceId}:${key}`); return { success: true }; },
   resolveStorageConfig: async () => ({ provider: 'local' }),
   downloadFileRange: async () => ({ success: true, data: Buffer.from('bytes'), status: 200, contentLength: 5 }),
 }));
@@ -123,6 +131,8 @@ const asAgent = () => { state.auth = { userId: 'u-agent', isAdmin: false, role: 
 beforeEach(() => {
   asStaff();
   state.nextId = 1;
+  state.deleted = [];
+  state.failUpdates = 0;
   state.tables = {
     conversations: [{ id: CONV, workspace_id: WS }],
     conversation_attachments: [
@@ -169,15 +179,37 @@ describe('team-chat attachments for staff without an Inbox', () => {
     expect(refused.body.error).toBe('inbox_not_allowed');
   });
 
+  it('an upload is one only once its row says so, and one that is not leaves no file', async () => {
+    const send = () => request(app()).post('/api/conversation-attachments/att-mine/upload')
+      .send({ workspace_id: WS, data: Buffer.from('bytes').toString('base64') });
+    const row = () => state.tables.conversation_attachments.find((r) => r.id === 'att-mine')!;
+    state.failUpdates = 2;
+    const failed = await send();
+    expect(failed.status).toBe(500);
+    expect(failed.body).toEqual({ error: 'Upload failed' });
+    expect(row().status).toBe('uploading');
+    expect(state.deleted).toEqual([`${WS}:${row().storage_path}`]);
+    // The same upload again, and a write that failed only once.
+    state.failUpdates = 1;
+    const sent = await send();
+    expect(sent.status).toBe(200);
+    expect(row()).toMatchObject({ status: 'uploaded', storage_provider: 'local' });
+    expect(state.deleted).toHaveLength(1);
+  });
+
   it('deletes its own team-chat file, but not a conversation\'s', async () => {
     const ok = await request(app()).delete(`/api/conversation-attachments/att-mine?workspace_id=${WS}`);
     expect(ok.status).toBe(200);
     expect(state.tables.conversation_attachments.some((r) => r.id === 'att-mine')).toBe(false);
+    // Its file goes with it, and no other.
+    const deleted = [`${WS}:workspace/${WS}/attachments/chat/2026/10/att-mine-photo.png`];
+    expect(state.deleted).toEqual(deleted);
 
     const refused = await request(app()).delete(`/api/conversation-attachments/att-inbox?workspace_id=${WS}`);
     expect(refused.status).toBe(403);
     expect(refused.body.error).toBe('inbox_not_allowed');
     expect(state.tables.conversation_attachments.some((r) => r.id === 'att-inbox')).toBe(true);
+    expect(state.deleted).toEqual(deleted);
   });
 
   it('keeps a file that was sent with its message', async () => {
@@ -197,7 +229,12 @@ describe('team-chat attachments for staff without an Inbox', () => {
     expect(state.tables.conversation_attachments.some((r) => r.id === 'att-reply-draft')).toBe(false);
   });
 
-  it('still lets only the uploader delete a team-chat file', async () => {
+  it('still lets only the uploader delete a team-chat file, and only while no message carries it', async () => {
+    const sent = await request(app()).delete(`/api/conversation-attachments/att-mine-sent?workspace_id=${WS}`);
+    expect(sent.status).toBe(409);
+    expect(state.tables.conversation_attachments.some((r) => r.id === 'att-mine-sent')).toBe(true);
+    expect(state.deleted).toEqual([]);
+
     const res = await request(app()).delete(`/api/conversation-attachments/att-to-me?workspace_id=${WS}`);
     expect(res.status).toBe(403);
     expect(state.tables.conversation_attachments.some((r) => r.id === 'att-to-me')).toBe(true);

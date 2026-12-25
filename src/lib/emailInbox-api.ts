@@ -7,7 +7,7 @@
  * Every refusal is a PluginApiError, so its words are the plugins' own
  * (src/features/plugins/pluginErrors.ts).
  */
-import { pluginFetch } from '@/lib/plugins-api';
+import { PluginApiError, pluginFetch } from '@/lib/plugins-api';
 
 export interface EmailThreadSummary {
   id: string;
@@ -33,6 +33,8 @@ export interface EmailAttachmentView {
   url: string | null;
   /** Signed-in API path for the file (`/api/email-inbox/...`); Gmail attachments have only this. */
   downloadPath?: string;
+  /** The mail had this file and it could not be stored: `filename` says so, and there is nothing to download. */
+  missing?: boolean;
 }
 
 export interface EmailMessageView {
@@ -40,6 +42,8 @@ export interface EmailMessageView {
   externalMessageId: string;
   direction: 'inbound' | 'outbound';
   fromAddress: string;
+  /** Where the mail asks to be answered (Reply-To); empty or absent when it names nowhere else. */
+  replyToAddresses?: Array<{ email: string }>;
   toAddresses: Array<{ email: string }>;
   ccAddresses: Array<{ email: string }>;
   bccAddresses: Array<{ email: string }>;
@@ -80,15 +84,21 @@ export interface EmailThreadPage {
   /** Gmail mailbox cursor for `/changes`. */
   historyId?: string | null;
   syncing?: boolean;
+  /** False: no mailbox is connected any more, so the list is empty for that reason. */
+  connected?: boolean;
 }
 
-export function listEmailThreads(
+export async function listEmailThreads(
   workspaceId: string,
   opts: { limit?: number; before?: string; pageToken?: string; unread?: boolean; starred?: boolean; q?: string } = {},
   mailbox?: EmailMailbox,
 ) {
   const { pageToken, ...rest } = opts;
-  return pluginFetch<EmailThreadPage>(`/api/email-inbox/${workspaceId}/threads${qs({ ...rest, page_token: pageToken, provider: mailbox })}`);
+  const page = await pluginFetch<EmailThreadPage>(`/api/email-inbox/${workspaceId}/threads${qs({ ...rest, page_token: pageToken, provider: mailbox })}`);
+  // Asked of no one mailbox, the list says it with an empty page, for the
+  // apps; every other request with this error.
+  if (page.connected === false) throw new PluginApiError('email_not_connected', 409);
+  return page;
 }
 
 export function getEmailChanges(workspaceId: string, since: string, mailbox?: EmailMailbox) {

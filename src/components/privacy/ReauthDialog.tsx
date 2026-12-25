@@ -2,7 +2,7 @@
  * Re-auth prompt for high-impact privacy actions.
  * Calls /api/privacy/reauth and returns the issued token to the parent.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from '@/components/ui/dialog';
@@ -13,6 +13,7 @@ import { Loader2, ShieldAlert } from 'lucide-react';
 import { reauthWithPassword } from '@/lib/privacy-api';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation } from '@/i18n';
+import { settingsErrorMessage } from '@/lib/settingsErrors';
 
 interface Props {
   open: boolean;
@@ -25,6 +26,8 @@ export function ReauthDialog({ open, onOpenChange, onConfirmed, description }: P
   const { t } = useTranslation();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  // However it was closed (Cancel included), it opens empty the next time.
+  useEffect(() => { if (!open) setPassword(''); }, [open]);
 
   const submit = async () => {
     if (!password) return;
@@ -32,12 +35,14 @@ export function ReauthDialog({ open, onOpenChange, onConfirmed, description }: P
     try {
       const { token } = await reauthWithPassword(password);
       onConfirmed(token);
-      setPassword('');
       onOpenChange(false);
-    } catch (e: any) {
+    } catch (e) {
       toast({
         title: t('privacy.reauth.failedTitle'),
-        description: e?.message || t('privacy.reauth.failedDescription'),
+        // 401: the password is not the account's own.
+        description: (e as { status?: number })?.status === 401
+          ? t('privacy.reauth.failedDescription')
+          : settingsErrorMessage(e, t),
         variant: 'destructive',
       });
     } finally {

@@ -342,4 +342,8 @@ export const pluginsErrorsTr: typeof pluginsErrorsEn = {
     title: 'Ürün eşitlemesi zaten sürüyor',
     body: 'Yeniden başlatmanız gerekmez, bitmesini bekleyin.',
   },
+  store_catalog_too_large: {
+    title: 'Mağazada çok fazla ürün var',
+    body: 'Bir mağazadan en fazla 200.000 ürün tutabiliriz. Daha fazlasına ihtiyacınız varsa destekle iletişime geçin.',
+  },
 };

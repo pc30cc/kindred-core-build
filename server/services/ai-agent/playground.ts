@@ -1,23 +1,35 @@
 /**
  * AI Agent — Playground engine.
  *
- * Phase 1: same backend pipeline that real auto-reply will use in Phase 2,
- * but with run_type='playground' and NO message insertion into any
+ * The knowledge, the strategy (previewTurn.ts) and the prompt
+ * (promptInputs.ts) of an answer to a visitor, but with run_type='playground' and NO message insertion into any
  * conversation. Safe to call from the operator UI.
  */
 import type { ServerConfig } from '../../config.js';
 import { executeAICompletionWithConfig, resolveAIConfig } from '../ai/index.js';
 import type { AIConfig } from '../../../shared/ai/types.js';
 import { getOrCreateSettings } from './settings.js';
-import { retrieveSources } from './retrieval.js';
 import { buildSystemPrompt, buildUserPrompt } from './prompt.js';
-import { decide, postValidateAnswer, type DecisionAction } from './policy.js';
+import { postValidateAnswer } from './policy.js';
+import {
+  decidePreview, loadPreviewSources, previewSourceRows,
+  type PreviewAction, type PreviewSourceRow,
+} from './previewTurn.js';
+import { loadPromptInputs } from './promptInputs.js';
+import { resolveClarificationPolicy } from './clarification.js';
+import { detectLimitErrorReason } from './limitHandoff.js';
 import { logRun } from './logs.js';
+import { articleIdsOf, namedSources } from './runSources.js';
+import { ownerFallbackMessage } from './engine/helpers.js';
+import { pickTemplate } from './runtime/templates.js';
+import { plainAnswer } from './plainAnswer.js';
+import { firstMessageReplyLocale } from './replyLanguage.js';
 
 export interface PlaygroundInput {
   workspaceId: string;
   question: string;
-  locale: string;
+  /** Not given: the language a visitor who asks this would be answered in. */
+  locale?: string;
   guidanceOverride?: 'conservative' | 'balanced' | 'creative';
   /**
    * A model to test with, already checked against what the workspace may
@@ -27,17 +39,15 @@ export interface PlaygroundInput {
   modelConfig?: AIConfig;
 }
 
+/** Why no answer was written: the workspace's AI credit is used up, no model is available, or none answered. */
+export type PlaygroundBlockedReason = 'no_credits' | 'no_ai_provider' | 'model_failed';
+
 export interface PlaygroundResult {
-  action: DecisionAction;
+  action: PreviewAction;
+  /** Only with action 'blocked'. */
+  blockedReason?: PlaygroundBlockedReason;
   answer: string | null;
-  retrievedArticles: Array<{
-    id: string;
-    kind: 'qna' | 'kb_article';
-    title: string;
-    slug?: string | null;
-    locale?: string | null;
-    score: number;
-  }>;
+  retrievedArticles: PreviewSourceRow[];
   confidence: number;
   provider: string | null;
   model: string | null;
@@ -52,33 +62,37 @@ export async function runPlayground(
   input: PlaygroundInput,
 ): Promise<PlaygroundResult> {
   const settings = await getOrCreateSettings(config, input.workspaceId);
+  const locale = input.locale || await firstMessageReplyLocale(config, input.workspaceId, settings, input.question);
   const effectiveSettings = input.guidanceOverride
     ? { ...settings, answer_guidance: input.guidanceOverride }
     : settings;
 
   const aiConfig = input.modelConfig ?? (await resolveAIConfig(config, input.workspaceId));
-  const sources = await retrieveSources(
-    config,
-    input.workspaceId,
-    input.question,
-    input.locale,
-    5,
-  );
+  const { promptOptions, topicMatched } = await loadPromptInputs(config, {
+    workspaceId: input.workspaceId, settings: effectiveSettings, message: input.question, locale,
+  });
+  const { sources, hybridUsed } = await loadPreviewSources(config, {
+    workspaceId: input.workspaceId,
+    question: input.question,
+    locale,
+  });
 
-  const decision = decide({
+  const { strategy, ...decision } = decidePreview({
     settings: effectiveSettings,
     question: input.question,
     sources,
+    hybridUsed,
+    topicMatched,
   });
 
-  const retrievedSummary = sources.map((s) => ({
-    id: s.id,
-    kind: s.kind,
-    title: s.title,
-    slug: s.slug ?? null,
-    locale: s.locale ?? null,
-    score: Number(s.score.toFixed(3)),
-  }));
+  // The hand-over line as a visitor of this language gets it (answerStage.ts):
+  // the owner's own where they read its language, else the built-in one.
+  const fallbackMessage = ownerFallbackMessage(settings.fallback_message, locale)
+    || pickTemplate('no_answer_handoff', locale);
+
+  const retrievedSummary = previewSourceRows(sources);
+  const kbArticleIds = articleIdsOf(sources);
+  const retrieval = { selected_sources: namedSources(sources) };
 
   // Branches that don't need an LLM call
   if (decision.action !== 'answer') {
@@ -89,12 +103,12 @@ export async function runPlayground(
       status: decision.action === 'handoff' ? 'handoff' : 'no_answer',
       inputText: input.question,
       outputText: null,
-      skipReason: decision.reason ?? null,
+      skipReason: decision.reason,
       provider: aiConfig?.provider ?? null,
       model: aiConfig?.model || null,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
-      metadata: { decision },
+      metadata: { decision, retrieval },
     });
     return {
       action: decision.action,
@@ -105,8 +119,8 @@ export async function runPlayground(
       model: aiConfig?.model || null,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
-      debug: { decision, locale: input.locale },
+      fallbackMessage,
+      debug: { decision, locale },
     };
   }
 
@@ -118,11 +132,13 @@ export async function runPlayground(
       status: 'failed',
       inputText: input.question,
       errorMessage: 'no_ai_provider_configured',
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
+      metadata: { retrieval },
     });
     return {
       action: 'blocked',
+      blockedReason: 'no_ai_provider',
       answer: null,
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
@@ -130,13 +146,16 @@ export async function runPlayground(
       model: null,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { reason: 'no_ai_provider_configured' },
     };
   }
 
-  const systemPrompt = buildSystemPrompt(effectiveSettings, input.locale);
-  const userPrompt = buildUserPrompt(input.question, sources);
+  const systemPrompt = buildSystemPrompt(effectiveSettings, locale, promptOptions);
+  const userPrompt = buildUserPrompt(input.question, sources, strategy, {
+    conflictDetected: strategy.conflictDetected,
+    clarifyingQuestionAllowed: resolveClarificationPolicy(effectiveSettings, 0).canAskNow,
+  });
 
   try {
     const result = await executeAICompletionWithConfig(config, aiConfig, {
@@ -144,11 +163,15 @@ export async function runPlayground(
       prompt: userPrompt,
       systemPrompt,
       maxTokens: 600,
-      temperature: settings.answer_guidance === 'creative' ? 0.6 : settings.answer_guidance === 'balanced' ? 0.4 : 0.2,
+      temperature: effectiveSettings.answer_guidance === 'creative' ? 0.6 : effectiveSettings.answer_guidance === 'balanced' ? 0.4 : 0.2,
       billing: { entryPoint: 'agent_playground' },
     });
 
-    const valid = postValidateAnswer(result.text);
+    const answer = plainAnswer(result.text || '');
+    const valid = postValidateAnswer(answer, {
+      groundingMode: strategy.groundingMode,
+      escalateOnUncertainty: settings.handoff_when_no_kb_match !== false,
+    });
     if (!valid.ok) {
       const runId = await logRun(config, {
         workspaceId: input.workspaceId,
@@ -156,14 +179,15 @@ export async function runPlayground(
         mode: settings.mode,
         status: 'handoff',
         inputText: input.question,
-        outputText: result.text,
+        outputText: answer,
         skipReason: valid.reason,
         provider: result.provider,
         model: result.model,
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,
-        kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+        kbArticleIds,
         confidence: decision.confidence,
+        metadata: { retrieval },
       });
       return {
         action: 'handoff',
@@ -174,7 +198,7 @@ export async function runPlayground(
         model: result.model,
         creditsUsed: 0,
         runId,
-        fallbackMessage: settings.fallback_message,
+        fallbackMessage,
         debug: { decision, postValidate: valid },
       };
     }
@@ -185,26 +209,26 @@ export async function runPlayground(
       mode: settings.mode,
       status: 'replied',
       inputText: input.question,
-      outputText: result.text,
+      outputText: answer,
       provider: result.provider,
       model: result.model,
       promptTokens: result.promptTokens,
       completionTokens: result.completionTokens,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
-      metadata: { latencyMs: result.latencyMs },
+      metadata: { latencyMs: result.latencyMs, retrieval },
     });
 
     return {
       action: 'answer',
-      answer: result.text,
+      answer,
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
       provider: result.provider,
       model: result.model,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { decision, latencyMs: result.latencyMs },
     };
   } catch (err: unknown) {
@@ -218,11 +242,13 @@ export async function runPlayground(
       errorMessage: message,
       provider: aiConfig.provider,
       model: aiConfig.model,
-      kbArticleIds: sources.filter((s) => s.kind === 'kb_article').map((s) => s.id),
+      kbArticleIds,
       confidence: decision.confidence,
+      metadata: { retrieval },
     });
     return {
       action: 'blocked',
+      blockedReason: detectLimitErrorReason(err) === 'no_credits' ? 'no_credits' : 'model_failed',
       answer: null,
       retrievedArticles: retrievedSummary,
       confidence: decision.confidence,
@@ -230,7 +256,7 @@ export async function runPlayground(
       model: aiConfig.model,
       creditsUsed: 0,
       runId,
-      fallbackMessage: settings.fallback_message,
+      fallbackMessage,
       debug: { error: message },
     };
   }

@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const h = vi.hoisted(() => ({
   diag: undefined as Record<string, unknown> | undefined,
   kbTabs: { known: true, web: true, learning: true, status: true },
+  creditUsedUp: false,
 }));
 
 vi.mock('@/i18n', async (importOriginal) => {
@@ -49,6 +50,7 @@ vi.mock('@/hooks/useAiAgent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useAiAgent')>()),
   useAiAgentDiagnostics: () => ({ data: h.diag }),
 }));
+vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => h.creditUsedUp }));
 vi.mock('@/components/app/knowledge/useKnowledgeAiTabs', () => ({ useKnowledgeAiTabs: () => h.kbTabs }));
 
 const OVERVIEW = {
@@ -107,6 +109,31 @@ beforeEach(() => {
   cleanup();
   h.diag = diagnostics();
   h.kbTabs = { known: true, web: true, learning: true, status: true };
+  h.creditUsedUp = false;
+});
+
+describe('without AI credit', () => {
+  it('the status says why the assistant does not answer, and opens the billing page', async () => {
+    h.creditUsedUp = true;
+    await renderOverview();
+    expect(document.querySelector('[data-ai-overview-status]')?.getAttribute('data-ai-overview-status')).toBe('no-credit');
+    expect(screen.getByText(/not answering because the AI credit is used up/)).toBeInTheDocument();
+    expect(screen.queryByText('Your AI Agent is live and answering.')).toBeNull();
+    expect(document.querySelector('[data-ai-answers-now]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add credit' }));
+    expect(address()).toBe('/acme/billing');
+  });
+
+  it('an assistant that is off stays “Not ready”', async () => {
+    h.creditUsedUp = true;
+    OVERVIEW.settings.enabled = false;
+    try {
+      await renderOverview();
+      expect(document.querySelector('[data-ai-overview-status]')?.getAttribute('data-ai-overview-status')).toBe('not-ready');
+    } finally {
+      OVERVIEW.settings.enabled = true;
+    }
+  });
 });
 
 describe('Right now: what the Activation page showed', () => {
@@ -125,6 +152,9 @@ describe('Right now: what the Activation page showed', () => {
     expect(card.textContent).toContain('Operators');
     expect(card.textContent).toContain('Offline');
     expect(card.textContent).toContain('0 of 4 online');
+    // The status people chose counts, not whether their panel is open.
+    expect(card.textContent).toContain('even while the panel is closed');
+    expect(within(card).getByRole('link', { name: 'Availability settings' }).getAttribute('href')).toMatch(/\/settings\/availability$/);
     expect(within(card).getByText('The assistant answers now')).toBeInTheDocument();
   });
 

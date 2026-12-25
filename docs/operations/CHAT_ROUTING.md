@@ -14,7 +14,8 @@ Code: `server/services/chatRouting.ts` (the decisions),
 inactivity close's bounds and markers). The SQL is in migrations 278, 278b
 and 280b (`chat_route_claim` and its helpers) and 284 (the inactivity close;
 285 the App Review workspace, 286 every chat channel, 287 a pre-chat wait
-only while unassigned).
+only while unassigned). 438 gives the Manual queue out once the workspace
+assigns automatically.
 
 ## How it works
 
@@ -34,7 +35,17 @@ only while unassigned).
   app icon's badge, no realtime conversation or inbox channel (403
   `inbox_not_allowed`), no contact's conversations
   (`GET /api/contacts/:id/conversations`, 403 `inbox_not_allowed`; the
-  contact itself stays readable), and no unread digest email.
+  contact itself stays readable), and no unread digest email. The AI
+  section's reads that carry what visitors wrote (its run log, overview,
+  diagnostics and learning list) are for the owner and admins only, as the
+  section is in the panel (403 `owner_or_admin_required`).
+- `viewer` is read-only access, as Staff access tells the owner
+  (`shared/readOnlyRole.ts`): it reads what the other staff roles read, and
+  creates, changes and deletes nothing the workspace shares (contacts, canned
+  responses), nor makes it call an outside service (a store check, an AI
+  test): 403 `read_only_role`, by `write: true` in
+  `authorizeWorkspaceAccess`. The panel does not offer it those buttons. Its
+  own profile, notifications and team chat stay its own.
 - Supervisors (`owner`, `admin`, `team_lead`) see "All conversations" and may
   move anyone's chat. Everyone else may take an unassigned chat or transfer
   their own. The list's `assigned_to_me` takes the caller's own id; a
@@ -49,6 +60,28 @@ only while unassigned).
   busy conversation used to blank the others). `needs_reply` is the newest
   turn's (`needsReply.ts`: a customer who writes again after an answer is
   owed), `waiting_since` the first customer turn after the last answer.
+  The last message is never a queue line (`routing_in_queue`,
+  `routing_no_agent_available`; only when there is nothing else), and not a
+  line about who has the chat (joined, transferred, unassigned) while the
+  visitor wrote last; closed, call and rating lines are, as they come. The
+  window and the function keep the same rule (migration 438b). A channel
+  message that is only a file names its kind from `metadata.attachments`,
+  also before the file is stored.
+- The list answers a page at a time, newest activity first (`updated_at`,
+  ties by `id`): 1000 conversations (fewer when `DATABASE_MAX_ROWS` is
+  lower), or `?limit=1…1000`, with `older: { before, before_id }` while the
+  list goes on; the same query with `?before=…&before_id=…` reads the next
+  page. A targeted read (`?ids=`) has no `older`. A finished conversation
+  belongs to who handled it: an operator lists it only when nobody else
+  holds it and either no operator wrote in it or they did themselves.
+  Migration 325's `conversation_inbox_page()` applies that rule before the
+  page is cut (the same condition as the Resolved tab's number,
+  `conversation_inbox_counters`), so colleagues' finished conversations
+  never crowd an operator's own out of their list; without the function the
+  route reads the newest rows and leaves out the ones that are not theirs.
+  The web panel shows "Load earlier conversations" under the list
+  (`useConversations`: `hasOlder`, `loadOlder`; a refetch reads every page
+  loaded). The native apps read the first page only.
 - A thread (`GET /api/conversations/:id/messages`) answers its newest 1000
   messages (fewer when `DATABASE_MAX_ROWS` is lower), in thread order, with
   `older: { before, before_id }` while there are earlier ones; the same
@@ -72,6 +105,11 @@ only while unassigned).
   deleting a note stays allowed). "Delete all conversations" deletes every
   one in batches, with its notes and timeline, and cancels the channel
   replies still waiting to be sent (`channel_jobs`, `conversation_deleted`).
+  The stored files of each batch go once its rows are gone, which also frees
+  them from the workspace's storage; one that storage will not delete is
+  counted in the backend's log. A file taken out of the composer
+  (`DELETE /api/conversation-attachments/:id`) goes with its row too; one a
+  message already carries stays (409 `attachment_in_use`).
 - A suspended, seat-paused or removed member is never routed a chat. When a
   member is removed, suspended or moved to a role without the Inbox, their
   open chats are released (278b); those active in the last 24 hours are
@@ -80,21 +118,31 @@ only while unassigned).
 
 **When a chat is routed.** At the visitor's first message, unless an AI will
 answer it (the AI is off by default; `suggest_only` never answers;
-`auto_reply_when_offline` answers only while nobody is online). When the AI
-does answer, the chat is routed when it hands over. A message left in the
+`auto_reply_when_offline` answers only while nobody is online, and the widget
+is told so: with the team online it asks its first form at once). When the AI
+does answer, the chat is routed when it hands over. The AI answers text: a
+file sent without any hands the chat to the team there and then, unless the
+AI is composing its answer to the question before it. A message left in the
 widget's leave-a-message form is routed too (no visitor notice: the form
 confirmed it), waiting for the ticker when nobody can take it. The away
 thread's first message while the visitor has a live conversation joins that
 one as its next message: routed (or left to the AI that answers it) like any
-other, again with no notice, since the away card told the visitor. If the
+other, again with no notice, since the away card told the visitor. On a bot
+channel (Telegram, Bale, WhatsApp, Instagram, X) a message nobody is there to
+answer gets the plugin's away screen, once in ten minutes (45 seconds while
+"close writing" is on), and is routed all the same: the chat waits. If the
 visitor is asked the pre-chat form (the form they actually get: the Super
 Admin's policy, the plan and the workspace's own, timing not "never"; never
 on a channel), routing waits for it, once per conversation, and routes
 anyway two minutes later if the form never comes; a form sent, even empty,
-is never waited for again. A messenger's customer who is asked for a
-department (two visible ones or more; Telegram, Bale, WhatsApp, Instagram) is
-waited for the same way: the tap routes the chat to that department, and two
-minutes without one route it to the whole team
+is never waited for again. A visitor already answered in the conversation, by
+the AI (its greeting and its hand-over line are no answer) or by a person, is
+not held for the form either: when the team comes back in the middle of an AI
+chat, their next message is routed at once, whatever the form asks. An AI
+handoff still waits for the form it shows. A messenger's customer who is asked
+for a department (two visible ones or more; Telegram, Bale, WhatsApp,
+Instagram) is waited for the same way: the tap routes the chat to that
+department, and two minutes without one route it to the whole team
 (`server/services/channels/telegram/departmentPicker.ts`). A message the
 messenger's away screen answered is routed too, so it waits for whoever comes
 first. An operator who takes the conversation during the
@@ -106,7 +154,10 @@ transfer, a take-over or a claim that raced the wait's own start). Until such
 a run, those leave the flag; since 287 it no longer holds the inactivity
 close back on a conversation somebody holds. A claim that fails (a database blip) is retried
 by the ticker. If the plan cannot be read for a moment, the stored mode
-stands rather than Manual.
+stands rather than Manual. If the workspace's settings, members or
+departments cannot be read, the last answer stands (departments and members);
+with none, nothing is decided or told: a chat keeps its operator, and one
+nobody holds waits for the ticker.
 
 **Who gets it**, in this order:
 
@@ -124,7 +175,8 @@ stands rather than Manual.
 2. **The chosen department's operators** who receive chats and are available.
    If none is available, the whole team, unless the Super Admin turned "Use
    the general pool" off (then the chat waits for the department). No
-   department chosen: the whole team.
+   department chosen: the whole team. A message left while the team is away
+   (the away thread or the leave-a-message form) carries the choice too.
 3. Among them, by the workspace's **mode**:
    - **Auto**: the one with the fewest open and waiting-on-visitor
      conversations right now (not spam); on a tie, whoever received one
@@ -145,7 +197,10 @@ stands rather than Manual.
    chats they hold, and does not make the widget online. "Open" ends as soon
    as the operator closes their last panel tab (the tab's beacon, 282b), not
    up to 5 minutes later; their other tabs, the desktop app and the phone
-   keep them here.
+   keep them here. Signing out (or any other end of the session) ends what
+   that session's tabs and apps held at once (437), while another device
+   still signed in keeps them online. A session a Super Admin opened as
+   somebody ("Login as user") never makes that person online.
 5. **Owner fallback**: when nobody above can take it, the owner gets it if the
    Super Admin's global advanced-routing policy allows the owner fallback for
    chats (the same policy calls use) and the owner receives chats and is
@@ -201,6 +256,26 @@ arriving at the same moment spread out instead of all landing on one person.
   nobody holds; a thread its operator keeps (or reopens by hand) is a human
   takeover, and the AI, in either auto mode, never answers a conversation an
   operator holds.
+- **Who holds a chat** is one rule (`server/services/ai-agent/conversationHold.ts`),
+  read again right before the AI writes a message or a state. A person holds
+  it once it was taken over, or is assigned to somebody who has written in it:
+  the AI writes nothing to the visitor (no acknowledgement, no automation),
+  changes no state and hands nothing off; suggestions for the operator go on.
+  A handoff that already waits is not made or announced again. "Pause after a
+  human reply" off: a plain reply that left the chat unassigned and not taken
+  over does not hold it. "Stop on handoff" off: a handoff that already waited
+  when the visitor wrote does not stop the AI's answer, and the chat keeps its
+  place with the team. A file without a word never cancels the answer to the
+  question before it. Say Now follows the same rule: a chat the AI does not
+  have is answered 409 `not_ai_managed`, and nothing is sent. Routing reads it
+  too: a chat the AI stands back from is never left waiting for its answer.
+- **The AI's reply limits.** "Automatic replies per conversation" counts the
+  AI's own replies in this thread; its greeting and Say Now are not among
+  them. "Replies per hour (whole workspace)" counts the automatic replies of
+  the last hour over all the workspace's conversations (the run log), and does
+  not touch suggestions. A visitor who meets a limit is handed to the team,
+  once in every thread: the mark of that handoff ends with the thread
+  (`threadEndPatch`).
 - **Reaching out** (Visitors → Start chat, `POST
   /api/conversations/start-from-visitor`, R-29): the operator writes in the
   visitor's live conversation (open, pending or resolved), never a second
@@ -212,13 +287,22 @@ arriving at the same moment spread out instead of all landing on one person.
   platform admin reaching out takes nothing: the reopened chat keeps its
   operator, who is looked at again, as for any reopen, when the visitor
   answers. A chat the plan locked (past its retention) is never continued:
-  the outreach starts a new conversation.
+  the outreach starts a new conversation. A new one is made under the
+  visitor's lock (`ensure_active_conversation`, the one their own first
+  message takes), so two operators reaching out at once, or one while the
+  visitor writes, end up in the same conversation.
 - **Phones**: a customer message in an unassigned chat reaches those whose
   push scope is "All conversations"; "Assigned to me" (`push_scope`
   `assigned`, the wording of the phone and desktop apps) is their own
   conversations only. "The AI handed this conversation to your team" is sent
   only for a real handoff (`ai_handoff_at`), never for a chat the AI never
-  had.
+  had. An internal note reaches whoever the chat's messages would, and every
+  colleague it names, whatever their scope and quiet hours
+  (`server/services/noteMentions.ts`: a member's full name, or `@` and the
+  first name).
+  The web panel (its chime, and a browser banner in the background) is as
+  silent as the phones for spam and while the AI answers a chat nobody holds,
+  and rings once when the AI hands it over and routing gave it to nobody new.
 - Every assignment and unassignment is a timeline event with its method
   (`auto`, `round_robin`, `last_agent`, `owner_fallback`, `timeout_reassign`,
   `take_over`, `first_reply`, `manual`, `manual_claim`, and the release
@@ -241,7 +325,7 @@ suspended, seat-paused or staff.
 | Receive chats (per member, owner included) | Workspace: Team & departments | `workspace_members.receives_chats` | on |
 | Max (per member) | Team & departments | `workspace_members.max_concurrent_chats` (1–50, empty = the workspace default) | empty |
 | Departments and their members | Team & departments | `workspace_departments`, `workspace_department_members` | none |
-| My availability (Appear offline, Show me as available to visitors, schedule) | Each operator: Availability | `user_availability_prefs` | available, no schedule |
+| My availability (Appear offline, Show me as available to visitors, schedule) | Each operator: Availability | `user_availability_prefs` (`timezone` NULL = never picked: the language's or browser's zone is shown, and stored when the schedule starts, 323) | available, no schedule |
 | My status: Online / Away from desk / Offline | Each operator: the account menu | `user_availability_prefs.manual_away` (282) with `force_offline` | Online |
 | Use the general pool | Super Admin → Widget settings → Routing | global advanced-routing policy, `general_pool_enabled` | on |
 | Return returning visitors to the same operator (platform) | Same page | `last_agent_routing_enabled` (off = off for every workspace) | on |
@@ -278,16 +362,29 @@ chats close at the platform default.
 one replica takes the `chat_routing` lease (`tickerLease`, as the other
 tickers) and asks `chat_routing_due()` for up to 100 due rows of each kind:
 
-- `prechat`: the pre-chat wait ran out (two minutes): route anyway;
+- `prechat`: the pre-chat wait ran out (two minutes): route anyway, and again
+  every two minutes until an attempt comes to an outcome (406);
 - `waiting`: a chat nobody could take: try again. The rows whose retry fell
   due longest ago go first, so more than 100 waiting chats take turns; a
-  pass's rows are tried oldest wait first, and a workspace where nobody was
-  online is skipped for the rest of that pass. A wait that saw activity (the
+  pass's rows are tried oldest wait first, and a workspace where nobody of
+  the whole team was online is skipped for the rest of that pass (a chat only
+  its department may take, whose members are away, holds back no other). A wait that saw activity (the
   visitor wrote, the chat was handed back) in the last hour is retried every
   25 seconds, an older one every 2 minutes; one that nothing but the ticker
   touched for 24 hours is forgotten (it stays in Unassigned, and the
   visitor's next message routes it again), as released chats are;
-- `timeout`: an assignee missed the first-response timeout: reassign.
+- `timeout`: an assignee missed the first-response timeout: reassign, unless
+  they have answered by the time it is their turn (406).
+
+A chat that waits in Manual mode has no due row: it is the team's to take.
+Before each pass the ticker looks for such chats in workspaces that assign
+automatically now (`chat_routing_manual_waits`, migration 438: the mode was
+moved to Auto or Round robin, or the plan began to include it; the mode in
+force decides) and turns them into ordinary waits, due in that same pass
+(`chat_routing_release_manual_queue`): the longest in the queue first, never
+past a member's maximum, the visitor told nothing new. One nobody can take
+yet has the outcome `all_agents_busy`, no place number any more, and is
+retried, forgotten and closed for quiet like any other wait.
 
 Every step is idempotent (the assignment is `chat_route_claim`'s
 compare-and-set; due rows are handed out under `SKIP LOCKED`), so the lease
@@ -419,7 +516,7 @@ per channel.
   | Website widget | «گفتگو به پایان رسید» and, where the template's rating is on, the card (when they ever wrote) | Within 60 s: back into that conversation, the line retracted. Later: a new conversation (the gated, counted branch) |
   | Telegram, Bale | Nothing | Within 600 s: back into that conversation. Later: a new conversation, which the bot treats as a first contact (the away screen, the department question again) |
   | WhatsApp, Instagram | Nothing | As Telegram. An operator who reopens it and answers more than 24 h after the customer's last message may be refused by Meta (no templates; out of scope) |
-  | X | Nothing | As Telegram (DMs are read about every 65 s, which the 600 s grace covers; after a rush, or a refusal by X, up to 10 minutes apart) |
+  | X | Nothing | As Telegram (DMs are read about every 65 s, which the 600 s grace covers; after a rush, or a refusal by X, up to 10 minutes apart), without the department question or the menu: X shows no buttons |
   | Platform support | The app's own end, from the status: closed from open or pending; a resolved one still reads resolved, with its resolve date (below) | Naming it within 600 s of a close from open or pending: back into it. Later, or a resolved one: refused with `conversation_ended`, as before; the app offers a new conversation |
   | Email inbox | Not a conversation; nothing changes | Nothing changes |
 

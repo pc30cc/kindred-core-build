@@ -19,6 +19,7 @@ const checkoutReq: CheckoutRequest = {
   interval: 'monthly',
   currency: 'IRR',
   callbackUrl: 'https://example.test/callback',
+  description: 'Brand: Plan renewal',
   customerEmail: 'buyer@example.test',
   customerName: 'Buyer Name',
   metadata: { amount: '150000', phone: '09120000000' },
@@ -92,7 +93,7 @@ describe('idpay createCheckoutSession', () => {
       order_id: 'ws-1_pro_1700000000000',
       amount: 150000,
       callback: 'https://example.test/callback',
-      desc: 'Plan pro',
+      desc: 'Brand: Plan renewal',
       mail: 'buyer@example.test',
       name: 'Buyer Name',
     });
@@ -277,6 +278,11 @@ describe('idpay verifyPayment', () => {
   it.each([[0], [-1], [7]])('ends the payment on a numeric status below 100 (%s)', async (status) => {
     mockJson({ status, track_id: 'trk-MOCK' });
     await expect(idpayProvider.verifyPayment!(config, verifyParams)).resolves.toMatchObject({ verified: false, status: 'failed' });
+  });
+
+  it.each([[403], [429], [500]])('a number that is no payment status (an HTTP error body, %s) ends nothing', async (status) => {
+    mockJson({ status, title: 'error' });
+    await expect(idpayProvider.verifyPayment!(config, verifyParams)).resolves.toMatchObject({ verified: false, status: 'pending' });
   });
 
   it.each([['100'], ['101'], [{ code: 100 }], [true], [undefined]])(

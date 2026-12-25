@@ -46,6 +46,7 @@ import { sendVoipPush, isVoipConfigured } from './apnsVoip.js';
 import { sendFcmData, isPushConfigured } from './fcm.js';
 import { disableToken, forgetVoipToken } from './devices.js';
 import { mobileAppAllowed } from '../mobileApp/planGate.js';
+import { operatorsWithPhonesPaused } from './recipients.js';
 import { getPlatformEditionOrNull } from '../platformRegion.js';
 import type { Edition } from '../../../shared/edition.js';
 import {
@@ -53,6 +54,7 @@ import {
   type TeamCallCancelReason,
   type TeamCallChannel,
 } from '../calls/teamCall.js';
+import { cutText } from '../../../shared/cutText.js';
 
 /** An iPhone of the callee, rung over PushKit. */
 export interface TeamCallIosDevice {
@@ -117,9 +119,9 @@ export function teamCallVoipPayload(input: TeamCallRingInput): Record<string, un
     event: 'incoming',
     call_id: input.callId,
     workspace_id: input.workspaceId,
-    workspace_name: input.workspaceName ? input.workspaceName.slice(0, 120) : null,
+    workspace_name: input.workspaceName ? cutText(input.workspaceName, 120) : null,
     channel: input.channel,
-    caller_name: input.callerName.slice(0, 120),
+    caller_name: cutText(input.callerName, 120),
     caller_avatar_url: avatarFor(input.callerAvatarUrl),
     caller_user_id: input.callerUserId,
     expires_at: input.expiresAt,
@@ -133,11 +135,11 @@ export function teamCallAndroidRingData(input: TeamCallRingInput): Record<string
     callId: input.callId,
     workspaceId: input.workspaceId,
     channel: input.channel,
-    callerName: input.callerName.slice(0, 120),
+    callerName: cutText(input.callerName, 120),
     callerUserId: input.callerUserId,
     expiresAt: String(input.expiresAt),
   };
-  if (input.workspaceName) data.workspaceName = input.workspaceName.slice(0, 120);
+  if (input.workspaceName) data.workspaceName = cutText(input.workspaceName, 120);
   const avatar = avatarFor(input.callerAvatarUrl);
   if (avatar) data.callerAvatarUrl = avatar;
   return data;
@@ -227,7 +229,8 @@ export function teamCallPushStampsRang(
  * addressed over FCM (when Firebase is). The caller has checked the callee is
  * an active member; a suspended or seat-locked one is never rung. None at
  * all when [workspaceId]'s plan has the mobile app off (a plan that cannot
- * be read rings as before). Never throws: an unreadable device list rings
+ * be read rings as before), or when the callee paused all notifications on
+ * their phones. Never throws: an unreadable device list rings
  * nobody.
  */
 export async function teamCallRingTargets(
@@ -239,6 +242,8 @@ export async function teamCallRingTargets(
   const fcm = isPushConfigured();
   if (!voip && !fcm) return { ios: [], android: [] };
   if (!(await mobileAppAllowed(config, workspaceId))) return { ios: [], android: [] };
+  // The callee paused everything on their phones: a ring is one of the things.
+  if ((await operatorsWithPhonesPaused(config, [calleeId])).has(calleeId)) return { ios: [], android: [] };
   try {
     const sb = getServiceClient(config);
     const [iosRead, androidRead] = await Promise.all([

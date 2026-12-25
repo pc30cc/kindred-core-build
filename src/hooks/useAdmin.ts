@@ -9,7 +9,7 @@ export async function adminFetch<T>(path: string, options?: RequestInit): Promis
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `Request failed: ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(body.error || `Request failed: ${res.status}`), { status: res.status, body });
   return body as T;
 }
 
@@ -73,6 +73,8 @@ export interface AdminWorkspaceRow {
   logo_url?: string | null;
   owner_full_name?: string | null;
   owner_avatar_url?: string | null;
+  /** 'deleting' from the moment its deletion was asked for. */
+  status?: string | null;
 }
 
 export function useAdminProfiles(
@@ -215,16 +217,52 @@ export function useAdminWorkspaceDetail(workspaceId: string | null) {
   });
 }
 
+/**
+ * Queues the deletion (202): the server's worker empties the storage, then
+ * the database. useAdminWorkspaceDeletion follows it.
+ */
 export function useAdminDeleteWorkspace() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (workspaceId: string) =>
       adminFetch(`/api/admin/management/workspaces/${workspaceId}`, { method: 'DELETE' }),
     onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['admin-workspace-deletion'] });
       qc.invalidateQueries({ queryKey: ['admin-workspaces'] });
       qc.invalidateQueries({ queryKey: ['admin-workspace-count'] });
       qc.invalidateQueries({ queryKey: ['admin-workspace-detail'] });
     },
+  });
+}
+
+export interface AdminWorkspaceDeletionJob {
+  id: string;
+  status: 'pending' | 'storage_cleanup' | 'db_cleanup' | 'completed' | 'failed';
+  error_message: string | null;
+}
+
+/** The latest deletion job of a workspace, read again until it ends. */
+export function useAdminWorkspaceDeletion(workspaceId: string | null) {
+  return useQuery({
+    queryKey: ['admin-workspace-deletion', workspaceId],
+    queryFn: async () => {
+      const { job } = await adminFetch<{ job: AdminWorkspaceDeletionJob | null }>(
+        `/api/admin/management/workspaces/${workspaceId}/deletion-status`,
+      );
+      return job ?? null;
+    },
+    enabled: !!workspaceId,
+    refetchInterval: (q) => (['completed', 'failed'].includes(q.state.data?.status ?? '') ? false : 5_000),
+  });
+}
+
+/** Starts a failed deletion again, from where it stopped. */
+export function useAdminRetryWorkspaceDeletion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (workspaceId: string) =>
+      adminFetch(`/api/admin/management/workspaces/${workspaceId}/deletion-retry`, { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['admin-workspace-deletion'] }),
   });
 }
 
@@ -308,6 +346,10 @@ export interface AdminAuditLogFilters {
   limit?: number;
   offset?: number;
   search?: string;
+  /** The rows' names whose words on the page hold `search`, by commas. */
+  searchActions?: string;
+  searchEntityTypes?: string;
+  /** One name, or the several that read the same, by commas. */
   action?: string;
   entityType?: string;
   from?: string;
@@ -315,12 +357,14 @@ export interface AdminAuditLogFilters {
 }
 
 export function useAdminAuditLogs(filters: AdminAuditLogFilters = {}) {
-  const { limit = 50, offset = 0, search = '', action = '', entityType = '', from = '', to = '' } = filters;
+  const { limit = 50, offset = 0, search = '', searchActions = '', searchEntityTypes = '', action = '', entityType = '', from = '', to = '' } = filters;
   return useQuery({
-    queryKey: ['admin-audit-logs', limit, offset, search, action, entityType, from, to],
+    queryKey: ['admin-audit-logs', limit, offset, search, searchActions, searchEntityTypes, action, entityType, from, to],
     queryFn: async () => {
       const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
       if (search) params.set('search', search);
+      if (searchActions) params.set('searchActions', searchActions);
+      if (searchEntityTypes) params.set('searchEntityTypes', searchEntityTypes);
       if (action) params.set('action', action);
       if (entityType) params.set('entityType', entityType);
       if (from) params.set('from', from);
@@ -335,16 +379,6 @@ export function useAdminAuditLogs(filters: AdminAuditLogFilters = {}) {
   });
 }
 
-
-export function useAdminProviderConfigs() {
-  return useQuery({
-    queryKey: ['admin-provider-configs'],
-    queryFn: async () => {
-      const { configs } = await adminFetch<{ configs: Array<{ is_active?: boolean | null; [column: string]: unknown }> }>('/api/admin/management/provider-configs');
-      return configs;
-    },
-  });
-}
 
 export function useAdminRuntimeConfig() {
   return useQuery({

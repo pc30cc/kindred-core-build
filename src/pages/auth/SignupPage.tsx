@@ -8,11 +8,14 @@ import { BrandLockup } from '@/components/brand/BrandLogo';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
+import { authErrorText } from '@/features/auth/authErrorText';
 import { toast } from '@/lib/toast';
 import { usePlatformBrandingForLocale } from '@/hooks/usePublicBranding';
 import { LanguageSelector } from '@/components/auth/LanguageSelector';
 import SignupStepAccount from '@/components/auth/SignupStepAccount';
 import SignupStepCompany from '@/components/auth/SignupStepCompany';
+import { isSignupEmail } from '@/lib/signupEmail';
+import { randomUuid } from '@/lib/uuid';
 import { fetchSignupPolicy } from '@/lib/emailOtp';
 import { isDomainRefusal, settingsErrorMessage } from '@/lib/settingsErrors';
 import { inAppRedirect, withRedirect } from '@/lib/inAppRedirect';
@@ -57,7 +60,11 @@ export default function SignupPage() {
       toast.error(t('auth.mustAcceptTerms'));
       return;
     }
-    if (password.length < 6) {
+    if (!isSignupEmail(email)) {
+      toast.error(t('auth.emailInvalid'));
+      return;
+    }
+    if (password.length < 8) {
       toast.error(t('auth.passwordMinLength'));
       return;
     }
@@ -97,7 +104,7 @@ export default function SignupPage() {
           // another workspace, a platform host, or not a domain.
           toast.error(t('auth.signupFailed'), { description: settingsErrorMessage(error, t) });
         } else {
-          toast.error(t('auth.signupFailed'), { description: error.message });
+          toast.error(t('auth.signupFailed'), { description: authErrorText(error, t) });
         }
         return;
       }
@@ -106,7 +113,7 @@ export default function SignupPage() {
       // A random event ID deduplicates reporting without disclosing the account ID.
       if (newUser?.id) {
         try {
-          signupConversionId.current ??= crypto.randomUUID();
+          signupConversionId.current ??= randomUuid();
           trackSuccessfulSignup(signupConversionId.current);
         } catch { /* Optional measurement must never interrupt registration. */ }
       }
@@ -118,7 +125,7 @@ export default function SignupPage() {
         const { error: retryError } = await signIn({ email: trimmedEmail, password });
         if (retryError) {
           console.error('[signup] Auto-login retry failed:', retryError.message);
-          toast.error(t('auth.signupSuccess'), { description: 'Please log in manually.' });
+          toast.error(t('auth.signupSuccess'), { description: t('auth.signupLoginManually') });
           navigate(withRedirect('/auth/login', params.get('redirect')));
           return;
         }
@@ -142,7 +149,7 @@ export default function SignupPage() {
       }
 
     } catch (err: unknown) {
-      toast.error(t('auth.signupFailed'), { description: err instanceof Error ? err.message : undefined });
+      toast.error(t('auth.signupFailed'), { description: authErrorText(err, t) });
     } finally {
       setLoading(false);
     }
@@ -181,7 +188,7 @@ export default function SignupPage() {
             <div className="space-y-4">
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary bg-primary/10 px-3 py-1 rounded-full">
-                  {t('auth.signupStep')} {step}{t('auth.signupStepOf')}{TOTAL_STEPS}
+                  {t('auth.signupStep')} {step} {t('auth.signupStepOf')} {TOTAL_STEPS}
                 </span>
               </div>
 
@@ -205,16 +212,6 @@ export default function SignupPage() {
 
             {step === 1 && (
               <>
-                {/* Divider */}
-                <div className="relative">
-                  <div className="absolute inset-0 flex items-center">
-                    <span className="w-full border-t border-border" />
-                  </div>
-                  <div className="relative flex justify-center text-xs">
-                    <span className="rounded-full bg-card px-3 text-muted-foreground">{t('auth.orContinueWith')}</span>
-                  </div>
-                </div>
-
                 <SignupStepAccount
                   firstName={firstName} setFirstName={setFirstName}
                   lastName={lastName} setLastName={setLastName}
@@ -239,7 +236,7 @@ export default function SignupPage() {
               <SignupStepCompany
                 companyName={companyName} setCompanyName={setCompanyName}
                 websiteDomain={websiteDomain} setWebsiteDomain={setWebsiteDomain}
-                loading={loading} succeeded={succeeded} onSubmit={handleStep2} brandName={brandName}
+                loading={loading} succeeded={succeeded} onSubmit={handleStep2} onBack={() => setStep(1)} brandName={brandName}
               />
             )}
           </div>

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the database and provider test doubles are intentionally untyped. */
 /**
  * Domain changes must be a settings edit, not a redeploy: CORS origins come
  * from `platform_domains` first, with CORS_ORIGINS as a static fallback.
@@ -17,6 +18,7 @@ vi.mock('../../../server/supabase.js', () => ({
 import {
   allowedOrigins,
   isAllowedOrigin,
+  mutationOrigins,
   primePlatformOrigins,
   __resetPlatformOriginsCache,
 } from '../../../server/services/platformOrigins.js';
@@ -32,7 +34,10 @@ describe('platformOrigins', () => {
     __resetPlatformOriginsCache();
     maybeSingle.mockReset();
   });
-  afterEach(() => __resetPlatformOriginsCache());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    __resetPlatformOriginsCache();
+  });
 
   it('allows the origins configured in Super Admin → Domains', async () => {
     maybeSingle.mockResolvedValue({
@@ -63,21 +68,55 @@ describe('platformOrigins', () => {
     expect(isAllowedOrigin(cfg, '*')).toBe(false);
   });
 
-  it('serves the last known origins when the lookup fails', async () => {
+  // The client answers a failed query with `{ data: null, error }`; it only
+  // rejects when the request could not be made at all. Both keep the list.
+  it.each([
+    ['answers with an error', () => maybeSingle.mockResolvedValue({ data: null, error: { message: 'terminating connection' } })],
+    ['rejects', () => maybeSingle.mockRejectedValue(new Error('db down'))],
+  ])('keeps the last known origins when the lookup %s, and reads again after 5 seconds', async (_how, fail) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
     maybeSingle.mockResolvedValue({
-      data: { app_base_url: 'https://app.new-domain.tr', api_base_url: null, public_base_url: null },
+      data: { app_base_url: 'https://app.new-domain.tr', api_base_url: 'https://api.new-domain.tr', public_base_url: null },
+      error: null,
     });
     primePlatformOrigins(config);
     await flush();
+    const known = ['https://app.new-domain.tr', 'https://api.new-domain.tr'];
 
-    maybeSingle.mockRejectedValue(new Error('db down'));
-    __resetPlatformOriginsCacheTimestampOnly();
+    fail();
+    clock.mockReturnValue(start + 61_000);
+    allowedOrigins(config); // expired: starts the read that fails
+    await flush();
+    expect(maybeSingle).toHaveBeenCalledTimes(2);
+    expect(allowedOrigins(config)).toEqual(known);
+    expect(mutationOrigins(config)).toEqual(known);
     expect(isAllowedOrigin(config, 'https://app.new-domain.tr')).toBe(true);
+    // Not one read per request while the database is away.
+    expect(maybeSingle).toHaveBeenCalledTimes(2);
+
+    // Back: the next read is due 5 seconds later, not a whole period.
+    maybeSingle.mockResolvedValue({
+      data: { app_base_url: 'https://panel.new-domain.tr', api_base_url: null, public_base_url: null },
+      error: null,
+    });
+    clock.mockReturnValue(start + 61_000 + 5_001);
+    allowedOrigins(config);
+    await flush();
+    expect(allowedOrigins(config)).toEqual(['https://panel.new-domain.tr']);
+  });
+
+  it('a row whose addresses were cleared does empty the list', async () => {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    maybeSingle.mockResolvedValue({ data: { app_base_url: 'https://app.new-domain.tr' }, error: null });
+    primePlatformOrigins(config);
+    await flush();
+    maybeSingle.mockResolvedValue({ data: { app_base_url: null }, error: null });
+    clock.mockReturnValue(start + 61_000);
+    allowedOrigins(config);
+    await flush();
+    expect(allowedOrigins(config)).toEqual([]);
   });
 });
-
-/** Expire the TTL without dropping the cached value. */
-function __resetPlatformOriginsCacheTimestampOnly() {
-  // The module caches by timestamp; nothing to do here beyond documenting that
-  // a stale cache is intentionally still served while a refresh runs.
-}

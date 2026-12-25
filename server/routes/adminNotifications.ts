@@ -23,12 +23,14 @@ import { Router } from 'express';
 import type { Request } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { getServiceClient } from '../supabase.js';
 import { readRows } from '../lib/pagedRows.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import { getFcmCredentials, isPushConfigured, sendFcmMessage } from '../services/push/fcm.js';
 import { listActiveDevices } from '../services/push/devices.js';
+import { PUSH_EVENT_TYPES } from '../services/push/recipients.js';
 import { isApnsConfigured, nativeBundleId, sendApnsAlert } from '../services/push/apns.js';
 import { isVoipConfigured, getApnsCredentials } from '../services/push/apnsVoip.js';
 import { ringTestDevice } from '../services/push/callRing.js';
@@ -44,6 +46,7 @@ import {
 import { pushBrandTokens } from '../services/push/dispatch.js';
 import { getPlatformEdition } from '../services/platformRegion.js';
 import { readEditionSettingsRow, respondEditionUnavailable, saveEditionSettingsRow } from '../services/editionSettings.js';
+import { isValidTimeZone } from '../../shared/callbackSlots.js';
 
 export const adminNotificationsRouter = Router();
 
@@ -63,9 +66,11 @@ const actionSchema = z.object({
 
 const categorySchema = z.object({
   id: z.string().trim().min(1).max(40).regex(/^[A-Z0-9_]+$/),
-  eventTypes: z.array(z.enum(['new_message', 'internal_note', 'mention'])).min(1),
+  // Every event dispatch looks a category up by: the shipped categories, which
+  // GET answers and the page may send back, name more than the messages'.
+  eventTypes: boundedArray(z.enum(PUSH_EVENT_TYPES), PUSH_EVENT_TYPES.length, 1),
   // iOS shows at most four actions on an expanded banner.
-  actions: z.array(actionSchema).max(4),
+  actions: boundedArray(actionSchema, 4),
 });
 
 const templateSchema = z.object({
@@ -85,7 +90,9 @@ const settingsSchema = z.object({
   default_quiet_hours_enabled: z.boolean().optional(),
   default_quiet_hours_start: HHMM.optional(),
   default_quiet_hours_end: HHMM.optional(),
-  default_quiet_hours_timezone: z.string().trim().max(100).nullable().optional(),
+  default_quiet_hours_timezone: z.string().trim().max(100)
+    // Quiet hours in a zone nobody can read would never mute anyone.
+    .refine((zone) => zone === '' || isValidTimeZone(zone), 'Unknown time zone').nullable().optional(),
   mention_bypasses_quiet_hours: z.boolean().optional(),
 
   apns_priority: z.union([z.literal(1), z.literal(5), z.literal(10)]).optional(),
@@ -106,7 +113,7 @@ const settingsSchema = z.object({
   dispatch_log_retention_days: z.coerce.number().int().min(1).max(365).optional(),
   dispatch_log_auto_purge: z.boolean().optional(),
 
-  categories: z.array(categorySchema).max(10).optional(),
+  categories: boundedArray(categorySchema, 10).optional(),
   templates: z.record(templateSchema).optional(),
 });
 
@@ -124,6 +131,8 @@ function transportStatus() {
     // The service-account address confirms WHICH credential is loaded without
     // revealing anything usable: the private key stays in the environment.
     clientEmailMasked: creds?.clientEmail ? maskEmail(creds.clientEmail) : null,
+    // Alerts to iPhones go straight to Apple. `configured` above is Firebase.
+    apns: { configured: isApnsConfigured() },
     // Calls ride a second, independent transport. A green FCM status says
     // nothing about whether a phone will ring, so the two are reported apart.
     voip: {
@@ -324,7 +333,9 @@ adminNotificationsRouter.post('/log/purge', purgeLimiter, async (req, res) => {
       old_value: null,
       new_value: { older_than_days: days, removed },
     }).then(() => {}, () => {});
-    return res.json({ success: true, removed, days, stats: await dispatchLogStats(config, days) });
+    // The rows are gone: counts that cannot be read do not make the cleanup a failure.
+    const stats = await dispatchLogStats(config, days).catch(() => null);
+    return res.json({ success: true, removed, days, stats });
   } catch (err) {
     if (respondEditionUnavailable(res, err)) return;
     return res.status(500).json({ error: (err as Error).message });

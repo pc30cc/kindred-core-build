@@ -4,9 +4,35 @@
  * text so we keep mostly meaningful body content.
  */
 
-const STRIP_BLOCK_RE = /<(script|style|noscript|template|nav|footer|header|aside|form|svg)\b[\s\S]*?<\/\1>/gi;
-
 import { createHash } from 'node:crypto';
+import { attributesOf, elements, removeElements, replaceTags, splitPage, startTags } from '../../../../shared/markupScan.js';
+
+const NOT_CONTENT = ['script', 'style', 'noscript', 'template', 'nav', 'footer', 'header', 'aside', 'form', 'svg'];
+
+/** The language an `<html …>` tag declares, in lower case; null when it names none. */
+export function declaredLang(htmlTag: string): string | null {
+  const attrs = attributesOf(htmlTag);
+  return (attrs.get('lang') || attrs.get('xml:lang') || '').trim().toLowerCase() || null;
+}
+
+/**
+ * What a page's relative links start from, as in a browser: its first
+ * `<base href>`, else the address that answered, after its redirects. The
+ * page's own address is no base: it is kept without its closing slash, and
+ * `install.html` on `/docs/` is not `/install.html`. `markup`: see splitPage.
+ */
+export function linkBase(markup: string, answeredAt: string): string {
+  for (const tag of startTags(markup, 'base')) {
+    const href = attributesOf(tag).get('href');
+    if (href === undefined) continue;
+    try {
+      const base = new URL(href.trim(), answeredAt);
+      if (/^https?:$/.test(base.protocol)) return base.toString();
+    } catch { /* no address */ }
+    break;
+  }
+  return answeredAt;
+}
 
 export interface ExtractResult {
   title: string;
@@ -16,30 +42,33 @@ export interface ExtractResult {
   links: string[];
 }
 
-export function extractFromHtml(html: string, baseUrl: string): ExtractResult {
+/** `answeredAt`: the address the page was read from, after its redirects. */
+export function extractFromHtml(html: string, answeredAt: string): ExtractResult {
+  const { markup } = splitPage(html);
+
   // Title.
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
-  const title = (titleMatch?.[1] || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+  const [titleElement] = elements(markup, 'title');
+  const title = (titleElement?.inner || '').replace(/\s+/g, ' ').trim().slice(0, 240);
 
   // Lang.
-  const langMatch = /<html\b[^>]*\blang\s*=\s*("([^"]+)"|'([^']+)')/i.exec(html);
-  const locale = (langMatch?.[2] || langMatch?.[3] || '').toLowerCase().slice(0, 8) || null;
+  let locale: string | null = null;
+  for (const tag of startTags(markup, 'html')) {
+    locale = declaredLang(tag)?.slice(0, 8) ?? null;
+    if (locale) break;
+  }
 
   // Links — collect before stripping nav so we still discover navigation.
+  const base = linkBase(markup, answeredAt);
   const links = new Set<string>();
-  const linkRe = /<a\b[^>]*\bhref\s*=\s*("([^"]+)"|'([^']+)')/gi;
-  let m: RegExpExecArray | null;
-  while ((m = linkRe.exec(html)) !== null) {
-    const href = (m[2] || m[3] || '').trim();
+  for (const tag of startTags(markup, 'a')) {
+    const href = attributesOf(tag).get('href')?.trim();
     if (!href) continue;
     if (href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('tel:') || href.startsWith('javascript:')) continue;
-    try { links.add(new URL(href, baseUrl).toString()); } catch { /* ignore */ }
+    try { links.add(new URL(href, base).toString()); } catch { /* ignore */ }
   }
 
   // Strip non-content blocks then tags.
-  const stripped = html.replace(STRIP_BLOCK_RE, ' ');
-  const text = stripped
-    .replace(/<\/?[a-zA-Z][^>]*>/g, ' ')
+  const text = replaceTags(removeElements(html, NOT_CONTENT, ' '), () => ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')

@@ -41,7 +41,7 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
   private filters: Filter[] = [];
   private verb: Verb = 'select';
   private payload: Row | Row[] | null = null;
-  private orderBy: Array<{ col: string; asc: boolean }> = [];
+  private orderBy: Array<{ col: string; asc: boolean; nullsFirst?: boolean }> = [];
   private max: number | null = null;
   private returning = false;
   private onConflict: string[] | null = null;
@@ -78,6 +78,17 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
     else this.filters.push((r) => r[col] !== val);
     return this;
   }
+  /** `a.is.null,b.lt."value"`: the two comparisons the commerce code asks for in one. */
+  or(expression: string): this {
+    const any = expression.split(',').map((part): Filter => {
+      const [, col, op, val] = /^(\w+)\.(is|lt)\.(.+)$/.exec(part) ?? [];
+      if (op === 'is' && val === 'null') return (r) => (r[col] ?? null) === null;
+      if (op === 'lt') return (r) => (r[col] ?? null) !== null && String(r[col]) < val.replace(/"/g, '');
+      throw new Error(`fakeSupabase: or(${part}) is not supported`);
+    });
+    this.filters.push((r) => any.some((matches) => matches(r)));
+    return this;
+  }
   contains(col: string, val: Row): this {
     this.filters.push((r) => {
       const v = r[col] as Row | undefined;
@@ -85,7 +96,7 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
     });
     return this;
   }
-  order(col: string, opts?: { ascending?: boolean }): this { this.orderBy.push({ col, asc: opts?.ascending !== false }); return this; }
+  order(col: string, opts?: { ascending?: boolean; nullsFirst?: boolean }): this { this.orderBy.push({ col, asc: opts?.ascending !== false, nullsFirst: opts?.nullsFirst }); return this; }
   limit(n: number): this { this.max = n; return this; }
 
   private rows(): Row[] {
@@ -94,8 +105,9 @@ class Builder implements PromiseLike<{ data: unknown; error: unknown; count?: nu
 
   private matching(): Row[] {
     let out = this.rows().filter((r) => this.filters.every((f) => f(r)));
-    for (const { col, asc } of [...this.orderBy].reverse()) {
-      out = [...out].sort((a, b) => (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (asc ? 1 : -1));
+    for (const { col, asc, nullsFirst } of [...this.orderBy].reverse()) {
+      const empty = (r: Row) => (r[col] ?? null) === null;
+      out = [...out].sort((a, b) => nullsFirst !== undefined && empty(a) !== empty(b) ? (empty(a) === nullsFirst ? -1 : 1) : (String(a[col]) < String(b[col]) ? -1 : String(a[col]) > String(b[col]) ? 1 : 0) * (asc ? 1 : -1));
     }
     return this.max !== null ? out.slice(0, this.max) : out;
   }

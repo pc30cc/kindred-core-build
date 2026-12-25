@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +51,8 @@ import com.platform.app.core.model.Message
 import com.platform.app.core.model.MessageAttachment
 import com.platform.app.core.model.SayNowVoice
 import com.platform.app.core.model.SenderType
+import com.platform.app.core.sync.UnsentFile
+import com.platform.app.i18n.ChannelDelivery
 import com.platform.app.i18n.Format
 import com.platform.app.i18n.Language
 import com.platform.app.i18n.Str
@@ -61,7 +64,7 @@ import com.platform.app.ui.components.Glyph
 import com.platform.app.ui.design.Size
 import com.platform.app.ui.components.AttachmentView
 import com.platform.app.ui.components.KeepPositionOnPrepend
-import com.platform.app.ui.components.StickToNewest
+import com.platform.app.ui.components.rememberStickToNewest
 import com.platform.app.ui.components.DayHeader
 import com.platform.app.ui.components.MessageBubble
 import com.platform.app.ui.components.bidiContent
@@ -133,6 +136,12 @@ fun ChatScreen(
     canUseShortcuts: Boolean = false,
     sayNowVoice: SayNowVoice? = null,
     onSayNowVoiceChange: (SayNowVoice) -> Unit = {},
+    /**
+     * Whether the words in the box can go as they stand; it says what is
+     * wrong with them otherwise. A file or a voice note goes with them, so
+     * it is asked before one is picked or recorded.
+     */
+    draftMayGo: () -> Boolean = { true },
     onAttachPhoto: () -> Unit = {},
     onAttachFile: () -> Unit = {},
     onOpenShortcuts: () -> Unit = {},
@@ -144,6 +153,10 @@ fun ChatScreen(
     recorded: RecordedVoice? = null,
     onSendRecorded: () -> Unit = {},
     onDiscardRecorded: () -> Unit = {},
+    /** A file that did not reach the server, waiting in the composer to be sent again or thrown away. */
+    unsentFile: UnsentFile? = null,
+    onRetryFile: () -> Unit = {},
+    onDiscardFile: () -> Unit = {},
     header: (@Composable () -> Unit)? = null,
     /**
      * Fetches an attachment's bytes.
@@ -170,6 +183,10 @@ fun ChatScreen(
     loadingEarlier: Boolean = false,
     /** Reads the page before; called when the top of the transcript comes into view. */
     onLoadEarlier: () -> Unit = {},
+    /** The last page before could not be read: none is asked for until the operator scrolls to the top again. */
+    earlierFailed: Boolean = false,
+    /** The top of the transcript came into view, or went out of it. */
+    onTopMoved: () -> Unit = {},
     /**
      * What is known about the visitor's device and where they are — the same
      * facts the inbox row draws its face from, so the face in the bar and
@@ -240,6 +257,8 @@ fun ChatScreen(
                         canLoadEarlier = canLoadEarlier,
                         loadingEarlier = loadingEarlier,
                         onLoadEarlier = onLoadEarlier,
+                        earlierFailed = earlierFailed,
+                        onTopMoved = onTopMoved,
                         visitorFace = { size ->
                             VisitorFace(
                                 conversation,
@@ -268,10 +287,10 @@ fun ChatScreen(
             capabilities = capabilities,
             sending = sending,
             onSend = { onSend(draft) },
-            onAttachPhoto = onAttachPhoto,
-            onAttachFile = onAttachFile,
+            onAttachPhoto = { if (draftMayGo()) onAttachPhoto() },
+            onAttachFile = { if (draftMayGo()) onAttachFile() },
             onOpenShortcuts = onOpenShortcuts,
-            onStartRecording = onStartRecording,
+            onStartRecording = { if (draftMayGo()) onStartRecording() },
             sayNowVoice = sayNowVoice,
             onSayNowVoiceChange = onSayNowVoiceChange,
             canUseShortcuts = canUseShortcuts,
@@ -281,6 +300,9 @@ fun ChatScreen(
             recorded = recorded,
             onSendRecorded = onSendRecorded,
             onDiscardRecorded = onDiscardRecorded,
+            unsentFile = unsentFile,
+            onRetryFile = onRetryFile,
+            onDiscardFile = onDiscardFile,
             modifier = Modifier.navigationBarsPadding(),
         )
     }
@@ -350,6 +372,8 @@ private fun Transcript(
     canLoadEarlier: Boolean,
     loadingEarlier: Boolean,
     onLoadEarlier: () -> Unit,
+    earlierFailed: Boolean,
+    onTopMoved: () -> Unit,
     visitorFace: @Composable (Dp) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -357,9 +381,9 @@ private fun Transcript(
     val keys = remember(rows) { rows.map { it.message.stableKey } }
 
     // A transcript opens on its newest message, not its oldest, and stays
-    // there while that message settles — see [StickToNewest]. Only a new
+    // there while that message settles — see [rememberStickToNewest]. Only a new
     // newest message re-pins it: an earlier page put in front does not.
-    StickToNewest(listState, rows.size, newestKey = keys.lastOrNull())
+    val readingBack = rememberStickToNewest(listState, rows.size, newestKey = keys.lastOrNull())
     // An earlier page put in front leaves the operator where they were reading.
     KeepPositionOnPrepend(listState, keys)
     // The top in view after the operator scrolled up (or a thread that fits
@@ -375,14 +399,17 @@ private fun Transcript(
             laidOut && listState.firstVisibleItemIndex <= 1 && (listState.lastScrolledBackward || fits)
         }
     }
-    LaunchedEffect(atTop, canLoadEarlier, loadingEarlier, rows.size) {
-        if (atTop && canLoadEarlier && !loadingEarlier) onLoadEarlier()
+    // Once per arrival at the top when a page fails: the failure ends the
+    // asking, and scrolling to the top again is what allows it again.
+    LaunchedEffect(atTop) { onTopMoved() }
+    LaunchedEffect(atTop, canLoadEarlier, loadingEarlier, earlierFailed, rows.size) {
+        if (atTop && canLoadEarlier && !loadingEarlier && !earlierFailed) onLoadEarlier()
     }
 
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().testTag(A11y.CHAT_TRANSCRIPT),
+        modifier = Modifier.fillMaxSize().nestedScroll(readingBack).testTag(A11y.CHAT_TRANSCRIPT),
         contentPadding = PaddingValues(horizontal = Space.md, vertical = Space.lg),
     ) {
         // The local id, not the server's: a message sent from here keeps its
@@ -395,6 +422,12 @@ private fun Transcript(
                 SystemRow(row.message, language)
             } else {
                 val message = row.message
+                // The server has it, and the customer's channel did not take it.
+                val undelivered = if (message.senderType.isOutgoing) {
+                    ChannelDelivery.failureText(message.metadata, language)
+                } else {
+                    null
+                }
                 MessageBubble(
                     id = message.id,
                     outgoing = message.senderType.isOutgoing,
@@ -423,11 +456,12 @@ private fun Transcript(
                     bare = message.isAttachmentOnly &&
                         message.attachments.orEmpty().all { it.resolvedKind == MessageAttachment.Kind.IMAGE },
                     status = when (message.delivery) {
-                        Message.Delivery.SENT -> null
+                        Message.Delivery.SENT -> undelivered
                         Message.Delivery.PENDING -> StrAndroid.messageSending(language)
                         Message.Delivery.FAILED -> StrAndroid.messageNotSent(language)
                     },
-                    statusIsError = message.delivery == Message.Delivery.FAILED,
+                    statusIsError = message.delivery == Message.Delivery.FAILED ||
+                        (message.delivery == Message.Delivery.SENT && undelivered != null),
                     statusActions = if (message.delivery == Message.Delivery.FAILED) {
                         listOf(
                             Str.retry(language) to { onRetry(message) },

@@ -19,9 +19,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { AdminPageHeader, AdminTabsList, AdminTabsTrigger, StatTile, StatusPill } from '@/components/admin/AdminUi';
 import { toast } from '@/hooks/use-toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isValidTimeZone } from '@/lib/timeZones';
 import {
   useNotificationSettings,
   useSaveNotificationSettings,
+  transportReady,
   type PushPlatformSettings,
 } from '@/hooks/useAdminNotifications';
 import { NotificationStatusTab } from '@/components/admin/notifications/NotificationStatusTab';
@@ -31,6 +33,7 @@ import { NotificationCategoriesTab } from '@/components/admin/notifications/Noti
 import { NotificationTemplatesTab } from '@/components/admin/notifications/NotificationTemplatesTab';
 import { NotificationDiagnosticsTab } from '@/components/admin/notifications/NotificationDiagnosticsTab';
 import { NotificationEmailTab } from '@/components/admin/notifications/NotificationEmailTab';
+import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 const TABS = [
   { value: 'status', icon: Send },
@@ -44,7 +47,7 @@ const TABS = [
 
 export default function AdminNotificationsPage() {
   const { t } = useTranslation();
-  const { data, isLoading, error } = useNotificationSettings();
+  const { data, isLoading, error, refetch } = useNotificationSettings();
   const save = useSaveNotificationSettings();
 
   const [tab, setTab] = useState<string>('status');
@@ -54,19 +57,40 @@ export default function AdminNotificationsPage() {
     if (data?.settings) setDraft(data.settings);
   }, [data?.settings]);
 
-  const dirty = useMemo(() => {
-    if (!draft || !data?.settings) return false;
-    return JSON.stringify(draft) !== JSON.stringify(data.settings);
+  /**
+   * The settings that differ from the saved ones, and all a save sends: one
+   * nobody touched keeps following the shipped defaults, or what another
+   * admin saved meanwhile.
+   */
+  const changes = useMemo<Partial<PushPlatformSettings>>(() => {
+    const saved = data?.settings;
+    if (!draft || !saved) return {};
+    return Object.fromEntries(
+      Object.entries(draft).filter(
+        ([key, value]) => !sameInput(value, saved[key as keyof PushPlatformSettings]),
+      ),
+    );
   }, [draft, data?.settings]);
+  const dirty = Object.keys(changes).length > 0;
+  useUnsavedChanges(dirty);
 
   const set = (patch: Partial<PushPlatformSettings>) =>
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
 
   const onSave = async () => {
-    if (!draft) return;
-    const { updated_at, ...payload } = draft;
+    if (!dirty) return;
+    const zone = changes.default_quiet_hours_timezone?.trim();
+    if (zone && !isValidTimeZone(zone)) {
+      setTab('policy');
+      toast({
+        title: t('admin.notifications.common.saveFailed'),
+        description: t('admin.notifications.policy.quietTimezoneUnknown'),
+        variant: 'destructive',
+      });
+      return;
+    }
     try {
-      await save.mutateAsync(payload);
+      await save.mutateAsync(changes);
       toast({ title: t('admin.notifications.common.saved') });
     } catch (e) {
       toast({
@@ -76,6 +100,15 @@ export default function AdminNotificationsPage() {
       });
     }
   };
+
+  if (error && !data) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+        <p>{t('admin.notifications.common.loadFailed')}</p>
+        <Button size="sm" variant="outline" onClick={() => void refetch()}>{t('common.retry')}</Button>
+      </div>
+    );
+  }
 
   if (isLoading || !draft || !data) {
     return (
@@ -90,7 +123,7 @@ export default function AdminNotificationsPage() {
     );
   }
 
-  const ready = data.transport.configured;
+  const ready = transportReady(data.transport);
 
   return (
     <div className="space-y-6">

@@ -25,6 +25,13 @@ export interface CreateContactInput {
 export interface BulkCreateResult {
   ok: boolean;
   inserted: number;
+  /** Rows left out because the workspace (or an earlier row) already has that email or phone. */
+  skipped_duplicates: number;
+}
+
+/** True for the 409 `contact_exists`: another contact already has this email or phone. */
+export function isContactExistsError(err: unknown): boolean {
+  return err instanceof Error && err.message === 'contact_exists';
 }
 
 /**
@@ -98,7 +105,7 @@ export const contactsApi = {
   },
 
   async bulkCreate(workspace_id: string, contacts: Array<Omit<CreateContactInput, 'workspace_id'>>): Promise<BulkCreateResult> {
-    if (!contacts.length) return { ok: true, inserted: 0 };
+    if (!contacts.length) return { ok: true, inserted: 0, skipped_duplicates: 0 };
     const res = await fetch(`${API_BASE}/api/contacts/bulk`, {
       credentials: 'include',
       method: 'POST',
@@ -112,7 +119,7 @@ export const contactsApi = {
       err.body = json;
       throw err;
     }
-    return { ok: true, inserted: Number(json.inserted ?? 0) };
+    return { ok: true, inserted: Number(json.inserted ?? 0), skipped_duplicates: Number(json.skipped_duplicates ?? 0) };
   },
 
   // ─── List / read / update / delete ──────────────────────────
@@ -121,7 +128,7 @@ export const contactsApi = {
   async list(workspaceId: string) {
     const res = await fetch(`${API_BASE}/api/contacts?workspace_id=${encodeURIComponent(workspaceId)}`, {credentials: 'include', headers: {} });
     const json = await res.json();
-    if (!res.ok) throw new Error(json.error || `List failed: ${res.status}`);
+    if (!res.ok) throw Object.assign(new Error(json.error || `List failed: ${res.status}`), { status: res.status });
     return json.contacts;
   },
 
@@ -129,14 +136,14 @@ export const contactsApi = {
     const res = await fetch(`${API_BASE}/api/contacts/${encodeURIComponent(id)}`, {credentials: 'include', headers: {} });
     if (res.status === 404) return null;
     const json = await res.json();
-    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? new Error(json.error || `Get failed: ${res.status}`);
+    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? Object.assign(new Error(json.error || `Get failed: ${res.status}`), { status: res.status });
     return json.contact;
   },
 
   async getConversations(contactId: string) {
     const res = await fetch(`${API_BASE}/api/contacts/${encodeURIComponent(contactId)}/conversations`, {credentials: 'include', headers: {} });
     const json = await res.json();
-    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? new Error(json.error || `Get conversations failed: ${res.status}`);
+    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? Object.assign(new Error(json.error || `Get conversations failed: ${res.status}`), { status: res.status });
     return json.conversations;
   },
 
@@ -148,7 +155,7 @@ export const contactsApi = {
       body: JSON.stringify(patch),
     });
     const json = await res.json();
-    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? new Error(json.error || `Update failed: ${res.status}`);
+    if (!res.ok) throw planLockedErrorOf(res.status, json) ?? Object.assign(new Error(json.error || `Update failed: ${res.status}`), { status: res.status, body: json });
     return json.contact;
   },
 

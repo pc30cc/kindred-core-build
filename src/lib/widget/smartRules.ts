@@ -4,9 +4,12 @@
  * schemas are reused by the server before a rule can be published.
  */
 import { z } from 'zod';
+import { removeElements, stripAngles } from '../../../shared/markupScan.js';
 import {
   SMART_ENGINE_SCHEMA_VERSION,
   isSafeSmartUrl,
+  type SmartLocaleContent,
+  type SmartPresentationConfig,
   type SmartRule,
 } from './smartEngine.js';
 
@@ -39,19 +42,35 @@ export const SMART_CONDITION_FIELDS = [
 export const SMART_OPERATORS = [
   'equals', 'not_equals', 'contains', 'not_contains', 'starts_with', 'ends_with', 'gt', 'lt',
 ] as const;
+/** Fields that are a number: the only ones "greater than" and "less than" fit. */
+const NUMBER_FIELDS: ReadonlySet<string> = new Set<(typeof SMART_CONDITION_FIELDS)[number]>(['session_page_count']);
+export function operatorFitsField(field: string, operator: string): boolean {
+  return NUMBER_FIELDS.has(field) || (operator !== 'gt' && operator !== 'lt');
+}
+/** The operator a condition keeps when its field changes: its own, while it fits. */
+export function operatorForField(
+  field: (typeof SMART_CONDITION_FIELDS)[number], operator: (typeof SMART_OPERATORS)[number],
+): (typeof SMART_OPERATORS)[number] {
+  return operatorFitsField(field, operator) ? operator : 'equals';
+}
 export const SMART_FREQUENCY_MODES = [
   'always', 'once_per_session', 'once_per_visitor', 'max_per_day', 'max_per_week', 'cooldown_hours',
 ] as const;
 
-/** Personalization variables that are actually resolvable at runtime. */
-export const SMART_VARIABLES = [
-  'visitor.name', 'visitor.first_name', 'workspace.name', 'page.title', 'page.path',
-] as const;
+/**
+ * The variables the editor offers: the ones the visitor's page fills
+ * (smartClient.js). It does not know the visitor's name.
+ */
+export const SMART_VARIABLES = ['workspace.name', 'page.title', 'page.path'] as const;
 
 const conditionSchema = z.object({
   field: z.enum(SMART_CONDITION_FIELDS),
   operator: z.enum(SMART_OPERATORS),
   value: z.string().max(300),
+}).superRefine((value, ctx) => {
+  if (!operatorFitsField(value.field, value.operator)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['operator'], message: 'number_field_only' });
+  }
 });
 
 const leafGroupSchema = z.object({
@@ -156,6 +175,8 @@ export type SmartRuleRow = z.infer<typeof smartRuleSchema> & {
   created_at?: string;
   updated_at?: string;
   published_at?: string | null;
+  /** In the list: what is written differs from what visitors get, or nothing was published yet. */
+  unpublished_changes?: boolean;
   /**
    * Published snapshot columns. Editing a live rule only mutates the draft
    * columns above; the visitor payload is always built from these.
@@ -213,6 +234,19 @@ export function draftToSmartRule(draft: SmartRuleDraft): SmartRule {
   return rule;
 }
 
+type SmartRuleContent = SmartRuleDraft['content_config'];
+
+/**
+ * A message without the languages nothing is written in (the visitor then
+ * reads the default one). The default language stays, written in or not: it
+ * is the one a rule needs.
+ */
+export function withoutEmptyLanguages(content: SmartRuleContent): SmartRuleContent {
+  const written = Object.entries(content.locales || {}).filter(([locale, text]) =>
+    locale === content.default_locale || [text?.title, text?.body, text?.cta_label].some((part) => part?.trim()));
+  return { ...content, locales: Object.fromEntries(written) };
+}
+
 export function createEmptySmartRule(locale: string, timezone: string | null): SmartRuleDraft {
   const lang = (locale || 'en').toLowerCase().split('-')[0];
   return {
@@ -239,14 +273,14 @@ export function createEmptySmartRule(locale: string, timezone: string | null): S
   };
 }
 
-/** Strip every risky construct out of operator-authored message text. */
+const RISKY_ELEMENTS = ['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta'];
+
+/** Strip every risky construct out of operator-authored message text, as the server does (services/widget/smartEngagement.ts). */
 export function sanitizeSmartText(input: string): string {
-  return String(input || '')
-    .replace(/<\s*(script|style|iframe|object|embed|link|meta)[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
-    .replace(/<[^>]*>/g, '')
+  return stripAngles(removeElements(String(input || ''), RISKY_ELEMENTS, '', { spaced: true }), '')
     .replace(/\son[a-z]+\s*=/gi, ' ')
     .replace(/javascript:/gi, '')
-    .replace(/\u0000/g, '')
+    .split('\u0000').join('')
     .slice(0, SMART_LIMITS.maxBodyLength);
 }
 
@@ -261,12 +295,19 @@ export function validateSmartRuleForPublish(rule: unknown): SmartRuleValidationI
   }));
 }
 
+/** The columns of a rule's row read below; its texts and presentation may be of an older shape. */
+type PublicRuleSource = Omit<SmartRule, 'name' | 'version' | 'content_config' | 'presentation_config'> & {
+  published_version?: number;
+  content_config?: { default_locale?: string; locales?: Record<string, Partial<SmartLocaleContent> | null> } | null;
+  presentation_config?: Partial<SmartPresentationConfig> | null;
+};
+
 /**
  * Public payload sent to visitors' browsers. Drops every management field
  * (description, authorship, timestamps, metrics) and keeps only what the
  * evaluator needs.
  */
-export function toPublicSmartRule(row: Record<string, any>): SmartRule {
+export function toPublicSmartRule(row: PublicRuleSource): SmartRule {
   const content = row.content_config || { default_locale: 'en', locales: {} };
   const locales: Record<string, { title?: string; body: string; cta_label?: string }> = {};
   for (const key of Object.keys(content.locales || {})) {

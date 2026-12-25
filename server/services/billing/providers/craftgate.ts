@@ -1,6 +1,6 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import { majorToMinor, minorToMajorString, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { isSettingOn, missingSettings, providerFetch, settingText } from './providerHttp.js';
+import { checkoutTitle, isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import crypto from 'crypto';
 
 // --- Local runtime narrowing for Craftgate JSON bodies (no shared helper, no casts) ---
@@ -114,7 +114,7 @@ export const craftgateProvider: BillingProviderHandler = {
       paymentGroup: 'LISTING_OR_SUBSCRIPTION',
       conversationId: orderId,
       callbackUrl: req.callbackUrl,
-      items: [{ name: `Plan ${req.planId}`, price: amount }],
+      items: [{ name: checkoutTitle(req), price: amount }],
     };
     const bodyStr = JSON.stringify(bodyObj);
 
@@ -123,7 +123,7 @@ export const craftgateProvider: BillingProviderHandler = {
       headers: craftgateHeaders(config, `${baseUrl(config)}${path}`, bodyStr),
       body: bodyStr,
     });
-    const data = await res.json();
+    const data = await readProviderJson('Craftgate', res, 'create checkout');
     const errors = readCraftgateError(data);
     if (errors !== null) throw new Error(errors.errorDescription || 'Craftgate checkout failed');
     const init = readCraftgateCheckoutInit(data);
@@ -157,9 +157,9 @@ export const craftgateProvider: BillingProviderHandler = {
       headers: craftgateHeaders(config, `${baseUrl(config)}${path}`, bodyStr),
       body: bodyStr,
     });
-    const data = await res.json();
+    const data = await readProviderJson('Craftgate', res, 'refund payment');
     const errors = readCraftgateError(data);
-    return { success: errors === null, refundId: readCraftgateRefundId(data) };
+    return { success: errors === null && data !== null, refundId: readCraftgateRefundId(data) };
   },
 
   /** A signed installment lookup: success only when Craftgate answers without errors. */
@@ -170,9 +170,9 @@ export const craftgateProvider: BillingProviderHandler = {
     try {
       const url = `${baseUrl(config)}/installment/v1/installments?binNumber=487074&price=100`;
       const res = await providerFetch('Craftgate', url, { headers: craftgateHeaders(config, url) });
-      const data = await res.json();
+      const data = await readProviderJson('Craftgate', res, 'test connection');
       const errors = readCraftgateError(data);
-      if (errors === null && res.ok !== false) return { success: true, latencyMs: Date.now() - start };
+      if (errors === null && data !== null && res.ok !== false) return { success: true, latencyMs: Date.now() - start };
       return {
         success: false,
         latencyMs: Date.now() - start,

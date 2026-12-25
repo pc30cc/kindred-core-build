@@ -9,12 +9,59 @@ import WebKit
 enum EmailHTML {
     static let attachmentScheme = "webyar-attachment"
 
+    /// Where the page asks for a picture that only the signed-in API serves: a scheme of the app's
+    /// own, answered by `MailPictures`, since WebKit's own requests carry no session.
+    static let pictureScheme = "mail-picture"
+    /// A larger picture is a file to open, not something to draw a page with.
+    static let pictureMaxBytes: Int64 = 10 * 1024 * 1024
+
+    @MainActor
+    static func pictureURL(_ id: String) -> String { "\(pictureScheme)://part/\(ApiClient.escape(id))" }
+
+    /// The attachment a `pictureURL` names.
+    static func pictureId(_ url: URL) -> String? {
+        guard url.scheme == pictureScheme, url.path.count > 1 else { return nil }
+        return String(url.path.dropFirst())
+    }
+
+    /// What WebKit draws; any other picture (Outlook's EMF, a Photoshop file) stays a file to open.
+    private static let drawnTypes: Set<String> = [
+        "image/png", "image/jpeg", "image/jpg", "image/pjpeg", "image/gif", "image/webp", "image/bmp", "image/x-ms-bmp",
+        "image/tiff", "image/heic", "image/heif", "image/avif", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon",
+    ]
+
+    /// The attachment's type when the page can draw it: as sent, or by its name where the sender gave none.
+    static func pictureType(_ a: EmailAttachmentView) -> String? {
+        let type = (a.contentType ?? "").prefix { $0 != ";" }.trimmingCharacters(in: .whitespaces).lowercased()
+        if drawnTypes.contains(type) { return type }
+        guard type.isEmpty || type == "application/octet-stream" else { return nil }
+        switch ((a.filename ?? "") as NSString).pathExtension.lowercased() {
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "gif": return "image/gif"
+        case "webp": return "image/webp"
+        default: return nil
+        }
+    }
+
     /// SF Symbols' person.fill, as the app's avatars draw it, in white.
     static let personGlyph = "<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"#fff\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"8\" r=\"4.2\"/><path d=\"M3.6 20.4c0-4.1 3.8-6.9 8.4-6.9s8.4 2.8 8.4 6.9c0 .6-.4 1-1 1H4.6c-.6 0-1-.4-1-1z\"/></svg>"
 
     static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+        var out = ""
+        out.reserveCapacity(s.count + 16)
+        // By scalar, not by character: some letters join the `<` after them
+        // into one character, which would then pass as it is.
+        for c in s.unicodeScalars {
+            switch c {
+            case "&": out += "&amp;"
+            case "<": out += "&lt;"
+            case ">": out += "&gt;"
+            case "\"": out += "&quot;"
+            default: out.unicodeScalars.append(c)
+            }
+        }
+        return out
     }
 
     /// Tags stripped and entities undone, for quoting a message that only came as HTML.
@@ -113,19 +160,34 @@ enum EmailHTML {
         return html
     }
 
-    /// Inline images (`cid:`) pointed at their stored copies, and the ids of the attachments so placed.
+    /// Inline images (`cid:`) pointed at where the page can load them, and the ids of the attachments so placed.
+    @MainActor
     private static func inline(_ html: String, _ attachments: [EmailAttachmentView]) -> (html: String, placed: Set<String>) {
         var out = html
         var placed = Set<String>()
-        for a in attachments {
+        let parts = attachments.compactMap { a -> (cid: String, source: String, id: String)? in
             guard let cid = a.contentId?.trimmingCharacters(in: CharacterSet(charactersIn: "<> ")), !cid.isEmpty,
-                  let url = a.url, url.hasPrefix("https://") else { continue }
-            let ref = "cid:\(cid)"
-            guard out.contains(ref) else { continue }
-            out = out.replacingOccurrences(of: ref, with: url)
-            placed.insert(a.id)
+                  let source = pictureSource(a) else { return nil }
+            return (cid, source, a.id)
+        }
+        // The longest name first: "img1" is also the start of "img10".
+        for part in parts.sorted(by: { $0.cid.count > $1.cid.count }) {
+            let ref = "cid:\(part.cid)"
+            guard out.range(of: ref, options: .caseInsensitive) != nil else { continue }
+            out = out.replacingOccurrences(of: ref, with: part.source, options: .caseInsensitive)
+            placed.insert(part.id)
         }
         return (out, placed)
+    }
+
+    /// The public link when there is one, else the app's own URL for a picture behind the sign-in
+    /// (every Gmail one, and any storage with no public link); nil for anything not drawn in place.
+    @MainActor
+    private static func pictureSource(_ a: EmailAttachmentView) -> String? {
+        if let url = a.url, url.hasPrefix("https://") { return url }
+        guard (a.downloadPath ?? a.url)?.hasPrefix("/api/") == true,
+              pictureType(a) != nil, (a.sizeBytes ?? 0) <= pictureMaxBytes else { return nil }
+        return pictureURL(a.id)
     }
 
     /// Plain-text links made clickable.
@@ -145,6 +207,8 @@ enum EmailHTML {
 /// attachments are handed to the Mac.
 struct MailWebView: NSViewRepresentable {
     let html: String
+    /// The bytes and type of a picture the page draws, by its attachment's id.
+    let picture: MailPictures.Load
     let onAttachment: (String) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onAttachment: onAttachment) }
@@ -153,6 +217,7 @@ struct MailWebView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(context.coordinator.pictures, forURLScheme: EmailHTML.pictureScheme)
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         // No white flash before the page (which paints its own background) arrives.
@@ -163,6 +228,7 @@ struct MailWebView: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.onAttachment = onAttachment
+        context.coordinator.pictures.load = picture
         guard context.coordinator.shown != html else { return }
         context.coordinator.shown = html
         view.loadHTMLString(html, baseURL: nil)
@@ -171,6 +237,7 @@ struct MailWebView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate {
         var shown: String?
+        let pictures = MailPictures()
         var onAttachment: (String) -> Void
 
         init(onAttachment: @escaping (String) -> Void) { self.onAttachment = onAttachment }
@@ -188,5 +255,38 @@ struct MailWebView: NSViewRepresentable {
             }
             return .cancel
         }
+    }
+}
+
+/// Answers the page's `mail-picture://part/<id>` requests with the mail's own pictures, fetched
+/// signed in. A request WebKit has stopped is never answered: it does not allow that.
+@MainActor
+final class MailPictures: NSObject, WKURLSchemeHandler {
+    typealias Load = @MainActor (String) async -> (type: String, data: Data)?
+
+    var load: Load?
+    private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        guard let url = urlSchemeTask.request.url, let id = EmailHTML.pictureId(url), let load else {
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        let key = ObjectIdentifier(urlSchemeTask)
+        running[key] = Task { [weak self] in
+            let picture = await load(id)
+            guard let self, self.running.removeValue(forKey: key) != nil else { return }
+            guard let picture else {
+                urlSchemeTask.didFailWithError(URLError(.resourceUnavailable))
+                return
+            }
+            urlSchemeTask.didReceive(URLResponse(url: url, mimeType: picture.type, expectedContentLength: picture.data.count, textEncodingName: nil))
+            urlSchemeTask.didReceive(picture.data)
+            urlSchemeTask.didFinish()
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        running.removeValue(forKey: ObjectIdentifier(urlSchemeTask))?.cancel()
     }
 }

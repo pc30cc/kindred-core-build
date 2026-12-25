@@ -30,7 +30,10 @@ export interface SeoPageForRules {
   hasMixedContent: boolean;
   isNofollow: boolean;
   discoveredVia: 'start' | 'link' | 'sitemap' | 'redirect';
-  incomingInternalLinksCount: number;
+  /** Clicks from the start page (0: that page, or the one it redirects to); null when no link leads here. */
+  depth: number | null;
+  /** Links other pages have to this one; null when the crawl never counted them. */
+  incomingInternalLinksCount: number | null;
   fetchError: string | null;
   responseTimeMs: number | null;
 }
@@ -38,6 +41,8 @@ export interface SeoPageForRules {
 export interface SeoLinkForRules {
   sourceUrl: string;
   targetUrl: string;
+  /** The address the crawl visits the target under (`SeoPageForRules.normalizedUrl`). */
+  targetNormalizedUrl: string | null;
   isExternal: boolean;
   isBroken: boolean;
   httpStatus: number | null;
@@ -65,6 +70,7 @@ export interface RuleContext {
   sitemaps: SeoSitemapForRules[];
   /** Sitemap-declared URLs that were also crawled in this run (bounded sample; see crawlSite.ts). */
   sitemapUrls: string[];
-  crawledButMissingFromSitemapCount: number;
+  /** The pages read (their normalized addresses) that no sitemap names. */
+  crawledButMissingFromSitemap: string[];
   sitemapUrlsNotCrawledCount: number;
 }

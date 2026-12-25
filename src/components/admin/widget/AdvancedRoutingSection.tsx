@@ -40,6 +40,7 @@ import {
 } from '@/hooks/useWidgetPlatformSettings';
 import { NumberSetting } from '@/components/app/widget/NumberSetting';
 import { AdminPanel } from '@/components/admin/AdminUi';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { useTranslation } from '@/i18n';
@@ -55,7 +56,7 @@ export function AdvancedRoutingSection() {
   const { t } = useTranslation();
   const qc = useQueryClient();
 
-  const { data: policy, isLoading } = useQuery({
+  const { data: policy, isLoading, refetch } = useQuery({
     queryKey: QUERY_KEY,
     queryFn: getGlobalAdvancedRouting,
     retry: false,
@@ -84,8 +85,10 @@ export function AdvancedRoutingSection() {
         )}
       >
         <div className="space-y-4">
-          {isLoading || !policy ? (
+          {isLoading ? (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+          ) : !policy ? (
+            <LoadFailed onRetry={() => void refetch()} />
           ) : (
             <div className="space-y-4">
               <div className="space-y-2">
@@ -156,7 +159,7 @@ export function AdvancedRoutingSection() {
           <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
             <p>
               {t('admin.widgetSettingsPage.routing.storageBefore')}{' '}
-              <code dir="ltr" className="mx-0.5 rounded bg-muted px-1 text-foreground [overflow-wrap:anywhere]">app_runtime_config.global_advanced_routing</code>.
+              <code dir="ltr" className="mx-0.5 rounded bg-muted px-1 text-foreground [overflow-wrap:anywhere]">app_runtime_config.global_advanced_routing</code>{' '}
               {t('admin.widgetSettingsPage.routing.storageAfter')}
             </p>
             <p>

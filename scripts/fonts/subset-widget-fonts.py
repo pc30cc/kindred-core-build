@@ -8,7 +8,8 @@ font and is shipped byte-for-byte; this script only checks that the declared
 IRANSans unicode-range covers every character the files have.
 
 With --figtree it also cuts Figtree (OFL 1.1, no Reserved Font Name, so a
-subset keeps the name; licence: public/widget/fonts/OFL-Figtree.txt), the
+subset keeps the name; licence: public/widget/fonts/OFL-Figtree.txt;
+declared as FigtreeWY, the widgets' own family name on a customer's page), the
 Latin face of the International edition's t1-intl / t2-intl skins, from the
 variable files (wght 300-900) of the npm package
 @fontsource-variable/figtree@5.2.10 (`npm pack` it and pass its `files`
@@ -134,5 +135,5 @@ if FIGTREE:
     # Latin last in each weight: a browser that ignored unicode-range would use the last face.
     for weight in FIGTREE_WEIGHTS:
         for name, rng, size, n, _ in faces:
-            print("@font-face {\n  font-family: 'Figtree'; font-style: normal; font-weight: %d; font-display: swap;\n"
+            print("@font-face {\n  font-family: 'FigtreeWY'; font-style: normal; font-weight: %d; font-display: swap;\n"
                   "  src: url(fonts/%s) format('woff2');\n  unicode-range: %s;\n}  /* %d bytes, %d characters */" % (weight, name, rng, size, n))

@@ -11,7 +11,6 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,9 +31,11 @@ import {
   adminRemoveUserPhone,
   adminSetUserPhone,
 } from '@/lib/api';
-import { PHONE_STATUS_CLASS, PHONE_STATUS_LABEL_KEY, resolvePhoneStatus } from './status';
-import { PHONE_COUNTRIES, countryFromE164, defaultPhoneCountry, phoneCountryLabel } from '@/lib/phone-countries';
+import { PHONE_STATUS_CLASS, PHONE_STATUS_LABEL_KEY, WHOLE_NUMBER, phoneSaveError, resolvePhoneStatus } from './status';
+import { AdminPhoneField } from './AdminPhoneField';
+import { countryFromE164, defaultPhoneCountry } from '@/lib/phone-countries';
 import { useEdition } from '@/hooks/useEdition';
+import { LoadFailed } from '@/components/admin/LoadFailed';
 
 const REASON_MIN = 5;
 const REASON_MAX = 500;
@@ -69,7 +70,7 @@ export function AdminPhoneVerificationCard({
   // (src/lib/phone-countries.ts defaultPhoneCountry). International: an SMS
   // (re)send only while Telnyx is on (features.smsVerification). Manual
   // verification stays available.
-  const { edition, features } = useEdition();
+  const { edition, isInternational, features } = useEdition();
   const qc = useQueryClient();
   const [reason, setReason] = useState('');
   const [confirming, setConfirming] = useState<'resend' | 'manual' | null>(null);
@@ -77,7 +78,7 @@ export function AdminPhoneVerificationCard({
   const [phoneDraft, setPhoneDraft] = useState('');
   const [countryDraft, setCountryDraft] = useState(defaultPhoneCountry(uiLocale, edition));
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['admin-phone-verification', userId],
     queryFn: () => adminGetUserPhoneVerification(userId),
     enabled: !!userId,
@@ -130,9 +131,9 @@ export function AdminPhoneVerificationCard({
   });
 
   const savePhone = useMutation({
-    mutationFn: () => adminSetUserPhone(userId, phoneDraft.trim(), countryDraft),
+    mutationFn: () => adminSetUserPhone(userId, phoneDraft.trim(), isInternational ? WHOLE_NUMBER : countryDraft),
     onSuccess: () => { toast({ title: t('admin.users.phoneSaved') }); setEditing(false); invalidate(); },
-    onError: (e: Error) => toast({ title: e.message, variant: 'destructive' }),
+    onError: (e: Error) => toast({ title: phoneSaveError(e, t), variant: 'destructive' }),
   });
 
   const removePhone = useMutation({
@@ -190,6 +191,7 @@ export function AdminPhoneVerificationCard({
         {note && <p className="text-xs text-muted-foreground">{note}</p>}
 
         {isLoading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+        {isError && !data && <LoadFailed onRetry={() => void refetch()} />}
 
         {data && (
           <>
@@ -294,21 +296,7 @@ export function AdminPhoneVerificationCard({
               <div className="space-y-2 rounded-md border border-border p-3">
                 <p className="text-xs text-muted-foreground">{t('admin.users.phoneEditHint')}</p>
                 <div className="flex flex-wrap gap-2">
-                  <Select value={countryDraft} onValueChange={setCountryDraft}>
-                    <SelectTrigger className="w-[190px]"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {PHONE_COUNTRIES.map((c) => (
-                        <SelectItem key={c.code} value={c.code}>{phoneCountryLabel(c.code, uiLocale)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Input
-                    value={phoneDraft}
-                    onChange={(e) => setPhoneDraft(e.target.value)}
-                    placeholder={countryDraft === 'IR' ? '09121234567' : '5xxxxxxxxx'}
-                    dir="ltr"
-                    className="font-mono flex-1 min-w-[160px]"
-                  />
+                  <AdminPhoneField phone={phoneDraft} country={countryDraft} onPhoneChange={setPhoneDraft} onCountryChange={setCountryDraft} />
                   <Button size="sm" disabled={phoneDraft.trim().length < 6 || savePhone.isPending} onClick={() => savePhone.mutate()}>
                     {savePhone.isPending && <Loader2 className="h-4 w-4 animate-spin me-2" />}
                     {t('admin.users.phoneSave')}

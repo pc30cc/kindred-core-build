@@ -14,6 +14,8 @@ import type { AgentSettings } from '../settings.js';
 import type { RuntimeAction, RuntimeEvaluationContext } from '../runtime/types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
+import type { LogRunInput } from '../logs.js';
+import type { MaybeRunResult } from './types.js';
 import { textMatchesLocale } from '../../platformRegion.js';
 import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../../shared/systemMessages.js';
 import { isBotProvider } from '../../../../shared/channels/botProviders.js';
@@ -23,6 +25,35 @@ import { evaluateWorkflows, buildWorkflowMetadata } from '../runtime/workflowRun
 import { evaluateInternalTools } from '../runtime/toolRuntime.js';
 import { executeRuntimeActions } from '../runtime/actionExecutor.js';
 import { executeMatchedWorkflows, buildExecutedWorkflowMetadata } from '../runtime/workflowExecutor.js';
+
+/**
+ * What a turn did whose reply is not delivered, because the chat moved on: no
+ * more than that, unless the model's own action handed the chat to the team.
+ * Then the reply is dropped because of that very hand-over, and the run says so.
+ */
+export function undeliveredReplyOutcome(
+  staleReason: string | null,
+  turn: { modelHandedOff: boolean; canAutoReply: boolean },
+): {
+  row: Pick<LogRunInput, 'runType' | 'status' | 'skipReason'>;
+  metadata: Record<string, unknown>;
+  result: Pick<MaybeRunResult, 'ran' | 'action' | 'reason'>;
+} {
+  if (turn.modelHandedOff) {
+    const reason = 'model_handoff';
+    return {
+      row: { runType: 'handoff', status: 'handoff', skipReason: reason },
+      metadata: { handoff_committed: true, final_handoff_source: 'model' },
+      result: { ran: true, action: 'handoff', reason },
+    };
+  }
+  const reason = `stale_${staleReason || 'superseded'}`;
+  return {
+    row: { runType: turn.canAutoReply ? 'auto_reply' : 'suggestion', status: 'skipped', skipReason: reason },
+    metadata: {},
+    result: { ran: false, action: 'skipped', reason },
+  };
+}
 
 /**
  * AI-online / human-offline is a valid, common state (the AI keeps
@@ -145,6 +176,17 @@ export function pickPageNotIndexed(locale: string | undefined): string {
 }
 
 /**
+ * Said in place of a reply that did nothing but report an action the server
+ * did not take: it was not done, and who can help.
+ */
+export function pickActionNotDone(locale: string | undefined): string {
+  const l = (locale || 'en').toLowerCase();
+  if (l.startsWith('fa')) return 'این کار را خودم نمی‌توانم انجام بدهم. اگر بخواهید، بنویسید که با یکی از همکاران صحبت کنید تا کمکتان کند.';
+  if (l.startsWith('tr')) return 'Bunu kendim yapamıyorum. İsterseniz bir temsilciyle görüşmek istediğinizi yazın, ekibimizden biri yardımcı olsun.';
+  return "I can't do that myself. If you'd like, ask to talk to a person and a teammate will help.";
+}
+
+/**
  * The owner's hand-over line (`settings.fallback_message`) when the visitor
  * reads its language, else null (the caller then takes the built-in
  * localized line). It is one string with no language: used only in the
@@ -225,6 +267,17 @@ interface MetaRef<T> { get: () => T; set: (v: T) => void }
 
 type NoAnswerStrategyMeta = { action: string; confidence: number | null; reason: string | null };
 
+export interface NoAnswerHooksResult {
+  handoffExecuted: boolean;
+  lastMessageId: string | null;
+  /**
+   * A workflow wrote to the visitor, stops the AI and handed nothing off: what
+   * they answer comes next. One that stops the AI without a word (a priority)
+   * leaves them to the team as before.
+   */
+  workflowStoppedAi: boolean;
+}
+
 /**
  * C2B — evaluate ai_no_answer triggers / workflows and (optionally) the
  * internal handoff_to_operator tool. Mutates the provided meta refs.
@@ -242,8 +295,8 @@ export async function evaluateNoAnswerHooks(args: {
   triggerMetaRef: MetaRef<ContextStageResult['triggerMeta']>;
   workflowMetaRef: MetaRef<ContextStageResult['workflowMeta']>;
   toolMetaRef: MetaRef<ContextStageResult['toolMeta']>;
-}): Promise<{ handoffExecuted: boolean; lastMessageId: string | null }> {
-  const summary = { handoffExecuted: false, lastMessageId: null as string | null };
+}): Promise<NoAnswerHooksResult> {
+  const summary: NoAnswerHooksResult = { handoffExecuted: false, lastMessageId: null, workflowStoppedAi: false };
   if (!args.runtimeCfg) return summary;
   try {
     const ctx = args.buildEvalCtx({ answerStrategy: args.strategyMeta });
@@ -260,13 +313,14 @@ export async function evaluateNoAnswerHooks(args: {
       const cur = args.triggerMetaRef.get();
       args.triggerMetaRef.set({
         matched: [...cur.matched, ...trig.matchedTriggerIds.map((id, i) => ({ id, name: trig.matchedTriggerNames[i] || id }))],
-        executed: [...cur.executed, ...trig.executed.map((a, i) => ({
+        // A person holding the chat stops an action at the last moment (actionExecutor.ts).
+        executed: [...cur.executed, ...trig.executed.filter((a) => a.executed).map((a, i) => ({
           id: a.sourceId, name: a.sourceName,
           action_type: a.type === 'reply_template' ? 'send_message' : a.type,
           messageId: exec.insertedMessageIds[i] || null,
         }))],
         planned: [...cur.planned, ...trig.planned.map((a) => ({ id: a.sourceId, name: a.sourceName, action_type: a.type, reason: a.skippedReason || a.reason || null }))],
-        skipped: [...cur.skipped, ...trig.skipped.map((a) => ({ id: a.sourceId, name: a.sourceName, reason: a.skippedReason || a.reason || null }))],
+        skipped: [...cur.skipped, ...[...trig.skipped, ...trig.executed.filter((a) => !a.executed)].map((a) => ({ id: a.sourceId, name: a.sourceName, reason: a.skippedReason || a.reason || null }))],
       });
     }
     const wf = evaluateWorkflows(ctx, 'ai_no_answer');
@@ -299,15 +353,18 @@ export async function evaluateNoAnswerHooks(args: {
       if (exec.handoffExecuted) {
         args.decisionTimeline.push('workflow_handoff_executed');
         summary.handoffExecuted = true;
-        if (exec.insertedMessageIds.length) summary.lastMessageId = exec.insertedMessageIds[exec.insertedMessageIds.length - 1];
       }
-      if (exec.stopAi) args.decisionTimeline.push('workflow_stopped_ai');
+      if (exec.insertedMessageIds.length) summary.lastMessageId = exec.insertedMessageIds[exec.insertedMessageIds.length - 1];
+      if (exec.stopAi) {
+        args.decisionTimeline.push('workflow_stopped_ai');
+        summary.workflowStoppedAi = !summary.handoffExecuted && exec.insertedMessageIds.length > 0;
+      }
     }
     // Internal tool: if handoff_to_operator is enabled, evaluate it for
     // no-answer/handoff strategies. This is a no-op when no internal tools
     // are configured.
     const enabledNames = new Set((args.runtimeCfg?.internalTools || []).map((t) => t.name));
-    if (enabledNames.has('handoff_to_operator')) {
+    if (enabledNames.has('handoff_to_operator') && !summary.workflowStoppedAi) {
       const tool = evaluateInternalTools(ctx, [{ name: 'handoff_to_operator', source: 'runtime_policy' }]);
       if (tool.usedTools.length || tool.plannedTools.length || tool.skippedTools.length) {
         args.decisionTimeline.push('tools_evaluated');

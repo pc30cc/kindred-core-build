@@ -21,8 +21,9 @@
  * the migration chains by database/migrations/223 and its hosted mirror — so
  * the stats endpoint reports zero online minutes, and says so
  * (`online_time_tracked: false`, for the report to hide those columns rather
- * than show zeros as "accurate online time"); assignments and message counts
- * still come from live tables.
+ * than show zeros as "accurate online time"); assignments and reply counts
+ * still come from live tables. `replies_sent` counts the replies sent in the
+ * window, whenever their conversation began.
  *
  * WHO IS ONLINE NOW is live presence (R-25): each operator's
  * `presence_state` — active, away, disconnected (available but no panel or
@@ -50,8 +51,15 @@
  * on iPhone and iPad also when it is hidden), sends a beacon to /leave with
  * the same id. That ends this tab's part of the lease at once (migration
  * 282b): routing stops picking an operator who just closed their last tab,
- * instead of for up to 5 minutes, while their other tabs, the desktop app
- * and the phone (beats without an id) keep them here.
+ * instead of for up to 5 minutes, while their other tabs and their apps keep
+ * them here. The Android app beats and leaves the same way, under an id of its
+ * own (`app-<uuid>`); the Mac and Windows apps beat without an id and never
+ * leave, so their part expires. The iPhone app, and Android versions from
+ * before that, send neither.
+ *
+ * SIGNING OUT ends every part written under that session, however it ends
+ * (migration 437): the lease keeps each source with its session. A session a
+ * Super Admin opened as somebody else ("Login as user") beats for nobody.
  *
  * ─── ROUTES ────────────────────────────────────────────────────────
  *   POST /api/operator-activity/heartbeat  { workspace_id, interacted?, source_id? }
@@ -70,14 +78,17 @@ import {
 import {
   computeOperatorState,
   endOperatorPresenceSource,
+  leaseSourceOf,
   LEGACY_PRESENCE_SOURCE,
   presenceSourceOf,
   readRoutingPresence,
   recordOperatorPresenceBeat,
 } from '../services/widget/operatorPresence.js';
+import { isLoginAsUserRequest, requestSessionId } from '../services/auth/requestSession.js';
 import { readGlobalAvailabilityPrefs } from '../services/widget/customerAvailability.js';
 import { shouldWriteFallbackPresence } from '../services/widget/operatorPresenceSource.js';
 import { recordOperatorActivity } from '../services/widget/operatorActivity.js';
+import { hiddenMembersFor } from '../services/teamVisibility.js';
 import { hydrateUserAvatars } from '../services/storage/urlResolver.js';
 import { isRelationMissing } from '../services/billing/entitlementParse.js';
 import { conversationEndOf } from '../../shared/inactivityClose.js';
@@ -153,13 +164,17 @@ operatorActivityRouter.post('/heartbeat', async (req, res) => {
       .safeParse(req.body || {});
     if (!parsed.success) return res.status(400).json({ error: 'workspace_id required' });
     const workspaceId = parsed.data.workspace_id;
-    // A panel tab names itself; anything else (the apps) is the legacy source.
-    const source = presenceSourceOf((req.body as { source_id?: unknown } | undefined)?.source_id) ?? LEGACY_PRESENCE_SOURCE;
-
     const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
     if (!auth) return;
 
     const config = serverConfigOf(req);
+    // A Super Admin looking at this person's panel is not this person here.
+    if (await isLoginAsUserRequest(config, req)) return res.json({ ok: true, state: 'skipped' });
+    // A panel tab names itself; anything else (the desktop apps) is the legacy source.
+    const source = leaseSourceOf(
+      presenceSourceOf((req.body as { source_id?: unknown } | undefined)?.source_id) ?? LEGACY_PRESENCE_SOURCE,
+      requestSessionId(req),
+    );
     const sb = getServiceClient(config);
 
     const now = new Date();
@@ -242,8 +257,9 @@ operatorActivityRouter.post('/leave', beaconText, async (req, res) => {
     }
     const auth = await authorizeWorkspaceAccess(req, res, workspaceId);
     if (!auth) return;
-    lastLeaseWriteAt.delete(`${workspaceId}:${auth.userId}:${source}`);
-    await endOperatorPresenceSource(serverConfigOf(req), workspaceId, auth.userId, source);
+    const leaseSource = leaseSourceOf(source, requestSessionId(req));
+    lastLeaseWriteAt.delete(`${workspaceId}:${auth.userId}:${leaseSource}`);
+    await endOperatorPresenceSource(serverConfigOf(req), workspaceId, auth.userId, leaseSource);
     return res.status(204).end();
   } catch (err) {
     return res.status(500).json({ error: err?.message || 'Leave failed' });
@@ -324,6 +340,37 @@ export async function aiRatings(
   return out;
 }
 
+/** How many operators' replies are counted at a time. */
+const REPLY_COUNTS_AT_ONCE = 5;
+
+/**
+ * The replies each of these members sent in the window, by the message's own
+ * time: a reply today in a conversation that began last week counts today.
+ * Counted by the database, so no bound on rows cuts a busy operator short.
+ */
+async function repliesByOperator(
+  sb: ReturnType<typeof getServiceClient>,
+  workspaceId: string,
+  userIds: string[],
+  sinceIso: string,
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (let i = 0; i < userIds.length; i += REPLY_COUNTS_AT_ONCE) {
+    await Promise.all(userIds.slice(i, i + REPLY_COUNTS_AT_ONCE).map(async (userId) => {
+      const { count, error } = await sb
+        .from('conversation_messages')
+        .select('id, conversations!inner(workspace_id)', { count: 'exact', head: true })
+        .eq('conversations.workspace_id', workspaceId)
+        .eq('sender_type', 'agent')
+        .eq('sender_id', userId)
+        .gte('created_at', sinceIso);
+      if (error) throw new Error(`replies_count_failed: ${error.message}`);
+      out.set(userId, count ?? 0);
+    }));
+  }
+  return out;
+}
+
 // ── GET /:workspaceId/stats ───────────────────────────────────────
 operatorActivityRouter.get('/:workspaceId/stats', async (req, res) => {
   try {
@@ -339,14 +386,16 @@ operatorActivityRouter.get('/:workspaceId/stats', async (req, res) => {
     const config = serverConfigOf(req);
     const sb = getServiceClient(config);
 
-    // Members + profiles
-    const { data: members, error: memErr } = await sb
-      .from('workspace_members')
-      .select('user_id, role')
-      .eq('workspace_id', workspaceId);
+    // Members + profiles. A member a pair hides from the viewer
+    // (services/teamVisibility.ts) is in neither the rows nor their totals.
+    const [{ data: everyone, error: memErr }, hidden] = await Promise.all([
+      sb.from('workspace_members').select('user_id, role').eq('workspace_id', workspaceId),
+      hiddenMembersFor(config, workspaceId, auth.userId),
+    ]);
     if (memErr) return res.status(500).json({ error: memErr.message });
 
-    const userIds = (members || []).map((m) => m.user_id);
+    const members = (everyone || []).filter((m) => !hidden.has(m.user_id));
+    const userIds = members.map((m) => m.user_id);
     const [{ data: profiles }, { data: prefsRows }] = await Promise.all([
       userIds.length
         ? sb.from('profiles').select('id, full_name, email, avatar_storage_key').in('id', userIds)
@@ -361,17 +410,16 @@ operatorActivityRouter.get('/:workspaceId/stats', async (req, res) => {
     // Activity samples for the window. Always empty now: the
     // operator_activity_samples table was dropped from the database, so the
     // online-time series this report was built on no longer exists. The rest
-    // of the report — assigned conversations and operator message counts —
+    // of the report — assigned conversations and operators' replies —
     // still comes from live tables and is unaffected, so the endpoint keeps
     // its shape and returns zero online minutes instead of a 500.
     const samples: Array<{ user_id: string; bucket: string; available: boolean }> = [];
 
-    // Conversations assigned + operator messages in the window. How a closed
+    // Conversations of the window, by who they are assigned to. How a closed
     // one ended (the close markers, migration 284) tells an operator's close
     // from the system's after the quiet period.
     //
-    // Both reads are paged up to their bounds (5000 conversations, 10000
-    // operator messages): the data layer caps a single read at
+    // Paged up to its bound (5000): the data layer caps a single read at
     // DATABASE_MAX_ROWS (1000), so `.limit()` alone returned 1000.
     const { data: convs } = await readRows<{ id: string; assigned_to: string | null; status: string; created_at: string; closed_reason: string | null; closed_from: string | null }>((from, to) => sb
       .from('conversations')
@@ -381,34 +429,21 @@ operatorActivityRouter.get('/:workspaceId/stats', async (req, res) => {
       .order('id', { ascending: true })
       .range(from, to), 5000);
 
-    const convIds = convs.map((c) => c.id);
-    let messages: Array<{ sender_id: string | null; sender_type: string; conversation_id: string }> = [];
-    for (let i = 0; i < convIds.length && messages.length < 10000; i += 500) {
-      const part = convIds.slice(i, i + 500);
-      const { data: msgs } = await readRows<{ id: string; sender_id: string | null; sender_type: string; conversation_id: string }>((from, to) => sb
-        .from('conversation_messages')
-        .select('id, sender_id, sender_type, conversation_id')
-        .in('conversation_id', part)
-        .eq('sender_type', 'agent')
-        .gte('created_at', sinceIso)
-        .order('id', { ascending: true })
-        .range(from, to), 10000 - messages.length);
-      messages = messages.concat(msgs);
-    }
-
-    const [ratings, aiRated, presence] = await Promise.all([
+    const [replies, ratings, aiRated, presence] = await Promise.all([
+      repliesByOperator(sb, workspaceId, userIds, sinceIso),
       ratingsByOperator(sb, workspaceId, sinceIso),
       aiRatings(sb, workspaceId, sinceIso),
       // Live presence, not the settings alone: who has a panel or the app
       // open right now (never fails: unknown reads as not connected).
       readRoutingPresence(config, workspaceId, userIds),
     ]);
+    for (const id of hidden) ratings.delete(id);
 
     const profileMap = new Map((profiles || []).map((p) => [p.id, p]));
     const prefsMap = new Map((prefsRows || []).map((p) => [p.user_id, p]));
     const now = new Date();
 
-    const rows = (members || []).map((m) => {
+    const rows = members.map((m) => {
       const mine = samples.filter((s) => s.user_id === m.user_id);
       // Each stored row represents one 5-minute bucket. Legacy per-minute rows
       // are collapsed onto their bucket so a minute is never counted twice.
@@ -442,7 +477,6 @@ operatorActivityRouter.get('/:workspaceId/stats', async (req, res) => {
       }));
       const resolved = ends.filter((e) => e === 'resolved' || e === 'closed_operator' || e === 'closed_inactive_after_resolve').length;
       const autoClosed = ends.filter((e) => e === 'closed_inactive').length;
-      const replies = messages.filter((x) => x.sender_id === m.user_id).length;
 
       const live = computeOperatorState(prefsMap.get(m.user_id), now);
       const rated = ratings.get(m.user_id);
@@ -461,7 +495,7 @@ operatorActivityRouter.get('/:workspaceId/stats', async (req, res) => {
         conversations_assigned: assigned.length,
         conversations_resolved: resolved,
         conversations_auto_closed: autoClosed,
-        replies_sent: replies,
+        replies_sent: replies.get(m.user_id) ?? 0,
         csat_avg: averageScore(rated?.sum ?? 0, rated?.count ?? 0),
         csat_count: rated?.count ?? 0,
         current_state: live.state,

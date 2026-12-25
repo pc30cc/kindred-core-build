@@ -14,11 +14,12 @@
 
 import { Router, type Response } from 'express';
 import { z } from 'zod';
+import { boundedArray } from '../lib/boundedZod.js';
 import type { ServerConfig } from '../config.js';
 import { requirePlatformAdmin } from '../lib/workspaceAuth.js';
 import {
   BillingConfigError,
-  listGateways, upsertGateway,
+  getStoredGateway, listGateways, upsertGateway,
   getProviderCredentials, upsertProviderCredentials,
 } from '../services/billing/config/index.js';
 import {
@@ -34,6 +35,8 @@ import { resolveAppBaseUrl } from '../services/auth-email.js';
 import { resolvePublicApiOrigin } from '../services/billing/callbackUrl.js';
 import { gatewayReturnsByPost } from '../services/billing/providerBinding.js';
 import { keepStoredRuntimeSecrets, redactRuntimeConfigValue } from '../lib/secretRedaction.js';
+import { getServiceClient } from '../supabase.js';
+import { readForRecord, recordAdminChange } from '../services/auditLog.js';
 
 export const adminBillingRouter = Router();
 
@@ -55,6 +58,15 @@ function fail(res: Response, e: unknown) {
 
 // ─── Gateways ──────────────────────────────────────────────────────────────
 
+/**
+ * A gateway as the browser may see it: without `config`, which is the
+ * server's (connection settings never reach a browser, see credentialView).
+ */
+function gatewayView<T extends object>(gateway: T): Omit<T, 'config'> {
+  const { config: _config, ...view } = gateway as T & { config?: unknown };
+  return view;
+}
+
 adminBillingRouter.get('/gateways', async (req, res) => {
   if (!(await requirePlatformAdmin(req, res))) return;
   try {
@@ -64,7 +76,7 @@ adminBillingRouter.get('/gateways', async (req, res) => {
     res.json({
       gateways: gateways
         .filter((g) => isProviderAllowedInEdition(g.provider_name, edition))
-        .map((g) => edition === 'iran' ? g : { ...g, currencies: (g.currencies || []).filter((c) => !isRialCurrency(c)) }),
+        .map((g) => gatewayView(edition === 'iran' ? g : { ...g, currencies: (g.currencies || []).filter((c) => !isRialCurrency(c)) })),
     });
   } catch (e) { fail(res, e); }
 });
@@ -75,7 +87,8 @@ adminBillingRouter.get('/gateways', async (req, res) => {
 // `display_name` is the name customers see (normalizeGatewayDisplayName):
 // a name the Super Admin chose, whatever the gateway is called.
 adminBillingRouter.put('/gateways', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   try {
     const body = z
       .object({
@@ -83,8 +96,8 @@ adminBillingRouter.put('/gateways', async (req, res) => {
         display_name: z.record(z.unknown()).optional(),
         is_active: z.boolean().optional(),
         is_test: z.boolean().optional(),
-        currencies: z.array(z.string().length(3)).optional(),
-        countries: z.array(z.string().length(2)).optional(),
+        currencies: boundedArray(z.string().length(3), 200).optional(),
+        countries: boundedArray(z.string().length(2), 300).optional(),
         sort_order: z.number().int().optional(),
       })
       .parse(req.body);
@@ -97,7 +110,18 @@ adminBillingRouter.put('/gateways', async (req, res) => {
     const edition = await getPlatformEdition(cfg(req));
     assertProviderAllowed(edition, body.provider_name);
     for (const code of body.currencies ?? []) assertCurrencyAllowed(edition, code);
-    res.json({ gateway: await upsertGateway(cfg(req), { ...body, display_name: displayName } as Parameters<typeof upsertGateway>[1]) });
+    const before = await readForRecord(() => getStoredGateway(cfg(req), body.provider_name));
+    const gateway = await upsertGateway(cfg(req), { ...body, display_name: displayName } as Parameters<typeof upsertGateway>[1]);
+    await recordAdminChange(cfg(req), getServiceClient(cfg(req)), {
+      actorId,
+      ip: req.ip,
+      action: 'admin.gateway.updated',
+      entityType: 'billing_gateway',
+      before: before && gatewayView(before),
+      after: gatewayView(gateway),
+      about: { gateway: body.provider_name },
+    });
+    res.json({ gateway: gatewayView(gateway) });
   } catch (e) { fail(res, e); }
 });
 
@@ -129,7 +153,8 @@ adminBillingRouter.get('/providers/:providerName', async (req, res) => {
 });
 
 adminBillingRouter.put('/providers/:providerName', async (req, res) => {
-  if (!(await requirePlatformAdmin(req, res))) return;
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
   try {
     const body = z.object({ config: z.record(z.unknown()) }).parse(req.body);
     assertProviderAllowed(await getPlatformEdition(cfg(req)), req.params.providerName);
@@ -147,6 +172,15 @@ adminBillingRouter.put('/providers/:providerName', async (req, res) => {
     });
     if (problem) return res.status(400).json({ error: problem, code: 'invalid_provider_credentials' });
     const credentials = await upsertProviderCredentials(cfg(req), req.params.providerName, merged);
+    await recordAdminChange(cfg(req), getServiceClient(cfg(req)), {
+      actorId,
+      ip: req.ip,
+      action: 'admin.gateway_credentials.updated',
+      entityType: 'billing_gateway',
+      before: stored?.config,
+      after: credentials.config,
+      about: { gateway: req.params.providerName },
+    });
     res.json(credentialView(credentials.provider_name, credentials.config));
   } catch (e) { fail(res, e); }
 });

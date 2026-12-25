@@ -13,6 +13,8 @@ Scope of the freeze:
 - `src/realtime/providers/centrifugo.ts`
 - `src/realtime/providers/supabase.ts`
 - `src/realtime/providers/polling.ts`
+- `src/realtime/keepSubscribed.ts`
+- `src/realtime/resolveClientRealtimeProvider.ts`
 - `src/realtime/index.ts`
 - `server/services/realtime/**`
 - `server/routes/realtime.ts`
@@ -99,9 +101,8 @@ the server log if you have one. Compare against the **expected** column.
 - **Action:** operator presses F5.
 - **Expected:** inbox list and the open conversation re-subscribe; no
   `socket_closed` per-channel error spam.
-- **Expected (with debug on):** at most one
-  `resubscribe loop aborted — connection stale` line if a prior socket was
-  in flight; never a flood.
+- **Expected:** one `subscribe` frame per channel on the socket, and one
+  socket.
 - **Expected:** operator can send a reply immediately after the inbox
   re-renders.
 
@@ -127,6 +128,34 @@ the server log if you have one. Compare against the **expected** column.
   rejected connect.
 - **Expected:** messages sent during the gap are flushed once
   `connected` is reached.
+- **Expected:** replies published during the gap are in the visitor's thread
+  once `connected` is reached (the history is read after the subscribe ack).
+
+### 6a. A long operator session
+
+- **Setup:** operator panel open and idle for more than 30 minutes (or a
+  shorter `realtime_token_ttl_seconds`).
+- **Action:** a visitor writes before, during and after the socket's rotation;
+  then restart the backend while the panel loads, and once more while it is
+  open.
+- **Expected:** every message shows in <1s, also half an hour later. After the
+  rotation each channel was joined with a new token. A panel that loaded while
+  the backend was away is live within a minute of its return, without a reload.
+- **Action:** suspend the member, or take their Inbox role, while their panel
+  is open.
+- **Expected:** the server ends their connection, the panel asks for new tokens
+  once, and what is refused (403) is not asked for again.
+
+### 7. The visitor's network goes away and comes back
+
+- **Setup:** active visitor conversation, healthy connection.
+- **Action:** in the browser's network tools go offline for a few seconds and
+  back online; write a message meanwhile. Repeat with the machine's own network
+  cut for a minute while the browser still says it is online.
+- **Expected:** one new connection about a second after the browser says it is
+  back online, and within 35 seconds of silence (the server's ping interval and
+  10 seconds) when it says nothing; the message goes and missed replies are in
+  the thread.
 
 ---
 
@@ -139,24 +168,61 @@ do not amend the invariant.
 1. **`onReconnect` means a real reconnect.** It must NOT fire on the first
    successful connect. (Widget: `firstConnectDone` in
    `runtime-rt-centrifugo.js`. Operator: same flag in
-   `src/realtime/providers/centrifugo.ts`.)
+   `src/realtime/providers/centrifugo.ts`.) In the widget it fires after the
+   conversation's subscribe ack, never at the connect reply: the runtime reads
+   the history on it, and what is published before the ack would be missed.
 2. **`subscribing → connected` requires a subscribe ack.** The driver
    must call `hooks.onSubscribed({ channel, conversationId })` and the
-   FSM bridge must verify `conversationId` matches the active one.
+   FSM bridge must verify `conversationId` matches the active one. The first
+   ack has the thread's history read once more. Nothing is sent while the
+   state is `subscribing`, so a subscription that fails is tried again (1, 2,
+   4 and 8 seconds), then `hooks.fallbackToPolling('subscribe_failed')`; one
+   the server refuses goes there at once.
 3. **Wake events never reconnect a healthy `connected` socket.**
    `WAKE_RECOVERABLE` excludes `connected`. Recovery is owned by the
-   driver's own ping/onclose.
-4. **`resubscribeAll` is generation-guarded.** It captures
-   `startGeneration` and bails the moment `conn.generation` advances or
-   `conn.ws.readyState !== OPEN`. No per-channel spam on a dead socket.
+   driver's own ping/onclose: a socket that hears nothing for the ping
+   interval of the connect reply and 10 seconds more is replaced (the widget's
+   driver, the loader's presence socket and the operator's provider alike).
+4. **`resubscribeAll` is generation-guarded.** Each channel's join captures
+   the generation it started on and starts over on the live socket when
+   `conn.generation` advanced. No per-channel spam on a dead socket.
 5. **Centrifugo error code `105` (already subscribed) is benign.** Both
    widget and operator treat it as success. It must never set inbox
    status to `error` or trigger reconnect.
-6. **`socket_not_open` during subscribe is deferred, not fatal.** The
-   token is cached and the subscribe is retried by `resubscribeAll` on
-   the next successful open.
+6. **A channel the operator's panel wants is held, or being asked for.** Every
+   socket joins it with a new token; an `unsubscribe` push, a failed token
+   request or a failed subscribe is followed by another try (1 to 60 seconds)
+   while the socket lives, and handlers hear `open` only once the channel is
+   held. One socket and one connect at a time. A 403 is final for the channel
+   on that socket, and ends the connection when it is the connection's.
+6a. **No single failed request decides for a whole panel session.** A
+   negotiation that failed is not remembered; subscribers go through
+   `keepSubscribed`, which asks again (2 to 60 seconds) and moves to the
+   transport the server names, both ways, within 30 seconds: when the policy
+   epoch changes (a lock, a failover) or the policy answer names another vendor
+   than the tab has (a saved change). While no push channel is open, the Inbox's
+   lists (30 s) and open thread (15 s) are read on a timer.
 7. **No Edge Functions.** All backend logic runs in the Express server
    under `server/`. See `.lovable/memory/features/architecture.md`.
+8. **No widget state waits without an end.** What the visitor writes waits
+   for the live connection 3 seconds (`DIRECT_WAIT_MS` in `runtime.js`), then
+   goes over plain HTTP, one message at a time in the order written; one that
+   does not get through waits again and is tried less and less often (30
+   seconds at most), never given up while the connection is away. Its thread
+   is polled beside the driver until the driver is live. `subscribing` goes
+   over to polling after 20 seconds without an ack (`SUBSCRIBE_WAIT_MS`), a
+   driver whose connection is not live after 45 seconds does too
+   (`CONNECT_WAIT_MS`: past its first four tries, so a restart of the realtime
+   server stays on it), after about 11 seconds in an open panel of a page that
+   never was live (a network that blocks the socket). The strict policy polls
+   nothing. A chat opened without a network is `offline` until the browser
+   says it is back, and a driver that was replaced no longer changes the
+   state.
+9. **One bubble per message, in the server's order.** The server's copy of a
+   message this tab sent takes that message's bubble, told by the key of its
+   send (`metadata.client_message_id`, on every delivery path); rows are placed
+   by the server's time, never the device's; a `/poll` answer moves nothing
+   once the conversation it was asked for has changed.
 
 ---
 

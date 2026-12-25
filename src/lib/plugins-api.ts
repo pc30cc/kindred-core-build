@@ -247,7 +247,6 @@ export interface TelegramProfilePatch {
   name?: string;
   short_description?: string;
   description?: string;
-  commands?: { command: string; description: string }[];
 }
 
 export interface ChannelIntegrationRow {

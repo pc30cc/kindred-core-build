@@ -11,14 +11,20 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { PrivacyJobsTable } from '@/components/privacy/PrivacyJobsTable';
 import { VisitorPrivacyCard } from '@/components/privacy/VisitorPrivacyCard';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { ReadPending } from '@/components/common/ReadPending';
+import { SkeletonCard } from '@/components/common/Skeletons';
 import { ShieldAlert } from 'lucide-react';
 
 export default function PrivacyRequestsPage() {
   const { t, dir } = useTranslation();
   const { workspace } = useActiveWorkspace();
-  const { data: role } = useWorkspaceRole(workspace?.id);
+  const roleRead = useWorkspaceRole(workspace?.id);
+  const role = roleRead.data;
   const admin = isWorkspaceAdmin(role);
-  const { data, isLoading } = usePrivacyJobs(workspace?.id, !!workspace && admin);
+  const { data, isLoading, isError } = usePrivacyJobs(workspace?.id, !!workspace && admin);
+
+  // Refused once the role is known; one not read yet is no refusal.
+  if (role === undefined) return <ReadPending query={roleRead} skeleton={<div className="p-6 max-w-6xl mx-auto"><SkeletonCard lines={4} /></div>} />;
 
   if (!admin) {
     return (
@@ -39,7 +45,7 @@ export default function PrivacyRequestsPage() {
         <p className="text-sm text-muted-foreground mt-1">{t('privacy.requests.subtitle')}</p>
       </div>
 
-      <VisitorPrivacyCard workspaceId={workspace?.id} />
+      <VisitorPrivacyCard key={workspace?.id} workspaceId={workspace?.id} />
 
       <Card>
         <CardHeader>
@@ -47,7 +53,7 @@ export default function PrivacyRequestsPage() {
           <CardDescription>{t('privacy.requests.listDescription')}</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
-          <PrivacyJobsTable jobs={data?.jobs ?? []} isLoading={isLoading} showActor />
+          <PrivacyJobsTable jobs={data?.jobs ?? []} isLoading={isLoading} isError={isError} showActor />
         </CardContent>
       </Card>
     </div>

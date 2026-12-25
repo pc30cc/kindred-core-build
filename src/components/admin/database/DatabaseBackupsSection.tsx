@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { toast } from '@/lib/toast';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { isolateLtr } from '@/lib/bidi';
 import { knownEdition } from '@/lib/edition';
 import { SHIPS_IRAN_KIT } from '../../../../shared/buildBrand';
 import {
@@ -111,7 +112,7 @@ function formatBytes(n: number | null | undefined): string {
     v /= 1024;
     i += 1;
   }
-  return `${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`;
+  return isolateLtr(`${v.toFixed(v >= 10 || i === 0 ? 0 : 1)} ${units[i]}`);
 }
 
 function apiError(err: unknown): { code: string; detail?: string } {
@@ -609,7 +610,7 @@ export function DatabaseBackupsSection() {
                     <div className="min-w-0">
                       <p className="font-mono text-sm text-foreground [overflow-wrap:anywhere] rtl:text-end" dir="ltr" data-latin-digits>{r.backupId}</p>
                       <p className="text-xs text-muted-foreground">
-                        {formatBytes(r.bytes)} • {new Date(r.startedAt).toLocaleString()} • {destLabel(r.destinationType, r.storageProvider)}
+                        {formatBytes(r.bytes)} • <bdi>{new Date(r.startedAt).toLocaleString()}</bdi> • {destLabel(r.destinationType, r.storageProvider)}
                       </p>
                       {r.status === 'failed' && r.error && (
                         <p className="mt-1 break-words text-xs text-destructive">{runErrorText(r.error)}</p>

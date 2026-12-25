@@ -32,3 +32,12 @@ export function formatBytesAsMb(bytes: number, locale: string): string {
   const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
   return formatMb(safe / BYTES_PER_MB, locale);
 }
+
+const FILE_UNITS = { fa: ['بایت', 'کیلوبایت', 'مگابایت'], other: ['B', 'KB', 'MB'] };
+
+/** One file's size, in the unit that reads best: "512 B", "3.4 KB", "2.1 MB"; Persian "۳٫۴ کیلوبایت". */
+export function formatFileSize(bytes: number, locale: string): string {
+  const step = bytes < 1024 ? 0 : bytes < BYTES_PER_MB ? 1 : 2;
+  const n = new Intl.NumberFormat(numberLocale(locale), { maximumFractionDigits: 1 }).format(bytes / 1024 ** step);
+  return `${n} ${FILE_UNITS[locale.toLowerCase().startsWith('fa') ? 'fa' : 'other'][step]}`;
+}

@@ -22,6 +22,7 @@ import { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { toast } from '@/lib/toast';
+import { SettingsRequestError, settingsErrorMessage } from '@/lib/settingsErrors';
 import { useRequestIdBook } from '@/features/invitations/requestIds';
 import {
   Shield, Search, Crown, Loader2, Trash2, Settings2, Ban, ShieldCheck,
@@ -31,9 +32,11 @@ import {
 import { useTranslation } from '@/i18n';
 import { useActiveWorkspace, useWorkspacePath } from '@/hooks/useWorkspace';
 import { SeatLockedBadge, SeatLockedSummary } from '@/components/members/SeatLocked';
+import { MemberActionConfirm, type MemberAction } from '@/components/members/MemberActionConfirm';
 import { isSeatLocked, type SeatLockable } from '@/hooks/useOwnSeat';
 import { useAuth } from '@/features/auth/AuthContext';
 
+import { ReadPending } from '@/components/common/ReadPending';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -84,8 +87,8 @@ async function staffApi<T>(path: string, options?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', ...options?.headers },
   });
   if (!res.ok) {
-    const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `API error: ${res.status}`);
+    const body = await res.json().catch(() => null);
+    throw new SettingsRequestError(body?.error || `HTTP ${res.status}`, res.status);
   }
   return res.json();
 }
@@ -110,7 +113,7 @@ export default function StaffAccessPage() {
   const qc = useQueryClient();
   const requestIds = useRequestIdBook();
 
-  const { data: allMembers = [], isLoading } = useQuery({
+  const memberList = useQuery({
     queryKey: ['ws-members', wsId],
     queryFn: async () => {
       const { members } = await staffApi<{ members: WorkspaceMemberRow[] }>(`/api/workspace-members?workspaceId=${wsId}`);
@@ -118,6 +121,9 @@ export default function StaffAccessPage() {
     },
     enabled: !!wsId,
   });
+  const allMembers = useMemo(() => memberList.data ?? [], [memberList.data]);
+  /** A count of members once they are read; a dash until then, never 0. */
+  const countOf = (n: number) => (memberList.data ? String(n) : '—');
 
   const staffMembers = useMemo(
     () => allMembers.filter((m) =>
@@ -133,6 +139,11 @@ export default function StaffAccessPage() {
     m.profile?.email?.toLowerCase().includes(search.toLowerCase()),
   );
 
+  // Admins are the owner's to manage (server/routes/workspaceMembers.ts): an
+  // admin is offered neither the role nor a menu on another admin.
+  const managesAdmins = allMembers.find((m) => m.user_id === user?.id)?.role !== 'admin';
+  const failed = (e: Error) => toast.error(settingsErrorMessage(e, t));
+
   const updateRole = useMutation({
     mutationFn: async ({ memberId, newRole }: { memberId: string; newRole: string }) => {
       await staffApi(`/api/workspace-members/${memberId}?workspaceId=${wsId}`, {
@@ -144,8 +155,11 @@ export default function StaffAccessPage() {
       toast.success(t('staffAccess.roleUpdated'));
       qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: failed,
   });
+
+  // Suspending and removing ask first; lifting a suspension does not.
+  const [asking, setAsking] = useState<MemberAction | null>(null);
 
   // Banning keeps the membership row (history/audit intact) but the server
   // denies every workspace capability while the ban is active.
@@ -160,7 +174,7 @@ export default function StaffAccessPage() {
       toast.success(t(v.suspended ? 'memberBan.toastBanned' : 'memberBan.toastUnbanned'));
       qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: failed,
   });
 
   const removeMember = useMutation({
@@ -177,7 +191,7 @@ export default function StaffAccessPage() {
       toast.success(t('staffAccess.memberRemoved'));
       qc.invalidateQueries({ queryKey: ['ws-members', wsId] });
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: failed,
   });
 
 
@@ -234,7 +248,7 @@ export default function StaffAccessPage() {
                 <span className="text-[10px] text-muted-foreground">
                   {(() => {
                     const c = staffMembers.filter((m) => m.role === role).length;
-                    return t(c === 1 ? 'staffAccess.memberCount_one' : 'staffAccess.memberCount_other', { count: String(c) });
+                    return t(c === 1 ? 'staffAccess.memberCount_one' : 'staffAccess.memberCount_other', { count: countOf(c) });
                   })()}
                 </span>
               </div>
@@ -248,7 +262,7 @@ export default function StaffAccessPage() {
       <Card className="overflow-hidden border-border/60">
         <div className="flex items-center justify-between gap-3 border-b border-border/60 px-4 py-3">
           <div className="text-xs text-muted-foreground">
-            {t(staffMembers.length === 1 ? 'staffAccess.staffCount_one' : 'staffAccess.staffCount_other', { count: String(staffMembers.length) })}
+            {t(staffMembers.length === 1 ? 'staffAccess.staffCount_one' : 'staffAccess.staffCount_other', { count: countOf(staffMembers.length) })}
           </div>
           <div className="relative w-full max-w-xs">
             <Search className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -263,8 +277,11 @@ export default function StaffAccessPage() {
 
         <SeatLockedSummary count={staffMembers.filter(isSeatLocked).length} />
 
-        {isLoading ? (
-          <div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>
+        {!memberList.data ? (
+          <ReadPending
+            query={memberList}
+            skeleton={<div className="p-8 text-center"><Loader2 className="h-5 w-5 animate-spin mx-auto text-muted-foreground" /></div>}
+          />
         ) : visible.length === 0 ? (
           <div className="py-12 text-center">
             {search ? (
@@ -295,7 +312,7 @@ export default function StaffAccessPage() {
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-foreground truncate">
+                      <span dir="auto" className="text-sm font-medium text-foreground truncate">
                         {m.profile?.full_name || '—'}
                       </span>
                       {isCurrent && <Badge variant="outline" className="text-[9px] px-1.5 py-0">{t('staffAccess.youBadge')}</Badge>}
@@ -307,7 +324,7 @@ export default function StaffAccessPage() {
                       )}
                       {isSeatLocked(m) && <SeatLockedBadge />}
                     </div>
-                    <p className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
+                    <p dir="ltr" className="text-xs text-muted-foreground truncate">{m.profile?.email}</p>
                   </div>
                   <div className="hidden md:block text-end">
                     <Badge className={`text-[10px] px-2 py-0.5 border ${ROLE_BADGE[m.role] || 'bg-secondary text-muted-foreground border-border'}`}>
@@ -317,7 +334,7 @@ export default function StaffAccessPage() {
                       {roleHint(m.role)}
                     </div>
                   </div>
-                  {!isOwner && !isCurrent && (
+                  {!isOwner && !isCurrent && (managesAdmins || m.role !== 'admin') && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="ghost" size="icon" className="h-8 w-8">
@@ -325,7 +342,7 @@ export default function StaffAccessPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {STAFF_ROLES.map(r => (
+                        {STAFF_ROLES.filter((r) => managesAdmins || r !== 'admin').map(r => (
                           <DropdownMenuItem
                             key={r}
                             onClick={() => updateRole.mutate({ memberId: m.id, newRole: r })}
@@ -335,7 +352,9 @@ export default function StaffAccessPage() {
                           </DropdownMenuItem>
                         ))}
                         <DropdownMenuItem
-                          onClick={() => setBan.mutate({ memberId: m.id, suspended: !m.suspended_at })}
+                          onClick={() => (m.suspended_at
+                            ? setBan.mutate({ memberId: m.id, suspended: false })
+                            : setAsking({ kind: 'ban', memberId: m.id, name: m.profile?.full_name || m.profile?.email || '—' }))}
                         >
                           {m.suspended_at
                             ? <ShieldCheck className="w-3.5 h-3.5 me-2" />
@@ -343,7 +362,7 @@ export default function StaffAccessPage() {
                           {t(m.suspended_at ? 'memberBan.unbanAction' : 'memberBan.banAction')}
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onClick={() => removeMember.mutate(m.id)}
+                          onClick={() => setAsking({ kind: 'remove', memberId: m.id, name: m.profile?.full_name || m.profile?.email || '—' })}
                           className="text-destructive focus:text-destructive"
                         >
                           <Trash2 className="w-3.5 h-3.5 me-2" />
@@ -358,6 +377,16 @@ export default function StaffAccessPage() {
           </div>
         )}
       </Card>
+
+      <MemberActionConfirm
+        action={asking}
+        onCancel={() => setAsking(null)}
+        onConfirm={({ kind, memberId }) => {
+          setAsking(null);
+          if (kind === 'ban') setBan.mutate({ memberId, suspended: true });
+          else removeMember.mutate(memberId);
+        }}
+      />
 
       {wsId && <InvitationManagement workspaceId={wsId} mode="staff" />}
 

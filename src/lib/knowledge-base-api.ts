@@ -25,6 +25,8 @@ export interface KnowledgeBaseArticleInput {
    * is not a member: 400 invalid_author).
    */
   author_user_id?: string | null;
+  /** On update: the `updated_at` the edit was made on; saved since, 409 article_changed. */
+  expected_updated_at?: string;
 }
 
 export type KnowledgeBaseArticleWithCategory = KnowledgeBaseArticle & {
@@ -36,6 +38,8 @@ export class KnowledgeBaseApiError extends Error {
   readonly code: string;
   readonly upgradeRequired: boolean;
   readonly plan: string | null;
+  /** The permission a 403 knowledge_base_permission_denied names. */
+  readonly permission: string | null;
 
   constructor(status: number, body: Record<string, unknown>) {
     const code = typeof body.error === 'string' ? body.error : 'knowledge_base_request_failed';
@@ -45,6 +49,7 @@ export class KnowledgeBaseApiError extends Error {
     this.code = code;
     this.upgradeRequired = body.upgrade_required === true;
     this.plan = typeof body.plan === 'string' ? body.plan : null;
+    this.permission = typeof body.permission === 'string' ? body.permission : null;
   }
 }
 
@@ -71,13 +76,38 @@ function qs(params: Record<string, string | undefined>): string {
   return s ? `?${s}` : '';
 }
 
+/** `locked` (billing phase 4): over the plan's max_kb_articles, read-only. */
+type ListedArticle = KnowledgeBaseArticleWithCategory & { locked?: boolean };
+
+/** What the signed-in member may do in the Knowledge Base (GET /permissions). */
+export interface KnowledgeBasePermissions {
+  /** Create, edit and delete articles. */
+  manage: boolean;
+  publish: boolean;
+  /** Add, edit and delete the Q&A and the files. */
+  sources: boolean;
+}
+
 export const knowledgeBaseApi = {
-  /** `locked` (billing phase 4): over the plan's max_kb_articles, read-only. */
+  async permissions(workspaceId: string) {
+    return request<KnowledgeBasePermissions>(`/permissions${qs({ workspaceId })}`);
+  },
+  /** Every article, read page by page: the dashboard searches and counts them all. */
   async listArticles(workspaceId: string, locale?: string, status?: string) {
-    const { articles } = await request<{ articles: Array<KnowledgeBaseArticleWithCategory & { locked?: boolean }> }>(
-      `/articles${qs({ workspaceId, locale, status })}`,
-    );
-    return articles;
+    const all = new Map<string, ListedArticle>();
+    for (let offset = 0; ; ) {
+      const page = await request<{ articles: ListedArticle[]; has_more?: boolean }>(
+        `/articles${qs({ workspaceId, locale, status, offset: offset ? String(offset) : undefined })}`,
+      );
+      // An article saved between two pages can come twice: its first place is the newer one.
+      for (const a of page.articles) if (!all.has(a.id)) all.set(a.id, a);
+      if (!page.has_more || !page.articles.length) return [...all.values()];
+      offset += page.articles.length;
+    }
+  },
+  async getArticle(workspaceId: string, id: string) {
+    const { article } = await request<{ article: ListedArticle }>(`/articles/${id}${qs({ workspaceId })}`);
+    return article;
   },
   async createArticle(workspaceId: string, article: Partial<KnowledgeBaseArticleInput>) {
     const { article: created } = await request<{ article: KnowledgeBaseArticle }>('/articles', {

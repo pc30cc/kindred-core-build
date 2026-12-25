@@ -249,11 +249,11 @@
           if (hooks.fallbackToPolling) hooks.fallbackToPolling('supabase_topic_unavailable');
           return;
         }
-        joinTopic(name, topic);
+        joinTopic(cid, name, topic);
       });
     }
 
-    function joinTopic(name, topic) {
+    function joinTopic(cid, name, topic) {
       var ch = client.channel(topic, { config: { broadcast: { self: false, ack: false } } });
       // Track the handle immediately so unbind/disconnect can always remove it.
       channels[name] = ch;
@@ -278,8 +278,8 @@
       });
 
       // Phase 8B — `event` envelopes carry kind:'call:incoming' for ringing
-      // the widget instantly, 'call:ended' and 'message_reactions' (the
-      // runtime's hook). Every OTHER kind (note_added, conversation_updated,
+      // the widget instantly, 'call:ended', 'message_reactions' and 'chat_team'
+      // (the runtime's hooks). Every OTHER kind (note_added, conversation_updated,
       // …) is silently dropped — they have no widget UI surface. FSM untouched.
       ch.on('broadcast', { event: 'event' }, function (msg) {
         var p = unwrapPayload(msg);
@@ -299,6 +299,9 @@
           } else if (p.kind === 'message_reactions' && hooks.onReaction) {
             // A message's reactions changed: the runtime's hook.
             hooks.onReaction(p);
+          } else if (p.kind === 'chat_team' && hooks.onTeam) {
+            // Who answers the chat changed: the team, or the AI again.
+            hooks.onTeam(p);
           }
         } catch (_) {}
       });
@@ -310,12 +313,12 @@
           if (!connected) {
             connected = true;
             setState('online');
-            if (hooks.onReconnect) hooks.onReconnect();
           }
           // Fire subscribe-ack so the runtime FSM can complete
-          // 'subscribing' → 'connected'. Mirrors centrifugo driver.
+          // 'subscribing' → 'connected'. Mirrors centrifugo driver. The
+          // runtime reads the thread on it, for what was published before.
           if (hooks.onSubscribed) {
-            try { hooks.onSubscribed({ channel: name }); } catch (_) {}
+            try { hooks.onSubscribed({ channel: name, conversationId: cid }); } catch (_) {}
           }
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
           log('[rt:supabase] channel ' + name + ' status=' + status);
@@ -345,6 +348,7 @@
         setState('connecting');
         ensureClient()
           .then(function () {
+            if (manuallyClosed) return; // disconnected while the library loaded
             // The realtime socket opens lazily on first subscribe — flag
             // online once a channel reaches SUBSCRIBED. If no conversation
             // exists yet, we stay in `connecting` until one is bound.
@@ -357,6 +361,7 @@
             }
           })
           .catch(function (err) {
+            if (manuallyClosed) return;
             log('[rt:supabase] connect failed', err && err.message);
             if (hooks.fallbackToPolling) hooks.fallbackToPolling('supabase_init_failed');
           });

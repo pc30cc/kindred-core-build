@@ -39,6 +39,7 @@ import {
   downloadWithConfig,
   storageConfigFromRecord,
   SUPPORTED_STORAGE_PROVIDERS,
+  uploadPlatformFile,
   uploadWithConfig,
   type StorageConfig,
 } from '../storage/index.js';
@@ -378,6 +379,35 @@ function localPathOf(file: string): string {
   return full;
 }
 
+/** Where a run works; what is in it is a plain copy of the database. */
+const tempDir = () => path.join(localBackupDir(), '.tmp');
+
+async function removeFile(file: string): Promise<void> {
+  await fs.rm(file, { force: true }).catch((err) => {
+    console.warn(`[db-backup] could not remove ${file}: ${(err as Error).message}`);
+  });
+}
+
+/**
+ * Removes every file of a run that did not become a backup. The history
+ * offers no download or removal for it and retention only looks at
+ * successful ones, so nothing else would.
+ */
+async function removeRunFiles(backupId: string): Promise<void> {
+  const file = `${backupId}.dump`;
+  if (!SAFE_FILE.test(file)) return;
+  for (const f of [path.join(tempDir(), file), path.join(tempDir(), `${file}.enc`), localPathOf(file)]) await removeFile(f);
+}
+
+/** Removes temp files too old to belong to a run that is still alive. */
+async function removeOldTempFiles(): Promise<void> {
+  for (const name of await fs.readdir(tempDir()).catch(() => [] as string[])) {
+    const file = path.join(tempDir(), name);
+    const stat = await fs.stat(file).catch(() => null);
+    if (stat?.isFile() && Date.now() - stat.mtimeMs > DUMP_TIMEOUT_MS) await removeFile(file);
+  }
+}
+
 // ── Settings ─────────────────────────────────────────────────────────────
 
 /**
@@ -555,9 +585,11 @@ async function releaseLease(config: ServerConfig): Promise<void> {
   }
 }
 
+/** Whether a run may be alive somewhere; one that cannot be ruled out is. */
 async function leaseHeld(config: ServerConfig): Promise<boolean> {
   const sb = getServiceClient(config);
-  const { data } = await sb.from('app_runtime_config').select('value').eq('key', LOCK_KEY).maybeSingle();
+  const { data, error } = await sb.from('app_runtime_config').select('value').eq('key', LOCK_KEY).maybeSingle();
+  if (error) return true;
   const until = (data as { value?: { lease_until?: string } } | null)?.value?.lease_until;
   return !!until && new Date(until).getTime() > Date.now();
 }
@@ -589,13 +621,21 @@ export async function getDatabaseBackup(config: ServerConfig, id: string): Promi
   return data as DatabaseBackupRow;
 }
 
+/** How often a scheduled run that a restart cut off is made again in its slot. */
+const INTERRUPTED_RETRIES = 2;
+
+/**
+ * When the schedule last had its run. One a restart cut off made no backup and
+ * is made again, but not without end: a server that goes down with every try
+ * has had its slot.
+ */
 export async function lastScheduledAttempt(config: ServerConfig): Promise<Date | null> {
   const { data, error } = await runsQuery(config)
     .eq('metadata->>trigger', 'schedule')
     .order('started_at', { ascending: false })
-    .limit(1);
+    .limit(INTERRUPTED_RETRIES + 1);
   if (error) throw new DatabaseBackupError('backup_list_failed', 500, error.message);
-  const row = (data as DatabaseBackupRow[] | null)?.[0];
+  const row = ((data ?? []) as DatabaseBackupRow[]).find((r, i) => i === INTERRUPTED_RETRIES || r.error !== 'interrupted');
   return row ? new Date(row.started_at) : null;
 }
 
@@ -605,20 +645,30 @@ async function updateRun(config: ServerConfig, id: string, patch: Partial<Databa
   return data as DatabaseBackupRow;
 }
 
-/** Marks `running` rows that no live run owns (a container restarted mid-backup) as failed. */
+/**
+ * Marks `running` rows that no live run owns (a container restarted
+ * mid-backup) as failed, and removes the files they left.
+ */
 export async function reapInterruptedRuns(config: ServerConfig): Promise<number> {
   const { data } = await runsQuery(config).eq('status', 'running').limit(20);
   const stale = ((data ?? []) as DatabaseBackupRow[]).filter((r) => r.id !== activeRunId);
   if (!stale.length) return 0;
   if (activeRunId === null && (await leaseHeld(config))) return 0; // another instance may own them
+  let closed = 0;
   for (const row of stale) {
-    await updateRun(config, row.id, {
-      status: 'failed',
-      finished_at: new Date().toISOString(),
-      error: 'interrupted',
-    }).catch(() => undefined);
+    // Only while it still says so: another instance may have finished it since
+    // it was read, and its file is then a backup.
+    const { data: mine } = await getServiceClient(config)
+      .from('backup_runs')
+      .update({ status: 'failed', finished_at: new Date().toISOString(), error: 'interrupted' })
+      .eq('id', row.id)
+      .eq('status', 'running')
+      .select();
+    if (!(mine as DatabaseBackupRow[] | null)?.length) continue;
+    await removeRunFiles(row.backup_id);
+    closed += 1;
   }
-  return stale.length;
+  return closed;
 }
 
 function stamp(d: Date): string {
@@ -739,13 +789,12 @@ async function executeBackup(ctx: RunContext): Promise<DatabaseBackupRow> {
     renewLease(config).catch(() => undefined);
   }, HEARTBEAT_MS);
   heartbeat.unref?.();
-  const dir = localBackupDir();
-  const tmpDir = path.join(dir, '.tmp');
-  const dumpPath = path.join(tmpDir, `${run.backup_id}.dump`);
+  const dumpPath = path.join(tempDir(), `${run.backup_id}.dump`);
   const encPath = `${dumpPath}.enc`;
   try {
-    await ensurePrivateDir(dir);
-    await ensurePrivateDir(tmpDir);
+    await ensurePrivateDir(localBackupDir());
+    await ensurePrivateDir(tempDir());
+    await removeOldTempFiles();
 
     // 1. Dump.
     const dumpArgs = ['--format=custom', '--compress=6', '--no-password', '--lock-wait-timeout=60s', `--file=${dumpPath}`];
@@ -788,10 +837,11 @@ async function executeBackup(ctx: RunContext): Promise<DatabaseBackupRow> {
       const file = `${run.backup_id}.dump.enc`;
       if (ctx.destination === 'storage') {
         const key = `${STORAGE_PREFIX}/${file}`;
-        const result = await uploadWithConfig(ctx.storage!, {
+        const result = await uploadPlatformFile(config, ctx.storage!, {
           fileKey: key,
           data: await fs.readFile(encPath),
           contentType: 'application/octet-stream',
+          mirror: 'mark',
         });
         if (!result.success) {
           throw new DatabaseBackupError('storage_upload_failed', 502, sanitizeBackupError(result.error ?? '', secrets));
@@ -855,16 +905,18 @@ async function executeBackup(ctx: RunContext): Promise<DatabaseBackupRow> {
     const message = sanitizeBackupError(e.detail ? `${e.code}: ${e.detail}` : e.code, secrets);
     console.warn(`[db-backup] ${run.backup_id} failed: ${message}`);
     const failed = { status: 'failed' as const, finished_at: new Date().toISOString(), metadata: { ...run.metadata, duration_ms: Date.now() - t0 } };
-    try {
-      return await updateRun(config, run.id, { ...failed, error: message });
-    } catch {
+    const closed = await updateRun(config, run.id, { ...failed, error: message })
       // The credential guard on backup_runs refused the message: record the code alone.
-      return await updateRun(config, run.id, { ...failed, error: e.code }).catch(() => ({ ...run, ...failed, error: e.code }));
-    }
+      .catch(() => updateRun(config, run.id, { ...failed, error: e.code }))
+      .catch(() => null);
+    // A file that was already in its place belongs to no backup now. While the
+    // record could not be written it stays: reapInterruptedRuns decides later.
+    if (closed) await removeRunFiles(run.backup_id);
+    return closed ?? { ...run, ...failed, error: e.code };
   } finally {
     clearInterval(heartbeat);
-    await fs.rm(dumpPath, { force: true }).catch(() => undefined);
-    await fs.rm(encPath, { force: true }).catch(() => undefined);
+    await removeFile(dumpPath);
+    await removeFile(encPath);
     await releaseLease(config);
     activeRunId = null;
   }
@@ -894,6 +946,8 @@ async function removeArtifact(config: ServerConfig, row: DatabaseBackupRow, sett
   });
 }
 
+const PRUNE_PAGE_SIZE = 200;
+
 /**
  * Removes the files of successful backups older than the retention window.
  * The newest successful backup is always kept, and each record stays in the
@@ -902,18 +956,28 @@ async function removeArtifact(config: ServerConfig, row: DatabaseBackupRow, sett
  */
 export async function pruneOldBackups(config: ServerConfig, settings: DatabaseBackupSettings, keepId: string): Promise<number> {
   const cutoff = new Date(Date.now() - settings.retentionDays * 24 * 3600_000).toISOString();
-  const { data, error } = await runsQuery(config)
-    .eq('status', 'succeeded')
-    .lt('started_at', cutoff)
-    .order('started_at', { ascending: true })
-    .limit(200);
-  if (error) throw new DatabaseBackupError('backup_list_failed', 500, error.message);
+  // Every expired backup that still has its file. The history keeps the removed
+  // ones, and some cannot be reached: neither may take the place of the rest.
+  const expired: DatabaseBackupRow[] = [];
+  for (;;) {
+    const { data, error } = await runsQuery(config)
+      .eq('status', 'succeeded')
+      .is('metadata->>pruned_at', null)
+      .lt('started_at', cutoff)
+      .order('started_at', { ascending: true })
+      .order('id', { ascending: true })
+      .range(expired.length, expired.length + PRUNE_PAGE_SIZE - 1);
+    if (error) throw new DatabaseBackupError('backup_list_failed', 500, error.message);
+    const page = (data ?? []) as DatabaseBackupRow[];
+    expired.push(...page);
+    if (page.length < PRUNE_PAGE_SIZE) break;
+  }
   const { data: newest } = await runsQuery(config).eq('status', 'succeeded').order('started_at', { ascending: false }).limit(1);
   const newestId = (newest as DatabaseBackupRow[] | null)?.[0]?.id;
   let pruned = 0;
   const failures: string[] = [];
-  for (const row of (data ?? []) as DatabaseBackupRow[]) {
-    if (row.id === keepId || row.id === newestId || row.metadata?.pruned_at) continue;
+  for (const row of expired) {
+    if (row.id === keepId || row.id === newestId) continue;
     try {
       await removeArtifact(config, row, settings);
     } catch (err) {
@@ -1130,6 +1194,9 @@ async function recordFailedScheduledRun(config: ServerConfig, settings: Database
 /** One scheduler tick: runs a backup when the schedule says one is due. Exported for tests. */
 export async function runScheduledBackupIfDue(config: ServerConfig, now = new Date()): Promise<'idle' | 'ran' | 'busy' | 'failed'> {
   if (activeRunId) return 'busy';
+  // A run a restart interrupted is closed here, not only when somebody opens
+  // the page or the next backup starts: its copy of the database goes with it.
+  await reapInterruptedRuns(config).catch(() => 0);
   const settings = await getBackupSettings(config);
   if (!settings.enabled) return 'idle';
   const next = computeNextBackupRun(settings, await lastScheduledAttempt(config));

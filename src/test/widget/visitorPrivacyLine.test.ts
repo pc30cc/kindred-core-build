@@ -119,6 +119,9 @@ describe('the leave-a-message form', () => {
       const answers: ApiAnswer[] = [{ body: { ok: true, captured: true, conversation_id: 'c-off', transitioning: false } }];
       const h = await chat({
         renderer,
+        // The form is t1's and t2's own until the late pack brings the away
+        // thread (awayThread.test.ts): kept on its way, whatever the machine's pace.
+        late: 'hold',
         config: { availability: AWAY },
         identity: identity({ text: null, url: POLICY, consent: true }, 'never'),
         api: (u) => (u.endsWith('/api/widget/offline-messages') ? answers.shift() : undefined),

@@ -19,7 +19,7 @@
 import type { ServerConfig } from '../../config.js';
 import { CommerceError, type CommerceConnectorContext } from '../../../shared/commerce/types.js';
 import { isConnectionOn } from './connectionSelection.js';
-import { getConnectionForWorkspace } from './gateway.js';
+import { assertEntitled, assertPermission, getConnectionForWorkspace } from './gateway.js';
 import { readInstallationSecret } from './credentials.js';
 import { getProviderDescriptor, resolveConnector } from './connectors/registry.js';
 import { providerProfile } from './providers.js';
@@ -54,7 +54,11 @@ export async function startGuestOrderVerification(config: ServerConfig, input: S
   if (getProviderDescriptor(connection.provider_type)?.family !== 'store') {
     throw new CommerceError('commerce_permission_denied', 'guest order verification is not available for this connection');
   }
-  const connector = resolveConnector(connection.provider_type, { origin: connection.approved_origin, installationId: connection.installation_id, secret, protocolVersion: connection.protocol_version ?? null });
+  // The gateway's own gates for an order read: the owner's permission and the
+  // plan. Without them the store is not asked and no code is sent.
+  assertPermission(connection, 'orders');
+  await assertEntitled(config, input.workspaceId, 'orders');
+  const connector = resolveConnector(connection.provider_type, { origin: connection.approved_origin, baseUrl: connection.store_id, installationId: connection.installation_id, secret, protocolVersion: connection.protocol_version ?? null });
   const ctx: CommerceConnectorContext = {
     workspaceId: input.workspaceId, connectionId: connection.id, installationId: connection.installation_id,
     capabilities: connection.capabilities as CommerceConnectorContext['capabilities'], correlationId: `guest-verify-${input.externalOrderId}`, deadlineAt: Date.now() + 8000,

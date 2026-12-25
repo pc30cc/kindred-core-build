@@ -26,7 +26,16 @@ vi.mock('../../../server/services/commerce/audit.js', () => ({ writeCommerceAudi
 vi.mock('../../../server/lib/cacheBus.js', () => ({ publishCacheInvalidation: () => {}, onInvalidate: () => {} }));
 vi.mock('../../../server/services/plugins/availability.js', () => ({ resolvePluginAvailability: async () => availability }));
 vi.mock('../../../server/services/plugins/state.js', () => ({
-  installPlugin: async (_c: unknown, _ws: string, pluginId: string, _u: string, key: string) => ({ id: `inst-${pluginId}-${key}` }),
+  installPlugin: async (_c: unknown, workspaceId: string, pluginId: string, _u: string, key: string) => {
+    const id = `inst-${pluginId}-${key}`;
+    const rows = (db.tables.workspace_plugin_installations ??= []);
+    if (!rows.some((i) => i.id === id)) {
+      rows.push({ id, workspace_id: workspaceId });
+      // An installation that was deleted took its connection along (ON DELETE CASCADE).
+      db.tables.commerce_connections = db.tables.commerce_connections.filter((c) => c.installation_id !== id);
+    }
+    return { id };
+  },
   setInstallationStatus: async (_c: unknown, id: string, status: string) => {
     if (!statusCanGo) throw new Error('plugin status write failed: database away');
     events.push(`${id} ${status}`);
@@ -99,7 +108,10 @@ beforeEach(() => {
   statusCanGo = true;
   const mine = seed('conn-old', WS, 'inst-woocommerce-default', SHOP);
   const foreign = seed('conn-foreign', OTHER_WS, 'inst-foreign', 'https://other.example.com');
-  db = createFakeDb(Object.fromEntries(Object.keys(mine).map((table) => [table, [...mine[table], ...foreign[table]]])));
+  db = createFakeDb({
+    ...Object.fromEntries(Object.keys(mine).map((table) => [table, [...mine[table], ...foreign[table]]])),
+    workspace_plugin_installations: [{ id: 'inst-woocommerce-default', workspace_id: WS }, { id: 'inst-foreign', workspace_id: OTHER_WS }],
+  });
 });
 
 describe('disconnecting a store', () => {
@@ -164,7 +176,7 @@ describe('connecting a store where one is connected', () => {
     const out = await connect('https://new.example.com', { products: true, coupons: true });
     expect(out.replaces).toEqual({ name: `Shop of ${WS}`, url: SHOP });
     const mine = db.tables.commerce_connections.filter((c) => c.workspace_id === WS);
-    // Its products, marks, cursor, jobs and links go with the old row (ON DELETE CASCADE).
+    // Its products, marks, cursor, jobs and links go with its installation (ON DELETE CASCADE).
     expect(mine).toEqual([expect.objectContaining({ id: out.connectionId, store_id: 'https://new.example.com', permissions: { products: true }, catalog_ready: false })]);
     expect(out.connectionId).not.toBe('conn-old');
     expect(db.tables.commerce_connections.find((c) => c.id === 'conn-foreign')).toMatchObject({ health: 'connected' });

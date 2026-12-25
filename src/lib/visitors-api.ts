@@ -9,7 +9,7 @@ async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { credentials: 'include' });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(body.error || `API error: ${res.status}`);
+    throw Object.assign(new Error(body.error || `API error: ${res.status}`), { status: res.status });
   }
   return res.json();
 }
@@ -90,6 +90,11 @@ export function fetchLiveVisitors(workspaceId: string, includeOffline = false) {
   return get<{ items: VisitorIntelItem[] }>(`/api/visitor-intel/live?${q}`);
 }
 
+/** The visits that began today, in the zone the analytics count their days in. */
+export function fetchVisitsToday(workspaceId: string) {
+  return get<{ visits: number }>(`/api/visitor-intel/today?${new URLSearchParams({ workspace_id: workspaceId })}`);
+}
+
 export function fetchVisitorMap(workspaceId: string) {
   const q = new URLSearchParams({ workspace_id: workspaceId });
   return get<{
@@ -152,9 +157,8 @@ export function fetchVisitorPageHistory(
 // Bounded server-side (admin role + cooldown + lookback/limit caps).
 // ────────────────────────────────────────────────────────────────────
 export interface WarmGeoResult {
-  status: 'ok' | 'noop';
+  status: 'ok';
   provider: string | null;
-  reason?: 'provider_disabled' | 'provider_unconfigured';
   lookback_days?: number;
   processed: number;
   enriched: number;

@@ -4,8 +4,9 @@
  * dictionary of public/widget/runtime.js, which it loads: no copy that
  * drifts), in the real states: the offline behaviour the workspace chose,
  * whether the team is online now, the chat switched off, the pre-chat form
- * the server asks, the welcome the server sends (none while the AI agent
- * greets), the owner's composer text, the button's pulse played twice.
+ * the server asks (and the privacy line on it), the welcome the server sends (none while the AI agent
+ * greets), the owner's composer text, the button's pulse played twice, the
+ * colour as a readable accent with its ink.
  *
  * Each case runs the frame's own script in a page of its own with the real
  * runtime.js, renderer and extras evaluated into it.
@@ -105,6 +106,18 @@ describe('the widget\'s own words', () => {
   });
 });
 
+describe('the accent', () => {
+  it.each([
+    ['a light colour: dark text on it', '#F5C518', '#f5c518', '#1c2024'],
+    ['a dark colour: white text on it', '#7A1FA2', '#7a1fa2', '#ffffff'],
+  ])('%s, as Core puts it on the shell', (_name, colour, bg, ink) => {
+    const { doc } = paint('default', { view: 'home', settings: { widget_language: 'fa', primary_color: colour } });
+    const shell = doc.querySelector('.shell') as HTMLElement;
+    expect(shell.style.getPropertyValue('--gs-primary-aa')).toBe(bg);
+    expect(shell.style.getPropertyValue('--gs-on-primary')).toBe(ink);
+  });
+});
+
 describe('the real states', () => {
   it('the home follows who is online now: start a conversation, or leave a message', () => {
     const on = paint('default', { view: 'home', availabilityState: 'online' });
@@ -137,6 +150,15 @@ describe('the real states', () => {
     expect((panel.querySelector('[data-input-bar]') as HTMLElement).style.display).toBe('none');
   });
 
+  it.each(['default', 't1', 't2'] as const)('%s, the home while away with "show only the offline message": the message, no way to start a chat', (id) => {
+    const { panel } = paint(id, {
+      view: 'home', availabilityState: 'offline',
+      settings: { widget_language: 'fa', offline_mode: 'show_offline_message', offline_message: 'فعلاً در دسترس نیستیم.' },
+    });
+    expect(text(panel)).toContain('فعلاً در دسترس نیستیم.');
+    expect(panel.querySelector('[data-home-action="chat"], [data-home-ask]')).toBeNull();
+  });
+
   it('the offline view, "hide the widget": nothing on the page but the note', () => {
     const { doc } = paint('default', { view: 'offline', hiddenNote: 'پنهان', settings: { widget_language: 'fa', offline_mode: 'hide_widget' } });
     expect(doc.querySelector('.shell')!.hasAttribute('hidden')).toBe(true);
@@ -167,6 +189,38 @@ describe('the real states', () => {
     const { panel } = paint('default', { view: 'prechat', prechat: null });
     expect(panel.querySelector('[data-prechat="name"], #prechat-name, [data-field="name"]')).not.toBeNull();
     expect(panel.querySelectorAll('[aria-required="true"]').length).toBe(2);
+  });
+
+  it('the visitor\'s forms carry the workspace\'s privacy line, as the widget draws it, and its link opens nothing here', () => {
+    const row = { ask_name: true, ask_email: true, ask_phone: false, privacy_notice_enabled: true, privacy_notice_text: null, privacy_policy_url: 'https://shop.test/privacy', privacy_consent_required: true };
+    const forms: Array<['default' | 't1' | 't2', Props]> = [
+      ['default', { view: 'prechat' }], ['t1', { view: 'prechat' }], ['t2', { view: 'prechat' }],
+      ['t1', { view: 'prechat', templateOptions: { prechatMode: 'steps' } }],
+      ['default', { view: 'offline', settings: { widget_language: 'fa', offline_mode: 'capture_message' } }],
+    ];
+    for (const [id, props] of forms) {
+      const at = `${id} ${JSON.stringify(props)}`;
+      const { doc, panel, words } = paint(id, { ...props, prechat: row as never });
+      const line = panel.querySelector('[data-prechat-privacy]')!;
+      expect(line, at).not.toBeNull();
+      expect(text(line), at).toContain(words('prechatPrivacy'));
+      expect(text(line.querySelector('.prechat-privacy__consent')), at).toBe(words('privacyConsentLabel'));
+      const button = panel.querySelector('[data-prechat-submit], [data-fb-submit]');
+      if (button) expect(line.compareDocumentPosition(button) & 4, at).toBeTruthy();
+      const link = line.querySelector('a')!;
+      expect(text(link), at).toBe(words('privacyPolicyLink'));
+      expect(link.getAttribute('href'), at).toBe('https://shop.test/privacy');
+      const View = doc.defaultView as unknown as { MouseEvent: typeof MouseEvent };
+      const press = new View.MouseEvent('click', { bubbles: true, cancelable: true });
+      link.dispatchEvent(press);
+      expect(press.defaultPrevented, at).toBe(true);
+    }
+    // The owner's own sentence, no link, no box.
+    const own = paint('default', { view: 'prechat', prechat: { ...row, privacy_notice_text: 'فقط برای پاسخ', privacy_policy_url: 'http://shop.test', privacy_consent_required: false } as never });
+    expect(text(own.panel.querySelector('[data-prechat-privacy]'))).toBe('فقط برای پاسخ');
+    expect(own.panel.querySelector('[data-prechat-privacy] a, [data-prechat-privacy] input')).toBeNull();
+    // Off: none.
+    expect(paint('default', { view: 'prechat', prechat: { ...row, privacy_notice_enabled: false } as never }).panel.querySelector('[data-prechat-privacy]')).toBeNull();
   });
 
   it('the pre-chat form follows the Super Admin\'s policy and the plan, as the server asks it', () => {
@@ -227,5 +281,21 @@ describe('the real states', () => {
     expect(on.raw).not.toContain('infinite}@keyframes gsp');
     const off = paint('default', { view: 'home', settings: { widget_language: 'fa', fab_animation: false } });
     expect(off.doc.getElementById('gs-launcher')!.classList.contains('pulse')).toBe(false);
+  });
+
+  it('the owner\'s status label, offline message and reply time as visitors read them, each by its own first letter', () => {
+    const isolated = (t: string) => `\u2068${t}\u2069`;
+    const settings = {
+      widget_language: 'fa', offline_message: 'Back at 9!', reply_time_text: 'Within an hour!',
+      availability_labels: { fa: { offline: 'تعطیلیم' }, en: { offline: 'Closed' } },
+    };
+    for (const id of ['t1', 't2'] as const) {
+      const away = text(paint(id, { view: 'offline', settings }).panel);
+      expect(away, id).toContain('تعطیلیم');
+      expect(away, id).toContain(isolated('Back at 9!'));
+      expect(text(paint(id, { view: 'home', settings }).panel), id).toContain(isolated('Within an hour!'));
+    }
+    const form = text(paint('default', { view: 'offline', settings }).panel);
+    expect(form.split('Back at 9!').length - 1).toBe(1);
   });
 });

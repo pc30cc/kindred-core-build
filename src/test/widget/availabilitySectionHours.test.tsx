@@ -63,6 +63,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -100,7 +101,7 @@ const dayOrder = (container: HTMLElement) =>
   [...container.querySelectorAll('[data-hours-day]')].map((el) => el.getAttribute('data-hours-day'));
 
 describe('the chat business hours editor', () => {
-  it('International: Monday first; Iran: Saturday first; the stored intervals as time fields', () => {
+  it('Monday first in English on both editions, the copy button the edition\'s working week; the stored intervals as time fields', () => {
     const { view } = mount();
     expect(dayOrder(view.container)).toEqual(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
     const times = [...view.container.querySelectorAll<HTMLInputElement>('[data-hours-day] input[type="time"]')].map((i) => i.value);
@@ -109,7 +110,11 @@ describe('the chat business hours editor', () => {
     cleanup();
     flags.edition = 'iran';
     const iran = mount();
-    expect(dayOrder(iran.view.container)).toEqual(['sat', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri']);
+    expect(dayOrder(iran.view.container)).toEqual(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
+    fireEvent.click(screen.getByRole('button', { name: A.copySatWed }));
+    const { weekly } = iran.onChange.mock.calls[0][0].business_hours;
+    for (const d of ['sun', 'mon', 'tue', 'wed']) expect(weekly[d], d).toEqual([{ from: '10:00', to: '14:00' }]);
+    expect(weekly.thu).toEqual([]);
   });
 
   it('adding an interval drafts the whole normalised hours object and saves it after a delay', () => {
@@ -120,6 +125,22 @@ describe('the chat business hours editor', () => {
     expect(onChange.mock.calls[0]).toEqual([
       { business_hours: { ...normalised, weekly: { ...normalised.weekly, tue: [{ from: '09:00', to: '17:00' }] } } },
       { delay: 500, draftOnly: false },
+    ]);
+  });
+
+  it('a special day whose date was cleared stays a draft until it has one again', () => {
+    const { onChange, view } = mount();
+    fireEvent.change(view.container.querySelector<HTMLInputElement>('input[type="date"]')!, { target: { value: '' } });
+    expect(onChange.mock.calls).toEqual([
+      [{ business_hours: { ...normalised, overrides: [{ date: '', closed: true }] } }, { delay: 500, draftOnly: true }],
+    ]);
+  });
+
+  it('turning the hours off drops a special day without a date: the save is not refused for it', () => {
+    const { onChange } = mount({ ...HOURS, overrides: [{ date: '', closed: true }, { date: '2026-10-29', closed: true }] });
+    fireEvent.click(screen.getByRole('switch', { name: A.enableHours }));
+    expect(onChange.mock.calls).toEqual([
+      [{ business_hours: { ...normalised, enabled: false } }, { delay: 0, draftOnly: false }],
     ]);
   });
 
@@ -146,11 +167,14 @@ describe('the chat business hours editor', () => {
   });
 
   it('a new override is today, closed; opening it starts from that weekday\'s hours, editable, never saved while invalid', () => {
+    // Today where the hours are: in Istanbul the 29th has begun, in UTC it has not.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-10-28T22:30:00Z') });
     const { onChange } = mount();
     fireEvent.click(screen.getByRole('button', { name: /Add override/ }));
+    vi.useRealTimers();
     const overrides = onChange.mock.calls[0][0].business_hours.overrides;
     expect(overrides).toHaveLength(2);
-    expect(overrides[1]).toEqual({ date: new Date().toISOString().slice(0, 10), closed: true });
+    expect(overrides[1]).toEqual({ date: '2026-10-29', closed: true });
     cleanup();
 
     // 2026-10-26 is a Monday: its special hours start from Monday's.
@@ -186,11 +210,11 @@ describe('the chat business hours editor', () => {
     const { view } = mount({ enabled: false, timezone: 'UTC', schedule: [] });
     expect(view.container.querySelectorAll('[data-hours-day] input[type="time"]').length).toBe(0);
     for (const b of within(view.container).getAllByRole('button', { name: /Add interval/ })) expect((b as HTMLButtonElement).disabled).toBe(true);
-    expect(view.container.querySelector('[data-hours-timezone]')!.textContent).toContain('(UTC+3:30)');
+    expect(view.container.querySelector('[data-hours-timezone]')!.textContent).toContain('UTC+03:30');
     cleanup();
     // Hours on (or a schedule) and no zone stored: what the server uses, UTC.
     const legacy = mount({ enabled: true, weekly: { mon: [{ from: '09:00', to: '17:00' }] } });
-    expect(legacy.view.container.querySelector('[data-hours-timezone]')!.textContent).toContain('(UTC)');
+    expect(legacy.view.container.querySelector('[data-hours-timezone]')!.textContent).toMatch(/UTC$/);
   });
 
   it('turning the hours on with no interval starts the edition\'s working week (Iran: Saturday to Wednesday, Tehran), saved at once', () => {

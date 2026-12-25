@@ -13,13 +13,15 @@ import { acquireTickerLease, releaseTickerLease } from '../observability/tickerL
 import { completeOperation, getOperation, listAbandonedOperations, type ProviderOperation } from './operations.js';
 import { recordOutboundRefusal } from './integrations.js';
 import { postponeProfileFetch } from './telegram/avatarSync.js';
-import { recordMediaFetchFailure } from './telegram/mediaIngest.js';
+import { recordMediaFetchFailure, type TelegramMediaOutcome } from './telegram/mediaIngest.js';
 import { applyConnectFailure, applyDisconnectResult, applyWebhookRepairResult } from './telegram/setup.js';
 
 export async function applyOperationFailure(
   config: ServerConfig,
   operation: ProviderOperation,
   failure: { errorCode: string; errorMessage?: string },
+  /** How the files ended that an attempt before the last one was done with. */
+  settledFiles: TelegramMediaOutcome[] = [],
 ): Promise<void> {
   switch (operation.operation) {
     case 'connect':
@@ -35,7 +37,7 @@ export async function applyOperationFailure(
       if (operation.integration_id) await recordOutboundRefusal(config, operation.integration_id, failure.errorCode);
       break;
     case 'media_fetch':
-      await recordMediaFetchFailure(config, operation, failure.errorMessage ?? failure.errorCode);
+      await recordMediaFetchFailure(config, operation, failure.errorCode, settledFiles);
       break;
     case 'avatar_fetch': {
       const contactId = String(operation.request.contact_id ?? '');

@@ -19,5 +19,6 @@ export default function BillingPage() {
     );
   }
 
-  return <AccountBillingPage workspaceId={workspace.id} slug={workspace.slug} />;
+  // One page per workspace: what one of them has never shows under another.
+  return <AccountBillingPage key={workspace.id} workspaceId={workspace.id} slug={workspace.slug} />;
 }

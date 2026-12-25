@@ -44,6 +44,8 @@ export interface OperatorRecording {
   stop: () => void;
   label: string;
   reason: string | null;
+  /** The recorder's own words behind a failure. */
+  detail: string | null;
 }
 
 /**
@@ -136,7 +138,12 @@ export function useOperatorRecording(
   // the operator reads WHY they cannot record rather than just "off".
   let label: string;
   let reason: string | null = null;
-  if (!effective) {
+  /** The recorder's own words, for whoever looks into it: a tooltip, never the sentence. */
+  let detail: string | null = null;
+  if (!status) {
+    // Not read yet, or not readable: neither on nor off.
+    label = '—';
+  } else if (!effective) {
     label = recordingStateLabel(t, 'disabled');
     reason = recordingReasonLabel(t, cap?.reason || status?.reason);
   } else if (!consentOk) {
@@ -144,7 +151,10 @@ export function useOperatorRecording(
     reason = recordingReasonLabel(t, 'consent_missing');
   } else if (state === 'disabled' || state === 'failed') {
     label = recordingStateLabel(t, state === 'failed' ? 'failed' : 'ready');
-    if (state === 'failed' && status?.last_error) reason = status.last_error;
+    if (state === 'failed') {
+      reason = t('callCenter.rec.failedHint');
+      detail = status?.last_error || null;
+    }
   } else {
     label = recordingStateLabel(t, state);
   }
@@ -154,7 +164,7 @@ export function useOperatorRecording(
     effective, consentRequired, consentOk, state,
     isRecording, isBusyState, hasArtifact,
     canStart, canStop, busy,
-    start, stop, label, reason,
+    start, stop, label, reason, detail,
   };
 }
 
@@ -236,7 +246,7 @@ export function RecordingStatusStrip({
         </span>
       )}
 
-      {rec.reason && <span className="text-call-stage-foreground/45">{rec.reason}</span>}
+      {rec.reason && <span className="text-call-stage-foreground/45" title={rec.detail ?? undefined}>{rec.reason}</span>}
 
       {rec.status?.recording_id_masked && (
         <span className="font-mono text-call-stage-foreground/40">

@@ -13,16 +13,17 @@
 
 import type { ServerConfig } from '../../config.js';
 import type { ServiceClient } from '../../supabase.js';
+import { removeElements, stripAngles } from '../../../shared/markupScan.js';
 
 export const SMART_PUBLIC_RULE_LIMIT = 20;
 const MAX_BODY = 400;
 const MAX_TITLE = 80;
 const MAX_CTA = 40;
+const RISKY_ELEMENTS = ['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta'];
 
 export function sanitizeSmartText(input: unknown, max = MAX_BODY): string {
-  return String(input == null ? '' : input)
-    .replace(/<\s*(script|style|iframe|object|embed|link|meta)[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
-    .replace(/<[^>]*>/g, '')
+  const text = removeElements(String(input == null ? '' : input), RISKY_ELEMENTS, '', { spaced: true });
+  return stripAngles(text, '')
     .replace(/\son[a-z]+\s*=/gi, ' ')
     .replace(/javascript:/gi, '')
     .split('\u0000').join('')
@@ -152,7 +153,9 @@ export async function loadPublishedSmartRules(
       .eq('workspace_id', workspaceId)
       .eq('status', 'active')
       .gt('published_version', 0)
-      .order('priority', { ascending: false })
+      // By what is published, like every field served (the engine's own order: ties by id).
+      .order('published_priority', { ascending: false, nullsFirst: false })
+      .order('id', { ascending: true })
       .limit(SMART_PUBLIC_RULE_LIMIT);
     if (error) throw error;
     const rules = (data || [])
@@ -295,10 +298,8 @@ export async function recordSmartEvent(
   // audience or page check, and nothing reads them back: the smart-rule
   // stats count only shown / opened / dismissed / CTA / conversation events,
   // and the AI nudge stats read their own source. Stored, they were the
-  // bulk of this table's writes — and, because the stats read at most 5,000
-  // rows of every type, they crowded real events out of the 30-day numbers.
-  // Placed after the tenant check, like the flag above, so a forged rule_id
-  // still gets the same answer.
+  // bulk of this table's writes. Placed after the tenant check, like the
+  // flag above, so a forged rule_id still gets the same answer.
   if (payload.eventType === 'suppressed') return { ok: true };
 
   const { error } = await sb.from('widget_smart_events').insert({

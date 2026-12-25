@@ -8,6 +8,12 @@ import AVFoundation
 /// together: `PATCH /api/conversations/:id` records a single diff across
 /// status, priority, assignee and tags, and splitting that up on the client
 /// would only invent orderings the server never sees.
+///
+/// Also where the screen reads how the conversation stands. The row it was
+/// opened with is a moment in time: while the chat is on screen the AI can
+/// hand it to the team, or a colleague can take it over, and the composer,
+/// the header and the menu have to follow. `listen` reads the row again
+/// whenever something says it may have changed.
 @MainActor
 @Observable
 final class ConversationActionsModel {
@@ -16,9 +22,14 @@ final class ConversationActionsModel {
     private(set) var priority: ConversationPriority
     private(set) var assignedTo: String?
     private(set) var tags: [String]
+    /// Who is answering, as last read — or as just changed by a take-over
+    /// made here.
+    private(set) var aiState: AIState?
 
     private(set) var members: [WorkspaceMember] = []
     private(set) var notes: LoadState<[ConversationNote]> = .loading
+    /// The note being written.
+    var noteDraft = ""
     private(set) var isSaving = false
     /// Set when a change was rejected, so the screen can say so instead of
     /// silently reverting under the operator's hands.
@@ -33,14 +44,6 @@ final class ConversationActionsModel {
     /// A colleague call is on (minimised over the app): a visitor call would
     /// share its audio, so none is offered until it ends.
     var callBlockedByColleagueCall = false
-    /// Set once the server has actually handed the thread over, so the menu
-    /// stops offering a row with nothing left to do.
-    ///
-    /// Separate from the confirmation below on purpose: an alert's
-    /// `isPresented` binding is written back to `false` when it is dismissed,
-    /// so using one flag for both would put the row back the moment the
-    /// operator tapped OK.
-    private(set) var didTakeOver = false
     var takeOverConfirmed = false
     var takeOverFailed = false
 
@@ -55,20 +58,42 @@ final class ConversationActionsModel {
 
     /// `tags` in the conversation update schema: `z.string().max(50)`.
     static let maxTagLength = 50
+    /// And `.max(20)` of them.
+    static let maxTags = 20
 
     private let conversationID: String
     private let workspaceID: String
     private let api: any WebyarAPI
+    @ObservationIgnored private let sync: SyncCoordinator
+    /// The account and workspace this screen was opened in.
+    @ObservationIgnored private let generation: Int
+    @ObservationIgnored private var isReading = false
+    @ObservationIgnored private var readAgain = false
+    @ObservationIgnored private var readSoon: Task<Void, Never>?
+    /// Changes on their way to the server, and a count that moves as each one
+    /// starts and ends: a row read across either may be from before it.
+    @ObservationIgnored private var saving = 0
+    @ObservationIgnored private var edits = 0
+    @ObservationIgnored private var readAfterSaving = false
+    /// The tags the server last said it has. `tags` runs ahead of them while
+    /// a change is on its way.
+    @ObservationIgnored private var savedTags: [String]
+    @ObservationIgnored private var tagEdits = 0
+    @ObservationIgnored private var lastTagEdit: Task<Void, Never>?
 
-    init(conversation: Conversation, api: any WebyarAPI = Backend.current) {
+    init(conversation: Conversation, api: any WebyarAPI = Backend.current, sync: SyncCoordinator = .shared) {
         self.conversationID = conversation.id
         self.workspaceID = conversation.workspaceId
         self.status = conversation.status
         self.priority = conversation.priority ?? .normal
         self.assignedTo = conversation.assignedTo
         self.tags = conversation.tags ?? []
+        self.savedTags = conversation.tags ?? []
+        self.aiState = AIState.resolve(conversation)
         self.isSpam = conversation.isSpam ?? false
         self.api = api
+        self.sync = sync
+        self.generation = sync.scopeGeneration
     }
 
     var assigneeName: String? {
@@ -76,10 +101,11 @@ final class ConversationActionsModel {
         return members.first { $0.userId == assignedTo }?.displayName
     }
 
-    /// Members who may actually be handed a conversation.
-    var transferCandidates: [WorkspaceMember] {
+    /// Members who may actually be handed a conversation; `me` is the
+    /// signed-in operator.
+    func transferCandidates(me: String?) -> [WorkspaceMember] {
         members
-            .filter(\.canReceiveWork)
+            .filter { $0.takesConversations(me: me) }
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 
@@ -93,6 +119,110 @@ final class ConversationActionsModel {
         // A note list that failed to load is an empty list with a retry, not
         // an error that hides the rest of the menu.
         notes = .loaded(await notesResult ?? [])
+    }
+
+    // MARK: - Staying current
+
+    /// For as long as the screen exists: the row once on the way in (the one
+    /// it was opened with can be a saved copy), then again whenever the
+    /// conversation changed or a change may have been missed. Without
+    /// realtime it is read at the pace the thread is.
+    func listen() async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.consumeEvents() }
+            group.addTask { await self.poll() }
+        }
+    }
+
+    private func consumeEvents() async {
+        let events = sync.events()
+        await refresh()
+        for await event in events {
+            switch event {
+            case .conversationChanged(let id) where id == nil || id == conversationID:
+                refreshShortly()
+            case .push(let id, _) where id == conversationID:
+                refreshShortly()
+            case .resync:
+                refreshShortly()
+            default:
+                continue
+            }
+        }
+    }
+
+    private func poll() async {
+        while !Task.isCancelled {
+            let interval = sync.realtimeConnected ? CachePolicy.threadSafetyInterval : CachePolicy.threadPollInterval
+            try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            guard sync.isForeground else { continue }
+            await refresh()
+        }
+    }
+
+    /// One read for a burst of events. A wait already running covers this
+    /// event too, and a read already running is never cut short.
+    private func refreshShortly() {
+        guard readSoon == nil else { return }
+        readSoon = Task {
+            try? await Task.sleep(nanoseconds: UInt64(CachePolicy.realtimeDeltaDelay * 1_000_000_000))
+            readSoon = nil
+            await refresh()
+        }
+    }
+
+    /// Reads the conversation's row and takes on what it says. A read that
+    /// fails leaves things as they are; the thread's own read is what tells
+    /// the operator about a lost connection or session.
+    func refresh() async {
+        if isReading {
+            readAgain = true
+            return
+        }
+        isReading = true
+        defer { isReading = false }
+        repeat {
+            readAgain = false
+            guard generation == sync.scopeGeneration else { return }
+            let asked = edits
+            let answer = try? await api.conversation(id: conversationID, workspaceID: workspaceID)
+            guard let row = answer, generation == sync.scopeGeneration else { continue }
+            if saving > 0 {
+                // It may be from before the change being saved, and would
+                // undo it on screen: read once that has its answer.
+                readAfterSaving = true
+            } else if edits != asked {
+                readAgain = true
+            } else {
+                take(row)
+            }
+        } while readAgain
+    }
+
+    private func take(_ row: Conversation) {
+        status = row.status
+        priority = row.priority ?? .normal
+        assignedTo = row.assignedTo
+        savedTags = row.tags ?? []
+        if tagEdits == 0 { tags = savedTags }
+        aiState = AIState.resolve(row)
+        isSpam = row.isSpam ?? false
+    }
+
+    private func beganSaving() {
+        saving += 1
+        edits += 1
+        isSaving = true
+    }
+
+    private func endedSaving() {
+        saving -= 1
+        edits += 1
+        isSaving = saving > 0
+        guard saving == 0, readAfterSaving else { return }
+        readAfterSaving = false
+        Task { await refresh() }
     }
 
     // MARK: - Edits
@@ -139,7 +269,7 @@ final class ConversationActionsModel {
 
     func addTag(_ raw: String, appState: AppState) async {
         let tag = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !tag.isEmpty, !tags.contains(tag), tags.count < 20 else { return }
+        guard !tag.isEmpty, !tags.contains(tag), tags.count < Self.maxTags else { return }
         // The server takes at most fifty characters a tag, and refuses the
         // whole update over one that is longer — every other tag with it.
         // Counted in UTF-16 because that is what a JavaScript string's
@@ -148,45 +278,80 @@ final class ConversationActionsModel {
             saveFailed = true
             return
         }
-        await setTags(tags + [tag], appState: appState)
+        await editTags(appState: appState) { $0.contains(tag) ? $0 : $0 + [tag] }
     }
 
     func removeTag(_ tag: String, appState: AppState) async {
-        await setTags(tags.filter { $0 != tag }, appState: appState)
+        await editTags(appState: appState) { $0.filter { $0 != tag } }
     }
 
-    private func setTags(_ new: [String], appState: AppState) async {
-        let previous = tags
-        tags = new
-        await save(appState: appState, revert: { self.tags = previous }) {
-            try await self.api.updateConversation(
-                conversationID: self.conversationID,
-                workspaceID: self.workspaceID,
-                status: nil, priority: nil, assignedTo: nil, tags: new
-            )
+    /// One tag more or one less, on the list the server has now.
+    ///
+    /// The server stores the whole list as it is sent, and this screen is not
+    /// its only writer: a colleague tags from the web, and so does the AI.
+    /// So the list is read just before it is sent, never taken from what the
+    /// chat was opened with. One change at a time, so two made quickly are
+    /// both kept.
+    private func editTags(appState: AppState, _ edit: @escaping @MainActor ([String]) -> [String]) async {
+        tags = edit(tags)
+        tagEdits += 1
+        let earlier = lastTagEdit
+        let task = Task {
+            await earlier?.value
+            await save(appState: appState, revert: {}) {
+                guard let row = try await self.api.conversation(id: self.conversationID, workspaceID: self.workspaceID) else {
+                    throw APIError.server(status: 404, message: nil)
+                }
+                let current = row.tags ?? []
+                self.savedTags = current
+                let new = edit(current)
+                guard new != current else { return }
+                guard new.count <= Self.maxTags else { throw APIError.server(status: 400, message: nil) }
+                try await self.api.updateConversation(
+                    conversationID: self.conversationID,
+                    workspaceID: self.workspaceID,
+                    status: nil, priority: nil, assignedTo: nil, tags: new
+                )
+                self.savedTags = new
+            }
+            tagEdits -= 1
+            // While another change waits, the screen keeps showing it.
+            if tagEdits == 0 { tags = savedTags }
         }
+        lastTagEdit = task
+        await task.value
     }
 
     // MARK: - Notes
 
-    func addNote(_ body: String, appState: AppState) async {
-        let text = body.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Saves the note being written. Its words leave the field at once and
+    /// come back to it when they were not saved, whether or not the notes
+    /// are still open by then.
+    func addNote(appState: AppState) async {
+        let text = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        isSaving = true
-        defer { isSaving = false }
+        noteDraft = ""
+        beganSaving()
+        defer { endedSaving() }
         do {
             try await api.addNote(
                 conversationID: conversationID,
                 workspaceID: workspaceID,
                 body: text
             )
-            // Re-reading is cheap and gives the note its server id, author and
-            // timestamp — all three of which a local guess would get wrong.
-            notes = .loaded(try await api.notes(conversationID: conversationID, workspaceID: workspaceID))
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
+            return
         } catch {
+            noteDraft = ChatViewModel.handedBack(text, to: noteDraft)
             saveFailed = true
+            return
+        }
+        // Re-reading is cheap and gives the note its server id, author and
+        // timestamp — all three of which a local guess would get wrong. The
+        // note is saved by now, whether or not the list can be read.
+        if let fresh = try? await api.notes(conversationID: conversationID, workspaceID: workspaceID) {
+            notes = .loaded(fresh)
         }
     }
 
@@ -272,14 +437,14 @@ final class ConversationActionsModel {
     /// still holding.
     func takeOver(appState: AppState) async {
         guard !isSaving else { return }
-        isSaving = true
-        defer { isSaving = false }
+        beganSaving()
+        defer { endedSaving() }
         do {
             try await api.takeOverConversation(
                 conversationID: conversationID,
                 workspaceID: workspaceID
             )
-            didTakeOver = true
+            aiState = .humanActive
             takeOverConfirmed = true
         } catch APIError.unauthorized {
             await appState.handleUnauthorized()
@@ -297,8 +462,8 @@ final class ConversationActionsModel {
     /// stops answering them, and nothing is deleted.
     func setSpam(_ spam: Bool, appState: AppState) async {
         guard !isSaving, spam != isSpam else { return }
-        isSaving = true
-        defer { isSaving = false }
+        beganSaving()
+        defer { endedSaving() }
         do {
             try await api.setSpam(spam, conversationID: conversationID, workspaceID: workspaceID)
             isSpam = spam
@@ -317,8 +482,8 @@ final class ConversationActionsModel {
         revert: @escaping @MainActor () -> Void,
         _ work: @escaping () async throws -> Void
     ) async {
-        isSaving = true
-        defer { isSaving = false }
+        beganSaving()
+        defer { endedSaving() }
         do {
             try await work()
         } catch APIError.unauthorized {

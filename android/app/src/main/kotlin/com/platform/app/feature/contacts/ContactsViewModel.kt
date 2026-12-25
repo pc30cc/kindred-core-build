@@ -2,6 +2,7 @@ package com.platform.app.feature.contacts
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.platform.app.core.WorkspaceRows
 import com.platform.app.core.model.Contact
 import com.platform.app.core.model.VisitorProfile
 import com.platform.app.core.net.ApiError
@@ -34,7 +35,7 @@ sealed interface ContactsState {
 class ContactsViewModel(
     private val api: ServerApi,
     private val language: () -> Language,
-) : ViewModel() {
+) : ViewModel(), WorkspaceRows {
 
     private val _state = MutableStateFlow<ContactsState>(ContactsState.Loading)
     val state: StateFlow<ContactsState> = _state.asStateFlow()
@@ -49,22 +50,39 @@ class ContactsViewModel(
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
     private var workspaceId: String? = null
-    private var loaded: List<Contact> = emptyList()
+
+    /** Null until a read has succeeded: "not known yet" is not "nobody". */
+    private var loaded: List<Contact>? = null
     private var loadJob: Job? = null
     private var intelJob: Job? = null
 
     fun bind(workspaceId: String) {
         if (this.workspaceId == workspaceId) return
         this.workspaceId = workspaceId
-        // Nothing of the last workspace survives: not its rows (which search
-        // would re-show, and the detail screen would read), not its answers
-        // still on the way.
+        forgetLast()
+        load()
+    }
+
+    override fun unbind(): Boolean {
+        if (workspaceId == null) return false
+        workspaceId = null
+        forgetLast()
+        _refreshing.value = false
+        _state.value = ContactsState.Loading
+        return true
+    }
+
+    /**
+     * Nothing of the last workspace survives: not its rows (which search
+     * would re-show, and the detail screen would read), not its answers
+     * still on the way.
+     */
+    private fun forgetLast() {
         loadJob?.cancel()
         intelJob?.cancel()
-        loaded = emptyList()
+        loaded = null
         _query.value = ""
         _intel.value = emptyMap()
-        load()
     }
 
     fun setQuery(value: String) {
@@ -98,7 +116,7 @@ class ContactsViewModel(
             } catch (e: Throwable) {
                 // A refresh that fails keeps the list it has; only a first
                 // load has nothing to fall back on.
-                if (workspaceId == workspace && (showSkeleton || loaded.isEmpty())) {
+                if (workspaceId == workspace && (showSkeleton || loaded.isNullOrEmpty())) {
                     _state.value = ContactsState.Failed(e.displayText(language()), offline = e is ApiError.Transport)
                 }
             } finally {
@@ -113,10 +131,11 @@ class ContactsViewModel(
      * The same endpoint the inbox uses, keyed by contact rather than by
      * conversation — so a visitor cannot appear as an Android phone from
      * Türkiye on one screen and as bare initials on the next. Decorative: a
-     * failure leaves the list rendering exactly as it is.
+     * failure leaves the list rendering exactly as it is. A locked contact is
+     * not asked about: its row shows nothing of it.
      */
     private fun loadIntel(workspace: String, contacts: List<Contact>) {
-        val ids = contacts.map { it.id }
+        val ids = contacts.filterNot { it.locked }.map { it.id }
         if (ids.isEmpty()) return
         intelJob?.cancel()
         intelJob = viewModelScope.launch {
@@ -131,10 +150,16 @@ class ContactsViewModel(
         }
     }
 
+    /**
+     * What the search leaves of the rows held. Before any have been read
+     * there is nothing to say, and the loader or the failure (with its
+     * Retry) stays: the terms are kept, and apply when the rows land.
+     */
     private fun publish() {
+        val rows = loaded ?: return
         val terms = _query.value.trim().lowercase()
         _state.value = ContactsState.Loaded(
-            if (terms.isEmpty()) loaded else loaded.filter { it.matches(terms) }
+            if (terms.isEmpty()) rows else rows.filter { it.matches(terms) }
         )
     }
 
@@ -144,5 +169,5 @@ class ContactsViewModel(
             .any { it.lowercase().contains(needle) }
 
     /** The one already in hand, so the detail screen does not refetch a list. */
-    fun contact(id: String): Contact? = loaded.firstOrNull { it.id == id }
+    fun contact(id: String): Contact? = loaded?.firstOrNull { it.id == id }
 }

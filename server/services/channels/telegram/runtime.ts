@@ -166,7 +166,7 @@ export function renderCommandScreen(
  * below and for isTelegramMenuInput. Where there is no menu (X), every
  * message is content.
  */
-function menuCommandOf(provider: string, settings: TelegramSettings, text: string): TelegramCommandKey | null {
+export function menuCommandOf(provider: string, settings: TelegramSettings, text: string): TelegramCommandKey | null {
   if (!channelHasMenu(provider)) return null;
   return commandKeyFromText(text) ?? matchReplyKeyboardCommand(settings, text);
 }
@@ -420,9 +420,10 @@ export async function handleTelegramCallbackQuery(
 const pageOf = (payload: string): number => Number.parseInt(payload.split(':p:')[1] ?? '', 10) || 0;
 
 /**
- * `tg:dept` (re-open picker) and `tg:dept:<id>` (choose department) taps.
- * The conversation is resolved from the chat's id so the choice is stored on
- * the very thread the operator sees in the Inbox.
+ * `tg:dept` (re-open picker), `tg:dept:p:<n>` (its page) and `tg:dept:<id>`
+ * (choose department) taps.
+ * The conversation is resolved from the channel's chat id so the choice is
+ * stored on the very thread the operator sees in the Inbox.
  */
 async function resolveDepartmentCallback(
   config: ServerConfig,
@@ -510,8 +511,10 @@ async function resolveCallbackScreen(
     if (!isTelegramMenuEntryEnabled(settings, 'guides')) return buildMainMenu(settings, locale, fallbackLocale);
     const articles = await listHelpArticles(config, workspaceId, locale, fallbackLocale).catch(() => []);
     if (payload.startsWith('kb:a:')) {
-      const article = articles.find((item) => item.id === payload.slice(5));
-      if (article) return buildArticleView(settings, article, locale, fallbackLocale);
+      // `kb:a:<id>`, or a page of it: `kb:a:<id>:p:<n>`.
+      const [id] = payload.slice('kb:a:'.length).split(':');
+      const article = articles.find((item) => item.id === id);
+      if (article) return buildArticleView(settings, article, locale, fallbackLocale, pageOf(payload));
     }
     return buildArticleList(settings, articles, locale, fallbackLocale, view);
   }

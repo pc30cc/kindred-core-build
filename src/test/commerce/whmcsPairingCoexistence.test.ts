@@ -5,7 +5,7 @@
  * database, the secret store and the wire are faked.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { createFakeDb, type FakeDb } from './support/fakeSupabase';
 import { createFakeWhmcs, BASE, ORIGIN, type FakeWhmcs } from './support/fakeWhmcs';
 import type { CommerceHttpRequest, CommerceHttpResponse } from '../../../server/services/commerce/httpClient.js';
@@ -117,13 +117,40 @@ describe('pairing a WHMCS install', () => {
 });
 
 describe('WooCommerce is unchanged when WHMCS is also connected', () => {
-  it('a WooCommerce pairing writes exactly the columns it always did', async () => {
-    const out = await pair('woocommerce', SHOP, `${SHOP}/ignored`);
+  it('a pairing by a plugin that names no address writes exactly the columns it always did', async () => {
+    const out = await pair('woocommerce', SHOP);
     expect(out).toMatchObject({ providerType: 'woocommerce', usesCatalogIndex: true, storeId: SHOP });
     expect(db.tables.commerce_pairing_requests[0]).not.toHaveProperty('requested_base_url');
     const conn = db.tables.commerce_connections[0];
     expect(conn).not.toHaveProperty('permissions');
     expect(installed).toEqual([{ workspaceId: WS, pluginId: 'woocommerce' }]);
+  });
+
+  it('a shop in a folder of its domain is known by, and called at, that folder', async () => {
+    const out = await pair('woocommerce', SHOP, `${SHOP}/store/`);
+    expect(out.storeId).toBe(`${SHOP}/store`);
+    expect(await pairing.getPairingRequest(CONFIG, 'state-woocommerce-0123456789')).toMatchObject({ requestedOrigin: SHOP, storeUrl: `${SHOP}/store` });
+    const conn = db.tables.commerce_connections[0];
+    expect(conn).toMatchObject({ store_id: `${SHOP}/store`, approved_origin: SHOP });
+
+    const asked: CommerceHttpRequest[] = [];
+    webyarSecret = 'woo-secret';
+    wire = async (req) => {
+      asked.push(req);
+      return { status: 200, json: { protocol_version: 'webyar-commerce/1', plugin_version: '1.2.7', capabilities: ['products.read'], catalog_ready: true } };
+    };
+    await pairing.runCapabilityHandshake(CONFIG, out.connectionId, { workspaceId: WS });
+    expect(conn.health).toBe('connected');
+    expect(asked.map((r) => r.url)).toEqual([`${SHOP}/store/wp-json/webyar/v1/health`]);
+    // The plugin signs its route, which never names the folder.
+    const h = (asked[0].headers as () => Record<string, string>)();
+    const signed = ['webyar-commerce/1', 'GET', '/wp-json/webyar/v1/health', 'inst-woocommerce', h['X-WebYar-Timestamp'], h['X-WebYar-Nonce'], createHash('sha256').update('').digest('hex')].join('\n');
+    expect(h['X-WebYar-Signature']).toContain(createHmac('sha256', 'woo-secret').update(signed).digest('hex'));
+  });
+
+  it('a WooCommerce address is held to the origin being paired', async () => {
+    await expect(pair('woocommerce', SHOP, 'https://other.example.com/store')).rejects.toMatchObject({ code: 'invalid_base_url' });
+    expect(db.tables.commerce_pairing_requests ?? []).toEqual([]);
   });
 
   it('each family resolves to its own connection, whichever was paired last', async () => {

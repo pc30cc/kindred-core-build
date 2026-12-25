@@ -3,7 +3,7 @@
  * Full plan info, usage data, module/channel status, upgrade/downgrade.
  */
 
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { type SupabaseClient } from '@supabase/supabase-js';
 import { serviceClientFor } from '../lib/serviceClient.js';
@@ -31,7 +31,10 @@ import { authorizeWorkspaceAccess, requirePlatformAdmin } from '../lib/workspace
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
 import { entitlementsForEdition, isChannelAllowedInEdition, isCurrencyAllowedInEdition, type Edition } from '../../shared/edition.js';
 import { PLAN_RETENTION_DAYS } from '../../shared/simpleBillingAdmin.js';
-import { FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
+import { SUBSCRIPTION_CHANGED, adminAssignmentEnd, subscriptionMark } from '../../shared/planAssignment.js';
+import { readForRecord, recordAdminChange } from '../services/auditLog.js';
+import { readRows } from '../lib/pagedRows.js';
+import { AI_CREDIT_LIMIT_KEY, AI_CREDIT_NOT_UNLIMITED, FALLBACK_CONVERSATION_BASIS, aiCreditOf, planAiAllowance } from '../../shared/planLimits.js';
 import { publicConversationBasis } from '../services/ai/conversationPricing.js';
 import { PLAN_COLUMNS_305, PRICING_GROUPS, pricingGroupOf } from '../../shared/pricingGroup.js';
 import {
@@ -89,6 +92,49 @@ async function insertPlanChangeLog(
   await supabase.from('plan_change_log').insert(row);
 }
 
+/** Who the `/admin` gate below let through. */
+function adminIdOf(req: Request): string | null {
+  return (req as Request & { adminUserId?: string }).adminUserId ?? null;
+}
+
+/** A plan's create, edit or deactivation, for the change trail on Finance. */
+function recordPlanChange(
+  req: Request,
+  supabase: SupabaseClient,
+  action: 'created' | 'updated' | 'deactivated',
+  planId: string,
+  before: Record<string, unknown> | null,
+  after: Record<string, unknown> | null,
+): Promise<void> {
+  return recordAdminChange(serverConfigOf(req), supabase, {
+    actorId: adminIdOf(req),
+    ip: req.ip,
+    action: `admin.plan.${action}`,
+    entityType: 'billing_plan',
+    entityId: planId,
+    before,
+    after,
+    about: { plan: after?.slug ?? before?.slug ?? null },
+  });
+}
+
+/** A workspace's subscription as the record of an assignment or a revoke shows it; null when it has none. */
+async function subscriptionForRecord(supabase: SupabaseClient, workspaceId: string): Promise<Record<string, unknown> | null> {
+  return readForRecord(async () => {
+    const { data: sub } = await supabase
+      .from('workspace_subscriptions')
+      .select('plan_id, status, billing_interval, current_period_end')
+      .eq('workspace_id', workspaceId)
+      .maybeSingle();
+    if (!sub) return null;
+    const { plan_id, status, billing_interval, current_period_end } = sub as Record<string, unknown>;
+    const { data: plan } = plan_id
+      ? await supabase.from('billing_plans').select('slug').eq('id', plan_id).maybeSingle()
+      : { data: null };
+    return { plan: (plan as { slug?: string } | null)?.slug ?? plan_id, status, billing_interval, current_period_end };
+  });
+}
+
 /**
  * Every `/admin/*` route below is Platform Super Admin only. The gate runs as
  * router-level middleware so no handler can perform a service-role query or
@@ -101,8 +147,11 @@ plansRouter.use('/admin', async (req, res, next) => {
   next();
 });
 
-/** Public plan fields — never expose provider price ids or internal metadata. */
-const PUBLIC_PLAN_COLUMNS_BEFORE_305 =
+/**
+ * Public plan fields — never expose provider price ids or internal metadata.
+ * Both public lists read these (GET /api/plans, GET /api/billing/plans).
+ */
+export const PUBLIC_PLAN_COLUMNS_BEFORE_305 =
   'id, name, slug, description, prices, entitlements, limits, is_free, is_active, sort_order, trial_days, default_currency, localized, ai_allowance';
 /**
  * With migration 305's pricing-page tab and badge. A database without them
@@ -576,6 +625,12 @@ export function cleanPlanExtras(body: Record<string, unknown>): { value: PlanExt
   return { value: parsed.data };
 }
 
+/** A plan that could not be saved: the slug is another plan's (its only unique column), or a failure of ours. */
+function planWriteFailed(res: Response, error: { code?: string }) {
+  if (error.code === '23505') return res.status(409).json({ error: 'slug_taken' });
+  return res.status(500).json({ error: 'Request failed' });
+}
+
 plansRouter.post('/admin', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
@@ -618,8 +673,9 @@ plansRouter.post('/admin', async (req, res) => {
     ({ data, error } = await supabase.from('billing_plans').insert(before305).select().single());
   }
 
-  if (error) return res.status(500).json({ error: 'Request failed' });
+  if (error) return planWriteFailed(res, error);
   clearEntitlementCache();
+  await recordPlanChange(req, supabase, 'created', data?.id, null, data);
   res.json({ plan: data, validation });
 });
 
@@ -631,12 +687,15 @@ plansRouter.put('/admin/:planId', async (req, res) => {
   if (checked.ok === false) return res.status(400).json(checked.body);
 
   // Phase 6-S5-R6 — capture the PREVIOUS definition so the fan-out is only
-  // queued when an AI-relevant entitlement or limit actually moved.
-  const { data: previousPlan } = await supabase
+  // queued when an AI-relevant entitlement or limit actually moved. The whole
+  // row: the record of the change below compares every field, and the
+  // allowance mirror keeps its limits, so nothing is saved over an unread one.
+  const { data: previousPlan, error: previousError } = await supabase
     .from('billing_plans')
-    .select('is_active, entitlements, limits')
+    .select('*')
     .eq('id', req.params.planId)
     .maybeSingle();
+  if (previousError) return res.status(500).json({ error: 'Request failed' });
 
   const body = withAllowanceMirror(checked.data, ((previousPlan as { limits?: Record<string, unknown> } | null)?.limits) ?? null);
   const updates = { ...body, updated_at: new Date().toISOString() };
@@ -663,7 +722,8 @@ plansRouter.put('/admin/:planId', async (req, res) => {
     const { pricing_group: _group, is_popular: _popular, ...before305 } = updates;
     ({ data, error } = await supabase.from('billing_plans').update(before305).eq('id', req.params.planId).select().single());
   }
-  if (error) return res.status(500).json({ error: 'Request failed' });
+  if (error) return planWriteFailed(res, error);
+  await recordPlanChange(req, supabase, 'updated', req.params.planId, previousPlan, data);
   // A plan-definition edit changes the effective entitlements of every
   // workspace on that plan. Queue a DURABLE fan-out job. A queueing failure
   // must NOT roll back the billing change, but it must be reported (sanitized).
@@ -686,11 +746,15 @@ plansRouter.delete('/admin/:planId', async (req, res) => {
   const supabase = serviceClientFor(url, key);
   const { data: previousPlan } = await supabase
     .from('billing_plans')
-    .select('is_active, entitlements, limits')
+    .select('slug, is_active, entitlements, limits')
     .eq('id', req.params.planId)
     .maybeSingle();
   const { error } = await supabase.from('billing_plans').update({ is_active: false, updated_at: new Date().toISOString() }).eq('id', req.params.planId);
   if (error) return res.status(500).json({ error: 'Request failed' });
+  await recordPlanChange(
+    req, supabase, 'deactivated', req.params.planId,
+    { slug: previousPlan?.slug, is_active: previousPlan?.is_active }, { slug: previousPlan?.slug, is_active: false },
+  );
   // Phase 6-S5-R7 — deactivation is a PURE REVOCATION. It can only remove
   // access, so it clears entitlement caches but must never queue an index
   // fan-out: there is nothing new to index for anyone.
@@ -714,24 +778,6 @@ plansRouter.delete('/admin/:planId', async (req, res) => {
 // ADMIN: Subscription management
 // ═══════════════════════════════════════════════════════════
 
-/**
- * The end of an assignment with no `expiresAt`: one month (or one year) on,
- * at the same time of day; the day overflows the way JavaScript's Date.UTC
- * does (31 Jan + 1 month = 3 Mar), as billing v2's admin grant did.
- */
-export function adminAssignmentEnd(start: Date, interval: 'monthly' | 'yearly'): Date {
-  return new Date(
-    Date.UTC(
-      start.getUTCFullYear() + (interval === 'yearly' ? 1 : 0),
-      start.getUTCMonth() + (interval === 'yearly' ? 0 : 1),
-      start.getUTCDate(),
-      start.getUTCHours(),
-      start.getUTCMinutes(),
-      start.getUTCSeconds(),
-    ),
-  );
-}
-
 const assignSchema = z.object({
   workspaceId: z.string().uuid(),
   planId: z.string().uuid(),
@@ -743,7 +789,30 @@ const assignSchema = z.object({
   interval: z.enum(['monthly', 'yearly']).default('monthly'),
   /** Only 'active': a Super Admin assignment is a running period. */
   status: z.string().nullish(),
+  /** The mark of the subscription the admin was asked about (subscriptionMark); without it nothing is compared. */
+  seen: z.string().max(300).nullish(),
 });
+
+/**
+ * Whether the workspace's subscription is still the one the admin was asked
+ * about; answers the request (409 SUBSCRIPTION_CHANGED, or 500 when it could
+ * not be read) and returns false when it is not.
+ */
+async function stillAsSeen(res: Response, supabase: SupabaseClient, workspaceId: string, seen: unknown): Promise<boolean> {
+  if (typeof seen !== 'string') return true;
+  const { data, error } = await supabase
+    .from('workspace_subscriptions')
+    .select('plan_id, status, current_period_start, current_period_end, trial_end')
+    .eq('workspace_id', workspaceId)
+    .maybeSingle();
+  if (error) {
+    res.status(500).json({ error: 'Request failed' });
+    return false;
+  }
+  if (subscriptionMark(data) === seen) return true;
+  res.status(409).json({ error: SUBSCRIPTION_CHANGED, message: 'The workspace has another subscription than the one shown' });
+  return false;
+}
 
 /**
  * POST /api/plans/admin/assign — Super Admin puts a workspace on a plan with
@@ -753,8 +822,9 @@ const assignSchema = z.object({
  *      from now to the end) and its plan_change_log row (change
  *      'admin_assign', the admin as actor);
  *   2. billing_account_admin_replaced (afterAdminAssignment): a prepayment of
- *      the replaced period's next period returns to the balance, and a change
- *      the customer had scheduled no longer applies;
+ *      the replaced period's next period returns to the balance, a change the
+ *      customer had scheduled no longer applies, and what is left of the
+ *      replaced period's own AI credit ends (446);
  *   3. billing_account_grant_month: the month's AI credit, at once (it is
  *      idempotent per month, so the hourly job does not grant it again);
  *   4. the entitlement-change funnel.
@@ -780,7 +850,7 @@ plansRouter.post('/admin/assign', async (req, res) => {
   const config = serverConfigOf(req);
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const adminId = (req as Request & { adminUserId?: string }).adminUserId ?? null;
+  const adminId = adminIdOf(req);
 
   const { data: plan, error: planError } = await supabase
     .from('billing_plans')
@@ -789,7 +859,9 @@ plansRouter.post('/admin/assign', async (req, res) => {
     .maybeSingle();
   if (planError) return res.status(500).json({ error: 'Request failed' });
   if (!plan) return res.status(404).json({ error: 'UNKNOWN_PLAN' });
+  if (!(await stillAsSeen(res, supabase, workspaceId, parsed.data.seen))) return;
 
+  const before = await subscriptionForRecord(supabase, workspaceId);
   const { error: writeError } = await supabase.rpc('billing_account_write_subscription', {
     p_workspace_id: workspaceId,
     p_plan_id: planId,
@@ -809,6 +881,15 @@ plansRouter.post('/admin/assign', async (req, res) => {
   // The period was replaced: a prepayment for the old one's next period
   // returns, a change the customer scheduled no longer applies.
   await afterAdminAssignment(config, workspaceId);
+  await recordAdminChange(config, supabase, {
+    actorId: adminId,
+    ip: req.ip,
+    action: 'admin.plan.assigned',
+    entityType: 'workspace_subscription',
+    workspaceId,
+    before,
+    after: await subscriptionForRecord(supabase, workspaceId),
+  });
 
   // The month's AI credit, granted now rather than at the next hourly tick.
   // `p_at` is the period's own start, so a database clock a moment behind
@@ -845,10 +926,12 @@ plansRouter.post('/admin/assign', async (req, res) => {
 
 plansRouter.post('/admin/revoke', async (req, res) => {
   const { url, key } = getConfig(req);
-  const { workspaceId } = req.body;
+  const { workspaceId, seen } = req.body;
   if (!workspaceId) return res.status(400).json({ error: 'Missing workspaceId' });
 
   const supabase = serviceClientFor(url, key);
+  if (!(await stillAsSeen(res, supabase, workspaceId, seen))) return;
+  const before = await subscriptionForRecord(supabase, workspaceId);
 
   // Log revocation
   const { data: oldSub } = await supabase
@@ -870,6 +953,15 @@ plansRouter.post('/admin/revoke', async (req, res) => {
   const { error } = await supabase.from('workspace_subscriptions').delete().eq('workspace_id', workspaceId);
   if (error) return res.status(500).json({ error: 'Request failed' });
   await afterAdminAssignment(serverConfigOf(req), workspaceId);
+  await recordAdminChange(serverConfigOf(req), supabase, {
+    actorId: adminIdOf(req),
+    ip: req.ip,
+    action: 'admin.plan.revoked',
+    entityType: 'workspace_subscription',
+    workspaceId,
+    before,
+    after: null,
+  });
   await handleWorkspaceEntitlementChanged(serverConfigOf(req), {
     workspaceId,
     source: 'admin_revoke',
@@ -880,14 +972,18 @@ plansRouter.post('/admin/revoke', async (req, res) => {
 plansRouter.get('/admin/subscriptions', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { data, error } = await supabase
+  // Every one: the assign form on Super Admin → Plans reads from this list
+  // whether a plan runs that it would replace.
+  const { data, error } = await readRows((from, to) => supabase
     .from('workspace_subscriptions')
     .select('*')
-    .order('created_at', { ascending: false });
+    .order('created_at', { ascending: false })
+    .order('id')
+    .range(from, to));
   if (error) return res.status(500).json({ error: 'Request failed' });
 
   type SubscriptionListRow = { plan_id?: string | null } & Record<string, unknown>;
-  const rows = (data || []) as SubscriptionListRow[];
+  const rows = data as SubscriptionListRow[];
   const planIds = [...new Set(rows.map((sub) => sub.plan_id).filter((id): id is string => !!id))];
   const { data: plans, error: plansError } = planIds.length
     ? await supabase.from('billing_plans').select('id, name, slug').in('id', planIds)
@@ -922,10 +1018,21 @@ plansRouter.get('/admin/overrides/:workspaceId', async (req, res) => {
   res.json({ modules: modules || [], channels: channels || [], limits: limits || [] });
 });
 
+/** PostgreSQL's foreign_key_violation: the workspace named in the body does not exist. */
+const isUnknownWorkspace = (error: { code?: string } | null) => error?.code === '23503';
+
+/** What an `integer` column holds. */
+const pgInteger = z.number().int().min(-2_147_483_648).max(2_147_483_647);
+const overrideFields = { workspaceId: z.string().uuid(), adminNotes: z.string().nullish() };
+const moduleOverrideSchema = z.object({ ...overrideFields, moduleKey: z.string().trim().min(1).max(120), enabled: z.boolean() });
+const channelOverrideSchema = z.object({ ...overrideFields, channelKey: z.string().trim().min(1).max(120), enabled: z.boolean() });
+
 plansRouter.post('/admin/overrides/module', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { workspaceId, moduleKey, enabled, adminNotes } = req.body;
+  const parsed = moduleOverrideSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'workspaceId, moduleKey and enabled are required' });
+  const { workspaceId, moduleKey, enabled, adminNotes } = parsed.data;
 
   const { data, error } = await supabase
     .from('workspace_module_overrides')
@@ -939,6 +1046,7 @@ plansRouter.post('/admin/overrides/module', async (req, res) => {
     .select()
     .single();
 
+  if (isUnknownWorkspace(error)) return res.status(404).json({ error: 'workspace_not_found' });
   if (error) return res.status(500).json({ error: 'Request failed' });
   await handleWorkspaceEntitlementChanged(serverConfigOf(req), {
     workspaceId,
@@ -950,7 +1058,9 @@ plansRouter.post('/admin/overrides/module', async (req, res) => {
 plansRouter.post('/admin/overrides/channel', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { workspaceId, channelKey, enabled, adminNotes } = req.body;
+  const parsed = channelOverrideSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'workspaceId, channelKey and enabled are required' });
+  const { workspaceId, channelKey, enabled, adminNotes } = parsed.data;
 
   const { data, error } = await supabase
     .from('workspace_channel_overrides')
@@ -964,6 +1074,7 @@ plansRouter.post('/admin/overrides/channel', async (req, res) => {
     .select()
     .single();
 
+  if (isUnknownWorkspace(error)) return res.status(404).json({ error: 'workspace_not_found' });
   if (error) return res.status(500).json({ error: 'Request failed' });
   await handleWorkspaceEntitlementChanged(serverConfigOf(req), {
     workspaceId,
@@ -1025,7 +1136,7 @@ plansRouter.post('/admin/overrides/limit', async (req, res) => {
   const supabase = serviceClientFor(url, key);
   const { workspaceId, limitKey, limitValue, adminNotes } = req.body || {};
 
-  if (!workspaceId || !limitKey || typeof limitValue !== 'number' || !Number.isFinite(limitValue) || !Number.isInteger(limitValue)) {
+  if (!z.object(overrideFields).safeParse(req.body).success || !limitKey || !pgInteger.safeParse(limitValue).success) {
     return res.status(400).json({ error: 'workspaceId, limitKey and integer limitValue are required' });
   }
 
@@ -1035,6 +1146,7 @@ plansRouter.post('/admin/overrides/limit', async (req, res) => {
   if (cap.workspaceOverridable === false) {
     return res.status(400).json({ error: `Limit '${limitKey}' is not workspace-overridable` });
   }
+  if (limitKey === AI_CREDIT_LIMIT_KEY && limitValue < 0) return res.status(400).json({ error: AI_CREDIT_NOT_UNLIMITED });
   // -1 means unlimited; otherwise must be >= 0.
   if (limitValue < -1) return res.status(400).json({ error: 'limitValue must be -1 (unlimited) or >= 0' });
 
@@ -1050,6 +1162,7 @@ plansRouter.post('/admin/overrides/limit', async (req, res) => {
     .select()
     .single();
 
+  if (isUnknownWorkspace(error)) return res.status(404).json({ error: 'workspace_not_found' });
   if (error) return res.status(500).json({ error: 'Request failed' });
   await handleWorkspaceEntitlementChanged(serverConfigOf(req), {
     workspaceId,
@@ -1099,15 +1212,32 @@ plansRouter.get('/admin/usage/:workspaceId', async (req, res) => {
   res.json({ usage: data || [] });
 });
 
+/** The counters of a workspace's month (workspace_usage_counters) an admin may correct. */
+const ADJUSTABLE_COUNTERS = [
+  'messages_count', 'ai_requests_count', 'ai_credits_used', 'ai_credits_balance', 'visitors_count',
+  'storage_bytes', 'conversations_count', 'email_sent_count', 'call_minutes_used',
+] as const;
+const usageAdjustSchema = z.object({
+  workspaceId: z.string().uuid(),
+  counter: z.enum(ADJUSTABLE_COUNTERS),
+  value: z.number().int().safe(),
+  // Absent or empty: this month.
+  period: z.string().regex(/^(\d{4}-(0[1-9]|1[0-2]))?$/).nullish(),
+}).refine((b) => b.counter === 'storage_bytes' || pgInteger.safeParse(b.value).success);
+
 plansRouter.post('/admin/usage/adjust', async (req, res) => {
   const { url, key } = getConfig(req);
   const supabase = serviceClientFor(url, key);
-  const { workspaceId, counter, value, period } = req.body;
+  const parsed = usageAdjustSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'workspaceId, a known counter, an integer value and a YYYY-MM period are required' });
+  const { workspaceId, counter, value, period } = parsed.data;
   const currentPeriod = period || new Date().toISOString().slice(0, 7);
 
   // Ensure row exists
-  await supabase.from('workspace_usage_counters')
+  const { error: rowError } = await supabase.from('workspace_usage_counters')
     .upsert({ workspace_id: workspaceId, period: currentPeriod }, { onConflict: 'workspace_id,period' });
+  if (isUnknownWorkspace(rowError)) return res.status(404).json({ error: 'workspace_not_found' });
+  if (rowError) return res.status(500).json({ error: 'Request failed' });
 
   const { error } = await supabase
     .from('workspace_usage_counters')

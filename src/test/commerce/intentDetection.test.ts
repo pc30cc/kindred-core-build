@@ -6,7 +6,7 @@
  * integration model).
  */
 import { describe, it, expect } from 'vitest';
-import { detectCommerceIntent } from '../../../server/services/ai-agent/commerce-tools/intent.js';
+import { detectCommerceIntent, priceLimitsForStore } from '../../../server/services/ai-agent/commerce-tools/intent.js';
 import { buildSearchTerms } from '../../../server/services/commerce/productIndex.js';
 
 describe('commerce intent detection', () => {
@@ -178,6 +178,118 @@ describe('the track-order row’s first message (t2 home, simpleTrackOrderMessag
   // The widget sends exactly these strings; each must reach the order tools.
   it.each(['پیگیری سفارشم', 'Track my order', 'Siparişimi takip et'])('«%s» → order_status', (text) => {
     expect(detectCommerceIntent(text)).toEqual({ kind: 'order_status' });
+  });
+});
+
+describe('which numbers are a price', () => {
+  const limits = (q: string) => {
+    const intent = detectCommerceIntent(q);
+    if (intent.kind !== 'search_products') return { kind: intent.kind };
+    return {
+      ...(intent.filters.minPrice ? { min: Number(intent.filters.minPrice.amountMinor), minUnit: intent.filters.minPrice.currency } : {}),
+      ...(intent.filters.maxPrice ? { max: Number(intent.filters.maxPrice.amountMinor), maxUnit: intent.filters.maxPrice.currency } : {}),
+    };
+  };
+
+  it.each([
+    'قیمت لپ تاپ RTX 4090 چنده؟',
+    'قیمت گوشی مدل 2024 چنده؟',
+    'قیمت محصول کد 10234',
+    'قیمت پاوربانک ۲۰۰۰۰ میلی آمپر چنده؟',
+    'قیمت پاوربانک ۲۰ هزار میلی‌آمپر چنده؟',
+    'قیمت پاوربانک زیر ۲۰۰۰۰ میلی آمپر',
+    'قیمت لامپ ۱۶ میلیون رنگ چنده؟',
+    'price of RTX 4090?',
+    'price of the Sony WH-1000XM5',
+    'price of a 20000mAh power bank',
+    'RTX 4090 fiyatı nedir?',
+    'price of a 4K TV',
+    'iPhone 15 Pro Max 2024 price',
+  ])('a model, a capacity, a year or a code is not: %s', (q) => {
+    expect(limits(q)).toEqual({});
+  });
+
+  it('a capacity does not turn a stock question into a priced search', () => {
+    expect(detectCommerceIntent('پاوربانک ۲۰۰۰۰ میلی آمپر دارید؟').kind).toBe('get_availability');
+  });
+
+  it.each([
+    ['گوشی زیر ۵ میلیون تومان میخوام', { max: 5_000_000, maxUnit: 'IRT' }],
+    ['گوشی زیر ۵۰ میلیون ریال میخوام', { max: 50_000_000, maxUnit: 'IRR' }],
+    ['قیمت گوشی تا ۵۰۰۰۰۰۰', { max: 5_000_000, maxUnit: '' }],
+    ['گوشی تا ۱٬۵۰۰٬۰۰۰ تومان میخوام', { max: 1_500_000, maxUnit: 'IRT' }],
+    ['یه گوشی ۲۰ میلیونی میخوام', { max: 20_000_000, maxUnit: '' }],
+    ['لپ تاپ RTX 4090 کمتر از ۱.۵ میلیارد تومان دارید؟', { max: 1_500_000_000, maxUnit: 'IRT' }],
+    ['زیر ۱۰ میلیون دوربین میخوام', { max: 10_000_000, maxUnit: '' }],
+    ['تا ۵ میلیون ساعت هوشمند میخوام', { max: 5_000_000, maxUnit: '' }],
+    ['گوشی زیر ۱ میلیون و ۵۰۰ هزار ریال میخوام', { max: 1_500_000, maxUnit: 'IRR' }],
+    ['گوشی زیر ۲ میلیارد و ۵۰۰ میلیون ریال میخوام', { max: 2_500_000_000, maxUnit: 'IRR' }],
+    ['گوشی زیر ۲ میلیون و پانصد هزار تومن میخوام', { max: 2_500_000, maxUnit: 'IRT' }],
+    ['گوشی زیر ۲ میلیون و نیم میخوام', { max: 2_500_000, maxUnit: '' }],
+    ['گوشی زیر ۲/۵ میلیون تومان میخوام', { max: 2_500_000, maxUnit: 'IRT' }],
+    ['قیمت گوشی زیر ۱،۵۰۰،۰۰۰ تومان', { max: 1_500_000, maxUnit: 'IRT' }],
+    ['قیمت گوشی زیر ۱/۵۰۰/۰۰۰ تومان', { max: 1_500_000, maxUnit: 'IRT' }],
+    ['قیمت آیفون ۱۳ تا ۲۰ میلیون', { max: 20_000_000, maxUnit: '' }],
+    ['1.500,00 TL altında telefon fiyatı', { max: 1500, maxUnit: 'TRY' }],
+    ['phones under $500 price', { max: 500, maxUnit: 'USD' }],
+    ['phone price up to 1,500 dollars', { max: 1500, maxUnit: 'USD' }],
+    ['5000 TL altında telefon fiyatı', { max: 5000, maxUnit: 'TRY' }],
+    ["5000 TL'ye kadar telefon fiyatı", { max: 5000, maxUnit: 'TRY' }],
+    ['en fazla 5.000 TL telefon arıyorum', { max: 5000, maxUnit: 'TRY' }],
+  ])('a ceiling: %s', (q, expected) => {
+    expect(limits(q)).toEqual(expected);
+  });
+
+  it.each([
+    ['گوشی بالای ۲۰ میلیون دارید؟', { min: 20_000_000, minUnit: '' }],
+    ['گوشی بیشتر از ۲۰ میلیون تومان میخوام', { min: 20_000_000, minUnit: 'IRT' }],
+    ['قیمت گوشی از ۲۰ میلیون به بالا', { min: 20_000_000, minUnit: '' }],
+    ['phones over 1000 dollars price', { min: 1000, minUnit: 'USD' }],
+    ['5000 TL üzeri telefon fiyatı', { min: 5000, minUnit: 'TRY' }],
+  ])('a floor is a floor, never a ceiling: %s', (q, expected) => {
+    expect(limits(q)).toEqual(expected);
+  });
+
+  it.each([
+    ['گوشی بین ۵ تا ۱۰ میلیون تومان میخوام', { min: 5_000_000, minUnit: 'IRT', max: 10_000_000, maxUnit: 'IRT' }],
+    ['گوشی از ۵۰۰ هزار تا ۲ میلیون میخوام', { min: 500_000, minUnit: '', max: 2_000_000, maxUnit: '' }],
+    ['ürün fiyatı 500 TL ile 1000 TL arası', { min: 500, minUnit: 'TRY', max: 1000, maxUnit: 'TRY' }],
+    ['shoes price $50-$100', { min: 50, minUnit: 'USD', max: 100, maxUnit: 'USD' }],
+    ['price of phones between 500 and 1000 dollars', { min: 500, minUnit: 'USD', max: 1000, maxUnit: 'USD' }],
+  ])('a range: %s', (q, expected) => {
+    expect(limits(q)).toEqual(expected);
+  });
+});
+
+describe('a stated limit in the store’s own currency', () => {
+  const max = (amountMinor: string, currency: string, text = 'گوشی') => ({ text, maxPrice: { amountMinor, currency } });
+
+  it('Toman and Rial convert into each other', () => {
+    expect(priceLimitsForStore(max('5000000', 'IRT'), 'IRR').maxPrice).toEqual({ amountMinor: '50000000', currency: 'IRR' });
+    expect(priceLimitsForStore(max('50000000', 'IRR'), 'IRT').maxPrice).toEqual({ amountMinor: '5000000', currency: 'IRT' });
+    expect(priceLimitsForStore(max('5000000', 'IRT'), 'IRT').maxPrice).toEqual({ amountMinor: '5000000', currency: 'IRT' });
+  });
+
+  it('a Persian amount with no unit is Toman in an Iranian store, the store’s unit elsewhere', () => {
+    expect(priceLimitsForStore(max('5000000', ''), 'IRR').maxPrice?.amountMinor).toBe('50000000');
+    expect(priceLimitsForStore(max('5000', ''), 'USD').maxPrice?.amountMinor).toBe('5000');
+    expect(priceLimitsForStore(max('5000', '', 'phone'), 'IRR').maxPrice?.amountMinor).toBe('5000');
+  });
+
+  it('a limit in an unrelated currency filters nothing', () => {
+    expect(priceLimitsForStore(max('5000000', 'IRT'), 'USD')).toEqual({});
+    expect(priceLimitsForStore(max('500', 'USD', 'phone'), 'IRT')).toEqual({});
+  });
+
+  it('while the store’s currency is not known, nothing is filtered', () => {
+    expect(priceLimitsForStore(max('5000000', 'IRT'), null)).toEqual({});
+    expect(priceLimitsForStore(max('5000000', ''), '')).toEqual({});
+  });
+
+  it('a currency this list does not know converts nothing, and a Toman or Rial store by another code does', () => {
+    expect(priceLimitsForStore(max('50', 'USD', 'shoes'), 'SEK')).toEqual({});
+    expect(priceLimitsForStore(max('5000000', 'IRT'), 'RLS').maxPrice?.amountMinor).toBe('50000000');
+    expect(priceLimitsForStore(max('50000000', 'IRR'), 'TOM').maxPrice?.amountMinor).toBe('5000000');
   });
 });
 

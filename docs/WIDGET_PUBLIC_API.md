@@ -29,14 +29,14 @@ contract changes.
 | Command | Args | Description |
 |---|---|---|
 | `open` | — | Opens the chat panel. |
-| `close` | — | Closes the chat panel. |
+| `close` | — | Closes the chat panel. While the chat is still loading for an `open`, that open is taken back. |
 | `toggle` | — | Toggles the chat panel open/closed. |
 | `setUnread` | `count: number` | Sets the launcher's unread badge count directly. Normally server-driven — only call this if you're deliberately overriding it. |
 | `show` | — | Shows the launcher bubble (if previously hidden with `hide`). |
-| `hide` | — | Closes the panel (if open) and hides the launcher bubble entirely. |
+| `hide` | — | Closes the panel (as `close`) and hides the launcher bubble entirely, with its text card; Smart Engagement's proactive messages wait until `show`. |
 | `getState` | `callback: (state) => void` | Reads current widget state — see below. |
 | `isOpen` | `callback: (state) => void` | Same callback/payload as `getState` — a shorter name for when you only care about `open`. |
-| `identify` | `{ name?, email?, phone? }` | Remembers visitor contact details and includes them on the visitor's next sent message, via the same `visitor_name`/`visitor_email`/`visitor_phone` fields the pre-chat form already sends, and fills the pre-chat form's empty fields with them. A value that is not usable (an email that is not one, a phone over 30 characters) is left out, never a reason to refuse the visitor's message. Does not create a conversation or send anything by itself. |
+| `identify` | `{ name?, email?, phone? }` | Remembers visitor contact details and includes them on the visitor's next sent message, via the same `visitor_name`/`visitor_email`/`visitor_phone` fields the pre-chat form already sends, and fills the pre-chat form's empty fields with them. They fill what the visitor's contact is missing, for a returning visitor too, and never replace what it already has or bring back what the team removed from it. A value that is not usable (an email that is not one, a phone over 30 characters) is left out, never a reason to refuse the visitor's message. Does not create a conversation or send anything by itself. |
 | `consent` | `granted: boolean` | The visitor's answer to your consent banner for the widget's tracking (see [Privacy and consent](#privacy-and-consent)). `true` (or `'granted'`) starts it; anything else holds it, or stops it when it is running. Not stored by the widget: push it on every page load (it may be queued before the loader runs). Chat works either way. |
 
 ### Querying state: `getState` / `isOpen`
@@ -108,7 +108,7 @@ is not tracking: it works whatever the visitor answered.
   (they run on those counters and pages). `['consent', false]` holds
   tracking even where the workspace does not ask for consent, and stops it
   on the page where it is running (the visitor leaves the live visitors
-  list).
+  list; `['consent', true]` brings them back).
 - **Global Privacy Control.** A browser that sends GPC
   (`navigator.globalPrivacyControl`, the `Sec-GPC: 1` header) is treated as
   "waiting for consent" whatever the workspace's setting: only an explicit
@@ -139,7 +139,7 @@ command: register anytime, even before the loader has run.
 | Event | Payload | Fires when |
 |---|---|---|
 | `onReady` | — | The widget's command API has finished bootstrapping and is accepting commands. Registering `onReady` **after** the widget is already ready still fires immediately (it does not require having been queued in time). |
-| `onOpen` | — | The chat panel transitions from closed to open. |
+| `onOpen` | — | The chat panel transitions from closed to open, also when the widget opens itself (an operator's first message to a visitor who has not written). |
 | `onClose` | — | The chat panel transitions from open to closed. |
 | `onMessage` | `{ text: string, senderType: string }` | A new inbound message (from an operator, the AI agent or the system — a join, the queue notice — never the visitor's own message) arrives while the panel is closed, on another tab, or the message isn't otherwise already visible. `text` is what the visitor reads: a system row's sentence in the widget's language, empty for a kind the widget cannot write. The payload is intentionally minimal — no message id, no conversation id, no attachment data — to avoid leaking anything beyond what a host page legitimately needs (e.g. driving its own notification UI). |
 | `onUnreadChange` | `count: number` | The server-authoritative unread count changes (including going back to 0). |

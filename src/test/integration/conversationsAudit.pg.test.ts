@@ -468,7 +468,7 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     expect(await deliveries()).toEqual(calls.map((text) => ({ job_type: 'instagram_outbound_media', status: 'pending', text, files: 1 })));
   });
 
-  it('F8 a file alone that is gone or another message\'s is not called sent, and a message keeps its file', async () => {
+  it('F8 a file alone that is gone or another message\'s is refused, and a message keeps its file', async () => {
     const { send, deliveries, upload } = await messenger('x', '704');
     const used = await upload();
     await send({ body: 'Your invoice', attachment_id: used });
@@ -477,9 +477,11 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
     await q(`UPDATE public.conversation_attachments SET status = 'attached' WHERE id = $1`, [colleagues]);
     for (const file of [randomUUID(), used, colleagues]) {
       const body = { attachment_id: file, client_message_id: `alone-${file}` };
-      const failed = { delivery: { accepted: false }, message: { metadata: { channel_delivery: 'failed', channel_delivery_error: 'attachment_fetch_failed' } } };
-      expect((await send(body)).body).toMatchObject(failed);
-      expect((await send(body)).body).toMatchObject({ duplicate: true, ...failed });
+      // A file alone is nothing without it: refused before anything is written, and the message box keeps it.
+      for (const res of [await send(body), await send(body)]) {
+        expect([res.status, res.body.code]).toEqual([409, 'attachment_unavailable']);
+      }
+      expect(await q(`SELECT id FROM public.conversation_messages WHERE metadata->>'client_message_id' = $1`, [body.client_message_id])).toEqual([]);
     }
     expect(await deliveries()).toHaveLength(1);
 
@@ -521,12 +523,13 @@ suite('the operator conversations API, rows past DATABASE_MAX_ROWS (audit 2026-1
       expect(reserved.status, JSON.stringify(reserved.body)).toBe(200);
       return reserved.body.file_name as string;
     };
-    expect(await named('فاکتور.pdf')).toBe('file.pdf');
-    expect(await named('قرارداد 12.pdf')).toBe('12.pdf');
-    expect(await named('Invoice 2026 (final).pdf')).toBe('Invoice_2026_final.pdf');
-    expect(await named('عکس', 'image/jpeg')).toBe('file.jpg');
+    // The name people see is the one they gave (attachmentFileName.ts); only the storage key is ASCII.
+    expect(await named('فاکتور.pdf')).toBe('فاکتور.pdf');
+    expect(await named('قرارداد 12.pdf')).toBe('قرارداد 12.pdf');
+    expect(await named('Invoice 2026 (final).pdf')).toBe('Invoice 2026 (final).pdf');
+    expect(await named('عکس', 'image/jpeg')).toBe('عکس.jpg');
     expect(await named('scan', 'image/png')).toBe('scan.png');
-    expect(await named(`${'long '.repeat(40)}.pdf`)).toMatch(/^[\w.-]{1,80}\.pdf$/);
+    expect(await named(`${'long '.repeat(40)}.pdf`)).toMatch(/^[\w .-]{1,76}\.pdf$/);
     expect(await named('../../etc/passwd')).toBe('etc_passwd.pdf');
   });
 });

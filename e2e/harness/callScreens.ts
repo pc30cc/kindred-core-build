@@ -43,7 +43,7 @@ import path from 'node:path';
 import {
   ACCENT_PRESETS, BRAND_INFO, CALL_ID, DESKTOP_VIEWPORT, LIGHT_ACCENT, MEDIA, PANEL_PAD, PANEL_PROBES, PHONE_PROBES,
   PHONE_VIEWPORT, PIXEL_KINDS, SAFE_AREA, SHOT_OFFSET, SITE_ORIGIN, TIER_A, WIDGET_ORIGIN, WORKSPACE_ID,
-  baseBootstrap, callStates, frozenNow, mergeJson,
+  baseBootstrap, callStates, frozenNow, mergeJson, resumedCallStorage,
   type Brand, type CallState, type FieldStep, type JsonObject, type Radius,
 } from './callScreensFixture';
 import { NAME_SHIM, ReferenceRenderer, resolveCallChromium, seekAnimations, type Box, type FeedFrames, type RefShot } from './callReference';
@@ -236,6 +236,9 @@ export class LiveRenderer {
         prelude.push(`${WIDGET_ORIGIN}/call-widget/presentation-default-panel.js`);
       }
       await page.route('**/*', (route) => this.serve(route, state, boot, ref, result, prelude));
+      await page.addInitScript((own) => {
+        for (const [k, v] of Object.entries(own)) sessionStorage.setItem(k, v);
+      }, resumedCallStorage(boot));
       await page.goto(`${SITE_ORIGIN}/`);
       await page.waitForFunction(() => {
         const w = window as unknown as { CallCenterWidget?: { root?: unknown } };

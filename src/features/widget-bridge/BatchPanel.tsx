@@ -4,6 +4,7 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 import { useAuth } from '@/features/auth/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { randomUuid } from '@/lib/uuid';
 import { bridgeRequest } from './api';
 import { bridgeProviders, type BridgeBatchDraft, type BridgeProvider, type BridgeBatch, type BridgeBatchItem } from '../../../shared/widgetBridge';
 import { bridgeProviderLabel } from './providerLabel';
@@ -31,7 +32,7 @@ export function BatchPanel({ workspaceId, enabled, followup }: { workspaceId: st
     getNextPageParam: last => last.hasMore && last.items.length ? last.items[last.items.length - 1].position : undefined, refetchInterval: 5000 });
   const invalidate = () => { void qc.invalidateQueries({ queryKey }); void qc.invalidateQueries({ queryKey: ['widget-bridge-contacts'] }); };
   const start = useMutation({ mutationFn: () => {
-    requestId.current ||= crypto.randomUUID();
+    requestId.current ||= randomUuid();
     return bridgeRequest<{ batch: { id: string } }>(workspaceId, '/batches', 'POST', { urls, body, ...(provider === 'auto' ? {} : { provider }), ...(auto ? { auto } : {}), clientBatchId: requestId.current });
   }, onSuccess: result => { setSelected(result.batch.id); setSites(''); requestId.current = null; invalidate(); } });
   const stop = useMutation({ mutationFn: (id: string) => bridgeRequest(workspaceId, `/batches/${id}`, 'DELETE'), onSuccess: invalidate });

@@ -31,6 +31,7 @@
  *   user:<user>               widget snapshots whose team contains that user
  *   platform                  platform-wide singletons (settings, branding…)
  *   ipblock                   the IP blocklist
+ *   blocked                   the accounts the platform has blocked
  *   all                       everything, every handler
  *
  * Rules:

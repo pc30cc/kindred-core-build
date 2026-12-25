@@ -1,6 +1,6 @@
 import type { BillingProviderHandler, BillingProviderConfig, CheckoutRequest, CheckoutResult, WebhookEvent } from '../types.js';
 import { majorToMinor, minorToMajorString, normalizeCurrencyCode, requireSupportedCurrency } from './minorAmount.js';
-import { isSettingOn, missingSettings, providerFetch, settingText } from './providerHttp.js';
+import { checkoutTitle, isSettingOn, missingSettings, providerFetch, readProviderJson, settingText } from './providerHttp.js';
 import crypto from 'crypto';
 
 // ── Local, iyzico-scoped JSON readers (Create + testConnection only) ──
@@ -128,7 +128,7 @@ export const iyzicoProvider: BillingProviderHandler = {
       billingAddress: { contactName: 'User', city: 'Istanbul', country: 'Turkey', address: 'Istanbul' },
       basketItems: [{
         id: req.planId,
-        name: `Plan ${req.planId}`,
+        name: checkoutTitle(req),
         category1: 'Subscription',
         itemType: 'VIRTUAL',
         price: amount,
@@ -140,7 +140,7 @@ export const iyzicoProvider: BillingProviderHandler = {
       headers: iyzicoAuth(config, '/payment/iyzipos/checkoutform/initialize/auth/ecom', body),
       body,
     });
-    const data = await res.json();
+    const data = await readProviderJson('iyzico', res, 'create checkout');
     if (readIyzicoStatus(data) !== 'success') throw new Error(readIyzicoErrorMessage(data) || 'iyzico checkout failed');
     const paymentUrl = readIyzicoCheckoutUrl(data);
     const token = readIyzicoToken(data);
@@ -178,7 +178,7 @@ export const iyzicoProvider: BillingProviderHandler = {
       headers: iyzicoAuth(config, '/payment/refund', body),
       body,
     });
-    const data = await res.json();
+    const data = await readProviderJson('iyzico', res, 'refund payment');
     return { success: readIyzicoStatus(data) === 'success', refundId: readIyzicoRefundTransactionId(data) };
   },
 
@@ -195,7 +195,7 @@ export const iyzicoProvider: BillingProviderHandler = {
         headers: iyzicoAuth(config, path, body),
         body,
       });
-      const data = await res.json();
+      const data = await readProviderJson('iyzico', res, 'test connection');
       if (readIyzicoStatus(data) === 'success') return { success: true, latencyMs: Date.now() - start };
       const code = readIyzicoErrorCode(data);
       return {

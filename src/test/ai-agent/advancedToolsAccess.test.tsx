@@ -115,6 +115,13 @@ describe('useAiAdvancedToolsAccess', () => {
     expect(access()).toBe('denied');
   });
 
+  it('a role read before stays when a refresh of it fails', () => {
+    state.role = { data: 'owner', isLoading: false, isError: true };
+    expect(access()).toBe('allowed');
+    state.role = { data: 'agent', isLoading: false, isError: true };
+    expect(access()).toBe('denied');
+  });
+
   it('while the plan, the role or the admin check loads: loading, never allowed', () => {
     state.plan = { snapshot: null, failed: false };
     expect(access()).toBe('loading');

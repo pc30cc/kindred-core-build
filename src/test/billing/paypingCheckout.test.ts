@@ -17,6 +17,7 @@ const req: CheckoutRequest = {
   interval: 'monthly',
   currency: 'IRR',
   callbackUrl: 'https://api.test.localhost/api/billing/account-return?payment=p1&provider=payping',
+  description: 'Brand: Plan renewal',
   customerEmail: 'buyer@test.localhost',
   customerName: 'Test Buyer',
   intentId: 'pay-1',
@@ -50,7 +51,7 @@ describe('payping createCheckoutSession (v3)', () => {
       returnUrl: req.callbackUrl,
       payerIdentity: 'buyer@test.localhost',
       payerName: 'Test Buyer',
-      description: 'Plan plan-pro',
+      description: 'Brand: Plan renewal',
       clientRefId: 'pay-1',
     });
   });
@@ -112,7 +113,16 @@ describe('payping verifyPayment (v3)', () => {
     }
   });
 
-  it('ends a payment PayPing refuses (4xx)', async () => {
+  it('keeps the payment pending when PayPing refuses the call, not the payment (token, timeout, rate limit)', async () => {
+    for (const status of [401, 403, 408, 429]) {
+      mockFetch(status, { title: 'Unauthorized' });
+      expect(await paypingProvider.verifyPayment!(config, verifyParams), String(status)).toEqual({ verified: false, providerRef: 'pc-123', status: 'pending' });
+    }
+  });
+
+  it('ends a payment PayPing refuses (any other 4xx)', async () => {
+    mockFetch(404, {});
+    expect((await paypingProvider.verifyPayment!(config, verifyParams)).status).toBe('failed');
     mockFetch(400, { metaData: { code: 15 } });
     expect(await paypingProvider.verifyPayment!(config, verifyParams)).toEqual({ verified: false, providerRef: 'pc-123', status: 'failed' });
   });

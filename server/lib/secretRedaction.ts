@@ -14,7 +14,7 @@
  * strings that carry a password (`database_url`, `connection_string`) and
  * Telegram's `api_hash`.
  */
-const SECRET_FIELD = /pass(word|wd)?|secret|token|credential|private|merchant|service_account|apikey|api_hash|database_url|connection_string|.+_key(_|$)/i;
+const SECRET_FIELD = /pass(word|wd)?|secret|token|credential|private|merchant|service_account|apikey|api_hash|database_url|connection_string|._key(_|$)/i;
 
 /**
  * Names the pattern above catches that are not credentials, in the provider
@@ -33,7 +33,7 @@ const NOT_SECRET_FIELD = /^(max_tokens|token_ttl_seconds|site_key|search_key|sup
  */
 const URL_WITH_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^/?#\s@:]*:[^/?#\s@]+@/i;
 
-function isSecretField(field: string, value: unknown): boolean {
+export function isSecretField(field: string, value: unknown): boolean {
   if (typeof value === 'string' && URL_WITH_PASSWORD.test(value.trim())) return true;
   return SECRET_FIELD.test(field) && !NOT_SECRET_FIELD.test(field);
 }

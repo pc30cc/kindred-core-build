@@ -34,6 +34,14 @@
  * storage scope is done+verified — enforced structurally by the state
  * machine order above, not by a best-effort ordering guess.
  *
+ * A person who deletes their OWN account (DELETE /api/account) starts at
+ * purging_user: delete_own_account (317c) writes the job, with requested_by =
+ * user_id, in the transaction that deletes their rows. They own no workspace
+ * and no row is left, so the job removes their files and the CDN's copies.
+ * Nobody waits for it or looks at it, so a storage that is down only delays it
+ * (tryOwnFilesLater); what lies outside the storage does not wait for it
+ * (removeElsewhere).
+ *
  * Claiming, fencing, heartbeat, tickRunning, retry/backoff and
  * multi-worker safety mirror workspaceDeletion/worker.ts exactly — see
  * that module's doc comment for the full rationale, unchanged here.
@@ -42,14 +50,15 @@ import { randomUUID } from 'node:crypto';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { userStorageScopes, userScopePrefix } from '../storage/userScopes.js';
-import { runScopeCleanupTick, type ScopeCleanupState } from '../storage/scopeCleanupEngine.js';
+import { runScopeCleanupTick, type ScopeCleanupState, type ScopeProgress } from '../storage/scopeCleanupEngine.js';
 import { hasActiveOwnerWriteLeases } from '../storage/writerLease.js';
 import type { UserDeletionJobRow } from './types.js';
 import { IdleBackoff } from '../jobs/idleBackoff.js';
 import { reviveFailedWorkspaceDeletion } from '../workspaceDeletion/revive.js';
 import { resolveOwnerCdn, purgeOwnerFromCdn, logOwnerCdnPurge } from '../cdn/ownerPurge.js';
 import { supabaseServicesClient } from '../../db/index.js';
-import { publishCacheInvalidation } from '../../lib/cacheBus.js';
+import { takeMemberOutOfCalls } from '../calls/memberCalls.js';
+import { announceAccountDeleted } from './ownAccount.js';
 
 const POLL_INTERVAL_MS = 5_000;
 /** Ceiling for the idle backoff — see the start function below. */
@@ -60,6 +69,10 @@ const MAX_DELETE_ATTEMPTS_PER_KEY = 3;
 const MAX_JOB_ATTEMPTS = 5;
 const BASE_BACKOFF_MS = 5_000;
 const MAX_BACKOFF_MS = 30 * 60_000;
+/** A job that only waits is not claimed again for this long, so the others get their turn. */
+const WAIT_MS = 30_000;
+/** How long the files of a person who deleted their own account are tried again, every MAX_BACKOFF_MS. */
+const OWN_FILES_TRY_MS = 7 * 24 * 60 * 60_000;
 
 const WORKER_ID = `userdel-${randomUUID()}`;
 
@@ -132,6 +145,69 @@ async function releaseLease(config: ServerConfig, job: UserDeletionJobRow, extra
   await persistFenced(config, job.id, job.lease_token!, { ...extra, locked_by: null, lease_expires_at: null });
 }
 
+/** Puts a waiting job down: no attempt counted, claimable again in WAIT_MS. */
+async function releaseWaiting(config: ServerConfig, job: UserDeletionJobRow): Promise<void> {
+  await releaseLease(config, job, { next_retry_at: new Date(Date.now() + WAIT_MS).toISOString() });
+}
+
+/** A storage scope the walker left with files possibly still in it. */
+const givenUp = (scope: ScopeProgress) => scope.status === 'skipped_unreachable' || scope.status === 'failed';
+
+/**
+ * What is left of an account outside the database and the storage. Best
+ * effort and repeatable: never throws.
+ */
+async function removeElsewhere(config: ServerConfig, userId: string): Promise<void> {
+  // The CDN's cached copies of the user's own objects (users/<id>/, the
+  // avatar). Owned workspaces purged theirs when their own deletion jobs
+  // completed.
+  logOwnerCdnPurge(`user ${userId}`, await purgeOwnerFromCdn(await resolveOwnerCdn(config), userScopePrefix(userId)));
+
+  // Legacy Supabase Auth row. Identity lives in profiles/user_credentials
+  // (just purged), but accounts created before that migration still have
+  // an auth.users row carrying their email. Best effort: a stack without
+  // GoTrue — plain PostgreSQL, or Supabase reached only through DATABASE_URL
+  // with no SUPABASE_URL — has nothing to delete here. Making the client is
+  // inside the try too: it throws for a SUPABASE_URL that is not an address.
+  try {
+    const authAdmin = supabaseServicesClient();
+    if (!authAdmin) return;
+    const { error: authError } = await authAdmin.auth.admin.deleteUser(userId);
+    if (authError && !/not.?found/i.test(authError.message)) {
+      console.warn('[user deletion] legacy auth user delete failed for', userId, authError.message);
+    }
+  } catch (err) {
+    console.warn('[user deletion] legacy auth user delete failed for', userId, errMessage(err));
+  }
+}
+
+/**
+ * A person's own deletion left the job nothing but their files: no status is
+ * waited for and no screen shows it. So a storage that is down, or refuses us
+ * for a while, is asked again every half hour for a week, each time as if for
+ * the first time; after that the job is `failed`, with a line in the log.
+ * The CDN's copies and the old sign-in row go the first time already, and once
+ * more when the job ends.
+ */
+async function tryOwnFilesLater(config: ServerConfig, job: UserDeletionJobRow, state: ScopeCleanupState, message: string): Promise<void> {
+  const over = Date.now() - Date.parse(job.requested_at) > OWN_FILES_TRY_MS;
+  if (over || !job.error_message) await removeElsewhere(config, job.user_id);
+  if (over) {
+    console.error(`[user deletion] job ${job.id}: files of a deleted account are left in the storage: ${message}`);
+    await releaseLease(config, job, { status: 'failed', storage_scopes: state, error_message: message });
+    return;
+  }
+  const again = Object.fromEntries(Object.entries(state).filter(([, scope]) => !givenUp(scope)));
+  await releaseLease(config, job, {
+    storage_scopes: again, error_message: message, next_retry_at: new Date(Date.now() + MAX_BACKOFF_MS).toISOString(),
+  });
+}
+
+/** Who the job acts for: the admin who retried it, when one did (the first may be gone by now). */
+function actorOf(job: UserDeletionJobRow): string {
+  return job.retried_by ?? job.requested_by;
+}
+
 async function collectWorkspaces(config: ServerConfig, job: UserDeletionJobRow): Promise<void> {
   const sb = getServiceClient(config);
   const { data: owned, error } = await sb.from('workspaces').select('id').eq('owner_id', job.user_id);
@@ -144,7 +220,7 @@ async function collectWorkspaces(config: ServerConfig, job: UserDeletionJobRow):
   for (const workspaceId of workspaceIds) {
     const { data, error: enqueueError } = await sb.rpc('enqueue_workspace_deletion', {
       _workspace_id: workspaceId,
-      _actor_user_id: job.requested_by,
+      _actor_user_id: actorOf(job),
     });
     if (enqueueError) {
       await retryOrFail(config, job, `failed to enqueue deletion for workspace ${workspaceId}: ${enqueueError.message}`);
@@ -164,7 +240,7 @@ async function collectWorkspaces(config: ServerConfig, job: UserDeletionJobRow):
     // failed job (resumes from its saved scope progress) instead of failing
     // the whole account deletion on it forever.
     if (data?.error === 'workspace_stuck_no_active_job') {
-      const revived = await reviveFailedWorkspaceDeletion(config, workspaceId, job.requested_by);
+      const revived = await reviveFailedWorkspaceDeletion(config, workspaceId, actorOf(job));
       if (revived.ok) continue;
       await retryOrFail(config, job, `workspace ${workspaceId} is stuck deleting and its failed job could not be retried: ${revived.error}`);
       return;
@@ -246,7 +322,7 @@ async function checkWorkspaceDeletionsComplete(config: ServerConfig, job: UserDe
   // Still legitimately in flight — not a failure, just not ready yet.
   // Release the lease without bumping attempt_count so this never counts
   // toward MAX_JOB_ATTEMPTS; the next poll (by any worker) re-checks.
-  await releaseLease(config, job);
+  await releaseWaiting(config, job);
 }
 
 /**
@@ -263,20 +339,27 @@ async function checkWorkspaceDeletionsComplete(config: ServerConfig, job: UserDe
  */
 async function purgeUser(config: ServerConfig, job: UserDeletionJobRow): Promise<void> {
   if (await hasActiveOwnerWriteLeases(config, 'user', job.user_id)) {
-    await releaseLease(config, job);
+    await releaseWaiting(config, job);
     return;
   }
 
   const sb = getServiceClient(config);
   const state: ScopeCleanupState = { ...(job.storage_scopes ?? {}) };
   const leaseToken = job.lease_token!;
+  // Asked for by the person themselves: delete_own_account (317c) deleted
+  // their rows in the transaction that wrote this job. Only their files were
+  // left to it.
+  const ownDeletion = job.requested_by === job.user_id;
+  const filesFailed = (message: string) => (ownDeletion
+    ? tryOwnFilesLater(config, job, state, message)
+    : retryOrFail(config, job, message, { storage_scopes: state }));
   // Same as workspace deletion: the pool's enabled vendors are physical
   // scopes, and a failed pool read must retry rather than silently skip them.
   let scopes;
   try {
     scopes = await userStorageScopes(config, job.user_id);
   } catch (err) {
-    await retryOrFail(config, job, `storage scope resolution failed: ${err instanceof Error ? err.message : String(err)}`, { storage_scopes: state });
+    await filesFailed(`storage scope resolution failed: ${errMessage(err)}`);
     return;
   }
 
@@ -291,12 +374,17 @@ async function purgeUser(config: ServerConfig, job: UserDeletionJobRow): Promise
   });
 
   if (outcome.kind === 'error') {
-    await retryOrFail(config, job, outcome.message, { storage_scopes: state });
+    await filesFailed(outcome.message);
     return;
   }
   if (outcome.kind === 'progress') {
     await persistFenced(config, job.id, leaseToken, { storage_scopes: state, locked_by: null, lease_expires_at: null });
     return; // re-claimed next tick — one unit of work per tick, same rationale as workspaceDeletion/worker.ts
+  }
+  const left = Object.entries(state).filter(([, scope]) => givenUp(scope));
+  if (ownDeletion && left.length > 0) {
+    await filesFailed(`storage unreachable: ${left.map(([name, scope]) => `${name} (${scope.error ?? 'no answer'})`).join(', ')}`);
+    return;
   }
   // 'advance' — every user storage scope is settled (done+verified, or
   // skipped_not_configured). Persist that and fall through to the DB
@@ -316,46 +404,33 @@ async function purgeUser(config: ServerConfig, job: UserDeletionJobRow): Promise
   // attempt_count (same as the top-of-function check) so a later tick
   // re-verifies rather than purging.
   if (await hasActiveOwnerWriteLeases(config, 'user', job.user_id)) {
-    await releaseLease(config, job);
+    await releaseWaiting(config, job);
     return;
   }
 
-  const { data, error } = await sb.rpc('admin_delete_user', {
-    _actor_user_id: job.requested_by,
-    _user_id: job.user_id,
-  });
+  // The live calls name the account while it exists (ownAccount.ts does the
+  // same). Best effort, never throws.
+  if (!ownDeletion) await takeMemberOutOfCalls(config, job.user_id, null);
+  const { data, error } = ownDeletion
+    ? { data: null, error: null }
+    : await sb.rpc('admin_delete_user', {
+      _actor_user_id: actorOf(job),
+      _user_id: job.user_id,
+    });
   if (error) {
-    const { data: stillExists } = await sb.from('profiles').select('id').eq('id', job.user_id).maybeSingle();
-    if (stillExists) {
+    // Only a read that worked and found no profile says the purge is done.
+    const { data: stillExists, error: readError } = await sb.from('profiles').select('id').eq('id', job.user_id).maybeSingle();
+    if (stillExists || readError) {
       await retryOrFail(config, job, `admin_delete_user failed: ${error.message}`);
       return;
     }
   }
 
-  // Their name and avatar leave every widget team stack now, on every process.
-  publishCacheInvalidation([`user:${job.user_id}`]);
+  // Their name and avatar leave every widget team stack now, and their open
+  // chats are routed again (a person's own deletion did both itself).
+  announceAccountDeleted(config, job.user_id, data);
 
-  // The user's own objects (users/<id>/, the avatar) are gone from storage;
-  // evict the CDN's cached copies too. Owned workspaces purged theirs when
-  // their own deletion jobs completed.
-  logOwnerCdnPurge(`user ${job.user_id}`, await purgeOwnerFromCdn(await resolveOwnerCdn(config), userScopePrefix(job.user_id)));
-
-  // Legacy Supabase Auth row. Identity lives in profiles/user_credentials
-  // (just purged), but accounts created before that migration still have
-  // an auth.users row carrying their email. Best effort: a stack without
-  // GoTrue — plain PostgreSQL, or Supabase reached only through DATABASE_URL
-  // with no SUPABASE_URL — has nothing to delete here.
-  const authAdmin = supabaseServicesClient();
-  if (authAdmin) {
-    try {
-      const { error: authError } = await authAdmin.auth.admin.deleteUser(job.user_id);
-      if (authError && !/not.?found/i.test(authError.message)) {
-        console.warn('[user deletion] legacy auth user delete failed for', job.user_id, authError.message);
-      }
-    } catch (err) {
-      console.warn('[user deletion] legacy auth user delete failed for', job.user_id, errMessage(err));
-    }
-  }
+  await removeElsewhere(config, job.user_id);
 
   const now = new Date().toISOString();
   try {

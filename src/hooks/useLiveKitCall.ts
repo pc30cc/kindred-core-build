@@ -15,11 +15,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DisconnectReason,
   Room,
   RoomEvent,
   Track,
   VideoPresets,
-  createLocalVideoTrack,
   type VideoPreset,
   type RemoteParticipant,
   type RemoteTrack,
@@ -28,9 +28,11 @@ import {
   type LocalVideoTrack,
   type RemoteAudioTrack,
   type RemoteVideoTrack,
+  type VideoCaptureOptions,
 } from 'livekit-client';
-import { computeCanSwitchCamera, enumerateCameras, type CameraDevice } from '@/features/calls/cameraFacing';
-import { callRoomOptions, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
+import { computeCanSwitchCamera, enumerateCameras, type CameraDevice, type CameraFacing } from '@/features/calls/cameraFacing';
+import { callRoomOptions, leaveWithPage, precaptureLocalMedia, publishPrecaptured } from '@/lib/livekit-tuning';
+import { remoteDevices, type RemoteDevices } from '@/features/calls/remoteDevices';
 
 /**
  * Client-side defensive re-normalization of the LiveKit ws_url.
@@ -87,6 +89,30 @@ function presetForQuality(q: CallVideoQuality): VideoPreset {
   }
 }
 
+/** The camera track this participant has published, muted or not. */
+function publishedCamera(room: Room): LocalVideoTrack | null {
+  return (room.localParticipant.getTrackPublication(Track.Source.Camera)?.track as LocalVideoTrack | undefined) ?? null;
+}
+
+/**
+ * Opens the published camera again, with new options or (none) as it was.
+ * Everything that changes the camera mid-call goes through here:
+ * setCameraEnabled(true, options) only unmutes a camera that is already
+ * published and never reads the options. A camera turned off meanwhile is
+ * closed again.
+ */
+async function reopenCamera(camera: LocalVideoTrack, options?: VideoCaptureOptions): Promise<void> {
+  await camera.restartTrack(options);
+  if (camera.isMuted) camera.mediaStreamTrack.stop();
+}
+
+/** Which way the open camera points; '' when the browser does not say. */
+function facingOfTrack(camera: LocalVideoTrack, cameras: readonly CameraDevice[]): CameraFacing {
+  const { facingMode, deviceId } = camera.mediaStreamTrack.getSettings();
+  if (facingMode === 'user' || facingMode === 'environment') return facingMode;
+  return (deviceId && cameras.find((c) => c.deviceId === deviceId)?.facing) || '';
+}
+
 export interface RemoteMediaEntry {
   participantSid: string;
   identity: string;
@@ -97,6 +123,8 @@ export interface RemoteMediaEntry {
    *  Use audioTrack/videoTrack with the LiveKit attach/detach API instead. */
   audio?: MediaStreamTrack | null;
   video?: MediaStreamTrack | null;
+  /** Whether their microphone and camera are on: a muted track is still here above. */
+  devices?: RemoteDevices;
 }
 
 export type LiveKitDisconnectReason =
@@ -132,6 +160,8 @@ export interface UseLiveKitCallOptions {
   onRemoteParticipantSeen?: (info: { identity: string; source: 'participant_connected' | 'track_subscribed' | 'snapshot' }) => void;
   onRemoteParticipantDisconnected?: (info: { identity: string }) => void;
   onRemoteTrackSubscribed?: (info: { identity: string; kind: string; trackSid?: string }) => void;
+  /** The server took this person out of the room (not a lost connection, nor the room closing). Stable: read once, when connecting. */
+  onRemoved?: () => void;
 }
 
 export interface UseLiveKitCallApi {
@@ -151,6 +181,8 @@ export interface UseLiveKitCallApi {
   disconnect(reason: LiveKitDisconnectReason, context?: LiveKitDisconnectContext): Promise<void>;
   toggleMic(): Promise<void>;
   toggleCamera(): Promise<void>;
+  /** Microphone and camera off at once, without waiting: the call is on its way out. */
+  stopSending(): void;
   /**
    * Flip between the front and the back camera. Resolves to the facing that
    * ended up published, or null when the device cannot switch at all.
@@ -175,7 +207,7 @@ export interface UseLiveKitCallApi {
 }
 
 export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCallApi {
-  const { publishMic = true, publishCamera = false, cameraOptional = false, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed } = opts;
+  const { publishMic = true, publishCamera = false, cameraOptional = false, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed, onRemoved } = opts;
   const roomRef = useRef<Room | null>(null);
   // Re-entrancy guard. While a connect attempt is in flight OR a room is
   // already active, a second connect() call must NOT spin up a second Room
@@ -226,6 +258,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         videoTrack: null,
         audio: null,
         video: null,
+        devices: remoteDevices(p.trackPublications),
       };
       p.trackPublications.forEach((pub: RemoteTrackPublication) => {
         const t = pub.track as RemoteTrack | undefined;
@@ -295,6 +328,9 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         console.debug('[livekit] TrackSubscriptionStatusChanged', pub.kind, p.identity, status);
         refreshRemotes();
       })
+      // The other side switched a device on or off: what is shown of it follows.
+      .on(RoomEvent.TrackPublished, () => refreshRemotes())
+      .on(RoomEvent.TrackUnpublished, () => refreshRemotes())
       .on(RoomEvent.LocalTrackPublished, (pub: LocalTrackPublication) => {
         if (pub.kind === Track.Kind.Audio) setMicEnabled(true);
         if (pub.kind === Track.Kind.Video) { setCameraEnabled(true); refreshLocalVideo(); }
@@ -328,8 +364,9 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     room.on(RoomEvent.Disconnected, (reason?: unknown) => {
       // eslint-disable-next-line no-console
       console.warn('[livekit] room emitted Disconnected', { reason });
+      if (onRemoved && reason === DisconnectReason.PARTICIPANT_REMOVED) onRemoved();
     });
-  }, [refreshRemotes, refreshLocalVideo, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed]);
+  }, [refreshRemotes, refreshLocalVideo, onRemoteParticipantSeen, onRemoteParticipantDisconnected, onRemoteTrackSubscribed, onRemoved]);
 
   const connect = useCallback(async (input: {
     wsUrl: string;
@@ -361,6 +398,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     setError(null);
     setState('connecting');
     const room = new Room(callRoomOptions());
+    leaveWithPage(room);
     // Open the devices now, while the room connects (one prompt, no wait for
     // the handshake). Whatever is not published is stopped on every exit.
     const capturePreset = presetForQuality(videoQualityRef.current);
@@ -381,6 +419,10 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       : undefined;
     roomRef.current = room;
     wireRoom(room);
+    // disconnect() lets go of the room, which ends this connect wherever it
+    // is: a device the browser allows after that is closed, not published or
+    // asked for again.
+    const over = () => roomRef.current !== room;
     try {
       // eslint-disable-next-line no-console
       console.debug('[livekit] room.connect() →', wsUrl);
@@ -390,9 +432,15 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       // now orphaned — tear it down immediately or LiveKit will mark it
       // CLIENT_REQUEST_LEAVE on its own timeout. This is the precise
       // disconnect path that produced the operator's premature leave.
-      if (roomRef.current !== room) {
+      if (over()) {
         precaptured.dispose();
         try { await room.disconnect(); } catch { /* ignore */ }
+        return;
+      }
+      // The browser's prompt can take seconds on a first call.
+      await precaptured.ready;
+      if (over()) {
+        precaptured.dispose();
         return;
       }
       // Mic and camera publish together. A device the early capture could not
@@ -402,15 +450,15 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
         publishMic
           ? (async () => {
               const pub = await publishPrecaptured(room, precaptured, 'audio', Track.Source.Microphone);
-              if (!pub) await room.localParticipant.setMicrophoneEnabled(true);
+              if (!pub && !over()) await room.localParticipant.setMicrophoneEnabled(true);
               setMicEnabled(true);
             })()
-          : Promise.resolve(),
+          : setMicEnabled(false),
         publishCamera
           ? (async () => {
               try {
                 const pub = await publishPrecaptured(room, precaptured, 'video', Track.Source.Camera);
-                if (!pub) {
+                if (!pub && !over()) {
                   const preset = presetForQuality(videoQualityRef.current);
                   await room.localParticipant.setCameraEnabled(true, { resolution: preset.resolution });
                 }
@@ -423,12 +471,12 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
                 refreshLocalVideo();
               }
             })()
-          : Promise.resolve(),
+          : setCameraEnabled(false),
       ]);
       precaptured.dispose();
       // Re-check after the (potentially long) device-publish phase too —
       // device prompts can take seconds on first call.
-      if (roomRef.current !== room) {
+      if (over()) {
         try { await room.disconnect(); } catch { /* ignore */ }
         return;
       }
@@ -436,8 +484,10 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       refreshRemotes();
     } catch (e: unknown) {
       precaptured.dispose();
-      setError((e as { message?: string } | null)?.message || 'Failed to connect');
-      setState('failed');
+      if (!over()) {
+        setError((e as { message?: string } | null)?.message || 'Failed to connect');
+        setState('failed');
+      }
       try { await room.disconnect(); } catch { /* ignore */ }
       // Only clear the ref if we still own it. If disconnect() already
       // cleared and replaced it (unlikely but defensive), don't stomp.
@@ -474,8 +524,10 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
       stack: new Error('disconnect-trace').stack,
     });
     // Clear the ref BEFORE awaiting so any concurrent disconnect/connect
-    // call sees a clean slate and does not double-fire.
+    // call sees a clean slate and does not double-fire. A connect still on
+    // its way ends by itself; the next call does not wait for it.
     roomRef.current = null;
+    connectingRef.current = false;
     try { await room.disconnect(); } catch { /* ignore */ }
     setRemote([]);
     setLocalVideoTrack(null);
@@ -506,6 +558,15 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     refreshLocalVideo();
   }, [refreshLocalVideo]);
 
+  const stopSending = useCallback(() => {
+    const lp = roomRef.current?.localParticipant;
+    if (!lp) return;
+    void lp.setMicrophoneEnabled(false).catch(() => undefined);
+    void lp.setCameraEnabled(false).catch(() => undefined);
+    setMicEnabled(false);
+    setCameraEnabled(false);
+  }, []);
+
   /**
    * Re-read the camera list. Labels and capabilities only become available
    * once camera permission has been granted, so this has to run again after
@@ -518,8 +579,8 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
   }, []);
 
   /**
-   * Flip to the other side. LiveKit republishes the camera track in place,
-   * so the room is never renegotiated and the call stays up across a switch.
+   * Flip to the other side. The camera track is restarted in place, so the
+   * room is never renegotiated and the call stays up across a switch.
    */
   const switchCamera = useCallback(async (): Promise<'user' | 'environment' | null> => {
     const room = roomRef.current;
@@ -532,47 +593,57 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     if (switchingRef.current) return facingRef.current || null;
     if (!room.localParticipant.isCameraEnabled) return facingRef.current || null;
 
+    const camera = publishedCamera(room);
+    if (!camera) return facingRef.current || null;
+
     switchingRef.current = true;
     setSwitchingCamera(true);
     const lp = room.localParticipant;
-    const current = facingRef.current || 'user';
+    const current = facingRef.current || facingOfTrack(camera, camerasRef.current) || 'user';
     const next: 'user' | 'environment' = current === 'environment' ? 'user' : 'environment';
     const preset = presetForQuality(videoQualityRef.current);
 
-    const republish = async (constraints: Record<string, unknown>) => {
-      await lp.setCameraEnabled(false);
-      await lp.setCameraEnabled(true, { resolution: preset.resolution, ...constraints });
+    // Nothing opens once the call is over. A browser that takes `facingMode`
+    // as a hint may answer with the camera it had: that is no switch.
+    const switchTo = async (constraints: MediaTrackConstraints) => {
+      if (roomRef.current !== room) throw new Error('call_over');
+      await reopenCamera(camera, { resolution: preset.resolution, ...constraints } as VideoCaptureOptions);
+      const facing = facingOfTrack(camera, camerasRef.current);
+      if (facing && facing !== next) throw new Error('same_camera');
     };
 
     try {
       try {
-        await republish({ facingMode: { exact: next } });
+        await switchTo({ facingMode: { exact: next } });
       } catch {
         // `exact` is rejected by browsers that only honour facingMode as a
         // hint; fall back to the hint, then to the device id outright.
         try {
-          await republish({ facingMode: next });
+          await switchTo({ facingMode: next });
         } catch {
           const target = camerasRef.current.find((c) => c.facing === next);
           if (!target?.deviceId) throw new Error('no_camera_for_facing');
-          await republish({ deviceId: { exact: target.deviceId } });
+          await switchTo({ deviceId: { exact: target.deviceId } });
         }
       }
+      if (roomRef.current !== room) return null;
       facingRef.current = next;
       setCameraEnabled(!!lp.isCameraEnabled);
       refreshLocalVideo();
       void refreshCameras();
       return next;
     } catch {
-      // Best effort: bring the original camera back so the call does not go
-      // dark because a switch failed.
+      if (roomRef.current !== room) return null;
+      // A restart stops the camera first, so the original one is opened
+      // again; if that fails too, the camera is off, and its button opens it.
       try {
-        await lp.setCameraEnabled(true, { resolution: preset.resolution });
-        setCameraEnabled(!!lp.isCameraEnabled);
-        refreshLocalVideo();
+        await reopenCamera(camera);
       } catch {
-        setCameraEnabled(!!lp.isCameraEnabled);
+        await lp.setCameraEnabled(false).catch(() => undefined);
       }
+      if (roomRef.current !== room) return null;
+      setCameraEnabled(!!lp.isCameraEnabled);
+      refreshLocalVideo();
       return facingRef.current || null;
     } finally {
       switchingRef.current = false;
@@ -600,33 +671,27 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
     const room = roomRef.current;
     if (!room) return;
     if (!room.localParticipant.isCameraEnabled) return;
+    const camera = publishedCamera(room);
+    // A switch under way opens its camera itself.
+    if (!camera || switchingRef.current) return;
     const preset = presetForQuality(q);
+    // Best-effort: we do not block on errors — the call must keep flowing
+    // even if a layer change fails. The camera in use is opened again with
+    // the new resolution (the same device: after a switch it is not the
+    // browser's default one), or as it was when that is refused.
+    const { deviceId } = camera.mediaStreamTrack.getSettings();
     try {
-      // Best-effort: republish camera with new resolution. LiveKit
-      // handles renegotiation under the hood. We do not block on errors —
-      // the call must keep flowing even if a layer change fails.
-      const newTrack = await createLocalVideoTrack({ resolution: preset.resolution });
-      // Find existing camera publication and replace its underlying track.
-      let replaced = false;
-      const pubs = Array.from(room.localParticipant.videoTrackPublications.values());
-      for (const pub of pubs) {
-        if (pub.source !== Track.Source.Camera) continue;
-        const existing = pub.track as (LocalVideoTrack & { replaceTrack?: (track: MediaStreamTrack) => Promise<unknown> }) | undefined;
-        if (existing && typeof existing.replaceTrack === 'function') {
-          await existing.replaceTrack(newTrack.mediaStreamTrack);
-          replaced = true;
-          break;
-        }
-      }
-      if (!replaced) {
-        // Fallback: republish entirely.
-        await room.localParticipant.setCameraEnabled(false);
-        await room.localParticipant.setCameraEnabled(true, { resolution: preset.resolution });
-        try { newTrack.stop(); } catch { /* ignore */ }
-      }
+      await reopenCamera(camera, { resolution: preset.resolution, ...(deviceId ? { deviceId } : {}) });
     } catch (err) {
       // eslint-disable-next-line no-console
       console.warn('[livekit] setVideoQuality failed', err);
+      if (roomRef.current !== room) return;
+      try {
+        await reopenCamera(camera);
+      } catch {
+        await room.localParticipant.setCameraEnabled(false).catch(() => undefined);
+        if (roomRef.current === room) setCameraEnabled(false);
+      }
     } finally {
       refreshLocalVideo();
     }
@@ -674,7 +739,7 @@ export function useLiveKitCall(opts: UseLiveKitCallOptions = {}): UseLiveKitCall
 
   return {
     state, error, remote, localVideoTrack, micEnabled, cameraEnabled,
-    connect, disconnect, toggleMic, toggleCamera, switchCamera,
+    connect, disconnect, toggleMic, toggleCamera, stopSending, switchCamera,
     canSwitchCamera, switchingCamera, setVideoQuality, videoQuality,
     setAudioOutput,
   };

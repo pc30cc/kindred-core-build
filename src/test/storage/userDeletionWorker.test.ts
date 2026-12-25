@@ -40,11 +40,22 @@ const WS_B = '33333333-3333-3333-3333-333333333333';
 const JOB_1 = '77777777-7777-7777-7777-777777777771';
 const ACTOR = '99999999-9999-9999-9999-999999999999';
 
-const { runScopeCleanupTickMock, userStorageScopesMock, resolveOwnerCdnMock, purgeOwnerFromCdnMock } = vi.hoisted(() => ({
+const { runScopeCleanupTickMock, userStorageScopesMock, resolveOwnerCdnMock, purgeOwnerFromCdnMock, disconnectMemberMock } = vi.hoisted(() => ({
   runScopeCleanupTickMock: vi.fn(),
   userStorageScopesMock: vi.fn(),
   resolveOwnerCdnMock: vi.fn(async () => ({ provider: 'bunny', apiKey: 'k', hostname: 'cdn.example.com' })),
   purgeOwnerFromCdnMock: vi.fn(async () => ({ ok: true as const, url: 'https://cdn.example.com/x*' })),
+  disconnectMemberMock: vi.fn(async () => true),
+}));
+
+vi.mock('../../../server/services/realtime/memberConnections.js', () => ({ disconnectMember: disconnectMemberMock }));
+
+/** Who was taken out of their live calls, and whether their rows were still there. */
+const outOfCalls: Array<{ userId: string; workspaceId: string | null; purged: boolean }> = [];
+vi.mock('../../../server/services/calls/memberCalls.js', () => ({
+  takeMemberOutOfCalls: async (_config: unknown, userId: string, workspaceId: string | null) => {
+    outOfCalls.push({ userId, workspaceId, purged: rpcCalls.some((c) => c.fn === 'admin_delete_user') });
+  },
 }));
 
 vi.mock('../../../server/services/cdn/ownerPurge.js', () => ({
@@ -70,6 +81,8 @@ vi.mock('../../../server/services/storage/userScopes.js', () => ({
 
 type Row = Record<string, unknown>;
 const db: Record<string, Row[]> = {};
+/** Tables whose reads answer an error. */
+const failingTables = new Set<string>();
 const rpcCalls: Array<{ fn: string; args: unknown }> = [];
 const fromCalls: string[] = [];
 let rpcHandlers: Record<string, (args: unknown) => { data?: unknown; error?: { message: string } | null }> = {};
@@ -121,7 +134,11 @@ function makeBuilder(table: string) {
       single = true;
       return builder;
     },
-    then(resolve: (v: { data: unknown; error: null }) => void) {
+    then(resolve: (v: { data: unknown; error: { message: string } | null }) => void) {
+      if (failingTables.has(table)) {
+        resolve({ data: null, error: { message: `${table} unreadable` } });
+        return;
+      }
       let matched = rows.filter((r) => filters.every((f) => f(r)));
       if (updatePatch) {
         for (const r of matched) Object.assign(r, updatePatch);
@@ -218,6 +235,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   for (const key of Object.keys(db)) delete db[key];
+  failingTables.clear();
   rpcCalls.length = 0;
   fromCalls.length = 0;
   rpcHandlers = {};
@@ -254,6 +272,7 @@ beforeEach(async () => {
     { name: 'privacy_export', resolve: async () => ({ configured: false, reason: 'not configured in this test' }) },
   ]);
   vi.mocked(console.warn).mockClear();
+  outOfCalls.length = 0;
   // Fresh module instance per test: the module's `started` singleton guard
   // would otherwise make every startUserDeletionWorker() call after the
   // first a silent no-op.
@@ -442,6 +461,10 @@ describe('awaiting_workspace_deletions (via a single tick)', () => {
     expect(currentJobRow().attempt_count).toBe(2); // unchanged — not a failure, just not ready
     expect(currentJobRow().locked_by).toBeNull();
     expect(currentJobRow().lease_expires_at).toBeNull();
+    // Other jobs are claimed before this one is looked at again.
+    const wait = Date.parse(String(currentJobRow().next_retry_at)) - Date.now();
+    expect(wait).toBeGreaterThan(20_000);
+    expect(wait).toBeLessThanOrEqual(30_000);
   });
 
   it('treats a remaining workspace whose LATEST deletion job is terminally failed as a failure/retry condition for the user-deletion job', async () => {
@@ -545,19 +568,29 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
     const job = baseJob({ status: 'purging_user' });
     db.user_deletion_jobs = [job as unknown as Row];
     rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
-    rpcHandlers.admin_delete_user = () => ({ data: { purged_workspaces: 0 }, error: null });
+    const purged = { purged_workspaces: 0, workspaces_left: [{ workspace_id: 'ws-left', released_conversation_ids: [] }] };
+    rpcHandlers.admin_delete_user = () => ({ data: purged, error: null });
     runScopeCleanupTickMock.mockImplementationOnce(async (ctx: { state: Record<string, unknown> }) => {
       ctx.state.default = { status: 'done', verified: true };
       return { kind: 'advance' };
     });
 
+    const seatFree: Array<string | null> = [];
+    const { onInvalidate } = await import('../../../server/lib/cacheBus.js');
+    const off = onInvalidate('entitlements', (workspace) => { seatFree.push(workspace); });
+
     workerMod.startUserDeletionWorker({} as never);
     await flush();
+    off();
 
     const call = rpcCalls.find((c) => c.fn === 'admin_delete_user');
     expect(call?.args).toEqual({ _actor_user_id: ACTOR, _user_id: USER_A });
     expect(currentJobRow().status).toBe('completed');
-    expect(currentJobRow().purge_result).toEqual({ purged_workspaces: 0 });
+    expect(currentJobRow().purge_result).toEqual(purged);
+    // The workspaces they were in hear that a seat is free (413).
+    expect(seatFree).toEqual(['ws-left']);
+    // Their calls end while the rows that name them are still there.
+    expect(outOfCalls).toEqual([{ userId: USER_A, workspaceId: null, purged: false }]);
     expect(currentJobRow().completed_at).toBeTruthy();
     expect((currentJobRow().storage_scopes as Record<string, unknown>).default).toEqual({ status: 'done', verified: true });
   });
@@ -625,6 +658,135 @@ describe('purging_user (via a single tick) — multi-provider storage_scopes cle
     workerMod.startUserDeletionWorker({} as never);
     await flush();
 
+    expect(currentJobRow().status).toBe('completed');
+  });
+
+  // delete_own_account (317c) writes this job when a person deletes their own
+  // account: their rows went in that transaction.
+  it('a job the person asked for themselves removes their files and purges the CDN, with no rows left to delete', async () => {
+    const job = baseJob({ status: 'purging_user', requested_by: USER_A, user_email: null });
+    db.user_deletion_jobs = [job as unknown as Row];
+    db.profiles = [];
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    runScopeCleanupTickMock.mockResolvedValueOnce({ kind: 'advance' });
+    purgeOwnerFromCdnMock.mockClear();
+
+    workerMod.startUserDeletionWorker({} as never);
+    await flush();
+
+    expect(runScopeCleanupTickMock.mock.lastCall?.[0].prefix).toBe(`users/${USER_A}/`);
+    expect(rpcCalls.filter((c) => c.fn === 'admin_delete_user')).toHaveLength(0);
+    expect(purgeOwnerFromCdnMock).toHaveBeenCalledWith(expect.anything(), `users/${USER_A}/`);
+    expect(currentJobRow().status).toBe('completed');
+  });
+
+  it('an old sign-in service whose address is not one keeps no job from ending', async () => {
+    const job = baseJob({ status: 'purging_user', requested_by: USER_A, user_email: null });
+    db.user_deletion_jobs = [job as unknown as Row];
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    runScopeCleanupTickMock.mockResolvedValueOnce({ kind: 'advance' });
+    for (const [name, value] of [['DATABASE_MODE', ''], ['DATABASE_URL', ''], ['SUPABASE_URL', 'not an address'], ['SUPABASE_SERVICE_ROLE_KEY', 'key']]) vi.stubEnv(name, value);
+    try {
+      workerMod.startUserDeletionWorker({} as never);
+      await flush();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(currentJobRow().status).toBe('completed');
+  });
+
+  describe('the files of a person who deleted their own account outlast a storage that is down', () => {
+    const DAY = 24 * 60 * 60_000;
+    const down = { status: 'skipped_unreachable', cursor: null, objects_found: 0, objects_deleted: 0, error: 'HTTP 503', fingerprint: 'f', dedup_of: null, verified: false };
+    const done = { ...down, status: 'done', error: null, verified: true, fingerprint: 'g' };
+    const run = async (over: Partial<UserDeletionJobRow>, outcome: unknown) => {
+      const job = baseJob({ status: 'purging_user', requested_by: USER_A, user_email: null, ...over });
+      db.user_deletion_jobs = [{ ...job } as unknown as Row];
+      rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+      runScopeCleanupTickMock.mockImplementationOnce(async (ctx: { state: Record<string, unknown> }) => {
+        if ((outcome as { kind: string }).kind === 'advance') Object.assign(ctx.state, { default: down, privacy_export: done });
+        return outcome;
+      });
+      workerMod.startUserDeletionWorker({} as never);
+      await flush();
+      return currentJobRow();
+    };
+
+    it('a storage given up as unreachable is asked again in half an hour, the finished one is not', async () => {
+      const row = await run({ attempt_count: 4 }, { kind: 'advance' });
+      expect(row).toMatchObject({ status: 'purging_user', attempt_count: 4, storage_scopes: { privacy_export: done }, lease_expires_at: null });
+      expect(row.storage_scopes).not.toHaveProperty('default');
+      expect(row.error_message).toContain('default (HTTP 503)');
+      const wait = Date.parse(String(row.next_retry_at)) - Date.now();
+      expect(wait).toBeGreaterThan(29 * 60_000);
+      expect(wait).toBeLessThanOrEqual(30 * 60_000);
+    });
+
+    // The CDN's copies and the old sign-in row do not depend on that storage.
+    it.each([
+      ['the first time', {}, 1],
+      ['not at every later try', { error_message: 'storage unreachable' }, 0],
+      ['once more when it is given up', { error_message: 'storage unreachable', requested_at: new Date(Date.now() - 8 * DAY).toISOString() }, 1],
+    ])('what lies outside the storage goes %s', async (_when, over, times) => {
+      await run(over, { kind: 'advance' });
+      expect(purgeOwnerFromCdnMock).toHaveBeenCalledTimes(times);
+      if (times) expect(purgeOwnerFromCdnMock).toHaveBeenCalledWith(expect.anything(), `users/${USER_A}/`);
+    });
+
+    it('a failed tick never uses up the tries', async () => {
+      expect(await run({ attempt_count: 4 }, { kind: 'error', message: 'timeout' })).toMatchObject({ status: 'purging_user', attempt_count: 4, error_message: 'timeout' });
+    });
+
+    it('after a week it is given up, and said in the log', async () => {
+      vi.mocked(console.error).mockClear();
+      const row = await run({ requested_at: new Date(Date.now() - 8 * DAY).toISOString() }, { kind: 'advance' });
+      expect(row).toMatchObject({ status: 'failed', storage_scopes: { default: down } });
+      expect(String(vi.mocked(console.error).mock.calls[0]?.[0])).toContain('left in the storage');
+    });
+  });
+
+  it('a purge that failed is not taken for done when the profile cannot be read', async () => {
+    const job = baseJob({ status: 'purging_user', attempt_count: 0 });
+    db.user_deletion_jobs = [job as unknown as Row];
+    db.profiles = [{ id: USER_A }];
+    failingTables.add('profiles');
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    rpcHandlers.admin_delete_user = () => ({ data: null, error: { message: 'statement timeout' } });
+    runScopeCleanupTickMock.mockResolvedValueOnce({ kind: 'advance' });
+
+    workerMod.startUserDeletionWorker({} as never);
+    await flush();
+
+    expect(currentJobRow().status).toBe('purging_user');
+    expect(currentJobRow().attempt_count).toBe(1);
+  });
+
+  it('acts for the admin who retried the job, in both steps', async () => {
+    for (const [status, fn] of [['collecting_workspaces', 'enqueue_workspace_deletion'], ['purging_user', 'admin_delete_user']] as const) {
+      vi.resetModules();
+      workerMod = await import('../../../server/services/userDeletion/worker');
+      const job = baseJob({ status, retried_by: 'admin-2' });
+      db.user_deletion_jobs = [job as unknown as Row];
+      db.workspaces = [{ id: WS_A, owner_id: USER_A }];
+      rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+      rpcHandlers.enqueue_workspace_deletion = () => ({ data: { ok: true }, error: null });
+      workerMod.startUserDeletionWorker({} as never);
+      await flush();
+      expect(rpcCalls.find((c) => c.fn === fn)?.args).toMatchObject({ _actor_user_id: 'admin-2' });
+    }
+  });
+
+  it('a deletion the person asked for themselves stays theirs when an admin retries it: only files are left to it', async () => {
+    const job = baseJob({ status: 'purging_user', requested_by: USER_A, retried_by: 'admin-2', user_email: null });
+    db.user_deletion_jobs = [job as unknown as Row];
+    db.profiles = [];
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    runScopeCleanupTickMock.mockResolvedValueOnce({ kind: 'advance' });
+
+    workerMod.startUserDeletionWorker({} as never);
+    await flush();
+
+    expect(rpcCalls.filter((c) => c.fn === 'admin_delete_user')).toHaveLength(0);
     expect(currentJobRow().status).toBe('completed');
   });
 
@@ -847,6 +1009,25 @@ describe('CDN cache purge after the account purge', () => {
     await flush();
 
     expect(purgeOwnerFromCdnMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('the realtime connections of a deleted account', () => {
+  it.each([
+    ['are closed once the account is purged', { data: { deleted_user_id: USER_A }, error: null }, [[{}, USER_A]]],
+    ['stay while the purge has not succeeded', { data: null, error: { message: 'statement timeout' } }, []],
+  ])('%s', async (_name, purge, closed) => {
+    const job = baseJob({ status: 'purging_user' });
+    db.user_deletion_jobs = [job as unknown as Row];
+    db.profiles = [{ id: USER_A }];
+    rpcHandlers.claim_user_deletion_job = () => ({ data: { ok: true, job }, error: null });
+    rpcHandlers.admin_delete_user = () => purge;
+    disconnectMemberMock.mockClear();
+
+    workerMod.startUserDeletionWorker({} as never);
+    await flush();
+
+    expect(disconnectMemberMock.mock.calls).toEqual(closed);
   });
 });
 

@@ -937,6 +937,24 @@ over unchanged. A full disk stops Postgres too.
     `email_templates`, the dry run and the run's log:
     `/root/webyar-migrate-310/` (RESPOK's dry run:
     `/root/respok-migrate-310/`). RESPOK by its migrator on push.
+    Then the 93 files of the platform-wide repairs (every file after 310 up
+    to `447_…`, named `311_…` and on), applied by hand on BOTH databases in
+    one run each before that merge (owner, 2026-12-25): WebYar 06:52:10 UTC
+    (ledger 319 → 412), RESPOK 06:52:42 (319 → 412), after a rehearsal of all
+    of them on a copy of each database (a second run a no-op, RESPOK's overlay
+    twice clean) and with their ten header indexes built CONCURRENTLY first.
+    Rows written: 323 (availability defaults, 2 and 1), 378b (51 products'
+    search text, WebYar), 317b (1 phone country, RESPOK), 431 (the hourly AI
+    reply limit 20 → 200: 6 and 1 workspaces), 440 (12 mail templates each)
+    and 411c (sign-up codes on, both). Never run one of the older files again
+    by itself: a later one replaced its functions. Dumps before, kit and logs:
+    `/root/webyar-release-20261225/`. The widget bridge's own database got
+    `widget_bridge_batches.brake_from` the same minute, and the Source Sync
+    Workers (18, 35) the variables `AI_RUNTIME_URL`,
+    `AI_RUNTIME_INTERNAL_SECRET` and `PLUGIN_SECRETS_MASTER_KEY`, equal to
+    their backend's: keep them equal. The merge (`2c127b59b`, 06:53 UTC)
+    deployed 19 apps by itself; 23, 26, 35, 38, 39, 42 and 43 were queued by
+    hand and all were live at 07:06, with the relay's bounce watcher.
   - A migration that adds a table to `public` also names it in one of the four
     purge lists of 331 (`admin_reset_operational_tables`, `…_settings_…`,
     `…_identity_…`, `…_permanent_…`: what Super Admin → Database deletes and

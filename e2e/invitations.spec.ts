@@ -80,6 +80,10 @@ for (const locale of ['fa', 'tr', 'en'] as Locale[]) {
 test.describe('invitation management authorization', () => {
   test('the management surface is not reachable without a session', async ({ page }) => {
     await withSiteDefault(page, 'fa');
+    // This run has no backend, and a session check that gets no answer keeps
+    // the page on its loader. So the check is answered as the server does.
+    await page.route('**/api/auth/session', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: '{"user":null}' }));
     await page.goto('/app/w/e2e-probe/settings/team-departments', { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(2000);
     // Unauthenticated visitors are bounced to the first-party login surface.

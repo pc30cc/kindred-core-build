@@ -1,7 +1,7 @@
 {
-  "versionName": "1.9.2",
-  "versionCode": 32,
-  "sha256": "a08d2c55e848f064ea8db1bffff7c17cf33b78458a36a36b0920e44e71d11544",
-  "sizeBytes": 58102431,
-  "releasedAt": "2026-11-26T06:02:18Z"
+  "versionName": "1.10",
+  "versionCode": 33,
+  "sha256": "a9175609db32d35478551b8707e453e858b6473f4e92ef1d8e9ce2665dac179e",
+  "sizeBytes": 58135403,
+  "releasedAt": "2026-12-25T09:10:40Z"
 }

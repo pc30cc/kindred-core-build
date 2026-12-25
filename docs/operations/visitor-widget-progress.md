@@ -19,7 +19,8 @@ owner are in Persian.
 | --- | --- | --- | --- |
 | Audit | done | first commit | "What existed" below |
 | P1 First impression | done locally, reviewed, not deployed | "Visitor widget P1" | "P1: state" below; `docs/visitor-widget/P1.md` |
-| P2 Languages, translation | not started | | |
+| P2A Languages | done locally, reviewed, not deployed | "Visitor widget P2A" | "P2A: state" below; `docs/visitor-widget/P2A.md` |
+| P2B Translation | not started | | |
 | P3 Flows, forms, consent | not started | | |
 | P4 Storefront | not started | | |
 | P5 Tickets | not started | | |
@@ -93,6 +94,9 @@ Migration numbers: P1 448, P2 449 (languages) and 449b (translation), P3 450, P4
 | D12 | The reply estimate may hold the first page view 400 ms at most, and the last figures (up to a day old) are said while new ones are read | otherwise a quiet site's visitors never see it |
 | D13 | A video's cover is a lazy picture over the player, never its `poster` | a poster is fetched at once and tells the other site the page's address |
 | D14 | A save that names a deleted picture is refused, not stored broken | an older panel tab |
+| D15 | While visitor languages are on, the language the widget speaks goes with each visitor message and stays on it (`metadata.ui_language`); the AI's fallback and the reply e-mail follow it when the region has it | a visitor who picked Turkish was answered and mailed in the browser's English |
+| D16 | With no visitor languages set, the reply e-mail's language is as before, also where it differs from the widget's | nothing changes for existing workspaces |
+| D17 | A bare `zh` after a Traditional Chinese tag is not read as Simplified | Chrome adds it by itself |
 
 ## What existed at the base (audit summary)
 
@@ -153,3 +157,32 @@ nothing is measured; whether 20 conversations are enough for an estimate;
 which plans get `widget_home_cards`; the booking page of each brand; the
 topics t1 workspaces had saved now also show on their home; the owner's own long
 reply-time line running under the close button in `default`/`intl`, as before.
+
+## P2A: state
+
+Twenty visitor languages for the chat and call widgets, built and proven
+locally, not deployed. As built: `docs/visitor-widget/P2A.md`; migration
+`449_widget_visitor_languages.sql` goes before the code. Off until the Super
+Admin names languages (Widget settings → Widget templates → Visitor languages).
+
+| Check | Where |
+| --- | --- |
+| 20 languages × six templates at 320 px, no control's words cut; one pack file on a first paint; a switch with a draft, a quote, a held send, a held upload and a call; what fails | `e2e/widgetLanguages.spec.ts` (hermetic, API mocked; about 2 minutes) |
+| The call widget: every screen but the camera ones, 20 languages, both brands | `e2e/callWidgetLanguages.spec.ts` (hermetic; about 3 minutes) |
+| Both editions on a real server, database and storage: not set up, the Super Admin's and the workspace's panel pages with the live preview, one visitor and one conversation across switches, a German visitor with a Turkish operator, taken back | `e2e/widgetLanguagesFullStack.spec.ts` (CI job `full-stack-e2e`) |
+| `/config` unchanged with it off | `src/test/widget/configBaseline.test.ts` |
+| Each review fix fails its test when taken out | 14 mutations, one at a time, 2026-12-25 |
+| Packs complete and well formed | `node scripts/widget-packs.mjs check` |
+
+Sizes (gzip; WebYar / RESPOK): the largest language file 7,274 of 9,000,
+`runtime-lang.js` 1,389 of 2,000, `runtime-lang.css` 760 of 1,200. First open:
+`default` 31,291 / `intl` 32,427, `t1` 36,595 / 38,648, `t2` 37,537 / 39,366, of
+40,000. Tightest room: the t2 renderer 102 / 252 bytes, `runtime-ext.js` 613, the
+call widget's `runtime.js` 81 / 156. No budget raised.
+
+Open questions for the owner: the 17 packs are written by machine and unread by
+a native speaker (the panel says so): which languages to turn on before someone
+reads them; a workspace's own welcome, topics and cards stay in the language
+they were written in; the AI and e-mails keep the site's languages (a picked
+one of those is followed); whether Turkish may take the wider layout too (a few
+words are 2 to 7 px too long at 320 px today, `P2A.md` section 13).

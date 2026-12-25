@@ -73,6 +73,9 @@ import type { Edition } from '../../../../shared/edition';
 import { INTL_BRAND } from '../../../../shared/internationalMode';
 import { WEBYAR_BRAND, useWebyarKit } from '@/lib/webyarBrand';
 import { useBrandAssets } from '@/lib/brandAssets';
+import { useVisitorPacks } from '@/lib/visitorPacks';
+import { visitorLanguageErrorText, visitorLanguageName } from '@/hooks/useVisitorLanguages';
+import { isPackLanguage, visitorLanguage } from '../../../../shared/visitorLanguages';
 // CC-2G-UI-Architecture-Fix — read canonical departments from
 // Team & Departments instead of the deprecated Call Center departments
 // hook. Only departments with a Call Center channel enabled are
@@ -90,6 +93,9 @@ import { sameInput as sameValue, useUnsavedChanges } from '@/features/unsaved/un
  * `icon` is optional so existing call sites keep working; where it is given,
  * the tinted square matches every other section heading in the module.
  */
+/** The platform's settings as the widget goes by them, with the visitor language packs it may speak. */
+type WidgetPlatform = (Partial<CallCenterPlatformSettings> & { pack_languages?: string[] }) | null | undefined;
+
 /** The settings row as this page edits it (its theme as strings, its form as fields). */
 type SettingsDraft = Omit<CallCenterWorkspaceSettings, 'widget_theme' | 'widget_default_locale' | 'pre_call_form_schema'> & {
   widget_theme: Record<string, string | undefined>;
@@ -252,6 +258,7 @@ export default function CallCenterSettingsPage() {
   // What the preview and the texts go by: the channels the widget itself would offer.
   const widgetPlatform = platform && {
     ...platform, voice_calls_enabled: !voiceLock, video_calls_enabled: !videoLock, callback_requests_enabled: !callbackLock,
+    pack_languages: (data?.pack_languages ?? []).map((language) => language.id),
   };
   // Use strict boolean coercion to match the backend's !!platform.call_recording_enabled.
   // A null/undefined platform flag means recording is disabled, not enabled.
@@ -302,7 +309,7 @@ export default function CallCenterSettingsPage() {
       widget_theme: theme.theme,
       pre_call_form_schema: s.pre_call_form_schema || [],
       default_department_id: s.default_department_id ?? null,
-      widget_default_locale: (s.widget_default_locale ?? null) as CallCenterWorkspaceSettings['widget_default_locale'],
+      widget_default_locale: s.widget_default_locale ?? null,
       widget_enabled_locales: s.widget_enabled_locales ?? null,
       widget_custom_texts: cleanCallWidgetTexts(s.widget_custom_texts),
       operator_video_visible_to_visitor: s.operator_video_visible_to_visitor !== false,
@@ -326,7 +333,12 @@ export default function CallCenterSettingsPage() {
     } catch (err: unknown) {
       toast(isMigrationPendingError(err)
         ? { title: t('callCenter.settingsPage.migrationPending'), variant: 'destructive' }
-        : { title: t('callCenter.settingsPage.saveFailed'), description: err instanceof Error ? err.message : undefined, variant: 'destructive' });
+        : {
+          title: t('callCenter.settingsPage.saveFailed'),
+          description: visitorLanguageErrorText(t, (err as { code?: unknown } | null)?.code, (err as { body?: { id?: unknown } } | null)?.body?.id)
+            ?? (err instanceof Error ? err.message : undefined),
+          variant: 'destructive',
+        });
       return;
     }
     // The form keeps what was stored (trimmed texts, cleaned colours), and
@@ -566,18 +578,26 @@ export default function CallCenterSettingsPage() {
         // super admin for this feature) with the platform's active
         // region/language mode — the call center can never offer a language
         // the rest of the product doesn't speak on this deployment.
+        // A visitor language pack is the Super Admin's own choice for visitors
+        // (Visitor languages), so the region does not bound it.
+        const packs = data?.pack_languages ?? [];
+        for (const pack of packs) LOC_LABELS[pack.id] = { label: pack.english, native: pack.name };
         const rawPlatformAvail: string[] = (platform as Partial<CallCenterPlatformSettings> | undefined)?.widget_available_locales || ['en'];
         const regionScoped = rawPlatformAvail.filter((c) => (regionLocales as string[]).includes(c));
-        const platformAvail: string[] = regionScoped.length ? regionScoped : (regionLocales.length ? regionLocales : rawPlatformAvail);
+        const platformAvail: string[] = [
+          ...(regionScoped.length ? regionScoped : (regionLocales.length ? regionLocales : rawPlatformAvail.filter((c) => !isPackLanguage(c)))),
+          ...packs.map((pack) => pack.id).filter((id) => rawPlatformAvail.includes(id)),
+        ];
         const platformDefault: string = (platform as Partial<CallCenterPlatformSettings> | undefined)?.widget_default_locale || 'en';
         const wsEnabled: string[] = (s.widget_enabled_locales && s.widget_enabled_locales.length > 0)
+          && s.widget_enabled_locales.some((c) => platformAvail.includes(c))
           ? s.widget_enabled_locales
           : platformAvail;
         const wsDefault: string = (s.widget_default_locale && platformAvail.includes(s.widget_default_locale))
           ? s.widget_default_locale
           : (platformAvail.includes(platformDefault) ? platformDefault : platformAvail[0]);
         const effective = wsEnabled.filter((c) => platformAvail.includes(c));
-        const singleLanguage = !regionMultilingual || platformAvail.length <= 1;
+        const singleLanguage = platformAvail.length <= 1 || (!regionMultilingual && !platformAvail.some(isPackLanguage));
         return (
           <Section
             icon={Languages}
@@ -629,7 +649,7 @@ export default function CallCenterSettingsPage() {
                     >
                       <span className="text-sm">
                         {(LOC_LABELS[c]?.label) || c}
-                        <span className="text-muted-foreground ms-1">{LOC_LABELS[c]?.native || c}</span>
+                        <span lang={c} className="text-muted-foreground ms-1">{LOC_LABELS[c]?.native || c}</span>
                         {isDefault && (
                           <span className="ms-2 text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/30">
                             {t('callCenter.settingsPage.default')}
@@ -1247,7 +1267,7 @@ type PreviewDepartments = Record<'voice' | 'video' | 'callback', { id: string; n
 
 function CallWidgetPreview({ settings, platform, chat, members, departments, recordingAvailable, locale: shownLocale, online, device }: {
   settings: SettingsDraft;
-  platform: Partial<CallCenterPlatformSettings> | null | undefined;
+  platform: WidgetPlatform;
   chat: WidgetSettings | null | undefined;
   members: readonly WorkspaceMember[] | undefined;
   departments: PreviewDepartments;
@@ -1281,7 +1301,10 @@ function CallWidgetPreview({ settings, platform, chat, members, departments, rec
   const callbackOn = platform?.callback_requests_enabled !== false && settings.callback_enabled !== false;
   const voiceOn = platform?.voice_calls_enabled !== false && settings.voice_enabled !== false;
   const videoOn = platform?.video_calls_enabled !== false && settings.video_enabled !== false;
-  const locales = effectiveCallWidgetLocales(platform, settings);
+  const locales = effectiveCallWidgetLocales(platform, settings, platform?.pack_languages);
+  // The words of the visitor language packs among them: the frame waits for
+  // them rather than show another language first.
+  const packs = useVisitorPacks(locales.available);
   const recordingOn = recordingAvailable && !!settings.recording_enabled;
   const schedule = settings.callback_slots_enabled === true && callbackOn ? scheduleOf(settings.business_hours) : null;
   const slots = schedule && callbackHoursHaveInterval(schedule)
@@ -1368,11 +1391,24 @@ function CallWidgetPreview({ settings, platform, chat, members, departments, rec
     i18n: {
       default_locale: shownLocale && locales.available.includes(shownLocale) ? shownLocale : locales.default_locale,
       available_locales: locales.available,
+      ...(locales.available.some(isPackLanguage) ? {
+        languages: locales.available.flatMap((id) => {
+          const language = visitorLanguage(id);
+          return language ? [{ id: language.id, name: language.name, short: language.short, dir: language.dir, intl: language.intl }] : [];
+        }),
+      } : {}),
     },
   };
   // Inert JSON in its own script element: "<" is escaped, so no value can end it.
   const data = JSON.stringify(bootstrap).replace(/</g, '\\u003c');
-  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"></head><body>
+  // As runtime-i18n-<id>.js gives them to a visitor's page (scripts/build/widgetLocales.mjs).
+  const packWords = Object.entries(packs ?? {}).flatMap(([id, pack]) => {
+    const language = visitorLanguage(id);
+    return pack && language ? [[id, { _dir: language.dir, _intl: language.intl, ...pack.call }] as const] : [];
+  });
+  const packScript = packWords.length
+    ? `<script>window.__ccw_i18n=${JSON.stringify(Object.fromEntries(packWords)).replace(/</g, '\\u003c')};</script>` : '';
+  const srcDoc = packs === undefined ? '' : `<!doctype html><html><head><meta charset="utf-8"></head><body>${packScript}
     <script type="application/json" id="ccw-preview-bootstrap">${data}</script>
     <script src="/call-widget/presentation-registry.js"></script>
     <script src="/call-widget/presentation-default.js"></script>
@@ -1380,7 +1416,7 @@ function CallWidgetPreview({ settings, platform, chat, members, departments, rec
     <script src="/call-widget/runtime.js"></script>
     <script>window.CallCenterWidget.mount({apiBase:'',origin:parent.location.origin,preview:true,bootstrap:JSON.parse(document.getElementById('ccw-preview-bootstrap').textContent)});</script>
   </body></html>`;
-  return <ScaledPreviewFrame device={device} srcDoc={srcDoc} frameKey={`${device}:${data}`} />;
+  return <ScaledPreviewFrame device={device} srcDoc={srcDoc} frameKey={`${device}:${packs === undefined}:${data}`} />;
 }
 
 /**
@@ -1436,7 +1472,7 @@ function LivePreviewSection({
 }: {
   t: ReturnType<typeof useTranslation>['t'];
   settings: SettingsDraft;
-  platform: Partial<CallCenterPlatformSettings> | null | undefined;
+  platform: WidgetPlatform;
   chat: WidgetSettings | null | undefined;
   members: readonly WorkspaceMember[] | undefined;
   departments: PreviewDepartments;
@@ -1487,10 +1523,6 @@ function LivePreviewSection({
 }
 
 // ── Widget text overrides editor ──────────────────────────────
-const LOC_LABELS_FULL: Record<string, string> = {
-  en: 'English', fa: 'فارسی', tr: 'Türkçe',
-};
-
 // ── Recording section ─────────────────────────────────────────
 // Derives the effective state and the first failing gate directly from the
 // capability flags so the UI can never show a reason that contradicts the
@@ -1638,7 +1670,7 @@ function WidgetTextsEditor({
   onChange,
 }: {
   settings: SettingsDraft;
-  platform: Partial<CallCenterPlatformSettings> | null | undefined;
+  platform: WidgetPlatform;
   /** The language being edited (shared with the live preview). */
   locale: string | null;
   onLocale: (locale: string) => void;
@@ -1648,7 +1680,7 @@ function WidgetTextsEditor({
 }) {
   const { t } = useTranslation();
   // The visitor's languages exactly as the bootstrap gives them.
-  const locales = effectiveCallWidgetLocales(platform, settings);
+  const locales = effectiveCallWidgetLocales(platform, settings, platform?.pack_languages);
   const enabled = locales.available;
   const locale = wanted && enabled.includes(wanted) ? wanted : locales.default_locale;
 
@@ -1667,7 +1699,8 @@ function WidgetTextsEditor({
     onChange(next);
   }
 
-  const isRtl = locale === 'fa';
+  const isRtl = visitorLanguage(locale)?.dir === 'rtl';
+  const packWords = useVisitorPacks([locale])?.[locale]?.call;
   const label = (key: string, fallback: string) => {
     // Translated field name when the locale bundle has one; the English
     // constant stays as the fallback so a missing key never shows a path.
@@ -1688,7 +1721,7 @@ function WidgetTextsEditor({
             <SelectTrigger className="w-40" data-cc-texts-locale><SelectValue /></SelectTrigger>
             <SelectContent>
               {enabled.map((c) => (
-                <SelectItem key={c} value={c}>{LOC_LABELS_FULL[c] || c}</SelectItem>
+                <SelectItem key={c} value={c}>{visitorLanguageName(c)}</SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -1710,7 +1743,7 @@ function WidgetTextsEditor({
                     value={current[key] || ''}
                     onChange={(e) => setField(key, e.target.value)}
                     onFocus={() => onPreviewState(state)}
-                    placeholder={placeholder[locale] || placeholder.en}
+                    placeholder={placeholder[locale] || packWords?.[key] || placeholder.en}
                     maxLength={WIDGET_TEXT_MAX}
                     dir={isRtl ? 'rtl' : 'ltr'}
                   />

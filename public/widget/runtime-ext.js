@@ -81,7 +81,8 @@
     var shadowRoot = panel.getRootNode();
     var msgInput = chatQ('[data-msg-input]');
     var inputBar = chatQ('[data-input-bar]');
-    var teamMembers = Array.isArray(config.teamMembers) ? config.teamMembers.slice(0, 4) : [];
+    /** The team as /config last said it (a change of language brings it anew). */
+    function team() { return Array.isArray(config.teamMembers) ? config.teamMembers.slice(0, 4) : []; }
     // The chat view's own parts (runtime.js createChatUI's `x`, same order).
     var qnaState = chatUI.x[0];
     var QNA_COLLAPSED_COUNT = chatUI.x[1];
@@ -168,7 +169,7 @@
         && (m.senderType === 'agent' || m.senderType === 'operator' || m.senderType === 'human');
     }
     function teamMemberOnline(name) {
-      return teamMembers.some(function (m) { return m && m.online && m.name === name; });
+      return team().some(function (m) { return m && m.online && m.name === name; });
     }
     function currentOperator() {
       var cs = chatStore.get();
@@ -193,7 +194,7 @@
     // else the current operator, else the first team member who is online.
     function typingPerson(p) {
       var op = p && typeof p.name == 'string' && p.name.trim() ? { name: p.name.trim().slice(0, 80), avatar: typeof p.avatar == 'string' ? p.avatar : null }
-        : currentOperator() || teamMembers.filter(function (m) { return m && m.online; })[0] || {};
+        : currentOperator() || team().filter(function (m) { return m && m.online; })[0] || {};
       return { name: op.name || '', avatar: op.avatar || null };
     }
     var operatorTyping = null;
@@ -1086,6 +1087,8 @@
         return on;
       },
       locked: function () { return composerLocked; },
+      // Another language is spoken from now on (`a`: the composer's text in it).
+      language: repaintChatHeader,
       // The renderer's "your details" card takes the form's place.
       prechat: showPrechatSummary,
 

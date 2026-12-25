@@ -148,6 +148,27 @@
   }
 
   /**
+   * The words of a language that came in a file of its own
+   * (`window.__gs_i18n[id]`, scripts/build/widgetLocales.mjs: `{ dir, intl,
+   * core, words? }`): every language but English, Persian and Turkish, and
+   * those three too once the visitor switched to them. Null for a language
+   * this file speaks itself, and for one that did not load.
+   */
+  function packOf(locale) { return I18n.pack(locale); }
+
+  /** The script a text is in, by its first letter that tells one: 0 (none) to 6. */
+  function scriptOf(text) {
+    var m = /([A-Za-z\u00c0-\u024f])|([\u0400-\u052f])|([\u0590-\u05ff])|([\u0600-\u06ff])|([\u0900-\u097f])|([\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7a3])/.exec(text || '');
+    return m ? m.slice(1).findIndex(Boolean) + 1 : 0;
+  }
+
+  /** How a language is written: its direction and the tag its numbers and dates are written by. */
+  function languageOf(locale) {
+    var base = String(locale || 'en').toLowerCase().split('-')[0];
+    return packOf(locale) || (base === 'fa' ? { dir: 'rtl', intl: 'fa-IR' } : { dir: 'ltr', intl: base === 'tr' ? 'tr-TR' : 'en-US' });
+  }
+
+  /**
    * What the owner wrote, set in the widget's own lines ("Online · …"): a line
    * whose first letter reads the other way than the widget stands in isolates
    * (U+2068 … U+2069), so its closing mark stays at its end. A line that reads
@@ -170,10 +191,26 @@
    * language) and the offline message in place of the "we are away" sentence.
    * With them the reply-time text, ready for a line of the widget's. Read
    * again with every fresh availability; the live preview does the same.
+   *
+   * `config.dir` and `config.intl` say how the language is written, for the
+   * renderer; `config.point` is a pack language's decimal sign. A language that came in a pack brings the renderer's own words
+   * too: they go under the owner's in `config.words`, and never into
+   * `config.ownWords`, which is what the renderer's `t` puts before Core's
+   * (a template and Core name different sentences by the same key).
    */
   function ownWords(config, locale) {
     var own = ((config.availability || {}).labels || {}).own || {};
-    var words = config.words = {};
+    var words = config.ownWords = {};
+    var language = languageOf(locale);
+    config.dir = language.dir;
+    config.intl = language.intl;
+    if (language.words) try { config.point = (0.5).toLocaleString(language.intl).charAt(1); } catch (_) {}
+    else delete config.point;
+    // The platform's "Powered by" text, only in the language's own script.
+    var credit = config.poweredBy;
+    if (language.words && credit && credit.text && scriptOf(credit.text) !== scriptOf(language.core.poweredBy)) {
+      config.poweredBy = Object.assign({}, credit, { text: '' });
+    }
     function put(text, keys) {
       text = typeof text === 'string' ? text.trim() : '';
       if (text) keys.split(' ').forEach(function (k) { words[k] = ownText(text, locale); });
@@ -181,6 +218,12 @@
     put(own.online, 'online on availOnline');
     put(own.offline, 'off away awayEmail availOffline');
     put(offlineMessageOf(config), 'awayT');
+    config.words = words;
+    if (language.words) {
+      var registry = window.__gs_presentation_registry;
+      var desc = registry && registry.resolve(config.templateId);
+      config.words = Object.assign({}, language.words[String(desc && desc.globalKey).replace('__gs_presentation_', '')], words);
+    }
     if (typeof config.replyTimeText === 'string') config.replyTimeText = ownText(config.replyTimeText.trim(), locale);
   }
 
@@ -236,17 +279,16 @@
    * invitation, a join) says so itself: read by its first letter, a Latin
    * name at the front would turn a Persian sentence around.
    */
-  function widgetDir(ctx) { return /^fa/i.test(ctx.locale || '') ? 'rtl' : 'ltr'; }
+  function widgetDir(ctx) { return languageOf(ctx.locale).dir; }
 
   /**
    * mm:ss (hh:mm:ss from an hour) in the locale's digits, as the row's own
    * time label reads (Persian digits in fa). Without Intl: plain digits.
    */
   function callDurationLabel(locale, seconds) {
-    var base = String(locale || 'en').toLowerCase().split('-')[0];
     var nf = null;
     try {
-      nf = new Intl.NumberFormat(base === 'fa' ? 'fa-IR' : base === 'tr' ? 'tr-TR' : 'en-US', { minimumIntegerDigits: 2, useGrouping: false });
+      nf = new Intl.NumberFormat(languageOf(locale).intl, { minimumIntegerDigits: 2, useGrouping: false });
     } catch (_) { nf = null; }
     function two(n) {
       if (nf) { try { return nf.format(n); } catch (_) { /* plain digits below */ } }
@@ -254,6 +296,11 @@
     }
     var hh = Math.floor(seconds / 3600);
     return (hh > 0 ? two(hh) + ':' : '') + two(Math.floor((seconds % 3600) / 60)) + ':' + two(seconds % 60);
+  }
+
+  /** What stands between the names of a list. */
+  function listSeparator(locale) {
+    return /^(fa|ar|ur)/i.test(locale || '') ? '، ' : /^(zh|ja)/i.test(locale || '') ? '、' : ', ';
   }
 
   /** A number in the visitor's digits. */
@@ -287,7 +334,7 @@
     if (!mod || typeof mod.create !== 'function') return null;
     ownWords(ctx.config, ctx.locale);
     return mod.create({
-      t: function (key) { return ctx.config.words[key] || (key === 'homeReplyFast' && replyEstimateText(ctx, t)) || t(key); },
+      t: function (key) { return ctx.config.ownWords[key] || (key === 'homeReplyFast' && replyEstimateText(ctx, t)) || t(key); },
       escapeHtml: Util.escapeHtml,
       // Linking is Core's call, not a template's: the scheme allow-list and
       // the escaping are security, and every presentation has to inherit
@@ -311,6 +358,81 @@
       // written, the emoji picker's search, a download's progress and an
       // article's author (runtime-late.js; the author's `meta=1`, runtime-ext.js).
       capabilities: { kbNeutral: true, csat: true, reactions: true, orderCard: true, prechatSteps: true, instantAnswers: true, chatMenu: true, awayThread: true, queuePosition: true, emojiSearch: true, dlProgress: true, kbAuthor: true },
+    });
+  }
+
+  /**
+   * The presentation of a widget whose visitor may change its language: an
+   * object with the renderer's own surfaces, each answered by the instance
+   * made for the language in use. Core and its modules keep (and wrap) this
+   * one; `swap(next)` puts another instance behind it, with the template
+   * extras the last one took.
+   */
+  function switchable(first) {
+    var now = first;
+    var taken = [];
+    function through(of, get) {
+      var out = {};
+      Object.keys(of).forEach(function (k) {
+        out[k] = typeof of[k] === 'function' ? function () { return get()[k].apply(null, arguments); } : of[k];
+      });
+      return out;
+    }
+    var face = through(first, function () { return now; });
+    if (first.format) face.format = through(first.format, function () { return now.format; });
+    if (first.extend) face.extend = function (mod, dry) {
+      var r = now.extend(mod, dry);
+      if (r && !dry && taken.indexOf(mod) < 0) taken.push(mod);
+      return r;
+    };
+    return {
+      face: face,
+      swap: function (next) {
+        taken.forEach(function (mod) { next.extend(mod); });
+        now = next;
+      },
+    };
+  }
+
+  /** `html` as a tree out of the page. */
+  function treeOf(html) {
+    var box = document.createElement('div');
+    box.innerHTML = html;
+    return box;
+  }
+  function everyIn(root) { return Array.prototype.slice.call(root.querySelectorAll('*')); }
+  /** Do two trees (their elements in order) hold the same elements? */
+  function sameShape(a, b) {
+    return a.length === b.length && a.every(function (el, i) {
+      return el.tagName === b[i].tagName && el.children.length === b[i].children.length;
+    });
+  }
+  /**
+   * The words of a markup already on screen, in another language: `live` its
+   * elements as they were made, `was` and `next` the same markup fresh in the
+   * old and in the new language (sameShape). Only what differs between the
+   * two is written, and only where the page still says the old one: what
+   * Core, a module or the visitor put there since stays theirs.
+   */
+  function relabel(live, was, next) {
+    live.forEach(function (el, i) {
+      var a = was[i];
+      var b = next[i];
+      var names = {};
+      [a, b].forEach(function (x) { Array.prototype.forEach.call(x.attributes, function (at) { names[at.name] = 1; }); });
+      Object.keys(names).forEach(function (n) {
+        var old = a.getAttribute(n);
+        var to = b.getAttribute(n);
+        if (old === to || el.getAttribute(n) !== old) return;
+        if (to === null) el.removeAttribute(n); else el.setAttribute(n, to);
+      });
+      if (a.childNodes.length === b.childNodes.length && el.childNodes.length === a.childNodes.length) {
+        Array.prototype.forEach.call(a.childNodes, function (node, j) {
+          var there = el.childNodes[j];
+          var to = b.childNodes[j];
+          if (node.nodeType === 3 && to.nodeType === 3 && there.nodeType === 3 && there.nodeValue === node.nodeValue && to.nodeValue !== node.nodeValue) there.nodeValue = to.nodeValue;
+        });
+      } else if (!a.children.length && el.textContent === a.textContent) el.textContent = b.textContent;
     });
   }
 
@@ -1176,6 +1298,12 @@
   // (src/test/widget/runtimeLocales.test.ts).
   // ════════════════════════════════════════════════════════════════════
   var I18n = (function () {
+    /** The pack of `locale` (packOf above), or null. */
+    function packFor(locale) {
+      var packs = typeof window !== 'undefined' && window.__gs_i18n;
+      var pack = packs && Object.prototype.hasOwnProperty.call(packs, locale) ? packs[locale] : null;
+      return pack && pack.core ? pack : null;
+    }
     var dict = {
       // @locale en
       en: {
@@ -1456,6 +1584,12 @@
         // a product URL is long, percent-encoded and unreadable, and printing
         // it told the visitor nothing they could act on.
         msgOpenLink: 'Open link',
+        dayToday: 'Today',
+        dayYesterday: 'Yesterday',
+        langTitle: 'Language',
+        langChange: 'Change language',
+        langChanged: 'Language changed',
+        langFailed: 'The language could not be changed. Please try again.',
 
       },
       // @locale fa
@@ -1718,6 +1852,12 @@
         convRetry: 'تلاش مجدد',
         threadLoadError: 'بارگذاری این گفتگو انجام نشد',
         msgOpenLink: 'باز کردن لینک',
+        dayToday: 'امروز',
+        dayYesterday: 'دیروز',
+        langTitle: 'زبان',
+        langChange: 'تغییر زبان',
+        langChanged: 'زبان تغییر کرد',
+        langFailed: 'زبان تغییر نکرد. لطفاً دوباره امتحان کنید.',
 
       },
       // @locale tr
@@ -1980,6 +2120,12 @@
         convRetry: 'Tekrar dene',
         threadLoadError: 'Bu konuşma yüklenemedi',
         msgOpenLink: 'Bağlantıyı aç',
+        dayToday: 'Bugün',
+        dayYesterday: 'Dün',
+        langTitle: 'Dil',
+        langChange: 'Dili değiştir',
+        langChanged: 'Dil değiştirildi',
+        langFailed: 'Dil değiştirilemedi. Lütfen tekrar deneyin.',
 
       },
       // @locale-end
@@ -1990,8 +2136,20 @@
         // string silently falls back to English.
         var base = String(locale || 'en').toLowerCase().split('-')[0];
         var l = dict[locale] ? locale : (dict[base] ? base : 'en');
-        return (dict[l] && dict[l][key]) || dict.en[key] || key;
+        var pack = packFor(locale);
+        return (pack && pack.core[key]) || (dict[l] && dict[l][key]) || dict.en[key] || key;
       },
+      pack: packFor,
+      /** A text of Core's own said in `from`, as `to` says it; null when it is none of them. */
+      translate: function (from, to, text) {
+        if (!text) return null;
+        for (var key in ((packFor(from) || {}).core || dict[from] || dict.en)) {
+          if (this.t(from, key) === text) return this.t(to, key);
+        }
+        return null;
+      },
+      /** Can the widget speak `locale` as it is, without a file more? */
+      has: function (locale) { return !!packFor(locale) || !!(dict[locale] && dict[locale].chat); },
     };
 
   })();
@@ -2453,6 +2611,7 @@
           // The AI greeting on screen before the conversation exists ({ locale }):
           // the server stores its own copy before this first message.
           aiIntro: payload.aiIntro || null,
+          uiLanguage: ctx.config.language && ctx.config.language.id,
 
           text: payload.text,
           onConversation: function (cid) {
@@ -3599,6 +3758,8 @@
 
     return {
       attach: attach,
+      /** The connection line in the language in use now. */
+      relabel: function () { renderBanner(transportStore.get()); },
       showToast: showToast,
       hideToast: hideToast,
       playBeep: playBeep,
@@ -3828,6 +3989,8 @@
     return {
       wire: wire,
       publish: publish,
+      /** An availability another answer brought (a language switch's /config). */
+      apply: apply,
       /** Read the state again (the panel opened); at most once a minute. */
       refresh: function () { refresh(REFRESH_OPEN_MS); },
       isLiveChatEnabled: function () { return liveChatEnabled; },
@@ -6212,6 +6375,7 @@
         var departmentId = ctx.departments && ctx.departments.getSelectedId();
         if (departmentId) body.department_id = departmentId;
         if (identity.privacyAccepted()) body.privacy_consent = true;
+        if (ctx.config.language) body.ui_language = ctx.config.language.id;
         var before = chatStore.get().conversationId;
 
         ctx.fetchWith(ctx.apiBase + '/api/widget/offline-messages', {
@@ -6457,7 +6621,7 @@
     var shown = {};             // the view-model last drawn
     var caret = null;           // the search field's caret, while a repaint replaces the field
 
-    function isRtl() { return (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa'; }
+    function isRtl() { return widgetDir(ctx) === 'rtl'; }
 
     function publicArticleUrl(slug) {
       // Articles are served by the same public host as the site that mounted
@@ -7269,6 +7433,11 @@
     // Mount the active presentation template BEFORE anything renders.
     // A missing renderer is fatal: Core has no markup of its own.
     Presentation = resolvePresentation(ctx, function (key) { return I18n.t(ctx.locale, key); });
+    // The visitor may choose the language: the instance can be changed under
+    // the surfaces (pickLanguage below). Otherwise it is the renderer's own.
+    var langOptions = config.language && Array.isArray(config.language.options) && config.modules && config.modules.lang ? config.language.options : null;
+    var langSwitch = Presentation && langOptions && switchable(Presentation);
+    if (langSwitch) Presentation = langSwitch.face;
     if (!Presentation) {
       Util.warn('FATAL: no presentation template registered');
       return { isOpen: function(){ return false; }, open: function(){ return false; }, close: function(){ return false; }, toggle: function(){ return false; }, setUnread: function(){} };
@@ -8647,6 +8816,7 @@
       status: 'idle',        // 'idle'|'selected'|'uploading'|'ready'|'error'
       progress: 0,           // 0..100
       error: '',
+      why: null,             // says `error` in the widget's language (failAttachment)
       attachmentId: null,    // server-issued, used in /message payload
       // A voice note is previewed INSIDE the composer pill (play / delete /
       // send) instead of as a file chip above it, so it has to be
@@ -8849,10 +9019,6 @@
     // a chat/home header title (design §2).
     var headerTitle = brandName;
 
-    // Operator team — surfaced in the header as a stacked avatar row, the
-    // way Intercom / Crisp / Drift do. Replaces the single workspace-logo
-    // badge that used to sit there.
-    var teamMembers = Array.isArray(config.teamMembers) ? config.teamMembers.slice(0, 4) : [];
 
     var existingPanel = shadowRoot.querySelector ? shadowRoot.querySelector('.panel') : null;
     if (existingPanel && existingPanel.parentNode) existingPanel.parentNode.removeChild(existingPanel);
@@ -8867,17 +9033,18 @@
     })();
     panel.className = 'panel ' + posClass + (__animOn ? ' anim-on' : '');
     // Apply RTL to the entire panel when the resolved widget locale is RTL
-    // (currently only fa). Without this, the body, tabs, composer and
-    // attachments stay LTR even though the strings are Persian.
-    if ((ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa') {
-      panel.setAttribute('dir', 'rtl');
-      panel.classList.add('panel-rtl');
-    } else {
-      panel.setAttribute('dir', 'ltr');
-    }
+    // (fa, and ar, ur and he by their packs). Without this, the body, tabs,
+    // composer and attachments stay LTR even though the strings are Persian.
     // The widget's language, whatever the host page's is (WCAG 3.1.2): a
     // Persian widget on an English-themed site is read with a Persian voice.
-    panel.setAttribute('lang', String(ctx.locale || 'en').split('-')[0]);
+    // (A pack's whole id: `zh-Hans` picks the glyphs too.)
+    function dressPanel() {
+      var dir = widgetDir(ctx);
+      panel.setAttribute('dir', dir);
+      panel.classList.toggle('panel-rtl', dir === 'rtl');
+      panel.setAttribute('lang', packOf(ctx.locale) ? ctx.locale : String(ctx.locale || 'en').split('-')[0]);
+    }
+    dressPanel();
     // The accent the shell wears (the loader puts the workspace's colour
     // there, or its kit's in place of the uncustomised one: loader.js
     // applyConfigToShell) as a readable accent with its ink
@@ -8923,6 +9090,11 @@
     };
     panel.innerHTML = Presentation.shellHtml(shellVm);
     shellDiv.appendChild(panel);
+    // The elements a language switch says anew where they stand.
+    var langShell = langSwitch && everyIn(panel);
+    // The same markup, untouched, in the language last spoken (never with the
+    // template's extras: they come after it is made).
+    var langMade = langSwitch && { shell: everyIn(treeOf(Presentation.shellHtml(shellVm))), frame: everyIn(treeOf(Presentation.chatFrameHtml ? Presentation.chatFrameHtml(shellVm) : '')) };
 
     // SINGLE-VIEW ARCHITECTURE: the chat surface is a full view like every
     // other one. It is built ONCE (so every composer/transport binding below
@@ -8937,6 +9109,7 @@
       chatFrame = __frameWrap.firstElementChild;
       if (chatFrame) chatMessagesHost = chatFrame.querySelector('[data-chat-messages]');
     }
+    var langFrame = langSwitch && chatFrame ? [chatFrame].concat(everyIn(chatFrame)) : [];
     function chatQ(sel) {
       var el = chatFrame ? chatFrame.querySelector(sel) : null;
       return el || panel.querySelector(sel);
@@ -9377,6 +9550,10 @@
       if (attBar) attBar.style.width = pct + '%';
       if (attRetryBtn) attRetryBtn.hidden = !(s.status === 'error' && !!s.file);
     }
+    /** The pending attachment failed: `why()` says it, again once another language is spoken. */
+    function failAttachment(why, more) {
+      attachmentStore.set(Object.assign({ status: 'error', error: why(), why: why }, more));
+    }
     if (attRemoveBtn) {
       attRemoveBtn.addEventListener('click', function () {
         resetAttachment();
@@ -9398,8 +9575,7 @@
       return localNumber(u && v < 10 ? Math.round(v * 10) / 10 : Math.round(v)) + ' ' + t(['sizeB', 'sizeKB', 'sizeMB'][u]);
     }
     function numberLocale() {
-      var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-      return l === 'fa' ? 'fa-IR' : l === 'tr' ? 'tr-TR' : 'en-US';
+      return languageOf(ctx.locale).intl;
     }
     function localNumber(n) {
       try {
@@ -9423,7 +9599,7 @@
         var name = sub === 'jpeg' ? 'JPG' : sub === 'plain' ? 'TXT' : sub.replace(/^x-|^vnd\./, '').split(/[.+]/)[0].toUpperCase();
         if (name && names.indexOf(name) < 0) names.push(name);
       });
-      return names.length ? String(t('typeNotAllowedList')).split('{types}').join(names.join(/^fa/i.test(ctx.locale || '') ? '، ' : ', ')) : t('typeNotAllowed');
+      return names.length ? String(t('typeNotAllowedList')).split('{types}').join(names.join(listSeparator(ctx.locale))) : t('typeNotAllowed');
     }
     attachmentStore.subscribe(renderAttachmentPreview);
     renderAttachmentPreview();
@@ -9628,11 +9804,13 @@
       // against attachCfg.allowedMimes, which only ever lists file types.
       var isVoiceNote = Object.prototype.hasOwnProperty.call(AUDIO_EXT_BY_MIME, file.type);
       if (!isVoiceNote && allowed.indexOf(file.type) < 0) {
-        setFile({ status: 'error', error: typesAllowedText(allowed) });
+        setFile();
+        failAttachment(function () { return typesAllowedText(allowed); });
         return;
       }
       if (file.size > maxBytes) {
-        setFile({ status: 'error', error: tooLargeText(maxBytes) });
+        setFile();
+        failAttachment(function () { return tooLargeText(maxBytes); });
         return;
       }
       setFile({ file: file, status: 'uploading', progress: 10, error: '' });
@@ -9652,7 +9830,7 @@
       }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, data: j }; }); })
         .then(function (resp) {
           if (up !== uploadSeq) return null;
-          if (!resp.ok || !resp.data || !resp.data.attachment_id) throw new Error(localizeUploadError(resp.data && resp.data.error));
+          if (!resp.ok || !resp.data || !resp.data.attachment_id) throw new Error((resp.data && resp.data.error) || '');
           attachmentStore.set({ attachmentId: resp.data.attachment_id, progress: 40 });
           return new Promise(function (resolve, reject) {
             var reader = new FileReader();
@@ -9669,16 +9847,15 @@
         })
         .then(function (resp) {
           if (up !== uploadSeq) return;
-          if (!resp.ok) throw new Error(localizeUploadError(resp.data && resp.data.error));
+          if (!resp.ok) throw new Error((resp.data && resp.data.error) || '');
           attachmentStore.set({ status: 'ready', progress: 100, error: '' });
         })
         .catch(function (err) {
           if (up !== uploadSeq) return;
-          // read_failed (FileReader) and any network-level rejection never
-          // carry a localized message — fall back to the generic string.
-          var msg = (err && err.message) || '';
-          var isKnownLocalized = msg && msg !== 'read_failed';
-          attachmentStore.set({ status: 'error', progress: 0, error: isKnownLocalized ? msg : (t('uploadFailed') || 'Upload failed') });
+          // The server's own reasons have words; read_failed (FileReader) and a
+          // connection that broke are the generic ones.
+          var reason = (err && err.message) || '';
+          failAttachment(function () { return localizeUploadError(reason); }, { progress: 0 });
         });
     }
     if (attachBtn && attachInput) {
@@ -9859,7 +10036,7 @@
     /** No recording: the device goes and the composer says why (never over a file picked meanwhile). */
     function micFailed(key) {
       stopMicStream();
-      if (attachmentStore.get().status === 'idle') attachmentStore.set({ status: 'error', error: t(key) });
+      if (attachmentStore.get().status === 'idle') failAttachment(function () { return t(key); });
     }
     function startRecording() {
       if (recordingActive || recordPending || !micBtn || isPastChat()) return;
@@ -10302,11 +10479,6 @@
     }
     // What is left of the limit, in the locale's digits, once it is near;
     // reaching it is said to a screen reader once.
-    var charsLeftNf = null;
-    try {
-      var nfBase = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-      charsLeftNf = new Intl.NumberFormat(nfBase === 'fa' ? 'fa-IR' : nfBase === 'tr' ? 'tr-TR' : 'en-US');
-    } catch (_) { charsLeftNf = null; }
     var inputWrapEl = chatQ('[data-input-wrap]');
     var charsLimitSaid = false;
     function syncCharsLeft() {
@@ -10318,7 +10490,7 @@
         return;
       }
       var label = Math.max(0, left);
-      try { if (charsLeftNf) label = charsLeftNf.format(label); } catch (_) {}
+      try { label = new Intl.NumberFormat(numberLocale()).format(label); } catch (_) {}
       inputWrapEl.setAttribute('data-chars-left', String(label));
       if (left <= 0 && !charsLimitSaid) {
         charsLimitSaid = true;
@@ -10355,6 +10527,17 @@
       msgInput.addEventListener('input', function () {
         syncDraftFromInput(); maybeEmitTyping(); syncComposerDraftState(); autosizeComposer();
       });
+      // Measured again once it has a width (it is filled while the panel is
+      // still closed), and when that changes: its hint may take two lines.
+      if (typeof ResizeObserver === 'function') {
+        var composerWidth = 0;
+        new ResizeObserver(function () {
+          var width = msgInput.clientWidth;
+          if (width === composerWidth) return;
+          composerWidth = width;
+          if (width) autosizeComposer();
+        }).observe(msgInput);
+      }
     }
 
     // Migrate pending draft → real conversationId the moment one is assigned.
@@ -10521,7 +10704,7 @@
           // config ever set it — so every skeleton painted LTR and then
           // flipped when the real, locale-derived view arrived. Derive it the
           // same way every real render does.
-          rtl: (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa',
+          rtl: widgetDir(ctx) === 'rtl',
           fields: prechatFieldCount(),
           chatEnabled: chatEnabled,
           composer: composerSkeletonCaps(),
@@ -10987,8 +11170,7 @@
         if (!calendar) return 'fa-IR';
         return ctx.config && ctx.config.calendar === 'gregorian' ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian';
       }
-      if (l === 'tr') return 'tr-TR';
-      return 'en-US';
+      return languageOf(ctx.locale).intl;
     }
 
     /**
@@ -11041,6 +11223,7 @@
       return t(key) || '';
     }
 
+    var convRows = [];  // the list as the server last sent it (a language switch words it again)
     function mapConversationVm(c) {
       var preview = c.preview || '';
       // Which way the line reads: by its first letter where someone wrote it,
@@ -11172,6 +11355,7 @@
           }
           var rows = data && data.conversations ? data.conversations : [];
           noteConvMeta(rows);
+          convRows = rows;
           conversationsStore.set({
             loaded: true,
             loading: false,
@@ -11780,7 +11964,7 @@
       if (!body) return;
       var cs = conversationsStore.get();
       var listVm = {
-        rtl: (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa',
+        rtl: widgetDir(ctx) === 'rtl',
         loading: cs.loading && !cs.loaded,
         conversations: cs.items,
         error: !!cs.error,
@@ -11831,13 +12015,17 @@
       if (!body) return;
       if (cardVideo()) { cardsHeld = true; return; }
       if (ext('hold')) return;
+      // The open list of languages is not taken from under the visitor.
+      if (langListOpen()) { langHeld = true; return; }
+      var langFocus = langUi && langUi.node.contains(shadowRoot.activeElement);
       var pState = presenceStore.get();
       var kbState = kbStore.get() || {};
       var convState = conversationsStore.get() || {};
       var homeVm = {
-        rtl: (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa',
+        rtl: widgetDir(ctx) === 'rtl',
         isOnline: pState.status === 'online' && pState.liveChatEnabled !== false,
-        teamMembers: teamMembers,
+        // Read anew each time: a change of language brings the team in it.
+        teamMembers: Array.isArray(config.teamMembers) ? config.teamMembers.slice(0, 4) : [],
         categories: kbState.categories || [],
         articles: kbState.articles || [],
         conversations: convState.items || [],
@@ -11881,7 +12069,8 @@
       bindSmartSurface(body.querySelector('.smart-home-card'), smartSurface);
       homeChat = !!homeVm.chatEnabled;
       ctx.markTopics();
-      placeHomeCards();
+      placeHomeEnd();
+      if (langFocus) focusLanguage();
     }
 
     /** Home's ways into the chat and into an article, wherever `root` draws them. */
@@ -11915,7 +12104,8 @@
     // home is first shown in an open panel, and put in as the last child of
     // home's scroller, so nothing above them moves. Home's repaints keep the
     // node: a picture does not load twice and a video keeps its place.
-    var homeCards = Array.isArray(config.homeCards) && config.homeCards.length ? config.homeCards : null;
+    function homeCardsOf(cfg) { return Array.isArray(cfg.homeCards) && cfg.homeCards.length ? cfg.homeCards : null; }
+    var homeCards = homeCardsOf(config);
     var homeChat = false;    // home's last paint offered the chat
     var cardsAsked = false;
     var cardsMod = null;     // the module, once it and its stylesheet settled
@@ -11940,7 +12130,7 @@
       function show() {
         if (!mod || cardsMod) return;
         cardsMod = mod;
-        placeHomeCards();
+        placeHomeEnd();
       }
       function done() { if (!--pending) show(); }
       // By its content hash, else by its canonical name (moduleSources).
@@ -11992,8 +12182,272 @@
         cardsHtml = html;
         cardsBox = html ? homeCardsNode(html) : null;
       }
-      if (cardsBox && scroller.lastChild !== cardsBox) scroller.appendChild(cardsBox);
+      // (Before the language selector, when it is already there.)
+      var after = langUi && langUi.node.parentNode === scroller ? langUi.node : null;
+      if (cardsBox && (cardsBox.parentNode !== scroller || cardsBox.nextSibling !== after)) scroller.insertBefore(cardsBox, after);
     }
+    /** What stands at the end of home: the cards, then the language selector. */
+    function placeHomeEnd() {
+      placeHomeCards();
+      placeLanguage();
+    }
+
+    // ─── The visitor's language (`config.language`, docs/visitor-widget/P2A.md §7) ───
+    // The selector is runtime-lang.js's, asked for with its stylesheet once
+    // home is drawn in an open panel, and stands at the end of home. A switch
+    // asks the server for the widget in the other language and says what is on
+    // screen anew where it stands: the visitor, the conversation, what they
+    // wrote, chose or are sending are never touched.
+    var langUi = null;       // the selector, once it and its stylesheet settled
+    var langAsked = null;    // what waits for it, while it is on its way
+    var langHeld = false;    // a repaint of home waits for the list to close
+    var langPick = 0;        // the latest pick: an older one's answer is dropped
+    var langBusy = false;
+    var langCurrent = langSwitch ? config.language.id : '';
+    function langWords() { return { title: t('langTitle'), change: t('langChange'), failed: t('langFailed') }; }
+    function langListOpen() { return !!langUi && !!langUi.node.querySelector('[aria-expanded="true"]'); }
+    function focusLanguage() {
+      var button = langUi && langUi.node.isConnected && langUi.node.querySelector('button');
+      try { if (button) button.focus({ preventScroll: true }); } catch (_) {}
+    }
+    /** The selector for `then(ui)`; never called when the module or its stylesheet does not come. */
+    function withLanguageUi(then) {
+      if (langUi) { then(langUi); return; }
+      if (langAsked) { langAsked.push(then); return; }
+      langAsked = [then];
+      var mod = null;
+      var styled = false;
+      function settle() {
+        if (!mod || !styled || langUi) return;
+        langUi = mod.create({
+          options: langOptions, current: langCurrent, words: langWords(), onPick: pickLanguage,
+          // Home's repaint that waited for the list (not under the pick itself:
+          // the focus is on its way back to the button).
+          onToggle: function (open) {
+            if (open || !langHeld) return;
+            setTimeout(function () {
+              if (!langHeld || langListOpen()) return;
+              langHeld = false;
+              if (shellStore.get().activeTab === 'home') renderHome();
+            }, 0);
+          },
+        });
+        langUi.set({ busy: langBusy });
+        langAsked.forEach(function (fn) { fn(langUi); });
+      }
+      (function link(href) {
+        if (!href) return;
+        var el = document.createElement('link');
+        el.rel = 'stylesheet';
+        el.setAttribute('data-gs-lang', '');
+        el.onload = function () { styled = true; settle(); };
+        // By its content hash, else by its canonical name (moduleSources).
+        el.onerror = function () {
+          if (el.parentNode) el.parentNode.removeChild(el);
+          if (href === config.language.styleUrl) link(ctx.assetBase + '/widget/runtime-lang.css?v=' + encodeURIComponent(config.loaderVersion || 'dev'));
+        };
+        el.href = href;
+        shadowRoot.appendChild(el);
+      })(config.language.styleUrl);
+      ModuleLoader.loadFor(ctx, 'lang', 'runtime-lang.js', function (m) {
+        mod = m && m.v === 1 && typeof m.create === 'function' ? m : null;
+        settle();
+      });
+    }
+    function placeLanguage() {
+      if (!langSwitch || !shellStore.get().isOpen || shellStore.get().activeTab !== 'home') return;
+      if (!langUi) { if (!langAsked) withLanguageUi(placeLanguage); return; }
+      var scroller = body && body.querySelector('.wy-home-scroll');
+      if (!scroller || scroller.closest('.wy-skeleton')) return;
+      if (scroller.lastChild !== langUi.node) scroller.appendChild(langUi.node);
+    }
+    /** `url` (or, when that fails, its canonical name) run once as a script; `done(ok)`. */
+    function loadLanguageFile(id, url, done) {
+      if (I18n.has(id)) { done(true); return; }
+      // Only from where this widget's own files come.
+      function originOf(u) { try { return new URL(u, window.location.href).origin; } catch (_) { return ''; } }
+      var from = originOf(url);
+      if (!url || !from || (from !== originOf(config.modules.lang) && from !== originOf(ctx.assetBase || config.modules.lang))) { done(false); return; }
+      function end(ok) { done(ok && I18n.has(id)); }
+      (function inject(src, canonical) {
+        var script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = function () { end(true); };
+        script.onerror = function () {
+          if (script.parentNode) script.parentNode.removeChild(script);
+          if (canonical !== src) inject(canonical, canonical); else end(false);
+        };
+        document.head.appendChild(script);
+      })(url, String(url).replace(/\.[0-9a-f]{6,16}\.js$/, '.js?v=' + encodeURIComponent(config.loaderVersion || 'dev')));
+    }
+    /** The template's faces for `locale`, as the loader waits for them before a first paint (half a second at most). */
+    function prepareLanguage(locale) {
+      var registry = window.__gs_presentation_registry;
+      var desc = registry && registry.resolve(config.templateId);
+      var mod = desc && window[desc.globalKey];
+      try { return Promise.resolve(mod.prepare({ locale: locale, templateId: config.templateId })).catch(function () {}); }
+      catch (_) { return Promise.resolve(); }
+    }
+    /** Asks for the widget in language `id` and speaks it; a newer pick makes this one stale. */
+    function pickLanguage(id) {
+      // The recording's bar and its file belong to the language they began in.
+      if (!langSwitch || recordingActive || recordPending || !langOptions.some(function (o) { return o.id === id; })) return;
+      if (id === langCurrent && !langBusy) return;
+      var my = ++langPick;
+      var fresh = null;
+      setLangBusy(true);
+      function stale() { return my !== langPick; }
+      // Its whole way, the answer and the file: one that never comes must not keep the list shut.
+      var timer = setTimeout(function () { failed(new Error('timeout')); }, 15000);
+      function failed(e) {
+        clearTimeout(timer);
+        if (stale()) return;
+        langPick++;
+        Util.warn('language switch failed', e && e.message);
+        langBusy = false;
+        if (langUi) langUi.set({ busy: false, error: true });
+        // Its own note is an alert; without the selector on screen, said here.
+        if (!langUi || !langUi.node.isConnected) say(t('langFailed'));
+      }
+      ctx.fetchWith(ctx.apiBase + '/api/widget/config?workspace_id=' + encodeURIComponent(ctx.workspaceId) + '&ui_language=' + encodeURIComponent(id), { method: 'GET' })
+        .then(function (r) { if (!r.ok) throw new Error('config_failed_' + r.status); return r.json(); })
+        .then(function (body) {
+          // Another language than the one asked for: it is not offered any more.
+          if (!body || !body.language || body.language.id !== id) throw new Error('language_not_offered');
+          fresh = body;
+          if (stale()) return;
+          return Promise.all([
+            new Promise(function (resolve, reject) {
+              loadLanguageFile(id, body.language.packUrl, function (ok) { if (ok) resolve(); else reject(new Error('language_file')); });
+            }),
+            prepareLanguage(id),
+          ]);
+        })
+        .then(function () {
+          if (stale()) return;
+          clearTimeout(timer);
+          if (recordingActive || recordPending || !speak(fresh)) throw new Error('language_markup');
+          try { window.localStorage.setItem('gs:lang:' + ctx.workspaceId, id); } catch (_) {}
+          setLangBusy(false);
+          say(t('langChanged'));
+        })
+        .catch(failed);
+    }
+    function setLangBusy(on) {
+      langBusy = on;
+      if (langUi) langUi.set({ current: langCurrent, words: langWords(), busy: on, error: false });
+    }
+    // What of /config is in a language, and nothing else of it.
+    var LANG_KEYS = ['locale', 'widgetLanguage', 'language', 'launcherText', 'welcomeMessage', 'availability', 'teamMembers',
+      'platformBrandName', 'platformName', 'poweredBy', 'templateOptions', 'homeCards', 'greetingMessage'];
+    /** Speaks the language of `fresh` (its /config) from now on; false, with nothing changed, when the template's markup is another in it. */
+    function speak(fresh) {
+      var from = ctx.locale;
+      var pickerHtml = function () { return emojiPickerEl && emojiPickerEl.children.length && Presentation.emojiPickerHtml ? Presentation.emojiPickerHtml() : ''; };
+      var was = Object.assign({ picker: everyIn(treeOf(pickerHtml())) }, langMade);
+      var before = {};
+      LANG_KEYS.concat('words', 'ownWords', 'dir', 'intl', 'point').forEach(function (k) { before[k] = config[k]; });
+      LANG_KEYS.forEach(function (k) { config[k] = fresh[k]; });
+      ctx.locale = shellVm.locale = fresh.locale;
+      var next = resolvePresentation(ctx, t);
+      var shape = {
+        shell: everyIn(treeOf(next.shellHtml(shellVm))), frame: everyIn(treeOf(next.chatFrameHtml ? next.chatFrameHtml(shellVm) : '')),
+      };
+      if (!sameShape(was.shell, shape.shell) || !sameShape(was.frame, shape.frame) || langShell.length !== was.shell.length || langFrame.length !== was.frame.length) {
+        Object.assign(config, before);
+        ctx.locale = shellVm.locale = from;
+        return false;
+      }
+      langSwitch.swap(next);
+      langMade = shape;
+      langCurrent = ctx.language.current = fresh.language.id;
+      relabel(langShell, was.shell, shape.shell);
+      relabel(langFrame, was.frame, shape.frame);
+      if (was.picker.length) {
+        var picker = everyIn(treeOf(pickerHtml()));
+        var shown = everyIn(emojiPickerEl);
+        if (sameShape(was.picker, picker) && shown.length === picker.length) relabel(shown, was.picker, picker);
+      }
+      dressPanel();
+      panel.setAttribute('aria-label', brandName || t('chat'));
+      welcomeMessage = config.welcomeMessage || t('welcomeFallback');
+      homeCards = homeCardsOf(config);
+      // The composer's own text: the owner's, else the template's.
+      var fieldAt = langFrame.indexOf(msgInput);
+      var fieldText = ownPlaceholder ? ownText(ownPlaceholder, ctx.locale) : fieldAt < 0 ? '' : shape.frame[fieldAt].getAttribute('placeholder') || '';
+      if (msgInput && ownPlaceholder) msgInput.setAttribute('placeholder', fieldText);
+      if (typingLabel) typingLabel.textContent = I18n.translate(from, ctx.locale, typingLabel.textContent) || typingLabel.textContent;
+      var pace = replyEstimateText(ctx, t) || t('homeReplyFast');
+      var sub = chatFrame && chatFrame.querySelector('.wy-head-sub');
+      if (sub && sub.textContent === paceSaid) sub.textContent = pace;
+      paceSaid = pace;
+      // What waits in the composer (their own words quoted too), the connection's line, the call.
+      if (pendingQuote && pendingQuote.author === I18n.t(from, 'you')) {
+        pendingQuote.author = t('you');
+        if (replyPreviewAuthorEl) replyPreviewAuthorEl.textContent = pendingQuote.author;
+      }
+      var pending = attachmentStore.get();
+      if (pending.status === 'error' && pending.why) attachmentStore.set({ error: pending.why() }); else renderAttachmentPreview();
+      notify.relabel();
+      relabelCall(from);
+      // The list's lines are worded when it is read; what was seen since stays seen.
+      var items = conversationsStore.get().items || [];
+      if (items.length && convRows.length) {
+        conversationsStore.set({ items: items.map(function (it) {
+          var row = convRows.filter(function (r) { return r.id === it.id; })[0];
+          return row ? Object.assign(mapConversationVm(row), { unreadCount: it.unreadCount }) : it;
+        }) });
+      }
+      presence.apply(config.availability);
+      applyComposerState();
+      syncAttachButton();
+      syncJumpButton();
+      ext('language', fieldText);
+      // The questions the AI offers and the help list are asked for again.
+      chatUI.x[0].loaded = false;
+      kbStore.set({ loadedAt: 0 });
+      kbUI.again();
+      if (shell && typeof shell.onLanguage === 'function') { try { shell.onLanguage(); } catch (_) { /* its own */ } }
+      // The view on screen, at the place it was read to.
+      var scroller = body && body.querySelector('.wy-home-scroll, .wy-list-scroll');
+      var at = scroller && scroller.scrollTop;
+      langHeld = false;
+      renderBody();
+      scroller = at && body.querySelector('.wy-home-scroll, .wy-list-scroll');
+      if (scroller) scroller.scrollTop = at;
+      return true;
+    }
+    /** The call on screen, said in the new language where it stands: its video, sound and controls stay. */
+    function relabelCall(from) {
+      var host = callHost();
+      var cs = callSurfaceStore.get();
+      var surface = host && host.querySelector('[data-call-surface]');
+      if (!surface) return;
+      // (Ended, it is drawn anew: nothing plays in it.)
+      if (cs.phase === 'ended' || cs.phase === 'failed') surface.removeAttribute('data-call-sig');
+      else everyIn(surface).forEach(function (el) {
+        ['aria-label', 'title'].forEach(function (n) {
+          var to = I18n.translate(from, ctx.locale, el.getAttribute(n));
+          if (to) el.setAttribute(n, to);
+        });
+      });
+      renderCallHost();
+    }
+    /**
+     * The visitor's language for whatever else offers it (null while there is
+     * nothing to choose): the choices, the one in use, `open()` shows the
+     * list, `pick(id)` changes it.
+     */
+    ctx.language = langSwitch ? {
+      options: langOptions,
+      current: langCurrent,
+      open: function () {
+        switchTab('home');
+        withLanguageUi(function (ui) { placeLanguage(); if (ui.node.isConnected) ui.open(); });
+      },
+      pick: pickLanguage,
+    } : null;
     function homeCardsNode(html) {
       var box = document.createElement('div');
       box.setAttribute('data-home-cards', '');
@@ -12158,7 +12612,7 @@
       if (!opened || (s.activeTab !== 'home' && s.activeTab !== 'help')) return;
       kbUI.again();
       if (kbEnabled && kbUI.due()) renderBody();
-      else if (s.activeTab === 'home') placeHomeCards();
+      else if (s.activeTab === 'home') placeHomeEnd();
     });
     kbStore.subscribe(function () { panel.classList.toggle('kb-none', !!kbEnabled && kbNone()); });
 
@@ -13344,6 +13798,7 @@
         // engine would have set. This goes through the real store, so the
         // real renderCallSurface + real CSS do the work.
         callSurface: function (patch) { callSurfaceStore.set(patch); },
+        language: ctx.language,
       } : undefined,
       refreshIdentity: function () { identity.fetchMe(function () { renderBody(); }); },
       /** Single source of truth for panel visibility. */
@@ -13377,7 +13832,8 @@
         // a phone, focusing a textarea summons the on-screen keyboard, which
         // eats half the panel before the visitor has decided to type.
         setTimeout(function () {
-          if (!shellStore.get().isOpen || ext('autofocus', coreFocused)) return;
+          // (Nor from the list of languages the visitor opened meanwhile: that closes it.)
+          if (!shellStore.get().isOpen || langListOpen() || ext('autofocus', coreFocused)) return;
           var wantsComposer = msgInput
             && !msgInput.disabled
             && !isCoarsePointer()

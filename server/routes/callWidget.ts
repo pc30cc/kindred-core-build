@@ -19,6 +19,7 @@ import {
   computeEffectiveCallCenterLocales,
   callWidgetDesignSettings,
   type CallWidgetDesignSettings,
+  type PlatformCallCenterSettings,
   type WorkspaceCallCenterSettings,
 } from '../services/callCenter/settings.js';
 import { signWidgetSession, verifyWidgetSession } from '../services/callCenter/widgetSession.js';
@@ -78,7 +79,9 @@ import { resolveWidgetAssetBase, getLoaderAssetBase } from '../services/widget/p
 import { widgetTemplateAssetKeys, resolveWidgetTemplateId } from '../services/widget/presentationAssets.js';
 import { buildPoweredByConfig, isPoweredByAllowedForPlan } from '../services/widget/poweredBy.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
-import { workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { getWidgetPlatformSnapshot, visitorLanguagePolicyOf, workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { isVisitorLanguageShipped } from '../services/widget/visitorLanguages.js';
+import { isPackLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import type { Edition } from '../../shared/edition.js';
 import { widgetDateHints } from '../../shared/widgetTemplates.js';
 import { callLauncherNeedsPresence, resolveCallLauncher, type CallLauncherStyle } from '../../shared/callLauncherStyles.js';
@@ -853,14 +856,41 @@ async function computePublicBootstrap(
         eta_seconds_per_position: platform.queue_eta_seconds_per_position,
         offer_callback_after_seconds: platform.queue_offer_callback_after_seconds,
       },
-      i18n: (() => {
-        const eff = computeEffectiveCallCenterLocales(platform, ws);
-        return { default_locale: eff.default_locale, available_locales: eff.available };
-      })(),
+      i18n: callWidgetLanguages(platform, ws, await offeredCallPacks(config, platform, edition)),
       recording,
       provider_ready,
       departments,
     },
+  };
+}
+
+/**
+ * The visitor language packs the call widget may speak: named by the Super
+ * Admin's visitor languages and built. Read (from the chat widget's cached
+ * platform snapshot) only when the platform's own call languages name one.
+ */
+async function offeredCallPacks(config: ServerConfig, platform: PlatformCallCenterSettings, edition: Edition | null): Promise<string[]> {
+  if (!(platform.widget_available_locales || []).some(isPackLanguage)) return [];
+  try {
+    return visitorLanguagePolicyOf(await getWidgetPlatformSnapshot(config), edition).enabled
+      .filter((id) => isPackLanguage(id) && isVisitorLanguageShipped(id));
+  } catch {
+    return [];
+  }
+}
+
+/** The bootstrap's `i18n`; `languages` (names, direction, Intl tag) only while a pack language is among them. */
+function callWidgetLanguages(platform: PlatformCallCenterSettings, ws: WorkspaceCallCenterSettings, packs: readonly string[]) {
+  const eff = computeEffectiveCallCenterLocales(platform, ws, packs);
+  return {
+    default_locale: eff.default_locale,
+    available_locales: eff.available,
+    ...(eff.available.some(isPackLanguage) ? {
+      languages: eff.available.flatMap((id) => {
+        const language = visitorLanguage(id);
+        return language ? [{ id: language.id, name: language.name, short: language.short, dir: language.dir, intl: language.intl }] : [];
+      }),
+    } : {}),
   };
 }
 

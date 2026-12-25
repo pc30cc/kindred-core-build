@@ -63,6 +63,17 @@ import {
   requireOnlyAsked,
   type PrechatSettingsRow,
 } from '../../shared/prechatPolicy.js';
+import {
+  isVisitorLanguageShipped,
+  isWidgetLanguagesColumnMissing,
+  platformVisitorLanguages,
+  unofferedVisitorLanguage,
+  visitorLanguageRows,
+  visitorPackWords,
+  VISITOR_LANGUAGES_MIGRATION_REQUIRED,
+} from '../services/widget/visitorLanguages.js';
+import { respondEditionUnavailable } from '../services/editionSettings.js';
+import { isPackLanguage, resolveVisitorLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import { isChosenTemplateUnavailable, isTemplateColumnMissing, TEMPLATE_CATALOG_MIGRATION_REQUIRED } from '../services/widget/templateCatalog.js';
 import {
   CHAT_TEMPLATE_LOCALES,
@@ -125,7 +136,7 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
   const auth = await authorizeWorkspaceAccess(req, res, req.params.workspaceId, { manage: true });
   if (!auth) return;
   const sb = getServiceClient(config);
-  const [{ data, error }, retention] = await Promise.all([
+  const [{ data, error }, retention, languages] = await Promise.all([
     sb
       .from('widget_settings')
       .select('*')
@@ -139,12 +150,16 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
       .select('hot_retention_days, enabled')
       .eq('policy_key', 'visitor_page_views')
       .maybeSingle(),
+    // The languages the Super Admin lets widgets speak (migration 449); null
+    // when they cannot be read, and the page then changes no language.
+    platformVisitorLanguages(config).catch(() => null),
   ]);
   if (error) return res.status(500).json({ error: error.message });
   const policy = retention.error ? null : (retention.data as { hot_retention_days?: number | null; enabled?: boolean } | null);
   return res.json({
     settings: await withDerivedFabImageUrl(config, req.params.workspaceId, data),
     visitor_retention: policy ? { default_days: policy.hot_retention_days ?? null, enabled: policy.enabled === true } : null,
+    visitor_languages: languages ? { on: languages.on, offered: visitorLanguageRows(languages.offered), fallback: languages.fallback } : null,
   });
 });
 
@@ -285,8 +300,8 @@ widgetSettingsRouter.get('/:workspaceId/welcome', async (req, res) => {
   const workspaceId = req.params.workspaceId;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
-  const asked = String(req.query.locale || '').toLowerCase();
-  const locale = ['en', 'fa', 'tr'].includes(asked) ? asked : 'en';
+  const asked = visitorLanguage(req.query.locale)?.id;
+  const locale = asked && isVisitorLanguageShipped(asked) ? asked : 'en';
   try {
     const [platform, snapshot] = await Promise.all([
       getWidgetPlatformSnapshot(config),
@@ -296,7 +311,9 @@ widgetSettingsRouter.get('/:workspaceId/welcome', async (req, res) => {
       await bootstrapAvailability(config, workspaceId, snapshot, locale, new Date(), null)
     ).state);
     return res.json({
-      default_text: resolveWelcomeMessage(null, platform.widget?.default_welcome_message, locale),
+      // A visitor language pack says its own welcome, as /config does.
+      default_text: visitorPackWords(locale, 'server')?.welcome
+        ?? resolveWelcomeMessage(null, platform.widget?.default_welcome_message, locale),
       ai_greeting: (whileTeamIs ?? snapshot.aiAgent)?.suppressGreeting === true,
       // A quick topic that names the AI keeps its label only then (visitorTopics).
       ai_answers: (whileTeamIs ?? snapshot.aiAgent)?.visitorFacing === true,
@@ -415,11 +432,22 @@ const widgetSettingsPatchSchema = z.object({
   welcome_message: z.string().max(2000).nullable().optional(),
   placeholder_text: z.string().max(500).nullable().optional(),
   position: z.enum(['bottom-right', 'bottom-left']).optional(),
-  locale: z.string().max(16).optional(),
+  // Read by the AI, the e-mails and the help center, which have the region's
+  // languages only: never a visitor language pack.
+  locale: z.string().max(16).refine((v) => !isPackLanguage(resolveVisitorLanguage(v)), 'visitor_language_locale').optional(),
   // The widget's language: 'auto' (the visitor's browser, among the
   // platform's languages, else `locale`) or one language, which /config
   // clamps to the platform's.
-  widget_language: z.string().trim().toLowerCase().regex(/^(auto|[a-z]{2})$/).optional(),
+  // A visitor language is stored by its exact id (`pt-BR`, shared/visitorLanguages.ts).
+  widget_language: z.string().trim().max(16)
+    .transform((v) => visitorLanguage(v)?.id ?? v.toLowerCase())
+    .pipe(z.string().regex(/^(auto|[a-z]{2}|[a-z]{2}-[A-Z][A-Za-z]{1,3})$/)).optional(),
+  // Which of the platform's visitor languages this widget offers while it is
+  // on automatic (migration 449); null = all of them. Unknown ids are refused.
+  widget_languages: boundedArray(z.string().trim().max(16)
+    .refine((v) => !!visitorLanguage(v), 'visitor_language_unknown')
+    .transform((v) => visitorLanguage(v).id), 60, 1)
+    .transform((ids) => [...new Set(ids)]).nullable().optional(),
   // The legacy logo link (no field writes it any more) can only be cleared:
   // the widget then shows the logo uploaded in Settings → General.
   logo_url: z.null().optional(),
@@ -568,6 +596,34 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
     patch.widget_template_options = options.value;
   }
 
+  // A visitor language only while the platform offers it; what the row holds
+  // already never blocks another save.
+  const askedLanguages = [
+    ...(typeof patch.widget_language === 'string' && patch.widget_language !== 'auto' ? [patch.widget_language] : []),
+    ...((patch.widget_languages as string[] | null | undefined) ?? []),
+  ];
+  if (askedLanguages.length) {
+    try {
+      const languages = await platformVisitorLanguages(config);
+      if (!languages.ready && askedLanguages.some(isPackLanguage)) return res.status(409).json(VISITOR_LANGUAGES_MIGRATION_REQUIRED);
+      if (unofferedVisitorLanguage(languages, askedLanguages)) {
+        const stored = await sb.from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle();
+        if (stored.error) return res.status(500).json({ error: stored.error.message });
+        const row = stored.data as { widget_language?: string | null; widget_languages?: string[] | null } | null;
+        const id = (typeof patch.widget_language === 'string' && patch.widget_language !== 'auto'
+          ? unofferedVisitorLanguage(languages, [patch.widget_language], [row?.widget_language]) : null)
+          ?? unofferedVisitorLanguage(languages, (patch.widget_languages as string[] | null | undefined) ?? [], row?.widget_languages ?? []);
+        if (id) return res.status(400).json({ error: 'visitor_language_not_offered', id });
+      }
+    } catch (err) {
+      // en, fa and tr need no list: they are saved as before while it cannot be read.
+      if (askedLanguages.some(isPackLanguage)) {
+        if (respondEditionUnavailable(res, err)) return;
+        return res.status(500).json({ error: (err as Error).message });
+      }
+    }
+  }
+
   const store = async () => {
     let storedHomeCards: unknown = null;
     if ('home_cards' in patch) {
@@ -610,6 +666,8 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
         if ('reply_time_estimate_enabled' in patch && /reply_time_estimate_enabled/.test(error.message)) {
           return res.status(409).json({ error: 'reply_estimate_migration_required' });
         }
+        // Before migration 449 there is no list of offered languages.
+        if ('widget_languages' in patch && isWidgetLanguagesColumnMissing(error)) return res.status(409).json(VISITOR_LANGUAGES_MIGRATION_REQUIRED);
       }
       return res.status(500).json({ error: error.message });
     }

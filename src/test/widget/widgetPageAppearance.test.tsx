@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   previewProps: null as Record<string, unknown> | null,
   pickerProps: null as Record<string, unknown> | null,
   platform: null as Record<string, unknown> | null,
+  visitorLanguages: null as Record<string, unknown> | null,
 }));
 
 vi.mock('@/features/phone-verification/PhoneVerificationGate', () => ({ PhoneVerificationGate: ({ children }: { children: unknown }) => children }));
@@ -58,6 +59,7 @@ vi.mock('@/hooks/useEntitlements', () => ({
 }));
 vi.mock('@/features/branding/BrandingContext', () => ({ useBrandingContext: () => ({ branding: { primary_color: '#3B82F6' }, platformName: 'WebYar' }) }));
 vi.mock('@/hooks/useWidgetPlatformSettings', () => ({ useWidgetPlatformPublicSettings: () => ({ data: state.platform }) }));
+vi.mock('@/hooks/useVisitorLanguages', async (orig) => ({ ...(await orig<object>()), useWorkspaceVisitorLanguages: () => state.visitorLanguages }));
 vi.mock('@/hooks/useWidgetCatalog', () => ({
   useWorkspaceWidgetCatalog: () => ({ data: undefined, refetch: vi.fn() }),
   effectiveWorkspaceTemplate: (_v: unknown, _e: unknown, id: string | null) => ({ id: id || 'default', options: {} }),
@@ -105,6 +107,7 @@ beforeEach(() => {
   state.previewProps = null;
   state.pickerProps = null;
   state.platform = null;
+  state.visitorLanguages = null;
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -393,5 +396,70 @@ describe('the “Powered by” credit follows the Super Admin’s master switch 
     fireEvent.click(toggle());
     await settle();
     expect(state.patches).toContainEqual({ show_powered_by: false });
+  });
+});
+
+describe('the language, once the platform offers visitor languages', () => {
+  const V = en.visitorLanguages.workspace;
+  const offered = [{ id: 'en', name: 'English', dir: 'ltr' }, { id: 'de', name: 'Deutsch', dir: 'ltr' }, { id: 'ar', name: 'العربية', dir: 'rtl' }];
+  const card = (view: ReturnType<typeof mount>) => view.container.querySelector<HTMLElement>('[data-widget-language]');
+  async function pick(view: ReturnType<typeof mount>, name: string) {
+    const trigger = card(view)!.querySelector<HTMLElement>('[role="combobox"]')!;
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name }));
+  }
+  const previewed = () => (state.previewProps!.settings as { widget_language: string }).widget_language;
+
+  it('without them the page keeps its own select', () => {
+    for (const none of [null, { on: false, offered: [], fallback: null }]) {
+      state.visitorLanguages = none;
+      expect(card(mount())).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('one language for everybody: saved alone when the AI and the e-mails do not have it, with `locale` when they do; the preview speaks it', async () => {
+    state.visitorLanguages = { on: true, offered, fallback: 'en' };
+    state.row.widget_language = 'auto';
+    const view = mount();
+    expect(previewed()).toBe('en');
+    await pick(view, 'العربية');
+    await settle();
+    expect(state.patches).toEqual([{ widget_language: 'ar' }]);
+    expect(previewed()).toBe('ar');
+    expect(card(view)!.querySelectorAll('[role="checkbox"]')).toHaveLength(0);
+    await pick(view, 'English');
+    await settle();
+    expect(state.patches[1]).toEqual({ widget_language: 'en', locale: 'en' });
+  });
+
+  it('Automatic: the languages to choose from; all of them is null, and the last one stays', async () => {
+    state.visitorLanguages = { on: true, offered, fallback: 'en' };
+    state.row.widget_language = 'auto';
+    const view = mount();
+    expect(screen.getAllByRole('checkbox', { checked: true }).filter((box) => card(view)!.contains(box))).toHaveLength(3);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Deutsch' }));
+    await settle();
+    expect(state.patches.at(-1)).toEqual({ widget_languages: ['en', 'ar'] });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Deutsch' }));
+    await settle();
+    expect(state.patches.at(-1)).toEqual({ widget_languages: null });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Deutsch' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'العربية' }));
+    await settle();
+    expect(state.patches.at(-1)).toEqual({ widget_languages: ['en'] });
+    expect((screen.getByRole('checkbox', { name: 'English' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(card(view)!.textContent).toContain(V.oneLeft);
+  });
+
+  it('a language taken back is said, with what visitors read meanwhile, and nothing is written', async () => {
+    state.visitorLanguages = { on: true, offered: offered.slice(0, 2), fallback: 'en' };
+    state.row.widget_language = 'ar';
+    const view = mount();
+    await settle();
+    expect(card(view)!.textContent).toContain('العربية is no longer available. Visitors read English until you choose again.');
+    expect(state.patches).toEqual([]);
+    expect(previewed()).toBe('en');
   });
 });

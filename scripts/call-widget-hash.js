@@ -20,6 +20,7 @@ import { resolveBuildBrand } from './build/brand.mjs';
 import { isWidgetSource, transformWidgetAsset } from './build/widgetBrand.mjs';
 import { precompressFiles } from './build/precompress.mjs';
 import { callRuntimeFiles } from './build/runtimeLocales.mjs';
+import { callLanguageFiles } from './build/widgetLocales.mjs';
 
 // CALL_WIDGET_BUILD_ROOT: another tree with the same layout (public/, dist/),
 // for the script's own test (src/test/widget/callWidgetBuild.test.ts).
@@ -76,6 +77,24 @@ for (const name of ['runtime.js', ...generated.keys(), 'runtime.css', ...present
   writeFileSync(join(output, name), bytes); // the fixed name, same bytes
   hashedPaths.push(join(output, files[name]));
 }
+// The visitor languages' strings (shared/visitorPacks), one file each. l.js is
+// downloaded on every page view, so it names them all by one hash, made of the
+// whole set, instead of seventeen ("<hash> ar de pt-br": the hash, then
+// each file's own part of the name); their fixed names are its fallback.
+const packFiles = callLanguageFiles().map(([name, text]) => [name, Buffer.from(transformWidgetAsset(name, Buffer.from(text, 'utf8'), brand), 'utf8')]);
+let packs;
+if (packFiles.length) {
+  const whole = createHash('sha256');
+  for (const [name, bytes] of packFiles) whole.update(`${name}\n`).update(bytes);
+  const hash = whole.digest('hex').slice(0, 12);
+  packs = [hash, ...packFiles.map(([name]) => name.slice('runtime-i18n-'.length, -3))].join(' ');
+  for (const [name, bytes] of packFiles) {
+    const path = join(output, name.replace(/\.js$/, `.${hash}.js`));
+    writeFileSync(path, bytes);
+    writeFileSync(join(output, name), bytes);
+    hashedPaths.push(path);
+  }
+}
 // The shared font stylesheet and the media SDK, content-addressed by the
 // chat widget's build in this same image (null: the loader falls back to the
 // bootstrap's font_style_url and the fixed /call-widget/vendor/ SDK).
@@ -91,10 +110,10 @@ if (existsSync(widgetManifestPath)) {
   }
 }
 
-const build = { files, livekit, fonts };
+const build = { files, ...(packs ? { packs } : {}), livekit, fonts };
 const loader = shippedBytes('l.js', { define: { __CALL_WIDGET_BUILD__: JSON.stringify(JSON.stringify(build)) } });
 if (loader.includes('__CALL_WIDGET_BUILD__')) throw new Error('call widget: l.js does not carry the build names');
-for (const hashed of Object.values(files)) {
+for (const hashed of [...Object.values(files), ...(packs ? [packs] : [])]) {
   if (!loader.includes(hashed)) throw new Error(`call widget: l.js lacks ${hashed}`);
 }
 writeFileSync(join(output, 'l.js'), loader);

@@ -688,6 +688,8 @@
     });
     // A new conversation (or another one) starts its pre-chat afresh.
     function reset() { mode = null; if (st) stop(); }
+    // In another language the step on screen is drawn again, its answer kept.
+    api.on('language', function () { boxSig = box ? '' : boxSig; });
     var startNew = api.chatUI.startNewConversation;
     api.chatUI.startNewConversation = function () {
       var out = startNew.apply(this, arguments);
@@ -779,6 +781,7 @@
       if (c.email) body.email = c.email;
       if (c.phone) body.phone = c.phone;
       if (req.departmentId) body.department_id = req.departmentId;
+      if (ctx.config.language) body.ui_language = ctx.config.language.id;
       captured[id] = 1;
       later = [];
       for (var k = 0; k < held.length; k++) if (held[k] !== id) later.push(held[k], null);
@@ -901,6 +904,7 @@
       if (msgInput && (more || invited)) msgInput.setAttribute('placeholder', more || placeholder || '');
       invited = !!more;
     });
+    api.on('language', function (text) { placeholder = text; });
     // The composer and the tab follow presence and the conversation.
     var wasAway = awayOn();
     function sync() {
@@ -1109,6 +1113,7 @@
       api.switchTab('help');
       kbUI.openArticle(slug);
     });
+    api.on('language', function () { if (html) { hide(); onDraft(); } });
     api.on('kbOpen', function () { fromChat = opening; opening = false; });
     // runtime-ext.js stepped back already (the article closed): the chat, not the list.
     api.on('kbBack', function () {

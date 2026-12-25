@@ -248,6 +248,28 @@ templates: `docs/operations/EDITIONS.md`.
   frame; `launcherLogoBootstrap.test.ts` follows a style from the
   dashboard's tile through the settings PATCH and /config to each brand's
   built loader and the hashed file it requests.
+- Visitor languages (`docs/visitor-widget/P2A.md`; registry
+  `shared/visitorLanguages.ts`, words `shared/visitorPacks/<file>.json`,
+  checked by `node scripts/widget-packs.mjs check`). Every language is its own
+  file: `runtime-<file>.js` (the runtime with that language's words) for a
+  first paint, `runtime-i18n-<file>.js` (the words alone) for a switch in the
+  page. A visitor downloads the one they read and no other. The selector is
+  Core's (`runtime-lang.js`, `runtime-lang.css`, `config.modules.lang` and
+  `config.language.styleUrl`), one markup for every template, put at the end
+  of `.wy-home-scroll`; /config names it only when there are two languages or
+  more and the workspace has not fixed one. `ctx.language` (`options`,
+  `current`, `open()`, `pick(id)`) offers it elsewhere. A renderer never
+  compares a locale with `'fa'` for a direction, a date or a font: it reads
+  the direction and the Intl tag it is given (Persian digits are the one
+  exception, Persian only). Language files are also written by their plain
+  names, for the canonical-name retry. The call widget's packs share one hash
+  (`packs` in the build object, "<hash> ar de …"), so l.js carries ids, not
+  seventeen names.
+- A language runs longer than the three the designs were drawn with (up to a
+  half again in German or Russian). A line that must stay one line in `en` and
+  `fa` is let wrap in the others (`:not(:lang(en), :lang(fa))`), never cut.
+  `e2e/widgetLanguages.spec.ts` and `e2e/callWidgetLanguages.spec.ts` look for
+  cut-off words in all twenty languages, every template, at 320 px.
 - A feature's server data is sent on request only, so the API serves
   `default` as before: the thread list's and a history's assigned operator
   (`operator=1`, which runtime.js `operatorQ()` adds only for a renderer
@@ -357,6 +379,14 @@ first open, 73% of the panel's bytes, the same Bold file twice, and a full
   fonts, an English or Turkish one 50 KB. Older loaders pass no context:
   behave as Persian. The loader runs prepare() once the fonts stylesheet has
   loaded (or failed, or 800 ms passed).
+
+- Faces of the visitor languages: IRANSans is for Persian only. Arabic, Urdu,
+  Hebrew, Hindi, Chinese, Japanese and Korean read in the visitor's own system
+  faces (`:lang()` stacks in each template stylesheet: `--wy-script`, with
+  `--wy-latin` before it for Latin words and digits), so they download no
+  font. IRANSans must never be in such a stack, even last: it holds most
+  Arabic letters and not all, and a word would mix two faces
+  (`templateRules.test.ts`, "a language IRANSans is not for").
 
 ## 4. Renderers are pure presentation
 
@@ -591,6 +621,8 @@ one is a decision, with the reason in the commit and here.
 | chat `runtime-emoji.js` | 4 KB | the emoji search's first use |
 | chat `runtime-home.js` / `runtime-home.css` | 2 KB / 1.5 KB | the first open of a workspace with home cards |
 | chat `runtime-queue.js` | 1.5 KB | a `default`/`intl` visitor waiting in the queue, its option on |
+| chat `runtime-lang.js` / `runtime-lang.css` | 2 KB / 1.2 KB | the first open of a visitor with languages to choose from |
+| one language's words (`runtime-i18n-<file>.js`) | 9 KB | a switch of language in the page (a pack language's first paint: the same words inside its `runtime-<file>.js`) |
 | call `l.js` (built) | 2.6 KB | every page view |
 | call engine (built: `runtime-core.js` + one `runtime-i18n-<id>.js`; `runtime.js` whole) | 21.1 KB | first page view |
 | call core presentation | 10.5 KB | first page view |

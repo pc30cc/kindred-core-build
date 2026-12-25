@@ -33,6 +33,9 @@ import { publicHomeCards, readHomeCards, type PanelHomeCard, type PublicHomeCard
 import { SHIPS_IRAN_KIT } from '../../../../shared/buildBrand';
 import { resolveLauncherStyle } from '../../../../shared/launcherStyles';
 import { onlineFirst, widgetTeamName } from '../../../../shared/widgetTeam';
+import { chatPackOf } from '../../../../shared/visitorLanguagePack';
+import { visitorLanguage } from '../../../../shared/visitorLanguages';
+import { useVisitorPack } from '@/lib/visitorPacks';
 import { WIDGET_UNCUSTOMISED_COLOR, widgetAccentColor, widgetOwnColor } from '../../../../shared/widgetColor';
 import { isAuthoredWidgetText, widgetTextDefault } from '../../../../shared/widgetTextDefaults';
 import {
@@ -317,11 +320,19 @@ export function WidgetLivePreview({
     );
   }, [isSmart, phase, smartMode]);
 
+  // A visitor language that is not in the widget's own files speaks from its
+  // pack (shared/visitorPacks), as the visitor's own runtime does.
+  const shownLanguage: string = smartScenario?.locale || settings?.widget_language || settings?.locale || 'en';
+  const pack = useVisitorPack(shownLanguage);
+
   const srcDoc = useMemo(() => {
+    // Its words are on their way: a blank frame, never one in another language.
+    if (pack === undefined) return '';
     const s = settings || {};
-    const locale: string = smartScenario?.locale || s.widget_language || s.locale || 'en';
+    const locale: string = shownLanguage;
+    const language = pack ? visitorLanguage(locale) : null;
     const sample = SAMPLES[locale as keyof typeof SAMPLES] || SAMPLES.en;
-    const rtl = smartScenario ? smartScenario.rtl : locale === 'fa';
+    const rtl = language ? language.dir === 'rtl' : smartScenario ? smartScenario.rtl : locale === 'fa';
     const dir = rtl ? 'rtl' : 'ltr';
 
     // The colour as /config sends it (the seeded #3B82F6 when the workspace
@@ -355,7 +366,7 @@ export function WidgetLivePreview({
     // workspace's own, else the platform's or the built-in one.
     const welcome = isAuthoredWidgetText(s.welcome_message, 'welcome')
       ? String(s.welcome_message).trim()
-      : (defaultWelcome || widgetTextDefault('welcome', locale));
+      : pack?.server.welcome ?? (defaultWelcome || widgetTextDefault('welcome', locale));
     // The owner's composer text replaces the template's in the composer only
     // (runtime.js, after the chat frame is drawn).
     const placeholder = typeof s.placeholder_text === 'string' ? s.placeholder_text.trim() : '';
@@ -396,13 +407,13 @@ export function WidgetLivePreview({
     // named as /config names it, in the frame's language
     // (shared/widgetTeam.ts).
     const team = (teamMembers || []).map(({ name, fullName, avatar, online }) => ({
-      name: fullName !== undefined ? widgetTeamName(fullName, locale) : name,
+      name: fullName !== undefined ? widgetTeamName(fullName, locale, pack?.core.operator) : name,
       avatar,
       online,
     }));
     const fabStyled = launcher.styled;
     const fabStyleAttrs = fabStyled
-      ? ` data-fx="${esc(s.fab_label || '')}" dir="${/^fa/.test(locale) ? 'rtl' : 'ltr'}" style="visibility:hidden"`
+      ? ` data-fx="${esc(s.fab_label || '')}" dir="${language?.dir ?? (/^fa/.test(locale) ? 'rtl' : 'ltr')}" style="visibility:hidden"`
       : '';
     const fabStyleClass = fabStyled ? ` fx fx-${launcher.icon} fx-${launcher.shape}${away ? ' fx-off' : ''}` : '';
     const rawFabImage = typeof s.fab_image_url === 'string' ? s.fab_image_url.trim() : '';
@@ -484,7 +495,7 @@ export function WidgetLivePreview({
     // The topics as /config sends them: one whose AI does not answer, or whose
     // page is not given, is the way to the team.
     const topics = Array.isArray(chosenOptions.topics)
-      ? visitorTopics((chosenOptions.topics as ChatTemplateTopic[]).filter(tp => tp && String(tp.label || '').trim()), { aiAnswers: aiAnswers === true, locale })
+      ? visitorTopics((chosenOptions.topics as ChatTemplateTopic[]).filter(tp => tp && String(tp.label || '').trim()), { aiAnswers: aiAnswers === true, locale, contact: pack?.server.topicContact })
       : [];
     const previewTemplateOptions: Record<string, unknown> = topics.length ? { ...chosenOptions, topics } : chosenOptions;
     // The home cards as /config sends them, each article with the title and
@@ -785,7 +796,8 @@ export function WidgetLivePreview({
     if (img.parentNode) img.parentNode.replaceChild(document.createTextNode(' ' + (img.getAttribute('alt') || '')), img);
   }, true);
   var GS_PREVIEW = ${JSON.stringify(payload).replace(/</g, '\\u003c')};
-  var GS_SMART = GS_PREVIEW.smart;
+  var GS_SMART = GS_PREVIEW.smart;${pack && language ? `
+  window.__gs_i18n = ${JSON.stringify({ [locale]: chatPackOf(pack, language) }).replace(/</g, '\\u003c')};` : ''}
 
   // A launcher style's stylesheet (runtime-fab.css), as the loader asks for
   // it: the manifest's file, the launcher and its card unseen until it is in
@@ -1529,7 +1541,7 @@ export function WidgetLivePreview({
     settings, prechat, prechatPolicy, prechatFormAllowed, workspaceName, platformName, poweredBy, brandName, teamMembers, view, kbArticles, kbCategories, operatorAvatar, operatorName,
     templateId, templateOptions,
     previewMode, smartScenario?.rule, smartScenario?.content, smartScenario?.locale,
-    smartScenario?.rtl, stageBackground, stageBar, isInternational, localKit, respokKit, uploadedLogo,
+    smartScenario?.rtl, shownLanguage, pack, stageBackground, stageBar, isInternational, localKit, respokKit, uploadedLogo,
     availabilityState, aiGreets, defaultWelcome, hiddenNote, aiAnswers, replyMinutes, kbTotal, workspaceId, cardArticles,
   ]);
 

@@ -17,6 +17,7 @@ import { isWidgetSource, transformWidgetAsset } from './build/widgetBrand.mjs';
 import { rewriteWidgetFontUrls } from './build/widgetFonts.mjs';
 import { precompressFiles } from './build/precompress.mjs';
 import { runtimeForLocale, runtimeLocales } from './build/runtimeLocales.mjs';
+import { chatLanguageFiles } from './build/widgetLocales.mjs';
 
 // NOTE: Do NOT use `import.meta.dirname` — it was only added in Node 20.11.
 // Some `node:20-alpine` images shipped with older 20.x patch versions
@@ -96,8 +97,10 @@ if (!existsSync(SRC_DIR)) {
 // workspace wearing one (shared/launcherStyles.ts);
 // `runtime-home.js` / `.css`: the home screen's cards, only for a workspace
 // with some; `runtime-queue.js`: the place in the queue for a template
-// without Core features, only while its option is on.
-const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-home.js', 'runtime-home.css', 'runtime-queue.js', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js'];
+// without Core features, only while its option is on;
+// `runtime-lang.js` / `.css`: the language selector, only while a visitor
+// has languages to choose from.
+const CORE_HASHED_FILES = ['runtime.js', 'smart-engine.js', 'runtime.css', 'runtime-chat.js', 'runtime-kb.js', 'runtime-ext.js', 'runtime-late.js', 'runtime-emoji.js', 'runtime-fab.css', 'runtime-home.js', 'runtime-home.css', 'runtime-queue.js', 'runtime-lang.js', 'runtime-lang.css', 'runtime-call.js', 'runtime-rt-centrifugo.js', 'runtime-rt-supabase.js', 'runtime-rt-resolver.js'];
 
 // Presentation layer (template system) — DISCOVERED, never hard-coded.
 // Any `presentation-<id>.js` / `presentation-<id>.css` dropped into
@@ -231,6 +234,23 @@ for (const file of HASHED_FILES) {
     manifest[logical] = hashedName;
     console.log(`[widget-hash] runtime.js (${locale}) → ${hashedName} (${(buf.length / 1024).toFixed(1)} KB)`);
   }
+}
+
+// The visitor languages (scripts/build/widgetLocales.mjs, shared/visitorPacks):
+// runtime-i18n-<file>.js, every language on its own for a switch in the page,
+// and runtime-<file>.js, the runtime of each pack language. A pack that is
+// not complete fails the build. Under their plain names too, like the runtime's
+// own languages, for the widget's unhashed retry; a language is offered by its
+// manifest entry (server/services/widget/manifest.ts).
+for (const [logical, source] of chatLanguageFiles(ROOT)) {
+  const out = transformWidgetAsset('runtime.js', Buffer.from(source, 'utf8'), BRAND);
+  const buf = typeof out === 'string' ? Buffer.from(out, 'utf8') : out;
+  const hashedName = logical.replace(/\.js$/, `.${contentHash(buf)}.js`);
+  writeFileSync(join(OUT_DIR, hashedName), buf);
+  writeFileSync(join(OUT_DIR, logical), buf);
+  hashedOutputs.push(join(OUT_DIR, hashedName));
+  manifest[logical] = hashedName;
+  console.log(`[widget-hash] visitor language ${logical} → ${hashedName} (${(buf.length / 1024).toFixed(1)} KB)`);
 }
 
 for (const [name, rel] of hashedFonts) manifest[`fonts/${name}`] = rel;

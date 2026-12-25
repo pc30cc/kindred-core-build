@@ -68,6 +68,12 @@ export interface LiveOptions {
    * (a placement closed, then open) instead of a crop matched to the reference.
    */
   review?: boolean;
+  /** With `inspect`: look at the screen only, keep no picture (faster). */
+  noPicture?: boolean;
+  /** The widget's languages for the state (`i18n` of the bootstrap), over the brand's own one. */
+  i18n?: JsonObject;
+  /** Looks at the state once it is settled (the languages' check of cut-off words). */
+  inspect?: (page: Page, state: CallState) => Promise<void>;
 }
 
 export interface GeometryResult { ok: boolean; failures: string[]; measured: Record<string, number | string> }
@@ -198,7 +204,7 @@ export class LiveRenderer {
     if (this.opts.radius && this.opts.radius !== 'md') theme.radius = this.opts.radius;
     if (Object.keys(theme).length) boot = mergeJson(boot, { config: { widget_theme: theme } });
     if (headerLogo) boot = mergeJson(boot, { config: { avatar_url: MEDIA.headerLogo } });
-    return boot;
+    return this.opts.i18n ? { ...boot, i18n: this.opts.i18n } : boot;
   }
 
   /**
@@ -214,7 +220,7 @@ export class LiveRenderer {
     const result: LiveShot = { state: state.id, status: 'error', masks: [], probes: {}, foreign: [], errors: [], requests: [] };
     const context: BrowserContext = await this.browser.newContext({
       viewport: state.live.viewport || (mobile ? PHONE_VIEWPORT : DESKTOP_VIEWPORT),
-      deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile,
+      deviceScaleFactor: this.opts.noPicture ? 1 : 2, isMobile: mobile, hasTouch: mobile,
       locale: info.contextLocale, timezoneId: info.timezoneId,
       reducedMotion: this.opts.motionAt === undefined ? 'reduce' : 'no-preference',
     });
@@ -287,6 +293,8 @@ export class LiveRenderer {
       if (align && want) await align();
       const pending = await this.pendingReason(page, state);
       if (pending) return { ...result, status: 'pending', reason: pending };
+      if (this.opts.inspect) await this.opts.inspect(page, state);
+      if (this.opts.review && this.opts.noPicture) return { ...result, status: 'review' };
       if (this.opts.review) {
         const screens = [await page.screenshot({ animations: 'allow', caret: 'hide' })];
         if (state.kind === 'G') {

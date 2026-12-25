@@ -70,8 +70,8 @@ describe('production console silence — debug gating', () => {
   });
 
   it('call-widget/l.js gates its warnings (previously unconditional, including a raw bootstrap response body dump)', () => {
-    expect(callWidgetLoader).toContain('function isDebug() {');
-    expect(callWidgetLoader).toMatch(/function dwarn\(\) \{\s*if \(!isDebug\(\)\) return;/);
+    // The same gate in one line, over the loader's own guarded storage read.
+    expect(callWidgetLoader).toMatch(/function dwarn\(\) \{\s*if \(window\.__gs_debug !== true && stored\('gs:debug'\) !== '1'\) return;/);
     expect(callWidgetLoader).not.toMatch(/^\s*console\.warn\(/m);
   });
 });

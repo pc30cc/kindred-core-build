@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { buildSync } from 'esbuild';
 import { transformWidgetAsset } from './build/widgetBrand.mjs';
+import { chatLanguageFiles } from './build/widgetLocales.mjs';
 import { callRuntimeFiles } from './build/runtimeLocales.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,11 +44,14 @@ async function loadTemplates() {
 export async function measureBudgets(budgets = readBudgets()) {
   const shared = await loadTemplates();
   const generated = new Map(callRuntimeFiles(readFileSync(resolve(ROOT, CALL, 'runtime.js'), 'utf8')));
+  const languages = new Map(chatLanguageFiles(ROOT).filter(([name]) => name.startsWith('runtime-i18n-')));
   const rows = [];
   for (const [brand, edition] of BRANDS) {
     const gzip = (dir, name) => {
-      const bytes = dir === CALL && generated.has(name) ? Buffer.from(generated.get(name), 'utf8') : readFileSync(resolve(ROOT, dir, name));
-      return gzipSync(Buffer.from(transformWidgetAsset(name, bytes, brand), 'utf8'), { level: 5 }).length;
+      const made = (dir === CALL ? generated : languages).get(name);
+      const bytes = made === undefined ? readFileSync(resolve(ROOT, dir, name)) : Buffer.from(made, 'utf8');
+      // A chat language is branded as the runtime it is cut from.
+      return gzipSync(Buffer.from(transformWidgetAsset(dir === CHAT && made !== undefined ? 'runtime.js' : name, bytes, brand), 'utf8'), { level: 5 }).length;
     };
     const add = (budget, dir, names, label = names.join(' + ')) => {
       const [widget, key] = budget.split('.');
@@ -59,7 +63,9 @@ export async function measureBudgets(budgets = readBudgets()) {
     for (const [key, name] of [
       ['loader', 'loader.js'], ['ext', 'runtime-ext.js'], ['late', 'runtime-late.js'], ['fab', 'runtime-fab.css'],
       ['home', 'runtime-home.js'], ['homeCss', 'runtime-home.css'], ['queue', 'runtime-queue.js'], ['emoji', 'runtime-emoji.js'],
+      ['lang', 'runtime-lang.js'], ['langCss', 'runtime-lang.css'],
     ]) add(`chat.${key}`, CHAT, [name]);
+    for (const name of languages.keys()) add('chat.languagePack', CHAT, [name]);
     for (const id of shared.EDITION_CHAT_WIDGET_TEMPLATES[edition].offered) {
       const t = shared.CHAT_WIDGET_TEMPLATES[id];
       add('chat.renderer', CHAT, [t.script]);

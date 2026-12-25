@@ -37,10 +37,13 @@ const PG_SUPERUSER_DSN = process.env.E2E_PG_SUPERUSER_DSN || 'postgres://app_tes
 const DB_NAME = process.env.E2E_DB_NAME || 'gv_e2e_stack';
 const JWT_SECRET = 'e2e-local-jwt-secret-not-for-production-use-only-32bytes+';
 
-const POSTGREST_PORT = 34121;
-const POSTGREST_GATEWAY_PORT = 34120;
-const EXPRESS_PORT = 34122;
-const PROXY_PORT = 8080;
+// E2E_PORT_BASE and E2E_PROXY_PORT: for a machine where another stack already
+// has the usual ports (its answers would be taken for this one's).
+const PORT_BASE = Number(process.env.E2E_PORT_BASE || 34120);
+const POSTGREST_PORT = PORT_BASE + 1;
+const POSTGREST_GATEWAY_PORT = PORT_BASE;
+const EXPRESS_PORT = PORT_BASE + 2;
+const PROXY_PORT = Number(process.env.E2E_PROXY_PORT || 8080);
 
 function sha256(token: string): string {
   return createHash('sha256').update(token).digest('hex');

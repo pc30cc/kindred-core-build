@@ -2,6 +2,7 @@ import type { TranslationKeys } from './en';
 import { widgetBridgeFa } from '../widgetBridge';
 import { widgetCatalogFa } from '../widgetCatalog';
 import { homeCardsFa, replyEstimateFa } from '../widgetHome';
+import { visitorLanguagesFa } from '../visitorLanguages';
 import { adminAiModelsFa } from '../adminAiModels';
 import { adminCallsFa } from '../adminPages/calls';
 import { adminWidgetsFa } from '../adminPages/widgets';
@@ -26,6 +27,7 @@ const fa: TranslationKeys = {
   widgetCatalog: widgetCatalogFa,
   homeCards: homeCardsFa,
   replyEstimate: replyEstimateFa,
+  visitorLanguages: visitorLanguagesFa,
   adminAiModels: adminAiModelsFa,
   adminPages: {
     calls: adminCallsFa,

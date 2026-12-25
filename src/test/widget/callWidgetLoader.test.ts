@@ -680,6 +680,71 @@ describe('the engine\'s language (runtime-core.js and runtime-i18n-<id>.js)', ()
     }
   });
 
+  describe('a visitor language (a pack, shared/visitorPacks)', () => {
+    const packed = (file: string) => `${ASSETS}/call-widget/runtime-i18n-${file}.${build.manifest.packs!.split(' ')[0]}.js`;
+
+    it('the pick `pt-BR` starts with the page, by the hash every pack shares; the bootstrap\'s default as well', async () => {
+      const p = page();
+      p.win.localStorage.setItem('ccw_locale', 'pt-BR');
+      p.run(build.loader);
+      expect(p.scripts().map((el) => el.src)).toEqual([...PAGE_LOAD(), packed('pt-br')]);
+
+      const q = page({ loading: true });
+      q.run(build.loader);
+      engine(q, null);
+      await q.respond(200, i18n('zh-Hans', ['zh-Hans', 'fa']));
+      expect(q.scripts().map((el) => el.src)).toEqual([...PAGE_LOAD(), packed('zh-hans')]);
+    });
+
+    it('one that is not there: the fixed names once, then the widget mounts in a language it has', async () => {
+      const p = page({ loading: true });
+      p.run(build.loader);
+      // The engine: German while it can be had, then (asked again) one of its own.
+      const mount = vi.fn();
+      const asked: string[] = [];
+      const install = (own: boolean) => {
+        let before = false;
+        (p.win as unknown as { CallCenterWidget: unknown }).CallCenterWidget = {
+          mount,
+          missingLocale: () => { const again = before; before = true; asked.push(again ? 'own' : 'de'); return again ? (own ? null : 'en') : 'de'; },
+        };
+      };
+      install(false);
+      await p.respond(200, i18n('de', ['de', 'en']));
+      const first = p.scripts();
+      expect(first.map((el) => el.src)).toEqual([...PAGE_LOAD(), packed('de')]);
+      for (const el of first.slice(0, 3)) el.onload!();
+      first[3].onerror!();
+      const retry = p.scripts().slice(4);
+      expect(retry.map((el) => new URL(el.src).pathname)).toEqual([
+        '/call-widget/presentation-registry.js', '/call-widget/presentation-default.js', '/call-widget/runtime.js',
+      ]);
+      install(true);
+      for (const el of retry) el.onload!();
+      const pack = p.scripts().slice(7);
+      expect(pack.map((el) => new URL(el.src).pathname)).toEqual(['/call-widget/runtime-i18n-de.js']);
+      expect(mount).not.toHaveBeenCalled();
+      pack[0].onerror!();
+      expect(mount).toHaveBeenCalledTimes(1);
+      expect(p.scripts()).toHaveLength(8);
+    });
+
+    it('a pick made in the switcher: the shared hash, then the fixed name', async () => {
+      const p = page();
+      p.run(build.loader);
+      const { mount } = engine(p, null);
+      for (const el of p.scripts()) el.onload!();
+      await p.respond(200, bootstrap());
+      const cb = vi.fn();
+      mount.mock.calls[0][0].loadLocale('ja', cb);
+      expect(p.scripts().slice(3).map((el) => el.src)).toEqual([packed('ja')]);
+      p.scripts()[3].onerror!();
+      expect(p.scripts().slice(3).map((el) => el.src)).toEqual([`${ASSETS}/call-widget/runtime-i18n-ja.js?v=abc123def456`]);
+      p.scripts()[3].onload!();
+      expect(cb).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('loadLocale (a language the visitor switches to): this build\'s copy, then once the fixed name; the callback either way', async () => {
     const p = page();
     p.run(build.loader);

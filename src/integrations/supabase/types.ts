@@ -16788,6 +16788,7 @@ export type Database = {
           voice_notes_enabled: boolean
           welcome_message: string | null
           widget_language: string | null
+          widget_languages: string[] | null
           workspace_id: string
         }
         Insert: {
@@ -16853,6 +16854,7 @@ export type Database = {
           voice_notes_enabled?: boolean
           welcome_message?: string | null
           widget_language?: string | null
+          widget_languages?: string[] | null
           workspace_id: string
         }
         Update: {
@@ -16918,6 +16920,7 @@ export type Database = {
           voice_notes_enabled?: boolean
           welcome_message?: string | null
           widget_language?: string | null
+          widget_languages?: string[] | null
           workspace_id?: string
         }
         Relationships: [

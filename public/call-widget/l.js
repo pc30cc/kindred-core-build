@@ -21,6 +21,10 @@
   // every file by its fixed name, versioned by the bootstrap, as before.
   var BUILD = null;
   try { BUILD = typeof __CALL_WIDGET_BUILD__ === 'string' ? JSON.parse(__CALL_WIDGET_BUILD__) : null; } catch (_) {}
+  // The visitor languages' files share one hash, "<hash> ar de pt-br".
+  if (BUILD && BUILD.packs) BUILD.packs.split(' ').forEach(function (id, i, all) {
+    if (i) BUILD.files['runtime-i18n-' + id + '.js'] = 'runtime-i18n-' + id + '.' + all[0] + '.js';
+  });
 
   var s = document.currentScript || (function () {
     var arr = document.getElementsByTagName('script');
@@ -28,34 +32,30 @@
   })();
   var src = s.src || '';
   var origin = '';
-  try { origin = new URL(src).origin; } catch (_) { origin = window.location.origin; }
+  try { origin = new URL(src).origin; } catch (_) { origin = location.origin; }
 
   // Same opt-in debug convention as the chat widget (window.__gs_debug /
   // localStorage 'gs:debug') — this loader previously warned unconditionally
   // on embed misconfiguration and bootstrap failures, straight to every
   // visitor's production console.
-  function isDebug() {
-    try {
-      if (window.__gs_debug === true) return true;
-      return typeof localStorage !== 'undefined' && localStorage.getItem('gs:debug') === '1';
-    } catch (_) { return false; }
-  }
   function dwarn() {
-    if (!isDebug()) return;
+    if (window.__gs_debug !== true && stored('gs:debug') !== '1') return;
     try { console.warn.apply(console, arguments); } catch (_) {}
   }
 
-  var workspaceId = s.getAttribute('workspace-id') || s.getAttribute('data-workspace-id');
-  var publicKey = s.getAttribute('public-key') || s.getAttribute('data-public-key');
+  function attribute(name) { return s.getAttribute(name) || s.getAttribute('data-' + name); }
+  var workspaceId = attribute('workspace-id');
+  var publicKey = attribute('public-key');
   if (!workspaceId && !publicKey) {
     dwarn('[call-widget] missing workspace-id or public-key');
     return;
   }
 
   var apiBase = (s.getAttribute('api-base') || origin).replace(/\/$/, '');
-  var activeSessionKey = 'ccw_active_call_session:' + (workspaceId || publicKey || 'default') + ':' + apiBase;
+  var embed = (workspaceId || publicKey) + ':' + apiBase;
+  var activeSessionKey = 'ccw_active_call_session:' + embed;
   var activeSession = null;
-  try { activeSession = window.sessionStorage.getItem(activeSessionKey); } catch (_) {}
+  try { activeSession = sessionStorage.getItem(activeSessionKey); } catch (_) {}
 
   var qs = workspaceId
     ? 'workspaceId=' + encodeURIComponent(workspaceId)
@@ -71,7 +71,16 @@
 
   function hashedName(path) {
     var m = CALL_PATH.exec(path || '');
-    return (m && BUILD && BUILD.files && !stale && BUILD.files[m[1]]) || null;
+    return (m && BUILD && !stale && BUILD.files[m[1]]) || null;
+  }
+  /**
+   * Requests a script by this build's hashed name, then once by its fixed
+   * one (`done` either way): a file the mount can do without.
+   */
+  function injectPath(path, done) {
+    var hashed = hashedName(path);
+    var fixed = origin + path + (stale ? fallbackSuffix : versionQuery());
+    inject(hashed ? assetUrl(path) : fixed, hashed && fixed, done);
   }
   /** URL of one /call-widget/ file: this build's hashed copy when it has one. */
   function assetUrl(path) {
@@ -96,9 +105,8 @@
       var sc = document.createElement('script');
       sc.async = false;
       sc.src = assetUrl(path);
+      sc.onload = sc.onerror = settle;
       if (hashedName(path)) sc.onerror = function () { failed = true; settle(); };
-      else sc.onerror = settle;
-      sc.onload = settle;
       head.appendChild(sc);
     }
   }
@@ -107,7 +115,7 @@
     if (pending === 0 && failed && !stale) {
       stale = true;
       failed = false;
-      fallbackSuffix = '?v=' + versionToken() + '&t=' + Date.now();
+      fallbackSuffix = versionQuery() + '&t=' + Date.now();
       requested = {};
       loadScripts(scriptPaths());
       return;
@@ -116,9 +124,9 @@
   }
 
   function versionToken() {
-    var v = (bootstrap && (bootstrap.assets_version || bootstrap.session)) || String(Date.now());
-    return encodeURIComponent(String(v).slice(0, 16));
+    return encodeURIComponent(String((bootstrap && (bootstrap.assets_version || bootstrap.session)) || Date.now()).slice(0, 16));
   }
+  function versionQuery() { return '?v=' + versionToken(); }
   function presentationAssets() {
     return (bootstrap && bootstrap.assets) || {};
   }
@@ -131,15 +139,14 @@
   // visitor's pick (the engine's `ccw_locale`), else the bootstrap's default
   // when it has answered; tryMount adds the one the engine asks for.
   var CORE = '/call-widget/runtime-core.js';
-  /** A language's file of this build (null: none, or the fixed names are in use). */
+  /** A language's file of this build, `pt-BR` being runtime-i18n-pt-br.js (null: none). */
   function localePath(locale) {
-    var path = '/call-widget/runtime-i18n-' + locale + '.js';
-    return hashedName(path) ? path : null;
+    var file = 'runtime-i18n-' + String(locale).toLowerCase() + '.js';
+    return BUILD && BUILD.files[file] ? '/call-widget/' + file : null;
   }
   function guessedLocale() {
     var i = (bootstrap && bootstrap.i18n) || {};
-    var l = null;
-    try { l = window.localStorage.getItem('ccw_locale'); } catch (_) {}
+    var l = stored('ccw_locale');
     return l && (!i.available_locales || i.available_locales.indexOf(l) >= 0) ? l : i.default_locale;
   }
   function scriptPaths() {
@@ -166,71 +173,64 @@
     head.appendChild(sc);
   }
 
+  /** `load(done)` when it is asked for and `ready()` is not true yet; callers meanwhile share one load, and each hears `ready()`. */
+  function shared(ready, load) {
+    var waiting = null;
+    return function (cb) {
+      if (ready()) { cb(true); return; }
+      if (waiting) { waiting.push(cb); return; }
+      waiting = [cb];
+      load(function () {
+        var all = waiting;
+        waiting = null;
+        all.forEach(function (fn) { fn(ready()); });
+      });
+    };
+  }
+
   // Media is only needed after a visitor enters a call. Keep the 159 KiB
   // SDK out of the host page's initial load and share concurrent requests.
   // This build's hashed copy (the chat widget's file: one cache entry for
   // both widgets); the fixed name when there is none, or once if it fails.
-  var liveKitWaiters = null;
-  function ensureLiveKitSdk(cb) {
-    if (window.LivekitClient || window.LiveKit) { cb(true); return; }
-    if (liveKitWaiters) { liveKitWaiters.push(cb); return; }
-    liveKitWaiters = [cb];
-    function done() {
-      var ready = !!(window.LivekitClient || window.LiveKit);
-      var waiting = liveKitWaiters;
-      liveKitWaiters = null;
-      for (var i = 0; i < waiting.length; i++) waiting[i](ready);
-    }
+  var ensureLiveKitSdk = shared(function () { return !!(window.LivekitClient || window.LiveKit); }, function (done) {
     var fixed = origin + '/call-widget/vendor/livekit-client.umd.min.js';
     if (BUILD && BUILD.livekit && !stale) inject(origin + BUILD.livekit, fixed, done, 1);
     else inject(fixed, null, done, 1);
-  }
+  });
 
   // The panel module (presentation-default-panel.js) is not a page-load
   // file: the presentation asks for it on the visitor's first intent (a
   // hover, a focus, a press) or for a call being restored. This build's
   // hashed copy, then once the fixed name as a new element; after both fail
   // the next intent tries again. Concurrent requests share one load.
-  var panelWaiters = null;
-  function ensurePanel(cb) {
-    if (window.__ccw_panel) { cb(true); return; }
-    if (panelWaiters) { panelWaiters.push(cb); return; }
-    panelWaiters = [cb];
-    function done() {
-      var waiting = panelWaiters;
-      panelWaiters = null;
-      for (var i = 0; i < waiting.length; i++) waiting[i](!!window.__ccw_panel);
-    }
-    var path = pathOr(presentationAssets().presentation_panel_script_url, '/call-widget/presentation-default-panel.js');
-    var fixed = origin + path + (stale ? fallbackSuffix : '?v=' + versionToken());
-    var hashed = hashedName(path);
-    if (hashed) inject(origin + '/call-widget/' + hashed, fixed, done);
-    else inject(fixed, null, done);
-  }
+  var ensurePanel = shared(function () { return !!window.__ccw_panel; }, function (done) {
+    injectPath(pathOr(presentationAssets().presentation_panel_script_url, '/call-widget/presentation-default-panel.js'), done);
+  });
   // A language the visitor switches to that the core was not run with (the
   // engine's `loadLocale`): this build's copy, then once the fixed name.
   function ensureLocale(locale, cb) {
     var path = localePath(locale);
-    if (path) inject(origin + '/call-widget/' + hashedName(path), origin + path + '?v=' + versionToken(), cb);
-    else cb();
+    if (path) injectPath(path, cb); else cb();
   }
-  function noop() {}
 
   function tryMount() {
     if (mounted || !bootstrap || pending > 0) return;
     var w = window.CallCenterWidget;
     if (!w || typeof w.mount !== 'function') return;
     // The core's language for this bootstrap, before it mounts (once: a
-    // file that ran without it mounts anyway, as the full engine would).
-    var lang = w.missingLocale && localePath(w.missingLocale(bootstrap));
-    if (lang && !requested[lang]) { loadScripts([lang]); return; }
+    // file that ran without it mounts anyway, as the full engine would). One
+    // asked for already and still missing: the engine names another.
+    for (var i = 0; i < 2 && w.missingLocale; i++) {
+      var lang = localePath(w.missingLocale(bootstrap));
+      if (lang && !requested[lang]) { loadScripts([lang]); return; }
+    }
     mounted = true;
     w.mount({
       apiBase: apiBase,
       origin: origin,
       assetsVersion: versionToken(),
       // Older runtimes/presentations build their stylesheet URLs from this.
-      runtimeAssetSuffix: stale ? fallbackSuffix : ('?v=' + versionToken()),
+      runtimeAssetSuffix: stale ? fallbackSuffix : versionQuery(),
       assetUrl: assetUrl,
       fontsUrl: (BUILD && BUILD.fonts && !stale) ? origin + BUILD.fonts : null,
       activeSessionKey: activeSessionKey,
@@ -253,12 +253,12 @@
   // a fetch(), which never delays it.
   // Not where this browser last heard "disabled": a switched-off widget
   // costs the host page nothing but the bootstrap.
-  var offKey = 'ccw_off:' + (workspaceId || publicKey) + ':' + apiBase;
+  var offKey = 'ccw_off:' + embed;
   /** A localStorage value: read, or written ('' removes it). */
   function stored(key, value) {
     try {
-      if (value === undefined) return window.localStorage.getItem(key);
-      if (value) window.localStorage.setItem(key, value); else window.localStorage.removeItem(key);
+      if (value === undefined) return localStorage.getItem(key);
+      if (value) localStorage.setItem(key, value); else localStorage.removeItem(key);
     } catch (_) {}
     return null;
   }
@@ -277,16 +277,11 @@
   // with the page-load files (same moment, not counted by the mount).
   function startFiles() {
     loadScripts(scriptPaths());
-    if (activeSession) ensurePanel(noop);
+    if (activeSession) ensurePanel(function () {});
   }
-  var pageLoaded = document.readyState === 'complete';
-  if (!pageLoaded) {
-    window.addEventListener('load', function () {
-      pageLoaded = true;
-      if (BUILD && !stored(offKey)) startFiles();
-    });
-  }
-  if (BUILD && !stored(offKey) && pageLoaded) startFiles();
+  function early() { if (BUILD && !stored(offKey)) startFiles(); }
+  if (document.readyState === 'complete') early();
+  else window.addEventListener('load', early);
 
   var bootstrapHeaders = { 'Accept': 'application/json' };
   if (activeSession) bootstrapHeaders['x-cc-active-call'] = activeSession;
@@ -297,10 +292,8 @@
   var bootstrapRetried = false;
   function retryBootstrap(seconds) {
     if (bootstrapRetried) return false;
-    bootstrapRetried = true;
-    var s = Number(seconds);
-    setTimeout(requestBootstrap, Math.min(s > 0 ? s * 1000 : 2000, 10000) + Math.floor(Math.random() * 500));
-    return true;
+    setTimeout(requestBootstrap, Math.min(seconds > 0 ? seconds * 1000 : 2000, 10000) + Math.floor(Math.random() * 500));
+    return (bootstrapRetried = true);
   }
   function requestBootstrap() {
     fetch(apiBase + '/api/call-widget/bootstrap?' + qs, {
@@ -308,13 +301,13 @@
       headers: bootstrapHeaders,
     })
       .then(function (r) {
-        var retryAfter = null;
-        try { retryAfter = r.headers.get('Retry-After'); } catch (_) {}
+        var answer = { ok: r.ok, status: r.status };
+        try { answer.retryAfter = r.headers.get('Retry-After'); } catch (_) {}
         return r.json().then(
-          function (j) { return { ok: r.ok, status: r.status, body: j, retryAfter: retryAfter }; },
-          function () { return { ok: false, status: r.status, body: null, retryAfter: retryAfter }; }
+          function (j) { answer.body = j; return answer; },
+          function () { answer.ok = false; return answer; }
         );
-      }, function (err) { return { ok: false, status: 0, body: null, error: err }; })
+      }, function (err) { return { status: 0, error: err }; })
       .then(function (resp) {
         var body = resp.body || {};
         if (!resp.ok || body.status !== 'ok') {
@@ -324,11 +317,11 @@
             delete bootstrapHeaders['x-widget-visitor'];
             sentVisitor = null;
           }
-          if ((resp.status === 0 || resp.status === 429 || resp.status >= 500) &&
-              retryBootstrap(resp.retryAfter || body.retry_after || body.retryAfter)) return;
+          var passing = !resp.status || resp.status === 429 || resp.status >= 500;
+          if (passing && retryBootstrap(resp.retryAfter || body.retry_after || body.retryAfter)) return;
           // Switched off, unknown workspace or a site not allowed: remember
           // it (not a server error, a rate limit or no answer, which pass).
-          if (resp.body && resp.status < 500 && resp.status !== 429) stored(offKey, '1');
+          if (resp.body && !passing) stored(offKey, '1');
           if (body.status === 'disabled') return; // silent: globally disabled
           dwarn('[call-widget] bootstrap failed', resp);
           return;
@@ -341,7 +334,7 @@
         }
         // '' where the cookie arrives; an older API answers none: nothing is written.
         if (stored(visitorKey) === sentVisitor) stored(visitorKey, body.visitor_credential);
-        if (!BUILD) fallbackSuffix = '?v=' + versionToken();
+        if (!BUILD) fallbackSuffix = versionQuery();
         // A template whose files this build did not start (raw source, or a
         // template naming another script) is requested now; a module already
         // on its way is shared, not asked again.

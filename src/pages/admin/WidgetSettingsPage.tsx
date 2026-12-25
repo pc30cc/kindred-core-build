@@ -20,6 +20,7 @@ import {
 } from '@/components/admin/widget/HardeningSection';
 import { AdvancedRoutingSection } from '@/components/admin/widget/AdvancedRoutingSection';
 import { WidgetCatalogSection } from '@/components/admin/widget/WidgetCatalogSection';
+import { VisitorLanguagesSection } from '@/components/admin/widget/VisitorLanguagesSection';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
 const PRECHAT_OPTIONS: PreChatPolicy[] = ['force_on', 'default_on', 'default_off', 'force_off'];
@@ -122,9 +123,11 @@ export default function AdminWidgetSettingsPage() {
           />
         </TabsContent>
 
-        {/* Chat widget templates: the catalog workspaces pick from (loads its own data) */}
-        <TabsContent value="templates">
+        {/* Chat widget templates: the catalog workspaces pick from, and the
+            languages visitors read the widgets in (each loads its own data) */}
+        <TabsContent value="templates" className="space-y-6">
           <WidgetCatalogSection poweredByBrand={settings.powered_by_brand_text} />
+          <VisitorLanguagesSection />
         </TabsContent>
 
         {/* Platform-owned powered-by footer */}

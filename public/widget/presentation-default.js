@@ -57,11 +57,17 @@
         ? Util.linkifyHtml(v, linkLabel || tf('msgOpenLink', 'Open link'))
         : Util.escapeHtml(v);
     }
-    function isRtl() { return String(ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa'; }
+    var lang = String(ctx.locale || 'en').toLowerCase().split('-')[0];
+    var fa = lang === 'fa';
+    // How the language is written: Core's (`config.dir`, `config.intl`, from the
+    // language's own pack); a fallback for whoever creates this without Core.
+    var CFG = config || {};
+    var DIR = CFG.dir || (fa ? 'rtl' : 'ltr');
+    var TAG = CFG.intl || (fa ? 'fa-IR' : lang === 'tr' ? 'tr-TR' : 'en-US');
     // Whether a platform-wide text is written in the widget's language:
     // Persian script for fa, no Persian script for the other languages.
     function textFitsLocale(text) {
-      return /[؀-ۿ]/.test(String(text)) === isRtl();
+      return /[؀-ۿ]/.test(String(text)) === fa;
     }
     function tf(key, fallback) {
       var v = t(key);
@@ -218,8 +224,8 @@
     }
 
 
-    /** Home's header; with a measured reply time its line may take two, beside the close button. */
-    function homeHeadClass() { return 'wy-head-home' + (config && config.replyEstimate ? ' has-pace' : ''); }
+    /** Home's header; with a measured reply time, or the words of a visitor language, its line may take two, beside the close button. */
+    function homeHeadClass() { return 'wy-head-home' + (config && (config.replyEstimate || config.language) ? ' has-pace' : ''); }
 
     function headerIdentityHtml(opts) {
       opts = opts || {};
@@ -408,7 +414,7 @@
       return localDigits(hh > 0 ? pad(hh) + ':' + pad(mm) + ':' + pad(ss) : pad(mm) + ':' + pad(ss));
     }
     function localDigits(str) {
-      return /^fa/i.test(String(ctx.locale || '')) ? String(str).replace(/\d/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.charAt(+d); }) : String(str);
+      return fa ? String(str).replace(/\d/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.charAt(+d); }) : String(str);
     }
 
     /** A quiet line of the thread; `more`: a second one under it. */
@@ -549,9 +555,7 @@
     /** Locale-aware digits (Persian numerals for fa). */
     function fmtNum(n) {
       try {
-        var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-        var tag = l === 'fa' ? 'fa-IR' : l === 'tr' ? 'tr-TR' : 'en-US';
-        return new Intl.NumberFormat(tag, { maximumFractionDigits: 1 }).format(Number(n) || 0);
+        return new Intl.NumberFormat(TAG, { maximumFractionDigits: 1 }).format(Number(n) || 0);
       } catch (_) { return String(n); }
     }
 
@@ -560,8 +564,7 @@
         var date = (d instanceof Date) ? d : new Date(d);
         if (!date || isNaN(date.getTime())) return '';
         // Persian in the day dividers' zone, so a time and its day agree.
-        var fa = /^fa/i.test(String(ctx.locale || ''));
-        return date.toLocaleTimeString(ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: fa ? persianTimeZone() : undefined });
+        return date.toLocaleTimeString(CFG.intl || ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: fa ? persianTimeZone() : undefined });
       } catch (_) { return ''; }
     }
 
@@ -588,9 +591,8 @@
     }
 
     function dateLocaleTag() {
-      var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-      if (l === 'fa') return persianGregorian() ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian';
-      return l === 'tr' ? 'tr-TR' : 'en-US';
+      if (fa) return persianGregorian() ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian';
+      return TAG;
     }
 
     function dayKeyOf(d) {
@@ -599,7 +601,7 @@
       try {
         return new Intl.DateTimeFormat('en-CA', {
           year: 'numeric', month: '2-digit', day: '2-digit',
-          timeZone: dateLocaleTag().indexOf('fa') === 0 ? persianTimeZone() : undefined,
+          timeZone: fa ? persianTimeZone() : undefined,
         }).format(date);
       } catch (_) { return date.toDateString(); }
     }
@@ -607,16 +609,15 @@
     function dayLabelOf(d) {
       var date = (d instanceof Date) ? d : new Date(d);
       if (!date || isNaN(date.getTime())) return '';
-      var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
       var key = dayKeyOf(date);
       var now = new Date();
-      if (key === dayKeyOf(now)) return l === 'fa' ? 'امروز' : l === 'tr' ? 'Bugün' : 'Today';
+      if (key === dayKeyOf(now)) return tf('dayToday', 'Today');
       if (key === dayKeyOf(new Date(now.getTime() - 86400000))) {
-        return l === 'fa' ? 'دیروز' : l === 'tr' ? 'Dün' : 'Yesterday';
+        return tf('dayYesterday', 'Yesterday');
       }
       try {
         var opts = { year: 'numeric', month: 'long', day: 'numeric' };
-        if (l === 'fa' && persianTimeZone()) opts.timeZone = persianTimeZone();
+        if (fa && persianTimeZone()) opts.timeZone = persianTimeZone();
         return new Intl.DateTimeFormat(dateLocaleTag(), opts).format(date);
       } catch (_) { return key; }
     }
@@ -704,12 +705,13 @@
       en: 'How was your chat with {name}?|How was your chat?|Very bad|Bad|Okay|Good|Great|Tell us more (optional)|Send feedback|Thanks for your feedback!|Your rating: {r}|This chat can no longer be rated.|Not sent',
       tr: '{name} ile sohbetiniz nasıldı?|Sohbetiniz nasıldı?|Çok kötü|Kötü|İdare eder|İyi|Harika|Eklemek istediğiniz bir şey var mı? (isteğe bağlı)|Geri bildirim gönder|Geri bildiriminiz için teşekkürler!|Puanınız: {r}|Bu sohbet artık puanlanamaz.|Gönderilemedi',
     };
+    var CSAT_KEYS = 'csatTitle csatTitleAny csat1 csat2 csat3 csat4 csat5 csatComment csatSend csatThanks csatRated csatGone csatFailed'.split(' ');
     var csatWords = null;
-    /** Word `i` of CSAT in the visitor's language (English otherwise), `{k}` filled with `v` as plain text. */
+    /** Word `i` of CSAT in the visitor's language (its pack's in `config.words`; English otherwise), `{k}` filled with `v` as plain text. */
     function cw(i, k, v) {
       if (!csatWords) {
-        var l = String(ctx.locale || 'en').toLowerCase().split('-')[0];
-        csatWords = (CSAT.hasOwnProperty(l) ? CSAT[l] : CSAT.en).split('|');
+        var pack = CFG.words || {};
+        csatWords = (CSAT.hasOwnProperty(lang) ? CSAT[lang] : CSAT.en).split('|').map(function (w, n) { return pack[CSAT_KEYS[n]] || w; });
       }
       return k ? csatWords[i].split('{' + k + '}').join(v) : csatWords[i];
     }
@@ -941,12 +943,11 @@
       if (identity.isAsked('name')) fieldsHtml += renderPrechatFieldRow(identity, 'name', 'text', contact.name);
       if (identity.isAsked('email')) fieldsHtml += renderPrechatFieldRow(identity, 'email', 'email', contact.email);
       if (identity.isAsked('phone')) fieldsHtml += renderPrechatFieldRow(identity, 'phone', 'tel', contact.phone);
-      var dir = String(locale || '').toLowerCase().split('-')[0] === 'fa' ? 'rtl' : 'ltr';
       var subtitleHtml = animateSubtitle
         ? '<div class="hc-subtitle" data-typing-host data-typing-active="1" data-typing-id="hc-subtitle"></div>'
         : '<div class="hc-subtitle">' + esc(subtitle) + '</div>';
       return '<div class="msg-row visitor">' +
-        '<div class="hc-card" dir="' + dir + '" role="group" aria-label="' + esc(t('prechatTitle')) + '">' +
+        '<div class="hc-card" dir="' + DIR + '" role="group" aria-label="' + esc(t('prechatTitle')) + '">' +
           '<div class="hc-title">' + esc(t('prechatTitle')) + '</div>' + subtitleHtml +
           '<div class="prechat-fields hc-fields">' + fieldsHtml + '</div>' +
           '<button type="button" class="wy-btn wy-btn-primary hc-submit" data-prechat-submit>' +
@@ -966,8 +967,7 @@
       if (identity.isAsked('name')) fieldsHtml += renderPrechatFieldRow(identity, 'name', 'text', contact.name);
       if (identity.isAsked('email')) fieldsHtml += renderPrechatFieldRow(identity, 'email', 'email', contact.email);
       if (identity.isAsked('phone')) fieldsHtml += renderPrechatFieldRow(identity, 'phone', 'tel', contact.phone);
-      var dir = String(locale || '').toLowerCase().split('-')[0] === 'fa' ? 'rtl' : 'ltr';
-      return '<div class="wy-view wy-view-precontact prechat" dir="' + dir + '">' +
+      return '<div class="wy-view wy-view-precontact prechat" dir="' + DIR + '">' +
         '<div class="wy-head">' +
           headerIdentityHtml({ back: 'home', subtitle: tf('wyConnectOperator', 'Connect to an operator') }) +
         '</div>' +
@@ -984,7 +984,6 @@
     function contactFallbackHtml(identity, contact, locale, presence) {
       contact = contact || {};
       var intro = (presence && presence.introLabel) ? presence.introLabel : t('fallbackIntro');
-      var dir = String(locale || '').toLowerCase().split('-')[0] === 'fa' ? 'rtl' : 'ltr';
 
       function fieldRow(key, type, value, required) {
         var label = t(key);
@@ -1007,7 +1006,7 @@
         fieldRow('email', 'email', contact.email, !askPhone) +
         (askPhone ? fieldRow('phone', 'tel', contact.phone, identity.isRequired('phone')) : '');
 
-      return '<div class="wy-view wy-view-fallback prechat fallback" dir="' + dir + '">' +
+      return '<div class="wy-view wy-view-fallback prechat fallback" dir="' + DIR + '">' +
         '<div class="wy-head">' +
           headerIdentityHtml({ back: 'home', subtitle: tf('wyLeaveMessage', t('homeLeaveMessage')) }) +
         '</div>' +
@@ -1091,7 +1090,7 @@
       vm = vm || {};
       var cfg = vm.config || {};
       var chatEnabled = !!vm.chatEnabled;
-      var rtl = String(vm.locale || 'en').toLowerCase().split('-')[0] === 'fa';
+      var rtl = DIR === 'rtl';
 
       // Chat header — workspace identity ONLY. `launcherText` is never a
       // header title (design §2): the launcher label is a launcher concern.
@@ -1449,7 +1448,7 @@
 
     /** A page of Core's own (the department picker): the shop's name, the way back home, its content. */
     function pageHtml(inner) {
-      return '<div class="wy-view wy-view-page"' + (String(ctx.locale || '').slice(0, 2) === 'fa' ? ' dir="rtl"' : '') + '>' +
+      return '<div class="wy-view wy-view-page"' + (DIR === 'rtl' ? ' dir="rtl"' : '') + '>' +
         '<div class="wy-head wy-head-list">' + backButtonHtml('home') +
           '<div class="wy-head-plain">' + esc(workspaceName) + '</div></div>' +
         '<div class="wy-body-pad"><div class="wy-scroll wy-list-scroll">' + inner + '</div>' + footerHtml() + '</div>' +

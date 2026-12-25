@@ -56,6 +56,16 @@
 .panel[dir='ltr'] * {
   font-family: 'InterWY', 'IRANSansWY', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
+/* Arabic, Urdu, Hebrew, Hindi, Chinese, Japanese and Korean: the Latin face,
+   then the device's own. IRANSans has part of the Arabic script, so it is in
+   none of them: a sentence would be drawn half in it. Persian is IRANSans only. */
+.shell:is(:lang(ar), :lang(ur), :lang(he), :lang(hi), :lang(zh), :lang(ja), :lang(ko)),
+.shell :is(:lang(ar), :lang(ur), :lang(he), :lang(hi), :lang(zh), :lang(ja), :lang(ko)):not(pre, pre *, code) {
+  font-family: var(--wy-latin, 'InterWY'), var(--wy-script, system-ui), system-ui, 'Segoe UI', Tahoma, 'Noto Sans', 'Noto Sans Arabic', sans-serif;
+}
+.shell :lang(zh) { --wy-script: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC'; }
+.shell :lang(ja) { --wy-script: 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', 'Noto Sans CJK JP'; }
+.shell :lang(ko) { --wy-script: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR'; }
 
 .sr-only {
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -275,6 +285,9 @@
 .wy-head-title { display: flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 700; }
 .wy-head-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wy-head-sub { font-size: 13px; color: var(--wy-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A visitor language may say it longer: on two lines, clear of the close button. */
+.wy-head:not(:lang(en), :lang(fa), :lang(tr)) { padding-inline-end: 60px; }
+.wy-head-sub:not(:lang(en), :lang(fa), :lang(tr)) { white-space: normal; }
 /* The chat header's reply-time line follows Core's live presence (its
    sr-only `.presence.status-*`): the away line in the online one's place.
    The away line's own rule stands alone: a selector list with :has() is

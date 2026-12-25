@@ -301,10 +301,10 @@ function topicNeeds(item: Record<string, unknown>): Pick<ChatTemplateTopic, 'kin
  */
 export function visitorTopics(
   topics: readonly ChatTemplateTopic[] | null | undefined,
-  now: { aiAnswers: boolean; locale: string | null | undefined },
+  now: { aiAnswers: boolean; locale: string | null | undefined; /** The widget's own words for it, in a language not below (a visitor language pack). */ contact?: string },
 ): VisitorTopic[] {
   const base = String(now.locale || '').toLowerCase().split('-')[0];
-  const contact = (CHAT_TEMPLATE_TOPIC_CONTACT as Record<string, string | undefined>)[base] ?? CHAT_TEMPLATE_TOPIC_CONTACT.en;
+  const contact = now.contact || (CHAT_TEMPLATE_TOPIC_CONTACT as Record<string, string | undefined>)[base] || CHAT_TEMPLATE_TOPIC_CONTACT.en;
   const out: VisitorTopic[] = [];
   for (const topic of topics ?? []) {
     const kept = !topic.kind || (topic.kind === 'ai' ? now.aiAnswers : !!topic.url);

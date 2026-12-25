@@ -42,7 +42,9 @@ import { platformSigningSecret } from '../lib/platformSecret.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { shownHost } from '../utils/shownHost.js';
 import { parseEmailAddress } from '../../shared/emailProviders.js';
+import { isPackLanguage } from '../../shared/visitorLanguages.js';
 import { resolveEmailScope, type EmailRequest } from './email/index.js';
+import { getPlatformAllowedLocales } from './platformRegion.js';
 import { enqueueEmail } from './email/outbox.js';
 import { peekEmailQuota, takeEmailQuota } from './email/sendQuota.js';
 import { onProcessShutdown } from './jobs/processShutdown.js';
@@ -326,7 +328,7 @@ function replyRequest(input: {
 interface NoticeRow { conversation_id: string; workspace_id: string; last_sent_at: unknown }
 
 /** Is there a person's reply the visitor has not seen for five minutes, and may they be told? */
-async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Promise<{ id: string; waitMs: number } | ReplyNoticeOutcome> {
+async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Promise<{ id: string; waitMs: number; spoken: unknown } | ReplyNoticeOutcome> {
   const messages = (senderType: string, limit: number) => sb
     .from('conversation_messages')
     .select('id, created_at, metadata')
@@ -340,7 +342,7 @@ async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Prom
     sb.from('widget_conversation_reads').select('last_read_at, updated_at').eq('conversation_id', row.conversation_id)
       .order('last_read_at', { ascending: false }).limit(1),
   ]);
-  const visitorMessage = rowsOf<{ created_at: unknown }>(wrote)[0];
+  const visitorMessage = rowsOf<{ created_at: unknown; metadata: { ui_language?: unknown } | null }>(wrote)[0];
   if (!visitorMessage) return 'no_visitor_message';
   const marker = rowsOf<{ last_read_at: unknown; updated_at: unknown }>(read)[0];
   // Up to where they have seen the thread, and when they were last in it
@@ -355,7 +357,7 @@ async function unseenReply(sb: ServiceClient, row: NoticeRow, now: number): Prom
   const told = timeOf(row.last_sent_at);
   if (told > lastThere && now - told < REPLY_NOTICE_REPEAT_MS) return 'already_told';
   const waited = now - timeOf(unseen[unseen.length - 1].created_at);
-  return { id: unseen[0].id, waitMs: Math.max(0, REPLY_NOTICE_DELAY_SECONDS * 1000 - waited) };
+  return { id: unseen[0].id, waitMs: Math.max(0, REPLY_NOTICE_DELAY_SECONDS * 1000 - waited), spoken: visitorMessage.metadata?.ui_language };
 }
 
 /** One conversation whose five minutes are over. Throws only for a failed read, or when what it decides cannot be written just now. */
@@ -401,7 +403,17 @@ async function processNotice(config: ServerConfig, row: NoticeRow, now: number):
   // The widget's one language when it has one, else the visitor's browser's,
   // else the workspace's; then as far as the platform's mail offers it.
   const fixed = settings?.widget_language && settings.widget_language !== 'auto' ? settings.widget_language : null;
-  const scope = await resolveEmailScope(config, fixed || session?.language || settings?.locale || undefined);
+  let wanted = fixed || session?.language || settings?.locale || undefined;
+  // While the Super Admin has set visitor languages up, what the widget spoke
+  // when they last wrote comes first (`ui_language`, kept on their message).
+  // The mail has the region's languages only: a widget language it has not
+  // (that one, or the one the workspace fixed) is passed over.
+  if (unseen.spoken || isPackLanguage(fixed)) {
+    const region = await getPlatformAllowedLocales(config);
+    wanted = [unseen.spoken, fixed, session?.language, settings?.locale]
+      .map((value) => String(value || '').toLowerCase().split(/[-_]/)[0]).find((value) => region.includes(value));
+  }
+  const scope = await resolveEmailScope(config, wanted);
   if (!scope) throw new Error('the platform edition is not readable');
   const locale = mailLocale(scope.locales[0]);
 

@@ -22,6 +22,9 @@ import {
 } from '../services/callCenter/settings.js';
 import type { WorkspaceCallCenterSettings, PlatformCallCenterSettings } from '../services/callCenter/settings.js';
 import { isGlobalAdmin } from '../middleware/adminBypass.js';
+import { platformVisitorLanguages, visitorLanguageRows } from '../services/widget/visitorLanguages.js';
+import { isPackLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
+import { respondEditionUnavailable } from '../services/editionSettings.js';
 import { resolveEffectiveCallProvider } from '../services/calls/providerResolver.js';
 import { publishQueueEvent } from '../services/callCenter/realtime.js';
 import { areHiddenFromEachOther, hiddenMembersFor } from '../services/teamVisibility.js';
@@ -425,7 +428,9 @@ callCenterRouter.get('/settings', async (req, res) => {
   // The channels the plan includes (null: it could not be read). A switch the
   // plan does not back says so: the widget offers no such button.
   const plan_channels = (await loadWorkspaceCallChannels(ctx.config, wid))?.plan ?? null;
-  res.json({ settings, platform, effective, recording, registered_domains, plan_channels });
+  // The visitor language packs the call widget may speak (shared/visitorLanguages.ts).
+  const pack_languages = await callPackLanguages(ctx.config);
+  res.json({ settings, platform, effective, recording, registered_domains, plan_channels, pack_languages });
 });
 
 /**
@@ -463,6 +468,11 @@ function isMissingDesignColumn(error: unknown): boolean {
   const text = `${String(e?.message ?? '')} ${String(e?.details ?? '')}`;
   return CALL_WIDGET_DESIGN_COLUMNS.some((column) => text.includes(column));
 }
+
+/** A visitor language (shared/visitorLanguages.ts) in any letter case, stored by its exact id. */
+const callWidgetLanguageSchema = z.string().trim().max(16)
+  .refine((v) => !!visitorLanguage(v), 'visitor_language_unknown')
+  .transform((v) => visitorLanguage(v)?.id ?? v);
 
 const settingsPatchSchema = z.object({
   enabled: z.boolean().optional(),
@@ -505,10 +515,43 @@ const settingsPatchSchema = z.object({
   // The widget's department picker (bootstrap `departments`): both must be on.
   departments_enabled: z.boolean().optional(),
   allow_visitor_department_choice: z.boolean().optional(),
-  widget_default_locale: z.enum(['en', 'fa', 'tr']).nullable().optional(),
-  widget_enabled_locales: boundedArray(z.enum(['en', 'fa', 'tr']), 3).nullable().optional(),
+  widget_default_locale: callWidgetLanguageSchema.nullable().optional(),
+  widget_enabled_locales: boundedArray(callWidgetLanguageSchema, 20).nullable().optional(),
   widget_custom_texts: boundedRecord(boundedRecord(z.string().max(200), 1000), 50).nullable().optional(),
 }).strict();
+
+/**
+ * The first language pack in `ids` the call widget may not speak: not among
+ * the Super Admin's visitor languages, not built, or not in `within`. What is
+ * stored already never blocks a save. Null when every one may stay.
+ */
+async function refusedCallLanguage(config: ServerConfig, ids: readonly string[], stored: readonly unknown[], within?: readonly string[]): Promise<string | null> {
+  const packs = ids.filter((id) => isPackLanguage(id) && !stored.includes(id));
+  if (!packs.length) return null;
+  const { offered } = await platformVisitorLanguages(config);
+  return packs.find((id) => !offered.includes(id) || (within && !within.includes(id))) ?? null;
+}
+
+/** Answers a save whose language the platform does not offer, or whose offer cannot be read; false when it may go on. */
+async function answerCallLanguageRefusal(res: Response, refusal: () => Promise<string | null>): Promise<boolean> {
+  try {
+    const id = await refusal();
+    if (!id) return false;
+    res.status(400).json({ error: 'visitor_language_not_offered', id });
+  } catch (err) {
+    if (!respondEditionUnavailable(res, err)) res.status(500).json({ error: (err as Error).message });
+  }
+  return true;
+}
+
+/** What the language lists of the call center's pages add to en, fa and tr; none when it cannot be read. */
+async function callPackLanguages(config: ServerConfig) {
+  try {
+    return visitorLanguageRows((await platformVisitorLanguages(config)).offered.filter(isPackLanguage));
+  } catch {
+    return [];
+  }
+}
 
 callCenterRouter.put('/settings', async (req, res) => {
   const wid = String(req.query.workspaceId || req.body?.workspaceId || '');
@@ -526,6 +569,15 @@ callCenterRouter.put('/settings', async (req, res) => {
     return res.status(400).json({ error: 'invalid_body', details: { fieldErrors: { widget_template_id: ['template_not_available_in_edition'] } } });
   }
   const patch: Record<string, unknown> = { ...parsed.data };
+  // A visitor language pack only as the platform offers it to the call widget.
+  const languages = [patch.widget_default_locale, ...((patch.widget_enabled_locales as string[] | null | undefined) ?? [])]
+    .filter((id): id is string => typeof id === 'string');
+  if (languages.some(isPackLanguage) && await answerCallLanguageRefusal(res, async () => {
+    const [current, platform] = await Promise.all([getOrCreateWorkspaceSettings(ctx.config, wid), getPlatformCallCenterSettings(ctx.config)]);
+    return refusedCallLanguage(
+      ctx.config, languages, [current.widget_default_locale, ...(current.widget_enabled_locales ?? [])], platform.widget_available_locales ?? [],
+    );
+  })) return;
   // The workspace's call center switch is the owner's alone (owner,
   // 2026-11-28; the switch sits in the call center's masthead, shown to the
   // owner only). An admin's save that resends the stored value writes
@@ -2124,6 +2176,7 @@ callCenterRouter.get('/admin/platform', async (req, res) => {
   ]);
   res.json({
     settings,
+    pack_languages: await callPackLanguages(ctx.config),
     stats: {
       enabled_workspaces: enabledWorkspaces || 0,
       active_calls: activeCalls || 0,
@@ -2150,8 +2203,8 @@ const platformPatchSchema = z.object({
   max_callback_requests_per_month: platformCount,
   max_recording_storage_mb: platformCount,
   disabled_message: z.record(z.unknown()).optional(),
-  widget_default_locale: z.enum(['en', 'fa', 'tr']).optional(),
-  widget_available_locales: boundedArray(z.enum(['en', 'fa', 'tr']), 3, 1).optional(),
+  widget_default_locale: callWidgetLanguageSchema.optional(),
+  widget_available_locales: boundedArray(callWidgetLanguageSchema, 20, 1).optional(),
   // Ringback / queue experience (super-admin scope) — was missing from the
   // schema and silently dropped by z.object.strip() in the previous task.
   ringback_enabled: z.boolean().optional(),
@@ -2181,6 +2234,11 @@ callCenterRouter.put('/admin/platform', async (req, res) => {
   if (!ctx) return;
   const parsed = platformPatchSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body', details: parsed.error.flatten(), fields: refusedFieldsOf(parsed.error) });
+  const languages = [...(parsed.data.widget_default_locale ? [parsed.data.widget_default_locale] : []), ...(parsed.data.widget_available_locales ?? [])];
+  if (languages.some(isPackLanguage) && await answerCallLanguageRefusal(res, async () => {
+    const current = await getPlatformCallCenterSettings(ctx.config);
+    return refusedCallLanguage(ctx.config, languages, [current.widget_default_locale, ...(current.widget_available_locales ?? [])]);
+  })) return;
   const updated = await updatePlatformCallCenterSettings(ctx.config, parsed.data);
   // Audit-on-save (best-effort, no new audit system)
   try {

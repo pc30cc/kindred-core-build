@@ -25,7 +25,9 @@
     ERROR: 'error',
   };
 
-  var SUPPORTED_LOCALES = ['en', 'fa', 'tr'];
+  /** The languages below, then this page's visitor languages (`bootstrap.i18n.languages`, pickLocale). */
+  var BUILT_IN = ['en', 'fa', 'tr'];
+  var locales = BUILT_IN;
   /** The visitor's pick of language (localStorage); l.js reads it too, to start that language early. */
   var LOCALE_KEY = 'ccw_locale';
   // Every language's strings, each a block opened by a `// @locale <id>`
@@ -152,10 +154,10 @@
     // @locale-end
   };
   for (var builtIn in BUILT_IN_I18N) I18N[builtIn] = BUILT_IN_I18N[builtIn];
+  function packText(locale, key) { return (I18N[locale] || {})[key]; }
   /** A string in `locale`, else in English, else its key (a core whose language did not load). */
   function i18nText(locale, key) {
-    var pack = I18N[locale];
-    return (pack && pack[key]) || (I18N.en && I18N.en[key]) || key;
+    return packText(locale, key) || (I18N.en && I18N.en[key]) || key;
   }
 
 
@@ -180,9 +182,11 @@
   var LOCAL_POWERED_BY_BRAND = { en: 'Web Yar', fa: 'وب‌یار', tr: 'Web Yar' };
   /* @iran-kit:end */
 
-  function normalizeLocale(locale) {
-    locale = String(locale || '').toLowerCase().slice(0, 2);
-    return SUPPORTED_LOCALES.indexOf(locale) >= 0 ? locale : null;
+  /** The widget's language for a tag: its own id, else one of the same language (never Simplified for Traditional Chinese). */
+  function normalizeLocale(tag) {
+    tag = String(tag || '').toLowerCase();
+    return locales.filter(function (id) { return id.toLowerCase() === tag; })[0] ||
+      (!/^zh-(hant|tw|hk|mo)/.test(tag) && locales.filter(function (id) { return id.slice(0, 2) === tag.slice(0, 2); })[0]) || null;
   }
 
   /** `{name}` placeholders; `fa`: a number is written in Persian digits (E16). */
@@ -255,7 +259,8 @@
     var announceText = '';
     var queuePosition = null;
     var lastSpeakAt = 0, pendingVoiceRetry = null, holdNodes = [];
-    var LANG_MAP = { en: 'en-US', fa: 'fa-IR', tr: 'tr-TR' };
+    /** A language's tag for speech; a pack's own without its numbering (`ar-u-nu-latn`). */
+    function langTag(loc) { return (packText(loc, '_intl') || { fa: 'fa-IR', tr: 'tr-TR' }[loc] || 'en-US').split('-u-')[0]; }
     function ensure() {
       try {
         var C = window.AudioContext || window.webkitAudioContext;
@@ -401,7 +406,7 @@
       try { return (window.speechSynthesis && window.speechSynthesis.getVoices && window.speechSynthesis.getVoices()) || []; } catch (_) { return []; }
     }
     function pickVoice(loc) {
-      var voices = getVoices(), lang = (LANG_MAP[loc] || 'en-US').toLowerCase(), near = null;
+      var voices = getVoices(), lang = langTag(loc).toLowerCase(), near = null;
       // The language's own region, else the first voice of the language.
       for (var i = 0; i < voices.length; i++) {
         var v = String(voices[i].lang || '').toLowerCase();
@@ -433,7 +438,7 @@
         }
         if (!voice && locale !== 'en') return;
         var u = new window.SpeechSynthesisUtterance(announceText);
-        u.lang = LANG_MAP[locale] || 'en-US';
+        u.lang = langTag(locale);
         if (voice) u.voice = voice;
         u.rate = 0.88;
         u.pitch = 1;
@@ -716,6 +721,7 @@
   /** The widget's languages and the one it starts in, for this bootstrap (`preview`: never a stored pick). */
   function pickLocale(bootstrap, preview) {
     var i18n = (bootstrap && bootstrap.i18n) || {};
+    locales = BUILT_IN.concat((i18n.languages || []).map(function (l) { return l.id; }));
     var available = (i18n.available_locales || []).map(normalizeLocale).filter(Boolean);
     if (!available.length) available = ['en'];
     var stored = null;
@@ -727,21 +733,27 @@
       : available.indexOf(def) >= 0 ? def
       : available.indexOf(nav) >= 0 ? nav
       : available[0];
-    return { available: available, locale: locale };
+    // For a pack that does not load: a language of the widget's own.
+    return { available: available, locale: locale, own: BUILT_IN.indexOf(locale) >= 0 ? locale
+      : available.filter(function (l) { return BUILT_IN.indexOf(l) >= 0; })[0] || 'en' };
   }
 
   CallCenterWidgetCtor.prototype.initLocale = function () {
     var pick = pickLocale(this.bootstrap, this.preview);
     this.availableLocales = pick.available;
-    this.locale = pick.locale;
+    this.locale = I18N[pick.locale] ? pick.locale : pick.own;
   };
 
   /**
    * For l.js before it mounts: the language this bootstrap starts the widget
    * in when its strings are not here yet (the core ships none), else null.
+   * Asked again with a pack still missing (it did not load): the language
+   * shown in its place.
    */
   CallCenterWidgetCtor.prototype.missingLocale = function (bootstrap) {
-    var locale = pickLocale(bootstrap, false).locale;
+    var pick = pickLocale(bootstrap, false);
+    var locale = this.asked === pick.locale && !I18N[pick.locale] ? pick.own : pick.locale;
+    this.asked = pick.locale;
     return I18N[locale] ? null : locale;
   };
 
@@ -2010,8 +2022,6 @@
       contractVersion: 1,
       root: this.root,
       theme: theme,
-      viewModel: this.getPresentationViewModel(),
-      intents: this.getPresentationIntents(),
       controller: this,
       loadPanel: this.loadPanel || null,
       audio: Object.freeze({
@@ -2028,36 +2038,6 @@
     } else {
       this.presentation.update(this.presentationInstance, context);
     }
-  };
-
-  CallCenterWidgetCtor.prototype.getPresentationViewModel = function () {
-    return Object.freeze({
-      state: this.state,
-      open: !!this.open,
-      locale: this.locale,
-      direction: this.locale === 'fa' ? 'rtl' : 'ltr',
-      online: this.isOnline(),
-      position: this.position(),
-      config: Object.freeze(Object.assign({}, this._of('config'))),
-      capabilities: Object.freeze(Object.assign({}, this._of('capabilities'))),
-      error: this.error || null,
-      queuePosition: this.queuePosition,
-      queueEta: this.queueEta,
-      connectStatus: this.connectStatus || null,
-    });
-  };
-
-  CallCenterWidgetCtor.prototype.getPresentationIntents = function () {
-    var self = this;
-    return Object.freeze({
-      toggleOpen: function () { self.toggleOpen(); },
-      startVoiceCall: function () { self.startCall('voice'); },
-      startVideoCall: function () { self.startCall('video'); },
-      requestCallback: function () { self.openCallback(); },
-      cancelCall: function () { return self.cancelCall(); },
-      reset: function () { self.reset(); },
-      setLocale: function (locale) { self.setLocale(locale); },
-    });
   };
 
   window.CallCenterWidget = new CallCenterWidgetCtor();

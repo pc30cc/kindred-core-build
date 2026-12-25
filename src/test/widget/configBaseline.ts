@@ -30,6 +30,8 @@ export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
   // P1 (migration 448).
   home_cards: [],
   reply_time_estimate_enabled: false,
+  // P2A (migration 449).
+  widget_languages: null,
 };
 
 /**

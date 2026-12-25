@@ -82,7 +82,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     `INSERT INTO public.conversation_messages (conversation_id, sender_type, sender_id, body, metadata, created_at)
      VALUES ($1, $2::sender_type, $3, 'متن محرمانه', $4::jsonb, now() - $5::interval)`,
     [cid, sender, sender === 'agent' ? owner : null, JSON.stringify(meta), ago]);
-  const visitorChat = async (o: { email?: string | null; page?: string; language?: string | null; meta?: Row; wrote?: boolean; workspace?: string } = {}) => {
+  const visitorChat = async (o: { said?: string; email?: string | null; page?: string; language?: string | null; meta?: Row; wrote?: boolean; workspace?: string } = {}) => {
     const [session, cid] = [randomUUID(), randomUUID()];
     const w = o.workspace ?? ws;
     // One contact per address and workspace, as the widget keeps them.
@@ -94,7 +94,7 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
       [session, w, `v-${contact}`, o.page ?? 'https://www.acme.io/cart?token=secret', o.language === undefined ? 'fa-IR' : o.language]);
     await q(`INSERT INTO public.conversations (id, workspace_id, status, contact_id, visitor_session_id, metadata)
              VALUES ($1, $2, 'open', $3, $4, $5::jsonb)`, [cid, w, contact, session, JSON.stringify(o.meta ?? {})]);
-    if (o.wrote !== false) await message(cid, 'contact', '20 minutes');
+    if (o.wrote !== false) await message(cid, 'contact', '20 minutes', o.said ? { ui_language: o.said } : {});
     return cid;
   };
   const reply = async (cid: string) => {
@@ -370,6 +370,47 @@ suite('310 — the visitor\'s reply email (real PostgreSQL)', () => {
     state.locales = ['fa'];
     await passFor(await visitorChat({ language: 'en-US' }));
     expect(mails().map((m) => m.locale)).toEqual(['tr', 'en', 'fa']);
+  });
+
+  it('a widget fixed to a visitor language with no e-mail of its own mails in the visitor\'s, else the workspace\'s, never an empty one', async () => {
+    try {
+      await q(`UPDATE public.widget_settings SET widget_language = 'de', locale = 'tr' WHERE workspace_id = $1`, [ws]);
+      await passFor(await visitorChat({ language: 'fa-IR' }));
+      await passFor(await visitorChat({ language: 'de-DE' }));
+      expect(mails().map((m) => m.locale)).toEqual(['fa', 'tr']);
+      for (const mail of mails()) expect(mail.subject.trim()).not.toBe('');
+      state.locales = ['fa'];
+      state.queued.length = 0;
+      await passFor(await visitorChat({ language: 'de-DE' }));
+      expect(mails().map((m) => m.locale)).toEqual(['fa']);
+    } finally {
+      await q(`UPDATE public.widget_settings SET widget_language = 'auto', locale = 'en' WHERE workspace_id = $1`, [ws]);
+    }
+  });
+
+  it('no visitor languages: a browser the mail has no words for mails in the platform\'s first, as before, not in the workspace\'s', async () => {
+    try {
+      await q(`UPDATE public.widget_settings SET locale = 'tr' WHERE workspace_id = $1`, [ws]);
+      state.locales = ['en', 'tr'];
+      await passFor(await visitorChat({ language: 'de-DE' }));
+      expect(mails().map((m) => m.locale)).toEqual(['en']);
+    } finally {
+      await q(`UPDATE public.widget_settings SET locale = 'en' WHERE workspace_id = $1`, [ws]);
+    }
+  });
+
+  it('what the widget spoke when they wrote comes first: the language they picked, not the browser\'s', async () => {
+    try {
+      await q(`UPDATE public.widget_settings SET locale = 'tr' WHERE workspace_id = $1`, [ws]);
+      state.locales = ['en', 'fa', 'tr'];
+      await passFor(await visitorChat({ language: 'en-US', said: 'fa' }));
+      // One the mail does not have: the browser's, else the workspace's.
+      await passFor(await visitorChat({ language: 'en-US', said: 'de' }));
+      await passFor(await visitorChat({ language: 'de-DE', said: 'de' }));
+      expect(mails().map((m) => m.locale)).toEqual(['fa', 'en', 'tr']);
+    } finally {
+      await q(`UPDATE public.widget_settings SET locale = 'en' WHERE workspace_id = $1`, [ws]);
+    }
   });
 
   it('the link asks on GET, stops on POST, for that workspace\'s mails alone; a forged one does nothing', async () => {

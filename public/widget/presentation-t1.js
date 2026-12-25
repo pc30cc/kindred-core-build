@@ -172,7 +172,12 @@
     var ctx = { config: config, locale: env.locale, primaryColor: env.primaryColor };
     var lang = String(ctx.locale || 'en').toLowerCase().split('-')[0];
     var fa = lang === 'fa';
-    var DIR = fa ? 'rtl' : 'ltr';
+    // How the language is written: Core's (`config.dir`, `config.intl`, from the
+    // language's own pack); a fallback for whoever creates this without Core.
+    var DIR = config.dir || (fa ? 'rtl' : 'ltr');
+    var TAG = config.intl || (lang === 'tr' ? 'tr-TR' : 'en-US');
+    var PACK = !DICT[lang];
+    var POINT = fa ? '٫' : config.point || '.';
     // A string or English: a locale 'constructor' must not reach Object.prototype (and throw).
     var COPY = (typeof DICT[lang] == 'string' ? DICT[lang] : DICT.en).split('|');
     var COPY_EN = DICT.en.split('|');
@@ -201,11 +206,11 @@
       var av = config.availability || {};
       return (av.offlineMode || av.offline_mode) === 'show_offline_message';
     }
-    /** This template's own copy (fa / en / tr; English otherwise). */
+    /** This template's own copy: fa, en and tr here, any other language from its pack (Core's `config.words`). */
     function L(key) {
       if (key === 'awayEmail' && noticeOnly()) key = 'away';
       var i = COPY_KEYS.indexOf(key);
-      // The owner's own word first (Core's `config.words`).
+      // The owner's own word first (`config.words` too).
       return (config.words || {})[key] || COPY[i] || COPY_EN[i] || '';
     }
     function fill(s, map) {
@@ -222,12 +227,12 @@
       var s = Math.max(0, Math.floor(Number(sec) || 0));
       return digits(Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60));
     }
-    function fmtRate(r) { return digits(String(Number(r) || 1)).replace('.', fa ? '٫' : '.') + '×'; }
+    function fmtRate(r) { return digits(String(Number(r) || 1)).replace('.', POINT) + '×'; }
     function humanSize(bytes) {
       var n = Number(bytes) || 0;
       var u = n < 1024 ? 0 : n < 1048576 ? 1 : 2;
       var v = n / Math.pow(1024, u);
-      return digits(v.toFixed(u && v < 10 ? 1 : 0)).replace('.', fa ? '٫' : '.') + ' ' + L(['b', 'kb', 'mb'][u]);
+      return digits(v.toFixed(u && v < 10 ? 1 : 0)).replace('.', POINT) + ' ' + L(['b', 'kb', 'mb'][u]);
     }
 
     /** A URL that may be printed: web, protocol-relative, same-origin path, blob or inline image. */
@@ -302,7 +307,7 @@
     // (config.calendar / timeZone) say Gregorian in the visitor's zone. ──
     var GREG = config.calendar === 'gregorian';
     var TZ = !GREG ? 'Asia/Tehran' : (typeof config.timeZone === 'string' && config.timeZone) || undefined;
-    var DATE_TAG = fa ? (GREG ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian') : lang === 'tr' ? 'tr-TR' : 'en-US';
+    var DATE_TAG = fa ? (GREG ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian') : TAG;
     function fmtDate(d, o, tag) {
       var x = d instanceof Date ? d : new Date(d);
       if (isNaN(x.getTime())) return '';
@@ -313,13 +318,12 @@
     }
     function dayKeyOf(d) { return fmtDate(d, { year: 'numeric', month: '2-digit', day: '2-digit' }, 'en-CA'); }
     function rel(n, unit) {
-      try { return new Intl.RelativeTimeFormat(fa ? 'fa' : lang, { numeric: 'auto' }).format(n, unit); } catch (_) { return ''; }
+      try { return new Intl.RelativeTimeFormat(fa ? 'fa' : TAG, { numeric: 'auto' }).format(n, unit); } catch (_) { return ''; }
     }
     function dayLabelOf(d) {
       var key = dayKeyOf(d);
       var back = [0, 1].filter(function (i) { return key && key === dayKeyOf(Date.now() - i * 864e5); })[0];
-      var r = back == null ? '' : rel(-back, 'day');
-      return r ? r.charAt(0).toUpperCase() + r.slice(1) : key && fmtDate(d, { year: 'numeric', month: 'long', day: 'numeric' });
+      return back != null ? tf(back ? 'dayYesterday' : 'dayToday', rel(-back, 'day')) : key && fmtDate(d, { year: 'numeric', month: 'long', day: 'numeric' });
     }
     function dayDividerHtml(d) {
       var label = dayLabelOf(d);
@@ -330,7 +334,7 @@
         var date = (d instanceof Date) ? d : new Date(d);
         if (!date || isNaN(date.getTime())) return '';
         // Persian in the day dividers' zone, so a time and its day agree.
-        return date.toLocaleTimeString(ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: fa ? TZ : undefined });
+        return date.toLocaleTimeString(config.intl || ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: fa ? TZ : undefined });
       } catch (_) { return ''; }
     }
     /**
@@ -339,7 +343,9 @@
      * weekday: «از فردا ساعت ۹ صبح»).
      */
     function awayLine(iso) {
-      var time = iso ? fmtDate(iso, { hour: 'numeric', minute: '2-digit', hour12: true, dayPeriod: 'short' }).replace(/:(00|۰۰)/, '') : '';
+      // (A pack's language writes the hour its own way, whole: 09:00, 오전 9:00.)
+      var time = !iso ? '' : PACK ? fmtDate(iso, { hour: 'numeric', minute: '2-digit' })
+        : fmtDate(iso, { hour: 'numeric', minute: '2-digit', hour12: true, dayPeriod: 'short' }).replace(/:(00|۰۰)/, '');
       var k = time && dayKeyOf(iso);
       var day = !k || k === dayKeyOf(Date.now()) ? '' : k === dayKeyOf(Date.now() + 864e5) ? rel(1, 'day') : fmtDate(iso, { weekday: 'long' });
       return time ? fill(L('backAt'), { time: fill(L('at'), { d: day, time: time }).trim() }) : noticeOnly() ? L('away') : tf('homeReplySlow', L('away'));
@@ -852,14 +858,13 @@
       contact = contact || {};
       var fieldsHtml = askedFields(identity, contact, 1);
       var any = ['name', 'email', 'phone'].some(function (k) { return identity.isAsked(k) && identity.isRequired(k); });
-      var dir = String(locale || '').toLowerCase().split('-')[0] === 'fa' ? 'rtl' : 'ltr';
       var who = lead();
       return '<div class="msg-row operator is-first is-last hc-row">' + (who ? avatarHtml(who, 's28 msg-avatar') : wsAvatar('s28 msg-avatar')) +
         '<div class="msg-col">' +
           (animateSubtitle
             ? '<div class="msg operator hc-subtitle" data-typing-host data-typing-active="1" data-typing-id="hc-subtitle"></div>'
             : (subtitle ? '<div class="msg operator hc-subtitle">' + esc(subtitle) + '</div>' : '')) +
-          '<div class="hc-card fcard" dir="' + dir + '" role="group" aria-label="' + esc(L('details')) + '">' +
+          '<div class="hc-card fcard" dir="' + DIR + '" role="group" aria-label="' + esc(L('details')) + '">' +
             '<h4 class="hc-title"><span class="lt">' + svg(D.person, 15, 1.9) + '</span>' + esc(L('details')) + '</h4>' +
             '<div class="prechat-fields">' + fieldsHtml + '</div>' +
             '<button type="button" class="btn btn-p sm hc-submit" data-prechat-submit>' + esc(tf('homeStartChat', t('continue'))) + SEND + '</button>' +
@@ -1524,7 +1529,7 @@
     var persian = lang === 'fa';
     var latin = /-intl$/.test(c.templateId) ? ' 16px FigtreeWY' : ' 16px InterWY';
     var loads = (persian ? ['400', '500', '600'] : ['500']).map(function (w) {
-      return document.fonts.load(w + (persian ? ' 16px IRANSansWY' : latin), persian ? 'سلام دنیا' : lang === 'tr' ? 'Aaş' : 'Aa').catch(function () {});
+      return document.fonts.load(w + (persian ? ' 16px IRANSansWY' : latin), persian ? 'سلام دنیا' : /^(tr|pl)$/.test(lang) ? 'Aaş' : 'Aa').catch(function () {});
     });
     return Promise.race([
       Promise.all(loads).then(function () {}),

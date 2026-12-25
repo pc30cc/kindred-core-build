@@ -234,7 +234,8 @@ describe('Core hands the skeleton the same facts the real render uses', () => {
     const idx = RUNTIME_JS.indexOf('function skeletonFor(view)');
     expect(idx).toBeGreaterThan(-1);
     const body = RUNTIME_JS.slice(idx, idx + 900);
-    expect(body).toContain("rtl: (ctx.locale || 'en').toLowerCase().split('-')[0] === 'fa'");
+    // The one direction every real render takes (a pack language brings its own).
+    expect(body).toContain("rtl: widgetDir(ctx) === 'rtl'");
   });
 
   it('passes the composer capability set and the chat toggle', () => {

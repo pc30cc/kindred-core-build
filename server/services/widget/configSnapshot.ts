@@ -61,9 +61,19 @@ import {
   resolveWidgetApiBase,
   resolveWidgetAssetBase,
 } from './public.js';
-import { getWidgetAssetName, getOptionalWidgetAssetName, getLoaderVersion, getRuntimeAssetName, runtimeDictLocale, widgetAssetUrl } from './manifest.js';
+import { getWidgetAssetName, getOptionalWidgetAssetName, getLoaderVersion, getRuntimeAssetName, runtimeDictLocale, visitorLanguageAssets, widgetAssetUrl } from './manifest.js';
 import { resolveEditionWidgetTemplateId, resolveWidgetTemplateId, widgetTemplateAssetKeys } from './presentationAssets.js';
 import { readChatTemplateRows } from './templateCatalog.js';
+import { isVisitorLanguageShipped, readVisitorLanguageRows, visitorPackWords } from './visitorLanguages.js';
+import {
+  isPackLanguage,
+  NO_VISITOR_LANGUAGE_POLICY,
+  resolveVisitorLanguage,
+  visitorLanguage,
+  widgetVisitorLanguage,
+  type VisitorLanguagePolicy,
+  type WidgetVisitorLanguage,
+} from '../../../shared/visitorLanguages.js';
 import { EDITION_CHAT_WIDGET_TEMPLATES, chatWidgetTemplate, widgetDateHints, type ChatWidgetTemplate } from '../../../shared/widgetTemplates.js';
 import {
   resolveChatTemplateCatalog,
@@ -435,6 +445,10 @@ export interface WidgetPlatformSnapshot {
   chatTemplates: Partial<Record<Edition, unknown>>;
   /** False while widget_edition_settings does not exist (before 275). */
   chatTemplatesReady: boolean;
+  /** The Super Admin's visitor languages per edition (shared/visitorLanguages.ts); empty before migration 449. */
+  visitorLanguages: Partial<Record<Edition, VisitorLanguagePolicy>>;
+  /** False while the column does not exist (before 449). */
+  visitorLanguagesReady: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -879,11 +893,13 @@ const platformCache = new MemoCache<WidgetPlatformSnapshot>({
  * lifetime. A process that has never read it has nothing to keep.
  */
 let lastGoodChatTemplates: { builtAt: number; byEdition: Partial<Record<Edition, unknown>>; ready: boolean } | null = null;
+/** The visitor languages' last good read, for the same reason. */
+let lastGoodVisitorLanguages: { builtAt: number; byEdition: Partial<Record<Edition, VisitorLanguagePolicy>>; ready: boolean } | null = null;
 
 async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatformSnapshot> {
   const builtAt = Date.now();
   const sb = getServiceClient(config);
-  const [widgetResult, preChat, namesResult, templateRows] = await Promise.all([
+  const [widgetResult, preChat, namesResult, templateRows, languageRows] = await Promise.all([
     // Single source of truth for widget URLs — never read platform_domains/branding for these.
     sb.from('widget_platform_settings')
       .select('widget_loader_base_url, widget_asset_base_url, widget_public_base_url, widget_api_base_url, default_welcome_message, powered_by_enabled, powered_by_text, powered_by_brand_text, powered_by_url')
@@ -898,12 +914,18 @@ async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatfor
     // default template, as before). A failed read marks the snapshot
     // degraded (5 s) and serves the last good catalog meanwhile.
     readChatTemplateRows(sb),
+    // The visitor languages, read apart: their column is newer (449).
+    readVisitorLanguageRows(sb),
   ]);
   // An older build finishing late never replaces a newer good read.
   if (!templateRows.error && (!lastGoodChatTemplates || lastGoodChatTemplates.builtAt <= builtAt)) {
     lastGoodChatTemplates = { builtAt, byEdition: templateRows.byEdition, ready: templateRows.ready };
   }
   const catalogRows = templateRows.error && lastGoodChatTemplates ? lastGoodChatTemplates : templateRows;
+  if (!languageRows.error && (!lastGoodVisitorLanguages || lastGoodVisitorLanguages.builtAt <= builtAt)) {
+    lastGoodVisitorLanguages = { builtAt, byEdition: languageRows.byEdition, ready: languageRows.ready };
+  }
+  const languages = languageRows.error && lastGoodVisitorLanguages ? lastGoodVisitorLanguages : languageRows;
   if (namesResult.error) {
     console.warn('[widget] platform brand name lookup failed:', namesResult.error.message);
   }
@@ -913,12 +935,14 @@ async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatfor
   }
   return {
     builtAt,
-    degraded: !!widgetResult.error || preChat.error || !!namesResult.error || templateRows.error,
+    degraded: !!widgetResult.error || preChat.error || !!namesResult.error || templateRows.error || languageRows.error,
     widget: (widgetResult.data as Record<string, unknown> | null) ?? null,
     preChatPolicy: preChat.value,
     names,
     chatTemplates: catalogRows.byEdition,
     chatTemplatesReady: catalogRows.ready,
+    visitorLanguages: languages.byEdition,
+    visitorLanguagesReady: languages.ready,
   };
 }
 
@@ -1008,7 +1032,53 @@ export function widgetLocaleFor(
   return clampToPlatform(auto ? preferredPlatformLocale(acceptLanguage, platformLocales) || ws.locale : ws.widget_language, platformLocales);
 }
 
-/** widgetLocaleFor a request of the widget, from the cached snapshot; null when the settings cannot be read. */
+/** The Super Admin's visitor languages of an edition, from a platform snapshot; none for an edition that cannot be read. */
+export function visitorLanguagePolicyOf(platform: WidgetPlatformSnapshot, edition: Edition | null): VisitorLanguagePolicy {
+  return (edition && platform.visitorLanguages?.[edition]) || NO_VISITOR_LANGUAGE_POLICY;
+}
+
+/**
+ * The language a visitor reads the chat widget in (`ui_language` in the body
+ * of POST /bootstrap or the query of GET /config is their own pick), or null
+ * while the Super Admin has set none up: the widget then speaks as
+ * widgetLocaleFor says.
+ */
+export function visitorLanguageOf(
+  req: Request,
+  settings: { widget_language?: unknown; widget_languages?: unknown; locale?: unknown },
+  platform: WidgetPlatformSnapshot,
+  edition: Edition | null,
+): WidgetVisitorLanguage | null {
+  const asked = (req?.body as { ui_language?: unknown } | undefined)?.ui_language ?? req?.query?.ui_language;
+  return widgetVisitorLanguage({
+    policy: visitorLanguagePolicyOf(platform, edition),
+    workspace: settings,
+    choice: typeof asked === 'string' ? asked.slice(0, 35) : undefined,
+    header: req?.headers?.['accept-language'],
+    shipped: isVisitorLanguageShipped,
+  });
+}
+
+/**
+ * The language of the bootstrap's own availability: the visitor's, else what
+ * the request says as before: a language only a pack has is then one the
+ * widget does not know (`und`), read as English and never as the pack's words
+ * or as what the owner wrote for English visitors.
+ */
+export function bootstrapLocaleHint(
+  req: Request, hint: string, settings: WidgetSettingsRow | null, platform: WidgetPlatformSnapshot, edition: Edition | null,
+): string {
+  const language = settings ? visitorLanguageOf(req, settings as never, platform, edition) : null;
+  return language?.id ?? (isPackLanguage(resolveVisitorLanguage(hint)) ? 'und' : hint);
+}
+
+/**
+ * widgetLocaleFor a request of the widget, from the cached snapshot; null when
+ * the settings cannot be read. This is the AI's reading (and the offline
+ * form's): the region's languages only, never the visitor's own pick of a
+ * widget language. A workspace that fixed its widget to a language the region
+ * does not have reads as automatic here, not as the region's first one.
+ */
 export async function visitorWidgetLocale(
   config: ServerConfig, workspaceId: string, acceptLanguage: unknown,
 ): Promise<string | null> {
@@ -1016,7 +1086,10 @@ export async function visitorWidgetLocale(
     const [snap, platformLocales] = await Promise.all([
       getWorkspaceWidgetSnapshot(config, workspaceId), getPlatformAllowedLocales(config),
     ]);
-    return snap.settings ? widgetLocaleFor(snap.settings, acceptLanguage, platformLocales) : null;
+    if (!snap.settings) return null;
+    const settings = snap.settings as { widget_language?: string | null; locale?: string | null };
+    const outside = isPackLanguage(settings.widget_language) && !platformLocales.includes(String(settings.widget_language).toLowerCase());
+    return widgetLocaleFor(outside ? { ...settings, widget_language: 'auto' } : settings, acceptLanguage, platformLocales);
   } catch {
     return null;
   }
@@ -1175,6 +1248,52 @@ export interface WidgetConfigInputs {
 }
 
 /**
+ * The language a text for the visitor is written in when it has only the
+ * region's languages (the AI's, an e-mail's): the one the page says
+ * (`asked`), as far as the region has it, else visitorWidgetLocale. A widget
+ * that speaks a visitor language pack says that one here.
+ */
+export async function visitorTextLocale(
+  config: ServerConfig, workspaceId: string, asked: unknown, acceptLanguage: unknown,
+): Promise<string | null> {
+  const base = typeof asked === 'string' ? asked.trim().toLowerCase().split(/[-_]/)[0] : '';
+  if (base && (await getPlatformAllowedLocales(config)).includes(base)) return base;
+  return visitorWidgetLocale(config, workspaceId, acceptLanguage);
+}
+
+/** `config.language`: the language the widget speaks and, while the visitor may choose, the choices. */
+export interface WidgetLanguageConfig {
+  id: string;
+  dir: 'ltr' | 'rtl';
+  intl: string;
+  /** The loader's own sentences (loader.js LOADER_STRINGS), for a pack language only: it carries en, fa and tr. */
+  loader?: Record<string, string>;
+  /** Two or more languages to choose from, this one included; absent = no selector. */
+  options?: Array<{ id: string; name: string; dir: 'ltr' | 'rtl' }>;
+  /** This language's own file (`window.__gs_i18n[id]`), which a switch in the page loads; with `options` only. */
+  packUrl?: string;
+  /** The selector's stylesheet; with `options` only. */
+  styleUrl?: string;
+}
+
+function visitorLanguageConfig(ui: WidgetVisitorLanguage, assetUrl: (name: string | null) => string | null): WidgetLanguageConfig {
+  const { id, dir, intl } = visitorLanguage(ui.id);
+  const loader = visitorPackWords(id, 'loader');
+  // Only a language whose own file this build has can be switched to.
+  const options = ui.options.filter((option) => !!assetUrl(visitorLanguageAssets(option)?.pack ?? null));
+  const packUrl = assetUrl(visitorLanguageAssets(id)?.pack ?? null);
+  return {
+    id, dir, intl,
+    ...(loader ? { loader } : {}),
+    ...(options.length > 1 && packUrl ? {
+      options: options.map((option) => { const row = visitorLanguage(option); return { id: row.id, name: row.name, dir: row.dir }; }),
+      packUrl,
+      styleUrl: assetUrl(getWidgetAssetName('runtime-lang.css')) ?? undefined,
+    } : {}),
+  };
+}
+
+/**
  * The GET /api/widget/config body (and POST /bootstrap's inline `config`),
  * from the snapshot. Moved from the route; the output is unchanged apart
  * from the asset URLs (widgetAssetUrl) and the additive `modules.rt_*`.
@@ -1285,18 +1404,24 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   // Every server-side text of the payload (availability labels, the welcome,
   // the team's names) follows it, and so does the AI when a message does not
   // say its language (visitorWidgetLocale).
-  const effectiveLocale = widgetLocaleFor(ws, req?.headers?.['accept-language'], platformLocales);
+  // Once the Super Admin has set visitor languages up, they decide instead
+  // (visitorLanguageOf), and a pack language's words come from its pack.
+  const visitorUi = visitorLanguageOf(req, ws, platform, edition);
+  const effectiveLocale = visitorUi?.id ?? widgetLocaleFor(ws, req?.headers?.['accept-language'], platformLocales);
+  const packServer = visitorUi ? visitorPackWords(effectiveLocale, 'server') : null;
+  const packOperator = packServer ? visitorPackWords(effectiveLocale, 'core')?.operator : undefined;
   // Online operators first so the stack leads with available staff; a member
   // without a name of their own is the widget's word for an operator, in
   // the language the widget speaks (`locale`; a `widgetLanguage` that names
   // one is the same).
   const teamMembers = onlineFirst(teamOnline.map(({ profile, online }) => ({
-    name: widgetTeamName(profile.fullName, effectiveLocale),
+    name: widgetTeamName(profile.fullName, effectiveLocale, packOperator),
     avatar: profile.avatar,
     online,
   })));
-  const effectiveWidgetLanguage =
-    platformLocales.length === 1
+  const effectiveWidgetLanguage = visitorUi
+    ? (ws.widget_language && ws.widget_language !== 'auto' ? effectiveLocale : 'auto')
+    : platformLocales.length === 1
       ? platformLocales[0]
       : ws.widget_language && ws.widget_language !== 'auto'
         ? effectiveLocale
@@ -1328,6 +1453,9 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     edition === 'international' ? platformBrandName : platformBranding?.platform_name || '',
     poweredByPlanAllows && workspaceWantsPoweredBy,
   );
+  // The Super Admin's prefix is one text for every language: a pack language
+  // says its own (an empty prefix is the widget's own word).
+  if (poweredBy && packServer) poweredBy.text = '';
   // The International template credits the platform with its logo (the
   // RESPOK kit's horizontal mark, the one the app's launch screen wears;
   // the "color" variant, drawn for the widget's light surface). Absolute:
@@ -1376,7 +1504,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   // A topic that names the AI, or a page, is only that while it is there
   // (visitorTopics); `topics` is absent where the template has none.
   const templateOptions = resolvedTemplateOptions.topics
-    ? { ...resolvedTemplateOptions, topics: visitorTopics(resolvedTemplateOptions.topics, { aiAnswers: aiAgent.visitorFacing, locale: effectiveLocale }) }
+    ? { ...resolvedTemplateOptions, topics: visitorTopics(resolvedTemplateOptions.topics, { aiAnswers: aiAgent.visitorFacing, locale: effectiveLocale, contact: packServer?.topicContact }) }
     : resolvedTemplateOptions;
   const homeCards = publicHomeCards({
     cards: readHomeCards(ws.home_cards, workspaceId),
@@ -1390,6 +1518,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   const replyEstimate = ws.reply_time_estimate_enabled === true && typeof ws.reply_time_text !== 'string'
     ? await replyEstimateNow(config, workspaceId, ws, now)
     : null;
+  const language = visitorUi ? visitorLanguageConfig(visitorUi, assetUrl) : null;
   const launcher = resolveLauncherStyle({ shape: ws.fab_shape, icon: ws.fab_icon, label: ws.fab_label });
   const widgetConfig = {
     enabled: true,
@@ -1426,16 +1555,20 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // `widget_settings.logo_url` (an operator-typed external link) or the
     // workspace's own logo derived from its storage key — snapshot.
     logoUrl: snap.logoUrl,
-    launcherText: resolveLocalizedDefault(
-      ws.launcher_text,
-      'launcher',
-      effectiveLocale,
-    ),
+    launcherText: packServer
+      ? (isAuthoredWidgetText(ws.launcher_text, 'launcher') ? ws.launcher_text.trim() : packServer.launcher)
+      : resolveLocalizedDefault(
+        ws.launcher_text,
+        'launcher',
+        effectiveLocale,
+      ),
     // The workspace's own welcome, else the Super Admin's platform default,
     // else the built-in one in the widget's language: one rule with the
     // panel's placeholder (shared/widgetTextDefaults.ts). An English seed
     // left in a row counts as unset in every language.
-    welcomeMessage: resolveWelcomeMessage(ws.welcome_message, platformWidget?.default_welcome_message, effectiveLocale),
+    welcomeMessage: packServer
+      ? (isAuthoredWidgetText(ws.welcome_message, 'welcome') ? ws.welcome_message.trim() : packServer.welcome)
+      : resolveWelcomeMessage(ws.welcome_message, platformWidget?.default_welcome_message, effectiveLocale),
     // Workspace-authored reply-time note for the widget header. An explicit
     // empty string means "hide it"; NULL (never configured) falls back to
     // the locale default in the presentation layer.
@@ -1450,6 +1583,9 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     position: ws.position || 'bottom-right',
     locale: effectiveLocale,
     widgetLanguage: effectiveWidgetLanguage,
+    // Additive, only once the Super Admin has set visitor languages up
+    // (docs/visitor-widget/P2A.md §5.2).
+    ...(language ? { language } : {}),
     loaderVersion,
     theme: ws.theme || 'modern',
     fab: {
@@ -1538,7 +1674,8 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // The runtime in the language the widget speaks (the build's
     // runtime-<locale>.js, from the same `widgetLanguage` and `locale` this
     // body gives it), else the full runtime.js (manifest.ts).
-    runtimeUrl: assetUrl(getRuntimeAssetName(runtimeDictLocale(effectiveWidgetLanguage, effectiveLocale))),
+    runtimeUrl: assetUrl((packServer && visitorLanguageAssets(effectiveLocale)?.runtime)
+      || getRuntimeAssetName(runtimeDictLocale(effectiveWidgetLanguage, effectiveLocale))),
     styleUrl: assetUrl(runtimeCssName),
     callRuntimeUrl: assetUrl(callRuntimeJsName),
     templateId,
@@ -1600,6 +1737,8 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
       // others have it in their late pack), only while its option is on;
       // requested when the server says the visitor is waiting.
       ...(templateOptions.queuePlace && !templateDescriptor?.coreFeatures ? { queue: assetUrl(getWidgetAssetName('runtime-queue.js')) } : {}),
+      // The language selector, only while the visitor has something to choose.
+      ...(language?.options ? { lang: assetUrl(getWidgetAssetName('runtime-lang.js')) } : {}),
       rt_resolver: assetUrl(getWidgetAssetName('runtime-rt-resolver.js')),
       rt_centrifugo: assetUrl(getWidgetAssetName('runtime-rt-centrifugo.js')),
       rt_supabase: assetUrl(getWidgetAssetName('runtime-rt-supabase.js')),
@@ -1760,6 +1899,7 @@ export function __resetWidgetConfigCachesForTests(): void {
   snapshots.clear();
   platformCache.clear();
   lastGoodChatTemplates = null;
+  lastGoodVisitorLanguages = null;
   quotaCache.clear();
   storeOrdersCache.clear();
   rebuildGate.reset();

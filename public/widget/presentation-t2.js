@@ -345,6 +345,11 @@
       primaryColor: env.primaryColor,
     };
     var lang = String(ctx.locale || 'en').toLowerCase().split('-')[0];
+    var fa = lang === 'fa';
+    // How the language is written: Core's (`config.dir`, `config.intl`, from the
+    // language's own pack); a fallback for whoever creates this without Core.
+    var DIR = config.dir || (fa ? 'rtl' : 'ltr');
+    var TAG = config.intl || (fa ? 'fa-IR' : lang === 'tr' ? 'tr-TR' : 'en-US');
     var D = DICT[lang] || DICT.en;
     var ACC = accentTokens(env.primaryColor);
     var AB = ACC ? '' : ' gs-accent-brand';
@@ -360,11 +365,10 @@
         ? Util.linkifyHtml(v, linkLabel || tf('msgOpenLink', 'Open link'))
         : Util.escapeHtml(v);
     }
-    function isRtl() { return lang === 'fa'; }
     // Whether a platform-wide text is written in the widget's language:
     // Persian script for fa, no Persian script for the other languages.
     function textFitsLocale(text) {
-      return /[؀-ۿ]/.test(String(text)) === isRtl();
+      return /[؀-ۿ]/.test(String(text)) === fa;
     }
     function tf(key, fallback) {
       var v = t(key);
@@ -375,7 +379,7 @@
       var av = config.availability || {};
       return (av.offlineMode || av.offline_mode) === 'show_offline_message';
     }
-    /** This design's own copy, `{name}` placeholders filled with plain text. */
+    /** This design's own copy (any other language's from its pack, Core's `config.words`), `{name}` placeholders filled with plain text. */
     function L(key, vars) {
       if (key === 'away' && noticeOnly()) key = 'off';
       // The owner's own word first (Core's `config.words`).
@@ -389,11 +393,10 @@
     /** Persian digits in fa, as every number this design prints. */
     function digits(s) {
       s = String(s);
-      return lang === 'fa' ? s.replace(/[0-9]/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.charAt(+d); }) : s;
+      return fa ? s.replace(/[0-9]/g, function (d) { return '۰۱۲۳۴۵۶۷۸۹'.charAt(+d); }) : s;
     }
-    function dirAttr(rtl) { return ' dir="' + (rtl ? 'rtl' : 'ltr') + '"'; }
-    function viewOpen(cls, rtl, extra) {
-      return '<div class="wy-view ' + cls + AB + '"' + dirAttr(rtl) + ACC + (extra || '') + '>';
+    function viewOpen(cls, extra) {
+      return '<div class="wy-view ' + cls + AB + '" dir="' + DIR + '"' + ACC + (extra || '') + '>';
     }
 
     // ── People and the workspace ──────────────────────────────────────
@@ -521,17 +524,16 @@
      */
     function backAtTime(d) {
       try {
-        var tag = lang === 'fa' ? 'fa-IR' : lang === 'tr' ? 'tr-TR' : 'en-US';
-        var tz = lang === 'fa' ? persianTimeZone() : undefined;
+        var tz = persianTimeZone();
         var opts = { hour: lang === 'tr' ? '2-digit' : 'numeric', minute: '2-digit', timeZone: tz };
-        if (lang === 'fa') { opts.hour12 = true; opts.dayPeriod = 'short'; }
+        if (fa) { opts.hour12 = true; opts.dayPeriod = 'short'; }
         var k = dayKeyOf(d);
         var now = Date.now();
         var day = k === dayKeyOf(now) ? '' : k === dayKeyOf(now + 864e5)
-          ? new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(1, 'day')
-          : new Intl.DateTimeFormat(tag, { weekday: 'long', timeZone: tz }).format(d);
-        var time = new Intl.DateTimeFormat(tag, opts).format(d);
-        return L('at', { d: day, t: lang === 'tr' ? time : time.replace(/:(00|۰۰)/, '') }).trim();
+          ? new Intl.RelativeTimeFormat(TAG, { numeric: 'auto' }).format(1, 'day')
+          : new Intl.DateTimeFormat(TAG, { weekday: 'long', timeZone: tz }).format(d);
+        var time = new Intl.DateTimeFormat(TAG, opts).format(d);
+        return L('at', { d: day, t: /^(fa|en)/.test(TAG) ? time.replace(/:(00|۰۰)/, '') : time }).trim();
       } catch (_) { return ''; }
     }
     /**
@@ -551,8 +553,11 @@
     function awayLine() {
       var d = nextOpen();
       var at = d ? backAtTime(d) : '';
-      var rest = at ? L('backAt', { t: at }) : replyTimeText(false);
-      return L('off') + (rest ? L('sep') + rest : '');
+      return at ? L('off') + L('sep') + L('backAt', { t: at }) : withPace(L('off'), replyTimeText(false));
+    }
+    /** A state and its reply time; a pack's reply time is a sentence of its own, so no comma leads to it. */
+    function withPace(said, pace) {
+      return said + (pace ? (DICT[lang] ? L('sep') : ' · ') + pace : '');
     }
 
     // ══════════════════════════════════════════════════════════════════
@@ -816,8 +821,7 @@
     /** Locale-aware digits (Persian numerals for fa). */
     function fmtNum(n) {
       try {
-        var tag = lang === 'fa' ? 'fa-IR' : lang === 'tr' ? 'tr-TR' : 'en-US';
-        return new Intl.NumberFormat(tag).format(Number(n) || 0);
+        return new Intl.NumberFormat(TAG).format(Number(n) || 0);
       } catch (_) { return digits(n); }
     }
 
@@ -826,23 +830,18 @@
         var date = (d instanceof Date) ? d : new Date(d);
         if (!date || isNaN(date.getTime())) return '';
         // Persian in the day dividers' zone, so a time and its day agree.
-        return date.toLocaleTimeString(ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: lang === 'fa' ? persianTimeZone() : undefined });
+        return date.toLocaleTimeString(config.intl || ctx.locale || undefined, { hour: '2-digit', minute: '2-digit', timeZone: persianTimeZone() });
       } catch (_) { return ''; }
     }
 
     // Day dividers: Persian is the Jalali calendar in Tehran time unless the
     // bootstrap says Gregorian (config.calendar / config.timeZone).
-    function persianGregorian() {
-      return config.calendar === 'gregorian';
-    }
+    // Every other language: the visitor's own zone.
     function persianTimeZone() {
-      if (!persianGregorian()) return 'Asia/Tehran';
+      if (!fa) return;
+      if (config.calendar !== 'gregorian') return 'Asia/Tehran';
       var tz = config.timeZone;
       return typeof tz === 'string' && tz ? tz : undefined;
-    }
-    function dateLocaleTag() {
-      if (lang === 'fa') return persianGregorian() ? 'fa-IR-u-ca-gregory' : 'fa-IR-u-ca-persian';
-      return lang === 'tr' ? 'tr-TR' : 'en-US';
     }
     function dayKeyOf(d) {
       var date = (d instanceof Date) ? d : new Date(d);
@@ -850,7 +849,7 @@
       try {
         return new Intl.DateTimeFormat('en-CA', {
           year: 'numeric', month: '2-digit', day: '2-digit',
-          timeZone: lang === 'fa' ? persianTimeZone() : undefined,
+          timeZone: persianTimeZone(),
         }).format(date);
       } catch (_) { return date.toDateString(); }
     }
@@ -859,14 +858,13 @@
       if (!date || isNaN(date.getTime())) return '';
       var key = dayKeyOf(date);
       var now = new Date();
-      if (key === dayKeyOf(now)) return lang === 'fa' ? 'امروز' : lang === 'tr' ? 'Bugün' : 'Today';
+      if (key === dayKeyOf(now)) return tf('dayToday', 'Today');
       if (key === dayKeyOf(new Date(now.getTime() - 86400000))) {
-        return lang === 'fa' ? 'دیروز' : lang === 'tr' ? 'Dün' : 'Yesterday';
+        return tf('dayYesterday', 'Yesterday');
       }
       try {
-        var opts = { year: 'numeric', month: 'long', day: 'numeric' };
-        if (lang === 'fa' && persianTimeZone()) opts.timeZone = persianTimeZone();
-        return new Intl.DateTimeFormat(dateLocaleTag(), opts).format(date);
+        return new Intl.DateTimeFormat(fa ? 'fa-IR-u-ca-' + (config.calendar === 'gregorian' ? 'gregory' : 'persian') : TAG,
+          { year: 'numeric', month: 'long', day: 'numeric', timeZone: persianTimeZone() }).format(date);
       } catch (_) { return key; }
     }
     function dayDividerHtml(d) {
@@ -1113,7 +1111,6 @@
         return renderPrechatFieldRow(identity, k, types[k], contact[k], k === lastKey ? submit : '');
       }).join('');
       var title = (identity.isAsked('email') || identity.isAsked('phone')) ? L('askEmail') : t('prechatTitle');
-      var dir = String(locale || '').toLowerCase().split('-')[0] === 'fa' ? 'rtl' : 'ltr';
       var subtitleHtml = animateSubtitle
         ? '<div class="msg operator hc-subtitle" data-typing-host data-typing-active="1" data-typing-id="hc-subtitle"></div>'
         : (subtitle ? '<div class="msg operator hc-subtitle">' + esc(subtitle) + '</div>' : '');
@@ -1121,7 +1118,7 @@
         '<div class="msg-col">' +
           (subtitleHtml ? '<div class="msg-line">' + subtitleHtml + '</div>' : '') +
           '<div class="msg-line"><div class="msg operator hc-title">' + esc(title) + '</div></div>' +
-          '<div class="msg-line"><div class="hc-card fcard" dir="' + dir + '" role="group" aria-label="' + esc(title) + '">' +
+          '<div class="msg-line"><div class="hc-card fcard" dir="' + DIR + '" role="group" aria-label="' + esc(title) + '">' +
             '<div class="prechat-fields">' + (fieldsHtml || submit) + '</div>' +
             (required ? '' : '<button type="button" class="skip" data-prechat-skip>' + esc(L('skip')) + '</button>') +
           '</div></div>' +
@@ -1146,8 +1143,7 @@
 
     /** A form view (pre-contact, leave-a-message): bar, scrolling body, footer. */
     function formViewHtml(cls, locale, header, inner) {
-      var rtl = String(locale || '').toLowerCase().split('-')[0] === 'fa';
-      return viewOpen('wy-view-' + cls + ' prechat' + (cls === 'fallback' ? ' fallback' : ''), rtl) +
+      return viewOpen('wy-view-' + cls + ' prechat' + (cls === 'fallback' ? ' fallback' : '')) +
         barHtml(backButtonHtml('home') + header) +
         '<div class="wy-scroll form-body">' + inner + '</div>' + footerHtml() +
       '</div>';
@@ -1276,7 +1272,6 @@
       vm = vm || {};
       var cfg = vm.config || {};
       var chatEnabled = !!vm.chatEnabled;
-      var rtl = String(vm.locale || 'en').toLowerCase().split('-')[0] === 'fa';
       var attachCfg = cfg.attachments || { enabled: false };
       var composerCfg = cfg.composer || {};
       var micSupported = !!(typeof navigator !== 'undefined' && navigator.mediaDevices
@@ -1392,7 +1387,7 @@
           '</button>'
         : '';
 
-      return viewOpen('wy-view-chat', rtl) +
+      return viewOpen('wy-view-chat') +
         '<div class="header wy-head bar" data-chat-header>' +
           chatHeaderHtml({ online: teamOnline(), typing: false, operator: null }) +
         '</div>' +
@@ -1471,7 +1466,7 @@
         '<p class="hi cas" style="--i:1">' + esc(name ? L('hiBack', { name: name }) : tf('homeGreeting', 'Hello 👋')) + '</p>' +
         '<h2 class="hq cas" style="--i:2">' + L(online || vm.notice ? 'q' : 'qAway').split('\n').map(esc).join('<br>') + '</h2>' +
         '<div class="pres cas' + (online ? '' : ' off') + '" style="--i:3">' + stackHtml(28) +
-          '<span><i class="dot"></i>' + esc(online ? L('on') + (rt ? L('sep') + rt : '') : awayLine()) + '</span>' +
+          '<span><i class="dot"></i>' + esc(online ? withPace(L('on'), rt) : awayLine()) + '</span>' +
         '</div>' +
       '</div>';
 
@@ -1542,7 +1537,7 @@
       }
       rows = rows.slice(0, 3);
 
-      return viewOpen('wy-view-home home-root', !!vm.rtl) +
+      return viewOpen('wy-view-home home-root') +
         '<div class="wy-scroll wy-home-scroll">' + hero + ask + smart +
           (rows.length ? '<div class="list cas' + (ask ? '' : ' lift') + '" style="--i:5">' + rows.join('') + '</div>' : '') +
           (vm.pastCount ? '<button type="button" class="more cas" style="--i:6" data-view="list">' + esc(L('past')) +
@@ -1574,7 +1569,7 @@
             : (items.length
                 ? items.map(conversationRowHtml).join('')
                 : '<div class="wy-empty"><p>' + esc(tf('wyNoConversations', 'No conversations yet')) + '</p></div>'));
-      return viewOpen('wy-view-list', !!vm.rtl) +
+      return viewOpen('wy-view-list') +
         titleBarHtml(L('past'), vm.back) +
         '<div class="wy-scroll inbox wy-list-scroll">' + bodyHtml + '</div>' +
         footerHtml() +
@@ -1722,7 +1717,7 @@
       var state = vm.state || 'list';
       var a = vm.article || {};
       if (state === 'article') {
-        return viewOpen('wy-view-kb kb-root kb-article-root', !!vm.rtl) +
+        return viewOpen('wy-view-kb kb-root kb-article-root') +
           barHtml(backButtonHtml('back') + '<h2 class="ttl" dir="auto">' + esc(a.categoryTitle || a.title || '') + '</h2>',
             '<i class="prog" data-kb-progress aria-hidden="true"></i>') +
           kbArticleHtml(vm) + footerHtml() +
@@ -1736,7 +1731,7 @@
         : kbHomeHtml(vm);
       // Search as you type (feature `kbSearch`): Core repaints only
       // [data-kb-results], so the field keeps its text, focus and caret.
-      return viewOpen('wy-view-kb kb-root', !!vm.rtl) +
+      return viewOpen('wy-view-kb kb-root') +
         barHtml(backButtonHtml('back') + '<h2 class="ttl" dir="auto">' + esc(inCat ? vm.category.name : tf('help', 'Help center')) + '</h2>') +
         kbSearchBarHtml(vm) +
         '<div class="wy-scroll kb-scroll" data-kb-results>' + inner + '</div>' +
@@ -1761,7 +1756,7 @@
         '</span><span class="st">' + skl('140px', 9) + '</span></span></span>';
     }
     function skViewOpen(cls, vm) {
-      return viewOpen(cls + ' wy-skeleton', !!(vm && vm.rtl), ' aria-hidden="true"');
+      return viewOpen(cls + ' wy-skeleton', ' aria-hidden="true"');
     }
 
     function skeletonConvRowsHtml(n) {
@@ -1917,7 +1912,7 @@
     var missed = false;
     var H = {
       esc: esc, t: t, tf: tf, L: L, digits: digits, fmtNum: fmtNum, ico: ico, avatarHtml: avatarHtml,
-      storeAvatarHtml: storeAvatarHtml, systemPillHtml: systemPillHtml, config: config, lang: lang, fa: isRtl(),
+      storeAvatarHtml: storeAvatarHtml, systemPillHtml: systemPillHtml, config: config, lang: lang, fa: fa,
     };
     function x(name, args) {
       if (X && X[name]) return X[name].apply(null, args);
@@ -2001,7 +1996,7 @@
       conversationListHtml: conversationListHtml,
       // A page of Core's own (the department picker): the shop's name, the way back home.
       pageHtml: function (inner) {
-        return viewOpen('wy-view-page', lang === 'fa') + titleBarHtml(workspaceName) +
+        return viewOpen('wy-view-page') + titleBarHtml(workspaceName) +
           '<div class="wy-scroll">' + inner + '</div>' + footerHtml() + '</div>';
       },
       conversationRowHtml: conversationRowHtml,
@@ -2049,7 +2044,7 @@
     var fa = lang === 'fa';
     var loads = (fa ? [400, 500, 600] : [500]).map(function (w) {
       return document.fonts.load(w + (fa ? ' 16px IRANSansWY' : /-intl$/.test(c.templateId) ? ' 16px FigtreeWY' : ' 16px InterWY'),
-        fa ? 'سلام دنیا' : lang === 'tr' ? 'Aaş' : 'Aa').catch(function () { return []; });
+        fa ? 'سلام دنیا' : /^(tr|pl)$/.test(lang) ? 'Aaş' : 'Aa').catch(function () { return []; });
     });
     return Promise.race([
       Promise.all(loads).then(function () {}),

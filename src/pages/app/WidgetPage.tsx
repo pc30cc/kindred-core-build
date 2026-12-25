@@ -52,6 +52,9 @@ import { useWorkspaceMembers } from '@/hooks/useWorkspaceMembers';
 import { useTeamPresence } from '@/hooks/useTeamPresence';
 import { useWidgetPrechatSettings } from '@/hooks/useWidgetIdentity';
 import { usePlatformRegion } from '@/hooks/usePlatformRegion';
+import { useWorkspaceVisitorLanguages } from '@/hooks/useVisitorLanguages';
+import { WidgetLanguageSetting } from '@/components/app/widget/WidgetLanguageSetting';
+import { widgetVisitorLanguage } from '../../../shared/visitorLanguages';
 import { useEdition } from '@/hooks/useEdition';
 import { widgetTextDefault, widgetTextValue } from '../../../shared/widgetTextDefaults';
 import { WIDGET_COLOR_PATTERN, widgetBrandColor, widgetOwnColor } from '../../../shared/widgetColor';
@@ -267,11 +270,6 @@ function WidgetPageContent() {
     ?? (live?.locale && regionLocales.includes(live.locale) ? live.locale : regionLocales[0]);
   // "Automatic" is a choice only where there are languages to choose from.
   const offerAutoLanguage = canSwitchLanguage && regionLocales.length > 1;
-  // What visitors read while the welcome field is empty, and whether the AI
-  // agent greets instead (GET …/welcome, the rule /config uses).
-  const { data: welcomeInfo } = useWidgetWelcome(workspace?.id, effectiveLocale);
-  // Whether visitors find the team online now: the preview's home follows it.
-  const { data: availabilityNow } = useWidgetAvailabilityNow(workspace?.id, effectiveLocale);
   /** Plan truth for widget behaviours. Unknown key => allowed (server decides). */
   const capAllowed = (key: string): boolean => {
     if (!effectiveEnts) return true;
@@ -279,6 +277,24 @@ function WidgetPageContent() {
     const f = bag.features?.[key] ?? bag.modules?.[key];
     return f ? f.value !== false : true;
   };
+  // Once the Super Admin has set visitor languages up they are the widget's
+  // choices instead, and the preview speaks the one a visitor would read
+  // (widgetVisitorLanguage, the server's own rule). `effectiveLocale` stays
+  // the language of the AI, the e-mails and the articles.
+  const visitorLanguages = useWorkspaceVisitorLanguages(workspace?.id);
+  const visitorUi = visitorLanguages?.on
+    ? widgetVisitorLanguage({
+      policy: { enabled: visitorLanguages.offered.map((l) => l.id), fallback: visitorLanguages.fallback },
+      // Without the plan's appearance the stored choice waits: automatic, among all of them.
+      workspace: capAllowed('widget_appearance') ? live ?? {} : { locale: live?.locale },
+    })
+    : null;
+  const shownLanguage = visitorUi?.id ?? effectiveLocale;
+  // What visitors read while the welcome field is empty, and whether the AI
+  // agent greets instead (GET …/welcome, the rule /config uses).
+  const { data: welcomeInfo } = useWidgetWelcome(workspace?.id, shownLanguage);
+  // Whether visitors find the team online now: the preview's home follows it.
+  const { data: availabilityNow } = useWidgetAvailabilityNow(workspace?.id, effectiveLocale);
   const maxDomains = (() => {
     const l = (effectiveEnts as EntitlementBag | undefined)?.limits?.max_widget_domains?.value;
     return typeof l === 'number' ? l : -1;
@@ -388,7 +404,7 @@ function WidgetPageContent() {
         // brand's: shared/widgetColor.ts).
         primary_color: (appearanceAllowed ? widgetOwnColor(live?.primary_color) : null) ?? widgetOwnColor(branding?.primary_color),
         locale: effectiveLocale,
-        widget_language: effectiveLocale,
+        widget_language: shownLanguage,
       };
       // The preview must show exactly what the plan lets production render.
       for (const [column, def] of Object.entries(APPEARANCE_CAPABILITY)) {
@@ -406,7 +422,7 @@ function WidgetPageContent() {
       return base;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [live, branding, effectiveLocale, effectiveEnts, previewTemplate],
+    [live, branding, effectiveLocale, shownLanguage, effectiveEnts, previewTemplate],
   );
 
   /**
@@ -443,8 +459,8 @@ function WidgetPageContent() {
   // the names visitors read in the widget's language, online as visitors see
   // them (previewTeam.ts). Every preview of the page draws it.
   const previewTeamMembers = useMemo(
-    () => previewTeam(workspaceMembers, teamPresence?.presence, effectiveLocale),
-    [workspaceMembers, teamPresence, effectiveLocale],
+    () => previewTeam(workspaceMembers, teamPresence?.presence, shownLanguage),
+    [workspaceMembers, teamPresence, shownLanguage],
   );
 
   /**
@@ -858,7 +874,7 @@ function WidgetPageContent() {
                       onChange={e => setField('welcome_message', e.target.value.trim() ? e.target.value : null)}
                       maxLength={2000}
                       rows={3}
-                      placeholder={welcomeInfo?.default_text || widgetTextDefault('welcome', effectiveLocale)}
+                      placeholder={welcomeInfo?.default_text || widgetTextDefault('welcome', shownLanguage)}
                     />
                     {capAllowed('widget_welcome_message') ? (
                       <p className="text-[11px] text-muted-foreground">{t('widgetPage.appearance.welcomeHint')}</p>
@@ -966,6 +982,16 @@ function WidgetPageContent() {
                         </SelectContent>
                       </Select>
                     </div>
+                    {visitorUi && visitorLanguages ? (
+                      <WidgetLanguageSetting
+                        settings={live}
+                        languages={visitorLanguages}
+                        regionLocales={regionLocales}
+                        current={shownLanguage}
+                        disabled={!appearanceAllowed}
+                        onChange={(patch) => setFields(patch, { delay: 0 })}
+                      />
+                    ) : (
                     <div className="space-y-2">
                       <Label className="text-xs font-medium">{t('widgetPage.appearance.language')}</Label>
                       {/* The widget's language (widget_language): automatic (the
@@ -994,6 +1020,7 @@ function WidgetPageContent() {
                         </p>
                       )}
                     </div>
+                    )}
                   </div>
 
                   {/* 6 — Launcher bubble text (beside the floating button) */}

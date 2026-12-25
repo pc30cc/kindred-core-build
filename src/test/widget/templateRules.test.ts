@@ -28,6 +28,7 @@ import postcss from 'postcss';
 import { CALL_WIDGET_TEMPLATES, CHAT_WIDGET_TEMPLATES, EDITION_CALL_WIDGET_TEMPLATES, EDITION_CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
 import { transformWidgetAsset } from '../../../scripts/build/widgetBrand.mjs';
 import { callRuntimeFiles } from '../../../scripts/build/runtimeLocales.mjs';
+import { callLanguageFiles, chatLanguageFiles } from '../../../scripts/build/widgetLocales.mjs';
 import { buildCallWidget } from './callWidgetBuildFixture';
 
 const ROOT = process.cwd();
@@ -67,6 +68,12 @@ export const BUDGETS = {
     queue: 1_500,
     /** The emoji search's keywords (runtime-emoji.js), on the search's first use (issue #340). */
     emoji: 4_000,
+    /** The language selector (runtime-lang.js), only for a visitor with languages to choose from, once home is drawn. */
+    lang: 2_000,
+    /** Its stylesheet (runtime-lang.css), likewise. */
+    langCss: 1_200,
+    /** One language on its own (runtime-i18n-<file>.js), on a switch in the page; a pack language's first paint carries the same bytes in its runtime-<file>.js. */
+    languagePack: 9_000,
   },
   /**
    * The call widget, after its 2026-10 redesign (the owner approved raising
@@ -344,16 +351,17 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
     const families = new Set(fontsStylesheets.flatMap((s) => parseFaces(read(`${CHAT_DIR}/${s}`))).map((f) => f.family));
     expect(families.size).toBeGreaterThan(0);
     for (const f of families) expect(f, `"${f}" may be the site's own family`).toMatch(/WY$/);
-    const SYSTEM = new Set(['Segoe UI', 'SF Mono']);
+    const SYSTEM = new Set(['Segoe UI', 'SF Mono', 'Noto Sans', 'Noto Sans Arabic', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC',
+      'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', 'Noto Sans CJK JP', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR']);
     const sheets = unique([
       ...fontsStylesheets.map((s) => `${CHAT_DIR}/${s}`),
       ...chatTemplates.flatMap((t) => [t.style, t.skin].filter(Boolean).map((f) => `${CHAT_DIR}/${f}`)),
       ...callTemplates.flatMap((t) => [`${CALL_DIR}/${t.style}`, `${CALL_DIR}/${t.panel.style}`]),
-      `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`, `${CHAT_DIR}/runtime-home.css`,
+      `${CALL_DIR}/runtime.css`, `${CHAT_DIR}/runtime.css`, `${CHAT_DIR}/runtime-fab.css`, `${CHAT_DIR}/runtime-home.css`, `${CHAT_DIR}/runtime-lang.css`,
     ]);
     let named = 0;
     for (const sheet of sheets) {
-      postcss.parse(read(sheet)).walkDecls(/^(?:font|font-family|--font|--gs-presentation-font)$/, (decl) => {
+      postcss.parse(read(sheet)).walkDecls(/^(?:font|font-family|--font|--wy-latin|--wy-script|--gs-presentation-font(?:-system)?)$/, (decl) => {
         for (const [, family] of decl.value.matchAll(/['"]([^'"]+)['"]/g)) {
           if (SYSTEM.has(family)) continue;
           named += 1;
@@ -362,6 +370,29 @@ describe('fonts: one document-level stylesheet per template, each face fetched o
       });
     }
     expect(named).toBeGreaterThan(0);
+  });
+
+  // IRANSans has part of the Arabic script (its unicode-range says all of
+  // it): a sentence of these would be drawn half in it (P2A.md §6.6).
+  it('a language IRANSans is not for never has it in its stack, in every template of both widgets', () => {
+    const LANGS = ['ar', 'ur', 'he', 'hi', 'zh', 'ja', 'ko'];
+    for (const file of unique([
+      ...chatTemplates.map((t) => `${CHAT_DIR}/${t.style}`), ...callTemplates.map((t) => `${CALL_DIR}/${t.style}`),
+    ])) {
+      const stacks: string[] = [];
+      postcss.parse(read(file)).walkRules(/:lang\(ar\)/, (rule) => {
+        for (const lang of LANGS) expect(rule.selector, `${file}: ${lang}`).toContain(`:lang(${lang})`);
+        rule.walkDecls(/^(?:font-family|--font)$/, (decl) => { stacks.push(decl.value); });
+      });
+      expect(stacks, file).toHaveLength(1);
+      expect(stacks[0], file).not.toContain('IRANSans');
+      expect(stacks[0], file).toContain('system-ui');
+    }
+    for (const sheet of fontsStylesheets) {
+      const system = /--gs-presentation-font-system:([^;]+);/.exec(read(`${CHAT_DIR}/${sheet}`));
+      expect(system?.[1], sheet).toBeTruthy();
+      expect(system![1]).not.toContain('IRANSans');
+    }
   });
 
   it('every font file is named by a fonts stylesheet, and no two files are the same bytes', () => {
@@ -498,6 +529,8 @@ describe('renderers reach no network, no storage and no other host', () => {
     // The home cards' markup, and the queue's place (Core asks for it).
     `${CHAT_DIR}/runtime-home.js`,
     `${CHAT_DIR}/runtime-queue.js`,
+    // The language selector (Core asks for the language and keeps the choice).
+    `${CHAT_DIR}/runtime-lang.js`,
   ]);
   for (const script of scripts) {
     it(script, () => {
@@ -574,6 +607,20 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
     }
   });
 
+  // The visitor languages: only where the Super Admin has set some up.
+  it(`chat runtime-lang.js ≤ ${BUDGETS.chat.lang} B, runtime-lang.css ≤ ${BUDGETS.chat.langCss} B and every language's file ≤ ${BUDGETS.chat.languagePack} B, in both builds`, () => {
+    const languages = chatLanguageFiles(ROOT).filter(([name]) => name.startsWith('runtime-i18n-'));
+    expect(languages.length).toBeGreaterThanOrEqual(3);
+    for (const brand of ['iran', 'respok'] as const) {
+      expect(shippedGzip(`${CHAT_DIR}/runtime-lang.js`, brand), `runtime-lang.js (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.lang);
+      expect(shippedGzip(`${CHAT_DIR}/runtime-lang.css`, brand), `runtime-lang.css (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.langCss);
+      for (const [name, source] of languages) {
+        const out = transformWidgetAsset('runtime.js', Buffer.from(source, 'utf8'), brand);
+        expect(gzipSync(Buffer.from(out, 'utf8'), { level: 5 }).length, `${name} (${brand})`).toBeLessThanOrEqual(BUDGETS.chat.languagePack);
+      }
+    }
+  });
+
   // The call widget. l.js as a build ships it: with that build's own names in
   // it, made as scripts/call-widget-hash.js makes them (in its order, each
   // file's shipped bytes' sha256, 12 hex) and the chat build's names for the
@@ -593,10 +640,14 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
   const builtEngine = (brand: Brand) => callGzip('runtime-core.js', brand)
     + Math.max(...[...callGenerated.keys()].filter((n) => n.startsWith('runtime-i18n-')).map((n) => callGzip(n, brand)));
   const hex = (algorithm: 'sha256' | 'md5', bytes: Buffer, length: number) => createHash(algorithm).update(bytes).digest('hex').slice(0, length);
-  const callBuilds = new Map<Brand, { files: Record<string, string>; livekit: string; fonts: string }>();
+  const callBuilds = new Map<Brand, { files: Record<string, string>; packs?: string; livekit: string; fonts: string }>();
   const callBuild = (brand: Brand) => {
     if (!callBuilds.has(brand)) {
+      // The visitor languages' one hash, of every file's name and bytes.
+      const languages = callLanguageFiles(ROOT);
+      const whole = languages.map(([name, text]) => `${name}\n${transformWidgetAsset(name, Buffer.from(text, 'utf8'), brand)}`).join('');
       callBuilds.set(brand, {
+        ...(whole ? { packs: [hex('sha256', Buffer.from(whole, 'utf8'), 12), ...languages.map(([name]) => name.slice('runtime-i18n-'.length, -3))].join(' ') } : {}),
         files: Object.fromEntries(callFiles.map((f) => [f, f.replace(/\.(js|css)$/, `.${hex('sha256', shippedBytes(`${CALL_DIR}/${f}`, brand), 12)}.$1`)])),
         livekit: `/widget/vendor/livekit-client.umd.min.${hex('md5', readFileSync(resolve(ROOT, CHAT_DIR, 'vendor/livekit-client.umd.min.js')), 8)}.js`,
         fonts: `/widget/presentation-default-fonts.${hex('md5', shippedBytes(`${CHAT_DIR}/presentation-default-fonts.css`, brand), 8)}.css`,
@@ -606,9 +657,9 @@ describe('size budgets (minified as shipped, gzip level 5)', () => {
   };
   /** l.js with this build's names in it; `chat` replaces the chat build's two names. */
   const builtLoaderSource = (brand: Brand, chat?: { livekit: string; fonts: string }) => {
-    const { files, livekit, fonts } = callBuild(brand);
+    const { files, packs, livekit, fonts } = callBuild(brand);
     return transformWidgetAsset('l.js', readFileSync(resolve(ROOT, CALL_DIR, 'l.js')), brand, {
-      define: { __CALL_WIDGET_BUILD__: JSON.stringify(JSON.stringify({ files, livekit: chat?.livekit ?? livekit, fonts: chat?.fonts ?? fonts })) },
+      define: { __CALL_WIDGET_BUILD__: JSON.stringify(JSON.stringify({ files, ...(packs ? { packs } : {}), livekit: chat?.livekit ?? livekit, fonts: chat?.fonts ?? fonts })) },
     });
   };
   const builtLoader = (brand: Brand) => gzipSync(Buffer.from(builtLoaderSource(brand), 'utf8'), { level: 5 }).length;

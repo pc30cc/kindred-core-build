@@ -13,6 +13,7 @@ import en from '@/i18n/locales/en';
 
 const api = vi.hoisted(() => ({
   settings: {} as Record<string, unknown>, saved: [] as Array<Record<string, unknown>>, reads: 0, listAnswers: Promise.resolve(),
+  packs: undefined as unknown[] | undefined,
 }));
 const toast = vi.hoisted(() => vi.fn());
 vi.mock('@/hooks/use-toast', () => ({ toast, useToast: () => ({ toast: vi.fn() }) }));
@@ -26,7 +27,7 @@ vi.mock('@/lib/call-center-api', async (orig) => {
       getPlatform: async () => {
         api.reads += 1;
         const link = api.settings.ringback_music_path ? `https://files.example.test/${api.reads}.mp3` : null;
-        return { settings: { ...structuredClone(api.settings), ringback_music_url: link }, stats: { enabled_workspaces: 0, active_calls: 0, waiting_calls: 0 } };
+        return { settings: { ...structuredClone(api.settings), ringback_music_url: link }, stats: { enabled_workspaces: 0, active_calls: 0, waiting_calls: 0 }, pack_languages: api.packs };
       },
       listWorkspaces: async () => { await api.listAnswers; return { workspaces: [] }; },
       updatePlatform: async (patch: Record<string, unknown>) => {
@@ -52,6 +53,7 @@ beforeEach(() => {
   toast.mockClear();
   api.saved = [];
   api.reads = 0;
+  api.packs = undefined;
   api.listAnswers = Promise.resolve();
   api.settings = {
     call_center_enabled: true, disabled_message: { tr: 'Closed' }, max_queue_size_per_workspace: 50, ringback_enabled: false, ringback_mode: 'tone', ringback_music_path: null,
@@ -82,8 +84,8 @@ const upload = (input: HTMLInputElement) => act(async () => {
   fireEvent.change(input, { target: { files: [new File(['x'], 'x.mp3', { type: 'audio/mpeg' })] } });
 });
 const readAgain = () => act(async () => { await client.refetchQueries({ queryKey: ['call-center', 'admin', 'platform'] }); });
-async function saveNow() {
-  fireEvent.click(screen.getByRole('button', { name: words.ringback.saveBtn }));
+async function saveNow(button = words.ringback.saveBtn) {
+  fireEvent.click(screen.getByRole('button', { name: button }));
   await waitFor(() => expect(api.saved).toHaveLength(1));
   return api.saved[0];
 }
@@ -174,5 +176,29 @@ describe('saving', () => {
     await openPage();
     expect(screen.queryByDisplayValue('Closed')).toBeNull();
     expect(document.querySelector('textarea')).toBeNull();
+  });
+});
+
+describe('the call widget\'s languages', () => {
+  const GERMAN = { id: 'de', name: 'Deutsch', english: 'German', dir: 'ltr' };
+  const openLanguages = async () => {
+    await openPage();
+    tab(words.tabs.languages);
+  };
+  const offered = () => screen.queryByRole('switch', { name: /Deutsch/ });
+
+  it('offer a visitor language pack once the platform has one, and save it with the others', async () => {
+    Object.assign(api.settings, { widget_default_locale: 'en', widget_available_locales: ['en', 'fa'] });
+    api.packs = [GERMAN];
+    await openLanguages();
+    fireEvent.click(offered()!);
+    expect(await saveNow(words.languages.saveBtn)).toEqual({ widget_available_locales: ['en', 'fa', 'de'] });
+  });
+
+  it('without one they are English, Persian and Turkish, as they were', async () => {
+    Object.assign(api.settings, { widget_default_locale: 'en', widget_available_locales: ['en', 'de'] });
+    await openLanguages();
+    expect(offered()).toBeNull();
+    expect(screen.getByRole('switch', { name: /Persian/ })).toBeTruthy();
   });
 });

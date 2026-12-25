@@ -16,6 +16,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from '@/i18n';
 import { toast } from '@/hooks/use-toast';
 import { useUpdateWidgetSettings, WidgetSettingsSaveError } from '@/hooks/useWidgetSettings';
+import { visitorLanguageErrorText } from '@/hooks/useVisitorLanguages';
 import { homeCardsEn } from '@/i18n/widgetHome';
 import type { WidgetSettings } from '@/types/models';
 import { HOME_CARD_LIMITS } from '../../shared/widgetHomeCards';
@@ -36,6 +37,8 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
   primary_color: 'widget.primaryColor',
   availability_labels: 'widgetPage.availability.copyTitle',
   offline_message_localized: 'widgetPage.availability.offlineMessage',
+  widget_language: 'widgetPage.appearance.language',
+  widget_languages: 'widgetPage.appearance.language',
   business_hours: 'widgetPage.availability.hoursTitle',
   assignment_mode: 'widgetPage.behavior.assignmentMode',
   last_agent_routing_enabled: 'widgetPage.behavior.assignment.lastAgent',
@@ -56,6 +59,8 @@ export function widgetSaveErrorMessage(err: unknown, t: Translate): string {
   if (!e || e.code === 'network') return t(e ? 'widgetPage.save.errorNetwork' : 'widgetPage.save.errorGeneric');
   if (e.status === 401) return t('widgetPage.save.errorSession');
   if (e.code === 'plan_upgrade_required') return t('widgetPage.save.errorPlan');
+  const languageText = visitorLanguageErrorText(t, e.code, e.language);
+  if (languageText) return languageText;
   if (e.code === 'home_cards_migration_required') return t('homeCards.errors.home_cards_migration_required');
   if (e.code === 'reply_estimate_migration_required') return t('replyEstimate.migration');
   if (e.code === 'invalid_home_cards' && Object.prototype.hasOwnProperty.call(homeCardsEn.problems, e.issues[0]?.message ?? '')) {

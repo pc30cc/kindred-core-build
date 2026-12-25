@@ -71,6 +71,7 @@ import {
   DEFAULT_WIDGET_SETTINGS,
   aiAgentWhileTeamIs,
   bootstrapAvailability,
+  bootstrapLocaleHint,
   getQuotaFull,
   getWidgetPlatformSnapshot,
   getWorkspaceWidgetSnapshot,
@@ -172,7 +173,8 @@ import { locksEnabled } from '../services/billing/locks/state.js';
 import { enforceMaxVisitorsLimitIfNewThisMonth } from '../services/billing/visitorLimit.js';
 import { recordVisitorPageView } from '../services/webAnalytics/pageViews.js';
 import { getPlatformEditionOrNull } from '../services/platformRegion.js';
-import { visitorWidgetLocale, workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { visitorTextLocale, workspaceChatTemplate } from '../services/widget/configSnapshot.js';
+import { isPackLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
 import { widgetPlanDenied, WIDGET_PLAN_CHAT } from '../services/widget/planGate.js';
 import { smartRuleOpening } from '../services/widget/smartOpening.js';
 import { trackedLabel, trackedPage, trackedReferrer, trackedVisitorId, trackingAllowed, trackingPrivacyOf } from '../services/widget/trackingPrivacy.js';
@@ -421,7 +423,9 @@ async function handleBootstrap(req: Request, res: Response) {
       const localeHint = (req.body && (req.body.locale as string)) ||
         (req.headers['accept-language'] as string | undefined)?.split(',')[0] ||
         'en';
-      availabilityPayload = await bootstrapAvailability(config, resolvedWorkspaceId, snap, localeHint, now, quotaFull);
+      availabilityPayload = await bootstrapAvailability(
+        config, resolvedWorkspaceId, snap, bootstrapLocaleHint(req, String(localeHint), snap.settings, platform, edition), now, quotaFull,
+      );
     } catch (err) {
       console.warn('[widget-bootstrap] availability resolve failed:', err?.message);
     }
@@ -810,6 +814,8 @@ widgetRouter.post('/nudge/evaluate', widgetRateLimit('nudge'), async (req: Reque
 
   try {
     const d = parsed.data;
+    // Written by the AI: in one of the region's languages, whatever the widget speaks.
+    const aiLocale = await visitorTextLocale(config, workspaceId, d.locale, req.headers['accept-language']) ?? d.locale;
     // Visitor identity: the signed HttpOnly cookie is authoritative, same
     // precedence as every other widget route; a client-supplied visitor_id
     // is never used.
@@ -854,7 +860,7 @@ widgetRouter.post('/nudge/evaluate', widgetRateLimit('nudge'), async (req: Reque
       trustedSessionKey,
       visitorId,
       sessionId: d.session_id ?? null,
-      locale: d.locale,
+      locale: aiLocale,
       device: d.device,
       ctx,
       journey,
@@ -1595,7 +1601,11 @@ widgetRouter.post('/conversations/:id/transcript', widgetRateLimit('transcript')
     if (!conversation) {
       return res.status(403).json({ error: 'Access denied to this conversation', code: 'CONVERSATION_ACCESS_DENIED' });
     }
-    const result = await emailVisitorTranscript(config, { workspaceId, conversation, locale, tz });
+    // The mail has the region's languages only: a widget in another one is mailed in the workspace's.
+    const result = await emailVisitorTranscript(config, {
+      workspaceId, conversation, tz,
+      locale: locale ? await visitorTextLocale(config, workspaceId, locale, req.headers['accept-language']) ?? locale : undefined,
+    });
     if (!('error' in result)) return res.json({ ok: true, to: result.to });
     if (result.retryAfter) {
       res.setHeader('Retry-After', String(result.retryAfter));
@@ -1811,6 +1821,15 @@ const smartRuleRef = z.object({
   id: z.string().uuid(),
   locale: z.string().max(16).optional().nullable(),
 });
+/**
+ * The language the widget speaks as the visitor writes (`config.language.id`,
+ * sent only while the Super Admin has set visitor languages up). Kept on the
+ * message (`metadata.ui_language`): what is written to the visitor later (an
+ * answer the operator asks the AI for, the reply e-mail) follows it as far as
+ * the region has it. Context only: an unknown one is dropped.
+ */
+const uiLanguageRef = z.preprocess((v) => visitorLanguage(v)?.id, z.string().optional());
+
 /** The AI greeting drawn before a first message (the intro preview): its language only. */
 const aiIntroRef = z.object({ locale: z.string().max(10).optional() });
 
@@ -1900,6 +1919,7 @@ const messageSchema = z.object({
     (v) => (aiIntroRef.safeParse(v).success ? v : undefined),
     aiIntroRef.optional(),
   ),
+  ui_language: uiLanguageRef,
 }).refine(
   d => !!((d.message && d.message.trim()) || (d.body && d.body.trim()) || d.attachment_id),
   { message: 'message, body, or attachment_id required' }
@@ -2476,6 +2496,9 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       // line or an AI nudge (the widget greets under neither); the gates are
       // the intro's own (resolveIntroGreeting).
       const wantsGreeting = !!data.ai_intro && !platformAiOff && !data.smart_rule && !data.nudge_context;
+      const introLocale = wantsGreeting && data.ai_intro?.locale
+        ? await visitorTextLocale(config, workspaceId, data.ai_intro.locale, req.headers['accept-language']) ?? data.ai_intro.locale
+        : undefined;
       const [contactId, greeting] = await Promise.all([
         ensureVisitorContact(supabase, {
           workspaceId,
@@ -2486,7 +2509,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
           phone: body.visitor_phone || null,
         }),
         wantsGreeting
-          ? resolveIntroGreeting(config, workspaceId, data.ai_intro?.locale).catch((err) => {
+          ? resolveIntroGreeting(config, workspaceId, introLocale).catch((err) => {
             console.warn('[widget-message] intro greeting skipped:', err?.message || err);
             return null;
           })
@@ -2732,6 +2755,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       department_id: (await widgetChatDepartmentId(config, workspaceId, data.department_id)) || undefined,
       page_context: pageContext || undefined,
       nudge_context: nudgeIdForAttribution ? { source: 'ai_proactive_nudge', nudge_id: nudgeIdForAttribution } : undefined,
+      ui_language: data.ui_language,
     };
     if (clientMessageId) insertMetadata.client_message_id = clientMessageId;
 
@@ -3024,7 +3048,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         conversationId: convId,
         visitorMessageId: insertedMsg.id,
         question: messageBody,
-        shownLocale: await visitorWidgetLocale(config, workspaceId, req.headers['accept-language']),
+        shownLocale: await visitorTextLocale(config, workspaceId, data.ui_language, req.headers['accept-language']),
         pageContext: pageContext || undefined,
         nudgeContext: nudgeContext || undefined,
         logTag: 'widget-message',
@@ -3985,7 +4009,7 @@ widgetRouter.get('/manifest', widgetRateLimit('config'), async (req: Request, re
       livekit_sdk_entry: `${deliveryOrigin}/widget/${livekitSdkName}?v=${v}`,
       modules,
       locale: {
-        default: ws.widget_language === 'auto' ? ws.locale : ws.widget_language,
+        default: ws.widget_language === 'auto' || isPackLanguage(ws.widget_language) ? ws.locale : ws.widget_language,
         available: ['en', 'fa', 'tr'],
       },
       theme: { id: ws.theme || 'modern' },
@@ -4264,6 +4288,7 @@ const offlineMessageSchema = z.object({
   // (widgetChatDepartmentId); one that is no id never costs the message.
   department_id: z.string().uuid().optional().nullable().catch(null),
   locale: z.string().min(2).max(10).optional(),
+  ui_language: uiLanguageRef,
   // A field people never see: whatever a script writes in it passes here and
   // gets the route's quiet answer, never a refusal that names it.
   honeypot: z.unknown().optional(),
@@ -4355,7 +4380,7 @@ async function priorOfflineCapture(
 async function appendAwayMessage(
   config: ServerConfig,
   supabase: ReturnType<typeof getServiceClient>,
-  input: { workspaceId: string; conversationId: string; message: string; clientMessageId: string; visitorId: string; name: string | null; email: string | null; phone: string | null; departmentId: string | null; shownLocale: string | null },
+  input: { workspaceId: string; conversationId: string; message: string; clientMessageId: string; visitorId: string; name: string | null; email: string | null; phone: string | null; departmentId: string | null; shownLocale: string | null; uiLanguage?: string },
 ): Promise<{ messageId: string } | null> {
   const findPrior = async () => {
     const { data } = await supabase
@@ -4378,6 +4403,7 @@ async function appendAwayMessage(
     metadata: {
       source: 'offline_capture', visitor_id: input.visitorId, client_message_id: input.clientMessageId,
       ...(input.departmentId ? { department_id: input.departmentId } : {}),
+      ...(input.uiLanguage ? { ui_language: input.uiLanguage } : {}),
     },
   }).select('id, conversation_id, sender_type, body, created_at, metadata, seen_at').single();
   if (error || !row) {
@@ -4548,7 +4574,8 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
         email: email ? email.trim().toLowerCase() : null,
         phone: normalizeVisitorPhone(phone),
         departmentId,
-        shownLocale: locale || await visitorWidgetLocale(config, workspace_id, req.headers['accept-language']),
+        shownLocale: await visitorTextLocale(config, workspace_id, locale, req.headers['accept-language']),
+        uiLanguage: parsed.data.ui_language,
       });
       if (!appended) return res.status(500).json({ error: 'capture_failed' });
       return res.json({
@@ -4730,6 +4757,7 @@ widgetRouter.post('/offline-messages', widgetRateLimit('message'), async (req: R
       source: 'offline_capture', visitor_id: visitorId,
       ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
       ...(departmentId ? { department_id: departmentId } : {}),
+      ...(parsed.data.ui_language ? { ui_language: parsed.data.ui_language } : {}),
     },
   }).select('id').single();
   if (messageErr || !offlineMessage?.id) {
@@ -5013,6 +5041,9 @@ widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Req
   if (!parsed.success) return res.status(400).json({ error: 'invalid_body' });
 
   try {
+    const introLocale = parsed.data.locale
+      ? await visitorTextLocale(config, workspaceId, parsed.data.locale, req.headers['accept-language']) ?? parsed.data.locale
+      : undefined;
     // The widget's chat open since 2026-10-24: the greeting to draw, or the
     // visitor's live conversation to open instead (`conversation_live`).
     // Nothing is written, so no conversation id is looked at.
@@ -5020,7 +5051,7 @@ widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Req
       return res.json(await maybeSendIntro(config, {
         workspaceId,
         visitorId: visitorId || null,
-        locale: parsed.data.locale,
+        locale: introLocale,
         preview: true,
       }));
     }
@@ -5048,7 +5079,7 @@ widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Req
       conversationId,
       visitorSessionId: ownSessionId,
       visitorId: visitorId || null,
-      locale: parsed.data.locale,
+      locale: introLocale,
       forceNewConversation: parsed.data.force_new_conversation === true,
     });
     return res.json(result);
@@ -5080,9 +5111,11 @@ widgetRouter.get('/ai-agent/qna-suggestions', widgetRateLimit('default'), async 
   if (!parsed.success) return res.status(400).json({ error: 'invalid_params' });
 
   const limit = parsed.data.limit || 10;
-  const locale = (parsed.data.locale || 'en').toLowerCase().split('-')[0];
 
   try {
+    const locale = parsed.data.locale
+      ? await visitorTextLocale(config, workspaceId, parsed.data.locale, req.headers['accept-language']) ?? 'en'
+      : 'en';
     const sb = getServiceClient(config);
     let { data } = await sb
       .from('ai_agent_qna')

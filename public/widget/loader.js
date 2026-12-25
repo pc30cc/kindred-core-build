@@ -1010,12 +1010,15 @@
       configFailed: "Sohbet ayarları yüklenemedi.",
     },
   };
-  /** The widget's language ('fa', 'en', 'tr'), whatever the host page's is. */
+  /** The widget's language ('fa', 'en', 'pt-BR'), whatever the host page's is. */
   function widgetLang() {
+    // (`config.language`: the Super Admin's visitor languages are set up.)
+    if (configData && configData.language) return configData.language.id;
     return String((configData && configData.locale) || document.documentElement.lang || navigator.language || "en").toLowerCase().split("-")[0];
   }
   function lt(key) {
-    var dict = LOADER_STRINGS[widgetLang()] || LOADER_STRINGS.en;
+    // A language not written above brings its own words with /config.
+    var dict = ((configData || {}).language || {}).loader || LOADER_STRINGS[widgetLang()] || LOADER_STRINGS.en;
     return dict[key] || LOADER_STRINGS.en[key] || key;
   }
 
@@ -1034,6 +1037,28 @@
     }
     launcherEl.setAttribute("aria-label", label);
     launcherEl.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  }
+
+  function launcherDir(config) { return (config.language ? config.language.dir === "rtl" : /^fa/.test(config.locale)) ? "rtl" : "ltr"; }
+  // The language the visitor picked on this site (runtime.js writes it once
+  // the widget speaks it): sent with the bootstrap, so the next page's first
+  // paint is in it. It goes when the server answers another one.
+  function langKey() { return "gs:lang:" + WORKSPACE_ID; }
+  function pickedLang() { try { return window.localStorage.getItem(langKey()) || ""; } catch (_) { return ""; } }
+  function settlePickedLang() {
+    var language = configData.language;
+    if (language && language.options && pickedLang() && pickedLang() !== language.id) try { window.localStorage.removeItem(langKey()); } catch (_) {}
+  }
+  /** The visitor changed the widget's language in the page (configData says it already). */
+  function onLanguage() {
+    var shellDiv = shadowRoot && shadowRoot.querySelector(".shell");
+    if (shellDiv) shellDiv.lang = widgetLang();
+    syncFontVar();
+    if (launcherEl && launcherEl.dir) launcherEl.dir = launcherDir(configData);
+    syncLauncherLabel();
+    // The count on it, in the digits of the new language.
+    var badge = launcherEl && launcherEl.querySelector(".badge");
+    if (badge) badge.textContent = badgeText(lastUnreadCount);
   }
 
   function showShellError(message) {
@@ -1183,7 +1208,7 @@
     if (fxUrl) {
       launcherEl.className += " fx fx-" + fab.icon + " fx-" + fab.shape + (away ? " fx-off" : "");
       launcherEl.setAttribute("data-fx", fab.label || "");
-      launcherEl.dir = /^fa/.test(config.locale) ? "rtl" : "ltr";
+      launcherEl.dir = launcherDir(config);
       if (!shadowRoot.querySelector("link[data-gs-fab]")) {
         var fxLink = document.createElement("link");
         var fxEl = launcherEl;
@@ -1618,6 +1643,7 @@
       try { window.__gs_token.vc = window.localStorage.getItem(vcKey(WORKSPACE_ID)) || ""; } catch (_) {}
       if (vcNow()) bootstrapPayload.visitor_credential = vcNow();
     }
+    if (pickedLang()) bootstrapPayload.ui_language = pickedLang().slice(0, 35);
     requestBootstrap(apiBase, bootstrapPayload)
       .then(function (data) {
         if (data.disabled) {
@@ -1693,7 +1719,8 @@
         // asked for exactly as before.
         var inlineConfig = data.config && typeof data.config === "object" ? data.config : null;
         var configRequest = inlineConfig ? Promise.resolve(null) : fetchWithRetry(
-          apiBase + "/api/widget/config?workspace_id=" + encodeURIComponent(WORKSPACE_ID),
+          apiBase + "/api/widget/config?workspace_id=" + encodeURIComponent(WORKSPACE_ID) +
+            (pickedLang() ? "&ui_language=" + encodeURIComponent(pickedLang()) : ""),
           {
             credentials: "include",
             headers: { "X-Widget-Token": sessionToken },
@@ -1716,6 +1743,7 @@
         configData._loaderVersion = LOADER_VERSION;
         if (config.debugMode) DEBUG = true;
 
+        settlePickedLang();
         applyConfigToShell(config);
         attachLauncherClick({ launcherOnly: false });
         // A conversation is going on in this browser (the runtime's
@@ -2096,6 +2124,20 @@
     });
   }
 
+  // The stylesheet's `--gs-presentation-font`, on the shell: its `-system`
+  // form for a language read in the device's own fonts.
+  function syncFontVar() {
+    try {
+      var v = getComputedStyle(document.documentElement).getPropertyValue("--gs-presentation-font" +
+        (/^(ar|ur|he|hi|zh|ja|ko)\b/.test(widgetLang()) ? "-system" : ""));
+      if (!v || !v.trim()) return false;
+      var shell = shadowRoot && shadowRoot.querySelector(".shell");
+      if (!shell) return false;
+      shell.style.setProperty("--gs-presentation-font", v.trim());
+      return true;
+    } catch (_) { return false; }
+  }
+
   function injectPresentationFonts(url) {
     if (!url) return;
     try {
@@ -2115,17 +2157,6 @@
       // shell's `all:initial` reset makes that fragile across engines — so
       // the value is copied explicitly (still opaque: the loader never
       // learns the family name).
-      var syncFontVar = function () {
-        try {
-          var v = getComputedStyle(document.documentElement)
-            .getPropertyValue("--gs-presentation-font");
-          if (!v || !v.trim()) return false;
-          var shell = shadowRoot && shadowRoot.querySelector(".shell");
-          if (!shell) return false;
-          shell.style.setProperty("--gs-presentation-font", v.trim());
-          return true;
-        } catch (_) { return false; }
-      };
       fontsLink.addEventListener("load", syncFontVar);
       var syncTries = 0;
       (function pollFontVar() {
@@ -2257,6 +2288,7 @@
             setUnread: setUnreadBadge,
             setOperatorTyping: setOperatorTyping,
             onOpenState: syncOpenStateFromRuntime,
+            onLanguage: onLanguage,
           });
           window.__gs_runtime._instance = instance;
           widgetApi = {
@@ -2424,7 +2456,7 @@
     //      sees `call_runtime_url_unknown`. Setting the global here is
     //      the single source of truth.
     try {
-      var preCallJs = callRuntimeJs || runtimeJs.replace(/runtime(?:-[a-z]{2,3})?(?:[.-][A-Za-z0-9]+)?\.js(?:\?[^#]*)?(?:#.*)?$/, "runtime-call.js");
+      var preCallJs = callRuntimeJs || runtimeJs.replace(/runtime(?:-[a-z]{2,3}(?:-[a-z]+)?)?(?:[.-][A-Za-z0-9]+)?\.js(?:\?[^#]*)?(?:#.*)?$/, "runtime-call.js");
       if (preCallJs && preCallJs !== runtimeJs) {
         window.__gs_call_url = preCallJs;
       }
@@ -2435,7 +2467,7 @@
       // Self-contained (own shadow root, own SDK loader). Failure is
       // non-fatal: chat keeps working even if call module can't load.
       try {
-        var callJs = configData.callRuntimeUrl || window.__gs_call_url || runtimeJs.replace(/runtime(?:-[a-z]{2,3})?(?:[.-][A-Za-z0-9]+)?\.js(?:\?[^#]*)?(?:#.*)?$/, "runtime-call.js");
+        var callJs = configData.callRuntimeUrl || window.__gs_call_url || runtimeJs.replace(/runtime(?:-[a-z]{2,3}(?:-[a-z]+)?)?(?:[.-][A-Za-z0-9]+)?\.js(?:\?[^#]*)?(?:#.*)?$/, "runtime-call.js");
         if (callJs && callJs !== runtimeJs && !document.querySelector('script[data-gs-runtime-call]')) {
           // Phase 9 fix — expose readiness so the chat join handler can
           // await the call module BEFORE driving window.__gs_call.engine.
@@ -2513,6 +2545,12 @@
   }
 
   // ─── Unread badge (in shadow root) ───
+  /** The count as the badge says it: the local kit's button has Persian digits in a Persian widget. */
+  function badgeText(count) {
+    var text = count > 9 ? "9+" : String(count);
+    if (LOCAL_KIT && launcherEl.classList.contains("lk-kit") && widgetLang() === "fa") return persianDigits(text);
+    return text;
+  }
   function setUnreadBadge(count) {
     if (!launcherEl) return;
     var existing = launcherEl.querySelector(".badge");
@@ -2521,12 +2559,8 @@
     if (count > 0) {
       var badge = document.createElement("span");
       badge.className = "badge";
-      badge.textContent = count > 9 ? "9+" : String(count);
-      // The local kit's button: Persian digits in a Persian widget, and one
-      // nudge when the first unread message arrives.
-      if (LOCAL_KIT && kitBadge && widgetLang() === "fa") {
-        badge.textContent = persianDigits(badge.textContent);
-      }
+      badge.textContent = badgeText(count);
+      // The local kit's button: one nudge when the first unread message arrives.
       if (LOCAL_KIT && kitBadge && !(lastUnreadCount > 0)) {
         var nudged = launcherEl;
         nudged.classList.remove("lk-kit-nudge");

@@ -26,6 +26,7 @@ import { getServiceClient } from '../../supabase.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
 import type { ReplyLanguage } from './settings.js';
 import { decideResponseLanguage, saysLanguage } from './language.js';
+import { isPackLanguage } from '../../../shared/visitorLanguages.js';
 
 /** 'fa-IR' → 'fa'; '' for nothing. */
 export function baseLocale(v: unknown): string {
@@ -149,9 +150,13 @@ export async function earlierVisitorLocale(
 
 /**
  * The language a conversation's widget shows its visitor, for a run without
- * the visitor's own request (the operator's "Reply now", a draft): the
- * widget's one language when it has one, else the visitor's browser's. Null
- * when neither is known or offered. Never throws.
+ * the visitor's own request (the operator's "Reply now", a draft): what the
+ * widget spoke when they last wrote (`ui_language`, kept on their message
+ * while the Super Admin has set visitor languages up), else the widget's one
+ * language when it has one, else the visitor's browser's. A widget language
+ * the AI does not write in (a visitor language pack) is passed over, as in
+ * the visitor's own request (configSnapshot.ts visitorTextLocale). Null when
+ * none is known or offered. Never throws.
  */
 export async function conversationShownLocale(
   config: ServerConfig,
@@ -165,10 +170,17 @@ export async function conversationShownLocale(
   };
   try {
     const sb = getServiceClient(config);
+    if (conversationId) {
+      const { data: last } = await sb.from('conversation_messages')
+        .select('metadata').eq('conversation_id', conversationId).eq('sender_type', 'contact')
+        .order('created_at', { ascending: false }).limit(1).maybeSingle();
+      const spoken = offered((last as { metadata?: { ui_language?: unknown } | null } | null)?.metadata?.ui_language);
+      if (spoken) return spoken;
+    }
     const { data: widget } = await sb.from('widget_settings')
       .select('widget_language').eq('workspace_id', workspaceId).maybeSingle();
     const fixed = baseLocale((widget as { widget_language?: unknown } | null)?.widget_language);
-    if (fixed && fixed !== 'auto') return offered(fixed);
+    if (fixed && fixed !== 'auto' && (offered(fixed) || !isPackLanguage((widget as { widget_language?: unknown }).widget_language))) return offered(fixed);
     if (!conversationId) return null;
     const { data: conversation } = await sb.from('conversations')
       .select('visitor_session_id').eq('workspace_id', workspaceId).eq('id', conversationId).maybeSingle();

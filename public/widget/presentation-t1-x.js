@@ -99,11 +99,12 @@
     // A string or English: a locale 'constructor' must not reach Object.prototype.
     var COPY = (typeof DICT[H.lang] == 'string' ? DICT[H.lang] : DICT.en).split('|');
     var COPY_EN = DICT.en.split('|');
-    /** This file's own copy (fa / en / tr; English otherwise), `{name}` placeholders filled with plain text. */
-    function XL(key, vars) { var i = COPY_KEYS.indexOf(key); return H.fill(i < 0 ? '' : COPY[i] || COPY_EN[i] || '', vars || {}); }
+    var PACK = H.config.words || {};
+    /** This file's own copy (fa / en / tr; any other language from its pack, Core's `config.words`), `{name}` placeholders filled with plain text. */
+    function XL(key, vars) { var i = COPY_KEYS.indexOf(key); return H.fill(i < 0 ? '' : PACK[key] || COPY[i] || COPY_EN[i] || '', vars || {}); }
 
     function emojiPickerHtml() {
-      var cats = XL('cats').split(',');
+      var cats = XL('cats').split(/\s*[,،，、]\s*/);
       var icons = [
         '<circle cx="12" cy="12" r="8.5"/>' + P('M12 7.5V12l3 2'), H.D.emoji,
         '<circle cx="12" cy="8.2" r="3.6"/>' + P('M5.2 19.5a6.8 6.8 0 0 1 13.6 0'),

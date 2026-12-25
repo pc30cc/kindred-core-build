@@ -1,6 +1,7 @@
 import { widgetBridgeEn } from '../widgetBridge';
 import { widgetCatalogEn } from '../widgetCatalog';
 import { homeCardsEn, replyEstimateEn } from '../widgetHome';
+import { visitorLanguagesEn } from '../visitorLanguages';
 import { adminAiModelsEn } from '../adminAiModels';
 import { adminCallsEn } from '../adminPages/calls';
 import { adminWidgetsEn } from '../adminPages/widgets';
@@ -24,6 +25,7 @@ const en = {
   widgetCatalog: widgetCatalogEn,
   homeCards: homeCardsEn,
   replyEstimate: replyEstimateEn,
+  visitorLanguages: visitorLanguagesEn,
   adminAiModels: adminAiModelsEn,
   adminPages: {
     calls: adminCallsEn,

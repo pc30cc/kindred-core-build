@@ -1,0 +1,451 @@
+/**
+ * The chat widget in its twenty visitor languages (docs/visitor-widget/P2A.md
+ * §12), real Chromium, the files a build ships, the API in memory:
+ *
+ *   · every language in every template on a 320 px phone: the page speaks it,
+ *     and no button, label, tab or heading is cut off;
+ *   · a first paint in a language brings that language's one file and no other,
+ *     and Persian, Arabic and Urdu each read in their own faces;
+ *   · the visitor's choice: at once, in the thread they are in, without losing
+ *     what they wrote, chose or are sending, and on the next page too;
+ *   · what fails (the config, the language's file, the browser's storage)
+ *     changes nothing on screen;
+ *   · without a list, the widget asks for exactly what it asked for before.
+ *
+ * SHOTS_DIR=<folder> keeps a picture of every language and view.
+ */
+import { test, expect, type Browser, type Page } from '@playwright/test';
+import path from 'node:path';
+import { VISITOR_LANGUAGE_IDS, visitorLanguage } from '../shared/visitorLanguages';
+import { atOnce, buildWidgets, cutWords, demoThread, LanguageSite, word, wordsOf, type Cut, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
+import { resolveChromium } from './harness/widgetHarness';
+
+test.use({ launchOptions: { executablePath: resolveChromium() } });
+const WAIT = 10_000;
+
+const builds = new Map<string, LanguageBuild>();
+/** The edition's own build (the `intl` skins are RESPOK's), made once. */
+function buildFor(template: string): LanguageBuild {
+  const brand = template.includes('intl') ? 'respok' : 'iran';
+  if (!builds.has(brand)) builds.set(brand, buildWidgets(brand));
+  return builds.get(brand)!;
+}
+test.afterAll(() => { for (const b of builds.values()) b.cleanup(); });
+
+const TEMPLATES = ['default', 'intl', 't1', 't1-intl', 't2', 't2-intl'];
+const PHONE = { width: 320, height: 640 };
+const row = (id: string, status = 'open') => ({ id, status, preview: 'Thank you', unreadCount: status === 'open' ? 2 : 0, updatedAt: new Date().toISOString(), lastMessageAt: new Date().toISOString() });
+
+async function site(browser: Browser, options: SiteOptions, viewport = PHONE, conversation: string | null = null): Promise<LanguageSite> {
+  const context = await browser.newContext({ viewport, timezoneId: 'Asia/Tehran', reducedMotion: 'reduce', permissions: ['microphone'] });
+  context.setDefaultTimeout(WAIT);
+  const s = new LanguageSite(await context.newPage(), buildFor(options.template), options);
+  await s.route(context);
+  await s.startAt(conversation);
+  return s;
+}
+const close = async (s: LanguageSite) => { await s.page.context().unrouteAll({ behavior: 'ignoreErrors' }); await s.page.context().close(); };
+const panel = (page: Page) => page.locator('gs-widget .panel');
+const selector = (page: Page) => page.locator('gs-widget .gs-lang-btn');
+async function shot(page: Page, name: string) {
+  if (process.env.SHOTS_DIR) await page.screenshot({ path: path.join(process.env.SHOTS_DIR, `${name}.png`) });
+}
+const settled = (page: Page) => page.waitForTimeout(250);
+
+/**
+ * Words the design itself shortens with an ellipsis: text of the visitor's or
+ * the workspace's own of any length (names, previews, file names, titles),
+ * never a word of a language.
+ */
+const OWN_TEXT = /^(Thank you|Nilufar|Article \d|About it|Sara|Orders|Delivery)$/;
+/** And lines the templates end with an ellipsis by design: t1's long search hint while the team is away, t2's row subtitle in the three languages the widgets already spoke. */
+const DESIGNED = (lang: string, what: string) => /^input\.kb-search placeholder$/.test(what) || (['en', 'fa', 'tr'].includes(lang) && / span\.t2x$/.test(what));
+/**
+ * Turkish at 320 px as it was before the other languages came (their wider
+ * layout rules leave it as it is: nothing changes for a widget that speaks it
+ * today). Each line named, and no more than it was over.
+ */
+const TURKISH_BEFORE: Record<string, number> = { 'Ana sayfa': 2, 'Çevrimdışı · yanıt burada': 6, 'Eklemek istediğiniz bir şey var mı? (isteğe bağlı)': 7 };
+const asBefore = (lang: string, c: Cut) => lang === 'tr' && c.over <= (TURKISH_BEFORE[c.text] ?? 0);
+
+for (const template of TEMPLATES) {
+  test(`${template}: twenty languages at 320 px, no word of a control cut off`, async ({ browser }) => {
+    test.setTimeout(420_000);
+    const cut: Array<Cut & { lang: string }> = [];
+    await atOnce(VISITOR_LANGUAGE_IDS, async (id) => {
+      const { dir, name } = visitorLanguage(id)!;
+      const offered = [id, ...VISITOR_LANGUAGE_IDS.filter((x) => x !== id)];
+      const look = async (s: LanguageSite, view: string) => {
+        await settled(s.page);
+        await shot(s.page, `${template}--${id}--${view}`);
+        cut.push(...(await cutWords(s.page, view)).filter((c) => !OWN_TEXT.test(c.text) && !(view === 'away-home' && DESIGNED(id, c.what)) && !asBefore(id, c)).map((c) => ({ ...c, lang: id })));
+        expect(s.errors, `${template} ${id} ${view}`).toEqual([]);
+        expect(s.foreign, `${template} ${id} ${view}`).toEqual([]);
+      };
+
+      const s = await site(browser, {
+        template, offered,
+        conversations: [row('c1'), row('c2', 'closed')],
+        threads: { c1: demoThread(), c2: demoThread(true) },
+        csat: { closed_id: 'd5', rateable: true, rating: null, operator: { name: 'Sara', avatar: null }, transcript: { available: true, to: 'a@example.com' } },
+      });
+      const { page } = s;
+      await s.visit();
+      await s.open();
+      await selector(page).waitFor();
+      await expect(panel(page)).toHaveAttribute('lang', id);
+      expect(await panel(page).evaluate((el) => getComputedStyle(el).direction), id).toBe(dir);
+      await expect(selector(page)).toHaveText(name);
+      await look(s, 'home');
+      await selector(page).scrollIntoViewIfNeeded();
+      await selector(page).click();
+      await expect(page.locator('gs-widget .gs-lang-list [role="option"]')).toHaveCount(20);
+      await look(s, 'languages');
+      await page.keyboard.press('Escape');
+      await s.inst("i.setTab('help')");
+      await page.locator('gs-widget .wy-view-kb:not(.wy-skeleton)').waitFor();
+      await look(s, 'help');
+      await s.inst("i.__test.openConversation('c1'); i.__test.setConnectionState('online')");
+      await expect(page.locator('gs-widget [data-msg-input]')).toBeVisible();
+      await look(s, 'thread');
+      await s.inst("i.__test.openConversation('c2')");
+      await page.locator('gs-widget [data-csat]').waitFor();
+      await look(s, 'rating');
+      await close(s);
+
+      // Back in the conversation they left, as the next page opens it.
+      const back = await site(browser, { template, offered, conversations: [row('c1')], threads: { c1: demoThread() } }, PHONE, 'c1');
+      await back.visit();
+      await back.open();
+      await expect(back.page.locator('gs-widget [data-msg-input]')).toBeVisible();
+      await look(back, 'back');
+      await close(back);
+
+      // Someone new: the questions before a first message.
+      const form = await site(browser, {
+        template, offered,
+        identity: { identity_state: 'anonymous', contact: null, prechat: { ask_name: true, require_name: true, ask_email: true, require_email: true, ask_phone: true, require_phone: false, timing: 'always' } },
+      });
+      await form.visit();
+      await form.open();
+      await form.inst('i.__test.startNew()');
+      await form.page.locator('gs-widget [data-prechat-submit]:visible').waitFor();
+      await look(form, 'form');
+      await close(form);
+
+      // The team away: a message to leave.
+      const away = await site(browser, { template, offered, config: { availability: { state: 'offline', offlineMode: 'capture_message', offline_mode: 'capture_message', liveChatEnabled: true, next_open_at: new Date(Date.now() + 15 * 3600_000).toISOString() } } });
+      await away.visit();
+      await away.open();
+      await away.page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
+      await look(away, 'away-home');
+      await away.inst('i.__test.startNew()');
+      await look(away, 'away');
+      await close(away);
+    });
+    expect(cut.map((c) => `${c.lang} ${c.view}: "${c.text}" +${c.over}px (${c.what})`)).toEqual([]);
+  });
+}
+
+for (const template of ['t1', 't2']) {
+  test(`${template}: on a desktop the open list leaves the panel's round corners alone`, async ({ browser }) => {
+    const s = await site(browser, { template, offered: VISITOR_LANGUAGE_IDS }, { width: 1440, height: 900 });
+    await s.visit();
+    await s.open();
+    await selector(s.page).click();
+    await expect(s.page.locator('gs-widget .gs-lang-list')).toBeVisible();
+    await settled(s.page);
+    // Chromium drew them black while the list both scrolled and had round corners of its own.
+    const corner = await panel(s.page).boundingBox().then((box) => s.page.screenshot({ clip: { x: box!.x, y: box!.y, width: 8, height: 8 } }));
+    const pixel = await s.page.evaluate(async (png) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }).getContext('2d')!;
+      canvas.drawImage(image, 0, 0);
+      return [...canvas.getImageData(2, 2, 1, 1).data.slice(0, 3)];
+    }, corner.toString('base64'));
+    expect(Math.min(...pixel), `the page behind the corner: ${pixel}`).toBeGreaterThan(150);
+    await close(s);
+  });
+}
+
+const textOf = (page: Page) => panel(page).evaluate((el) => (el as HTMLElement).innerText);
+/** Opens home's list and picks `id`; done when the panel speaks it. */
+async function pick(page: Page, id: string, spoken = true) {
+  await selector(page).click();
+  await page.locator(`gs-widget .gs-lang-list [data-lang="${id}"]`).click();
+  if (spoken) await expect(panel(page)).toHaveAttribute('lang', id);
+}
+const languageFiles = (s: LanguageSite) => s.files().filter((f) => /^runtime(-i18n)?(-(?!call|chat|kb|late|ext|lang|rt|home|queue)[a-z-]+)?\.js$/.test(f));
+
+test('a first paint in German: its one file, and no other language', async ({ browser }) => {
+  const s = await site(browser, { template: 'default', offered: ['de', 'en', 'fa'] });
+  await s.visit();
+  await s.open();
+  await selector(s.page).waitFor();
+  expect(languageFiles(s)).toEqual(['runtime-de.js']);
+  expect(await textOf(s.page)).toContain(wordsOf('de', 'server').welcome);
+  await close(s);
+});
+
+for (const [id, iransans] of [['fa', true], ['ar', false], ['ur', false], ['he', false]] as const) {
+  test(`${id} reads in ${iransans ? 'IRANSans' : 'the system\'s own face, never IRANSans'}`, async ({ browser }) => {
+    const s = await site(browser, { template: 't1', offered: [id] });
+    await s.visit();
+    await s.open();
+    await s.page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
+    await settled(s.page);
+    expect(s.files().some((f) => /iransans/i.test(f))).toBe(iransans);
+    const stack = await s.page.locator('gs-widget .home-root').evaluate((el) => getComputedStyle(el).fontFamily);
+    expect(/IRANSans/i.test(stack)).toBe(iransans);
+    await close(s);
+  });
+}
+
+for (const template of ['default', 't1', 't2']) {
+  test(`${template}: the choice is spoken at once, and on the visitor's next page`, async ({ browser }) => {
+    const s = await site(browser, { template, offered: ['en', 'fa', 'de'] });
+    const { page } = s;
+    await s.visit();
+    await s.open();
+    await selector(page).waitFor();
+    await pick(page, 'de');
+    expect(await textOf(page)).not.toContain(word('en', 'home') === word('de', 'home') ? '\u0000' : wordsOf('en', 'server').welcome);
+    await expect(selector(page)).toHaveText('Deutsch');
+    await expect(selector(page)).toBeFocused();
+    await pick(page, 'fa');
+    expect(await panel(page).evaluate((el) => getComputedStyle(el).direction)).toBe('rtl');
+    // One request for each language's words, the one spoken first included.
+    expect(languageFiles(s)).toEqual(['runtime-en.js', 'runtime-i18n-de.js', 'runtime-i18n-fa.js']);
+
+    s.requests.length = 0;
+    await s.visit();
+    await s.open();
+    await expect(panel(page)).toHaveAttribute('lang', 'fa');
+    expect(s.boots.at(-1)).toMatchObject({ ui_language: 'fa' });
+    expect(languageFiles(s)).toEqual(['runtime-fa.js']);
+    expect(s.errors).toEqual([]);
+    await close(s);
+  });
+}
+
+/** The thread's own page, connected, and its composer. */
+async function inThread(browser: Browser) {
+  const s = await site(browser, { template: 't1', offered: ['en', 'fa', 'de'], conversations: [row('c1')], threads: { c1: demoThread() } }, PHONE, 'c1');
+  await s.visit();
+  await s.open();
+  const input = s.page.locator('gs-widget [data-msg-input]');
+  await expect(input).toBeVisible();
+  await s.inst("i.__test.setConnectionState('online')");
+  return { s, page: s.page, input };
+}
+
+test('in a conversation: the draft and a message on its way stay the same ones', async ({ browser }) => {
+  const { s, page, input } = await inThread(browser);
+  const message = s.hold('/api/widget/message');
+  await input.fill('On its way');
+  await input.press('Enter');
+  const bubble = page.locator('gs-widget .msg-row').getByText('On its way');
+  await expect(bubble).toHaveCount(1);
+  await expect.poll(() => message.waiting).toBe(1);
+  await input.fill('And one more thing');
+  for (const id of ['fa', 'de', 'en', 'de']) {
+    await s.inst(`i.__test.language.pick('${id}')`);
+    await expect(panel(page)).toHaveAttribute('lang', id);
+    await expect(input).toHaveValue('And one more thing');
+    await expect(bubble).toHaveCount(1);
+  }
+  await shot(page, 'thread-switched');
+  message.release();
+  await expect.poll(() => s.messages.length).toBe(1);
+  await settled(page);
+  expect(s.messages).toHaveLength(1);
+  expect(s.messages[0]).toMatchObject({ conversation_id: 'c1', client_message_id: expect.any(String) });
+  await expect(bubble).toHaveCount(1);
+  await expect(input).toHaveValue('And one more thing');
+  expect(await textOf(page)).toContain('Gestern');
+  expect(s.errors).toEqual([]);
+  await close(s);
+});
+
+test('in a conversation: a file being sent goes on, once', async ({ browser }) => {
+  const { s, page, input } = await inThread(browser);
+  const upload = s.hold('/attachments/init');
+  await page.locator('gs-widget [data-attach-input]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgo=', 'base64') });
+  await input.fill('With the receipt');
+  await expect.poll(() => upload.waiting).toBe(1);
+  for (const id of ['fa', 'de']) {
+    await s.inst(`i.__test.language.pick('${id}')`);
+    await expect(panel(page)).toHaveAttribute('lang', id);
+  }
+  await shot(page, 'upload-switched');
+  upload.release();
+  await expect.poll(() => s.requests.filter((u) => u.endsWith('/upload')).length).toBe(1);
+  await settled(page);
+  expect(s.requests.filter((u) => u.includes('/attachments/init'))).toHaveLength(1);
+  // And it is the one sent, with the words beside it.
+  await expect(input).toHaveValue('With the receipt');
+  await input.press('Enter');
+  await expect.poll(() => s.messages.length).toBe(1);
+  expect(JSON.stringify(s.messages[0])).toContain('att-1');
+  expect(JSON.stringify(s.messages[0])).toContain('With the receipt');
+  expect(s.errors).toEqual([]);
+  await close(s);
+});
+
+for (const template of ['default', 't1', 't2']) {
+  test(`${template}: in a conversation, the quote, the place it is read to and the unread count stay`, async ({ browser }) => {
+    const earlier = Array.from({ length: 30 }, (_, i) => ({
+      id: `e${i}`, role: i % 2 ? 'agent' : 'visitor', sender_type: i % 2 ? 'agent' : 'contact', ...(i % 2 ? { sender_name: 'Sara' } : {}),
+      text: `Earlier line ${i}`, time: new Date(Date.now() - (3000 - i) * 60_000).toISOString(),
+    }));
+    const s = await site(browser, { template, offered: ['en', 'fa', 'de'], conversations: [row('c1'), row('c2')], threads: { c1: [...earlier, ...demoThread()] } }, PHONE, 'c1');
+    const { page } = s;
+    await s.visit();
+    await s.open();
+    const input = page.locator('gs-widget [data-msg-input]');
+    await expect(input).toBeVisible();
+    await s.inst("i.__test.setConnectionState('online')");
+    // Their own line quoted, then the thread read further up.
+    await page.locator('gs-widget [data-msg-reply-text="Thank you"]').first().evaluate((el) => (el as HTMLElement).click());
+    const quote = page.locator('gs-widget [data-reply-preview]');
+    await expect(quote).toContainText('Thank you');
+    await expect(quote).toContainText(word('en', 'you'));
+    const line = page.locator('gs-widget .msg-row').getByText('Earlier line 14', { exact: true });
+    await expect(async () => {
+      await line.hover({ force: true });
+      await settled(page);
+      await expect(line).toBeInViewport({ timeout: 100 });
+    }).toPass();
+    await page.evaluate(() => { (window as unknown as { __line?: Element }).__line = document.querySelector('gs-widget')!.shadowRoot!.querySelector('[data-chat-messages]')!; });
+    // (The other conversation has two unseen answers.)
+    const unread = page.locator('gs-widget .launcher .badge');
+    await expect(unread).toHaveText('2');
+    for (const id of ['fa', 'de', 'en', 'fa']) {
+      await s.inst(`i.__test.language.pick('${id}')`);
+      await expect(panel(page)).toHaveAttribute('lang', id);
+      await expect(quote).toContainText('Thank you');
+      await expect(quote).toContainText(word(id, 'you'));
+      await expect(line).toBeInViewport();
+      // The same count, in the digits of the language spoken now.
+      await expect(unread).toHaveText(id === 'fa' ? '۲' : '2');
+    }
+    // The list itself was never replaced: nothing of the visitor's was read again.
+    expect(await page.evaluate(() => (window as unknown as { __line?: Element }).__line!.isConnected)).toBe(true);
+    await shot(page, `${template}-quote-switched`);
+    await input.fill('About this');
+    await input.press('Enter');
+    await expect.poll(() => s.messages.length).toBe(1);
+    expect(s.messages[0]).toMatchObject({ conversation_id: 'c1' });
+    expect(JSON.stringify(s.messages[0])).toContain('Thank you');
+    expect(s.errors).toEqual([]);
+    await close(s);
+  });
+}
+
+test('in a call: it goes on, in the new language, on the same surface', async ({ browser }) => {
+  const { s, page } = await inThread(browser);
+  await s.inst("i.__test.callSurface({ phase: 'connected', channel: 'audio', connectedAt: Date.now() - 65000, micEnabled: true })");
+  const surface = page.locator('gs-widget [data-call-surface]');
+  await expect(surface).toBeVisible();
+  await surface.evaluate((el) => { (window as unknown as { __call?: Element }).__call = el; });
+  const label = () => surface.locator('[data-call-action]').first().evaluate((el) => `${el.getAttribute('aria-label') ?? ''} ${el.textContent ?? ''}`);
+  const before = await label();
+  for (const id of ['de', 'fa']) {
+    await s.inst(`i.__test.language.pick('${id}')`);
+    await expect(panel(page)).toHaveAttribute('lang', id);
+    await expect(surface).toHaveAttribute('data-phase', 'connected');
+    expect(await page.evaluate(() => (window as unknown as { __call?: Element }).__call!.isConnected)).toBe(true);
+    expect(await label()).not.toBe(before);
+  }
+  await shot(page, 'call-switched');
+  expect(s.errors).toEqual([]);
+  await close(s);
+});
+
+test('two quick picks: the last one is spoken, whichever answers first', async ({ browser }) => {
+  const s = await site(browser, { template: 'default', offered: ['en', 'fa', 'de'] });
+  const { page } = s;
+  await s.visit();
+  await s.open();
+  await selector(page).waitFor();
+  const slow = s.hold('ui_language=fa');
+  await s.inst("i.__test.language.pick('fa')");
+  await expect.poll(() => slow.waiting).toBe(1);
+  await s.inst("i.__test.language.pick('de')");
+  await expect(panel(page)).toHaveAttribute('lang', 'de');
+  slow.release();
+  await page.waitForTimeout(500);
+  await expect(panel(page)).toHaveAttribute('lang', 'de');
+  await close(s);
+});
+
+for (const [name, part, how] of [['the config', '/api/widget/config', 503], ['the language\'s file', '/runtime-i18n-', 'network']] as const) {
+  test(`${name} does not come: the widget keeps its language, says so, and the next try works`, async ({ browser }) => {
+    const s = await site(browser, { template: 'default', offered: ['en', 'fa', 'de'] });
+    const { page } = s;
+    await s.visit();
+    await s.open();
+    await selector(page).waitFor();
+    s.failing.set(part, how);
+    await pick(page, 'de', false);
+    await expect(page.locator('gs-widget .gs-lang-note')).toHaveText(word('en', 'langFailed'));
+    await expect(panel(page)).toHaveAttribute('lang', 'en');
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('gs:lang:')))).toEqual([]);
+    s.failing.clear();
+    await pick(page, 'de');
+    await expect(page.locator('gs-widget .gs-lang-note')).toBeHidden();
+    await close(s);
+  });
+}
+
+test('a browser that refuses storage: the choice works for this page', async ({ browser }) => {
+  const s = await site(browser, { template: 'default', offered: ['en', 'fa', 'de'] });
+  await s.page.addInitScript(() => {
+    const refuse = () => { throw new DOMException('refused', 'SecurityError'); };
+    Object.defineProperty(window, 'localStorage', { configurable: true, get: refuse });
+    Object.defineProperty(window, 'sessionStorage', { configurable: true, get: refuse });
+  });
+  await s.visit();
+  await s.open();
+  await selector(s.page).waitFor();
+  await pick(s.page, 'fa');
+  expect(s.errors).toEqual([]);
+  await close(s);
+});
+
+for (const [name, options] of [
+  ['no list set up', { offered: [] }],
+  ['the language fixed by the workspace', { offered: ['fa', 'en', 'de'], fixed: true }],
+  ['a list of one', { offered: ['fa'] }],
+] as const) {
+  test(`${name}: no selector, and nothing asked for it`, async ({ browser }) => {
+    const s = await site(browser, { template: 'default', offered: [...options.offered], fixed: 'fixed' in options });
+    await s.visit();
+    await s.open();
+    await s.page.locator('gs-widget .home-root:not(.wy-skeleton)').waitFor();
+    await settled(s.page);
+    await expect(selector(s.page)).toHaveCount(0);
+    expect(s.files().filter((f) => /runtime-lang|runtime-i18n/.test(f))).toEqual([]);
+    expect(s.boots[0]).not.toHaveProperty('ui_language');
+    expect(await s.page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('gs:lang:')))).toEqual([]);
+    await close(s);
+  });
+}
+
+for (const template of TEMPLATES) {
+  test(`${template}: on a home with nothing else on it, every language can still be reached`, async ({ browser }) => {
+    const s = await site(browser, { template, offered: [...VISITOR_LANGUAGE_IDS], config: { features: { chat: true, knowledgeBase: false } } });
+    await s.visit();
+    await s.open();
+    await selector(s.page).waitFor();
+    // A real pointer: a row under the header would not take it.
+    await pick(s.page, 'fa');
+    await pick(s.page, 'ur');
+    await shot(s.page, `${template}-short-home`);
+    await selector(s.page).click();
+    await shot(s.page, `${template}-short-home-list`);
+    await close(s);
+  });
+}

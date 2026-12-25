@@ -66,6 +66,8 @@ export interface RuntimeInstance {
     /** The thread list read again (its Retry). */
     retryConversations: () => void;
     callSurface: (patch: Dict) => void;
+    /** `ctx.language`, what Core offers its menus: null while there is nothing to choose. */
+    language: { options: Array<{ id: string; name: string; dir: string }>; current: string; open: () => void; pick: (id: string) => void } | null;
     chatState: () => { drafts: Record<string, string>; aiThinking: boolean; freshIntent: boolean } & Dict;
   };
 }
@@ -135,9 +137,12 @@ export interface BootOptions {
    * releaseEmoji()) or 'fail' (onerror for both names).
    */
   emoji?: 'load' | 'hold' | 'fail';
-  /** runtime-home.js and runtime-queue.js: the shipped file after a tick (default), or 'fail'. */
+  /** runtime-home.js, runtime-queue.js and runtime-lang.js: the shipped file after a tick (default), or 'fail'. */
   home?: 'load' | 'fail';
   queue?: 'load' | 'fail';
+  lang?: 'load' | 'fail';
+  /** The visitor languages' own files (runtime-i18n-<file>.js): the script `pack(id-file)` gives after a tick, or 'fail'. */
+  pack?: ((file: string) => string) | 'fail';
   config?: Record<string, unknown>;
   conversations?: ConversationSeed[];
   /** Keeps the thread list's answer until releaseConversations() (home paints its skeleton meanwhile). */
@@ -226,6 +231,8 @@ export interface Harness {
   unread: number[];
   /** The panel's state each time Core told the loader it changed it (shell.onOpenState). */
   openStates: boolean[];
+  /** How often Core told the loader the language changed (shell.onLanguage). */
+  languageChanges: () => number;
   /** The public bus's events (`publicEvents: true`). */
   events: Array<{ name: string; payload: unknown }>;
   releaseKbSearch: () => void;
@@ -297,6 +304,7 @@ export function boot(opts: BootOptions = {}): Harness {
   let pollCidHook: (() => string | null) | null = null;
   const unread: number[] = [];
   const openStates: boolean[] = [];
+  let languageChanges = 0;
   const events: Array<{ name: string; payload: unknown }> = [];
   if (opts.publicEvents) win.__gs_public_events = { emit: (name: string, payload: unknown) => { events.push({ name, payload }); } };
   const heldSearches: Array<() => void> = [];
@@ -414,14 +422,23 @@ export function boot(opts: BootOptions = {}): Harness {
         else setTimeout(answer, 0);
         return node;
       }
-      // The home cards and the queue's place: the shipped files (or an error,
+      // The home cards, the queue's place and the language selector: the shipped files (or an error,
       // the canonical retry included).
-      const lazy = /\/runtime-(home|queue)\b[^/]*\.js/.exec(script.src);
+      const lazy = /\/runtime-(home|queue|lang)\b[^/]*\.js/.exec(script.src);
       if (lazy) {
-        const name = lazy[1] as 'home' | 'queue';
+        const name = lazy[1] as 'home' | 'queue' | 'lang';
         setTimeout(() => {
           if (opts[name] === 'fail') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
           new Function(read(`public/widget/runtime-${name}.js`)).call(window);
+          load();
+        }, 0);
+        return node;
+      }
+      const own = /\/runtime-i18n-([a-z-]+?)\.[^/]*js/.exec(script.src);
+      if (own) {
+        setTimeout(() => {
+          if (typeof opts.pack !== 'function') { if (typeof script.onerror === 'function') script.onerror(new Event('error')); return; }
+          new Function(opts.pack(own[1])).call(window);
           load();
         }, 0);
         return node;
@@ -586,6 +603,7 @@ export function boot(opts: BootOptions = {}): Harness {
     {
       shadowRoot: shadow, shellEl: host, launcher, setUnread(n: number) { unread.push(n); }, setOperatorTyping() {},
       onOpenState() { openStates.push(runtime.isOpen()); },
+      onLanguage() { languageChanges += 1; },
     },
   );
   if (opts.open !== false) runtime.open();
@@ -617,6 +635,7 @@ export function boot(opts: BootOptions = {}): Harness {
     pollConversationId: () => (pollCidHook ? pollCidHook() || null : null),
     unread,
     openStates,
+    languageChanges: () => languageChanges,
     events,
     releaseKbSearch: () => { while (heldSearches.length) heldSearches.shift()!(); },
     scripts,

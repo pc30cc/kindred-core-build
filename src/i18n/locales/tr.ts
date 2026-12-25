@@ -2,6 +2,7 @@ import type { TranslationKeys } from './en';
 import { widgetBridgeTr } from '../widgetBridge';
 import { widgetCatalogTr } from '../widgetCatalog';
 import { homeCardsTr, replyEstimateTr } from '../widgetHome';
+import { visitorLanguagesTr } from '../visitorLanguages';
 import { adminAiModelsTr } from '../adminAiModels';
 import { adminCallsTr } from '../adminPages/calls';
 import { adminWidgetsTr } from '../adminPages/widgets';
@@ -26,6 +27,7 @@ const tr: TranslationKeys = {
   widgetCatalog: widgetCatalogTr,
   homeCards: homeCardsTr,
   replyEstimate: replyEstimateTr,
+  visitorLanguages: visitorLanguagesTr,
   adminAiModels: adminAiModelsTr,
   adminPages: {
     calls: adminCallsTr,

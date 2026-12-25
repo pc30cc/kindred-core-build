@@ -263,6 +263,8 @@ export interface WidgetSettings {
   locale: string;
   /** 'auto' (the visitor's browser, among the platform's languages, else `locale`) or one language. */
   widget_language?: string | null;
+  /** The visitor languages offered while `widget_language` is 'auto'; null = all of the platform's (migration 449). */
+  widget_languages?: string[] | null;
   debug_mode: boolean;
   // Phase 8 — Availability
   live_chat_enabled: boolean;

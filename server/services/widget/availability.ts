@@ -33,6 +33,8 @@
 
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
+import { visitorLanguage } from '../../../shared/visitorLanguages.js';
+import { visitorPackWords } from './visitorLanguages.js';
 import { anyCustomerAvailableOperator, type WorkspaceAvailabilityPrefs } from './customerAvailability.js';
 // The time-zone helpers are shared with the call widget's callback slots
 // (one implementation; shared/callbackSlots.ts).
@@ -370,7 +372,8 @@ async function snapshotFor(
   settings: WidgetAvailabilityRow | null,
 ): Promise<AvailabilitySnapshot> {
   const { workspaceId } = input;
-  const locale = (input.locale || 'en').toLowerCase().split('-')[0];
+  // A visitor language keeps its whole tag (`pt-BR`); anything else is its base.
+  const locale = visitorLanguage(input.locale)?.id ?? (input.locale || 'en').toLowerCase().split('-')[0];
 
   const offlineMode = normalizeOfflineMode(settings?.offline_mode);
   const labelsSrc = settings?.availability_labels ?? null;
@@ -380,7 +383,9 @@ async function snapshotFor(
   // The owner's labels in the visitor's language, else the built-in ones
   // in it (never the owner's English for a Persian visitor).
   const localeLabels = labelsSrc && typeof labelsSrc === 'object' ? (labelsSrc[locale] || {}) : {};
-  const def = DEFAULT_LABELS[locale] || DEFAULT_LABELS.en;
+  const packWords = visitorPackWords(locale, 'server');
+  const def = DEFAULT_LABELS[locale]
+    || (packWords ? { online: packWords.availOnline, offline: packWords.availOffline } : DEFAULT_LABELS.en);
   const ownLabels: { online?: string; offline?: string } = {};
   for (const kind of ['online', 'offline'] as const) {
     const label = localeLabels[kind];

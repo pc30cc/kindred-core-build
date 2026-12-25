@@ -90,6 +90,8 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   position: { capability: 'widget_appearance', reset: 'bottom-right' },
   brand_name: { capability: 'widget_appearance', reset: null },
   widget_language: { capability: 'widget_appearance', reset: 'auto' },
+  // The visitor languages the workspace offers (migration 449): all of the platform's.
+  widget_languages: { capability: 'widget_appearance', reset: null },
   // The home cards (migration 448): kept as stored, shown to nobody.
   home_cards: { capability: 'widget_home_cards', reset: [] },
 };

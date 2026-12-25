@@ -23,6 +23,8 @@ const files = [
   'src/components/app/widget/TemplateSketch.tsx',
   'src/components/app/widget/HomeCardsEditor.tsx',
   'src/components/app/widget/ReplyEstimateSetting.tsx',
+  'src/components/admin/widget/VisitorLanguagesSection.tsx',
+  'src/components/app/widget/WidgetLanguageSetting.tsx',
 ];
 
 const visibleProps = new Set(['label', 'title', 'description', 'placeholder', 'aria-label', 'alt', 'message']);
@@ -67,14 +69,14 @@ describe('widget template catalog copy', () => {
 
   it('the home cards and the measured reply time: the same keys, the same placeholders, no brand word', () => {
     const holes = (value: unknown) => strings(value).map((text) => (text.match(/\{\{\w+\}\}/g) ?? []).sort().join());
-    for (const key of ['homeCards', 'replyEstimate', 'widgetCatalog'] as const) {
+    for (const key of ['homeCards', 'replyEstimate', 'widgetCatalog', 'visitorLanguages'] as const) {
       for (const locale of [fa, tr]) {
         expect(leaves(locale[key])).toEqual(leaves(en[key]));
         expect(holes(locale[key])).toEqual(holes(en[key]));
       }
     }
     for (const locale of [en, fa, tr]) {
-      expect([locale.homeCards, locale.replyEstimate].flatMap(strings).filter((text) => /respok|webyar|وب\s?یار/i.test(text))).toEqual([]);
+      expect([locale.homeCards, locale.replyEstimate, locale.visitorLanguages].flatMap(strings).filter((text) => /respok|webyar|وب\s?یار/i.test(text))).toEqual([]);
     }
   });
 

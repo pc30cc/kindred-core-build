@@ -21,6 +21,7 @@
 import { createHash } from 'crypto';
 import { readFileSync, existsSync } from 'fs';
 import { resolve, join } from 'path';
+import { visitorLanguage } from '../../../shared/visitorLanguages.js';
 
 export interface WidgetManifest {
   'runtime.js'?: string;
@@ -42,6 +43,9 @@ export interface WidgetManifest {
   'runtime-home.css'?: string;
   // The place in the queue, for a template without Core features (its option on).
   'runtime-queue.js'?: string;
+  // The visitor's language selector (only while there is something to choose).
+  'runtime-lang.js'?: string;
+  'runtime-lang.css'?: string;
   'runtime-call.js'?: string;
   'runtime-rt-centrifugo.js'?: string;
   'runtime-rt-supabase.js'?: string;
@@ -50,6 +54,10 @@ export interface WidgetManifest {
   'runtime-en.js'?: string;
   'runtime-fa.js'?: string;
   'runtime-tr.js'?: string;
+  // The visitor languages (scripts/build/widgetLocales.mjs): the runtime of
+  // a pack language (`runtime-de.js`), and every language on its own for a
+  // switch in the page (`runtime-i18n-de.js`).
+  [visitorLanguageAsset: `runtime-${string}.js`]: string | undefined;
   // Self-hosted vendor assets (Pass 1: LiveKit JS SDK).
   'vendor/livekit-client.umd.min.js'?: string;
   'loader.js'?: string;
@@ -74,6 +82,8 @@ type WidgetCoreAssetKey =
   | 'runtime-home.js'
   | 'runtime-home.css'
   | 'runtime-queue.js'
+  | 'runtime-lang.js'
+  | 'runtime-lang.css'
   | 'runtime-call.js'
   | 'runtime-rt-centrifugo.js'
   | 'runtime-rt-supabase.js'
@@ -291,6 +301,8 @@ function fallbackManifest(): WidgetManifest {
     'runtime-home.js': 'runtime-home.js',
     'runtime-home.css': 'runtime-home.css',
     'runtime-queue.js': 'runtime-queue.js',
+    'runtime-lang.js': 'runtime-lang.js',
+    'runtime-lang.css': 'runtime-lang.css',
     'runtime-call.js': 'runtime-call.js',
     'runtime-rt-centrifugo.js': 'runtime-rt-centrifugo.js',
     'runtime-rt-supabase.js': 'runtime-rt-supabase.js',
@@ -460,6 +472,24 @@ export function runtimeAssetNameFor(manifest: WidgetManifest, locale: RuntimeLoc
 /** runtimeAssetNameFor over the manifest this backend serves. */
 export function getRuntimeAssetName(locale: RuntimeLocale): string {
   return runtimeAssetNameFor(syncLoadManifest(), locale);
+}
+
+/**
+ * The build's files of a visitor language (shared/visitorLanguages.ts), each
+ * by its content-hashed name or null: `runtime`, the chat runtime in it, and
+ * `pack`, the language on its own. Null for an id the registry has not. An
+ * unhashed build (a dev server, an unreachable manifest) has neither: its
+ * full runtime.js speaks the built-in languages only.
+ */
+export function visitorLanguageAssets(id: string): { runtime: string | null; pack: string | null } | null {
+  const language = visitorLanguage(id);
+  if (!language) return null;
+  const manifest = syncLoadManifest();
+  const hashed = (name: string | undefined) => (name && isContentHashedAssetName(name) ? name : null);
+  return {
+    runtime: hashed(manifest[`runtime-${language.file}.js`]),
+    pack: hashed(manifest[`runtime-i18n-${language.file}.js`]),
+  };
 }
 
 /**

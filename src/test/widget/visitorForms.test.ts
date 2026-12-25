@@ -124,6 +124,14 @@ describe('the leave-a-message form (the team away)', () => {
     for (const [k, v] of Object.entries(values)) typeInto(h.q<HTMLInputElement>(`[data-fb="${k}"]`)!, v);
   }
 
+  it('a widget with visitor languages says which one it speaks', async () => {
+    const h = await chat({ config: { availability: AWAY, language: { id: 'fa', dir: 'rtl', intl: 'fa-IR' } }, identity: asked });
+    fill(h, { email: 'ali@example.com', message: 'سلام' });
+    click(h.q('[data-fb-submit]'));
+    await flush(20);
+    expect(offlinePosts(h).map((p) => p.body.ui_language)).toEqual(['fa']);
+  });
+
   it('V-09 / V-16: a name and a phone (Persian digits) are enough; the thread keeps the message and the confirmation, and nothing asks for the details again', async () => {
     const h = await chat({
       config: { availability: AWAY },
@@ -136,6 +144,7 @@ describe('the leave-a-message form (the team away)', () => {
     await flush(20);
     expect(offlinePosts(h).map((p) => p.body)).toEqual([expect.objectContaining({ name: 'علی', phone: '0912 345 6789', message: 'لطفاً تماس بگیرید' })]);
     expect(offlinePosts(h)[0].body).not.toHaveProperty('email');
+    expect(offlinePosts(h)[0].body).not.toHaveProperty('ui_language');
     // The thread: the message, then the confirmation that stays.
     const thread = h.q('[data-chat-messages]')!.textContent || '';
     expect(thread).toContain('لطفاً تماس بگیرید');

@@ -60,11 +60,13 @@ export function runtimeLocales(source) {
 
 /**
  * `source` with only `locale`'s block (and an empty English one, the
- * fallback's name). Throws for a language the file has no block for.
+ * fallback's name). Throws for a language the file has no block for. With
+ * `null`, no language at all: the runtime a visitor language pack is put in
+ * front of (scripts/build/widgetLocales.mjs).
  */
 export function runtimeForLocale(source, locale) {
   const { lines, blocks } = localeBlocks(source);
-  if (!blocks.some((b) => b.id === locale)) throw new Error(`runtime locales: no @locale ${locale}`);
+  if (locale !== null && !blocks.some((b) => b.id === locale)) throw new Error(`runtime locales: no @locale ${locale}`);
   const out = [];
   let at = 0;
   for (const b of blocks) {

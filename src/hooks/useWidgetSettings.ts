@@ -1,14 +1,18 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { API_BASE } from '@/lib/api';
+import { visitorLanguagesQueryKey } from '@/hooks/useVisitorLanguages';
 import type { WidgetSettings } from '@/types/models';
 
 export function useWidgetSettings(workspaceId: string | undefined) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: ['widget-settings', workspaceId],
     queryFn: async () => {
       const res = await fetch(`${API_BASE}/api/widget-settings/${workspaceId}`, { credentials: 'include' });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || `Load failed: ${res.status}`);
+      // The languages the workspace may choose from (useWorkspaceVisitorLanguages).
+      qc.setQueryData(visitorLanguagesQueryKey(workspaceId), json.visitor_languages ?? null);
       return json.settings as WidgetSettings;
     },
     enabled: !!workspaceId,
@@ -26,14 +30,17 @@ export class WidgetSettingsSaveError extends Error {
   readonly status: number;
   readonly issues: Array<{ path: string; message: string }>;
   readonly denied: string[];
+  /** The visitor language a refusal names (`visitor_language_not_offered`). */
+  readonly language: string | null;
 
-  constructor(code: string, status: number, body: { issues?: unknown; denied?: unknown } = {}) {
+  constructor(code: string, status: number, body: { issues?: unknown; denied?: unknown; id?: unknown } = {}) {
     super(code);
     this.name = 'WidgetSettingsSaveError';
     this.code = code;
     this.status = status;
     this.issues = Array.isArray(body.issues) ? (body.issues as Array<{ path: string; message: string }>) : [];
     this.denied = Array.isArray(body.denied) ? (body.denied as string[]) : [];
+    this.language = typeof body.id === 'string' ? body.id : null;
   }
 }
 

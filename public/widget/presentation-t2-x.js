@@ -132,10 +132,11 @@
     // A string or English: a locale 'constructor' must not reach Object.prototype.
     var COPY = (typeof DICT[H.lang] == 'string' ? DICT[H.lang] : DICT.en).split('|');
     var COPY_EN = DICT.en.split('|');
-    /** This file's own copy (fa / en / tr; English otherwise), `{name}` placeholders filled with plain text. */
+    var PACK = H.config.words || {};
+    /** This file's own copy (fa / en / tr; any other language from its pack, Core's `config.words`), `{name}` placeholders filled with plain text. */
     function XL(key, vars) {
       var i = COPY_KEYS.indexOf(key);
-      var s = i < 0 ? '' : COPY[i] || COPY_EN[i] || '';
+      var s = i < 0 ? '' : PACK[key] || COPY[i] || COPY_EN[i] || '';
       for (var k in vars || {}) {
         if (Object.prototype.hasOwnProperty.call(vars, k)) s = s.split('{' + k + '}').join(String(vars[k]));
       }
@@ -305,7 +306,7 @@
       var now = new Date();
       var days = Math.round((d - new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12)) / 864e5);
       if (isNaN(days) || days < 0) return '';
-      var tag = H.lang === 'fa' ? 'fa-IR-u-ca-' + (H.config.calendar === 'gregorian' ? 'gregory' : 'persian') : H.lang === 'tr' ? 'tr-TR' : 'en-US';
+      var tag = H.lang === 'fa' ? 'fa-IR-u-ca-' + (H.config.calendar === 'gregorian' ? 'gregory' : 'persian') : H.config.intl || (H.lang === 'tr' ? 'tr-TR' : 'en-US');
       try {
         return new Intl.DateTimeFormat(tag, days < 7 ? { weekday: 'long' } : { day: 'numeric', month: 'long' }).format(d);
       } catch (_) { return ''; }

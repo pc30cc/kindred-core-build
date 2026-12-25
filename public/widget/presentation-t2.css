@@ -129,6 +129,16 @@
 .smart-nudge[dir='ltr'] * {
   font-family: 'InterWY', 'IRANSansWY', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
+/* Arabic, Urdu, Hebrew, Hindi, Chinese, Japanese and Korean: the Latin face,
+   then the device's own. IRANSans has part of the Arabic script, so it is in
+   none of them: a sentence would be drawn half in it. Persian is IRANSans only. */
+.shell:is(:lang(ar), :lang(ur), :lang(he), :lang(hi), :lang(zh), :lang(ja), :lang(ko)),
+.shell :is(:lang(ar), :lang(ur), :lang(he), :lang(hi), :lang(zh), :lang(ja), :lang(ko)):not(pre, pre *, code) {
+  font-family: var(--wy-latin, 'InterWY'), var(--wy-script, system-ui), system-ui, 'Segoe UI', Tahoma, 'Noto Sans', 'Noto Sans Arabic', sans-serif;
+}
+.shell :lang(zh) { --wy-script: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC'; }
+.shell :lang(ja) { --wy-script: 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans JP', 'Noto Sans CJK JP'; }
+.shell :lang(ko) { --wy-script: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Noto Sans CJK KR'; }
 .sr-only {
   position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
@@ -560,6 +570,8 @@
 .tx { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .t1 { font-size: 14.5px; font-weight: 600; line-height: 1.45; }
 .t2x { overflow: hidden; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); white-space: nowrap; text-overflow: ellipsis; }
+/* A language longer than the ones it was drawn with takes the lines it needs. */
+.t2x:not(:lang(en), :lang(fa), :lang(tr)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
 .t2x.u { color: var(--ink); font-weight: 500; }
 .end { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; font-size: 11.5px; color: var(--ink-3); }
 [dir='rtl'] .end { align-items: flex-start; }
@@ -1138,6 +1150,7 @@ a.wy-powered:hover { color: var(--ink-2); }
 .faces button:focus-visible { border-radius: 15px; }
 .cf { margin: 0 auto 2px; animation: t2-pop .5s var(--bounce) backwards; }
 .csat .ta { display: block; width: 100%; height: 64px; padding: 10px 12px; border: 0; border-radius: 14px; background: var(--paper); font-size: 13px; line-height: 1.6; color: var(--ink); text-align: start; resize: none; transition: background-color .18s ease, box-shadow .2s ease; }
+.csat .ta:not(:lang(en), :lang(fa), :lang(tr)) { height: 78px; }
 .csat .ta::placeholder { color: var(--ink-4); }
 .csat .ta:focus, .csat .ta:focus-visible { outline: 0; background: #fff; box-shadow: 0 0 0 1.5px var(--a-tx, var(--a)), 0 0 0 5px var(--a-2); }
 .csat .btn { margin-top: 10px; }

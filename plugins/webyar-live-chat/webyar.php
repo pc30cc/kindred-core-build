@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       WebYar
- * Plugin URI:        https://webyar.ai
+ * Plugin URI:        https://webyar.ai/download#wordpress
  * Description:       Add the WebYar chat to your website: answer visitors live, let the AI agent help, and open the chat from any button or link.
  * Version:           1
  * Requires at least: 6.0

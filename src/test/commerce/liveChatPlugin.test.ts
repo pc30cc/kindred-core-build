@@ -73,6 +73,10 @@ describe.skipIf(!HAS_ZIP)('the chat widget for WordPress', () => {
     for (const [slug, name] of [['webyar', 'WebYar'], ['respok', 'RESPOK']]) {
       expect(read(slug, `${slug}.php`)).toMatch(new RegExp(`^ \\* Plugin Name:\\s+${name}$`, 'm'));
       expect(read(slug, 'readme.txt').split('\n')[0]).toBe(`=== ${name} ===`);
+      // WordPress.org refuses an upload whose two addresses are the same.
+      const uri = (field: string) => read(slug, `${slug}.php`).match(new RegExp(`^ \\* ${field} URI:\\s+(https://\\S+)$`, 'm'))?.[1];
+      expect(uri('Plugin')).toBeTruthy();
+      expect(uri('Plugin')).not.toBe(uri('Author'));
     }
   });
 

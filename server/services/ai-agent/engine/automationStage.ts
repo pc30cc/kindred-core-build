@@ -28,6 +28,7 @@ import type { RuntimeAction, RuntimeEvaluationContext } from '../runtime/types.j
 import { isFirstVisitorTurn, readVisitorContactEmail } from '../conversationState.js';
 import { stoodDownMessages } from '../coalescing.js';
 import { applySafeRoutingSideEffects } from './helpers.js';
+import { textForRules } from '../messageLanguage.js';
 import type { MaybeRunInput } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
@@ -55,7 +56,13 @@ export async function runAutomationStage(
   const { workspaceId, conversationId, visitorMessageId } = input;
   const question = (input.question || '').trim();
   const { settings, runtimeCfg, decisionTimeline } = pre;
-  const { locale, inputLanguage, detectedTopicsMeta, humanRequest, state, availability } = ctxStage;
+  const { locale, inputLanguage, detectedTopicsMeta, humanRequest, state, availability, multilingual } = ctxStage;
+  // What the rules read (routingRuntime.ts), and whether the context stage
+  // found a request for a person that these words alone may not show.
+  const said = {
+    visitorText: textForRules(question, multilingual),
+    ...(multilingual ? { askedForPerson: humanRequest.explicit } : {}),
+  };
   let { routingMeta, triggerMeta, workflowMeta } = ctxStage;
 
   // ─── C2A — evaluate routing rules ────────────────────────────────────
@@ -70,7 +77,7 @@ export async function runAutomationStage(
         workspaceId,
         conversationId,
         visitorMessageId,
-        visitorText: question,
+        ...said,
         inputLanguage,
         responseLanguage: locale,
         topTopic,
@@ -111,7 +118,7 @@ export async function runAutomationStage(
     workspaceId,
     conversationId,
     visitorMessageId,
-    visitorText: question,
+    ...said,
     inputLanguage,
     responseLanguage: locale,
     topTopic: detectedTopicsMeta?.topTopic

@@ -24,6 +24,8 @@ export interface PlaygroundResult {
   creditsUsed: number;
   runId: string | null;
   fallbackMessage: string;
+  /** Only while the AI answers in every visitor language: how the message was read (a language tag). */
+  understanding?: { language: string | null; source: 'not_needed' | 'local' | 'model' | 'failed' };
   debug: Record<string, unknown>;
 }
 

@@ -324,6 +324,7 @@ export function AdvancedSettings({
                   placeholder={defaultFallbackMessage(primary)}
                   onChange={(e) => form.set('fallback_message', e.target.value)}
                 />
+                <TranslateLink kind="ai_text" field="fallback" />
               </Field>
             </div>
           </Group>
@@ -455,6 +456,7 @@ export function AdvancedSettings({
                 label={t('aiAgent.persona.advanced.handoffMessage')}
                 placeholder={defaultHandoffMessage}
               />
+              <TranslateLink kind="ai_text" field="handoff" />
             </Field>
 
             <Field label={t('aiAgent.persona.advanced.prechat')} hint={t('aiAgent.persona.advanced.prechatHint')}>

@@ -12,7 +12,7 @@
  * Deterministic by design: no LLM call is made to rewrite queries.
  */
 import type { ServerConfig } from '../../config.js';
-import { expandQuery, type TopicKey } from './queryExpansion.js';
+import { detectTopics, expandQuery, type TopicKey } from './queryExpansion.js';
 import { loadConversationContext, type ContextTurn } from './conversationContext.js';
 
 /** A turn of the thread, as the rules below read it. */
@@ -32,6 +32,12 @@ export interface BuildRetrievalQueryInput {
   workspaceId: string;
   conversationId: string;
   currentMessage: string;
+  /**
+   * The message in English, when a model had to read it (understand.ts): the
+   * rules of a follow-up and the topics know its words, not the original's.
+   * It never becomes part of the query.
+   */
+  readable?: string | null;
   /** Visitor input language (from language service) — informs context. */
   inputLanguage?: string;
   widgetLocale?: string;
@@ -191,7 +197,7 @@ export async function buildRetrievalQuery(
       followUpDetected = true;
       contextMessagesUsed = 2;
       rewriteReason = 'clarification_followup';
-    } else if (priorVisitor && isReferentialFollowUp(current)) {
+    } else if (priorVisitor && isReferentialFollowUp(input.readable || current)) {
       // Phase 2.3 — referential follow-up ("what about 10 agents?"): fold the
       // unresolved topic from the previous visitor turn into the query.
       originalIntent = priorVisitor;
@@ -215,7 +221,11 @@ export async function buildRetrievalQuery(
     augmented = current;
   }
 
-  const { expanded, topics, addedTerms } = expandQuery(augmented);
+  // The word lists would misread a language they do not know (Portuguese
+  // "para" is Turkish for money): then its English says what it is about.
+  const { expanded, topics, addedTerms } = input.readable
+    ? { expanded: augmented, topics: detectTopics(input.readable), addedTerms: [] as string[] }
+    : expandQuery(augmented);
 
   return {
     retrievalQuery: expanded,

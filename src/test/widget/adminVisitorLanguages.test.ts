@@ -14,7 +14,9 @@
  *   - before 449: GET answers ready: false, PUT 409;
  *   - a preview is stored beside the list, stays when a save does not name
  *     it, and is never published by a save that did not say so; a language
- *     whose automatic checks failed is not published.
+ *     whose automatic checks failed is not published;
+ *   - PUT /mail turns the reply e-mail in the visitor's language on or off
+ *     (449e), apart from the list and touching nothing of it; before 449e 409.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
@@ -30,6 +32,7 @@ const state = vi.hoisted(() => ({
   audit: [] as Array<Record<string, unknown>>,
   published: [] as Array<{ scopes: string[]; stored: unknown }>,
   missing: false,
+  mailMissing: false,
   writeError: null as { message: string } | null,
   shipped: new Set<string>(),
 }));
@@ -52,10 +55,11 @@ vi.mock('../../../server/supabase.js', () => ({
     from(table: string) {
       if (table !== 'widget_edition_settings') return { insert: async (row: Row) => { state.audit.push(structuredClone(row)); return { data: null, error: null }; } };
       let edition = '';
+      let columns = '';
       const b = {
-        select: () => b,
+        select: (asked = '') => { columns = asked; return b; },
         eq: (_col: string, value: string) => { edition = value; return b; },
-        maybeSingle: async () => (state.missing ? { data: null, error: MISSING } : { data: state.rows[edition] ?? null, error: null }),
+        maybeSingle: async () => (state.missing || (state.mailMissing && columns.includes('visitor_mail_languages')) ? { data: null, error: MISSING } : { data: state.rows[edition] ?? null, error: null }),
         upsert: (row: Row) => ({
           select: () => ({
             single: async () => {
@@ -114,6 +118,7 @@ beforeEach(() => {
   state.audit = [];
   state.published = [];
   state.missing = false;
+  state.mailMissing = false;
   state.writeError = null;
   state.shipped = new Set(['de', 'ar', 'pt-BR']);
 });
@@ -252,6 +257,58 @@ describe('PUT', () => {
     state.writeError = { message: 'connection lost' };
     expect((await put({ enabled: ['de'], fallback: null })).status).toBe(500);
     expect(state.published).toEqual([]);
+    expect(state.audit).toEqual([]);
+  });
+});
+
+describe('the reply e-mail in the visitor\'s language', () => {
+  const mail = (body: unknown, who: string | null = 'admin-1') => request(server).put(`${PATH}/mail`).set('Cookie', who ? `gs_session=${who}` : '').send(body as object);
+
+  it('off until turned on; a save writes that column alone, for the running edition, and is audited once', async () => {
+    state.rows = {
+      iran: { edition: 'iran', chat_templates: { default: 't1' }, visitor_languages: { enabled: ['fa', 'de'], fallback: 'fa' } },
+      international: { edition: 'international', visitor_mail_languages: true },
+    };
+    expect((await get()).body.mail).toEqual({ ready: true, enabled: false });
+    const on = await mail({ enabled: true });
+    expect([on.status, on.body]).toEqual([200, { mail: { ready: true, enabled: true } }]);
+    expect(state.rows.iran).toMatchObject({
+      chat_templates: { default: 't1' }, visitor_languages: { enabled: ['fa', 'de'], fallback: 'fa' }, visitor_mail_languages: true, updated_by: 'admin-1',
+    });
+    expect((await mail({ enabled: true })).status).toBe(200);
+    expect(state.audit).toHaveLength(1);
+    expect(state.audit[0]).toMatchObject({
+      action: 'admin.visitor_mail_languages.changed', user_id: 'admin-1', workspace_id: null,
+      old_value: { edition: 'iran', visitor_mail_languages: false }, new_value: { edition: 'iran', visitor_mail_languages: true },
+    });
+    // A save of the list keeps it and says it.
+    expect((await put({ enabled: ['de'], fallback: null })).body).toMatchObject({ enabled: ['de'], mail: { ready: true, enabled: true } });
+    expect((await mail({ enabled: false })).body).toEqual({ mail: { ready: true, enabled: false } });
+    expect(state.rows.international).toEqual({ edition: 'international', visitor_mail_languages: true });
+  });
+
+  it('only a platform admin, only a yes or no', async () => {
+    expect((await mail({ enabled: true }, null)).status).toBe(401);
+    expect((await mail({ enabled: true }, 'member-1')).status).toBe(403);
+    for (const body of [{}, { enabled: 'yes' }, { enabled: true, edition: 'iran' }]) expect((await mail(body)).status).toBe(400);
+    expect(state.rows).toEqual({});
+  });
+
+  it('before 449e the list still works and the switch says it is not ready; 503 while the edition is unknown', async () => {
+    state.mailMissing = true;
+    state.rows = { iran: { edition: 'iran', visitor_languages: { enabled: ['de'], fallback: null } } };
+    expect((await get()).body).toMatchObject({ ready: true, enabled: ['de'], mail: { ready: false, enabled: false } });
+    expect((await put({ enabled: ['de', 'fa'], fallback: null })).status).toBe(200);
+    const refused = await mail({ enabled: true });
+    expect([refused.status, refused.body]).toEqual([409, { error: 'ai_languages_migration_required' }]);
+    expect(state.rows.iran).not.toHaveProperty('visitor_mail_languages');
+    state.edition = null;
+    expect((await mail({ enabled: true })).status).toBe(503);
+  });
+
+  it('a write that fails is not said to be saved', async () => {
+    state.writeError = { message: 'no' };
+    expect((await mail({ enabled: true })).status).toBe(500);
     expect(state.audit).toEqual([]);
   });
 });

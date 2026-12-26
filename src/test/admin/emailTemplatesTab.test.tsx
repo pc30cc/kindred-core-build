@@ -55,6 +55,8 @@ let saveReply: { status: number; json: unknown } | null = null;
 /** Slugs whose render the server cannot build (a 500). */
 let failingPreviews = new Set<string>();
 let rows: Array<Record<string, unknown>> = [];
+/** The visitor languages the server lists for the visitor's reply e-mail, and its switch. */
+let visitor: { locales: NonNullable<Parameters<typeof catalogView>[1]>; mail: { ready: boolean; enabled: boolean } } | null = null;
 
 const row = (slug: string, locale: string, extra: Record<string, unknown> = {}) => ({
   id: `${slug}-${locale}`, workspace_id: null, slug, locale,
@@ -70,6 +72,7 @@ beforeEach(() => {
   testSendStatus = 200;
   saveReply = null;
   failingPreviews = new Set();
+  visitor = null;
   rows = [
     row('email_verify', 'fa'), row('email_verify', 'en'), row('email_verify', 'tr'),
     row('password_reset', 'fa'),
@@ -87,7 +90,10 @@ beforeEach(() => {
     calls.push({ url: String(url), method, body });
     const reply = (status: number, json: unknown) => ({ ok: status < 400, status, json: async () => json });
     if (String(url).endsWith('/catalog')) {
-      return reply(200, { edition: 'iran', locales: { offered: ['fa'], fallback: 'en' }, templates: catalogView('iran') });
+      return reply(200, {
+        edition: 'iran', locales: { offered: ['fa'], fallback: 'en' }, templates: catalogView('iran', visitor?.locales),
+        ...(visitor ? { visitorMail: visitor.mail } : {}),
+      });
     }
     if (String(url).endsWith('/preview')) {
       if (failingPreviews.has(String(body?.slug))) return reply(500, { error: 'preview_failed' });
@@ -335,5 +341,68 @@ describe('unsaved edits', () => {
     const leaving = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(leaving);
     expect(leaving.defaultPrevented).toBe(true);
+  });
+});
+
+describe('the visitor\'s reply e-mail in the visitor languages', () => {
+  const NOTICE = (key: string) => `[admin.brandingPage.emailTemplates.visitorLocale.${key}]`;
+  beforeEach(() => {
+    visitor = {
+      locales: [
+        { id: 'en', name: 'English', dir: 'ltr', published: true, review: null },
+        { id: 'de', name: 'Deutsch', dir: 'ltr', published: true, review: 'machine' },
+        { id: 'ar', name: 'العربية', dir: 'rtl', published: false, review: 'native' },
+      ],
+      mail: { ready: true, enabled: false },
+    };
+    rows.push(row('visitor_reply_notice', 'fa'), row('visitor_reply_notice', 'en'), row('visitor_reply_notice', 'de'), row('visitor_reply_notice', 'ar'));
+  });
+  const open = async () => {
+    await renderTab();
+    fireEvent.click(screen.getByTestId('email-template-visitor_reply_notice'));
+  };
+
+  it('are offered for it alone, counted in the list, and edited and saved like the rest', async () => {
+    await renderTab();
+    expect(screen.queryByText('Deutsch')).toBeNull();
+    expect(screen.getByTestId('email-template-visitor_reply_notice-locales')).toHaveTextContent('+2');
+    fireEvent.click(screen.getByTestId('email-template-visitor_reply_notice'));
+    fireEvent.click(screen.getByText('Deutsch'));
+    await waitFor(() => expect(subjectInput().value).toBe('visitor_reply_notice de'));
+    expect(subjectInput().readOnly).toBe(false);
+    const notices = screen.getByTestId('email-template-notices');
+    expect(notices).toHaveTextContent(NOTICE('switchedOff'));
+    expect(notices).toHaveTextContent(NOTICE('review'));
+    expect(notices).not.toHaveTextContent('notices.neverSent');
+    fireEvent.change(subjectInput(), { target: { value: 'Neu' } });
+    fireEvent.click(screen.getByTestId('email-template-save'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')).toMatchObject({ url: expect.stringMatching(/\/email-templates\/visitor_reply_notice-de$/), body: { subject: 'Neu' } });
+  });
+
+  it('say which ones visitors do not get, and are written in their own direction', async () => {
+    await open();
+    fireEvent.click(screen.getByText(NOTICE('option')));
+    await waitFor(() => expect(subjectInput().value).toBe('visitor_reply_notice ar'));
+    expect(subjectInput().getAttribute('dir')).toBe('rtl');
+    expect(screen.getByTestId('email-template-notices')).toHaveTextContent(NOTICE('notPublished'));
+    expect(screen.getByTestId('email-template-notices')).not.toHaveTextContent(NOTICE('review'));
+  });
+
+  it('English and Turkish become editable where the platform does not write them, once visitors may read them', async () => {
+    visitor!.mail.enabled = true;
+    await open();
+    fireEvent.click(screen.getByTestId('email-template-locale-en'));
+    await waitFor(() => expect(subjectInput().value).toBe('visitor_reply_notice en'));
+    expect(subjectInput().readOnly).toBe(false);
+    expect(screen.getByTestId('email-template-notices')).toHaveTextContent(NOTICE('live'));
+  });
+
+  it('another template opens in a language it is kept in', async () => {
+    await open();
+    fireEvent.click(screen.getByText('Deutsch'));
+    await waitFor(() => expect(subjectInput().value).toBe('visitor_reply_notice de'));
+    fireEvent.click(screen.getByTestId('email-template-password_reset'));
+    await waitFor(() => expect(subjectInput().value).toBe('password_reset fa'));
   });
 });

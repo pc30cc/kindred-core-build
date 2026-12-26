@@ -150,7 +150,12 @@ suite('291 — the content of every sent email template (real PostgreSQL)', () =
 
   it('every sent slug has its six rows, each content only: a preview line, one title, a text part', async () => {
     const after = await rows('slug = ANY($1)', [SLUGS]);
-    expect(after).toHaveLength(SLUGS.length * 6);
+    const inThree = (r: Row) => ['fa', 'en', 'tr'].includes(r.locale);
+    expect(after.filter(inThree)).toHaveLength(SLUGS.length * 6);
+    // Another language is only the visitor's reply mail (449e: seventeen, both editions).
+    const more = after.filter((r) => !inThree(r));
+    expect([...new Set(more.map((r) => r.slug))]).toEqual(['visitor_reply_notice']);
+    expect(more).toHaveLength(17 * 2);
     for (const r of after) {
       const at = `${r.edition}/${r.slug}/${r.locale}`;
       if (EDITED.includes(at)) continue;

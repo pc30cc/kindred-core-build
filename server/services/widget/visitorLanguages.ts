@@ -106,6 +106,47 @@ export function saveEditionVisitorLanguages(config: ServerConfig, edition: Editi
     .single();
 }
 
+/** The answer a save gives while 449e is not applied (409). */
+export const VISITOR_MAIL_MIGRATION_REQUIRED = { error: 'ai_languages_migration_required' } as const;
+
+export interface VisitorMailSwitch {
+  /** False before migration 449e. */
+  ready: boolean;
+  /** The reply e-mail follows the visitor's language beyond the region's (services/visitorMailLanguage.ts). */
+  enabled: boolean;
+}
+
+/** 449e is not applied. Of a statement that names no other column 449 may lack, so the code is enough. */
+export function isVisitorMailColumnMissing(error: DbError): boolean {
+  return isRelationMissing(error, 'widget_edition_settings') || ['42703', 'PGRST204'].includes(String(error?.code || ''));
+}
+
+/** The edition's switch, read fresh. A failed read other than "before 449e" throws. */
+export async function readVisitorMailSwitch(config: ServerConfig, edition: Edition): Promise<VisitorMailSwitch> {
+  const { data, error } = await getServiceClient(config)
+    .from('widget_edition_settings')
+    .select('visitor_mail_languages')
+    .eq('edition', edition)
+    .maybeSingle();
+  if (error) {
+    if (isVisitorMailColumnMissing(error)) return { ready: false, enabled: false };
+    throw new Error(error.message);
+  }
+  return { ready: true, enabled: (data as { visitor_mail_languages?: unknown } | null)?.visitor_mail_languages === true };
+}
+
+/** Writes the edition's switch and nothing else of its row. */
+export function saveVisitorMailSwitch(config: ServerConfig, edition: Edition, enabled: boolean, actorId: string) {
+  return getServiceClient(config)
+    .from('widget_edition_settings')
+    .upsert(
+      { edition, visitor_mail_languages: enabled, updated_at: new Date().toISOString(), updated_by: actorId },
+      { onConflict: 'edition' },
+    )
+    .select('visitor_mail_languages')
+    .single();
+}
+
 /**
  * Whether this build can draw the chat widget in a language: the built-in
  * ones always, a pack language only with both of its content-hashed files in

@@ -34,7 +34,7 @@ import {
   useSaveAdminVisitorLanguages,
   visitorLanguageErrorText,
   visitorLanguageLabel,
-  visitorLanguageName,
+  visitorLanguageNames,
   VisitorLanguagesError,
   type AdminVisitorLanguage,
   type AdminVisitorLanguages,
@@ -45,6 +45,7 @@ import {
 import { mayPublish } from '../../../../shared/visitorLanguageReview';
 import { VisitorLanguageChecks } from './VisitorLanguageChecks';
 import { VisitorLanguagePreview } from './VisitorLanguagePreview';
+import { VisitorMailSwitch } from './VisitorMailSwitch';
 
 type Draft = VisitorLanguagePolicy;
 
@@ -118,7 +119,6 @@ export function VisitorLanguagesSection() {
   const chosen = draft.enabled.map((id) => byId.get(id)).filter((l): l is AdminVisitorLanguage => !!l);
   const previewing = data.languages.filter((language) => inPreview(draft).includes(language.id));
   const others = data.languages.filter((language) => visitorLanguageState(draft, language.id) === 'disabled');
-  const names = (ids: readonly string[]) => ids.map(visitorLanguageName).join(' · ');
   const regionMissing = draft.enabled.length ? data.regionLanguages.filter((id) => !draft.enabled.includes(id)) : [];
 
   const setState = (id: string, state: VisitorLanguageState) => {
@@ -222,7 +222,7 @@ export function VisitorLanguagesSection() {
   };
 
   return (
-    <div data-visitor-languages>
+    <div data-visitor-languages className="space-y-6">
       <AdminPanel
         icon={Languages}
         title={t('visitorLanguages.admin.title')}
@@ -242,17 +242,17 @@ export function VisitorLanguagesSection() {
             </p>
           )}
           {!draft.enabled.length && (
-            <p className="text-xs leading-relaxed text-muted-foreground">{t('visitorLanguages.admin.offNote', { languages: names(data.regionLanguages) })}</p>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t('visitorLanguages.admin.offNote', { languages: visitorLanguageNames(data.regionLanguages) })}</p>
           )}
           {regionMissing.length > 0 && (
             <p role="status" className="flex items-start gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
               <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-              <span>{t('visitorLanguages.admin.regionMissing', { languages: names(regionMissing) })}</span>
+              <span>{t('visitorLanguages.admin.regionMissing', { languages: visitorLanguageNames(regionMissing) })}</span>
             </p>
           )}
           <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
             <Info className="mt-px h-3.5 w-3.5 shrink-0" />
-            <span>{t('visitorLanguages.admin.keepsNote', { languages: names(data.regionLanguages) })}</span>
+            <span>{t('visitorLanguages.admin.keepsNote', { languages: visitorLanguageNames(data.regionLanguages) })}</span>
           </p>
 
           {chosen.length > 0 && (
@@ -290,6 +290,7 @@ export function VisitorLanguagesSection() {
           )}
         </div>
       </AdminPanel>
+      <VisitorMailSwitch data={data} />
 
       <AlertDialog open={!!asking} onOpenChange={(open) => { if (!open) setAsking(null); }}>
         <AlertDialogContent>

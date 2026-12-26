@@ -30,7 +30,7 @@ import { pickStepMessage, type NormalizedWorkflowStep } from './workflowSteps.js
 import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { commitNeedsHuman, routeAfterHandoff, type HandoffCommit } from '../handoffState.js';
 import { readConversationHold } from '../conversationHold.js';
-import { pickHandoffAckMessage } from './templates.js';
+import { handoffAckMessage } from './templates.js';
 import { addConversationTag } from './conversationTags.js';
 import { patchConversationMetadata } from '../../conversationMetadata.js';
 import { textMatchesLocale } from '../../platformRegion.js';
@@ -151,7 +151,7 @@ async function executeHandoff(
   if (commit.held) return { messageId: null, outcome: commit.held === 'person' ? 'human_takeover' : 'already_done' };
   if (!commit.ok) return { messageId: null, outcome: 'handoff_commit_failed' };
   const display = deriveAgentDisplay(ctx.settings);
-  const ack = pickHandoffAckMessage(ctx.settings, ctx.responseLanguage);
+  const ack = await handoffAckMessage(ctx.config, ctx.settings, ctx.responseLanguage);
   const inserted = await insertAiMessage(ctx.config, {
     workspaceId: ctx.workspaceId,
     conversationId: ctx.conversationId,

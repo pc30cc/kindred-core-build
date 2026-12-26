@@ -10,6 +10,7 @@ import { useTranslation } from '@/i18n';
 import { Bot, Loader2, Sparkles, Trash2, Upload, UserRound } from 'lucide-react';
 import { MAX_LENGTH } from './personaForm';
 import type { PersonaForm } from './usePersonaForm';
+import { TranslateLink } from '@/features/contentTranslation/TranslateLink';
 import { defaultIntro, localeDir } from './defaults';
 import { fieldErrorText, languageName } from './text';
 import { Field, InstantNote, SectionCard } from './ui';
@@ -206,6 +207,7 @@ export function IdentitySection({
                 ? t('aiAgent.persona.identity.welcomeLanguage', { language: languageName(t, primary) })
                 : t('aiAgent.persona.identity.welcomeEmpty')}
             </p>
+            <TranslateLink kind="ai_text" field="intro" />
           </>
         ) : (
           <p className="rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">{t('aiAgent.persona.identity.welcomeOff')}</p>

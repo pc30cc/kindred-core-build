@@ -671,5 +671,37 @@
     "no_operator_now": "Tidak ada petugas yang tersedia saat ini",
     "copied": "Disalin",
     "powered_by": "Didukung oleh {brand}"
+  },
+  "ai": {
+    "greeting": "Halo! Ada yang bisa saya bantu?",
+    "triggerGreeting": "Halo, ada yang bisa saya bantu?",
+    "introNamed": "Halo! Saya {name}, asisten AI. Saya menjawab pertanyaan berdasarkan pusat bantuan kami. Jika saya tidak yakin, saya akan menghubungkan Anda dengan anggota tim kami.",
+    "introUnnamed": "Halo! Saya asisten AI. Saya menjawab pertanyaan berdasarkan pusat bantuan kami. Jika saya tidak yakin, saya akan menghubungkan Anda dengan anggota tim kami.",
+    "handoff": "Baik, saya hubungkan Anda dengan anggota tim kami.",
+    "handoffForAnswer": "Untuk jawaban yang lebih tepat, saya hubungkan Anda dengan anggota tim kami.",
+    "handoffLimit": "Saya hubungkan Anda dengan tim kami agar mereka dapat membantu Anda lebih lanjut.",
+    "offlineContact": "Tim kami sedang tidak online. Silakan tinggalkan pesan dan data kontak Anda, dan kami akan menghubungi Anda.",
+    "offlineNoContact": "Tim kami sedang tidak online. Pesan Anda akan disimpan dan balasannya bisa Anda terima di obrolan ini.",
+    "assistFirst": "Tentu. Jika Anda memberi tahu masalahnya, mungkin kita bisa menyelesaikannya di sini. Jika tidak, saya akan meneruskannya ke anggota tim kami.",
+    "noConfirmed": "Saya tidak menemukan jawaban yang pasti untuk pertanyaan ini. Jika mau, tulis bahwa Anda ingin berbicara dengan orang dan tim kami akan membantu.",
+    "pricing": "Untuk harga, silakan lihat halaman harga kami atau tanyakan kepada tim kami.",
+    "offTopic": "Untuk hal itu saya tidak bisa membantu di sini. Saya hanya menjawab pertanyaan tentang produk dan layanan bisnis ini, dan dengan senang hati membantu jika Anda punya pertanyaan seperti itu.",
+    "pageNotIndexed": "Saya belum bisa membaca halaman ini, jadi saya tidak bisa memberi tahu isinya. Jika mau, tulis bahwa Anda ingin berbicara dengan orang dan tim kami akan membantu.",
+    "pageNoUrl": "Saya tidak memiliki alamat halaman yang sedang Anda buka. Kirim tautan halamannya atau buka obrolan di halaman itu.",
+    "actionNotDone": "Saya tidak bisa melakukannya sendiri. Jika mau, tulis bahwa Anda ingin berbicara dengan orang dan tim kami akan membantu."
+  },
+  "mail": {
+    "subject": "Pesan Anda di {site} sudah dibalas",
+    "heading": "Pesan Anda sudah dibalas",
+    "body": "{workspace} membalas pesan yang Anda kirim di {site}.",
+    "action": "Baca balasannya di situs",
+    "note": "Untuk membaca balasannya, buka situs dengan perangkat dan browser yang Anda pakai saat menulis. Balasannya ada di jendela obrolan situs.",
+    "why": "Anda menerima email ini karena alamat ini diberikan dalam obrolan di {site}.",
+    "stop": "Hentikan email ini",
+    "pageTitle": "Email balasan",
+    "pageQuestion": "Hentikan email yang memberi tahu bahwa situs ini membalas pesan Anda?",
+    "pageDone": "Selesai. Situs ini tidak akan lagi mengirim email tentang balasan ke alamat ini.",
+    "pageInvalid": "Tautan ini sudah kedaluwarsa atau tidak valid.",
+    "pageFailed": "Tidak berhasil. Silakan coba lagi nanti."
   }
 }

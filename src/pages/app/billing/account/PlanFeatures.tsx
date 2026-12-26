@@ -52,6 +52,7 @@ const FEATURE_KEYS = [
   'ai_advanced_tools',
   'ai_model_choice',
   'ai_message_translation',
+  'ai_multilingual_answers',
   'commerce',
   'commerce_orders',
   'commerce_customer_history',

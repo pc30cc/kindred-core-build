@@ -2106,6 +2106,8 @@ function runAiAfterVisitorMessage(
     visitorMessageId: string;
     question: string;
     shownLocale?: string | null;
+    /** The language the visitor's widget speaks (`ui_language`). */
+    uiLanguage?: string | null;
     pageContext?: Parameters<typeof maybeRunAiAssistantAfterVisitorMessage>[1]['pageContext'];
     nudgeContext?: Parameters<typeof maybeRunAiAssistantAfterVisitorMessage>[1]['nudgeContext'];
     logTag: string;
@@ -2117,6 +2119,7 @@ function runAiAfterVisitorMessage(
     visitorMessageId: input.visitorMessageId,
     question: input.question,
     shownLocale: input.shownLocale,
+    uiLanguage: input.uiLanguage,
     pageContext: input.pageContext,
     nudgeContext: input.nudgeContext,
   })
@@ -2503,7 +2506,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
       // the intro's own (resolveIntroGreeting).
       const wantsGreeting = !!data.ai_intro && !platformAiOff && !data.smart_rule && !data.nudge_context;
       const introLocale = wantsGreeting && data.ai_intro?.locale
-        ? await visitorTextLocale(config, workspaceId, data.ai_intro.locale, req.headers['accept-language']) ?? data.ai_intro.locale
+        ? await visitorAiLocale(config, workspaceId, data.ai_intro.locale, req.headers['accept-language']) ?? data.ai_intro.locale
         : undefined;
       const [contactId, greeting] = await Promise.all([
         ensureVisitorContact(supabase, {
@@ -3055,6 +3058,7 @@ widgetRouter.post('/message', widgetRateLimit('message'), async (req: Request, r
         visitorMessageId: insertedMsg.id,
         question: messageBody,
         shownLocale: await visitorTextLocale(config, workspaceId, data.ui_language, req.headers['accept-language']),
+        uiLanguage: data.ui_language,
         pageContext: pageContext || undefined,
         nudgeContext: nudgeContext || undefined,
         logTag: 'widget-message',
@@ -4474,6 +4478,7 @@ async function appendAwayMessage(
       visitorMessageId: row.id as string,
       question: input.message,
       shownLocale: input.shownLocale,
+      uiLanguage: input.uiLanguage,
       logTag: 'offline-messages',
     });
   }
@@ -5026,6 +5031,7 @@ widgetRouter.post('/call-queue/:entryId/cancel', widgetRateLimit('message'), asy
 // { sent:false, reason }. Never throws — widget MUST tolerate any failure
 // and continue rendering normally.
 // ═══════════════════════════════════════════════════════════════════
+import { visitorAiLocale } from '../services/ai-agent/visitorAiLocale.js';
 import { maybeSendIntro, resolveIntroGreeting, storeIntroBeforeFirstMessage, type IntroGreeting } from '../services/ai-agent/intro.js';
 import { isMissingColumnError } from '../lib/missingColumn.js';
 
@@ -5048,7 +5054,7 @@ widgetRouter.post('/ai-agent/intro', widgetRateLimit('message'), async (req: Req
 
   try {
     const introLocale = parsed.data.locale
-      ? await visitorTextLocale(config, workspaceId, parsed.data.locale, req.headers['accept-language']) ?? parsed.data.locale
+      ? await visitorAiLocale(config, workspaceId, parsed.data.locale, req.headers['accept-language']) ?? parsed.data.locale
       : undefined;
     // The widget's chat open since 2026-10-24: the greeting to draw, or the
     // visitor's live conversation to open instead (`conversation_live`).
@@ -5122,15 +5128,21 @@ widgetRouter.get('/ai-agent/qna-suggestions', widgetRateLimit('default'), async 
     const locale = parsed.data.locale
       ? await visitorTextLocale(config, workspaceId, parsed.data.locale, req.headers['accept-language']) ?? 'en'
       : 'en';
+    // A language the AI answers in beyond the region's: its own questions first, else today's.
+    const answered = parsed.data.locale
+      ? await visitorAiLocale(config, workspaceId, parsed.data.locale, req.headers['accept-language'])
+      : null;
     const sb = getServiceClient(config);
-    let { data } = await sb
+    const questionsIn = (language: string) => sb
       .from('ai_agent_qna')
       .select('id, question')
       .eq('workspace_id', workspaceId)
       .eq('enabled', true)
-      .eq('locale', locale)
+      .eq('locale', language)
       .order('created_at', { ascending: true })
       .limit(limit);
+    let { data } = await questionsIn(answered ?? locale);
+    if (answered && answered !== locale && !data?.length) ({ data } = await questionsIn(locale));
     if (!data || !data.length) {
       // Same cross-locale fallback as the KB article endpoint — a
       // workspace with all its Q&A authored in one locale shouldn't show

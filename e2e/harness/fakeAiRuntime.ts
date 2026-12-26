@@ -9,6 +9,11 @@
  * `[de] …`, marks included, and says the text is in the language its script
  * proves, else in German (English when German is the target).
  *
+ * A turn of the AI agent (docs/visitor-widget/P2E.md) is two other requests,
+ * told apart by what they ask for: `agent({ understand, reply })` answers them
+ * from the request itself, whatever the scripts above say. Without it they are
+ * answered as every other request is.
+ *
  * In the test's own process: the returned object. From another one (a browser
  * spec whose server and test run apart): `POST /__fake/script`
  * `{ model?, answers }`, `GET /__fake/calls`, `POST /__fake/reset`.
@@ -39,12 +44,24 @@ export interface FakeCall {
   request: { systemPrompt?: string; prompt?: string; maxTokens?: number; temperature?: number; jsonMode?: boolean };
 }
 
+/** What the call that reads a visitor's message is asked (server/services/ai-agent/understand.ts). */
+export interface FakeUnderstandingAsked { text: string; previous?: string; knowledge_languages: string[] }
+
+export interface FakeAgent {
+  /** What the message says; null: something that cannot be read. */
+  understand?: (asked: FakeUnderstandingAsked) => { language: string | null; english: string; search: Record<string, string> } | null;
+  /** The answer to a visitor, its private status block included. */
+  reply?: (request: FakeCall['request']) => string;
+}
+
 export interface FakeAiRuntime {
   url: string;
   secret: string;
   calls: FakeCall[];
   /** The next answers of a model (or of every model without a script of its own); the last one stays. */
   answer(answers: FakeAnswer | FakeAnswer[], model?: string): void;
+  /** How the AI agent's own requests are answered; stays until reset(). */
+  agent(turns: FakeAgent): void;
   reset(): void;
   close(): Promise<void>;
 }
@@ -69,6 +86,19 @@ function translated(request: FakeCall['request'], answer: { text?: string; sourc
   });
 }
 
+/** What the understanding call was asked, or null for any other request. */
+export function understandingAsked(request: FakeCall['request']): FakeUnderstandingAsked | null {
+  try {
+    const asked = JSON.parse(request.prompt ?? '') as Partial<FakeUnderstandingAsked> | null;
+    return asked && typeof asked.text === 'string' && Array.isArray(asked.knowledge_languages) ? asked as FakeUnderstandingAsked : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The AI agent's answer to a visitor: the one request told how to end with a status block. */
+export const isAgentReply = (request: FakeCall['request']) => (request.systemPrompt ?? '').includes('<ai_control>');
+
 export async function startFakeAiRuntime(opts: { port?: number; secret?: string } = {}): Promise<FakeAiRuntime> {
   const secret = opts.secret ?? 'fake-ai-runtime-secret-for-tests-only-0123456789';
   const calls: FakeCall[] = [];
@@ -76,7 +106,13 @@ export async function startFakeAiRuntime(opts: { port?: number; secret?: string 
   const answer: FakeAiRuntime['answer'] = (answers, model = EVERY_MODEL) => {
     scripts.set(model, Array.isArray(answers) ? [...answers] : [answers]);
   };
-  const reset = () => { calls.length = 0; scripts.clear(); };
+  let turns: FakeAgent = {};
+  const reset = () => { calls.length = 0; scripts.clear(); turns = {}; };
+  const agentAnswer = (request: FakeCall['request']): FakeAnswer | null => {
+    const asked = turns.understand && understandingAsked(request);
+    if (asked) return { kind: 'raw', answer: JSON.stringify(turns.understand!(asked)) };
+    return turns.reply && isAgentReply(request) ? { kind: 'raw', answer: turns.reply(request) } : null;
+  };
   const nextAnswer = (model: string): FakeAnswer => {
     const list = scripts.get(model) ?? scripts.get(EVERY_MODEL) ?? [];
     return (list.length > 1 ? list.shift() : list[0]) ?? { kind: 'ok' };
@@ -99,7 +135,7 @@ export async function startFakeAiRuntime(opts: { port?: number; secret?: string 
       const request = body.request as FakeCall['request'] & { model?: string };
       const model = request.model || config.model;
       calls.push({ provider: config.provider, model, request });
-      const next = nextAnswer(model);
+      const next = agentAnswer(request) ?? nextAnswer(model);
       if (next.delayMs) await new Promise((resolve) => setTimeout(resolve, next.delayMs));
       if (res.destroyed) return;
       if (next.kind === 'error') {
@@ -130,6 +166,7 @@ export async function startFakeAiRuntime(opts: { port?: number; secret?: string 
     secret,
     calls,
     answer,
+    agent: (next) => { turns = next; },
     reset,
     close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
   };

@@ -31,6 +31,7 @@ import {
   type HandoffPolicyDecision,
 } from '../handoffPolicy.js';
 import { persistWorkingMemory } from '../workingMemory.js';
+import { textForRules } from '../messageLanguage.js';
 import type { MaybeRunInput, MaybeRunResult } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
@@ -65,7 +66,7 @@ export async function runRuntimeDecisionStage(
   const {
     locale, inputLanguage, languageMeta, detectedTopicsMeta, topTopicSlug,
     humanRequestFromTopics, humanRequest, guidanceMeta, toolMeta, pageContextMetaRef,
-    state, availability,
+    state, availability, multilingual,
   } = ctxStage;
   const { routingMeta, triggerMeta, workflowMeta } = auto;
   const {
@@ -108,13 +109,16 @@ export async function runRuntimeDecisionStage(
   // a normal turn into a handoff. A topic-only match is recorded and the AI
   // answers normally.
   // Skipped for an operator-forced turn: the human is already in the loop.
+  // decideRuntime reads a request in the visitor's own words only, and answers
+  // one before it counts a limit; so does one it could not read itself.
+  const beforeTheLimit = !!multilingual && (decision.reason === 'max_replies_reached' || decision.reason === 'rate_limited');
   if (
     !operatorForcedReply &&
     mayHandOff &&
     settings.handoff_on_human_request &&
     humanRequest.explicit &&
     decision.action !== 'handoff' &&
-    decision.action !== 'skip'
+    (decision.action !== 'skip' || beforeTheLimit)
   ) {
     decision.action = 'handoff';
     decision.reason = 'human_request';
@@ -172,7 +176,7 @@ export async function runRuntimeDecisionStage(
     handoffPolicyDecision = decideHandoff({
       policy,
       explicitHumanRequest: true,
-      visitorText: question,
+      visitorText: textForRules(question, multilingual),
       memory: ctxStage.memory,
       maxAssistAttempts: resolveMaxAssistAttempts(settings),
       mandatoryHuman,

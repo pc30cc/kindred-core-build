@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { PACK_SECTIONS, directionProblem, hasWords, packProblems, wantedPlaceholders } from '../shared/visitorLanguagePack.ts';
+import { FREE_SECTIONS, PACK_SECTIONS, directionProblem, hasWords, packProblems, wantedPlaceholders } from '../shared/visitorLanguagePack.ts';
 import { VISITOR_LANGUAGES } from '../shared/visitorLanguages.ts';
 import { BUILT_IN, readPack, readWidgetWords } from './build/widgetLocales.mjs';
 
@@ -62,7 +62,8 @@ export function reviewWords(root = ROOT) {
       ? Object.fromEntries(PACK_SECTIONS.map((s) => [s, reference[s][language.id]]))
       : Object.fromEntries(PACK_SECTIONS.map((s) => [s, pack[s]]));
     out[language.id] = {
-      print: print(words),
+      // What the layout was measured with: the AI's lines and the e-mail are drawn by neither widget.
+      print: print(Object.fromEntries(Object.entries(words).filter(([section]) => !FREE_SECTIONS.includes(section)))),
       words: {
         total,
         sameAsEnglish: builtIn ? 0 : Object.keys(pack.sameAsEnglish ?? {}).length,

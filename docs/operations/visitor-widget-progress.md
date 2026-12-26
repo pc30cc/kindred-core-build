@@ -26,7 +26,7 @@ owner are in Persian.
 | P2B Translation | done locally, reviewed, not deployed | "Visitor widget P2B" | "P2B: state" below; `docs/visitor-widget/P2B.md` |
 | P2C Decisions on P1/P2A, quality | done locally, reviewed, not deployed | "Visitor widget P2C" | "P2C: state" below; `docs/visitor-widget/P2C.md` |
 | P2D Workspace content in several languages | done locally, reviewed, not deployed | "Visitor widget P2D" | "P2D: state" below; `docs/visitor-widget/P2D.md` |
-| P2E Multilingual AI and visitor mail | not started | | |
+| P2E Multilingual AI and visitor mail | built, integrated and reviewed locally (16 findings, all fixed), not deployed | "Visitor widget P2E" | "P2E: state" below; `docs/visitor-widget/P2E.md` |
 | P3 Flows, forms, consent | not started | | |
 | P4 Storefront | not started | | |
 | P5 Tickets | not started | | |
@@ -315,3 +315,41 @@ only on pages of a workspace with published call texts.
 
 Open for the owner: which plans get the key; whether an AI draft of legal or
 price texts needs a second person before it is published (today one press).
+
+## P2E: state
+
+The AI reads and answers in every Published visitor language, and the reply
+e-mail follows the visitor's; built and proven locally, not deployed. Contract
+and as built: `docs/visitor-widget/P2E.md` (§16: what differs, limits).
+Migration `449e_multilingual_ai_and_visitor_mail.sql` goes on WebYar by hand
+before the code. Everything is off: the plan key `ai_multilingual_answers` (no
+plan has it), the workspace's switch, the Super Admin's mail switch. Off, a
+turn is today's to the byte (`multilingual/offGolden.test.ts`).
+
+| Check (2026-12-26) | Result |
+| --- | --- |
+| Unit suites of the area (AI, widget, edition, perf, i18n, plans, routing, security, architecture, commerce, AI billing, channels, CI, layout, inbox, translation, email, notifications, admin, `server/lib`), after the review | 1,181 files, 18,238 passed; skipped: the live OpenCart file (17) and 2 tests |
+| pg suites of the area on a fresh database | before the review 23 files, 274 passed; after it the 15 the phase touches, 191 passed |
+| `e2e/multilingualAnswersFullStack.spec.ts`, both editions, six templates, German and Arabic, after the review | 10 passed |
+| The other full-stack specs that share its harness (translation, content, languages), before the review | 36 passed |
+| Final run on the still tree: typecheck, complete unit suite | clean; 30,323 passed, 0 failed, 2,274 not run (they need a database or a browser stack) |
+| Final run: 15 pg files on a fresh database, then the four full-stack specs (answers, content, translation, languages) | 195 passed; 46 passed |
+| Widget files, and the layout print | unchanged; `c1e34d800089`, so the matrix of P2D holds |
+
+Estimated cost of the reading: about 350 input and 90 output tokens a message,
+about 0.00008 USD with the default model, only for a message the rules cannot
+read (or knowledge in another language).
+
+Review: 16 findings, all real, all fixed with a test each. The fact check
+compares whole links, codes and numbers and holds dates, times and sizes; a
+person is reached in more wordings and never promised when nobody was called,
+in all twenty languages; a visitor may ask for another answer language, which
+then holds for the conversation; no reading is paid for a message that is no
+longer the last one or a plain request for a person; a translation published
+for Persian, English or Turkish is said too, also with this feature off.
+
+Open for the owner: which plans get the key; a trial with the real model on a
+test workspace first (every model answer here was a stand-in); when the mail
+switch goes on and who reads the 17 machine-written mails before that; whether
+the fact check should later cover answers in English, Persian and Turkish while
+the feature is off (today it does not).

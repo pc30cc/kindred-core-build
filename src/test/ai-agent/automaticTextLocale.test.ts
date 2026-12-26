@@ -50,7 +50,7 @@ describe('the owner\'s hand-over line is used only in the visitor\'s language', 
   it('both hand-over paths (no answer, no valid generation) go through it', () => {
     for (const file of ['answerStage', 'generationStage']) {
       const src = readFileSync(`server/services/ai-agent/engine/${file}.ts`, 'utf8');
-      expect(src, file).toContain('ownerFallbackMessage(settings.fallback_message, locale)');
+      expect(src, file).toMatch(/await ownerFallbackLine\(config, settings, locale, /);
       // The line itself is never sent unchecked (the prompt's own guidance
       // may still quote it: the model answers in the visitor's language).
       expect(src, file).not.toMatch(/(?:body|AckBody)\s*=\s*settings\.fallback_message/);

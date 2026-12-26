@@ -10,12 +10,17 @@
  * edition (widget_edition_settings.visitor_languages, migration 449;
  * shared/visitorLanguages.ts, docs/visitor-widget/P2A.md). An empty list is
  * "not set up": widgets speak the region's languages, as before. The
- * dashboard, the AI, the e-mails and the help center never read this list.
+ * dashboard and the help center never read this list; the AI's answers do
+ * where a workspace turned that on, and a visitor's e-mail does behind the
+ * switch below (docs/visitor-widget/P2E.md).
  *
  * Beside it, the languages in preview (docs/visitor-widget/P2C.md §6): only
  * this page reads them, and nothing a visitor or a workspace gets says they
  * exist. A language is published only when this build has its files and its
  * words passed the automatic checks (`checks`).
+ *
+ * PUT /mail is that switch, saved apart from the list: the reply e-mail in the
+ * visitor's language (visitor_mail_languages, migration 449e; before it 409).
  *
  * A save is audited (admin.visitor_languages.changed) and publishes
  * `platform`, so every backend process gives the new list on the next page
@@ -38,10 +43,14 @@ import {
   isVisitorLanguageShipped,
   visitorLanguageChecks,
   isVisitorLanguagesColumnMissing,
+  isVisitorMailColumnMissing,
   readEditionVisitorLanguages,
+  readVisitorMailSwitch,
   saveEditionVisitorLanguages,
+  saveVisitorMailSwitch,
   visitorPackReview,
   VISITOR_LANGUAGES_MIGRATION_REQUIRED,
+  VISITOR_MAIL_MIGRATION_REQUIRED,
   type EditionVisitorLanguagesRow,
 } from '../services/widget/visitorLanguages.js';
 import type { Edition } from '../../shared/edition.js';
@@ -66,6 +75,8 @@ const visitorLanguagesSchema = z.object({
   preview: boundedArray(z.string().trim().min(1).max(16), 60).optional(),
   fallback: z.string().trim().max(16).nullable(),
 }).strict();
+
+const visitorMailSchema = z.object({ enabled: z.boolean() }).strict();
 
 /** Problems told per language: the page names a few, and a broken pack has hundreds. */
 const PROBLEMS_TOLD = 20;
@@ -95,6 +106,7 @@ async function languagesBody(config: ServerConfig, edition: Edition, row: Editio
     })),
     regionLanguages: await getPlatformAllowedLocales(config),
     updatedAt: row.updatedAt,
+    mail: await readVisitorMailSwitch(config, edition),
   };
 }
 
@@ -166,6 +178,42 @@ adminVisitorLanguagesRouter.put('/', async (req, res) => {
       policy: row ? readVisitorLanguagePolicy(row.visitor_languages) : wanted.policy,
       updatedAt: row?.updated_at ?? null,
     }));
+  } catch (err) {
+    if (respondEditionUnavailable(res, err)) return;
+    return res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+/** The switch "Mail visitors in their widget's language", for the running edition. */
+adminVisitorLanguagesRouter.put('/mail', async (req, res) => {
+  const actorId = await requirePlatformAdmin(req, res);
+  if (!actorId) return;
+  const parsed = visitorMailSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
+  const { enabled } = parsed.data;
+  const config = serverConfigOf(req);
+  try {
+    const edition = await getPlatformEdition(config);
+    const previous = await readVisitorMailSwitch(config, edition);
+    if (!previous.ready) return res.status(409).json(VISITOR_MAIL_MIGRATION_REQUIRED);
+    if (previous.enabled !== enabled) {
+      const { error } = await saveVisitorMailSwitch(config, edition, enabled, actorId);
+      if (error) {
+        if (isVisitorMailColumnMissing(error)) return res.status(409).json(VISITOR_MAIL_MIGRATION_REQUIRED);
+        return res.status(500).json({ error: error.message });
+      }
+      const { error: auditError } = await insertAuditLogRows(config, getServiceClient(config), {
+        workspace_id: null,
+        user_id: actorId,
+        action: 'admin.visitor_mail_languages.changed',
+        entity_type: 'visitor_languages',
+        entity_id: null,
+        old_value: { edition, visitor_mail_languages: previous.enabled },
+        new_value: { edition, visitor_mail_languages: enabled },
+      });
+      if (auditError) console.warn('[admin-visitor-languages] audit_logs insert failed:', auditError.message);
+    }
+    return res.json({ mail: { ready: true, enabled } });
   } catch (err) {
     if (respondEditionUnavailable(res, err)) return;
     return res.status(500).json({ error: (err as Error).message });

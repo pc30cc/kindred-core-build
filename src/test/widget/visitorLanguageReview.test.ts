@@ -7,7 +7,7 @@
  * @vitest-environment node
  */
 import { describe, expect, it } from 'vitest';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { REVIEW_FILE, buildReview, reviewWords } from '../../../scripts/visitor-language-review.mjs';
@@ -94,6 +94,30 @@ describe('the measured layout', () => {
     expect(fitState(measured({ words: 'older' }).de, 'aaaa')).toBe('stale');
     expect(fitState({ ...FILE.de, fit: null }, 'aaaa')).toBe('unmeasured');
     expect(fitState(null, 'aaaa')).toBe('unmeasured');
+  });
+
+  it('a word of a widget undoes the measured layout; the AI\'s lines and the e-mail, which no widget draws, do not', () => {
+    const root = mkdtempSync(join(tmpdir(), 'language-review-'));
+    try {
+      for (const name of ['public', 'server', 'src']) symlinkSync(resolve(process.cwd(), name), join(root, name));
+      mkdirSync(join(root, 'shared'));
+      for (const name of readdirSync(resolve(process.cwd(), 'shared'))) {
+        if (name === 'visitorPacks') cpSync(resolve(process.cwd(), 'shared', name), join(root, 'shared', name), { recursive: true });
+        else symlinkSync(resolve(process.cwd(), 'shared', name), join(root, 'shared', name));
+      }
+      const file = join(root, 'shared/visitorPacks/de.json');
+      const printWith = (change: (pack: VisitorLanguagePackFile) => void) => {
+        const pack = structuredClone(readPack('de')) as VisitorLanguagePackFile;
+        change(pack);
+        writeFileSync(file, JSON.stringify(pack));
+        return (reviewWords(root) as VisitorLanguageReviewFile).de.print;
+      };
+      expect(printWith(() => {})).toBe(FILE.de.print);
+      expect(printWith((p) => { p.ai.handoff = 'Einen Moment bitte.'; p.mail.subject = 'Antwort von {site}'; })).toBe(FILE.de.print);
+      expect(printWith((p) => { p.core.close = 'Zu'; })).not.toBe(FILE.de.print);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('the print changes with a stylesheet, not with a hashed copy of it', () => {

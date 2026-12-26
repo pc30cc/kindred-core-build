@@ -510,3 +510,36 @@ describe('billing of attempts (recorded through the run context)', () => {
     expect(billing.budget.mock.calls[0][2]).toMatchObject({ provider: 'openai', model: 'b', maxTokens: 600 });
   });
 });
+
+describe('a caller\'s own budget', () => {
+  const COMPLETION = { workspaceId: WS, prompt: 'p' };
+  const chain = () => routed([{ provider: 'openai', model: 'a' }, { provider: 'openai', model: 'b' }, { provider: 'openai', model: 'c' }]);
+
+  it('lowers the attempts and the time of the route, and does not travel to the runtime', async () => {
+    script = { 'openai/a': fail(503, 'transient'), 'openai/b': fail(503, 'transient') };
+    await expect(executeAICompletionWithConfig(CONFIG, chain(), { ...COMPLETION, budget: { deadlineMs: 8_000, maxAttempts: 2 } })).rejects.toThrow();
+    expect(hits.map((h) => h.model)).toEqual(['a', 'b']);
+    for (const body of sent) expect(body.request).not.toHaveProperty('budget');
+  });
+
+  it('never raises the route\'s', async () => {
+    script = Object.fromEntries(['a', 'b', 'c'].map((m) => [`openai/${m}`, fail(503, 'transient')]));
+    const four = routed(['a', 'b', 'c', 'd'].map((model) => ({ provider: 'openai', model })));
+    await expect(executeAICompletionWithConfig(CONFIG, four, { ...COMPLETION, budget: { deadlineMs: 600_000, maxAttempts: 9 } })).rejects.toThrow();
+    expect(hits.map((h) => h.model)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('a model cut short by it is not marked slow for everyone else', async () => {
+    script = { 'openai/a': 'hang' };
+    const twice = async (request: any) => {
+      for (let i = 0; i < 2; i++) await expect(executeAICompletionWithConfig(CONFIG, chain(), request)).rejects.toThrow();
+    };
+    await twice({ ...COMPLETION, budget: { deadlineMs: 120, maxAttempts: 1 } });
+    expect(aiHealthOf('openai', 'a').state).toBe('ok');
+    // The same silence within the route's own time is a mark.
+    policy.deadlineMs = 120;
+    policy.maxAttempts = 1;
+    await twice(COMPLETION);
+    expect(aiHealthOf('openai', 'a').state).not.toBe('ok');
+  });
+});

@@ -42,7 +42,8 @@ import { platformSigningSecret } from '../lib/platformSecret.js';
 import { normalizeDomain } from '../utils/domain.js';
 import { shownHost } from '../utils/shownHost.js';
 import { parseEmailAddress } from '../../shared/emailProviders.js';
-import { isPackLanguage } from '../../shared/visitorLanguages.js';
+import { isPackLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
+import { VISITOR_MAIL_WORDS } from '../../shared/visitorMailWords.js';
 import { resolveEmailScope, type EmailRequest } from './email/index.js';
 import { getPlatformAllowedLocales } from './platformRegion.js';
 import { enqueueEmail } from './email/outbox.js';
@@ -54,6 +55,7 @@ import { unverifiedKey } from './widget/claimedIdentity.js';
 import { isWidgetConversation } from './widget/visitorConversations.js';
 import { isVisitorVisibleMessageMeta } from '../routes/widgetAttachments.js';
 import { escapeHtml, unsubscribeBaseUrl } from './notificationEmail/unsubscribe.js';
+import { visitorMailFooter, visitorMailLanguage, visitorMailWords } from './visitorMailLanguage.js';
 
 /** How long a reply may go unseen before the visitor is mailed. */
 export const REPLY_NOTICE_DELAY_SECONDS = 5 * 60;
@@ -108,7 +110,8 @@ function signature(body: string): string | null {
 export interface VisitorOptOut {
   workspaceId: string;
   addressHash: string;
-  locale: VisitorMailLocale;
+  /** The page's language: a registry id (shared/visitorLanguages.ts). */
+  locale: string;
 }
 
 /** The link's token: the workspace, the address's hash (never the address) and the page's language. */
@@ -132,7 +135,7 @@ export function readVisitorOptOut(token: unknown, now: number = Date.now()): Vis
     const c = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Record<string, unknown>;
     if (c.v !== 1 || typeof c.w !== 'string' || !UUID.test(c.w) || typeof c.h !== 'string' || !HASH.test(c.h)) return null;
     if (typeof c.x !== 'number' || c.x * 1000 <= now) return null;
-    return { workspaceId: c.w, addressHash: c.h, locale: mailLocale(c.l) };
+    return { workspaceId: c.w, addressHash: c.h, locale: visitorMailWords(c.l) ? visitorLanguage(c.l)!.id : mailLocale(c.l) };
   } catch {
     return null;
   }
@@ -148,38 +151,6 @@ export async function recordVisitorOptOut(config: ServerConfig, input: VisitorOp
   console.error('[visitor-reply-email] opt-out not saved:', error.message);
   return false;
 }
-
-export const VISITOR_UNSUBSCRIBE_COPY: Record<VisitorMailLocale, {
-  why: (site: string) => string; stop: string; title: string; question: string; done: string; invalid: string; failed: string;
-}> = {
-  fa: {
-    why: (site) => `این ایمیل را دریافت می‌کنید چون این نشانی در گفتگوی سایت ${site} وارد شده است.`,
-    stop: 'دیگر نفرست',
-    title: 'ایمیل‌های پاسخ',
-    question: 'وقتی این سایت به پیام شما پاسخ می‌دهد، دیگر ایمیلی فرستاده نشود؟',
-    done: 'انجام شد. این سایت دیگر برای پاسخ‌ها به این نشانی ایمیل نمی‌فرستد.',
-    invalid: 'این پیوند منقضی شده یا معتبر نیست.',
-    failed: 'انجام نشد. چند دقیقه‌ی دیگر دوباره امتحان کنید.',
-  },
-  en: {
-    why: (site) => `You get this email because this address was given in the chat on ${site}.`,
-    stop: 'Stop these emails',
-    title: 'Reply emails',
-    question: 'Stop emails telling you that this site replied to your message?',
-    done: 'Done. This site will no longer email this address about replies.',
-    invalid: 'This link has expired or is not valid.',
-    failed: 'That did not work. Please try again in a few minutes.',
-  },
-  tr: {
-    why: (site) => `Bu e-postayı, bu adres ${site} sitesindeki sohbette verildiği için alıyorsunuz.`,
-    stop: 'Bu e-postaları durdur',
-    title: 'Yanıt e-postaları',
-    question: 'Bu site mesajınıza yanıt verdiğinde gönderilen e-postalar durdurulsun mu?',
-    done: 'Tamam. Bu site artık yanıtlar için bu adrese e-posta göndermeyecek.',
-    invalid: 'Bu bağlantının süresi dolmuş ya da geçersiz.',
-    failed: 'Olmadı. Lütfen birkaç dakika sonra yeniden deneyin.',
-  },
-};
 
 // ─── A reply was written ──────────────────────────────────────────────────
 
@@ -296,17 +267,11 @@ async function workspaceDomains(config: ServerConfig, workspaceId: string): Prom
 }
 
 function replyRequest(input: {
-  workspaceId: string; to: string; workspace: string; site: string; url: string; locale: VisitorMailLocale; stopUrl: string;
+  workspaceId: string; to: string; workspace: string; site: string; url: string; locale: VisitorMailLocale; visitorLanguage: string | null; stopUrl: string;
 }): EmailRequest {
-  const copy = VISITOR_UNSUBSCRIBE_COPY[input.locale];
-  const why = copy.why(input.site);
-  // Sent as it is only when the template (migration 310) is missing.
-  const plain: Record<VisitorMailLocale, string> = {
-    fa: `به پیام شما در ${input.site} پاسخ داده شد`,
-    en: `Your message on ${input.site} has a reply`,
-    tr: `${input.site} üzerindeki mesajınıza yanıt geldi`,
-  };
-  const subject = plain[input.locale];
+  const language = input.visitorLanguage ?? input.locale;
+  // Sent as it is only when the template (migrations 310 and 449e) is missing.
+  const subject = (visitorMailWords(language) ?? VISITOR_MAIL_WORDS.en).subject.split('{site}').join(input.site);
   return {
     workspaceId: input.workspaceId,
     to: input.to,
@@ -316,12 +281,11 @@ function replyRequest(input: {
     templateSlug: 'visitor_reply_notice',
     templateData: { workspace: input.workspace, site: input.site, action_url: input.url },
     locale: input.locale,
+    // Left out, not null: without one the queued request is as it always was.
+    ...(input.visitorLanguage ? { visitorLanguage: input.visitorLanguage } : {}),
     category: 'notification',
     listUnsubscribe: { url: input.stopUrl },
-    footer: {
-      html: `<p>${escapeHtml(why)} <a href="${escapeHtml(input.stopUrl)}">${escapeHtml(copy.stop)}</a></p>`,
-      text: `${why}\n${copy.stop}: ${input.stopUrl}`,
-    },
+    footer: visitorMailFooter(language, input.site, input.stopUrl),
   };
 }
 
@@ -416,9 +380,16 @@ async function processNotice(config: ServerConfig, row: NoticeRow, now: number):
   const scope = await resolveEmailScope(config, wanted);
   if (!scope) throw new Error('the platform edition is not readable');
   const locale = mailLocale(scope.locales[0]);
+  // Beyond the region's languages, where the Super Admin turned that on
+  // (docs/visitor-widget/P2E.md §8). Decided once, with the footer: a retry keeps it.
+  // Not the workspace's own: that is not what this visitor reads, and its
+  // column's default (English) would take the place of the region's in Iran.
+  const theirs = await visitorMailLanguage(config, {
+    slug: 'visitor_reply_notice', candidates: [unseen.spoken, fixed, session?.language],
+  });
 
   const base = await unsubscribeBaseUrl(config);
-  const token = signVisitorOptOut({ workspaceId, addressHash, locale }, now);
+  const token = signVisitorOptOut({ workspaceId, addressHash, locale: theirs ?? locale }, now);
   if (!base || !token) return 'no_way_out';
 
   // Counted once the mail is queued: one that could not be is tried again.
@@ -434,6 +405,7 @@ async function processNotice(config: ServerConfig, row: NoticeRow, now: number):
     workspace: nameForMail(settings?.brand_name) || nameForMail(workspace?.name) || where.site,
     ...where,
     locale,
+    visitorLanguage: theirs,
     stopUrl: `${base}${VISITOR_UNSUBSCRIBE_PATH}/${token}`,
   }), { dedupeKey: `visitor_reply:${unseen.id}`, expiresAt: new Date(Date.now() + GIVE_UP_MS) });
   if (!queued.queued) {

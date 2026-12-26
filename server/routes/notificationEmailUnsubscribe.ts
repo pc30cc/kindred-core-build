@@ -31,6 +31,7 @@ import { resolveWorkspaceAppUrl } from '../services/auth-email.js';
 import { operatorLocaleOf, PERSON_LOCALE_COLUMNS, type OperatorLocale, type PersonLocaleRow } from '../services/operatorLocale.js';
 import { escapeHtml, unsubscribeText, verifyUnsubscribeToken } from '../services/notificationEmail/unsubscribe.js';
 import type { EmailPreferenceType } from '../services/notificationEmail/types.js';
+import { visitorLanguage } from '../../shared/visitorLanguages.js';
 
 export const notificationEmailUnsubscribeRouter = Router();
 
@@ -56,14 +57,14 @@ async function pageLocale(config: ServerConfig, userId: string | null): Promise<
   return operatorLocaleOf(config, profile);
 }
 
-/** A whole page, in `locale`: one message, and a button or a link. */
+/** A whole page, in `locale` (an operator's, or any visitor language with its own `heading`): one message, and a button or a link. */
 export function unsubscribePage(
-  locale: OperatorLocale,
+  locale: string,
   message: string,
   action: { kind: 'form'; label: string } | { kind: 'link'; label: string; href: string } | null,
-  heading: string = unsubscribeText(locale, 'emailUnsubscribeTitle'),
+  heading: string = unsubscribeText(locale as OperatorLocale, 'emailUnsubscribeTitle'),
 ): string {
-  const dir = locale === 'fa' ? 'rtl' : 'ltr';
+  const dir = visitorLanguage(locale)?.dir ?? 'ltr';
   const title = escapeHtml(heading);
   const button = !action
     ? ''

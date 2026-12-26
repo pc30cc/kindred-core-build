@@ -5,6 +5,7 @@ import { visitorLanguagesEn } from '../visitorLanguages';
 import { messageTranslationEn } from '../messageTranslation';
 import { contentTranslationEn } from '../contentTranslation';
 import { contentTranslationHelpEn } from '../contentTranslationHelp';
+import { aiAnswerLanguagesEn } from '../aiAnswerLanguages';
 import { adminAiModelsEn } from '../adminAiModels';
 import { adminCallsEn } from '../adminPages/calls';
 import { adminWidgetsEn } from '../adminPages/widgets';
@@ -536,6 +537,7 @@ const en = {
         ai_advanced_tools: 'AI advanced tools',
         ai_model_choice: 'Choose the AI model',
         ai_message_translation: 'AI message translation',
+        ai_multilingual_answers: 'AI answers in your visitors\' languages',
         content_translation: 'Your widget and help center in several languages',
         knowledge_base: 'Knowledge base', help_center: 'Help center',
         call_center: 'Call center', call_recording: 'Call recording', call_queue: 'Call queue', voice_video: 'Voice & video calls',
@@ -1165,6 +1167,7 @@ const en = {
         ai_provider_not_configured: 'AI provider is not configured',
         retrieval_failed: 'Knowledge search failed',
         low_confidence: 'Low confidence draft',
+        unconfirmed_facts_removed: 'A detail that is in none of your sources was left out of the draft',
         generic: 'A minor issue occurred while drafting',
       },
       sources: 'Sources:',
@@ -7315,6 +7318,7 @@ const en = {
         descriptions: { card_transfer_waiting: 'Tells every platform admin that card-to-card requests wait for review, at most once an hour.', billing_transfer_rejected: 'Tells the person who sent the transfer that it was not approved, with the reason.', visitor_reply_notice: 'Tells a visitor who left the site that their chat message has a reply, with a link to the site.', ai_model_alert: 'Tells every platform admin that an AI model stopped answering, a provider rejected the key or ran out of quota, and what to do.', email_verify: 'The link a new account opens to confirm its email address.', verification_code: 'The one-time code for signing up by email, and for a shop’s customer looking up an order.', password_reset: 'The link to choose a new password, from the reset form or sent by a Super Admin.', invite_member: 'An invitation to join a workspace’s team, with its link.', invite_otp: 'The one-time code a person invited to a team enters to join it.', email_test: 'The test a Super Admin sends from Providers → Email to check that mail goes out.', visitor_conversation_transcript: 'The chat transcript a visitor asks for from the chat window.', operator_unread_digest: 'A summary of the conversations still waiting for an operator’s answer.', operator_conversation_transcript: 'The transcript of a conversation an operator handled, once it is resolved.', operator_invoice_paid: 'Tells a workspace’s owner and admins that a payment was received.', operator_weekly_summary: 'A workspace’s week in numbers: conversations, resolved ones and messages.', operator_product_update: 'A Super Admin’s announcement to every team member.', offline_message_received: 'Tells a workspace’s owner and admins that a visitor left a message while the team was away.', offline_messages_summary: 'How many more offline messages came in the next minutes, sent once at the end.', billing_renewal_reminder: 'A reminder a few days before the plan renews.', billing_renewed: 'The plan was renewed from the balance.', billing_expired: 'The plan ended without a renewal.', billing_plan_changed: 'The plan was renewed into a different plan.', billing_change_scheduled: 'A plan change was scheduled for the end of the period.', billing_payment_receipt: 'The receipt of a payment.', billing_plan_activated: 'A plan was bought or upgraded.', billing_trial_ending: 'The trial ends in a few days.', billing_trial_ended: 'The trial has ended.', billing_card_renewed: 'The plan was renewed with the saved card.', billing_card_payment_failed: 'The saved card could not pay for a renewal.', billing_card_removed: 'The saved card was removed, so the plan no longer renews by itself.', billing_locked_data_deletion: 'Data locked over the plan’s limits will be deleted on a date; sent 30 and 7 days before.', billing_ai_pack_purchased: 'An AI credit pack was bought.', magic_link: 'A sign-in link from an earlier version.', welcome: 'A welcome mail from an earlier version.', new_conversation: 'A new-conversation notice from an earlier version; operators now get the summary of waiting conversations.', task_assigned: 'A task notice from an earlier version.', account_expiry: 'An account expiry warning from an earlier version; the billing mails took its place.', system_alert: 'A system alert from an earlier version.', billingV2: 'A mail of the old billing (invoices and wallet), which today’s billing mails replaced.' },
         locales: { label: 'Language', noRow: 'No template' },
         notices: { legacy: 'Nothing sends this mail any more. Its rows are kept as they were and can be read here; nothing fills its placeholders but the brand, the year and the support address.', notSentInEdition: 'This edition never sends this mail. Its rows are kept and shown here, but nobody receives them.', fallback: 'This edition writes its mail in {{languages}}. This row goes out only when the {{primary}} one is missing or switched off.', neverSent: 'This edition never sends mail in this language. The row is kept and shown here, but nobody receives it.', readOnly: 'You can read this row here. Only the languages the platform offers can be edited (Settings → Languages).', inactive: 'This row is switched off, so the mail goes out from another language’s row. Saving switches it back on.', missing: 'There is no template in this language yet.', alwaysOn: 'The platform sends this mail, so its template is always on: you can change its text, but not switch it off or delete it.', unknown: 'The platform does not know this template, and nothing sends it.' },
+        visitorLocale: { more: 'More languages', label: 'More visitor languages', option: '{{language}} (not published)', review: 'A machine translation that no native speaker has read. Read it, or have it read, before visitors get it.', notPublished: 'Visitors do not get the mail in this language: it is not published (Widget settings → Visitor languages).', switchedOff: 'Visitors do not get the mail in this language yet: “Mail visitors in their widget’s language” is off (Widget settings → Visitor languages).', live: 'Visitors who read the widget in this language get this mail.' },
         previewPanel: { sampleNote: 'Filled with sample values, in this edition’s look, as the mail is sent. Nothing is sent from here.', email: 'Email', text: 'Plain text', desktop: 'Desktop', mobile: 'Phone', light: 'Light', dark: 'Dark', loading: 'Making the preview…', failed: 'The preview could not be made. Check the HTML and try again.', empty: 'Write the HTML body to see the preview.' },
         problems: { title: 'Check before saving', hint: 'A mail with these may be cut, changed or put in spam:', forbidden_element: 'It has a <{{element}}> element, which a mail may not carry. Remove it to save.', event_handler: 'An element has a script attribute (on…). Remove it to save.', hidden_element: 'Something other than the preview line is hidden. Spam filters distrust hidden text. Show or remove it to save.', background_url: 'It uses a background image. Many mail apps drop it, and spam filters distrust it. Remove it to save.', too_many_images: 'It has more than two images.', image_without_size_or_alt: 'An image has no width, height or alt text.', foreign_link: 'A link points outside the platform’s own addresses, or mails an address other than support.', foreign_image: 'An image loads from outside the platform’s own addresses. Remove it to save.', script_link: 'A link runs a script. Remove it to save.', bad_link: 'A link is not a full web address (https://…).', too_large: 'The content is too long. Gmail cuts a long mail short, its footer with it.', missing_variable: 'The mail is useless without {{variable}}. Put it in the text to save.', unknown_variable: '{{variable}} is not a variable of this mail: the reader sees it as typed.', unknown: 'Something in the content needs a look ({{code}}).' },
         test: { send: 'Send me a test', sending: 'Sending…', sent: 'Test sent to {{email}}.', hint: 'Sent to your own address, with sample values.', failed: 'The test could not be sent ({{code}}).', limit: 'Too many tests for now. Try again in a few minutes.', noAddress: 'Your account has no verified email address to send the test to.' },
@@ -8881,6 +8885,7 @@ const en = {
     },
   },
   aiAgent: {
+    answerLanguages: aiAnswerLanguagesEn,
     loadFailed: 'This could not be loaded.',
     persona: {
       title: 'Personality & behavior',
@@ -9339,6 +9344,7 @@ const en = {
         providerModel: 'Provider / model',
         sources: 'Retrieved sources',
       },
+      understoodAs: 'Message language: {{language}}',
       analysis: {
         title: 'Dry-run input',
         message: 'Visitor message',

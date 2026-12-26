@@ -14,6 +14,8 @@ export interface RuntimeEvaluationContext {
   conversationId: string | null;
   visitorMessageId?: string | null;
   visitorText: string;
+  /** The visitor asked for a person, in a language `visitorText` need not show (humanRequest.ts). Unset: read from the text alone. */
+  askedForPerson?: boolean;
   inputLanguage: string;
   responseLanguage: string;
   topTopic?: RuntimeTopic | null;

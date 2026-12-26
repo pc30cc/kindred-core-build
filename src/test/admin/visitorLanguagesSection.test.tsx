@@ -154,7 +154,7 @@ describe('the states', () => {
     set('en', 'disabled');
     set('de', 'disabled');
     expect(screen.queryByRole('status')).toBeNull();
-    expect(document.body.textContent).toContain('English · Türkçe');
+    expect(document.body.textContent).toContain('\u2068English\u2069 · \u2068Türkçe\u2069');
     expect(document.querySelector('#visitor-language-fallback')).toBeNull();
   });
 
@@ -281,5 +281,49 @@ describe('what cannot be saved', () => {
     expect(controls).toHaveLength(60);
     for (const control of controls) expect(control.disabled).toBe(true);
     expect(save().disabled).toBe(true);
+  });
+});
+
+describe('the reply e-mail in the visitor\'s language', () => {
+  const mailSwitch = () => screen.getByRole('switch', { name: W.mail.label }) as HTMLButtonElement;
+
+  it('is saved at once, by itself, and keeps what was changed in the list', async () => {
+    state.stored.mail = { ready: true, enabled: false };
+    await mount();
+    expect(mailSwitch().getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText(/gets the email in it: \u2068Deutsch\u2069\./)).toBeTruthy();
+    set('es', 'published');
+    state.answer = { status: 200, body: { mail: { ready: true, enabled: true } } };
+    fireEvent.click(mailSwitch());
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: W.mail.turnedOn })));
+    expect(state.puts).toEqual([{ enabled: true }]);
+    expect(state.asked.at(-1)).toMatch(/\/api\/admin\/visitor-languages\/mail$/);
+    await waitFor(() => expect(mailSwitch().getAttribute('aria-checked')).toBe('true'));
+    expect(published()).toEqual(['en', 'de', 'es']);
+    expect(save().disabled).toBe(false);
+  });
+
+  it('a refused save leaves it as it was and says why', async () => {
+    state.stored.mail = { ready: true, enabled: false };
+    await mount();
+    state.answer = { status: 409, body: { error: 'ai_languages_migration_required' } };
+    fireEvent.click(mailSwitch());
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({
+      title: W.mail.failed, description: en.visitorLanguages.errors.ai_languages_migration_required,
+    })));
+    expect(mailSwitch().getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('cannot be turned on before its database update, says when it would change nothing, and is not shown by an older backend', async () => {
+    state.stored = { ...state.stored, enabled: ['en'], fallback: null, mail: { ready: false, enabled: false } };
+    await mount('fa');
+    const F = fa.visitorLanguages.admin.mail;
+    expect((screen.getByRole('switch', { name: F.label }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(F.migrationNote)).toBeTruthy();
+    expect(screen.getByText(F.nothingYet)).toBeTruthy();
+    cleanup();
+    delete state.stored.mail;
+    await mount();
+    expect(document.querySelector('[data-visitor-mail]')).toBeNull();
   });
 });

@@ -24,6 +24,7 @@ import {
 } from './providers/types.js';
 import { isEmailProviderKey, loadEmailProviderConfig, type LoadedEmailProvider } from './providerConfigStore.js';
 import { isEmailSuppressed } from './suppressions.js';
+import { visitorMailLocale } from './visitorMail.js';
 import { buildEmailLogMetadata, redactEmailLogError, redactEmailLogSubject } from './redactLogMetadata.js';
 import { EditionUnavailableError, getPlatformAllowedLocales, getPlatformEditionOrNull } from '../platformRegion.js';
 import { resolveBrandAssets } from '../platformBrandAssets.js';
@@ -130,6 +131,14 @@ export interface EmailRequest {
    */
   localizedData?: Record<string, Record<string, string>>;
   locale?: string;
+  /**
+   * The language of a mail to a visitor, beyond the platform's own: a
+   * registry id (shared/visitorLanguages.ts) from visitorMailLanguage.ts.
+   * Its row is looked for before `locale`'s; without one the mail is today's.
+   * Honoured only for VISITOR_EMAIL_SLUGS (./visitorMail.ts), whatever a
+   * caller sends, and left out when there is none.
+   */
+  visitorLanguage?: string;
   /**
    * Send through a provider chosen for this KIND of mail rather than the
    * platform default.
@@ -741,19 +750,23 @@ async function prepareMessage(
     htmlData?: Record<string, string>;
     localizedData?: Record<string, Record<string, string>>;
     locale?: string;
+    visitorLanguage?: string;
   },
 ): Promise<Prepared> {
   const scope = await resolveEmailScope(config, input.locale);
   if (!scope) return { status: 'edition_unavailable' };
+  const visitorLanguage = visitorMailLocale(input.templateSlug, input.visitorLanguage);
+  const locales = visitorLanguage ? [...new Set([visitorLanguage, ...scope.locales])] : scope.locales;
+  const givenLocale = visitorMailLocale(input.templateSlug, input.template?.locale) ?? baseLocale(input.template?.locale);
   const row = input.template
-    ? { ...input.template, locale: baseLocale(input.template.locale) }
-    : input.templateSlug ? await resolveTemplate(supabase, scope.edition, input.templateSlug, scope.locales) : null;
+    ? { ...input.template, locale: givenLocale }
+    : input.templateSlug ? await resolveTemplate(supabase, scope.edition, input.templateSlug, locales) : null;
   const tpl = row === 'unreadable' ? null : row;
   if (!tpl && !input.subject && !input.html) return { status: row === 'unreadable' ? 'unreadable' : 'missing' };
   // The caller's own text is in the language it asked for, when that is one
   // the platform writes; the row is in its own.
   const asked = baseLocale(input.locale);
-  const locale = tpl ? tpl.locale : ['fa', 'en', 'tr'].includes(asked) ? asked : scope.locales[0] || 'en';
+  const locale = tpl ? tpl.locale : visitorLanguage ?? (['fa', 'en', 'tr'].includes(asked) ? asked : scope.locales[0] || 'en');
   const basics = await readBrandBasics(supabase, scope.edition, locale);
   if (!tpl) {
     return {
@@ -870,7 +883,7 @@ export async function renderEmailForPreview(
   const edition = input.edition ?? (await getPlatformEditionOrNull(config));
   if (!edition) throw new EditionUnavailableError();
   const supabase = serviceClientFor(config.supabaseUrl, config.supabaseServiceRoleKey);
-  const locale = baseLocale(input.locale);
+  const locale = visitorMailLocale(input.slug, input.locale) ?? baseLocale(input.locale);
   const basics = await readBrandBasics(supabase, edition, locale);
   const filled = fillEmailTemplate(
     { subject: input.subject, html_body: input.html_body, text_body: input.text_body },
@@ -991,6 +1004,7 @@ async function deliver(
     htmlData?: Record<string, string>;
     localizedData?: Record<string, Record<string, string>>;
     locale?: string;
+    visitorLanguage?: string;
     category: EmailCategory;
     listUnsubscribe?: EmailRequest['listUnsubscribe'];
     footer?: EmailRequest['footer'];
@@ -1168,6 +1182,7 @@ export async function sendEmail(
     htmlData: request.htmlData,
     localizedData: request.localizedData,
     locale: request.locale,
+    visitorLanguage: request.visitorLanguage,
     category,
     listUnsubscribe: request.listUnsubscribe,
     footer: request.footer,

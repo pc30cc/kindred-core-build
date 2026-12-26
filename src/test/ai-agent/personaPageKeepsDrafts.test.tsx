@@ -20,6 +20,8 @@ import {
   apiError, baseSettings, enText, release, resetStore, serverCopy, store, type Patch,
 } from './helpers/personaPage';
 
+// Its own test: src/test/contentTranslation/translateLink.test.tsx.
+vi.mock('@/features/contentTranslation/TranslateLink', () => ({ TranslateLink: () => null }));
 vi.mock('@/i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/i18n')>();
   const { enText: t } = await import('./helpers/personaPage');
@@ -39,6 +41,8 @@ vi.mock('@/hooks/usePlatformRegion', async () => {
 });
 // The AI model card has its own tests (aiModelChoiceCard.test.tsx) and its own query.
 vi.mock('@/pages/app/ai-agent/persona/ModelChoiceSection', () => ({ ModelChoiceSection: () => null }));
+// So has the card of the answer languages (answerLanguagesCard.test.tsx).
+vi.mock('@/pages/app/ai-agent/persona/AnswerLanguagesSection', () => ({ AnswerLanguagesSection: () => null }));
 vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => false }));
 vi.mock('@/hooks/useAiAgent', async () => {
   const React = await import('react');

@@ -37,14 +37,15 @@ const NEAREST_CHUNKS = 40;
 const QNA_FIRST = 200;
 const ARTICLES_FIRST = 150;
 const CHUNKS_FIRST = 500;
-/** Words looked up per question: the visitor's own first, then those the built query adds. */
+/** Words looked up per question: those in the knowledge's languages first, then the visitor's own, then those the built query adds. */
 const MAX_TERMS = 40;
 
 export const CHUNK_COLUMNS = 'id, source_type, source_id, title, content, locale, source_url, metadata';
 const ARTICLE_COLUMNS = 'id, slug, locale, title, excerpt, content';
 
 export function searchTerms(query: PassageQuery): string[] {
-  return [...new Set([...tokenize(query.message), ...tokenize(query.expanded || '')])].slice(0, MAX_TERMS);
+  const texts = [...(query.glosses ?? []), query.message, query.expanded || ''];
+  return [...new Set(texts.flatMap((text) => tokenize(text, query.pairs)))].slice(0, MAX_TERMS);
 }
 
 /**

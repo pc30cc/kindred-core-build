@@ -21,6 +21,10 @@
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { getOrCreateSettings, type AgentSettings } from './settings.js';
+import { aiFixedLine } from './fixedLines.js';
+import { resolveAnswerLanguages } from './answerLanguages.js';
+import { beyondRules, ownerAiText, publishedAiText } from './ownerText.js';
+import { resolveVisitorLanguage } from '../../../shared/visitorLanguages.js';
 import { insertAiMessage, deriveAgentDisplay } from './responder.js';
 import { logRun } from './logs.js';
 import { isAutoAnswerAllowedForWorkspace } from './platformGuards.js';
@@ -74,26 +78,6 @@ export interface IntroResult {
   agentLogoUrl?: string | null;
 }
 
-const FALLBACK_INTRO: Record<string, (name: string) => string> = {
-  en: (name) =>
-    `Hi! I'm ${name}, an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent.`,
-  fa: (name) =>
-    `سلام! من ${name} هستم، یک دستیار هوشمند. می‌توانم به سوالات شما با کمک پایگاه دانش پاسخ بدهم. اگر مطمئن نباشم، شما را به یک کارشناس انسانی وصل می‌کنم.`,
-  tr: (name) =>
-    `Merhaba! Ben ${name}, bir yapay zeka asistanıyım. Yardım merkezimizden sorularınızı yanıtlayabilirim. Emin olmadığım konularda sizi bir temsilciye bağlarım.`,
-};
-
-/**
- * The intro of an agent the owner gave no name of its own (none, or the
- * English default): an unnamed assistant in a sentence of its own, not the
- * named one above with a stand-in name ("I'm AI Assistant, an AI assistant").
- */
-const UNNAMED_INTRO: Record<'en' | 'fa' | 'tr', string> = {
-  en: "Hi! I'm an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent.",
-  fa: 'سلام! من یک دستیار هوش مصنوعی هستم. می‌توانم به سوالات شما با کمک پایگاه دانش پاسخ بدهم. اگر مطمئن نباشم، شما را به یک کارشناس انسانی وصل می‌کنم.',
-  tr: 'Merhaba! Ben bir yapay zekâ asistanıyım. Yardım merkezimizden sorularınızı yanıtlayabilirim. Emin olmadığım konularda sizi bir temsilciye bağlarım.',
-};
-
 function pickLocale(loc?: string): 'en' | 'fa' | 'tr' {
   const l = (loc || 'en').toLowerCase();
   if (l.startsWith('fa')) return 'fa';
@@ -135,7 +119,40 @@ export function buildIntroBody(
     if (textMatchesLocale(text, loc)) return text;
   }
   const own = (settings.agent_name || '').trim();
-  return own && !isDefaultAiAgentName(own) ? FALLBACK_INTRO[loc](own) : UNNAMED_INTRO[loc];
+  // An unnamed assistant has a sentence of its own, not the named one with a
+  // stand-in name ("I'm AI Assistant, an AI assistant").
+  return own && !isDefaultAiAgentName(own)
+    ? aiFixedLine('introNamed', loc).split('{name}').join(own)
+    : aiFixedLine('introUnnamed', loc);
+}
+
+/** The same, after the translation the owner published for this language. */
+async function introInLocale(config: ServerConfig, settings: AgentSettings, locale: string | undefined, allowedLocales: string[]): Promise<string> {
+  return await publishedAiText(config, settings, 'intro', pickLocale(locale))
+    ?? buildIntroBody(settings, locale, allowedLocales);
+}
+
+/**
+ * The greeting in a language the AI answers in beyond today's
+ * (docs/visitor-widget/P2E.md §7): the owner's own words for it, their
+ * published translation, else the built-in line. Null: today's greeting.
+ */
+async function introBeyondToday(
+  config: ServerConfig, workspaceId: string, settings: AgentSettings, locale: string | null | undefined, allowedLocales: string[],
+): Promise<string | null> {
+  const id = resolveVisitorLanguage(locale);
+  if (!id || settings.multilingual_answers !== true) return null;
+  const today = visitorAllowList(settings.allowed_locales, allowedLocales);
+  if (today.includes(id)) return null;
+  const { languages, effective } = await resolveAnswerLanguages(config, workspaceId, settings, today);
+  if (!effective || !languages.includes(id)) return null;
+  // English, Persian or Turkish outside the region: its own rule for the owner's words.
+  if (!beyondRules(id)) return introInLocale(config, settings, id, [...languages]);
+  const own = (settings.agent_name || '').trim();
+  return await ownerAiText(config, settings, 'intro', id)
+    ?? (own && !isDefaultAiAgentName(own)
+      ? aiFixedLine('introNamed', id).split('{name}').join(own)
+      : aiFixedLine('introUnnamed', id));
 }
 
 /**
@@ -244,10 +261,11 @@ export async function resolveIntroGreeting(
   const pinnedLocale = await workspaceDefaultReplyLocale(
     config, workspaceId, settings, visitorAllowList(settings.allowed_locales, allowedLocales),
   );
+  const answered = pinnedLocale ? null : await introBeyondToday(config, workspaceId, settings, locale, allowedLocales);
   const display = deriveAgentDisplay(settings);
   return {
     ok: true,
-    body: buildIntroBody(settings, pinnedLocale || clampedLocale, allowedLocales),
+    body: answered ?? await introInLocale(config, settings, pinnedLocale || clampedLocale, allowedLocales),
     settings,
     agentName: display.agentName,
     agentLogoUrl: display.agentLogoUrl,

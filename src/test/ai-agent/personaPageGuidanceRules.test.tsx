@@ -31,6 +31,9 @@ vi.mock('@/hooks/usePlatformRegion', async () => {
 });
 // The AI model card has its own tests (aiModelChoiceCard.test.tsx) and its own query.
 vi.mock('@/pages/app/ai-agent/persona/ModelChoiceSection', () => ({ ModelChoiceSection: () => null }));
+// So have the card of the answer languages (answerLanguagesCard.test.tsx) and the translations' links (translateLink.test.tsx).
+vi.mock('@/pages/app/ai-agent/persona/AnswerLanguagesSection', () => ({ AnswerLanguagesSection: () => null }));
+vi.mock('@/features/contentTranslation/TranslateLink', () => ({ TranslateLink: () => null }));
 vi.mock('@/hooks/useWorkspaceAlerts', () => ({ useAiCreditUsedUp: () => false }));
 vi.mock('@/hooks/useAiAgent', async () => {
   const React = await import('react');

@@ -678,5 +678,37 @@
     "no_operator_now": "Er is nu geen medewerker beschikbaar",
     "copied": "Gekopieerd",
     "powered_by": "Powered by {brand}"
+  },
+  "ai": {
+    "greeting": "Hallo! Hoe kan ik u helpen?",
+    "triggerGreeting": "Hallo, hoe kan ik u helpen?",
+    "introNamed": "Hallo! Ik ben {name}, een AI-assistent. Ik beantwoord vragen met informatie uit ons helpcentrum. Als ik iets niet zeker weet, breng ik u in contact met een medewerker.",
+    "introUnnamed": "Hallo! Ik ben een AI-assistent. Ik beantwoord vragen met informatie uit ons helpcentrum. Als ik iets niet zeker weet, breng ik u in contact met een medewerker.",
+    "handoff": "Natuurlijk, ik breng u in contact met een medewerker.",
+    "handoffForAnswer": "Voor een nauwkeuriger antwoord breng ik u in contact met een medewerker.",
+    "handoffLimit": "Ik breng u in contact met ons team, zodat zij u verder kunnen helpen.",
+    "offlineContact": "Ons team is op dit moment niet online. Laat uw bericht en contactgegevens achter, dan nemen we contact met u op.",
+    "offlineNoContact": "Ons team is op dit moment niet online. Uw bericht wordt bewaard en u krijgt het antwoord hier in deze chat.",
+    "assistFirst": "Natuurlijk. Als u kort schrijft waar het over gaat, kunnen we het misschien hier oplossen. Lukt dat niet, dan geef ik het door aan een medewerker.",
+    "noConfirmed": "Ik heb hier geen zeker antwoord op gevonden. Als u wilt, vraag dan om een medewerker en ons team helpt u verder.",
+    "pricing": "Kijk voor prijzen op onze prijspagina of vraag het ons team.",
+    "offTopic": "Daar kan ik u hier niet mee helpen. Ik beantwoord alleen vragen over de producten en diensten van dit bedrijf en help u daar graag mee.",
+    "pageNotIndexed": "Ik kan deze pagina nog niet lezen en er dus niets over zeggen. Als u wilt, vraag dan om een medewerker en ons team helpt u verder.",
+    "pageNoUrl": "Ik heb het adres van de pagina waar u bent niet. Stuur de link van de pagina of open de chat op die pagina.",
+    "actionNotDone": "Dat kan ik zelf niet doen. Als u wilt, vraag dan om een medewerker en ons team helpt u verder."
+  },
+  "mail": {
+    "subject": "Uw bericht op {site} is beantwoord",
+    "heading": "Uw bericht is beantwoord",
+    "body": "{workspace} heeft gereageerd op het bericht dat u op {site} hebt gestuurd.",
+    "action": "Het antwoord op de site lezen",
+    "note": "Open de site op hetzelfde apparaat en in dezelfde browser waarmee u hebt geschreven. Het antwoord staat in het chatvenster van de site.",
+    "why": "U krijgt deze e-mail omdat dit adres is opgegeven in de chat op {site}.",
+    "stop": "Deze e-mails stoppen",
+    "pageTitle": "E-mails over antwoorden",
+    "pageQuestion": "Wilt u geen e-mails meer als deze site op uw bericht reageert?",
+    "pageDone": "Gelukt. Deze site stuurt geen e-mails over antwoorden meer naar dit adres.",
+    "pageInvalid": "Deze link is verlopen of ongeldig.",
+    "pageFailed": "Dat is niet gelukt. Probeer het later opnieuw."
   }
 }

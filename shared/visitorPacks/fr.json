@@ -669,5 +669,37 @@
     "no_operator_now": "Aucun conseiller disponible pour le moment",
     "copied": "Copié",
     "powered_by": "Propulsé par {brand}"
+  },
+  "ai": {
+    "greeting": "Bonjour ! Comment puis-je vous aider ?",
+    "triggerGreeting": "Bonjour, comment puis-je vous aider ?",
+    "introNamed": "Bonjour ! Je suis {name}, un assistant IA. Je réponds aux questions à partir de notre centre d’aide. Si je ne suis pas sûr de la réponse, je vous mets en relation avec un conseiller.",
+    "introUnnamed": "Bonjour ! Je suis un assistant IA. Je réponds aux questions à partir de notre centre d’aide. Si je ne suis pas sûr de la réponse, je vous mets en relation avec un conseiller.",
+    "handoff": "Bien sûr, je vous mets en relation avec un conseiller.",
+    "handoffForAnswer": "Pour une réponse plus précise, je vous mets en relation avec un conseiller.",
+    "handoffLimit": "Je vous mets en relation avec notre équipe pour qu’elle puisse continuer à vous aider.",
+    "offlineContact": "Notre équipe n’est pas en ligne pour le moment. Laissez votre message et vos coordonnées, et nous vous répondrons.",
+    "offlineNoContact": "Notre équipe n’est pas en ligne pour le moment. Votre message sera enregistré et vous recevrez la réponse ici, dans ce chat.",
+    "assistFirst": "Bien sûr. Dites-moi de quoi il s’agit : nous pourrons peut-être régler cela ici. Sinon, je transmettrai votre demande à un conseiller.",
+    "noConfirmed": "Je n’ai pas trouvé de réponse confirmée à cette question. Si vous le souhaitez, demandez à parler à un conseiller et notre équipe vous aidera.",
+    "pricing": "Pour les tarifs, consultez notre page de tarifs ou demandez à notre équipe.",
+    "offTopic": "Je ne peux pas vous aider sur ce sujet ici. Je réponds uniquement aux questions sur les produits et services de cette entreprise, et je vous aiderai volontiers si vous en avez une.",
+    "pageNotIndexed": "Je ne peux pas encore lire cette page, je ne peux donc rien vous en dire. Si vous le souhaitez, demandez à parler à un conseiller et notre équipe vous aidera.",
+    "pageNoUrl": "Je n’ai pas l’adresse de la page où vous êtes. Envoyez-moi le lien de la page ou ouvrez le chat sur cette page.",
+    "actionNotDone": "Je ne peux pas le faire moi-même. Si vous le souhaitez, demandez à parler à un conseiller et notre équipe vous aidera."
+  },
+  "mail": {
+    "subject": "Votre message sur {site} a reçu une réponse",
+    "heading": "Votre message a reçu une réponse",
+    "body": "{workspace} a répondu au message que vous avez envoyé sur {site}.",
+    "action": "Lire la réponse sur le site",
+    "note": "Pour lire la réponse, ouvrez le site sur l’appareil et le navigateur avec lesquels vous avez écrit. La réponse se trouve dans la fenêtre de chat du site.",
+    "why": "Vous recevez cet e-mail parce que cette adresse a été indiquée dans le chat de {site}.",
+    "stop": "Ne plus recevoir ces e-mails",
+    "pageTitle": "E-mails de réponse",
+    "pageQuestion": "Ne plus recevoir d’e-mail lorsque ce site répond à votre message ?",
+    "pageDone": "C’est fait. Ce site n’enverra plus d’e-mail à cette adresse au sujet des réponses.",
+    "pageInvalid": "Ce lien a expiré ou n’est pas valide.",
+    "pageFailed": "Cela n’a pas fonctionné. Réessayez un peu plus tard."
   }
 }

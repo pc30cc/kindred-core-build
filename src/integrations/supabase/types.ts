@@ -928,6 +928,7 @@ export type Database = {
           allow_suggestions_after_takeover: boolean
           allowed_locales: string[]
           answer_guidance: string
+          answer_languages: string[] | null
           answer_only_from_kb: boolean
           auto_create_learning_candidates: boolean
           business_description: string | null
@@ -956,6 +957,7 @@ export type Database = {
           max_replies_per_hour: number
           metadata: Json
           mode: string
+          multilingual_answers: boolean
           pause_auto_reply_after_human_reply: boolean
           require_approval_for_learning: boolean
           show_sources_to_operator: boolean
@@ -975,6 +977,7 @@ export type Database = {
           allow_suggestions_after_takeover?: boolean
           allowed_locales?: string[]
           answer_guidance?: string
+          answer_languages?: string[] | null
           answer_only_from_kb?: boolean
           auto_create_learning_candidates?: boolean
           business_description?: string | null
@@ -1003,6 +1006,7 @@ export type Database = {
           max_replies_per_hour?: number
           metadata?: Json
           mode?: string
+          multilingual_answers?: boolean
           pause_auto_reply_after_human_reply?: boolean
           require_approval_for_learning?: boolean
           show_sources_to_operator?: boolean
@@ -1022,6 +1026,7 @@ export type Database = {
           allow_suggestions_after_takeover?: boolean
           allowed_locales?: string[]
           answer_guidance?: string
+          answer_languages?: string[] | null
           answer_only_from_kb?: boolean
           auto_create_learning_candidates?: boolean
           business_description?: string | null
@@ -1050,6 +1055,7 @@ export type Database = {
           max_replies_per_hour?: number
           metadata?: Json
           mode?: string
+          multilingual_answers?: boolean
           pause_auto_reply_after_human_reply?: boolean
           require_approval_for_learning?: boolean
           show_sources_to_operator?: boolean

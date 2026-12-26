@@ -38,6 +38,7 @@
  */
 import type { AgentSettings } from './settings.js';
 import type { WorkingMemory } from './workingMemory.js';
+import { aiFixedLine } from './fixedLines.js';
 
 export type HandoffPolicy = 'immediate' | 'assist_first' | 'adaptive';
 
@@ -156,14 +157,7 @@ export function decideHandoff(input: HandoffPolicyInput): HandoffPolicyDecision 
  * that a transfer already happened (§18, §33).
  */
 export function assistFirstMessage(locale: string): string {
-  const l = String(locale || 'en').toLowerCase().split('-')[0];
-  if (l === 'fa') {
-    return 'حتماً. اگر بگید موضوع دقیقاً چیه، شاید همین‌جا سریع‌تر حلش کنیم؛ در غیر این‌صورت به همکارانم ارجاعش می‌دم.';
-  }
-  if (l === 'tr') {
-    return 'Tabii. Konuyu kısaca yazarsanız belki burada daha hızlı çözebiliriz; olmazsa ekip arkadaşlarıma aktarırım.';
-  }
-  return "Of course. If you tell me what it's about, we might sort it out faster right here — otherwise I'll pass you on to a colleague.";
+  return aiFixedLine('assistFirst', locale);
 }
 
 export function handoffPolicyMeta(d: HandoffPolicyDecision): Record<string, unknown> {

@@ -28,9 +28,12 @@ import {
   redactString as e7_redactString,
 } from '../../services/ai-agent/testHarness.js';
 import { decideStrategy as e7_decideStrategy } from '../../services/ai-agent/answerStrategy.js';
-import { buildSystemPrompt as e7_buildSystemPrompt, buildUserPrompt as e7_buildUserPrompt } from '../../services/ai-agent/prompt.js';
+import { buildSystemPrompt as e7_buildSystemPrompt, buildUserPrompt as e7_buildUserPrompt, replyLanguageName } from '../../services/ai-agent/prompt.js';
 import { loadPromptInputs } from '../../services/ai-agent/promptInputs.js';
 import { languageDisplayName } from '../../services/ai-agent/language.js';
+import { checkedAnswer } from '../../services/ai-agent/answerCheck.js';
+import { messageLanguage, textForRules } from '../../services/ai-agent/messageLanguage.js';
+import { NOT_UNDERSTOOD } from '../../../shared/answerLanguage.js';
 import { isSpokenMessage, renderTranscript, TRANSCRIPT_RULE } from '../../services/ai-agent/conversationTranscript.js';
 import { resolveAIConfig as e7_resolveAIConfig, executeAICompletion as e7_executeAICompletion } from '../../services/ai/index.js';
 import { routeEntriesOf } from '../../services/ai/routing.js';
@@ -49,6 +52,18 @@ import { plainAnswer } from '../../services/ai-agent/plainAnswer.js';
 
 export const operatorAssistRouter: Router = express.Router();
 
+
+/** The language this member reads the chat in, when the chat is translated for them; else null. */
+async function translatedReadingLanguage(config: ServerConfig, workspaceId: string, conversationId: string, userId: string): Promise<string | null> {
+  try {
+    const translation = await import('../../services/translation/settings.js');
+    const row = await translation.readTranslationSettings(config, conversationId);
+    if (row?.enabled !== true || await translation.translationFeature(config, workspaceId) !== 'on') return null;
+    return (await translation.memberReadingLanguage(config, userId)).language;
+  } catch {
+    return null; // no translation: the draft goes to the visitor as it is
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────
 // Pass E7 — Operator AI Suggest-Reply (read-only, no side effects).
@@ -263,10 +278,15 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   // the operator's answer does not name them.
   const showSources = settings.show_sources_to_operator !== false;
 
-  // Load recent messages — last 20 / 12k chars cap.
+  // Load recent messages — last 20 / 12k chars cap. What the visitor reads
+  // the widget in is kept with their message, and matters only while the AI
+  // answers in every visitor language.
+  const columns = (settings.multilingual_answers === true
+    ? 'id, sender_type, body, created_at, metadata'
+    : 'id, sender_type, body, created_at') as 'id, sender_type, body, created_at, metadata';
   const { data: msgs } = await sb
     .from('conversation_messages')
-    .select('id, sender_type, body, created_at')
+    .select(columns)
     .eq('conversation_id', conversationId)
     .order('created_at', { ascending: false })
     .limit(20);
@@ -319,15 +339,28 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   // language the AI itself answers in, the workspace's default when it is an
   // allowed one (services/ai-agent/replyLanguage.ts); else the rule below.
   const pinnedLocale = await workspaceDefaultReplyLocale(config, workspaceId, settings, allowed);
+  // Answers in every visitor language (docs/visitor-widget/P2E.md §7): the
+  // draft is in the visitor's own; in a chat with translation on it is in the
+  // operator's reading language, since it is sent to the visitor translated.
+  const visitorTexts = trimmed.filter((m) => e7_isVisitorMessage(m)).map((m) => m.body);
+  const language = await messageLanguage(config, {
+    workspaceId, settings, conversationId, texts: visitorTexts,
+    uiLanguage: (latestVisitor as { metadata?: { ui_language?: string | null } | null } | undefined)?.metadata?.ui_language ?? requested,
+  });
+  const readBy = language ? await translatedReadingLanguage(config, workspaceId, conversationId, auth.userId) : null;
+  const decided = readBy ? null : language?.decide() ?? null;
   let responseLocale: string;
-  if (pinnedLocale) {
+  if (readBy) {
+    responseLocale = readBy;
+  } else if (pinnedLocale) {
     responseLocale = pinnedLocale;
+  } else if (decided) {
+    responseLocale = decided.language;
   } else if (allowed.length === 1) {
     responseLocale = allowed[0];
   } else if (requested && (allowed.length === 0 || allowed.includes(requested))) {
     responseLocale = requested;
   } else {
-    const visitorTexts = trimmed.filter((m) => e7_isVisitorMessage(m)).map((m) => m.body);
     responseLocale = (await visitorReplyLocale(config, workspaceId, visitorTexts, allowed, conversationId)).locale;
   }
 
@@ -403,10 +436,20 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
     }
   };
 
+  // What the message says, for the search and, when nothing else tells it, the
+  // draft's language: a step of this request's own run.
+  const understood = language?.needed
+    ? await language.understand({ ctx: assistRunCtx, aiConfig: await e7_resolveAIConfig(config, workspaceId).catch(() => null) })
+    : NOT_UNDERSTOOD;
+  if (language && !readBy && !pinnedLocale) responseLocale = language.decide(understood)?.language ?? responseLocale;
+  const multilingual = language ? language.turn(responseLocale, understood) : null;
+  const languageName = multilingual ? replyLanguageName(responseLocale) : languageDisplayName(responseLocale);
+
   let hybrid: HybridRetrievalResult;
 
   try {
     hybrid = await retrieveHybridSources(config, {
+      ...(multilingual ? { glossQueries: Object.values(multilingual.understanding.search) } : {}),
       workspaceId,
       runCtx: assistRunCtx,
       originalMessage: inputMessage,
@@ -462,7 +505,7 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
 
   const strategy = e7_decideStrategy({
     settings,
-    question: inputMessage,
+    question: textForRules(inputMessage, multilingual),
     sources: enginePromptSources,
     clarificationAttemptCount: 0,
     hybridUsed: hybrid.hybridUsed,
@@ -485,14 +528,14 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
   };
 
   // Build prompts. Append operator assist framing + recent conversation.
-  const { promptOptions } = await loadPromptInputs(config, { workspaceId, settings, message: inputMessage, locale: responseLocale });
+  const { promptOptions } = await loadPromptInputs(config, { workspaceId, settings, message: inputMessage, locale: responseLocale, multilingual });
   const baseSystem = e7_buildSystemPrompt(settings, responseLocale, promptOptions);
   const operatorFraming = [
     '',
     'OPERATOR-ASSIST MODE:',
     '- You are drafting a reply that a HUMAN support operator will review before sending.',
     '- Write the reply text directly, in the response language. No preamble like "Here is a draft".',
-    `- MANDATORY OUTPUT LANGUAGE: ${languageDisplayName(responseLocale)} (${responseLocale}). Write the ENTIRE draft in ${languageDisplayName(responseLocale)} — every sentence, greeting and closing line. Never mix in another language, never add a translation, and never answer in the language of the sources or of the operator instruction if it differs. Translate any source content into ${languageDisplayName(responseLocale)} before using it.`,
+    `- MANDATORY OUTPUT LANGUAGE: ${languageName} (${responseLocale}). Write the ENTIRE draft in ${languageName} — every sentence, greeting and closing line. Never mix in another language, never add a translation, and never answer in the language of the sources or of the operator instruction if it differs. Translate any source content into ${languageName} before using it.`,
     TRANSCRIPT_RULE,
     '- Never expose internal storage paths, signed URLs, tokens, or credentials. Cite sources only by title if needed.',
     '- If the sources do not support a fact, do not invent it; suggest collecting more info instead.',
@@ -579,15 +622,33 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
 
 
   try {
-    const result = await e7_executeAICompletion(config, {
+    const write = (correction = '') => e7_executeAICompletion(config, {
       workspaceId,
-      prompt: userPrompt,
+      prompt: correction ? `${userPrompt}\n\n${correction}` : userPrompt,
       systemPrompt,
       maxTokens: tone === 'detailed' ? 800 : tone === 'short' ? 250 : 500,
       temperature: settings.answer_guidance === 'creative' ? 0.6
         : settings.answer_guidance === 'balanced' ? 0.4 : 0.25,
     }, assistRunCtx ?? undefined);
-    const suggestion = plainAnswer(result.text || '').trim() || null;
+    let result = await write();
+    let suggestion = plainAnswer(result.text || '').trim() || null;
+    let answerCheck: Record<string, unknown> | null = null;
+    if (multilingual && suggestion) {
+      // The same check as an answer the AI sends by itself; what is left out of a draft, the operator adds.
+      const first = result;
+      const checked = await checkedAnswer({
+        text: suggestion, locale: responseLocale, question: inputMessage,
+        sources: [systemPrompt, userPrompt], mayRegenerate: true,
+        regenerate: async (correction) => {
+          result = await write(correction);
+          return { text: plainAnswer(result.text || '').trim() };
+        },
+      });
+      if (!checked.second) result = first;
+      suggestion = checked.text;
+      answerCheck = { answer_check: checked.check };
+      if (checked.check.dropped) safetyNotes.push('unconfirmed_facts_removed');
+    }
     // No usage-counter bump here. It incremented `ai_operator_suggestions`,
     // a workspace_usage_counters column that exists in neither migration
     // chain, so the RPC failed on every successful suggestion and each one
@@ -599,6 +660,7 @@ operatorAssistRouter.post('/operator/suggest-reply', async (req: Request, res: R
     const out = {
       ...baseResponse,
       suggestion,
+      ...(answerCheck ?? {}),
       safety_notes: safetyNotes,
       provider: result.provider,
       model: result.model,

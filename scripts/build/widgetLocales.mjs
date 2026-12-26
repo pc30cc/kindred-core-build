@@ -88,6 +88,11 @@ function serverWords(read) {
   }]));
 }
 
+/** The server's own tables that visitors read outside the widget's files: the AI's fixed lines, the reply e-mail. */
+function tableWords(read, file, opener) {
+  return literalAfter(read(file), opener, file);
+}
+
 const pick = (words, keep) => Object.fromEntries(Object.entries(words).map(([id, map]) => [id, Object.fromEntries(Object.entries(map).filter(([k]) => keep(k)))]));
 
 /**
@@ -110,6 +115,8 @@ export function readWidgetWords(root = ROOT) {
     loader: literalAfter(chat('loader.js'), 'var LOADER_STRINGS = ', 'loader.js'),
     server: serverWords(read),
     call: blocksOf(read('public/call-widget/runtime.js')),
+    ai: tableWords(read, 'shared/aiFixedLines.ts', 'AI_FIXED_LINES: Readonly<Record<AiFixedLineLocale, Readonly<Record<AiFixedLineKey, string>>>> = '),
+    mail: tableWords(read, 'shared/visitorMailWords.ts', 'VISITOR_MAIL_WORDS: Readonly<Record<VisitorMailWordLocale, VisitorMailWords>> = '),
   };
 }
 

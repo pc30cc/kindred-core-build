@@ -28,8 +28,9 @@ import {
   type EmailRequest,
   type SendResult,
 } from './index.js';
-import { catalogEntry, sampleTemplateData, templateVariableProblems } from './templateCatalog.js';
+import { SAMPLE_VISITOR_SITE, catalogEntry, sampleTemplateData, templateVariableProblems } from './templateCatalog.js';
 import { notificationFooter } from '../notificationEmail/unsubscribe.js';
+import { visitorMailFooter } from '../visitorMailLanguage.js';
 import { operatorNoticeProviderKey } from '../notificationEmail/dispatcher.js';
 import { isNotificationEmailType } from '../notificationEmail/types.js';
 import { resolveAppBaseUrl, resolveWorkspaceAppUrl } from '../auth-email.js';
@@ -89,6 +90,9 @@ async function sendContext(config: ServerConfig, edition: Edition, slug: string,
     const settings = await resolveWorkspaceAppUrl(config, null, '/settings/notifications').catch(() => null);
     const lang: OperatorLocale = locale === 'fa' || locale === 'tr' ? locale : 'en';
     footer = notificationFooter(lang, entry.footer, { unsubscribe: null, settings });
+  } else if (slug === 'visitor_reply_notice') {
+    // The visitor's own closing line; its link goes where the sample's button goes.
+    footer = visitorMailFooter(locale, SAMPLE_VISITOR_SITE, sample.data.action_url ?? null);
   }
   return { kind: entry?.kind ?? 'transactional', data: sample.data, htmlData: sample.htmlData, footer };
 }

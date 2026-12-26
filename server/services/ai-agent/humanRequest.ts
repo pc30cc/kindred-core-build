@@ -30,6 +30,8 @@
  */
 import { lowerCaseText } from '../../lib/lowerCase.js';
 import { cutText } from '../../../shared/cutText.js';
+import { personRequest } from '../../../shared/aiHumanRequestPhrases.js';
+import type { TurnUnderstanding } from '../../../shared/answerLanguage.js';
 
 export type HumanRequestReason =
   | 'explicit_phrase'
@@ -370,4 +372,54 @@ export function resolveHumanRequestSignal(input: ResolveHumanRequestInput): Huma
 export function isExplicitHumanRequest(input: ResolveHumanRequestInput): boolean {
   if (input.handoffOnHumanRequest === false) return false;
   return resolveHumanRequestSignal(input).explicit;
+}
+
+/**
+ * How a model puts a request into English beside what a visitor writes in it
+ * ("Can I speak to an employee?", "I would like to be put in touch with an
+ * advisor"). Read in its rendering only, and only when it did not say itself
+ * whether a person was asked for.
+ */
+const RENDERED_REQUEST = (() => {
+  const role = '(?:employees?|staff|staff member|member of (?:the |your )?(?:staff|team)|team member|advis[eo]rs?|consultants?|attendants?|managers?|colleagues?|specialists?|experts?|sales ?person|human(?: being)?|person|people|someone|somebody|agent|operator|representative|customer (?:service|support|care)|(?:the |your )(?:team|support|staff))';
+  const a = '(?:(?:an?|the|your|one of your|some|another|real|human|actual|live|support|service|sales|customer) ){0,3}';
+  return new RegExp(`(?:^| )(?:${[
+    `(?:talk|speak|chat|get in touch|be put in touch|put (?:me|us) in touch|be in contact|put (?:me|us) (?:through|in contact)|be (?:put through|connected|transferred|passed)|connect (?:me|us)|transfer (?:me|us)|connection|contact) (?:directly |please )?(?:to|with) ${a}${role}`,
+    `(?:contact|reach|call|get) ${a}${role}`,
+    `(?:i|we) (?:want|need|would like|d like|prefer) ${a}${role}(?=$| (?:please|now|not|instead|to))`,
+    `(?:can|could|would) ${a}${role} (?:please )?(?:help|assist|answer|call|contact) (?:me|us)`,
+    '(?:i|we) (?:want|need|would like|d like) human (?:help|support|assistance|attention|service)',
+    `is there ${a}${role}(?: here| available| online| there)?$`,
+  ].join('|')})(?= |$)|^(?:please )?${a}${role}(?: please)?$`, 'u');
+})();
+/** "Can my customers …", "… with my team in the app". */
+const RENDERED_OTHERS = /(?:^| )(?:(?:my|our)(?: \S+)? (?:team|staff|colleagues?|co ?workers?|employees|agents|operators|people)|visitors?|customers|users?|clients?|they|he|she)(?= |$)/u;
+
+/**
+ * The same question while the AI answers in more than the region's languages:
+ * asked of the message as it was written, then of the model that read it
+ * (understand.ts), whose word counts before any list: "can I chat with my team
+ * in the app?" has the words of a request and is none. Where no model read it,
+ * or it did not say, the common ways to ask for a person in every visitor
+ * language decide, so that a visitor reaches the team when that call failed
+ * too. The evidence kept is the visitor's own words, never the English.
+ */
+export function resolveHumanRequestInAnyLanguage(input: ResolveHumanRequestInput & { understood?: TurnUnderstanding | null }): HumanRequestSignal {
+  const { understood: reading, ...asWritten } = input;
+  const written = resolveHumanRequestSignal(asWritten);
+  if (written.explicit) return written;
+  const matchedPhrase = cutText(input.text.trim(), 160);
+  const asked = (): HumanRequestSignal => ({ explicit: true, confidence: 0.85, reason: 'explicit_phrase', matchedPhrase, supporting: written.supporting });
+  if (reading?.wantsPerson) return asked();
+  const english = reading?.english ?? null;
+  const understood = english ? resolveHumanRequestSignal({ ...asWritten, text: english }) : null;
+  if (understood?.explicit) {
+    return { ...understood, matchedPhrase: understood.reason === 'configured_phrase' ? understood.matchedPhrase : matchedPhrase };
+  }
+  if (reading?.wantsPerson === undefined) {
+    const norm = english ? normalizeForIntent(english) : '';
+    if (norm && RENDERED_REQUEST.test(norm) && !RENDERED_OTHERS.test(norm) && !/(?:^| )(?:don t|do not|not|no) (?:want|need)(?= |$)/u.test(norm)) return asked();
+    if (personRequest(input.text)) return asked();
+  }
+  return understood?.supporting.genericKeywordMention && !written.supporting.genericKeywordMention ? understood : written;
 }

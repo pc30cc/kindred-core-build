@@ -1,0 +1,236 @@
+{
+ "en": {
+  "handoffAck": "Sure — I'll connect you with a human agent.",
+  "greeting": "Hi! How can I help?",
+  "pageNotIndexed": "I can't read this page yet, so I can't tell you about it. If you'd like, ask to talk to a person and a teammate will help.",
+  "actionNotDone": "I can't do that myself. If you'd like, ask to talk to a person and a teammate will help.",
+  "pageNoUrl": "I do not have the URL of the page you are on. Please share the page link or open the widget on that page.",
+  "templates": [
+   "Hi! How can I help?",
+   "Sure — I'll connect you with a human agent.",
+   "Let me connect you with a teammate for a more accurate answer.",
+   "For pricing details please check our pricing page or talk to a teammate.",
+   "Hi — how can I help?",
+   "That's outside what I can help with here. I'm only able to help with questions about this business's products and services — happy to help if you have one of those."
+  ],
+  "offline": [
+   "Our team isn't online right now. Please leave your message and contact details and we'll get back to you.",
+   "Our team isn't online right now. Your message will be saved and you can get the reply right here in this chat."
+  ],
+  "limit": "I'll connect you with a human agent so our team can help you further.",
+  "assist": "Of course. If you tell me what it's about, we might sort it out faster right here — otherwise I'll pass you on to a colleague.",
+  "ownHandoff": "Own EN",
+  "intro": [
+   "Hi! I'm an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent.",
+   "Hi! I'm Mila, an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent."
+  ]
+ },
+ "fa": {
+  "handoffAck": "باشه — شما را به یک کارشناس انسانی وصل می‌کنم.",
+  "greeting": "سلام! چطور می‌توانم کمکتان کنم؟",
+  "pageNotIndexed": "هنوز نمی‌توانم محتوای این صفحه را بخوانم، برای همین درباره‌اش چیزی نمی‌توانم بگویم. اگر بخواهید، بنویسید که با یکی از همکاران صحبت کنید تا کمکتان کند.",
+  "actionNotDone": "این کار را خودم نمی‌توانم انجام بدهم. اگر بخواهید، بنویسید که با یکی از همکاران صحبت کنید تا کمکتان کند.",
+  "pageNoUrl": "من به آدرس صفحه فعلی دسترسی ندارم. لطفاً لینک صفحه را بفرستید یا ویجت را روی همان صفحه باز کنید.",
+  "templates": [
+   "سلام! چطور می‌توانم کمکتان کنم؟",
+   "باشه — شما را به یک کارشناس انسانی وصل می‌کنم.",
+   "برای پاسخ دقیق‌تر، شما را به یک کارشناس وصل می‌کنم.",
+   "برای اطلاع از قیمت‌ها لطفاً به صفحه قیمت‌گذاری مراجعه کنید یا با کارشناس ما در تماس باشید.",
+   "سلام، چطور می‌توانم کمک کنم؟",
+   "این موضوع خارج از حوزه‌ایه که می‌تونم دربارش کمک کنم. من فقط برای پاسخ به سوالات مرتبط با محصولات و خدمات این کسب‌وکار اینجام — اگه سوالی در همین زمینه دارید خوشحال می‌شم کمک کنم."
+  ],
+  "offline": [
+   "در حال حاضر همکاران ما آنلاین نیستند. لطفاً پیام و اطلاعات تماس خود را بگذارید تا با شما در ارتباط باشیم.",
+   "در حال حاضر همکاران ما آنلاین نیستند. پیام شما ثبت می‌شود و می‌توانید پاسخ را در همین گفتگو دریافت کنید."
+  ],
+  "limit": "برای ادامه، شما را به تیم پشتیبانی وصل می‌کنم.",
+  "assist": "حتماً. اگر بگید موضوع دقیقاً چیه، شاید همین‌جا سریع‌تر حلش کنیم؛ در غیر این‌صورت به همکارانم ارجاعش می‌دم.",
+  "ownHandoff": "باشه — شما را به یک کارشناس انسانی وصل می‌کنم.",
+  "intro": [
+   "سلام! من یک دستیار هوش مصنوعی هستم. می‌توانم به سوالات شما با کمک پایگاه دانش پاسخ بدهم. اگر مطمئن نباشم، شما را به یک کارشناس انسانی وصل می‌کنم.",
+   "سلام! من Mila هستم، یک دستیار هوشمند. می‌توانم به سوالات شما با کمک پایگاه دانش پاسخ بدهم. اگر مطمئن نباشم، شما را به یک کارشناس انسانی وصل می‌کنم."
+  ]
+ },
+ "tr": {
+  "handoffAck": "Tamam — sizi bir temsilciye bağlıyorum.",
+  "greeting": "Merhaba! Size nasıl yardımcı olabilirim?",
+  "pageNotIndexed": "Bu sayfayı henüz okuyamıyorum, bu yüzden hakkında bilgi veremiyorum. İsterseniz bir temsilciyle görüşmek istediğinizi yazın, ekibimizden biri yardımcı olsun.",
+  "actionNotDone": "Bunu kendim yapamıyorum. İsterseniz bir temsilciyle görüşmek istediğinizi yazın, ekibimizden biri yardımcı olsun.",
+  "pageNoUrl": "Mevcut sayfanın adresine erişimim yok. Lütfen sayfanın bağlantısını gönderin veya widget’ı o sayfada açın.",
+  "templates": [
+   "Merhaba! Size nasıl yardımcı olabilirim?",
+   "Tamam — sizi bir temsilciye bağlıyorum.",
+   "Daha doğru bir yanıt için sizi bir temsilciye bağlıyorum.",
+   "Fiyatlar için lütfen fiyatlandırma sayfamıza bakın veya bir temsilciyle iletişime geçin.",
+   "Merhaba, nasıl yardımcı olabilirim?",
+   "Bu konu yardımcı olabileceğim alanın dışında. Yalnızca bu işletmenin ürün ve hizmetleriyle ilgili sorularınıza yardımcı olabilirim — bu konuda bir sorunuz varsa memnuniyetle yardımcı olurum."
+  ],
+  "offline": [
+   "Şu anda ekibimiz çevrimdışı. Lütfen mesajınızı ve iletişim bilgilerinizi bırakın; sizinle iletişime geçeceğiz.",
+   "Şu anda ekibimiz çevrimdışı. Mesajınız kaydedilecek ve yanıtı bu sohbetten alabilirsiniz."
+  ],
+  "limit": "Devam edebilmemiz için sizi ekibimizden bir temsilciye aktarıyorum.",
+  "assist": "Tabii. Konuyu kısaca yazarsanız belki burada daha hızlı çözebiliriz; olmazsa ekip arkadaşlarıma aktarırım.",
+  "ownHandoff": "Kendi",
+  "intro": [
+   "Merhaba! Ben bir yapay zekâ asistanıyım. Yardım merkezimizden sorularınızı yanıtlayabilirim. Emin olmadığım konularda sizi bir temsilciye bağlarım.",
+   "Merhaba! Ben Mila, bir yapay zeka asistanıyım. Yardım merkezimizden sorularınızı yanıtlayabilirim. Emin olmadığım konularda sizi bir temsilciye bağlarım."
+  ]
+ },
+ "fa-IR": {
+  "handoffAck": "باشه — شما را به یک کارشناس انسانی وصل می‌کنم.",
+  "greeting": "سلام! چطور می‌توانم کمکتان کنم؟",
+  "pageNotIndexed": "هنوز نمی‌توانم محتوای این صفحه را بخوانم، برای همین درباره‌اش چیزی نمی‌توانم بگویم. اگر بخواهید، بنویسید که با یکی از همکاران صحبت کنید تا کمکتان کند.",
+  "actionNotDone": "این کار را خودم نمی‌توانم انجام بدهم. اگر بخواهید، بنویسید که با یکی از همکاران صحبت کنید تا کمکتان کند.",
+  "pageNoUrl": "من به آدرس صفحه فعلی دسترسی ندارم. لطفاً لینک صفحه را بفرستید یا ویجت را روی همان صفحه باز کنید.",
+  "templates": [
+   "سلام! چطور می‌توانم کمکتان کنم؟",
+   "باشه — شما را به یک کارشناس انسانی وصل می‌کنم.",
+   "برای پاسخ دقیق‌تر، شما را به یک کارشناس وصل می‌کنم.",
+   "برای اطلاع از قیمت‌ها لطفاً به صفحه قیمت‌گذاری مراجعه کنید یا با کارشناس ما در تماس باشید.",
+   "سلام، چطور می‌توانم کمک کنم؟",
+   "این موضوع خارج از حوزه‌ایه که می‌تونم دربارش کمک کنم. من فقط برای پاسخ به سوالات مرتبط با محصولات و خدمات این کسب‌وکار اینجام — اگه سوالی در همین زمینه دارید خوشحال می‌شم کمک کنم."
+  ],
+  "offline": [
+   "در حال حاضر همکاران ما آنلاین نیستند. لطفاً پیام و اطلاعات تماس خود را بگذارید تا با شما در ارتباط باشیم.",
+   "در حال حاضر همکاران ما آنلاین نیستند. پیام شما ثبت می‌شود و می‌توانید پاسخ را در همین گفتگو دریافت کنید."
+  ],
+  "limit": "برای ادامه، شما را به تیم پشتیبانی وصل می‌کنم.",
+  "assist": "حتماً. اگر بگید موضوع دقیقاً چیه، شاید همین‌جا سریع‌تر حلش کنیم؛ در غیر این‌صورت به همکارانم ارجاعش می‌دم.",
+  "ownHandoff": "باشه — شما را به یک کارشناس انسانی وصل می‌کنم.",
+  "intro": [
+   "سلام! من یک دستیار هوش مصنوعی هستم. می‌توانم به سوالات شما با کمک پایگاه دانش پاسخ بدهم. اگر مطمئن نباشم، شما را به یک کارشناس انسانی وصل می‌کنم.",
+   "سلام! من Mila هستم، یک دستیار هوشمند. می‌توانم به سوالات شما با کمک پایگاه دانش پاسخ بدهم. اگر مطمئن نباشم، شما را به یک کارشناس انسانی وصل می‌کنم."
+  ]
+ },
+ "tr-TR": {
+  "handoffAck": "Tamam — sizi bir temsilciye bağlıyorum.",
+  "greeting": "Merhaba! Size nasıl yardımcı olabilirim?",
+  "pageNotIndexed": "Bu sayfayı henüz okuyamıyorum, bu yüzden hakkında bilgi veremiyorum. İsterseniz bir temsilciyle görüşmek istediğinizi yazın, ekibimizden biri yardımcı olsun.",
+  "actionNotDone": "Bunu kendim yapamıyorum. İsterseniz bir temsilciyle görüşmek istediğinizi yazın, ekibimizden biri yardımcı olsun.",
+  "pageNoUrl": "Mevcut sayfanın adresine erişimim yok. Lütfen sayfanın bağlantısını gönderin veya widget’ı o sayfada açın.",
+  "templates": [
+   "Merhaba! Size nasıl yardımcı olabilirim?",
+   "Tamam — sizi bir temsilciye bağlıyorum.",
+   "Daha doğru bir yanıt için sizi bir temsilciye bağlıyorum.",
+   "Fiyatlar için lütfen fiyatlandırma sayfamıza bakın veya bir temsilciyle iletişime geçin.",
+   "Merhaba, nasıl yardımcı olabilirim?",
+   "Bu konu yardımcı olabileceğim alanın dışında. Yalnızca bu işletmenin ürün ve hizmetleriyle ilgili sorularınıza yardımcı olabilirim — bu konuda bir sorunuz varsa memnuniyetle yardımcı olurum."
+  ],
+  "offline": [
+   "Şu anda ekibimiz çevrimdışı. Lütfen mesajınızı ve iletişim bilgilerinizi bırakın; sizinle iletişime geçeceğiz.",
+   "Şu anda ekibimiz çevrimdışı. Mesajınız kaydedilecek ve yanıtı bu sohbetten alabilirsiniz."
+  ],
+  "limit": "Devam edebilmemiz için sizi ekibimizden bir temsilciye aktarıyorum.",
+  "assist": "Tabii. Konuyu kısaca yazarsanız belki burada daha hızlı çözebiliriz; olmazsa ekip arkadaşlarıma aktarırım.",
+  "ownHandoff": "Kendi",
+  "intro": [
+   "Merhaba! Ben bir yapay zekâ asistanıyım. Yardım merkezimizden sorularınızı yanıtlayabilirim. Emin olmadığım konularda sizi bir temsilciye bağlarım.",
+   "Merhaba! Ben Mila, bir yapay zeka asistanıyım. Yardım merkezimizden sorularınızı yanıtlayabilirim. Emin olmadığım konularda sizi bir temsilciye bağlarım."
+  ]
+ },
+ "en-GB": {
+  "handoffAck": "Sure — I'll connect you with a human agent.",
+  "greeting": "Hi! How can I help?",
+  "pageNotIndexed": "I can't read this page yet, so I can't tell you about it. If you'd like, ask to talk to a person and a teammate will help.",
+  "actionNotDone": "I can't do that myself. If you'd like, ask to talk to a person and a teammate will help.",
+  "pageNoUrl": "I do not have the URL of the page you are on. Please share the page link or open the widget on that page.",
+  "templates": [
+   "Hi! How can I help?",
+   "Sure — I'll connect you with a human agent.",
+   "Let me connect you with a teammate for a more accurate answer.",
+   "For pricing details please check our pricing page or talk to a teammate.",
+   "Hi — how can I help?",
+   "That's outside what I can help with here. I'm only able to help with questions about this business's products and services — happy to help if you have one of those."
+  ],
+  "offline": [
+   "Our team isn't online right now. Please leave your message and contact details and we'll get back to you.",
+   "Our team isn't online right now. Your message will be saved and you can get the reply right here in this chat."
+  ],
+  "limit": "I'll connect you with a human agent so our team can help you further.",
+  "assist": "Of course. If you tell me what it's about, we might sort it out faster right here — otherwise I'll pass you on to a colleague.",
+  "ownHandoff": "Own EN",
+  "intro": [
+   "Hi! I'm an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent.",
+   "Hi! I'm Mila, an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent."
+  ]
+ },
+ "EN": {
+  "handoffAck": "Sure — I'll connect you with a human agent.",
+  "greeting": "Hi! How can I help?",
+  "pageNotIndexed": "I can't read this page yet, so I can't tell you about it. If you'd like, ask to talk to a person and a teammate will help.",
+  "actionNotDone": "I can't do that myself. If you'd like, ask to talk to a person and a teammate will help.",
+  "pageNoUrl": "I do not have the URL of the page you are on. Please share the page link or open the widget on that page.",
+  "templates": [
+   "Hi! How can I help?",
+   "Sure — I'll connect you with a human agent.",
+   "Let me connect you with a teammate for a more accurate answer.",
+   "For pricing details please check our pricing page or talk to a teammate.",
+   "Hi — how can I help?",
+   "That's outside what I can help with here. I'm only able to help with questions about this business's products and services — happy to help if you have one of those."
+  ],
+  "offline": [
+   "Our team isn't online right now. Please leave your message and contact details and we'll get back to you.",
+   "Our team isn't online right now. Your message will be saved and you can get the reply right here in this chat."
+  ],
+  "limit": "I'll connect you with a human agent so our team can help you further.",
+  "assist": "Of course. If you tell me what it's about, we might sort it out faster right here — otherwise I'll pass you on to a colleague.",
+  "ownHandoff": "Own EN",
+  "intro": [
+   "Hi! I'm an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent.",
+   "Hi! I'm Mila, an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent."
+  ]
+ },
+ "undefined": {
+  "handoffAck": "Sure — I'll connect you with a human agent.",
+  "greeting": "Hi! How can I help?",
+  "pageNotIndexed": "I can't read this page yet, so I can't tell you about it. If you'd like, ask to talk to a person and a teammate will help.",
+  "actionNotDone": "I can't do that myself. If you'd like, ask to talk to a person and a teammate will help.",
+  "pageNoUrl": "I do not have the URL of the page you are on. Please share the page link or open the widget on that page.",
+  "templates": [
+   "Hi! How can I help?",
+   "Sure — I'll connect you with a human agent.",
+   "Let me connect you with a teammate for a more accurate answer.",
+   "For pricing details please check our pricing page or talk to a teammate.",
+   "Hi — how can I help?",
+   "That's outside what I can help with here. I'm only able to help with questions about this business's products and services — happy to help if you have one of those."
+  ],
+  "offline": [
+   "Our team isn't online right now. Please leave your message and contact details and we'll get back to you.",
+   "Our team isn't online right now. Your message will be saved and you can get the reply right here in this chat."
+  ],
+  "limit": "I'll connect you with a human agent so our team can help you further.",
+  "assist": "Of course. If you tell me what it's about, we might sort it out faster right here — otherwise I'll pass you on to a colleague.",
+  "ownHandoff": "Own EN",
+  "intro": [
+   "Hi! I'm an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent.",
+   "Hi! I'm Mila, an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent."
+  ]
+ },
+ "sv": {
+  "handoffAck": "Sure — I'll connect you with a human agent.",
+  "greeting": "Hi! How can I help?",
+  "pageNotIndexed": "I can't read this page yet, so I can't tell you about it. If you'd like, ask to talk to a person and a teammate will help.",
+  "actionNotDone": "I can't do that myself. If you'd like, ask to talk to a person and a teammate will help.",
+  "pageNoUrl": "I do not have the URL of the page you are on. Please share the page link or open the widget on that page.",
+  "templates": [
+   "Hi! How can I help?",
+   "Sure — I'll connect you with a human agent.",
+   "Let me connect you with a teammate for a more accurate answer.",
+   "For pricing details please check our pricing page or talk to a teammate.",
+   "Hi — how can I help?",
+   "That's outside what I can help with here. I'm only able to help with questions about this business's products and services — happy to help if you have one of those."
+  ],
+  "offline": [
+   "Our team isn't online right now. Please leave your message and contact details and we'll get back to you.",
+   "Our team isn't online right now. Your message will be saved and you can get the reply right here in this chat."
+  ],
+  "limit": "I'll connect you with a human agent so our team can help you further.",
+  "assist": "Of course. If you tell me what it's about, we might sort it out faster right here — otherwise I'll pass you on to a colleague.",
+  "ownHandoff": "Own EN",
+  "intro": [
+   "Hi! I'm an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent.",
+   "Hi! I'm Mila, an AI assistant. I can answer questions from our help center. If I'm not sure about something, I'll connect you with a human agent."
+  ]
+ }
+}

@@ -669,5 +669,37 @@
     "no_operator_now": "Żaden konsultant nie jest teraz dostępny",
     "copied": "Skopiowano",
     "powered_by": "Działa dzięki {brand}"
+  },
+  "ai": {
+    "greeting": "Dzień dobry! W czym mogę pomóc?",
+    "triggerGreeting": "Dzień dobry, w czym mogę pomóc?",
+    "introNamed": "Dzień dobry! Nazywam się {name} i jestem asystentem AI. Odpowiadam na pytania na podstawie naszego centrum pomocy. Jeśli nie będę mieć pewności, przekażę rozmowę osobie z zespołu.",
+    "introUnnamed": "Dzień dobry! Jestem asystentem AI. Odpowiadam na pytania na podstawie naszego centrum pomocy. Jeśli nie będę mieć pewności, przekażę rozmowę osobie z zespołu.",
+    "handoff": "Oczywiście, przekazuję rozmowę osobie z zespołu.",
+    "handoffForAnswer": "Aby odpowiedź była dokładniejsza, przekazuję rozmowę osobie z zespołu.",
+    "handoffLimit": "Przekazuję rozmowę naszemu zespołowi, który pomoże dalej.",
+    "offlineContact": "Nikogo z naszego zespołu nie ma teraz online. Zostaw wiadomość i dane kontaktowe, a się odezwiemy.",
+    "offlineNoContact": "Nikogo z naszego zespołu nie ma teraz online. Wiadomość zostanie zapisana, a odpowiedź pojawi się tutaj, na tym czacie.",
+    "assistFirst": "Oczywiście. Napisz, czego dotyczy sprawa, a może rozwiążemy ją od razu tutaj. Jeśli nie, przekażę ją osobie z zespołu.",
+    "noConfirmed": "Nie udało mi się znaleźć potwierdzonej odpowiedzi na to pytanie. Możesz napisać, że chcesz porozmawiać z człowiekiem, a zespół pomoże.",
+    "pricing": "Ceny są na naszej stronie z cennikiem. Można też zapytać nasz zespół.",
+    "offTopic": "W tej sprawie nie mogę tu pomóc. Odpowiadam tylko na pytania o produkty i usługi tej firmy i chętnie pomogę, jeśli masz takie pytanie.",
+    "pageNotIndexed": "Nie potrafię jeszcze odczytać tej strony, więc nie mogę nic o niej powiedzieć. Możesz napisać, że chcesz porozmawiać z człowiekiem, a zespół pomoże.",
+    "pageNoUrl": "Nie mam adresu strony, na której jesteś. Wyślij link do strony albo otwórz czat na tej stronie.",
+    "actionNotDone": "Nie mogę zrobić tego samodzielnie. Możesz napisać, że chcesz porozmawiać z człowiekiem, a zespół pomoże."
+  },
+  "mail": {
+    "subject": "Jest odpowiedź na Twoją wiadomość na {site}",
+    "heading": "Jest odpowiedź na Twoją wiadomość",
+    "body": "{workspace}: jest odpowiedź na wiadomość wysłaną na {site}.",
+    "action": "Przeczytaj odpowiedź na stronie",
+    "note": "Aby przeczytać odpowiedź, otwórz stronę na tym samym urządzeniu i w tej samej przeglądarce, z których wysłano wiadomość. Odpowiedź jest w oknie czatu na stronie.",
+    "why": "Otrzymujesz tę wiadomość, ponieważ ten adres podano na czacie na {site}.",
+    "stop": "Nie wysyłaj więcej takich e-maili",
+    "pageTitle": "E-maile o odpowiedziach",
+    "pageQuestion": "Nie wysyłać więcej e-maili o tym, że ta strona odpowiedziała na Twoją wiadomość?",
+    "pageDone": "Gotowe. Ta strona nie będzie już wysyłać na ten adres e-maili o odpowiedziach.",
+    "pageInvalid": "Ten link wygasł lub jest nieprawidłowy.",
+    "pageFailed": "Nie udało się. Spróbuj ponownie później."
   }
 }

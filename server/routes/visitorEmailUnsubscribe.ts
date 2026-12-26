@@ -11,7 +11,9 @@
 import { Router, type Request, type Response } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import type { ServerConfig } from '../config.js';
-import { VISITOR_UNSUBSCRIBE_COPY, readVisitorOptOut, recordVisitorOptOut } from '../services/visitorReplyEmail.js';
+import { readVisitorOptOut, recordVisitorOptOut } from '../services/visitorReplyEmail.js';
+import { visitorMailWords } from '../services/visitorMailLanguage.js';
+import { VISITOR_MAIL_WORDS } from '../../shared/visitorMailWords.js';
 import { sendUnsubscribePage, unsubscribePage } from './notificationEmailUnsubscribe.js';
 import { getPlatformAllowedLocales } from '../services/platformRegion.js';
 
@@ -32,22 +34,22 @@ function serverConfigOf(req: Request): ServerConfig {
 async function invalid(config: ServerConfig, res: Response): Promise<void> {
   const first = (await getPlatformAllowedLocales(config).catch(() => ['en']))[0];
   const locale = first === 'fa' || first === 'tr' ? first : 'en';
-  const copy = VISITOR_UNSUBSCRIBE_COPY[locale];
-  sendUnsubscribePage(res, 400, unsubscribePage(locale, copy.invalid, null, copy.title));
+  const copy = VISITOR_MAIL_WORDS[locale];
+  sendUnsubscribePage(res, 400, unsubscribePage(locale, copy.pageInvalid, null, copy.pageTitle));
 }
 
 visitorEmailUnsubscribeRouter.get('/:token', async (req, res) => {
   const claim = readVisitorOptOut(req.params.token);
   if (!claim) return invalid(serverConfigOf(req), res);
-  const copy = VISITOR_UNSUBSCRIBE_COPY[claim.locale];
-  sendUnsubscribePage(res, 200, unsubscribePage(claim.locale, copy.question, { kind: 'form', label: copy.stop }, copy.title));
+  const copy = visitorMailWords(claim.locale) ?? VISITOR_MAIL_WORDS.en;
+  sendUnsubscribePage(res, 200, unsubscribePage(claim.locale, copy.pageQuestion, { kind: 'form', label: copy.stop }, copy.pageTitle));
 });
 
 visitorEmailUnsubscribeRouter.post('/:token', async (req, res) => {
   const config = serverConfigOf(req);
   const claim = readVisitorOptOut(req.params.token);
   if (!claim) return invalid(config, res);
-  const copy = VISITOR_UNSUBSCRIBE_COPY[claim.locale];
+  const copy = visitorMailWords(claim.locale) ?? VISITOR_MAIL_WORDS.en;
   const saved = await recordVisitorOptOut(config, claim).catch(() => false);
-  sendUnsubscribePage(res, saved ? 200 : 503, unsubscribePage(claim.locale, saved ? copy.done : copy.failed, null, copy.title));
+  sendUnsubscribePage(res, saved ? 200 : 503, unsubscribePage(claim.locale, saved ? copy.pageDone : copy.pageFailed, null, copy.pageTitle));
 });

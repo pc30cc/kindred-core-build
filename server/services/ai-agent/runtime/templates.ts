@@ -1,8 +1,13 @@
 /**
  * AI Agent — C2 localized templates for runtime actions.
- * Languages: fa, tr, en (fallback en). None of them says how soon the team
+ * The texts are shared/aiFixedLines.ts and the visitor packs. None of them says how soon the team
  * answers (guard: src/test/widget/noUnmeasuredPromise.test.ts).
  */
+import type { AiFixedLineKey } from '../../../../shared/aiFixedLines.js';
+import type { ServerConfig } from '../../../config.js';
+import { aiFixedLine, everyAiFixedLine } from '../fixedLines.js';
+import { beyondRules, ownWords, publishedAiText, type OwnerAiSettings } from '../ownerText.js';
+
 export type TemplateKey =
   | 'greeting'
   | 'handoff'
@@ -11,45 +16,17 @@ export type TemplateKey =
   | 'trigger_fallback'
   | 'off_topic_decline';
 
-const T: Record<TemplateKey, Record<string, string>> = {
-  greeting: {
-    fa: 'سلام! چطور می‌توانم کمکتان کنم؟',
-    tr: 'Merhaba! Size nasıl yardımcı olabilirim?',
-    en: 'Hi! How can I help?',
-  },
-  handoff: {
-    fa: 'باشه — شما را به یک کارشناس انسانی وصل می‌کنم.',
-    tr: 'Tamam — sizi bir temsilciye bağlıyorum.',
-    en: "Sure — I'll connect you with a human agent.",
-  },
-  no_answer_handoff: {
-    fa: 'برای پاسخ دقیق‌تر، شما را به یک کارشناس وصل می‌کنم.',
-    tr: 'Daha doğru bir yanıt için sizi bir temsilciye bağlıyorum.',
-    en: "Let me connect you with a teammate for a more accurate answer.",
-  },
-  pricing_safe_guidance: {
-    fa: 'برای اطلاع از قیمت‌ها لطفاً به صفحه قیمت‌گذاری مراجعه کنید یا با کارشناس ما در تماس باشید.',
-    tr: 'Fiyatlar için lütfen fiyatlandırma sayfamıza bakın veya bir temsilciyle iletişime geçin.',
-    en: 'For pricing details please check our pricing page or talk to a teammate.',
-  },
-  trigger_fallback: {
-    fa: 'سلام، چطور می‌توانم کمک کنم؟',
-    tr: 'Merhaba, nasıl yardımcı olabilirim?',
-    en: 'Hi — how can I help?',
-  },
-  off_topic_decline: {
-    fa: 'این موضوع خارج از حوزه‌ایه که می‌تونم دربارش کمک کنم. من فقط برای پاسخ به سوالات مرتبط با محصولات و خدمات این کسب‌وکار اینجام — اگه سوالی در همین زمینه دارید خوشحال می‌شم کمک کنم.',
-    tr: 'Bu konu yardımcı olabileceğim alanın dışında. Yalnızca bu işletmenin ürün ve hizmetleriyle ilgili sorularınıza yardımcı olabilirim — bu konuda bir sorunuz varsa memnuniyetle yardımcı olurum.',
-    en: "That's outside what I can help with here. I'm only able to help with questions about this business's products and services — happy to help if you have one of those.",
-  },
+const LINE: Record<TemplateKey, AiFixedLineKey> = {
+  greeting: 'greeting',
+  handoff: 'handoff',
+  no_answer_handoff: 'handoffForAnswer',
+  pricing_safe_guidance: 'pricing',
+  trigger_fallback: 'triggerGreeting',
+  off_topic_decline: 'offTopic',
 };
 
 export function pickTemplate(key: TemplateKey, locale: string | undefined): string {
-  const l = (locale || 'en').toLowerCase();
-  const map = T[key];
-  if (l.startsWith('fa')) return map.fa;
-  if (l.startsWith('tr')) return map.tr;
-  return map.en;
+  return aiFixedLine(LINE[key], locale);
 }
 
 /**
@@ -59,13 +36,15 @@ export function pickTemplate(key: TemplateKey, locale: string | undefined): stri
  * template when nothing has been configured for this locale. Never another
  * language's text (the owner's English for a Persian visitor): the
  * built-in line is in theirs. Only a language the built-in lines lack
- * takes the owner's English first.
+ * takes the owner's English first. A visitor language beyond English,
+ * Persian and Turkish has a built-in line of its own (fixedLines.ts).
  */
 export function pickHandoffAckMessage(
   settings: { handoff_message_localized?: Record<string, string> | null } | null | undefined,
   locale: string | undefined,
 ): string {
   const own = settings?.handoff_message_localized || {};
+  if (beyondRules(locale)) return ownWords(own, locale as string) ?? pickTemplate('handoff', locale);
   const l = (locale || 'en').toLowerCase();
   const base = l.split('-')[0];
   const candidates = base === 'fa' || base === 'tr' || base === 'en' ? [l, base] : [l, base, 'en'];
@@ -76,41 +55,37 @@ export function pickHandoffAckMessage(
   return pickTemplate('handoff', locale);
 }
 
+/** The same, the built-in line only after the translation the owner published. */
+export async function handoffAckMessage(
+  config: ServerConfig,
+  settings: OwnerAiSettings,
+  locale: string | undefined,
+): Promise<string> {
+  const line = pickHandoffAckMessage(settings, locale);
+  if (line !== pickTemplate('handoff', locale)) return line;
+  return await publishedAiText(config, settings, 'handoff', locale || 'en') ?? line;
+}
+
 /**
  * Handoff acknowledgement when the human team is offline. Never promises a
  * callback/follow-up contact the workspace has no way to make — the copy
  * only says "we'll reach out" when the workspace actually collects email
  * or phone in pre-chat; otherwise it points the visitor back to this chat.
  */
-const HANDOFF_OFFLINE_WITH_CONTACT: Record<string, string> = {
-  fa: 'در حال حاضر همکاران ما آنلاین نیستند. لطفاً پیام و اطلاعات تماس خود را بگذارید تا با شما در ارتباط باشیم.',
-  tr: 'Şu anda ekibimiz çevrimdışı. Lütfen mesajınızı ve iletişim bilgilerinizi bırakın; sizinle iletişime geçeceğiz.',
-  en: "Our team isn't online right now. Please leave your message and contact details and we'll get back to you.",
-};
-const HANDOFF_OFFLINE_NO_CONTACT: Record<string, string> = {
-  fa: 'در حال حاضر همکاران ما آنلاین نیستند. پیام شما ثبت می‌شود و می‌توانید پاسخ را در همین گفتگو دریافت کنید.',
-  tr: 'Şu anda ekibimiz çevrimdışı. Mesajınız kaydedilecek ve yanıtı bu sohbetten alabilirsiniz.',
-  en: "Our team isn't online right now. Your message will be saved and you can get the reply right here in this chat.",
-};
-
 export function pickHandoffOfflineMessage(
   locale: string | undefined,
   hasContactCapability: boolean,
 ): string {
-  const l = (locale || 'en').toLowerCase();
-  const map = hasContactCapability ? HANDOFF_OFFLINE_WITH_CONTACT : HANDOFF_OFFLINE_NO_CONTACT;
-  if (l.startsWith('fa')) return map.fa;
-  if (l.startsWith('tr')) return map.tr;
-  return map.en;
+  return aiFixedLine(hasContactCapability ? 'offlineContact' : 'offlineNoContact', locale);
 }
 
-const HANDOFF_OFFLINE_TEXTS: ReadonlySet<string> = new Set(
-  [HANDOFF_OFFLINE_WITH_CONTACT, HANDOFF_OFFLINE_NO_CONTACT].flatMap((texts) => Object.values(texts)),
-);
+/** Read on the first message, not with the module: it opens every language's pack. */
+let offlineTexts: ReadonlySet<string> | undefined;
 
 /** Whether a message is one of those: it tells the visitor that nobody of the team is online. */
 export function isHandoffOfflineMessage(body: string): boolean {
-  return HANDOFF_OFFLINE_TEXTS.has(body.trim());
+  offlineTexts ??= new Set([...everyAiFixedLine('offlineContact'), ...everyAiFixedLine('offlineNoContact')]);
+  return offlineTexts.has(body.trim());
 }
 
 /**

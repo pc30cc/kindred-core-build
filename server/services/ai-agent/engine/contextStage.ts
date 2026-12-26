@@ -13,6 +13,7 @@
  * operator availability, and the Phase 2 Persian-language detection fix
  * (delegated to decideResponseLanguage).
  */
+import type { MultilingualTurn } from '../answerLanguages.js';
 import type { ServerConfig } from '../../../config.js';
 import { getServiceClient } from '../../../supabase.js';
 import { getConversationState } from '../conversationState.js';
@@ -33,7 +34,11 @@ import {
 } from '../workingMemory.js';
 import type { MaybeRunInput } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
-import { resolveHumanRequestSignal, NO_HUMAN_REQUEST, type HumanRequestSignal } from '../humanRequest.js';
+import type { UnderstoodTurn } from './understandingStep.js';
+import { detectPageIntent } from './helpers.js';
+import { textForRules } from '../messageLanguage.js';
+import { RULED_LANGUAGES } from '../../../../shared/answerLanguage.js';
+import { resolveHumanRequestInAnyLanguage, resolveHumanRequestSignal, NO_HUMAN_REQUEST, type HumanRequestSignal } from '../humanRequest.js';
 
 /** The turn's workflow observability; the automation stage appends to it. */
 export interface WorkflowMeta {
@@ -72,6 +77,8 @@ export interface ContextStageResult {
   workspaceName: string | null;
   inputLanguage: string;
   languageMeta: Record<string, unknown>;
+  /** Null: the AI answers in today's languages (docs/visitor-widget/P2E.md). */
+  multilingual: MultilingualTurn | null;
   detectedTopicsMeta: DetectedTopicsMeta;
   topTopicSlug: string | null;
   /**
@@ -111,7 +118,7 @@ export async function runContextStage(
 ): Promise<ContextStageResult> {
   const { workspaceId, conversationId } = input;
   const question = (input.question || '').trim();
-  const { settings, runtimeCfg, decisionTimeline, pageContext, isPageIntent } = pre;
+  const { settings, runtimeCfg, decisionTimeline, pageContext } = pre;
 
   // Resolve locale (explicit > workspace > 'en')
   const sb = getServiceClient(config);
@@ -146,6 +153,19 @@ export async function runContextStage(
     allowedLocales: allowList,
   });
   let langDecision = decideLanguage(input.shownLocale || null);
+  // A workspace whose AI answers in more than these (off by default, and then
+  // the turn is as it ever was): what the message says and the language it is
+  // answered in are found together (understandingStep.ts).
+  let understood: UnderstoodTurn | null = null;
+  if (settings.multilingual_answers === true) {
+    const { resolveAnswerLanguages } = await import('../answerLanguages.js');
+    const answers = await resolveAnswerLanguages(config, workspaceId, settings, allowList);
+    if (answers.effective) {
+      const { understandTurn } = await import('./understandingStep.js');
+      understood = await understandTurn(config, input, pre, { question, languages: answers.languages, today: allowList, workspaceLocale });
+    }
+  }
+  const answered = understood?.answer ?? null;
   // instructions.reply_language 'workspace_default': the workspace's default
   // language when it is an allowed one, whatever the visitor wrote in or the
   // channel reported; otherwise (and in 'visitor', the default) the chain
@@ -155,7 +175,7 @@ export async function runContextStage(
   // A message that does not say its language goes on in the visitor's earlier
   // one, else in the one their widget shows.
   let earlierLocale: string | null = null;
-  if (!saysLanguage(langDecision) && !pinnedLocale && !input.locale && allowList.length > 1) {
+  if (!answered && !saysLanguage(langDecision) && !pinnedLocale && !input.locale && allowList.length > 1) {
     earlierLocale = await earlierVisitorLocale(config, conversationId, allowList);
     if (!earlierLocale && !input.shownLocale) {
       langDecision = decideLanguage(await conversationShownLocale(config, workspaceId, conversationId, allowList));
@@ -173,16 +193,29 @@ export async function runContextStage(
         ? wsNorm
         : allowList[0];
   }
+  if (answered) locale = answered.language;
+  const multilingual: MultilingualTurn | null = understood
+    ? { ...understood.turn, beyondRules: !RULED_LANGUAGES.includes(locale) }
+    : null;
+  // Its English, for the rules that know a few languages; null: they read it as it is.
+  const rulesRead = textForRules(question, multilingual);
+  const readable = rulesRead === question ? null : rulesRead;
 
-  const { inputLanguage } = langDecision;
+  const inputLanguage: string = understood?.written ?? langDecision.inputLanguage;
   const languageMeta = {
     input_language: inputLanguage,
     response_language: locale,
     widget_locale: widgetLocale || null,
     reply_language: replyLanguage,
-    language_decision_source: pinnedLocale ? 'workspace_default' : earlierLocale ? 'earlier_message' : langDecision.source,
+    language_decision_source: answered ? answered.source : pinnedLocale ? 'workspace_default' : earlierLocale ? 'earlier_message' : langDecision.source,
     detection_confidence: langDecision.detectionConfidence,
     mixed_language_detected: langDecision.mixedLanguageDetected,
+    // How the message was read; what it was read as is not kept.
+    ...(understood ? {
+      understood_by: understood.turn.understanding.source,
+      detected: understood.written,
+      search_languages: Object.keys(understood.turn.understanding.search),
+    } : {}),
   };
 
   // Pass C1 — deterministic topic detection from configured ai_agent_topics.
@@ -192,7 +225,7 @@ export async function runContextStage(
   let humanRequestFromTopics = false;
   if (runtimeCfg && runtimeCfg.topics.length) {
     try {
-      const det = detectTopics(question, runtimeCfg.topics, allowList);
+      const det = detectTopics(question, runtimeCfg.topics, allowList, readable);
       const top = det.detectedTopics[0] || null;
       topTopicSlug = topicEvidence(det.detectedTopics)[0]?.slug || null;
       topTopicAction = top?.action || null;
@@ -267,6 +300,9 @@ export async function runContextStage(
     page_context: pageContextMetaRef,
   } as Record<string, unknown>);
   // E2C — populated after retrieval. Captured by closure above.
+  // The page question is asked in preflight, before the message was read.
+  if (readable && detectPageIntent(readable)) pre.isPageIntent = true;
+  const { isPageIntent } = pre;
   const pageContextMetaRef: PageContextMeta | null = pageContext ? {
     source: 'widget',
     current_page_url: pageContext.currentPageUrl || null,
@@ -282,8 +318,8 @@ export async function runContextStage(
   // are best-effort reads: each degrades to an empty value on failure and can
   // never break the existing auto-reply flow.
   const [state, availability, operatorGuidance, storedMemory, previousAssistantText] = await Promise.all([
-    getConversationState(config, workspaceId, conversationId, settings),
-    getOperatorAvailability(config, workspaceId, locale),
+    understood?.state ?? getConversationState(config, workspaceId, conversationId, settings),
+    understood?.availability ?? getOperatorAvailability(config, workspaceId, locale),
     loadActiveGuidance(config, workspaceId, conversationId),
     loadWorkingMemory(config, workspaceId, conversationId),
     loadPreviousAssistantText(sb, conversationId),
@@ -293,6 +329,7 @@ export async function runContextStage(
   // "I tried that, it didn't work" into memory with ZERO provider calls.
   const memoryTurnPatch = deriveTurnPatch({
     visitorText: question,
+    readable,
     previousAssistantText,
     memory: storedMemory,
   });
@@ -306,20 +343,23 @@ export async function runContextStage(
 
   // Canonical explicit human-request resolution. Topic evidence is passed in
   // as SUPPORTING context only — it can never flip `explicit` on its own.
+  const asked = {
+    text: question,
+    configuredKeywords: settings.handoff_keywords || [],
+    topicHumanRequest: humanRequestFromTopics,
+  };
   const humanRequest: HumanRequestSignal = settings.handoff_on_human_request === false
     ? { ...NO_HUMAN_REQUEST, supporting: { topicHumanRequest: humanRequestFromTopics, genericKeywordMention: null } }
-    : resolveHumanRequestSignal({
-        text: question,
-        configuredKeywords: settings.handoff_keywords || [],
-        topicHumanRequest: humanRequestFromTopics,
-      });
+    : multilingual
+      ? resolveHumanRequestInAnyLanguage({ ...asked, understood: multilingual.understanding })
+      : resolveHumanRequestSignal(asked);
   if (humanRequest.explicit) decisionTimeline.push(`human_request_explicit:${humanRequest.reason}`);
   else if (humanRequest.supporting.topicHumanRequest) decisionTimeline.push('human_request_topic_support_only');
 
   return {
     sb, locale, workspaceName, inputLanguage, languageMeta, detectedTopicsMeta, topTopicSlug, topTopicAction,
     humanRequestFromTopics, humanRequest, guidanceMeta, routingMeta, triggerMeta, workflowMeta,
-    toolMeta, pageContextMetaRef, state, availability,
+    toolMeta, pageContextMetaRef, state, availability, multilingual,
     operatorGuidance, memory, memoryTurnPatch, memoryBlock, memoryMetaBundle,
     previousAssistantText,
   };

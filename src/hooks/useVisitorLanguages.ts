@@ -59,15 +59,17 @@ export interface AdminVisitorLanguages {
   preview?: string[];
   fallback: string | null;
   languages: AdminVisitorLanguage[];
-  /** What widgets speak while the list is empty, and what the AI and the e-mails always do. */
+  /** What widgets speak while the list is empty, and what the AI and the e-mails do unless turned on for more. */
   regionLanguages: string[];
   updatedAt: string | null;
+  /** The reply e-mail in the visitor's language; `ready` is false before migration 449e. Absent on an older backend. */
+  mail?: { ready: boolean; enabled: boolean };
 }
 
 export const ADMIN_VISITOR_LANGUAGES_QUERY_KEY = ['admin', 'visitor-languages'] as const;
 
-async function adminFetch(init?: RequestInit): Promise<AdminVisitorLanguages> {
-  const res = await fetch(`${API_BASE}/api/admin/visitor-languages`, {
+async function adminFetch<T = AdminVisitorLanguages>(init?: RequestInit, path = ''): Promise<T> {
+  const res = await fetch(`${API_BASE}/api/admin/visitor-languages${path}`, {
     credentials: 'include',
     ...init,
     headers: { 'Content-Type': 'application/json' },
@@ -78,7 +80,7 @@ async function adminFetch(init?: RequestInit): Promise<AdminVisitorLanguages> {
       typeof body.error === 'string' ? body.error : `HTTP ${res.status}`, res.status, typeof body.id === 'string' ? body.id : null,
     );
   }
-  return body as unknown as AdminVisitorLanguages;
+  return body as unknown as T;
 }
 
 export function useAdminVisitorLanguages() {
@@ -94,6 +96,17 @@ export function useSaveAdminVisitorLanguages() {
       // The call center's language lists read the same languages.
       void qc.invalidateQueries({ queryKey: ['call-center'] });
       void qc.invalidateQueries({ queryKey: ['widget-settings'] });
+    },
+  });
+}
+
+/** The switch "Mail visitors in their widget's language", saved apart from the list. */
+export function useSaveAdminVisitorMail() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) => adminFetch<Pick<AdminVisitorLanguages, 'mail'>>({ method: 'PUT', body: JSON.stringify({ enabled }) }, '/mail'),
+    onSuccess: ({ mail }) => {
+      qc.setQueryData<AdminVisitorLanguages>(ADMIN_VISITOR_LANGUAGES_QUERY_KEY, (before) => before && { ...before, mail });
     },
   });
 }
@@ -120,6 +133,9 @@ export function useWorkspaceVisitorLanguages(workspaceId: string | undefined): W
 
 /** A language's own name ("Deutsch"); the id for one the registry does not have. */
 export const visitorLanguageName = (id: string): string => visitorLanguage(id)?.name ?? id;
+
+/** Their own names in a sentence of the panel, each in one piece whatever way it is read ("Deutsch · العربية."). */
+export const visitorLanguageNames = (ids: readonly string[]): string => ids.map((id) => `\u2068${visitorLanguageName(id)}\u2069`).join(' · ');
 
 /** A language's name in the dashboard's language ("آلمانی"), else in English. */
 export function visitorLanguageLabel(id: string, locale: string): string {

@@ -670,5 +670,37 @@
     "no_operator_now": "Nenhum atendente disponível no momento",
     "copied": "Copiado",
     "powered_by": "Desenvolvido por {brand}"
+  },
+  "ai": {
+    "greeting": "Olá! Como posso ajudar?",
+    "triggerGreeting": "Olá, como posso ajudar?",
+    "introNamed": "Olá! Sou {name}, um assistente de IA. Posso responder perguntas com as informações da nossa central de ajuda. Se eu não tiver certeza de algo, encaminho você para uma pessoa da equipe.",
+    "introUnnamed": "Olá! Sou um assistente de IA. Posso responder perguntas com as informações da nossa central de ajuda. Se eu não tiver certeza de algo, encaminho você para uma pessoa da equipe.",
+    "handoff": "Claro, vou encaminhar você para uma pessoa da equipe.",
+    "handoffForAnswer": "Para uma resposta mais precisa, vou encaminhar você para uma pessoa da equipe.",
+    "handoffLimit": "Vou encaminhar você para a nossa equipe, que pode continuar o atendimento.",
+    "offlineContact": "Nossa equipe não está online no momento. Deixe sua mensagem e seus dados de contato e entraremos em contato.",
+    "offlineNoContact": "Nossa equipe não está online no momento. Sua mensagem ficará salva e você receberá a resposta aqui mesmo, neste chat.",
+    "assistFirst": "Claro. Se você me contar do que se trata, talvez possamos resolver aqui mesmo. Se não der, encaminho para uma pessoa da equipe.",
+    "noConfirmed": "Não encontrei uma resposta confirmada para isso. Se quiser, peça para falar com uma pessoa e a equipe vai ajudar.",
+    "pricing": "Para saber os preços, consulte nossa página de preços ou fale com a equipe.",
+    "offTopic": "Nesse assunto não consigo ajudar por aqui. Só respondo perguntas sobre os produtos e serviços desta empresa e terei prazer em ajudar se você tiver alguma.",
+    "pageNotIndexed": "Ainda não consigo ler esta página, por isso não posso dizer nada sobre ela. Se quiser, peça para falar com uma pessoa e a equipe vai ajudar.",
+    "pageNoUrl": "Não tenho o endereço da página em que você está. Envie o link da página ou abra o chat nessa página.",
+    "actionNotDone": "Isso eu não consigo fazer. Se quiser, peça para falar com uma pessoa e a equipe vai ajudar."
+  },
+  "mail": {
+    "subject": "Sua mensagem em {site} foi respondida",
+    "heading": "Sua mensagem foi respondida",
+    "body": "{workspace} respondeu à mensagem que você enviou em {site}.",
+    "action": "Ler a resposta no site",
+    "note": "Para ler a resposta, abra o site no mesmo dispositivo e navegador em que você escreveu. A resposta está na janela de chat do site.",
+    "why": "Você recebeu este e-mail porque este endereço foi informado no chat de {site}.",
+    "stop": "Parar de receber estes e-mails",
+    "pageTitle": "E-mails de resposta",
+    "pageQuestion": "Parar de receber e-mails quando este site responder à sua mensagem?",
+    "pageDone": "Pronto. Este site não enviará mais e-mails sobre respostas para este endereço.",
+    "pageInvalid": "Este link expirou ou não é válido.",
+    "pageFailed": "Não funcionou. Tente de novo mais tarde."
   }
 }

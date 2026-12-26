@@ -38,7 +38,7 @@ if (command === 'check') {
     for (const [key, en] of Object.entries(reference[section].en)) {
       const { fa, tr } = reference[section];
       const at = `${section}.${key}`;
-      console.log([at, JSON.stringify(en), JSON.stringify(fa[key] ?? ''), JSON.stringify(tr[key] ?? ''), `max ${maxTextWidth(en, [fa[key], tr[key]])}`, COUNTED[at] ? `counts {${COUNTED[at]}}` : ''].join('\t'));
+      console.log([at, JSON.stringify(en), JSON.stringify(fa[key] ?? ''), JSON.stringify(tr[key] ?? ''), `max ${maxTextWidth(en, [fa[key], tr[key]], section)}`, COUNTED[at] ? `counts {${COUNTED[at]}}` : ''].join('\t'));
     }
   }
 } else {

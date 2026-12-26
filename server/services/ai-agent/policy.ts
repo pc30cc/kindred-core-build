@@ -71,6 +71,12 @@ export interface PostValidateContext {
   groundingMode?: 'grounded' | 'partial' | 'unverified';
   /** Owner asked for escalation whenever verified knowledge is missing. */
   escalateOnUncertainty?: boolean;
+  /**
+   * The model's own word that it had no confirmed answer
+   * (aiControl.ts noConfirmedAnswer), for a reply in a language the patterns
+   * above cannot read.
+   */
+  noConfirmedAnswer?: boolean;
 }
 
 export function postValidateAnswer(
@@ -82,7 +88,7 @@ export function postValidateAnswer(
 
   // The patterns allow blanks in several places: each run of them is one here.
   const wording = text.replace(/\s+/g, ' ');
-  const unsure = UNSURE_PATTERNS.some((re) => re.test(wording));
+  const unsure = ctx.noConfirmedAnswer === true || UNSURE_PATTERNS.some((re) => re.test(wording));
   if (!unsure) return { ok: true };
 
   // Ungrounded turn: saying so is honest and allowed, unless the workspace

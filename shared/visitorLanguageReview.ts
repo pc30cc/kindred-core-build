@@ -24,7 +24,7 @@ import type { PackCheck, PackProblem } from './visitorLanguagePack.js';
 export const LANGUAGE_WORD_CHECKS = ['missing', 'untranslated', 'placeholders', 'plurals', 'direction', 'width', 'form'] as const satisfies readonly PackCheck[];
 
 export interface LanguageWordsReview {
-  /** How many words the widgets have in this language. */
+  /** How many texts its pack has: the widgets', the AI's fixed lines and the reply e-mail. */
   total: number;
   /** Of them the same as English, each with its reason in the pack. */
   sameAsEnglish: number;
@@ -45,7 +45,7 @@ export interface LanguageFitReview {
 }
 
 export interface VisitorLanguageReview {
-  /** Of the language's words. */
+  /** Of the language's words in the two widgets (the AI's lines and the e-mail are in neither, so they never undo a measured layout). */
   print: string;
   words: LanguageWordsReview;
   fit: LanguageFitReview | null;

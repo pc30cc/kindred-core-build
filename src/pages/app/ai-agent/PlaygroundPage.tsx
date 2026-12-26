@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Beaker, Loader2, AlertTriangle, Bot, ArrowRight, Microscope } from 'lucide-react';
+import { languageLabel } from '@/components/inbox/translation/words';
 import { aiModelChoiceApi, modelChoiceQueryKey, modelOptionValue, parseModelOptionValue } from '@/lib/aiModelChoiceApi';
 
 type Translate = ReturnType<typeof useTranslation>['t'];
@@ -284,6 +285,11 @@ export default function PlaygroundPage() {
                         </div>
                       )}
                     </div>
+                    {result.understanding?.language && (
+                      <p className="text-xs text-muted-foreground" data-playground-understood={result.understanding.language}>
+                        {t('aiAgent.playground.understoodAs', { language: languageLabel(result.understanding.language, uiLocale) })}
+                      </p>
+                    )}
                     {result.retrievedArticles.length > 0 && (
                       <div>
                         <p className="text-xs font-medium text-muted-foreground mb-2">{t('aiAgent.playground.result.sources')}</p>

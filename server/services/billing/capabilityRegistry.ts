@@ -150,6 +150,12 @@ export const CAPABILITY_REGISTRY: CapabilityDefinition[] = [
   // turn it on for a conversation (shared/messageTranslation.ts); it spends
   // the workspace's ordinary AI credit. Plan-only.
   { key: 'ai_message_translation', type: 'feature', label: 'AI Message Translation', group: 'ai',      description: 'Operators read visitors\' messages and answer them in their own language: website conversations are translated both ways, once an operator turns it on in a conversation. Uses the workspace\'s AI credit. Bounded by the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 60 },
+  // The AI answers in the visitor languages the Super Admin has Published
+  // (docs/visitor-widget/P2E.md). Off by default, so off on every plan until
+  // the Super Admin turns it on in one (no migration names it); the workspace
+  // then turns it on for itself (shared/aiAnswerLanguages.ts). It spends the
+  // workspace's ordinary AI credit. Plan-only.
+  { key: 'ai_multilingual_answers', type: 'feature', label: 'AI Answers in Every Visitor Language', group: 'ai', description: 'The AI agent understands and answers website visitors in the languages the platform has published for visitors, from articles written in any language, once the workspace turns it on. A message in such a language takes one more short AI call. Uses the workspace\'s AI credit. Bounded by the AI Assistant module.', defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 65 },
   { key: 'priority_support',      type: 'feature', label: 'Priority Support',       group: 'support',  defaultValue: false, planConfigurable: true, workspaceOverridable: false, userVisible: true, sortOrder: 10 },
   // RESERVED: there is no single sign-on; nothing reads the key.
   { key: 'sso',                   type: 'feature', label: 'SSO / SAML',             group: 'security', description: 'Reserved: there is no single sign-on yet, so this grants nothing. Kept because existing plans may set it.', defaultValue: false, planConfigurable: false, workspaceOverridable: false, userVisible: false, sortOrder: 10 },

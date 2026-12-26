@@ -64,6 +64,7 @@ const EN_LABELS: Record<string, string> = {
   ai_advanced_tools: 'AI Advanced Tools',
   ai_model_choice: 'Choose the AI model',
   ai_message_translation: 'AI Message Translation',
+  ai_multilingual_answers: 'AI Answers in Every Visitor Language',
   priority_support: 'Priority Support',
   sso: 'SSO / SAML',
   audit_logs: 'Audit Logs',
@@ -241,6 +242,10 @@ const FA: Record<string, CapabilityText> = {
   ai_model_choice: {
     label: 'انتخاب مدل هوش مصنوعی',
     description: 'مالک و مدیران فضای کاری مدلی را که پاسخ می‌دهد از میان مدل‌هایی که پلتفرم برای فضاهای کاری فعال کرده انتخاب می‌کنند؛ اگر آن مدل پاسخ ندهد، پلتفرم خودکار به مدل بعدی می‌رود. در چارچوب ماژول «دستیار هوش مصنوعی».',
+  },
+  ai_multilingual_answers: {
+    label: 'پاسخ هوش مصنوعی به زبان بازدیدکننده',
+    description: 'دستیار هوش مصنوعی پرسش بازدیدکننده را به هر زبانی که پلتفرم برای بازدیدکنندگان منتشر کرده می‌فهمد و به همان زبان جواب می‌دهد، حتی وقتی مقاله به زبان دیگری است؛ پس از آنکه فضای کاری آن را روشن کند. پیام به چنین زبانی یک درخواست کوتاه بیشتر به هوش مصنوعی دارد. از اعتبار هوش مصنوعی فضای کاری کم می‌شود. وابسته به ماژول «دستیار هوش مصنوعی» است.',
   },
   ai_message_translation: {
     label: 'ترجمهٔ گفتگو با هوش مصنوعی',
@@ -714,6 +719,10 @@ const TR: Record<string, CapabilityText> = {
   ai_model_choice: {
     label: 'Yapay Zekâ Modelini Seçme',
     description: 'Çalışma alanının sahibi ve yöneticileri, platformun çalışma alanlarına sunduğu modeller arasından yanıt veren yapay zekâ modelini seçer; model yanıt vermezse platform otomatik olarak bir sonrakine geçer. Yapay Zekâ Asistanı modülüyle sınırlıdır.',
+  },
+  ai_multilingual_answers: {
+    label: 'Her Ziyaretçi Dilinde YZ Yanıtı',
+    description: 'Yapay zekâ asistanı, platformun ziyaretçiler için yayımladığı dillerdeki soruları anlar ve makale başka bir dilde olsa bile aynı dilde yanıtlar; bunun için çalışma alanının özelliği açması gerekir. Böyle bir dildeki mesaj, yapay zekâya kısa bir istek daha gönderir. Çalışma alanının yapay zekâ kredisini kullanır. Yapay Zekâ Asistanı modülüyle sınırlıdır.',
   },
   ai_message_translation: {
     label: 'Yapay Zekâ ile Mesaj Çevirisi',

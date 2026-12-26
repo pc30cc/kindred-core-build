@@ -321,7 +321,7 @@ jobs:
           sudo chmod a+w /etc/hosts
 
       - name: Full-stack browser specs
-        run: npx playwright test e2e/adminVerification.spec.ts e2e/inboxHistoryPaging.spec.ts e2e/seoAudit.spec.ts e2e/widgetFirstImpression.spec.ts e2e/widgetLanguagesFullStack.spec.ts e2e/messageTranslationFullStack.spec.ts e2e/contentTranslationFullStack.spec.ts
+        run: npx playwright test e2e/adminVerification.spec.ts e2e/inboxHistoryPaging.spec.ts e2e/seoAudit.spec.ts e2e/widgetFirstImpression.spec.ts e2e/widgetLanguagesFullStack.spec.ts e2e/messageTranslationFullStack.spec.ts e2e/contentTranslationFullStack.spec.ts e2e/multilingualAnswersFullStack.spec.ts
 
   # pgvector/pgvector:pg16 is PostgreSQL 16 with pgvector: the database-only
   # acceptance suite (postgresOnlyAcceptance.pg.test.ts) retrieves AI knowledge

@@ -79,6 +79,8 @@ const NO_PROMISE: Record<string, string> = {
   'call.asap': 'what the visitor asks for',
   'call.asap_option': 'what the visitor asks for',
   'call.error_callback_hint': '"as soon as possible": no time',
+  'ai.assistFirst': 'the assistant may settle it here, compared with waiting for a person',
+  'mail.pageFailed': 'when to try again',
 };
 
 /** Every word of a language, as `section.key` → text. */

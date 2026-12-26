@@ -13,6 +13,8 @@ import { getServiceClient } from '../../supabase.js';
 import type { AgentSettings } from './settings.js';
 import type { BuildSystemPromptOptions } from './prompt.js';
 import { detectInputLanguage } from './language.js';
+import type { MultilingualTurn } from './answerLanguages.js';
+import { textForRules } from './messageLanguage.js';
 import { visitorAllowList } from './replyLanguage.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
 import { loadAiAgentRuntimeConfig, type ExtendedInstructions, type GuidanceRule } from './runtimeConfig.js';
@@ -59,7 +61,7 @@ export interface PromptInputs {
 /** The same for a message outside a conversation. What cannot be read is left out, as in a visitor's turn. */
 export async function loadPromptInputs(
   config: ServerConfig,
-  input: { workspaceId: string; settings: AgentSettings; message: string; locale: string },
+  input: { workspaceId: string; settings: AgentSettings; message: string; locale: string; multilingual?: MultilingualTurn | null },
 ): Promise<PromptInputs> {
   const { workspaceId, settings, message, locale } = input;
   const readName = async () => {
@@ -73,12 +75,15 @@ export async function loadPromptInputs(
     getPlatformAllowedLocales(config),
   ]);
   const allowedLocales = visitorAllowList(settings.allowed_locales, platformLocales);
-  const topics = topicEvidence(detectTopics(message, runtime?.topics || [], allowedLocales).detectedTopics);
+  const topics = topicEvidence(detectTopics(textForRules(message, input.multilingual), runtime?.topics || [], allowedLocales).detectedTopics);
   return {
-    promptOptions: workspacePromptOptions({
-      settings, locale, name, pages, runtime, topicSlug: topics[0]?.slug || null,
-      inputLanguage: detectInputLanguage(message, { allowedLocales }),
-    }),
+    promptOptions: {
+      ...workspacePromptOptions({
+        settings, locale, name, pages, runtime, topicSlug: topics[0]?.slug || null,
+        inputLanguage: input.multilingual?.understanding.language ?? detectInputLanguage(message, { allowedLocales }),
+      }),
+      ...(input.multilingual ? { multilingual: true } : {}),
+    },
     topicMatched: topics.length > 0,
   };
 }

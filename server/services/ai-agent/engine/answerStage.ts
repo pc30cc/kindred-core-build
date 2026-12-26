@@ -40,8 +40,9 @@ import {
   applySafeRoutingSideEffects,
   pickPageNoUrl,
   pickPageNotIndexed,
-  ownerFallbackMessage,
+  ownerFallbackLine,
 } from './helpers.js';
+import { textForRules } from '../messageLanguage.js';
 import type { MaybeRunInput, MaybeRunResult } from './types.js';
 import type { PreflightResult } from './preflightStage.js';
 import type { ContextStageResult } from './contextStage.js';
@@ -245,9 +246,11 @@ export async function runAnswerStage(
   const strategySettings = decisionStage.assistFirstActive
     ? { ...settings, handoff_on_human_request: false }
     : settings;
+  // The rules' word lists are English, Persian and Turkish.
+  const readable = textForRules(question, ctxStage.multilingual);
   const strategy = decideStrategy({
     settings: strategySettings,
-    question,
+    question: readable,
     sources,
     clarificationAttemptCount,
     topics: built.topics,
@@ -258,7 +261,7 @@ export async function runAnswerStage(
     // business-specific (page context alone must not force strict-KB).
     businessSignalDetected: retrieval.businessSignalDetected,
     openSearch: retrieval.retrievalDecisionReason === 'open_question',
-    answeredBySettings: answersBusinessHoursFromSettings(availability, question),
+    answeredBySettings: answersBusinessHoursFromSettings(availability, readable),
   });
   console.log('[ai-agent] strategy decision', {
     conversationId,
@@ -590,7 +593,7 @@ export async function runAnswerStage(
         // escalation must never depend on a second model call that can fail
         // or spend credits on a turn the model was not allowed to answer.
         // The owner's line only in the visitor's language (helpers.ts).
-        const body = ownerFallbackMessage(settings.fallback_message, locale)
+        const body = await ownerFallbackLine(config, settings, locale, ctxStage.multilingual?.beyondRules === true)
           || await resolveHandoffAckMessage(
             config, workspaceId, locale,
             availability.state === 'offline',

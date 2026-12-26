@@ -6,6 +6,7 @@ import { visitorLanguagesTr } from '../visitorLanguages';
 import { messageTranslationTr } from '../messageTranslation';
 import { contentTranslationTr } from '../contentTranslation';
 import { contentTranslationHelpTr } from '../contentTranslationHelp';
+import { aiAnswerLanguagesTr } from '../aiAnswerLanguages';
 import { adminAiModelsTr } from '../adminAiModels';
 import { adminCallsTr } from '../adminPages/calls';
 import { adminWidgetsTr } from '../adminPages/widgets';
@@ -538,6 +539,7 @@ const tr: TranslationKeys = {
         ai_advanced_tools: 'YZ gelişmiş araçları',
         ai_model_choice: 'YZ modelini seçme',
         ai_message_translation: 'YZ ile mesaj çevirisi',
+        ai_multilingual_answers: 'YZ, ziyaretçinin dilinde yanıtlar',
         content_translation: 'Widget ve yardım merkeziniz birkaç dilde',
         knowledge_base: 'Bilgi bankası', help_center: 'Yardım merkezi',
         call_center: 'Çağrı merkezi', call_recording: 'Çağrı kaydı', call_queue: 'Çağrı kuyruğu', voice_video: 'Sesli ve görüntülü arama',
@@ -1167,6 +1169,7 @@ const tr: TranslationKeys = {
         ai_provider_not_configured: 'Yapay zekâ sağlayıcısı yapılandırılmamış',
         retrieval_failed: 'Bilgi tabanı araması başarısız oldu',
         low_confidence: 'Düşük güvenilirlikte taslak',
+        unconfirmed_facts_removed: 'Kaynaklarınızın hiçbirinde olmayan bir ayrıntı taslaktan çıkarıldı',
         generic: 'Taslak oluşturulurken küçük bir sorun oluştu',
       },
       sources: 'Kaynaklar:',
@@ -7301,6 +7304,7 @@ const tr: TranslationKeys = {
         descriptions: { card_transfer_waiting: 'Tüm platform yöneticilerine karttan karta taleplerin inceleme beklediğini bildirir; saatte en fazla bir kez.', billing_transfer_rejected: 'Transferi gönderen kişiye, nedeniyle birlikte onaylanmadığını bildirir.', visitor_reply_notice: 'Siteden ayrılan ziyaretçiye, sohbet mesajına yanıt geldiğini sitenin bağlantısıyla bildirir.', ai_model_alert: 'Tüm platform yöneticilerine bir yapay zekâ modelinin yanıt vermediğini, bir sağlayıcının anahtarı reddettiğini veya kotasının bittiğini ve ne yapılacağını bildirir.', email_verify: 'Yeni bir hesabın e-posta adresini doğruladığı bağlantı.', verification_code: 'E-postayla kayıt için ve siparişini sorgulayan mağaza müşterisi için tek kullanımlık kod.', password_reset: 'Şifre sıfırlama formundan ya da Süper Yöneticiden gelen, yeni şifre seçme bağlantısı.', invite_member: 'Bir çalışma alanının ekibine katılma daveti ve bağlantısı.', invite_otp: 'Ekibe davet edilen kişinin katılmak için girdiği tek kullanımlık kod.', email_test: 'Süper Yöneticinin e-postaların gittiğini görmek için Sağlayıcılar → E-posta bölümünden gönderdiği test.', visitor_conversation_transcript: 'Ziyaretçinin sohbet penceresinden istediği sohbet dökümü.', operator_unread_digest: 'Hâlâ operatör yanıtı bekleyen sohbetlerin özeti.', operator_conversation_transcript: 'Bir operatörün ilgilendiği sohbetin dökümü, çözüldüğünde.', operator_invoice_paid: 'Çalışma alanının sahibine ve yöneticilerine bir ödemenin alındığını bildirir.', operator_weekly_summary: 'Çalışma alanının haftası sayılarla: sohbetler, çözülenler ve mesajlar.', operator_product_update: 'Süper Yöneticinin tüm ekip üyelerine duyurusu.', offline_message_received: 'Ekip yokken bir ziyaretçinin mesaj bıraktığını çalışma alanının sahibine ve yöneticilerine bildirir.', offline_messages_summary: 'Sonraki dakikalarda kaç çevrimdışı mesaj daha geldiğini sonunda bir kez bildirir.', billing_renewal_reminder: 'Plan yenilenmeden birkaç gün önce hatırlatma.', billing_renewed: 'Plan bakiyeden yenilendi.', billing_expired: 'Plan yenilenmeden sona erdi.', billing_plan_changed: 'Plan yenilenirken başka bir plana geçti.', billing_change_scheduled: 'Dönem sonu için bir plan değişikliği planlandı.', billing_payment_receipt: 'Bir ödemenin makbuzu.', billing_plan_activated: 'Bir plan satın alındı ya da yükseltildi.', billing_trial_ending: 'Deneme süresi birkaç gün içinde bitiyor.', billing_trial_ended: 'Deneme süresi bitti.', billing_card_renewed: 'Plan kayıtlı kartla yenilendi.', billing_card_payment_failed: 'Kayıtlı kartla yenileme ödemesi yapılamadı.', billing_card_removed: 'Kayıtlı kart kaldırıldı, plan artık kendiliğinden yenilenmiyor.', billing_locked_data_deletion: 'Plan sınırlarını aşan kilitli veriler bir tarihte silinecek; 30 ve 7 gün önce gönderilir.', billing_ai_pack_purchased: 'Bir yapay zeka kredi paketi satın alındı.', magic_link: 'Eski bir sürümden kalan giriş bağlantısı.', welcome: 'Eski bir sürümden kalan karşılama e-postası.', new_conversation: 'Eski bir sürümden kalan yeni sohbet bildirimi; operatörler artık bekleyen sohbetlerin özetini alıyor.', task_assigned: 'Eski bir sürümden kalan görev bildirimi.', account_expiry: 'Eski bir sürümden kalan hesap sona erme uyarısı; yerini fatura e-postaları aldı.', system_alert: 'Eski bir sürümden kalan sistem uyarısı.', billingV2: 'Eski faturalandırmadan (faturalar ve cüzdan) kalan, yerini bugünkü fatura e-postalarının aldığı bir e-posta.' },
         locales: { label: 'Dil', noRow: 'Şablon yok' },
         notices: { legacy: 'Bu e-postayı artık hiçbir şey göndermiyor. Satırları olduğu gibi saklanıyor ve burada okunabiliyor; yer tutucularını marka, yıl ve destek adresi dışında hiçbir şey doldurmuyor.', notSentInEdition: 'Bu sürüm bu e-postayı hiç göndermez. Satırları saklanıyor ve burada gösteriliyor, ama kimseye ulaşmıyor.', fallback: 'Bu sürümün e-postaları {{languages}} dilinde yazılır. Bu satır yalnızca {{primary}} satırı yoksa ya da kapalıysa gönderilir.', neverSent: 'Bu sürüm bu dilde hiç e-posta göndermez. Satır saklanıyor ve burada gösteriliyor, ama kimseye ulaşmıyor.', readOnly: 'Bu satırı burada okuyabilirsiniz. Yalnızca platformun sunduğu diller düzenlenebilir (Ayarlar → Diller).', inactive: 'Bu satır kapalı, bu yüzden e-posta başka bir dilin satırından gönderiliyor. Kaydedince yeniden açılır.', missing: 'Bu dilde henüz şablon yok.', alwaysOn: 'Platform bu e-postayı gönderiyor, bu yüzden şablonu her zaman açık: metnini değiştirebilirsiniz, ama kapatamaz ya da silemezsiniz.', unknown: 'Platform bu şablonu tanımıyor ve onu hiçbir şey göndermiyor.' },
+        visitorLocale: { more: 'Diğer diller', label: 'Diğer ziyaretçi dilleri', option: '{{language}} (yayında değil)', review: 'Bu bir makine çevirisi ve anadili bu olan kimse henüz okumadı. Ziyaretçilere gitmeden önce okuyun ya da okutun.', notPublished: 'Ziyaretçiler bu e-postayı bu dilde almaz: dil yayında değil (Widget ayarları → Ziyaretçi dilleri).', switchedOff: 'Ziyaretçiler bu e-postayı bu dilde henüz almaz: “Ziyaretçiye widget’ının dilinde e-posta gönder” kapalı (Widget ayarları → Ziyaretçi dilleri).', live: 'Widget’ı bu dilde okuyan ziyaretçiler bu e-postayı alır.' },
         previewPanel: { sampleNote: 'Örnek değerlerle, bu sürümün görünümünde, gönderildiği gibi. Buradan hiçbir şey gönderilmez.', email: 'E-posta', text: 'Düz metin', desktop: 'Masaüstü', mobile: 'Telefon', light: 'Açık', dark: 'Koyu', loading: 'Önizleme hazırlanıyor…', failed: 'Önizleme hazırlanamadı. HTML’yi kontrol edip yeniden deneyin.', empty: 'Önizlemeyi görmek için HTML gövdesini yazın.' },
         problems: { title: 'Kaydetmeden önce kontrol edin', hint: 'Bunları içeren bir e-posta kısaltılabilir, değiştirilebilir ya da spama düşebilir:', forbidden_element: 'E-postada olmaması gereken bir <{{element}}> öğesi var. Kaydetmek için kaldırın.', event_handler: 'Bir öğede betik özelliği (on…) var. Kaydetmek için kaldırın.', hidden_element: 'Önizleme satırı dışında gizli bir şey var. Spam filtreleri gizli metne güvenmez. Kaydetmek için gösterin ya da kaldırın.', background_url: 'Arka plan resmi kullanıyor. Birçok e-posta uygulaması onu göstermez, spam filtreleri de ona güvenmez. Kaydetmek için kaldırın.', too_many_images: 'İkiden fazla resim var.', image_without_size_or_alt: 'Bir resmin genişliği, yüksekliği ya da alternatif metni yok.', foreign_link: 'Bir bağlantı platformun kendi adresleri dışına gidiyor ya da destek dışında bir adrese e-posta yazıyor.', foreign_image: 'Bir resim platformun kendi adresleri dışından yükleniyor. Kaydetmek için kaldırın.', script_link: 'Bir bağlantı betik çalıştırıyor. Kaydetmek için kaldırın.', bad_link: 'Bir bağlantı tam bir web adresi (https://…) değil.', too_large: 'İçerik çok uzun. Gmail uzun bir e-postayı altbilgisiyle birlikte kısaltır.', missing_variable: 'Bu e-posta {{variable}} olmadan işe yaramaz. Kaydetmek için metne ekleyin.', unknown_variable: '{{variable}} bu e-postanın değişkeni değil: alıcı onu yazıldığı gibi görür.', unknown: 'İçerikte bakılması gereken bir şey var ({{code}}).' },
         test: { send: 'Bana test gönder', sending: 'Gönderiliyor…', sent: 'Test {{email}} adresine gönderildi.', hint: 'Kendi adresinize, örnek değerlerle gönderilir.', failed: 'Test gönderilemedi ({{code}}).', limit: 'Şimdilik çok fazla test gönderildi. Birkaç dakika sonra yeniden deneyin.', noAddress: 'Hesabınızda testi gönderecek doğrulanmış bir e-posta adresi yok.' },
@@ -8863,6 +8867,7 @@ const tr: TranslationKeys = {
     },
   },
   aiAgent: {
+    answerLanguages: aiAnswerLanguagesTr,
     loadFailed: 'Yüklenemedi.',
     persona: {
       title: 'Kişilik ve davranış',
@@ -9321,6 +9326,7 @@ const tr: TranslationKeys = {
         providerModel: 'Sağlayıcı / model',
         sources: 'Asistanın bulduğu kaynaklar',
       },
+      understoodAs: 'Mesajın dili: {{language}}',
       analysis: {
         title: 'Deneme mesajı',
         message: 'Ziyaretçi mesajı',

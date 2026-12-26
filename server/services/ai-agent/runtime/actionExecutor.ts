@@ -20,7 +20,7 @@ import { insertAiMessage, deriveAgentDisplay } from '../responder.js';
 import { commitNeedsHuman, routeAfterHandoff } from '../handoffState.js';
 import { readConversationHold } from '../conversationHold.js';
 import { updateRuntimeFlags } from './conversationState.js';
-import { pickHandoffAckMessage } from './templates.js';
+import { handoffAckMessage } from './templates.js';
 import type { AgentSettings } from '../settings.js';
 
 export interface ExecutorContext {
@@ -130,7 +130,7 @@ export async function executeRuntimeActions(
           continue;
         }
         const display = deriveAgentDisplay(ctx.settings);
-        const ack = pickHandoffAckMessage(ctx.settings, ctx.responseLanguage);
+        const ack = await handoffAckMessage(ctx.config, ctx.settings, ctx.responseLanguage);
         const ins = await insertAiMessage(ctx.config, {
           workspaceId: ctx.workspaceId,
           conversationId: ctx.conversationId,

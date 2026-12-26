@@ -10,8 +10,13 @@
  * Pure, without imports (the build scripts run this file as it is).
  */
 
-/** The sections of a pack, in the order they are written. */
-export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call'] as const;
+/**
+ * The sections of a pack, in the order they are written. `ai` (the AI's fixed
+ * lines, shared/aiFixedLines.ts) and `mail` (the visitor's reply e-mail,
+ * shared/visitorMailWords.ts) are the server's alone: chatPackOf() names
+ * neither, so no widget file carries them.
+ */
+export const PACK_SECTIONS = ['core', 't1', 't1x', 't2', 't2x', 'csat', 'loader', 'server', 'call', 'ai', 'mail'] as const;
 export type PackSection = (typeof PACK_SECTIONS)[number];
 export type PackWords = Record<string, string>;
 
@@ -89,6 +94,8 @@ const ENGLISH_PLURAL_KEYS = new Set(['t2.helpSub', 't2.arts', 't2.found']);
 const TIGHT_RATIO = 1.6;
 /** A sentence: longer than this is not the short language of a widget. */
 const LOOSE_RATIO = 2.2;
+/** Sections whose texts stand in a chat bubble, a mail or a page of their own: no button's width holds them. */
+export const FREE_SECTIONS: readonly string[] = ['ai', 'mail'];
 
 /** The placeholders a translation of `section.key` must have. */
 export function wantedPlaceholders(at: string, english: string): string {
@@ -113,10 +120,11 @@ export function textWidth(text: string): number {
 /**
  * How wide a pack's text may be, for the English it stands for: the ratio,
  * or what the design already carries in Persian or Turkish (`shipped`).
+ * `section` says when nothing is laid out around it.
  */
-export function maxTextWidth(english: string, shipped: readonly (string | undefined)[] = []): number {
+export function maxTextWidth(english: string, shipped: readonly (string | undefined)[] = [], section?: string): number {
   const width = textWidth(english);
-  const byRatio = width <= 24 ? Math.max(12, Math.ceil(width * TIGHT_RATIO) + 4) : Math.ceil(width * LOOSE_RATIO);
+  const byRatio = section && FREE_SECTIONS.includes(section) ? Math.ceil(width * LOOSE_RATIO) + 8 : width <= 24 ? Math.max(12, Math.ceil(width * TIGHT_RATIO) + 4) : Math.ceil(width * LOOSE_RATIO);
   return Math.max(byRatio, ...shipped.map((text) => (text ? textWidth(text) : 0)));
 }
 
@@ -211,7 +219,7 @@ export function packProblems(
       }
       const turned = language && directionProblem(text, language, text === source || typeof same[at] === 'string');
       if (turned) say(at, 'direction', turned);
-      const widest = maxTextWidth(source, [reference[section].fa?.[key], reference[section].tr?.[key]]);
+      const widest = maxTextWidth(source, [reference[section].fa?.[key], reference[section].tr?.[key]], section);
       if (textWidth(text) > widest) say(at, 'width', `too long: ${textWidth(text)} for at most ${widest}`);
       const counts = COUNTED[at];
       if (plural && counts && text.includes(`{${counts}}`)) {

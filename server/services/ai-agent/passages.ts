@@ -17,18 +17,33 @@
 import { lowerCaseText } from '../../lib/lowerCase.js';
 import { chunkText } from './knowledgeIndex/chunker.js';
 
-/** The words of a text that count for matching: letters and digits, three or more, lowercased. */
-export function tokenize(text: string): string[] {
-  return lowerCaseText(text)
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 3);
+/** Chinese, Japanese and Korean, written without a space between two words (Korean: between a word and its ending). */
+const DENSE_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]+/gu;
+const DENSE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー]+$/u;
+
+/** «送料無料» → 送料, 料無, 無料: any two characters that stand together. */
+function charPairs(run: string): string[] {
+  const chars = Array.from(run);
+  return chars.slice(1).map((c, i) => chars[i] + c);
+}
+
+/**
+ * The words of a text that count for matching: letters and digits, three or
+ * more, lowercased. `pairs`: a run of Chinese, Japanese or Korean is its pairs
+ * of characters instead of one word that no other text would have whole.
+ */
+export function tokenize(text: string, pairs = false): string[] {
+  const words = lowerCaseText(text).replace(/[^\p{L}\p{N}\s]/gu, ' ');
+  if (!pairs) return words.split(/\s+/).filter((t) => t.length >= 3);
+  const dense = (words.match(DENSE_RUN) ?? []).flatMap(charPairs);
+  return [...words.replace(DENSE_RUN, ' ').split(/\s+/).filter((t) => t.length >= 3), ...dense];
 }
 
 const LETTER = /[\p{L}\p{N}]/u;
 
-/** Whether a lowercased text has the word on its own, not inside a longer one. */
-function hasWord(lower: string, word: string): boolean {
+/** Whether a lowercased text has the word on its own, not inside a longer one (a pair of characters: anywhere). */
+function hasWord(lower: string, word: string, pairs: boolean): boolean {
+  if (pairs && DENSE.test(word)) return lower.includes(word);
   for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + 1)) {
     if (!LETTER.test(lower.charAt(at - 1)) && !LETTER.test(lower.charAt(at + word.length))) return true;
   }
@@ -40,13 +55,13 @@ function hasWord(lower: string, word: string): boolean {
  * it repeats them. The text is searched, not cut into words: whole articles
  * are scored on every question.
  */
-export function termCoverage(query: string, text: string): number {
+export function termCoverage(query: string, text: string, pairs = false): number {
   if (!text) return 0;
-  const wanted = new Set(tokenize(query));
+  const wanted = new Set(tokenize(query, pairs));
   if (wanted.size === 0) return 0;
   const lower = lowerCaseText(text);
   let matched = 0;
-  for (const word of wanted) if (hasWord(lower, word)) matched += 1;
+  for (const word of wanted) if (hasWord(lower, word, pairs)) matched += 1;
   return matched / wanted.size;
 }
 
@@ -54,11 +69,28 @@ export function termCoverage(query: string, text: string): number {
 export interface PassageQuery {
   message: string;
   expanded?: string | null;
+  /**
+   * What to look for in the languages of the knowledge (understand.ts), while
+   * the AI answers in more than the region's languages. Each is a query of its
+   * own: beside the visitor's words, which are in another language, it would
+   * count for half. Unset: as ever.
+   */
+  glosses?: readonly string[];
+  /** Read Chinese, Japanese and Korean by pairs of characters; with `glosses`. */
+  pairs?: boolean;
+}
+
+/** The most of the visitor's own score and of each gloss's. */
+function bestOf(own: number, query: PassageQuery, text: string): number {
+  return (query.glosses ?? []).reduce((best, gloss) => Math.max(best, termCoverage(gloss, text, query.pairs)), own);
 }
 
 /** 0..1: the visitor's own words weigh twice what the built query adds. */
 export function passageScore(query: PassageQuery, text: string): number {
-  return (2 * termCoverage(query.message, text) + termCoverage(query.expanded || query.message, text)) / 3;
+  return bestOf(
+    (2 * termCoverage(query.message, text, query.pairs) + termCoverage(query.expanded || query.message, text, query.pairs)) / 3,
+    query, text,
+  );
 }
 
 /**
@@ -67,7 +99,10 @@ export function passageScore(query: PassageQuery, text: string): number {
  * query was built with, so they add to a score and never lower it.
  */
 export function keywordScore(query: PassageQuery, text: string): number {
-  return Math.max(termCoverage(query.message, text), termCoverage(query.expanded || query.message, text));
+  return bestOf(
+    Math.max(termCoverage(query.message, text, query.pairs), termCoverage(query.expanded || query.message, text, query.pairs)),
+    query, text,
+  );
 }
 
 /**
@@ -85,7 +120,7 @@ export function articlePassage(
   const parts = chunkText([article.title, article.content].filter(Boolean).join('\n\n')).map((c) => c.content);
   if (parts.length <= 1) return parts[0] ?? '';
   if (matched && parts.includes(matched)) return matched;
-  const score = (part: string) => (matched ? termCoverage(matched, part) : passageScore(query, part));
+  const score = (part: string) => (matched ? termCoverage(matched, part, query.pairs) : passageScore(query, part));
   let best = parts[0];
   let bestScore = score(best);
   for (const part of parts.slice(1)) {
@@ -96,6 +131,26 @@ export function articlePassage(
 }
 
 const WORD = /[\p{L}\p{N}]+/gu;
+/** The words of a text and where each is; with `pairs`, as tokenize() reads them. */
+function* wordsAndPairs(text: string, pairs: boolean): Generator<{ word: string; at: number }> {
+  for (const m of text.matchAll(WORD)) {
+    if (!pairs) {
+      yield { word: m[0], at: m.index };
+      continue;
+    }
+    let from = 0;
+    for (const run of m[0].matchAll(DENSE_RUN)) {
+      if (run.index > from) yield { word: m[0].slice(from, run.index), at: m.index + from };
+      let at = m.index + run.index;
+      for (const pair of charPairs(run[0])) {
+        yield { word: pair, at };
+        at += Array.from(pair)[0].length;
+      }
+      from = run.index + run[0].length;
+    }
+    if (from < m[0].length) yield { word: m[0].slice(from), at: m.index + from };
+  }
+}
 /** How far a cut moves to end between two words. */
 const WORD_EDGE = 60;
 
@@ -106,13 +161,13 @@ const WORD_EDGE = 60;
  */
 export function cutPassage(text: string, query: PassageQuery, max: number): string {
   if (text.length <= max) return text;
-  const own = new Set(tokenize(query.message));
-  const added = new Set(tokenize(query.expanded || ''));
+  const own = new Set([query.message, ...(query.glosses ?? [])].flatMap((q) => tokenize(q, query.pairs)));
+  const added = new Set(tokenize(query.expanded || '', query.pairs));
   const hits: Array<{ word: string; start: number; end: number; weight: number }> = [];
-  for (const m of text.matchAll(WORD)) {
-    const word = lowerCaseText(m[0]);
+  for (const m of wordsAndPairs(text, query.pairs === true)) {
+    const word = lowerCaseText(m.word);
     const weight = own.has(word) ? 2 : added.has(word) ? 1 : 0;
-    if (weight) hits.push({ word, start: m.index, end: m.index + m[0].length, weight });
+    if (weight) hits.push({ word, start: m.at, end: m.at + m.word.length, weight });
   }
 
   const room = max - 2; // the two ellipses

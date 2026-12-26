@@ -145,6 +145,7 @@ POST /api/admin/notification-email/announce | notifications | announcement sent
 PUT /api/admin/platform-support/settings | coreSettings | platform_support changed
 PUT /api/admin/widget-catalog | widgetSettings | widget_catalog changed
 PUT /api/admin/visitor-languages | widgetSettings | visitor_languages changed
+PUT /api/admin/visitor-languages/mail | widgetSettings | visitor_mail_languages changed
 PUT /api/admin/widget-booking | widgetSettings | widget_booking changed
 PATCH /api/widget-settings/platform/config | widgetSettings | widget_settings changed
 PATCH /api/widget-settings/:workspaceId/debug | widgetSettings | widget_debug changed

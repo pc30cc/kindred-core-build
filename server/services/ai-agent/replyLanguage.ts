@@ -25,7 +25,9 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { getPlatformAllowedLocales } from '../platformRegion.js';
 import type { ReplyLanguage } from './settings.js';
-import { decideResponseLanguage, saysLanguage } from './language.js';
+import { decideResponseLanguage, detectInputLanguageDetailed, saysLanguage } from './language.js';
+import { suggestedLanguage } from '../../../shared/answerLanguage.js';
+import { certainLanguage } from '../../../shared/translationLanguage.js';
 import { isPackLanguage } from '../../../shared/visitorLanguages.js';
 
 /** 'fa-IR' → 'fa'; '' for nothing. */
@@ -146,6 +148,48 @@ export async function earlierVisitorLocale(
   } catch {
     return null; // the widget's language
   }
+}
+
+/** What the visitor wrote before a turn, and the language they read the widget in. */
+export interface VisitorTrail {
+  /** Their earlier messages, newest first. */
+  earlier: string[];
+  /** `ui_language` of the message the turn answers. */
+  uiLanguage: string | null;
+}
+
+/** For a turn that may answer in more than the region's languages (engine/contextStage.ts). Never throws. */
+export async function readVisitorTrail(
+  config: ServerConfig,
+  conversationId: string | null | undefined,
+  visitorMessageId: string | null | undefined,
+): Promise<VisitorTrail> {
+  const trail: VisitorTrail = { earlier: [], uiLanguage: null };
+  if (!conversationId) return trail;
+  try {
+    const { data } = await getServiceClient(config)
+      .from('conversation_messages')
+      .select('id, body, metadata, created_at')
+      .eq('conversation_id', conversationId)
+      .eq('sender_type', 'contact')
+      .order('created_at', { ascending: false })
+      .limit(EARLIER_MESSAGES_READ);
+    for (const row of (data || []) as Array<{ id?: string; body?: unknown; metadata?: { ui_language?: unknown } | null }>) {
+      if (row.id !== visitorMessageId) {
+        if (String(row.body || '').trim()) trail.earlier.push(String(row.body));
+      } else if (typeof row.metadata?.ui_language === 'string') trail.uiLanguage = row.metadata.ui_language;
+    }
+  } catch { /* the message itself decides */ }
+  return trail;
+}
+
+/** The language of the latest of these messages (newest first) that says one by itself, among all the AI may know. */
+export function earlierWrittenLanguage(textsNewestFirst: readonly string[], today: readonly string[], reads: string | null): string | null {
+  for (const text of textsNewestFirst) {
+    const language = certainLanguage(text) || suggestedLanguage(text, detectInputLanguageDetailed(text, { allowedLocales: today }), reads);
+    if (language) return language;
+  }
+  return null;
 }
 
 /**

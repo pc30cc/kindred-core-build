@@ -281,10 +281,12 @@ export function detectVisitorSignals(text: string): VisitorSignals {
  */
 export function deriveTurnPatch(args: {
   visitorText: string;
+  /** The message in English, when a model had to read it (understand.ts): what the signals are looked for in. Never kept. */
+  readable?: string | null;
   previousAssistantText?: string | null;
   memory: WorkingMemory;
 }): MemoryPatch {
-  const signals = detectVisitorSignals(args.visitorText);
+  const signals = detectVisitorSignals(args.readable || args.visitorText);
   const patch: MemoryPatch = {};
 
   if (signals.reportsBrokenResource) {

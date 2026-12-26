@@ -12,22 +12,18 @@ Add the WebYar chat to your website and answer visitors live. Connect once, no c
 
 == Description ==
 
-This plugin puts the WebYar chat on your WordPress site. Visitors write to you from any page, and your team answers from the WebYar panel or its mobile and desktop apps.
+WebYar is an online chat service for websites. This plugin puts its chat on your WordPress site: visitors write to you from any page, and your team answers from the WebYar panel or its mobile and desktop apps.
 
-* **Connect in a minute.** Paste your workspace ID, and the chat is on your site. No theme editing.
-* **Choose the pages.** Show the chat everywhere, only on some pages, or everywhere except some: the home page, the blog, single pages, the WooCommerce shop or checkout, or any address.
-* **See that it works.** The settings page asks WebYar whether the chat is live on your site, and says what to change when it is not.
-* **Open the chat from anywhere.** Use the chat button block, the shortcode, or link any menu item to `#webyar-chat`.
-* **Know who is writing.** If you want, the name and email of signed-in users are filled in for you.
-* **Light.** The chat loads after your page and never holds it up.
+* Connect with your Workspace ID, no code.
+* Choose the pages that show the chat.
+* Open the chat from a button block, a shortcode or a menu link.
+* See on the settings page whether the chat is live.
+* Settings in English, Persian and Turkish.
 
-The color, position and texts of the chat, the working hours and the AI agent are set in your WebYar panel. You need a WebYar account. Live chat is part of the free plan; some features, such as the AI agent and calls, depend on your plan.
+You need a WebYar account. Live chat is in the free plan; some features, such as the AI agent and calls, depend on your plan.
 
-The settings are available in English, Persian and Turkish.
-
-= Your store =
-
-This plugin shows the chat. To let the AI agent answer about products and orders, use the WebYar for WooCommerce plugin, which you can download from your WebYar panel. The two work side by side.
+Website: https://webyar.ai
+Contact: https://webyar.ai/contact
 
 == External services ==
 
@@ -44,7 +40,7 @@ Privacy policy: https://webyar.ai/privacy
 == Installation ==
 
 1. Install the plugin and activate it. Its settings page opens.
-2. In your WebYar panel, open Settings → Setup & Integrations and copy the workspace ID.
+2. In your WebYar panel, open Widget → Install and copy the Workspace ID.
 3. Paste it in the plugin's settings and press Connect.
 4. Open your site. The chat is in the corner.
 
@@ -69,10 +65,6 @@ Remove it once the plugin is connected. If both are there, the chat still appear
 = How do I open the chat from a menu item? =
 
 In Appearance → Menus (or the navigation block) add a custom link with the address `#webyar-chat`.
-
-= Can a developer decide where the chat appears? =
-
-Yes, with the filter `webyar_live_chat_show`, which receives true or false for the page being shown.
 
 == Screenshots ==
 

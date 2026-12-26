@@ -69,6 +69,10 @@ wordpress.org/plugins/developers/add. After the approval, the zip's content
 goes to the SVN `trunk/` and `tags/<version>/`, and the art folder's files to
 `assets/`.
 
+The directory page is made from `readme.txt`, which must be in English since
+July 2025; the Persian page comes from translate.wordpress.org after approval.
+Keep the readme short, but "External services" is required.
+
 The readme's `Contributors` must be the submitting account's username. WebYar's
 is `webyarai` (in `readme.txt`); RESPOK's is `RESPOK_CONTRIBUTOR` in
 `scripts/build-live-chat-plugin-zip.mjs`: `respok` until its account exists,

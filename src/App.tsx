@@ -179,6 +179,7 @@ const NotFound = lazyPage(() => import("@/pages/NotFound"), { fallback: "blank" 
 const HelpIndexPage = lazyPage(() => import("@/pages/public/kb/HelpIndexPage"), { fallback: "blank" });
 const LegalPage = lazyPage(() => import("@/pages/public/legal/LegalPage"), { fallback: "blank" });
 const ContactPage = lazyPage(() => import("@/pages/public/legal/ContactPage"), { fallback: "blank" });
+const CallCheckPage = lazyPage(() => import("@/pages/public/CallCheckPage"), { fallback: "blank" });
 const HelpCategoryPage = lazyPage(() => import("@/pages/public/kb/HelpCategoryPage"), { fallback: "blank" });
 const HelpArticlePage = lazyPage(() => import("@/pages/public/kb/HelpArticlePage"), { fallback: "blank" });
 const HelpSearchPage = lazyPage(() => import("@/pages/public/kb/HelpSearchPage"), { fallback: "blank" });
@@ -342,6 +343,7 @@ function pagesForPath(pathname: string): Preloadable[] {
     case "privacy":
     case "terms": return [LegalPage];
     case "contact": return [ContactPage];
+    case "call-check": return [CallCheckPage];
     case "help":
       // /help redirects to the front page in its default language: load it meanwhile.
       if (!second) return [HelpIndexPage];
@@ -474,6 +476,7 @@ const App = ({ initialLocale, initialTranslations }: AppProps) => (
               <Route path="/terms" element={<LegalPage doc="terms" />} />
               <Route path="/terms/:locale" element={<LegalPage doc="terms" />} />
               <Route path="/contact" element={<ContactPage />} />
+              <Route path="/call-check" element={<CallCheckPage />} />
 
               {/* Auth */}
               <Route element={<AuthLayout />}>

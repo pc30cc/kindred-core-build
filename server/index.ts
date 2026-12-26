@@ -85,6 +85,7 @@ import { cannedResponsesRouter } from './routes/cannedResponses.js';
 import { widgetKbRouter, publicKbRouter } from './routes/kb.js';
 import { privacyRouter } from './routes/privacy.js';
 import { callsRouter } from './routes/calls.js';
+import { callCheckRouter } from './routes/callCheck.js';
 import { livekitWebhookRouter } from './routes/livekitWebhook.js';
 import { recordingPlaybackRouter } from './routes/recordingPlayback.js';
 import { callQueueRouter } from './routes/callQueue.js';
@@ -689,6 +690,8 @@ app.use('/api/privacy', privacyRouter);
 
 // Phase 8A — Voice/Video calls signaling. Auth + workspace membership enforced per-route.
 app.use('/api/calls', callsRouter);
+// The call check page: no account, a link signed by Super Admin (checked per route).
+app.use('/api/call-check', widgetRateLimiter, callCheckRouter);
 
 // Phase 8C — Call queue (operator surfaces). Auth + workspace membership per-route.
 app.use('/api/call-queue', callQueueRouter);

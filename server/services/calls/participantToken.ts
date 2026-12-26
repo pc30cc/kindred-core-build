@@ -17,13 +17,15 @@
  */
 import type { Request } from 'express';
 import type { ServerConfig } from '../../config.js';
-import { getClientCountry } from '../../utils/clientIp.js';
+import { getClientCountry, getClientIp } from '../../utils/clientIp.js';
 import {
   getCallNetworkBundle,
+  getForeignRelay,
   getTurnSharedSecret,
   type CallRtcConfig,
   type CallTurnConfig,
 } from './rtcResolver.js';
+import { pickRelay } from './foreignRelay.js';
 import { mintTurnCreds, turnHolderName } from './turnAuth.js';
 import { resolveCallProvider } from './providerResolver.js';
 import { loadLiveKitConfig, providesOwnRelay } from './livekitConfig.js';
@@ -59,8 +61,8 @@ function withoutRelay(turn: CallTurnConfig): CallTurnConfig {
  * The `turn` a client is handed: the fields a token carried before the relay
  * settings existed, in the same order. The country list, the lifetime and
  * relay_only are the server's own settings: no client reads them, the list
- * would tell a caller who the relay is for, and leaving them out keeps every token answer
- * of a deployment without a relay (RESPOK) exactly what it was.
+ * would tell a caller who the relay is for, and leaving them out keeps every
+ * token answer of a deployment without a relay (RESPOK) exactly what it was.
  */
 export type ClientTurnConfig = Pick<
   CallTurnConfig,
@@ -75,6 +77,49 @@ function clientTurn(turn: CallTurnConfig): ClientTurnConfig {
     credential_type: turn.credential_type,
     static_secret_present: turn.static_secret_present,
   };
+}
+
+/**
+ * Our own relay with credentials this holder can sign in with (minted from the
+ * shared secret when one is stored, else the static pair), or without its URLs
+ * when there are none.
+ */
+export async function signedInTurn(config: ServerConfig, stored: CallTurnConfig, holder: string): Promise<CallTurnConfig> {
+  const turn: CallTurnConfig = { ...stored };
+  if (turn.urls.length > 0 && turn.static_secret_present) {
+    try {
+      const sharedSecret = await getTurnSharedSecret(config);
+      if (sharedSecret) {
+        // The username is all the relay logs and all a packet capture shows,
+        // so it names nothing: not the call, not the member. Its lifetime is
+        // the relay setting's, not the LiveKit token's: clients keep these
+        // credentials for the whole call and reuse them on every reconnect.
+        const minted = mintTurnCreds({
+          sharedSecret,
+          identity: turnHolderName(sharedSecret, holder),
+          ttlSeconds: turn.credential_ttl_seconds,
+        });
+        turn.username = minted.username;
+        turn.credential = minted.credential;
+        turn.credential_type = 'password';
+      }
+    } catch {
+      /* fall back to static creds */
+    }
+  }
+  // A turn: URL nobody can sign in to is not a spare route: the browser
+  // refuses it while building the peer connection and the call never starts
+  // (assertUsableTurn). It is what a stored secret that cannot be read (the
+  // master key missing or changed) would hand out, so the relay is withheld
+  // instead and LiveKit's own TURN stays in place.
+  if (
+    turn.urls.some((u) => /^turns?:/i.test(u)) &&
+    !(typeof turn.username === 'string' && turn.username.length > 0 &&
+      typeof turn.credential === 'string' && turn.credential.length > 0)
+  ) {
+    return withoutRelay(turn);
+  }
+  return turn;
 }
 
 export interface TokenNetworkBundle {
@@ -118,6 +163,8 @@ export interface TokenNetworkBundle {
  * for; without it they are for the visitor's side of this call. Each of them
  * has one share of the relay's ports (turnHolderName), whatever number of
  * tokens they ask for: a member across all their calls, a visitor per call.
+ * `visitorId` is who the visitor is from one call to the next, for the relay
+ * abroad to know a redial by.
  * `ttlSeconds` no longer shapes the credentials (see below); it stays for the
  * routes that pass it.
  */
@@ -127,55 +174,47 @@ export async function buildTokenNetworkBundle(
   ttlSeconds: number,
   req?: Request | null,
   memberId?: string | null,
+  visitorId?: string | null,
 ): Promise<TokenNetworkBundle> {
   const network = await getCallNetworkBundle(config);
   let turn: CallTurnConfig = { ...network.turn };
   if (turn.urls.length > 0 && !relayServesCaller(turn.countries, req)) turn = withoutRelay(turn);
-  if (turn.urls.length > 0 && turn.static_secret_present) {
-    try {
-      const sharedSecret = await getTurnSharedSecret(config);
-      if (sharedSecret) {
-        // The username is all the relay logs and all a packet capture shows,
-        // so it names nothing: not the call, not the member. Its lifetime is
-        // the relay setting's, not the LiveKit token's: clients keep these
-        // credentials for the whole call and reuse them on every reconnect.
-        const minted = mintTurnCreds({
-          sharedSecret,
-          identity: turnHolderName(sharedSecret, memberId ? `member:${memberId}` : `visitor:${callSessionId}`),
-          ttlSeconds: turn.credential_ttl_seconds,
-        });
-        turn.username = minted.username;
-        turn.credential = minted.credential;
-        turn.credential_type = 'password';
-      }
-    } catch {
-      /* fall back to static creds */
-    }
-  }
-  // A turn: URL nobody can sign in to is not a spare route: the browser
-  // refuses it while building the peer connection and the call never starts
-  // (assertUsableTurn). It is what a stored secret that cannot be read (the
-  // master key missing or changed) would hand out, so the relay is withheld
-  // instead and LiveKit's own TURN stays in place.
-  if (
-    turn.urls.some((u) => /^turns?:/i.test(u)) &&
-    !(typeof turn.username === 'string' && turn.username.length > 0 &&
-      typeof turn.credential === 'string' && turn.credential.length > 0)
-  ) {
-    turn = withoutRelay(turn);
+  turn = await signedInTurn(config, turn, memberId ? `member:${memberId}` : `visitor:${callSessionId}`);
+  // The relay abroad, for the same callers and only for countries named one by
+  // one: it takes over when our own is down or did not work for this caller.
+  const limited = limitedToCountries(network.turn.countries);
+  const served = limited && relayServesCaller(network.turn.countries, req);
+  const abroad = served || (limited && network.turn.urls.length === 0) ? await getForeignRelay(config) : null;
+  const foreign = abroad?.enabled ? abroad : null;
+  if (foreign && served) {
+    const pick = await pickRelay(
+      config,
+      foreign,
+      // A visitor calls again as a new call, so the call cannot name them. Their
+      // address is the last resort: a mobile network puts many people behind one.
+      {
+        key: memberId ? `member:${memberId}`
+          : visitorId ? `visitor:${visitorId}`
+            : `ip:${(req && getClientIp(req)) || callSessionId}`,
+        callId: callSessionId,
+        memberId,
+      },
+      turn.urls,
+    );
+    if (pick.credentials) turn = { ...withoutRelay(turn), ...pick.credentials, credential_type: 'password' };
   }
   const handed = clientTurn(turn);
   // Relay-only is for the callers the country list names, and only once they
   // really hold a relay: with none to go through, the call would never connect.
   const forced =
     network.turn.relay_only &&
-    limitedToCountries(network.turn.countries) &&
+    limited &&
     handed.urls.some((u) => /^turns?:/i.test(u));
   return {
     network: { ...network, turn: handed, ice_policy: forced ? 'relay' : network.ice_policy },
     turn: handed,
-    withheld: network.turn.urls.length > 0 && handed.urls.length === 0,
-    countryLimited: limitedToCountries(network.turn.countries),
+    withheld: (network.turn.urls.length > 0 || foreign !== null) && handed.urls.length === 0,
+    countryLimited: limited,
   };
 }
 

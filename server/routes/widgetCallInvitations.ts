@@ -436,7 +436,7 @@ widgetCallInvitationsRouter.post(
       // ten minutes, and gives a visitor outside the relay's countries
       // `urls: []`, so they keep LiveKit's own TURN instead of losing it to
       // a relay they were not meant to use.
-      const { network, turn, withheld } = await buildTokenNetworkBundle(config, inserted.id, 600, req);
+      const { network, turn, withheld } = await buildTokenNetworkBundle(config, inserted.id, 600, req, null, visitorIdentity);
       // A visitor the gate kept out of our relay is on LiveKit's own TURN
       // when LiveKit has a TURN domain (as issueParticipantToken reasons), so
       // their `urls: []` is no missing relay and must not be reported as one.

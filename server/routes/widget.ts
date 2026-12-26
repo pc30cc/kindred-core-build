@@ -3892,7 +3892,7 @@ widgetRouter.post('/calls/:id/visitor-token', widgetRateLimit('default'), async 
     // whole call), and leaves the relay out for a visitor outside the
     // configured countries. That visitor gets `urls: []`, which keeps
     // LiveKit's own TURN; a list here would replace it.
-    const { network, turn, withheld } = await buildTokenNetworkBundle(config, session.id, 600, req);
+    const { network, turn, withheld } = await buildTokenNetworkBundle(config, session.id, 600, req, null, visitorIdentity);
     // A visitor the gate kept out of our relay is on LiveKit's own TURN when
     // LiveKit has a TURN domain (as issueParticipantToken reasons), so they
     // are not missing a relay and must not be warned that they are. With no

@@ -1751,7 +1751,7 @@ callWidgetRouter.post('/calls/:id/join-token', async (req, res) => {
   // LiveKit identity is `<participantType>:<participantId>` (see livekitProvider).
   const identity = `visitor:visitor:${c.id}`;
   const connect = await buildClientConnectInfo(config, c.provider, c.provider_room_id, identity);
-  const relay = await visitorRelay(config, c.id, req);
+  const relay = await visitorRelay(config, c.id, req, (call.metadata as { visitor_id?: string } | null)?.visitor_id);
   // The visitor is joining the call now: this is when it starts (duration and
   // billable minutes), not when the operator accepted. First writer wins, so a
   // reconnect keeps the original start.
@@ -1786,9 +1786,10 @@ async function visitorRelay(
   config: ServerConfig,
   callId: string,
   req: ExpressRequest,
+  visitorId?: string | null,
 ): Promise<{ turn?: { urls: string[]; username: string | null; credential: string | null }; ice_policy?: string }> {
   try {
-    const { network, turn, countryLimited } = await buildTokenNetworkBundle(config, callId, 60 * 60, req);
+    const { network, turn, countryLimited } = await buildTokenNetworkBundle(config, callId, 60 * 60, req, undefined, visitorId);
     if (!countryLimited || turn.urls.length === 0) return {};
     return {
       turn: { urls: turn.urls, username: turn.username, credential: turn.credential },

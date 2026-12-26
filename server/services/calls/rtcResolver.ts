@@ -25,6 +25,15 @@ import {
   isPluginCryptoConfigured,
 } from '../../lib/pluginCrypto.js';
 
+import {
+  foreignRelayView,
+  mergeForeignRelay,
+  parseForeignRelay,
+  type ForeignRelay,
+  type ForeignRelayPatch,
+  type ForeignRelayView,
+} from './foreignRelaySettings.js';
+
 const RUNTIME_KEY = 'call_rtc_endpoints';
 const CACHE_TTL_MS = 15_000;
 
@@ -161,10 +170,32 @@ function holdsTurnSecret(turnRaw: Record<string, unknown>): boolean {
 }
 
 let cache: { value: CallRtcConfig; loadedAt: number } | null = null;
+/** The relay abroad, apart from the bundle above: it holds a decrypted key and never travels. */
+let foreignCache: { value: ForeignRelay | null; loadedAt: number } | null = null;
 
 /** The next read is of the row; the value stays as the last known one, for a read that fails. */
 export function invalidateRtcCache(): void {
   if (cache) cache = { value: cache.value, loadedAt: 0 };
+  foreignCache = null;
+}
+
+/** The relay abroad when it has a readable key, else null; `enabled` says whether calls use it. Never throws. */
+export async function getForeignRelay(config: ServerConfig): Promise<ForeignRelay | null> {
+  if (foreignCache && Date.now() - foreignCache.loadedAt < CACHE_TTL_MS) return foreignCache.value;
+  try {
+    const row = await readStoredRtcRow(config);
+    foreignCache = { value: parseForeignRelay(row?.foreign_relay, config.pluginSecretsMasterKey), loadedAt: Date.now() };
+    return foreignCache.value;
+  } catch (err) {
+    console.warn('[calls] the relay abroad could not be read:', err instanceof Error ? err.message : String(err));
+    return null;
+  }
+}
+
+/** Super Admin's view of it: never the key's secret. */
+export async function getForeignRelayView(config: ServerConfig): Promise<ForeignRelayView> {
+  const row = await readStoredRtcRow(config).catch(() => null);
+  return foreignRelayView(row?.foreign_relay, config.pluginSecretsMasterKey);
 }
 
 function stripTrailingSlash(s: string | null | undefined): string | null {
@@ -567,7 +598,7 @@ export function assertUsableTurn(turn: Partial<CallTurnConfig> & { shared_secret
  * read: a save that went ahead over an unread row would write the defaults
  * over it, the relay's secret and the signalling URL included.
  */
-async function readStoredRtcRow(config: ServerConfig): Promise<Record<string, unknown> | null> {
+export async function readStoredRtcRow(config: ServerConfig): Promise<Record<string, unknown> | null> {
   const { data, error } = await getServiceClient(config)
     .from('app_runtime_config')
     .select('value')
@@ -662,6 +693,8 @@ export async function turnSecretStatus(config: ServerConfig): Promise<{ stored: 
  */
 export interface RtcEndpointsPatch extends Partial<Omit<CallRtcConfig, 'turn'>> {
   turn?: Partial<CallTurnConfig> & { shared_secret?: string };
+  /** The relay abroad (foreignRelaySettings.ts); its key's secret is write-only too. */
+  foreign_relay?: ForeignRelayPatch;
 }
 
 export interface RtcEndpointsSaveResult {
@@ -709,7 +742,7 @@ export async function saveRtcEndpoints(
 
   const merged: Record<string, unknown> = { ...stored };
   for (const [field, value] of Object.entries(next ?? {})) {
-    if (field === 'turn' || value === undefined) continue;
+    if (field === 'turn' || field === 'foreign_relay' || value === undefined) continue;
     merged[field] = value;
   }
   const patchTurn = asRecord(next?.turn);
@@ -765,8 +798,13 @@ export async function saveRtcEndpoints(
 
   const value: Record<string, unknown> = { ...merged, turn };
   const changed: string[] = [];
+  if (next?.foreign_relay) {
+    const relay = mergeForeignRelay(stored.foreign_relay, next.foreign_relay, masterKey);
+    value.foreign_relay = relay.value;
+    changed.push(...relay.changed);
+  }
   for (const field of new Set([...Object.keys(stored), ...Object.keys(value)])) {
-    if (field !== 'turn' && !sameValue(stored[field], value[field])) changed.push(field);
+    if (field !== 'turn' && field !== 'foreign_relay' && !sameValue(stored[field], value[field])) changed.push(field);
   }
   for (const field of new Set([...Object.keys(storedTurn), ...Object.keys(turn)])) {
     if (field === 'shared_secret' || field === 'shared_secret_enc') continue;

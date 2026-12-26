@@ -22,6 +22,7 @@ import {
 import { getServiceClient } from '../supabase.js';
 import {
   getCallNetworkBundle,
+  getForeignRelayView,
   saveRtcEndpoints,
   invalidateRtcCache,
   turnSecretStatus,
@@ -30,6 +31,8 @@ import {
   resolveCallProviderOrder,
   getCallProvider,
 } from '../services/calls/providerResolver.js';
+import { RELAY_ROUTES } from '../services/calls/foreignRelaySettings.js';
+import { signCallCheck } from './callCheck.js';
 import type { RtcEndpointsPatch } from '../services/calls/rtcResolver.js';
 import { downloadFile, downloadRangeWithConfig } from '../services/storage/index.js';
 import { resolveRecordingStorageConfig, RecordingStorageNotConfigured } from '../services/calls/recordingStorageResolver.js';
@@ -129,6 +132,7 @@ adminCallsRouter.get('/control-plane', async (req, res) => {
   const secret = await turnSecretStatus(config);
   const networkView = {
     ...network,
+    foreign_relay: await getForeignRelayView(config),
     turn: {
       ...network.turn,
       shared_secret_present: network.turn.static_secret_present && secret.stored,
@@ -246,6 +250,15 @@ const rtcSchema = z.object({
       .optional(),
     relay_only: z.boolean().optional(),
   }).partial().optional(),
+  // The relay abroad. The view's own fields (whether a secret is stored, its
+  // fingerprint) are dropped here; `api_token` is write-only: '' removes it.
+  foreign_relay: z.object({
+    enabled: z.boolean().optional(),
+    key_id: z.string().trim().regex(/^[A-Za-z0-9_-]{0,128}$/, 'The Cloudflare key ID is letters and digits.').nullable().optional(),
+    api_token: z.string().trim().max(512, 'The Cloudflare key secret is longer than 512 characters.')
+      .regex(/^[\x21-\x7e]*$/, 'The Cloudflare key secret has a space or a character that does not belong in it.').optional(),
+    order: boundedArray(z.enum(RELAY_ROUTES), RELAY_ROUTES.length, 1).optional(),
+  }).optional(),
 });
 
 /** A refusal the Super Admin can read: each field and what is wrong with it, not zod's JSON. */
@@ -292,6 +305,12 @@ adminCallsRouter.put('/rtc-endpoints', async (req, res) => {
     if (auditError) console.warn('[calls] call_rtc_endpoints change was saved but not audited:', auditError.message);
   }
   res.json({ ok: true });
+});
+
+/** A link to the call check page (server/routes/callCheck.ts), good for 48 hours, for someone with no account. */
+adminCallsRouter.post('/call-check-link', (_req, res) => {
+  const link = signCallCheck();
+  res.json({ path: `/call-check?t=${link.token}`, expires_at: link.expiresAt });
 });
 
 adminCallsRouter.get('/probe/:workspace_id', async (req, res) => {

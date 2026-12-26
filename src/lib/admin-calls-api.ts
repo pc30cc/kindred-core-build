@@ -69,7 +69,29 @@ export interface CallTurnConfig {
   shared_secret_fingerprint?: string | null;
 }
 
+/** The ways a caller in the relay's countries can be sent; one per call (server/services/calls/foreignRelaySettings.ts). */
+export type RelayRoute = 'own' | 'cf-udp' | 'cf-tls' | 'cf-tcp';
+
+/** The relay abroad as Super Admin sees it; its key's secret is write-only. */
+export interface ForeignRelayView {
+  enabled: boolean;
+  key_id: string | null;
+  api_token_present: boolean;
+  api_token_fingerprint: string | null;
+  order: RelayRoute[];
+}
+
+export interface ForeignRelayPatch {
+  enabled?: boolean;
+  key_id?: string | null;
+  /** Omit to keep the stored one, '' to remove it. */
+  api_token?: string;
+  order?: RelayRoute[];
+}
+
 export interface CallNetworkBundle {
+  /** Super Admin's view only; an older backend sends none. */
+  foreign_relay?: ForeignRelayView;
   rtc_url: string | null;
   ws_url: string | null;
   recording_url: string | null;
@@ -177,6 +199,14 @@ export interface RtcEndpointsPatch {
   ice_policy?: 'all' | 'relay';
   region?: string | null;
   turn?: RtcTurnPatch;
+  foreign_relay?: ForeignRelayPatch;
+}
+
+/** A link to the call check page, good for 48 hours. */
+export async function createCallCheckLink(): Promise<{ path: string; expires_at: string }> {
+  const res = await fetch(`${API_BASE}/api/admin/calls/call-check-link`, { credentials: 'include', method: 'POST' });
+  if (!res.ok) throw new Error(await parseError(res));
+  return res.json();
 }
 
 export async function updateRtcEndpoints(

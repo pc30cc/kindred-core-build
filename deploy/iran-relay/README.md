@@ -182,6 +182,63 @@ its tokens carry none. A row without the countries gives its URLs to everyone
 on the calls that had them before the setting existed (not the call centre's
 two answers, above); one without a lifetime mints for 6 hours.
 
+### The relay abroad (Cloudflare)
+
+A second relay that needs no server in Iran: Cloudflare Realtime TURN
+(`turn.cloudflare.com`), for the day the Iran relay is down or a call through
+it does not work. Off by default; Super Admin -> Voice & Video -> Channels
+and recording -> "Relay abroad (Cloudflare)". It serves the countries listed
+for our own relay, named one by one, and nobody else. Code:
+`server/services/calls/foreignRelay.ts` (the choice, the credentials) and
+`foreignRelaySettings.ts` (the settings, `call_rtc_endpoints.foreign_relay`).
+
+- **No app release.** Installed apps get what they always got: one list of
+  TURN URLs with one username and password.
+- **One route per token**, never two: `own`, `cf-tls` (443, 5349), `cf-udp`
+  (3478, 443) or `cf-tcp` (80, 3478). A phone prefers UDP to TCP to TLS and
+  LiveKit keeps the first path that answers. With a UDP path that answers and
+  then dies beside a working TCP one, a call kept going back to the dead one
+  (measured on 2026-12-26); alone, the TCP one had no gap. Do not merge them.
+- **Which one**: the first in the order (default `own`, `cf-tls`, `cf-udp`,
+  `cf-tcp`) that is usable. Our own relay is asked over TCP from the backend
+  at most every 30 s, and one that does not answer twice is skipped. A relay
+  that answers but no longer reaches LiveKit (the tunnel is down) passes this
+  check; the next rule is what catches it.
+- **After a call that did not work the next route is tried**, when the caller
+  calls again within three minutes. "Did not work" is: they never got into the
+  room although they had 12 s to, or the call was answered, ended within 45 s
+  and is placed again (a visitor calling back; a member and the same person or
+  conversation, so an operator's short calls with different visitors say
+  nothing). That route then waits 30 minutes for that caller. Both this memory
+  and the credentials live in the backend's process: a restart forgets them and
+  starts from the first route. A call in progress is never moved: its route is
+  fixed by its token.
+- **Credentials** last 24 hours, because Cloudflare cuts a call whose
+  credentials expire and the apps cannot renew them; a ticker revokes them
+  within a minute or so of the call's end (not after a backend restart: then
+  they expire). One caller gets at most 30 new pairs an hour. If Cloudflare
+  does not answer within 2 s the call gets another route, and Cloudflare is
+  left alone for a minute.
+- **The key** is made in the Cloudflare dashboard (Realtime -> TURN Server).
+  Its secret is stored encrypted under `PLUGIN_SECRETS_MASTER_KEY` and is
+  shown only as a fingerprint. Price in December 2026: $0.05 per GB after
+  1,000 GB a month.
+
+**The call check.** "Create a test link" makes a link good for 48 hours
+(`/call-check?t=...`, `server/routes/callCheck.ts`). Someone in Iran opens it on
+mobile data, without an account: the page places a synthetic call through our
+LiveKit over each route in turn, 40 seconds of picture and sound each, and
+records the result in the audit log (`call_check.report`: operator, route,
+connect time, longest gap, bytes, transport). One link starts at most 40 routes
+an hour, and each room is closed after three minutes. It works before the relay is
+turned on, and that is the order: key, check on each mobile operator, then the
+switch. It proves the network and the browser; a real call from the installed
+apps is still needed, since they check Cloudflare's TLS certificate against
+roots of their own.
+
+What it cannot do: when Iran's international connection is cut completely, no
+server abroad is reachable, this one included.
+
 ## Changing it
 
 Super Admin → Voice & Video → Channels and recording → RTC and TURN endpoints

@@ -33,6 +33,7 @@ import {
 } from '@/lib/admin-calls-api';
 import { Loader2, Phone, Video, Save, AlertTriangle, CheckCircle2, KeyRound, Network, Disc } from 'lucide-react';
 import { AgoraExternalProviderPanel } from './AgoraExternalProviderPanel';
+import { ForeignRelayPanel } from './ForeignRelayPanel';
 import { RolePermissionsPanel } from './RolePermissionsPanel';
 import { useTranslation, type TranslationKey } from '@/i18n';
 
@@ -729,6 +730,10 @@ export function CallControlPlanePanel() {
 
         </div>
       </AdminPanel>
+
+      {network.foreign_relay && (
+        <ForeignRelayPanel key={JSON.stringify(network.foreign_relay)} relay={network.foreign_relay} onSaved={load} />
+      )}
 
       {/* Recording / retention */}
       <AdminPanel

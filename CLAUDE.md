@@ -380,6 +380,10 @@ LiveKit's own TURN (`turn.webyar.ai`) in those URLs, and `ws_url` stays
 page's lifetime) under its caller's name for the day, an opaque hash: the
 relay's quota counts by that name, so it stays the same on every token.
 Rotate the secret on the relay and in Super Admin together, at a quiet hour.
+A relay abroad (Cloudflare Realtime TURN, `foreign_relay` in the same row and
+page, off by default) takes over for the same countries when the Iran relay is
+down or a call through it failed; one token carries one transport, never two.
+Test it first with the page's call check link from a phone in Iran.
 Runbook (server, firewall, probe, changes): `deploy/iran-relay/README.md`.
 
 ## The mobile apps as a plan feature (owner, 2026-11-02)

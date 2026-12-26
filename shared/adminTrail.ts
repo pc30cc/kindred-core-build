@@ -196,6 +196,7 @@ POST /api/admin/enforcement/actions/:eventId/override | observability | enforcem
 
 /** Sent with a writing method, but nothing on the platform changes. */
 export const NOT_A_CHANGE: ReadonlySet<string> = new Set([
+  'POST /api/admin/calls/call-check-link',
   'POST /api/admin/user-status',
   'POST /api/admin/management/email-templates/preview',
   'POST /api/admin/management/email-templates/test-send',

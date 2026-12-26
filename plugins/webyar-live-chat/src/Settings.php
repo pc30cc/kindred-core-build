@@ -77,7 +77,7 @@ final class Settings {
 				add_settings_error(
 					self::OPTION,
 					'workspace_id',
-					__( 'That is not a workspace ID. Copy it from Settings → Setup & Integrations in your WebYar panel, or paste the whole install code.', 'webyar-live-chat' )
+					__( 'That is not a workspace ID. Copy it from Settings → Setup & Integrations in your WebYar panel, or paste the whole install code.', 'webyar' )
 				);
 				return $now;
 			}
@@ -110,7 +110,7 @@ final class Settings {
 					'paths',
 					sprintf(
 						/* translators: %s: the address that was typed. */
-						__( '“%s” was left out: an address that names its page after a “?” cannot be used here. Choose the page from the list of pages. The rest is saved.', 'webyar-live-chat' ),
+						__( '“%s” was left out: an address that names its page after a “?” cannot be used here. Choose the page from the list of pages. The rest is saved.', 'webyar' ),
 						esc_html( trim( $line ) )
 					)
 				);

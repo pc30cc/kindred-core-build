@@ -10,10 +10,17 @@ One source, two editions (`scripts/build/pluginEdition.mjs`):
 
 | | WebYar | RESPOK |
 | --- | --- | --- |
-| Slug, folder, text domain | `webyar-live-chat` | `respok-live-chat` |
+| Name | WebYar | RESPOK |
+| Slug, folder, text domain, WordPress.org address | `webyar` | `respok` |
 | Download | `/downloads/webyar-live-chat.zip` | `/downloads/respok-live-chat.zip` |
 | Addresses, mark, colours | `src/Brand.php`, `assets/brand.css` | the same files in `plugins/editions/respok/live-chat/` |
 | Directory art | `plugins/webyar-live-chat/.wordpress-org/` | `plugins/editions/respok/live-chat-wordpress-org/` |
+
+The name is the brand alone (owner, 2026-12-26). 1.0.0 was `webyar-live-chat`
+(`respok-live-chat`), another folder: WordPress installs 1.0.1 beside it, and the
+old one runs until it is deactivated. Deleting it deletes the shared settings, so
+connect again after that. The source folder, the option, the block and the
+download keep the old name.
 
 Customers download it from Settings → Setup & Integrations → WordPress.
 

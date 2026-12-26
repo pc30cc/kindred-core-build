@@ -9,8 +9,8 @@
 				el( blockEditor.RichText, {
 					tagName: 'span',
 					className: 'wp-block-button__link wp-element-button',
-					'aria-label': i18n.__( 'Button text', 'webyar-live-chat' ),
-					placeholder: i18n.__( 'Chat with us', 'webyar-live-chat' ),
+					'aria-label': i18n.__( 'Button text', 'webyar' ),
+					placeholder: i18n.__( 'Chat with us', 'webyar' ),
 					value: props.attributes.label,
 					allowedFormats: [],
 					withoutInteractiveFormatting: true,

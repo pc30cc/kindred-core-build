@@ -21,7 +21,7 @@ final class OpenButton {
 	public function init(): void {
 		add_shortcode( self::SHORTCODE, array( $this, 'shortcode' ) );
 		register_block_type( WEBYAR_LIVE_CHAT_DIR . 'blocks/button', array( 'render_callback' => array( $this, 'block' ) ) );
-		wp_set_script_translations( 'webyar-live-chat-button-editor-script', 'webyar-live-chat', WEBYAR_LIVE_CHAT_DIR . 'languages' );
+		wp_set_script_translations( 'webyar-live-chat-button-editor-script', 'webyar', WEBYAR_LIVE_CHAT_DIR . 'languages' );
 	}
 
 	/** @param mixed $attributes Shortcode attributes ('' when none are written). */
@@ -44,7 +44,7 @@ final class OpenButton {
 		return sprintf(
 			'<a class="wp-block-button__link wp-element-button webyar-chat-button" role="button" href="%s">%s</a>',
 			esc_attr( Frontend::HASH ),
-			esc_html( '' !== $label ? $label : __( 'Chat with us', 'webyar-live-chat' ) )
+			esc_html( '' !== $label ? $label : __( 'Chat with us', 'webyar' ) )
 		);
 	}
 }

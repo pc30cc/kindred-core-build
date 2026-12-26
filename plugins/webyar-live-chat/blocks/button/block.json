@@ -6,7 +6,7 @@
   "category": "widgets",
   "description": "A button that opens the chat.",
   "keywords": ["chat", "contact", "support"],
-  "textdomain": "webyar-live-chat",
+  "textdomain": "webyar",
   "attributes": {
     "label": { "type": "string", "default": "" }
   },

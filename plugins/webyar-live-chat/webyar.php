@@ -1,16 +1,16 @@
 <?php
 /**
- * Plugin Name:       WebYar Live Chat
+ * Plugin Name:       WebYar
  * Plugin URI:        https://webyar.ai
  * Description:       Add the WebYar chat to your website: answer visitors live, let the AI agent help, and open the chat from any button or link.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            WebYar
  * Author URI:        https://webyar.ai
  * License:           GPL-2.0-or-later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
- * Text Domain:       webyar-live-chat
+ * Text Domain:       webyar
  * Domain Path:       /languages
  *
  * Shows the chat widget of a WebYar workspace; the store connection
@@ -21,7 +21,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WEBYAR_LIVE_CHAT_VERSION', '1.0.0' );
+// 1.0.0 had another folder (webyar-live-chat): while it is still active beside this one, it alone runs.
+if ( defined( 'WEBYAR_LIVE_CHAT_VERSION' ) ) {
+	return;
+}
+
+define( 'WEBYAR_LIVE_CHAT_VERSION', '1.0.1' );
 define( 'WEBYAR_LIVE_CHAT_FILE', __FILE__ );
 define( 'WEBYAR_LIVE_CHAT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBYAR_LIVE_CHAT_URL', plugin_dir_url( __FILE__ ) );
@@ -43,7 +48,7 @@ add_action(
 	'init',
 	function () {
 		// The languages the package carries. On WordPress.org they come from translate.wordpress.org too.
-		load_plugin_textdomain( 'webyar-live-chat', false, dirname( plugin_basename( WEBYAR_LIVE_CHAT_FILE ) ) . '/languages' ); // phpcs:ignore PluginCheck.CodeAnalysis.DiscouragedFunctions.load_plugin_textdomainFound -- also installed from our own site, where WordPress loads no translation by itself.
+		load_plugin_textdomain( 'webyar', false, dirname( plugin_basename( WEBYAR_LIVE_CHAT_FILE ) ) . '/languages' ); // phpcs:ignore PluginCheck.CodeAnalysis.DiscouragedFunctions.load_plugin_textdomainFound -- also installed from our own site, where WordPress loads no translation by itself.
 	},
 	5
 );

@@ -27,8 +27,8 @@ import { resolveBuildBrand } from './build/brand.mjs';
 import { EDITION_CODE, pluginEditionsFor, transformTreeToRespok } from './build/pluginEdition.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const SOURCE_SLUG = `${EDITION_CODE.iran}-live-chat`;
-const SOURCE = join(ROOT, 'plugins', SOURCE_SLUG);
+const SOURCE_SLUG = EDITION_CODE.iran;
+const SOURCE = join(ROOT, 'plugins', `${SOURCE_SLUG}-live-chat`);
 const RESPOK_FILES = join(ROOT, 'plugins', 'editions', 'respok', 'live-chat');
 
 /**
@@ -40,9 +40,12 @@ const RESPOK_CONTRIBUTOR = 'respok';
 /** Everything else in the source folder (.wordpress-org/) stays out of the package. */
 const SHIP = [`${SOURCE_SLUG}.php`, 'uninstall.php', 'readme.txt', 'src', 'blocks', 'assets', 'languages'];
 
-/** The package's slug: its folder, main file, text domain and file name. */
+/**
+ * The package's slug, the brand alone (owner, 2026-12-26): its folder, main
+ * file, text domain and WordPress.org address. The download keeps its own name.
+ */
 export function liveChatSlug(edition) {
-  return `${EDITION_CODE[edition]}-live-chat`;
+  return EDITION_CODE[edition];
 }
 
 function listFiles(dir) {
@@ -79,7 +82,7 @@ export function packageLiveChat({ edition = 'iran', outDir = join(ROOT, 'public'
     execFileSync('zip', ['-X', '-q', '-D', built, ...files], { cwd: stage, stdio: 'inherit', env: { ...process.env, TZ: 'UTC' } });
 
     mkdirSync(outDir, { recursive: true });
-    const out = join(outDir, `${slug}.zip`);
+    const out = join(outDir, `${slug}-live-chat.zip`);
     cpSync(built, out);
     log.log(`✅ WordPress chat plugin packaged: ${slug} v${version}`);
     return out;

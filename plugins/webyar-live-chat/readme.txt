@@ -1,10 +1,10 @@
-=== WebYar Live Chat ===
+=== WebYar ===
 Contributors: webyarai
 Tags: live chat, chat widget, customer support, ai chatbot, video call
 Requires at least: 6.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -72,6 +72,9 @@ In Appearance → Menus (or the navigation block) add a custom link with the add
 2. The chat on your site, in your colors.
 
 == Changelog ==
+
+= 1.0.1 =
+* The plugin is now named WebYar.
 
 = 1.0.0 =
 * First release.

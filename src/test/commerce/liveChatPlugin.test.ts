@@ -26,8 +26,8 @@ const HAS_PHP = has('php');
 const ID = '7b0e9d8c-1f2a-4b3c-9d4e-5f6a7b8c9d0e';
 
 const EDITIONS = [
-  { edition: 'iran', slug: 'webyar-live-chat', ns: 'WebYar\\LiveChat', app: 'https://app.webyar.ai', api: 'https://api.webyar.ai' },
-  { edition: 'respok', slug: 'respok-live-chat', ns: 'Respok\\LiveChat', app: 'https://app.respok.app', api: 'https://api.respok.app' },
+  { edition: 'iran', slug: 'webyar', ns: 'WebYar\\LiveChat', app: 'https://app.webyar.ai', api: 'https://api.webyar.ai' },
+  { edition: 'respok', slug: 'respok', ns: 'Respok\\LiveChat', app: 'https://app.respok.app', api: 'https://api.respok.app' },
 ] as const;
 
 function walk(dir: string): string[] {
@@ -52,7 +52,7 @@ describe.skipIf(!HAS_ZIP)('the chat widget for WordPress', () => {
 
   it.each(EDITIONS)('$slug: the committed download is this source’s package', ({ slug }) => {
     const committed = join(work, `committed-${slug}`);
-    execFileSync('unzip', ['-q', join(root, 'public', 'downloads', `${slug}.zip`), '-d', committed]);
+    execFileSync('unzip', ['-q', join(root, 'public', 'downloads', `${slug}-live-chat.zip`), '-d', committed]);
     const files = walk(committed).map((f) => relative(committed, f));
     expect(files).toEqual(walk(join(work, 'x', slug)).map((f) => relative(join(work, 'x'), f)));
     for (const f of files) expect(readFileSync(join(committed, f)).equals(readFileSync(join(work, 'x', f))), f).toBe(true);
@@ -65,12 +65,19 @@ describe.skipIf(!HAS_ZIP)('the chat widget for WordPress', () => {
   });
 
   it('each readme names its own WordPress.org account', () => {
-    expect(read('webyar-live-chat', 'readme.txt')).toContain('\nContributors: webyarai\n');
-    expect(read('respok-live-chat', 'readme.txt')).toContain('\nContributors: respok\n');
+    expect(read('webyar', 'readme.txt')).toContain('\nContributors: webyarai\n');
+    expect(read('respok', 'readme.txt')).toContain('\nContributors: respok\n');
+  });
+
+  it('is named by the brand alone, which makes its WordPress.org address', () => {
+    for (const [slug, name] of [['webyar', 'WebYar'], ['respok', 'RESPOK']]) {
+      expect(read(slug, `${slug}.php`)).toMatch(new RegExp(`^ \\* Plugin Name:\\s+${name}$`, 'm'));
+      expect(read(slug, 'readme.txt').split('\n')[0]).toBe(`=== ${name} ===`);
+    }
   });
 
   it('nothing of the Iran brand in the RESPOK package', () => {
-    for (const file of walk(join(work, 'x', 'respok-live-chat'))) {
+    for (const file of walk(join(work, 'x', 'respok'))) {
       const text = `${relative(work, file)}\n${readFileSync(file, 'utf8')}`;
       expect(IRAN_BRAND_PATTERNS.filter((re: RegExp) => re.test(text)), file).toEqual([]);
     }
@@ -95,7 +102,7 @@ describe.skipIf(!HAS_ZIP)('the chat widget for WordPress', () => {
     for (const locale of ['fa_IR', 'tr_TR']) {
       const known = readMo(readFileSync(join(work, 'x', slug, 'languages', `${slug}-${locale}.mo`)));
       expect(texts.filter((t) => !known.get(t)), locale).toEqual([]);
-      const editor = JSON.parse(read(slug, `languages/${slug}-${locale}-${slug}-button-editor-script.json`));
+      const editor = JSON.parse(read(slug, `languages/${slug}-${locale}-${slug}-live-chat-button-editor-script.json`));
       for (const [, text] of read(slug, 'blocks/button/editor.js').matchAll(/__\(\s*'([^']+)'/g)) {
         expect(editor.locale_data.messages[text]?.[0], `${locale}: ${text}`).toBeTruthy();
       }

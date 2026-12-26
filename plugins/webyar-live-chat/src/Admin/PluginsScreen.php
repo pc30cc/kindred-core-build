@@ -19,7 +19,7 @@ final class PluginsScreen {
 	 */
 	public function links( $links ) {
 		if ( is_array( $links ) && current_user_can( 'manage_options' ) ) {
-			array_unshift( $links, sprintf( '<a href="%s">%s</a>', esc_url( Page::url() ), esc_html__( 'Settings', 'webyar-live-chat' ) ) );
+			array_unshift( $links, sprintf( '<a href="%s">%s</a>', esc_url( Page::url() ), esc_html__( 'Settings', 'webyar' ) ) );
 		}
 		return $links;
 	}

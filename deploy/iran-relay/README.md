@@ -28,7 +28,7 @@ phone (Iran) ──UDP/TCP 3478──▶ relay (Iran) ──UDP──▶ LiveKit
 ## The server
 
 - Iranian VPS, Desktop Commander device `webyar`
-  (`98a609d1-985f-4321-852c-c30fb76bb5e0`), public `185.213.167.216` and
+  (`5d2b4478-aef0-459d-a2ad-c366e527a409`), public `185.213.167.216` and
   `2a05:ab80:300:167::bd`, Ubuntu 26.04. It also runs the owner's other
   services (the Enamad viewer, the RESPOK dashboards, domain details): leave
   them alone.

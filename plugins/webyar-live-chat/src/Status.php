@@ -13,7 +13,7 @@ final class Status {
 
 	const TRANSIENT = 'webyar_live_chat_status';
 
-	/** ok | not_found | off | domain | unreachable */
+	/** ok | not_found | off | no_chat | domain | unreachable */
 	public static function check(): string {
 		$status = self::ask();
 		set_transient( self::TRANSIENT, $status, 5 * MINUTE_IN_SECONDS );
@@ -34,7 +34,12 @@ final class Status {
 					'Content-Type' => 'application/json',
 					'Origin'       => self::origin(),
 				),
-				'body'    => wp_json_encode( array( 'workspace_id' => Settings::get()['workspace_id'] ) ),
+				'body'    => wp_json_encode(
+					array(
+						'workspace_id'   => Settings::get()['workspace_id'],
+						'include_config' => true,
+					)
+				),
 			)
 		);
 		if ( is_wp_error( $response ) ) {
@@ -56,7 +61,7 @@ final class Status {
 			return 'off';
 		}
 		if ( 200 === $code && ! empty( $body['session_token'] ) ) {
-			return 'ok';
+			return false === ( $body['config']['features']['chat'] ?? true ) ? 'no_chat' : 'ok';
 		}
 		return 'unreachable';
 	}

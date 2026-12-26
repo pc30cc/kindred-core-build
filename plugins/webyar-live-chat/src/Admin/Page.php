@@ -68,7 +68,7 @@ final class Page {
 					__( 'This site shows a live chat provided by WebYar (%s). When you open a page with the chat, your browser connects to WebYar, which receives your IP address, your browser and the page you are on, and keeps what you write in the chat so that we can answer you.', 'webyar-live-chat' ),
 					Brand::SITE_URL
 				)
-			) . '</p>'
+			) . '</p><p>' . esc_html__( 'The chat keeps an identifier in a cookie, or in your browser’s storage, for up to one year, so that it recognizes you when you come back. If you are signed in to this site, your name and email may be sent with your first message.', 'webyar-live-chat' ) . '</p>'
 		);
 
 		if ( get_transient( 'webyar_live_chat_welcome' ) ) {
@@ -107,7 +107,19 @@ final class Page {
 		if ( ! current_user_can( 'manage_options' ) || '' === Settings::get()['workspace_id'] ) {
 			wp_send_json_error( null, 403 );
 		}
-		wp_send_json_success( Status::check() );
+		$known = self::known_status( Settings::get() );
+		wp_send_json_success( '' !== $known ? $known : Status::check() );
+	}
+
+	/** What this site's own settings already answer; '' when the service has to be asked. */
+	private static function known_status( array $settings ): string {
+		if ( Frontend::store_plugin_shows_chat() ) {
+			return '';
+		}
+		if ( ! $settings['enabled'] ) {
+			return 'paused';
+		}
+		return 'only' === $settings['scope'] && ! $settings['kinds'] && ! $settings['pages'] && '' === $settings['paths'] ? 'nowhere' : '';
 	}
 
 	/** What each answer of Status means to the site's owner: [ tone, title, text ]. */
@@ -115,6 +127,8 @@ final class Page {
 		return array(
 			'checking'    => array( 'wait', __( 'Checking the connection…', 'webyar-live-chat' ), __( 'This takes a few seconds.', 'webyar-live-chat' ) ),
 			'paused'      => array( 'off', __( 'The chat is off on this site', 'webyar-live-chat' ), __( 'Visitors do not see it. Your workspace stays connected.', 'webyar-live-chat' ) ),
+			'nowhere'     => array( 'warn', __( 'No page is chosen yet', 'webyar-live-chat' ), __( 'The chat appears only on the pages you choose, so for now it appears nowhere. Choose them below, or pick “Every page”.', 'webyar-live-chat' ) ),
+			'no_chat'     => array( 'warn', __( 'Live chat is switched off in WebYar', 'webyar-live-chat' ), __( 'Visitors cannot write to you. Switch live chat on under Widget → Behavior in your WebYar panel and make sure your plan includes it, then check again.', 'webyar-live-chat' ) ),
 			'ok'          => array( 'ok', __( 'The chat is live on your site', 'webyar-live-chat' ), __( 'Visitors can write to you now. Their messages arrive in your WebYar inbox.', 'webyar-live-chat' ) ),
 			'not_found'   => array( 'bad', __( 'This workspace was not found', 'webyar-live-chat' ), __( 'Copy the workspace ID again from Settings → Setup & Integrations in your WebYar panel.', 'webyar-live-chat' ) ),
 			'off'         => array( 'warn', __( 'The chat is switched off in WebYar', 'webyar-live-chat' ), __( 'Switch it on from the Widget page of your WebYar panel, then check again.', 'webyar-live-chat' ) ),
@@ -240,7 +254,8 @@ final class Page {
 	}
 
 	private function status_card( array $settings ): void {
-		$key      = $settings['enabled'] ? Status::last() : 'paused';
+		$known    = self::known_status( $settings );
+		$key      = '' !== $known ? $known : Status::last();
 		$statuses = self::statuses();
 		$ask      = ! isset( $statuses[ $key ] );
 		$status   = $statuses[ $ask ? 'checking' : $key ];
@@ -255,10 +270,12 @@ final class Page {
 		<div class="wylc-actions">
 			<?php self::outside_link( home_url( '/' ), __( 'See it on your site', 'webyar-live-chat' ), 'wylc-btn wylc-btn--main' ); ?>
 			<?php self::outside_link( self::panel_url( '/app/inbox' ), __( 'Open the inbox', 'webyar-live-chat' ), 'wylc-btn' ); ?>
+			<?php if ( ! Frontend::store_plugin_shows_chat() ) : ?>
 			<?php self::form( 'power' ); ?>
 				<input type="hidden" name="<?php echo esc_attr( self::name( 'enabled' ) ); ?>" value="<?php echo $settings['enabled'] ? '' : '1'; ?>">
 				<button type="submit" class="wylc-btn"><?php echo esc_html( $settings['enabled'] ? __( 'Switch off', 'webyar-live-chat' ) : __( 'Switch on', 'webyar-live-chat' ) ); ?></button>
 			</form>
+			<?php endif; ?>
 		</div>
 		<?php
 	}
@@ -284,7 +301,7 @@ final class Page {
 
 	private function connected( array $settings ): void {
 		if ( Frontend::store_plugin_shows_chat() ) {
-			echo '<p class="wylc-note">' . esc_html__( 'Your store’s WebYar for WooCommerce plugin already shows the chat and tells it which customer is signed in, so it keeps doing that on every page. The page choices below apply once you switch the chat off in that plugin.', 'webyar-live-chat' ) . '</p>';
+			echo '<p class="wylc-note">' . esc_html__( 'Your store’s WebYar for WooCommerce plugin already shows the chat and tells it which customer is signed in, so it keeps doing that on every page. To switch the chat off or choose its pages here, first switch the chat off in that plugin.', 'webyar-live-chat' ) . '</p>';
 		}
 		?>
 		<div class="wylc-grid">
@@ -309,7 +326,7 @@ final class Page {
 					<h3><?php esc_html_e( 'Connected workspace', 'webyar-live-chat' ); ?></h3>
 					<p><code dir="ltr"><?php echo esc_html( $settings['workspace_id'] ); ?></code></p>
 					<div class="wylc-actions">
-						<?php if ( $settings['enabled'] ) : ?>
+						<?php if ( 'paused' !== self::known_status( $settings ) ) : ?>
 							<button type="button" class="wylc-link" data-wylc-check><?php esc_html_e( 'Check again', 'webyar-live-chat' ); ?></button>
 						<?php endif; ?>
 						<?php self::form( 'disconnect' ); ?>

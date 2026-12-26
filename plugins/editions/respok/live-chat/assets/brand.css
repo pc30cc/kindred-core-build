@@ -12,3 +12,4 @@
 	--wylc-launcher: #ff5a3c;
 	--wylc-launcher-text: #fff;
 }
+.rtl .wylc { --wylc-hero: radial-gradient(90% 130% at 8% 0%, #3a3568 0%, #16142b 58%); }

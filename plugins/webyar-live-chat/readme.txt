@@ -2,7 +2,7 @@
 Contributors: webyar
 Tags: live chat, chat widget, customer support, ai chatbot, video call
 Requires at least: 6.0
-Tested up to: 6.9
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 1.0.0
 License: GPLv2 or later
@@ -33,7 +33,7 @@ This plugin shows the chat. To let the AI agent answer about products and orders
 
 This plugin connects your site to WebYar, the service that provides the chat. The chat cannot work without it.
 
-* **On your site's pages**, once you have connected a workspace, the visitor's browser loads the chat from app.webyar.ai and talks to api.webyar.ai. WebYar receives the workspace ID, the address of the page, the visitor's IP address and browser details, and what the visitor writes in the chat. If you turn on "Fill in the name and email of signed-in users", their name and email are sent with their first message.
+* **On your site's pages**, once you have connected a workspace, the visitor's browser loads the chat from app.webyar.ai and talks to api.webyar.ai. WebYar receives the workspace ID, the address of the page, the visitor's IP address and browser details, and what the visitor writes in the chat. The chat recognizes a returning visitor by an identifier it keeps in a cookie, or in the browser's storage, for up to one year. If you turn on "Fill in the name and email of signed-in users", their name and email are sent with their first message.
 * **On the plugin's settings page**, your server asks api.webyar.ai whether the chat is live. It sends the workspace ID and your site's address.
 
 Nothing is sent before you connect a workspace.

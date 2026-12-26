@@ -107,18 +107,37 @@ describe.skipIf(!HAS_ZIP)('the chat widget for WordPress', () => {
     const code = `
       define('ABSPATH', '/');
       function wp_check_invalid_utf8($s) { return $s; }
-      require $argv[1] . '/src/Settings.php'; require $argv[1] . '/src/PageRules.php';
+      function absint($n) { return abs((int) $n); }
+      function esc_html($s) { return $s; }
+      function __($s) { return $s; }
+      function home_url($p = '') { return 'https://shop.test/blog' . $p; }
+      function wp_parse_url($u, $c = -1) { return parse_url($u, $c); }
+      $errors = 0; function add_settings_error() { global $errors; $errors++; }
+      require $argv[1] . '/src/Settings.php'; require $argv[1] . '/src/PageRules.php'; require $argv[1] . '/src/Status.php';
       $id = [${ns}\\Settings::class, 'find_workspace_id']; $n = [${ns}\\PageRules::class, 'normalize']; $m = [${ns}\\PageRules::class, 'matches'];
+      $clean = fn($s) => ${ns}\\Settings::sanitize($s);
+      // Twice, as WordPress does on its first save: the second time the text is what was stored.
+      $persian = $clean($clean(['paths' => "/محصولات/\\r\\n/تماس-با-ما/*\\n/%D9%85/"]))['paths'];
+      $query = $clean(['paths' => "https://shop.test/?page_id=12\\nhttps://shop.test/blog/?p=3\\n/about/?a=1"])['paths'];
+      $live = ['session_token' => 't'];
       echo json_encode([
         array_map($id, ['${ID}', ' ${ID.toUpperCase()} ', '<script>window.__gs_id="${ID}";</script>', 'nonsense', '']),
         array_map($n, ['https://shop.test/Landing/?a=1', 'about', '/%D8%AF%D8%B1/', '/']),
         [$m('/landing', '/landing/*'), $m('/landing/a/b', '/landing/*'), $m('/landings', '/landing/*'), $m('/a.b', '/a.b'), $m('/axb', '/a.b')],
+        explode("\\n", $persian), [$query, $errors],
+        array_map(fn($a) => ${ns}\\Status::read(...$a), [
+          [200, $live], [200, $live + ['config' => ['features' => ['chat' => true]]]], [200, $live + ['config' => ['features' => ['chat' => false]]]],
+          [200, ['disabled' => true]], [404, ['disabled' => true]], [404, []], [403, ['code' => 'ORIGIN_DENIED']], [403, []], [502, []],
+        ]),
       ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);`;
     const result = execFileSync('php', ['-r', code, '--', join(work, 'x', slug)], { encoding: 'utf8' });
     expect(JSON.parse(result)).toEqual([
       [ID, ID, ID, '', ''],
       ['/landing', '/about', '/در', '/'],
       [true, true, false, true, false],
+      ['/محصولات', '/تماس-با-ما/*', '/م'],
+      ['/about', 2],
+      ['ok', 'ok', 'no_chat', 'off', 'not_found', 'unreachable', 'domain', 'unreachable', 'unreachable'],
     ]);
   });
 });

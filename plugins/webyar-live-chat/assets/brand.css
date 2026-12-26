@@ -12,3 +12,8 @@
 	--wylc-launcher: #ffc83d;
 	--wylc-launcher-text: #07443b;
 }
+/* The text stays on the dark side of the gradient: beside the picture in either direction, and alone on a phone. */
+.rtl .wylc { --wylc-hero: radial-gradient(120% 140% at 12% 0%, #16c7a8 0%, #0b7d6c 42%, #07443b 100%); }
+@media (max-width: 960px) {
+	.wylc, .rtl .wylc { --wylc-hero: linear-gradient(165deg, #0b7d6c 0%, #07443b 100%); }
+}

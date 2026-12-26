@@ -22,13 +22,29 @@ final class PageRules {
 				return true;
 			}
 		}
-		// The blog's own page is no singular page, but it is one of the site's pages.
-		$page = is_page() || is_home() ? (int) get_queried_object_id() : 0;
+		// The blog's own page and the shop are lists to WordPress, but they are pages of the site's.
+		if ( function_exists( 'is_shop' ) && is_shop() ) {
+			$page = (int) wc_get_page_id( 'shop' );
+		} else {
+			$page = is_page() || is_home() ? (int) get_queried_object_id() : 0;
+		}
 		if ( $page && in_array( $page, $settings['pages'], true ) ) {
 			return true;
 		}
 		$uri = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '/';
-		return self::matches( $uri, $settings['paths'] );
+		if ( self::matches( $uri, $settings['paths'] ) ) {
+			return true;
+		}
+		// A site in a folder (/blog): its addresses may be written without it.
+		$path = self::normalize( $uri );
+		$home = self::home_path();
+		return '/' !== $home && 0 === strpos( $path . '/', $home . '/' )
+			&& self::matches( '/' . ltrim( substr( $path, strlen( $home ) ), '/' ), $settings['paths'] );
+	}
+
+	/** The site's own folder; '/' when it has none. */
+	public static function home_path(): string {
+		return self::normalize( '/' . ltrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' ) );
 	}
 
 	private static function is_kind( string $kind ): bool {

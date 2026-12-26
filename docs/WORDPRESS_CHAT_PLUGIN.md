@@ -22,7 +22,7 @@ Customers download it from Settings → Setup & Integrations → WordPress.
 - The loader comes from the brand's own `app.*` address; only the ID is read
   from a pasted code, never an address.
 - "Is it working?" is the server asking `POST /api/widget/bootstrap` with the
-  site's own `Origin`: live, off in the panel, ID not found, or the site is not
+  site's own `Origin`: live, off in the panel, ID not found, live chat off, or the site is not
   on the allowed domains. The last answer is kept in a transient.
 - A link to `#webyar-chat` (`#respok-chat`), the block and the shortcode
   `[webyar_chat_button]` (`[respok_chat_button]`) open the chat.

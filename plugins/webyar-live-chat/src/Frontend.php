@@ -13,24 +13,23 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Frontend {
 
 	const HANDLE = 'webyar-live-chat';
-	const LOADER = 'webyar-live-chat-loader';
 
 	/** A link to this opens the chat; so does an address that ends with it. */
 	const HASH = '#webyar-chat';
 
 	public function register(): void {
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue' ) );
-		add_filter( 'script_loader_tag', array( $this, 'tag' ), 10, 2 );
 	}
 
 	/** Whether this page shows the chat. */
 	public static function is_shown(): bool {
 		$settings = Settings::get();
-		$shown    = '' !== $settings['workspace_id']
-			&& $settings['enabled']
+		$chosen   = $settings['enabled']
 			&& ! ( $settings['hide_staff'] && current_user_can( 'edit_posts' ) )
-			&& ! self::is_editing()
 			&& PageRules::allows( $settings );
+		$shown    = '' !== $settings['workspace_id']
+			&& ! self::is_editing()
+			&& ( $chosen || self::store_plugin_shows_chat() );
 		/**
 		 * The last word on whether this page shows the chat.
 		 *
@@ -61,7 +60,12 @@ final class Frontend {
 	 */
 	public static function store_plugin_shows_chat(): bool {
 		$store = '\WebYar\WooCommerce\Auth\CredentialStore';
-		if ( ! class_exists( 'WooCommerce' ) || ! class_exists( $store ) || ! method_exists( $store, 'stored' ) || null === $store::stored() ) {
+		if ( ! class_exists( 'WooCommerce' ) || ! class_exists( $store ) ) {
+			return false;
+		}
+		// Up to 1.2.6 it had get() alone.
+		$credential = method_exists( $store, 'stored' ) ? $store::stored() : $store::get();
+		if ( null === $credential ) {
 			return false;
 		}
 		$settings = get_option( 'webyar_wc_settings', array( 'auto_widget' => true ) );
@@ -91,17 +95,7 @@ final class Frontend {
 			return;
 		}
 		$settings = Settings::get();
-		$by_store = self::store_plugin_shows_chat();
-
-		$script = 'window.__gs=window.__gs||[];';
-		if ( ! $by_store ) {
-			// The flag tells an install code pasted in the theme that the chat is already here.
-			$script .= sprintf(
-				'window.__gs_loader_injected=true;window.__gs_id=%s;window.__gs_api_base=%s;',
-				self::json( $settings['workspace_id'] ),
-				self::json( self::api_url() )
-			);
-		}
+		$script   = 'window.__gs=window.__gs||[];';
 		if ( $settings['fill_visitor'] && is_user_logged_in() ) {
 			$user    = wp_get_current_user();
 			$script .= sprintf(
@@ -122,39 +116,37 @@ final class Frontend {
 			self::json( self::HASH )
 		);
 
-		// No file of its own: what the loader reads, and the links that open the chat.
+		if ( ! self::store_plugin_shows_chat() ) {
+			$script .= self::loader( $settings['workspace_id'] );
+		}
+
+		// No file of its own: the links that open the chat, and the install code.
 		wp_register_script( self::HANDLE, false, array(), WEBYAR_LIVE_CHAT_VERSION, true );
 		wp_add_inline_script( self::HANDLE, $script );
 		wp_enqueue_script( self::HANDLE );
-		if ( ! $by_store ) {
-			// phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion -- the service versions this address itself.
-			wp_enqueue_script( self::LOADER, self::app_url() . '/widget/loader.js', array( self::HANDLE ), null, true );
-		}
+	}
+
+	/**
+	 * The install code of the panel (src/lib/widgetEmbed.ts), guards included:
+	 * where one pasted in the theme, or our store plugin under any version or
+	 * name, has already added the chat, this adds nothing and changes nothing.
+	 */
+	private static function loader( string $workspace_id ): string {
+		return sprintf(
+			'(function(w,d,id,app,api){' .
+			'if(w.__gs_loaded||w.__gs_loader_injected||d.getElementById("gs-widget-loader"))return;' .
+			'w.__gs_loader_injected=true;w.__gs_id=id;w.__gs_api_base=api;' .
+			'var s=d.createElement("script");s.id="gs-widget-loader";s.async=true;s.src=app+"/widget/loader.js";' .
+			's.setAttribute("data-workspace-id",id);s.setAttribute("data-api-base",api);s.setAttribute("data-asset-base",app);' .
+			'd.head.appendChild(s)})(window,document,%s,%s,%s);',
+			self::json( $workspace_id ),
+			self::json( self::app_url() ),
+			self::json( self::api_url() )
+		);
 	}
 
 	/** @param mixed $value Text or a list of texts. */
 	private static function json( $value ): string {
 		return (string) wp_json_encode( $value, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES );
-	}
-
-	/**
-	 * The loader's own attributes. The last two ask Cloudflare and LiteSpeed
-	 * not to rewrite the tag, from which the loader reads where it came from.
-	 *
-	 * @param mixed $tag    The script tag.
-	 * @param mixed $handle Its handle.
-	 * @return mixed
-	 */
-	public function tag( $tag, $handle ) {
-		if ( self::LOADER !== $handle || ! is_string( $tag ) ) {
-			return $tag;
-		}
-		$attributes = sprintf(
-			'<script async data-workspace-id="%s" data-api-base="%s" data-asset-base="%s" data-cfasync="false" data-no-optimize="1" ',
-			esc_attr( Settings::get()['workspace_id'] ),
-			esc_attr( self::api_url() ),
-			esc_attr( self::app_url() )
-		);
-		return preg_replace( '/<script\s/', $attributes, $tag, 1 );
 	}
 }

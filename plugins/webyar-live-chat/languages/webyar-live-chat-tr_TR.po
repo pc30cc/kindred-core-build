@@ -124,8 +124,8 @@ msgstr "Merhaba! Nasıl yardımcı olabiliriz?"
 msgid "Do you ship to my city?"
 msgstr "Şehrime gönderiyor musunuz?"
 
-msgid "Your store’s WebYar for WooCommerce plugin already shows the chat and tells it which customer is signed in, so it keeps doing that on every page. The page choices below apply once you switch the chat off in that plugin."
-msgstr "Mağazanızdaki WebYar WooCommerce eklentisi sohbeti zaten gösteriyor ve oturum açmış müşteriyi tanıtıyor; bu yüzden her sayfada bunu yapmayı sürdürür. Aşağıdaki sayfa seçimleri, sohbeti o eklentide kapattığınızda geçerli olur."
+msgid "Your store’s WebYar for WooCommerce plugin already shows the chat and tells it which customer is signed in, so it keeps doing that on every page. To switch the chat off or choose its pages here, first switch the chat off in that plugin."
+msgstr "Mağazanızdaki WebYar WooCommerce eklentisi sohbeti zaten gösteriyor ve oturum açmış müşteriyi tanıtıyor; bu yüzden her sayfada bunu yapmayı sürdürür. Sohbeti buradan kapatmak veya sayfalarını seçmek için önce o eklentide sohbeti kapatın."
 
 msgid "Where the chat appears"
 msgstr "Sohbet nerede görünsün"
@@ -153,6 +153,24 @@ msgstr "Bize yazın"
 
 msgid "Connected workspace"
 msgstr "Bağlı çalışma alanı"
+
+msgid "“%s” was left out: an address that names its page after a “?” cannot be used here. Choose the page from the list of pages. The rest is saved."
+msgstr "“%s” eklenmedi: sayfayı “?” işaretinden sonra belirten bir adres burada kullanılamaz. Sayfayı sayfalar listesinden seçin. Diğer değişiklikler kaydedildi."
+
+msgid "The chat keeps an identifier in a cookie, or in your browser’s storage, for up to one year, so that it recognizes you when you come back. If you are signed in to this site, your name and email may be sent with your first message."
+msgstr "Sohbet, geri geldiğinizde sizi tanımak için bir kimliği en fazla bir yıl boyunca çerezde veya tarayıcınızın deposunda saklar. Bu sitede oturum açtıysanız adınız ve e-postanız ilk mesajınızla birlikte gönderilebilir."
+
+msgid "No page is chosen yet"
+msgstr "Henüz sayfa seçilmedi"
+
+msgid "The chat appears only on the pages you choose, so for now it appears nowhere. Choose them below, or pick “Every page”."
+msgstr "Sohbet yalnızca seçtiğiniz sayfalarda görünür, bu yüzden şimdilik hiçbir yerde görünmüyor. Aşağıdan sayfaları seçin veya “Her sayfada” seçeneğini işaretleyin."
+
+msgid "Live chat is switched off in WebYar"
+msgstr "Canlı sohbet WebYar’da kapalı"
+
+msgid "Visitors cannot write to you. Switch live chat on under Widget → Behavior in your WebYar panel and make sure your plan includes it, then check again."
+msgstr "Ziyaretçiler size yazamaz. WebYar panelinizde Widget → Davranış bölümünden canlı sohbeti açın, planınızın bunu içerdiğinden emin olun ve yeniden denetleyin."
 
 msgid "Check again"
 msgstr "Yeniden denetle"

@@ -124,8 +124,8 @@ msgstr "سلام! چه کمکی از ما برمی‌آید؟"
 msgid "Do you ship to my city?"
 msgstr "به شهر من هم ارسال دارید؟"
 
-msgid "Your store’s WebYar for WooCommerce plugin already shows the chat and tells it which customer is signed in, so it keeps doing that on every page. The page choices below apply once you switch the chat off in that plugin."
-msgstr "افزونهٔ ووکامرس وب‌یار در فروشگاه شما گفتگو را از قبل نمایش می‌دهد و مشتری واردشده را هم به آن معرفی می‌کند؛ پس همان افزونه در همهٔ صفحه‌ها این کار را ادامه می‌دهد. انتخاب صفحه‌های زیر وقتی اثر دارد که گفتگو را در آن افزونه خاموش کنید."
+msgid "Your store’s WebYar for WooCommerce plugin already shows the chat and tells it which customer is signed in, so it keeps doing that on every page. To switch the chat off or choose its pages here, first switch the chat off in that plugin."
+msgstr "افزونهٔ ووکامرس وب‌یار در فروشگاه شما گفتگو را از قبل نمایش می‌دهد و مشتری واردشده را هم به آن معرفی می‌کند؛ پس همان افزونه در همهٔ صفحه‌ها این کار را ادامه می‌دهد. برای خاموش کردن گفتگو یا انتخاب صفحه‌هایش از اینجا، اول گفتگو را در آن افزونه خاموش کنید."
 
 msgid "Where the chat appears"
 msgstr "گفتگو کجا دیده شود"
@@ -153,6 +153,24 @@ msgstr "گفتگو با ما"
 
 msgid "Connected workspace"
 msgstr "فضای کاری متصل"
+
+msgid "“%s” was left out: an address that names its page after a “?” cannot be used here. Choose the page from the list of pages. The rest is saved."
+msgstr "«%s» کنار گذاشته شد: نشانی‌ای که صفحه‌اش بعد از «?» آمده اینجا کار نمی‌کند. آن صفحه را از فهرست برگه‌ها انتخاب کنید. بقیهٔ تغییرات ذخیره شد."
+
+msgid "The chat keeps an identifier in a cookie, or in your browser’s storage, for up to one year, so that it recognizes you when you come back. If you are signed in to this site, your name and email may be sent with your first message."
+msgstr "گفتگو یک شناسه را تا یک سال در کوکی یا حافظهٔ مرورگر شما نگه می‌دارد تا وقتی برمی‌گردید شما را بشناسد. اگر وارد حساب خود در این سایت شده باشید، ممکن است نام و ایمیل شما همراه اولین پیامتان فرستاده شود."
+
+msgid "No page is chosen yet"
+msgstr "هنوز صفحه‌ای انتخاب نشده است"
+
+msgid "The chat appears only on the pages you choose, so for now it appears nowhere. Choose them below, or pick “Every page”."
+msgstr "گفتگو فقط در صفحه‌هایی دیده می‌شود که انتخاب کنید؛ پس فعلاً هیچ‌جا دیده نمی‌شود. صفحه‌ها را پایین انتخاب کنید یا «همهٔ صفحه‌ها» را بزنید."
+
+msgid "Live chat is switched off in WebYar"
+msgstr "گفتگوی آنلاین در پنل وب‌یار خاموش است"
+
+msgid "Visitors cannot write to you. Switch live chat on under Widget → Behavior in your WebYar panel and make sure your plan includes it, then check again."
+msgstr "بازدیدکننده‌ها نمی‌توانند پیام بدهند. گفتگوی آنلاین را در پنل وب‌یار از «ویجت ← رفتار» روشن کنید، مطمئن شوید پلن شما آن را دارد، و دوباره بررسی کنید."
 
 msgid "Check again"
 msgstr "بررسی دوباره"

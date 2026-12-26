@@ -1,5 +1,5 @@
 /* The settings page. Everything is under .wylc; colors come from brand.css. */
-.wylc { --wylc-line: #e2e4e7; --wylc-text: #1d2327; --wylc-muted: #50575e; max-width: 1080px; color: var(--wylc-text); }
+.wylc { --wp-admin-theme-color: var(--wylc-main); --wylc-line: #e2e4e7; --wylc-text: #1d2327; --wylc-muted: #50575e; max-width: 1080px; color: var(--wylc-text); }
 .wylc *, .wylc *::before, .wylc *::after { box-sizing: border-box; }
 .wylc .wp-header-end { margin: 0; border: 0; }
 .wylc h2, .wylc h3, .wylc p { margin: 0; }
@@ -9,6 +9,7 @@
 /* Hero */
 .wylc-hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 32px; margin-top: 16px; padding: 32px 36px; overflow: hidden; border-radius: 20px; background: var(--wylc-hero); color: var(--wylc-hero-text); }
 .wylc-hero :focus-visible { outline-color: #fff; }
+.wylc-hero .wylc-connect__row :focus-visible { outline-color: var(--wylc-main); }
 .wylc-hero__text { display: flex; flex-direction: column; align-self: center; gap: 14px; min-width: 0; }
 .wylc .wylc-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; font-size: 15px; font-weight: 600; }
 .wylc-brand img { border-radius: 12px; box-shadow: 0 0 0 1px rgb(255 255 255 / 25%); }
@@ -89,7 +90,8 @@
 .wylc-scopes { display: grid; gap: 4px; }
 .wylc-scopes label, .wylc-pages label { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 14px; }
 .wylc input[type="radio"], .wylc input[type="checkbox"] { flex: none; margin: 0; }
-.wylc input[type="radio"]:checked::before { background-color: var(--wylc-main); }
+.wylc input[type="radio"]:checked { border-color: var(--wylc-main); background: var(--wylc-main); }
+.wylc input[type="radio"]:checked::before { background-color: #fff; }
 .wylc-choice { display: grid; gap: 18px; margin-top: 10px; padding: 18px; border-radius: 12px; background: #f8f9f9; }
 .wylc form:has(input[value="all"]:checked) .wylc-choice { display: none; }
 .wylc-choice legend, .wylc-label { display: block; margin-bottom: 8px; padding: 0; font-size: 13.5px; font-weight: 600; }

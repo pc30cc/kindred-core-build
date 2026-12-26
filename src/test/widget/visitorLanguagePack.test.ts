@@ -102,7 +102,7 @@ describe('a pack', () => {
     expect(problemsOf((p) => { p.t1.nope = 'x'; })).toEqual(['t1.nope: the widget has no such word']);
     expect(problemsOf((p) => { delete (p as Partial<VisitorLanguagePackFile>).call; })).toContain('call: missing');
     expect(problemsOf((p) => { p.id = 'de'; })).toEqual(['pack: id is "de", not ja']);
-    expect(packProblems(null, REFERENCE, 'ja')).toEqual([{ at: 'pack', problem: 'not an object' }]);
+    expect(packProblems(null, REFERENCE, 'ja')).toEqual([{ at: 'pack', check: 'form', problem: 'not an object' }]);
   });
 
   it('with other placeholders, markup or a stray space has one', () => {

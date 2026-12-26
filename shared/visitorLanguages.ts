@@ -132,10 +132,23 @@ export function preferredVisitorLanguage(header: unknown, allowed: readonly stri
 
 // ─── The Super Admin's list, per edition ──────────────────────────────────
 
-/** `widget_edition_settings.visitor_languages` (migration 449). */
+/**
+ * A language for one brand: off, shown to the Super Admin only (inside the
+ * panel, docs/visitor-widget/P2C.md §6), or offered to visitors.
+ */
+export const VISITOR_LANGUAGE_STATES = ['disabled', 'preview', 'published'] as const;
+export type VisitorLanguageState = (typeof VISITOR_LANGUAGE_STATES)[number];
+
+/** `widget_edition_settings.visitor_languages` (migrations 449, 449c). */
 export interface VisitorLanguagePolicy {
-  /** The languages widgets may speak, in the order a selector lists them. [] = not set up: today's languages. */
+  /** Published: the languages widgets may speak, in the order a selector lists them. [] = not set up: today's languages. */
   enabled: string[];
+  /**
+   * In preview: never in `enabled`, absent when there is none. Only the Super
+   * Admin's own page reads it. Everything a visitor or a workspace gets is
+   * made from publicVisitorLanguagePolicy, which has no such key.
+   */
+  preview?: string[];
   /** Read when nothing else decides; null = the first of the list. */
   fallback: string | null;
 }
@@ -154,25 +167,61 @@ export function readVisitorLanguagePolicy(value: unknown): VisitorLanguagePolicy
   const raw = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const enabled = cleanVisitorLanguageList(raw.enabled);
   const fallback = visitorLanguage(raw.fallback)?.id ?? null;
-  return { enabled, fallback: fallback && enabled.includes(fallback) ? fallback : null };
+  return { enabled, ...previewOf(raw.preview, enabled), fallback: fallback && enabled.includes(fallback) ? fallback : null };
 }
 
-export type VisitorLanguagePolicyError = 'visitor_language_unknown' | 'visitor_language_fallback_not_enabled';
+/** `{ preview }` without what is published; `{}` with none. */
+function previewOf(value: unknown, enabled: readonly string[]): { preview?: string[] } {
+  const preview = cleanVisitorLanguageList(value).filter((id) => !enabled.includes(id));
+  return preview.length ? { preview } : {};
+}
 
-/** The policy a save asks for, read strictly. */
+/** The policy without its preview: the only one the widgets, the workspaces' pages and the caches may hold. */
+export function publicVisitorLanguagePolicy(policy: VisitorLanguagePolicy): VisitorLanguagePolicy {
+  return { enabled: policy.enabled, fallback: policy.fallback };
+}
+
+export function visitorLanguageState(policy: Pick<VisitorLanguagePolicy, 'enabled' | 'preview'>, id: string): VisitorLanguageState {
+  return policy.enabled.includes(id) ? 'published' : policy.preview?.includes(id) ? 'preview' : 'disabled';
+}
+
+/** The policy with one language in another state: published ones keep their order, a new one comes last. */
+export function withVisitorLanguageState(policy: VisitorLanguagePolicy, id: string, state: VisitorLanguageState): VisitorLanguagePolicy {
+  if (visitorLanguageState(policy, id) === state) return policy;
+  const enabled = policy.enabled.filter((x) => x !== id);
+  const preview = (policy.preview ?? []).filter((x) => x !== id);
+  if (state === 'published') enabled.push(id);
+  if (state === 'preview') preview.push(id);
+  return {
+    enabled,
+    ...(preview.length ? { preview } : {}),
+    fallback: policy.fallback && enabled.includes(policy.fallback) ? policy.fallback : null,
+  };
+}
+
+export type VisitorLanguagePolicyError =
+  | 'visitor_language_unknown' | 'visitor_language_preview_unknown' | 'visitor_language_fallback_not_enabled';
+
+/**
+ * The policy a save asks for, read strictly. Without `preview` (a page opened
+ * before there was one) the stored list stays, less what is published now.
+ */
 export function parseVisitorLanguagePolicy(
-  value: { enabled: readonly string[]; fallback?: string | null },
+  value: { enabled: readonly string[]; preview?: readonly string[] | null; fallback?: string | null },
+  stored?: Pick<VisitorLanguagePolicy, 'preview'> | null,
 ): { ok: true; policy: VisitorLanguagePolicy } | { ok: false; code: VisitorLanguagePolicyError } {
   if (value.enabled.some((id) => !visitorLanguage(id))) return { ok: false, code: 'visitor_language_unknown' };
+  if (value.preview?.some((id) => !visitorLanguage(id))) return { ok: false, code: 'visitor_language_preview_unknown' };
   const enabled = cleanVisitorLanguageList(value.enabled);
-  if (!value.fallback) return { ok: true, policy: { enabled, fallback: null } };
+  const preview = previewOf(value.preview ?? stored?.preview, enabled);
+  if (!value.fallback) return { ok: true, policy: { enabled, ...preview, fallback: null } };
   const fallback = visitorLanguage(value.fallback)?.id;
   if (!fallback) return { ok: false, code: 'visitor_language_unknown' };
   if (!enabled.includes(fallback)) return { ok: false, code: 'visitor_language_fallback_not_enabled' };
-  return { ok: true, policy: { enabled, fallback } };
+  return { ok: true, policy: { enabled, ...preview, fallback } };
 }
 
-/** Whether the Super Admin set visitor languages up; without it every widget is as before P2. */
+/** Whether the Super Admin set visitor languages up; without it (a preview alone included) every widget is as before P2. */
 export function visitorLanguagesOn(policy: VisitorLanguagePolicy): boolean {
   return policy.enabled.length > 0;
 }

@@ -299,7 +299,14 @@ for (const v of VARIANTS) {
       expect((await groups(page)).length).toBeGreaterThan(3);
       await expect.poll(async () => (await groups(page)).every((g) => g === 0)).toBe(true);
       if (state === 'mobile-chat-operator') {
-        // A tap hovers the line it lands on (iOS and Android alike); another tap moves it.
+        // A tap hovers the line it lands on (iOS and Android alike); another tap moves it. The page here also
+        // has the mouse that opened the chat, which no phone has: when the fade below the tap repaints the line,
+        // Chromium 153 gives the hover back to where that mouse stands. Without the fade the tap's own is read.
+        await page.evaluate(() => {
+          const now = document.createElement('style');
+          now.textContent = '.msg-actions { transition: none !important; }';
+          document.getElementById('gs-host')!.shadowRoot!.append(now);
+        });
         const second = page.locator('[data-chat-messages] .msg.operator').nth(1);
         await second.tap();
         const want = await only(page, second);

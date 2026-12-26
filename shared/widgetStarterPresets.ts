@@ -24,7 +24,8 @@ export interface WidgetStarterPreset {
 /**
  * The first of an edition's sets is used when the asked language has none.
  * The assistant's chip works while the AI answers visitors and the demo's
- * once its page is given; until then each starts a conversation with the
+ * once the workspace or the brand has a booking link (widgetBooking.ts); until
+ * then each starts a conversation with the
  * team under its `fallback` (chatTemplateCatalog.ts visitorTopics).
  */
 const PRESETS: Readonly<Record<Edition, readonly WidgetStarterPreset[]>> = {
@@ -35,7 +36,7 @@ const PRESETS: Readonly<Record<Edition, readonly WidgetStarterPreset[]>> = {
         { label: 'تعرفه‌ها', icon: 'card' },
         { label: 'آزمایش دستیار هوشمند', icon: 'chat', kind: 'ai', fallback: 'گفتگو با پشتیبانی' },
         { label: 'راهنمای نصب', icon: 'help' },
-        { label: 'درخواست مشاوره', icon: 'clock', kind: 'link', fallback: 'گفتگو برای مشاوره' },
+        { label: 'درخواست مشاوره', icon: 'clock', kind: 'link', booking: true, fallback: 'گفتگو برای مشاوره' },
       ],
       askExamples: ['چطور ویجت را روی سایتم نصب کنم؟', 'فرق پلن‌ها چیست؟'],
     },
@@ -47,7 +48,7 @@ const PRESETS: Readonly<Record<Edition, readonly WidgetStarterPreset[]>> = {
         { label: 'Plans & Pricing', icon: 'card' },
         { label: 'Try AI Assistant', icon: 'chat', kind: 'ai', fallback: 'Talk to support' },
         { label: 'Installation Guide', icon: 'help' },
-        { label: 'Book a Demo', icon: 'clock', kind: 'link', fallback: 'Ask about a demo' },
+        { label: 'Book a Demo', icon: 'clock', kind: 'link', booking: true, fallback: 'Ask about a demo' },
       ],
       askExamples: ['How do I add the widget to my site?', 'What is the difference between the plans?'],
     },
@@ -57,7 +58,7 @@ const PRESETS: Readonly<Record<Edition, readonly WidgetStarterPreset[]>> = {
         { label: 'Planlar ve fiyatlar', icon: 'card' },
         { label: 'Yapay zekâyı deneyin', icon: 'chat', kind: 'ai', fallback: 'Desteğe yazın' },
         { label: 'Kurulum rehberi', icon: 'help' },
-        { label: 'Demo talep edin', icon: 'clock', kind: 'link', fallback: 'Demo hakkında sorun' },
+        { label: 'Demo talep edin', icon: 'clock', kind: 'link', booking: true, fallback: 'Demo hakkında sorun' },
       ],
       askExamples: ['Widget’ı siteme nasıl eklerim?', 'Planlar arasındaki fark nedir?'],
     },

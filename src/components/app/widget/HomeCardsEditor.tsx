@@ -205,7 +205,6 @@ export function HomeCardsEditor({
           dir="ltr"
           className="text-start"
           disabled={!allowed}
-          maxLength={HOME_CARD_LIMITS.url}
           value={value}
           placeholder={ADDRESS_START}
           aria-invalid={!!error || undefined}

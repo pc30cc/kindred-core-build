@@ -143,13 +143,14 @@ describe('the Languages tab says what its list decides', () => {
 });
 
 describe('a stored default the dashboard cannot open in', () => {
-  it('a legacy text-only default shows, badges and saves the language the dashboard opens in', async () => {
+  it('a language the dashboard does not have is neither shown nor sent back; the default is the one it opens in', async () => {
     await openSettings({ region_mode: 'multi', active_locales: ['ar', 'en', 'tr'], default_locale: 'ar', site_mode: 'multi_language' });
     settingsTab('languages');
     expect(within(languageCard('en')).getByText('admin.brandingPage.common.default')).toBeInTheDocument();
-    expect(within(languageCard('ar')).queryByText('admin.brandingPage.common.default')).toBeNull();
+    expect(screen.queryByText('admin.brandingPage.languages.ar')).toBeNull();
+    for (const code of ['en', 'fa', 'tr']) expect(languageCard(code)).toBeInTheDocument();
     const put = await saveWithAnEdit();
-    expect(put).toMatchObject({ default_locale: 'en', active_locales: ['ar', 'en', 'tr'] });
+    expect(put).toMatchObject({ default_locale: 'en', active_locales: ['en', 'tr'] });
   });
 
   it('a tagged default reads as its language', async () => {
@@ -157,7 +158,7 @@ describe('a stored default the dashboard cannot open in', () => {
     settingsTab('languages');
     expect(within(languageCard('fa')).getByText('admin.brandingPage.common.default')).toBeInTheDocument();
     const put = await saveWithAnEdit();
-    expect(put).toMatchObject({ default_locale: 'fa' });
+    expect(put).toMatchObject({ default_locale: 'fa', active_locales: ['fa'] });
   });
 
   it('a default that is a panel language among the active ones is kept as it is', async () => {

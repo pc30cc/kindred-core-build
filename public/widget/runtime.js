@@ -215,7 +215,8 @@
       text = typeof text === 'string' ? text.trim() : '';
       if (text) keys.split(' ').forEach(function (k) { words[k] = ownText(text, locale); });
     }
-    put(own.online, 'online on availOnline');
+    // Nothing known about the team: no "online" of ours, the owner's label stays.
+    put(own.online || ((config.availability || {}).unknown && I18n.t(locale, 'homeReplyUnknown')), 'online on availOnline');
     put(own.offline, 'off away awayEmail availOffline');
     put(offlineMessageOf(config), 'awayT');
     config.words = words;
@@ -309,10 +310,10 @@
   }
 
   /**
-   * The estimated reply time in place of "a few minutes"
-   * (`config.replyEstimate`, shared/replyEstimate.ts `replyEstimateFor`): the
-   * chosen department's minutes, where it has its own, else the workspace's.
-   * '' with nothing to say (a department's 0 included): the usual line stays.
+   * The measured reply time (`config.replyEstimate`, shared/replyEstimate.ts
+   * `replyEstimateFor`): the chosen department's minutes, where it has its
+   * own, else the workspace's. '' with nothing measured (a department's 0
+   * included): no time is promised then (owner, 2026-12-25).
    */
   function replyEstimateText(ctx, t) {
     var est = ctx.config.replyEstimate;
@@ -325,6 +326,41 @@
     return t('homeReplyEstimate').split('{n}').join(localNumber(ctx, n));
   }
 
+  /**
+   * What stands for a reply time while the team is online, by the name the
+   * renderers ask for it (`homeReplyFast`): the measured one, else ''; the
+   * renderer then says its online word alone. While nothing is known about the
+   * team that word is `homeReplyUnknown` already (ownWords), so it is said here
+   * only beside a label of the owner's.
+   */
+  function paceText(ctx, t) {
+    var av = ctx.config.availability || {};
+    return replyEstimateText(ctx, t) || (av.unknown && ((av.labels || {}).own || {}).online ? t('homeReplyUnknown') : '');
+  }
+
+  /**
+   * "We reply from Monday 9:00 AM": when the team is back
+   * (availability.next_open_at), '' without a time still to come. The weekday
+   * past today, the date past a week; Persian in Tehran time, unless the
+   * edition's hints say otherwise, any other language in the visitor's.
+   */
+  function backText(ctx, t) {
+    var config = ctx.config;
+    var at = new Date((config.availability || {}).next_open_at || NaN);
+    if (!(at > Date.now())) return '';
+    var fa = /^fa/i.test(ctx.locale || '');
+    var gregorian = config.calendar === 'gregorian';
+    var zone = !fa ? undefined : gregorian ? config.timeZone || undefined : 'Asia/Tehran';
+    function say(date, opts, tag) { opts.timeZone = zone; return new Intl.DateTimeFormat(tag, opts).format(date); }
+    function dayOf(date) { return say(date, { year: 'numeric', month: '2-digit', day: '2-digit' }, 'en-CA'); }
+    try {
+      var opts = { hour: 'numeric', minute: '2-digit' };
+      if (at - Date.now() > 6 * 864e5) { opts.day = 'numeric'; opts.month = 'long'; }
+      else if (dayOf(at) !== dayOf(new Date())) opts.weekday = 'long';
+      return t('homeReplyFrom').split('{time}').join(say(at, opts, fa ? 'fa-IR-u-ca-' + (gregorian ? 'gregory' : 'persian') : config.intl));
+    } catch (_) { return ''; }
+  }
+
   function resolvePresentation(ctx, t) {
     var registry = window.__gs_presentation_registry;
     var desc = registry && typeof registry.resolve === 'function'
@@ -333,8 +369,13 @@
     var mod = desc ? window[desc.globalKey] : null;
     if (!mod || typeof mod.create !== 'function') return null;
     ownWords(ctx.config, ctx.locale);
+    // (t1 and t2 write the return time themselves.)
+    var saysBack = desc.globalKey === '__gs_presentation_default';
     return mod.create({
-      t: function (key) { return ctx.config.ownWords[key] || (key === 'homeReplyFast' && replyEstimateText(ctx, t)) || t(key); },
+      t: function (key) {
+        return ctx.config.ownWords[key] || (key === 'homeReplyFast' ? paceText(ctx, t)
+          : (key === 'homeReplySlow' && saysBack && backText(ctx, t)) || t(key));
+      },
       escapeHtml: Util.escapeHtml,
       // Linking is Core's call, not a template's: the scheme allow-list and
       // the escaping are security, and every presentation has to inherit
@@ -1316,7 +1357,6 @@
         homeTeamOffline: "We're offline at the moment",
         homeStartChat: 'Start a conversation',
         homeLeaveMessage: 'Leave a message',
-        homeReplyFast: 'Typically replies in a few minutes',
         homeReplyEstimate: 'Usually replies in about {n} minutes',
         homeReplyEstimateHour: 'Usually replies in about an hour',
         kbLoadError: 'We couldn\'t load the articles. Try again in a moment, or ask us in chat.',
@@ -1329,12 +1369,14 @@
         homeCardPlay: 'Play the video',
         newTab: 'opens in a new tab',
         homeReplySlow: "We'll reply here as soon as we're back",
+        homeReplyFrom: 'We reply from {time}',
+        homeReplyUnknown: 'Send us a message',
         homeHelpTitle: 'Find an answer',
         homeSeeAll: 'See all',
         voiceCall: 'Voice', videoCall: 'Video',
         typeMsg: 'Type a message...',
         reply: 'Quote', copy: 'Copy', you: 'You', wyAiAssistant: 'AI assistant', wyAiShort: 'AI',
-        intro: "Send us a message and we'll get back to you shortly.",
+        intro: "Send us a message and we'll answer you here.",
         name: 'Name', email: 'Email', phone: 'Phone number',
         continue: 'Continue', back: 'Back',
         prechatIntro: 'Before we start, please share a few details so we can stay in touch.',
@@ -1570,7 +1612,7 @@
         wyMoreArticles: 'More articles',
         wyArticlesSuggest: 'Suggested articles',
         wyConnectOperator: 'Connect to an operator',
-        wyPrecontactDesc: 'Tell us how to reach you and an operator will join shortly.',
+        wyPrecontactDesc: 'Tell us how to reach you and an operator will join the chat.',
         wyArticleHelpful: 'Was this article helpful?',
         wyHelpfulYes: 'Helpful',
         wyHelpfulNo: 'Not helpful',
@@ -1603,7 +1645,6 @@
         homeTeamOffline: 'در حال حاضر آفلاین هستیم',
         homeStartChat: 'شروع گفتگو',
         homeLeaveMessage: 'پیغام بگذارید',
-        homeReplyFast: 'معمولاً در چند دقیقه پاسخ می‌دهیم',
         homeReplyEstimate: 'معمولاً در حدود {n} دقیقه پاسخ می‌دهیم',
         homeReplyEstimateHour: 'معمولاً در حدود یک ساعت پاسخ می‌دهیم',
         kbLoadError: 'مقاله‌ها بارگذاری نشد. کمی بعد دوباره امتحان کنید یا در گفتگو بپرسید.',
@@ -1616,6 +1657,8 @@
         homeCardPlay: 'پخش ویدیو',
         newTab: 'در زبانه‌ی تازه باز می‌شود',
         homeReplySlow: 'به‌محض بازگشت، همین‌جا در گفتگو پاسخ می‌دهیم',
+        homeReplyFrom: 'از {time} پاسخ می‌دهیم',
+        homeReplyUnknown: 'پیام خود را بفرستید',
         homeHelpTitle: 'پاسخ خود را پیدا کنید',
         homeSeeAll: 'مشاهده همه',
         voiceCall: 'تماس صوتی', videoCall: 'تماس تصویری',
@@ -1871,7 +1914,6 @@
         homeTeamOffline: 'Şu anda çevrimdışıyız',
         homeStartChat: 'Sohbeti başlat',
         homeLeaveMessage: 'Mesaj bırakın',
-        homeReplyFast: 'Genellikle birkaç dakika içinde yanıtlıyoruz',
         homeReplyEstimate: 'Genellikle yaklaşık {n} dakikada yanıtlıyoruz',
         homeReplyEstimateHour: 'Genellikle yaklaşık bir saatte yanıtlıyoruz',
         kbLoadError: 'Makaleler yüklenemedi. Birazdan yeniden deneyin ya da sohbetten sorun.',
@@ -1884,6 +1926,8 @@
         homeCardPlay: 'Videoyu oynat',
         newTab: 'yeni sekmede açılır',
         homeReplySlow: 'Döner dönmez burada yanıtlayacağız',
+        homeReplyFrom: '{time} itibarıyla yanıtlıyoruz',
+        homeReplyUnknown: 'Bize mesaj yazın',
         homeHelpTitle: 'Yanıtınızı bulun',
         homeSeeAll: 'Tümünü gör',
         voiceCall: 'Sesli', videoCall: 'Görüntülü',
@@ -2109,7 +2153,7 @@
         wyMoreArticles: 'Daha fazla makale',
         wyArticlesSuggest: 'Önerilen makaleler',
         wyConnectOperator: 'Operatöre bağlan',
-        wyPrecontactDesc: 'Size nasıl ulaşacağımızı yazın, bir operatör kısa sürede katılacak.',
+        wyPrecontactDesc: 'Size nasıl ulaşacağımızı yazın, bir operatör sohbete katılacak.',
         wyArticleHelpful: 'Bu makale yardımcı oldu mu?',
         wyHelpfulYes: 'Yardımcı oldu',
         wyHelpfulNo: 'Yardımcı olmadı',
@@ -3819,12 +3863,12 @@
 
     // The state is the server's at page load; it is read again
     // (GET /api/widget/availability) when the panel opens (at most once a
-    // minute), every few minutes while it is open and seen, and when the
+    // minute), once a minute while it is open and seen, and when the
     // team is due back (next_open_at, with a few seconds' spread), so a
     // visitor who opened the page before the hours began (or before they
     // ended) sees the team as it is now.
     var REFRESH_OPEN_MS = 60000;
-    var REFRESH_WATCH_MS = 180000;
+    var REFRESH_WATCH_MS = 55000;
     var lastFetch = Date.now();
     var fetching = false;
     var dueTimer = null;
@@ -3847,7 +3891,11 @@
     /** A fresh answer: the state, the offline mode, the labels and the offline message as the server has them now. */
     function apply(next) {
       if (!next || typeof next !== 'object') return;
-      availability = Object.assign({}, ctx.config.availability || {}, next);
+      // A check that could not tell (`unknown`) leaves the state known before
+      // it as it is; the first one that can takes the mark away.
+      var known = next.unknown && !availability.unknown ? { state: availability.state, next_open_at: availability.next_open_at } : { unknown: next.unknown };
+      availability = Object.assign({}, ctx.config.availability || {}, next, known);
+      if (!known.unknown) delete availability.unknown;
       ctx.config.availability = availability;
       ownWords(ctx.config, ctx.locale);
       offlineMode = modeOf(availability);
@@ -3924,6 +3972,7 @@
     }
 
     function labelFor(status) {
+      if (status === 'online' && availability.unknown && !(customLabels.own || {}).online) return t('homeReplyUnknown');
       if (customLabels[status]) return String(customLabels[status]);
       if (status === 'online') return t('availOnline');
       if (status === 'away') return t('availAway');
@@ -3939,14 +3988,19 @@
       var cur = presenceStore.get();
       var label = labelFor(status);
       var message = typeof availability.offline_message === 'string' ? availability.offline_message.trim() : '';
+      var unknown = !!availability.unknown;
+      var nextOpenAt = availability.next_open_at || null;
       if (cur.status === status && (cur.lastChange
-        ? cur.offlineMode === offlineMode && (cur.offlineMessage || '') === message && cur.label === label
+        ? cur.offlineMode === offlineMode && (cur.offlineMessage || '') === message && cur.label === label &&
+          !!cur.unknown === unknown && (cur.nextOpenAt || null) === nextOpenAt
         : serverState !== 'offline' || cur.label)) return;
       presenceStore.set({
         status: status,
         label: label,
         offlineMode: offlineMode,
         offlineMessage: message,
+        unknown: unknown,
+        nextOpenAt: nextOpenAt,
         liveChatEnabled: liveChatEnabled,
         lastChange: Date.now(),
       });
@@ -10323,6 +10377,13 @@
       presenceLabel.textContent = s.label || '';
     }
     function paintPresence() { renderPresence(ctx.headerPresence()); }
+    /** Nothing known about the team: the stylesheets show no "online" dot (`data-avail`). */
+    function markAvail() {
+      if ((ctx.config.availability || {}).unknown) panel.setAttribute('data-avail', 'unknown');
+      else panel.removeAttribute('data-avail');
+    }
+    presenceStore.subscribe(markAvail);
+    markAvail();
     presenceStore.subscribe(paintPresence);
     chatStore.subscribe(paintPresence);
     paintPresence();
@@ -10858,14 +10919,22 @@
 
     // Re-render body when department state changes (mode resolves, or user
     // selects). Only redraw if currently visible to avoid wasted paints.
-    // The chat's header is drawn once: the chosen department's own reply time
-    // (`config.replyEstimate`) takes the place of the one it says.
-    var paceSaid = replyEstimateText(ctx, t) || t('homeReplyFast');
+    /**
+     * A chat header drawn once (`default`): its lines, online and away, say
+     * what they would say now: the chosen department's own reply time, when
+     * the team is back, the neutral words.
+     */
+    function renewHeadLines() {
+      var said = chatFrame && Presentation.chatFrameHtml ? chatFrame.querySelectorAll('.wy-head-sub') : [];
+      if (!said.length) return;
+      var now = treeOf(Presentation.chatFrameHtml(shellVm)).querySelectorAll('.wy-head-sub');
+      if (now.length === said.length) Array.prototype.forEach.call(said, function (el, i) {
+        if (el.textContent !== now[i].textContent) el.textContent = now[i].textContent;
+      });
+    }
+    presenceStore.subscribe(renewHeadLines);
     departmentStore.subscribe(function () {
-      var pace = replyEstimateText(ctx, t) || t('homeReplyFast');
-      var sub = pace !== paceSaid && chatFrame && chatFrame.querySelector('.wy-head-sub');
-      if (sub && sub.textContent === paceSaid) sub.textContent = pace;
-      paceSaid = pace;
+      renewHeadLines();
       if (shellStore.get().isOpen && !deptRetrying) renderBody();
     });
 
@@ -12378,10 +12447,6 @@
       var fieldText = ownPlaceholder ? ownText(ownPlaceholder, ctx.locale) : fieldAt < 0 ? '' : shape.frame[fieldAt].getAttribute('placeholder') || '';
       if (msgInput && ownPlaceholder) msgInput.setAttribute('placeholder', fieldText);
       if (typingLabel) typingLabel.textContent = I18n.translate(from, ctx.locale, typingLabel.textContent) || typingLabel.textContent;
-      var pace = replyEstimateText(ctx, t) || t('homeReplyFast');
-      var sub = chatFrame && chatFrame.querySelector('.wy-head-sub');
-      if (sub && sub.textContent === paceSaid) sub.textContent = pace;
-      paceSaid = pace;
       // What waits in the composer (their own words quoted too), the connection's line, the call.
       if (pendingQuote && pendingQuote.author === I18n.t(from, 'you')) {
         pendingQuote.author = t('you');
@@ -12400,6 +12465,7 @@
         }) });
       }
       presence.apply(config.availability);
+      renewHeadLines();
       applyComposerState();
       syncAttachButton();
       syncJumpButton();
@@ -12494,15 +12560,17 @@
      * otherwise land ahead of the question it is answering. Away (the
      * leave-a-message form owns the tab), the text pre-fills that form.
      * Only these words go: a text, a file or a quote the visitor has in the
-     * composer and has not sent is still there afterwards, unsent.
+     * composer and has not sent is still there afterwards, unsent. A new
+     * conversation goes to `departmentId`, when one is given (a topic's).
      */
     var waiting = '';
-    ctx.startWith = function (text) {
+    ctx.startWith = function (text, departmentId) {
       text = String(text || '').trim();
       if (!text || !chatEnabled) return;
       function go() {
         try { ctx.__handoffRequested = false; } catch (_) {}
         noIntroEpoch = ConvEpoch.get();
+        giveDepartment(departmentId);
         var away = deriveChatTabState().name === ENTRY_FLOW_STATE.OFFLINE_CONTACT;
         if (away) { ctx.__quotaDraft = text; switchTab('chat'); return; }
         switchTab('chat');
@@ -12541,13 +12609,40 @@
           '<span class="sr-only"> ' + Util.escapeHtml(t('newTab')) + '</span>');
       });
     };
+    /**
+     * What a topic does ("book a time" or any other), the one place that says
+     * so: `{ url }` opens a page, `{ departmentId }` starts a conversation
+     * with that department, `{}` one with whoever takes it. (A callback
+     * request, once the widget has one, stands between the page and those.)
+     */
+    ctx.bookingAction = function (topic) {
+      return topic && topic.url ? { url: topic.url } : topic && topic.departmentId ? { departmentId: topic.departmentId } : {};
+    };
+    /**
+     * The department a topic names, for a conversation not begun yet: one the
+     * visitor could have chosen (a list not read yet is the server's to check:
+     * it drops an id that is none), in the place of the one another topic
+     * named. A running thread stays where it is; one with only the AI's own
+     * greeting in it, drawn before anything exists, is not running.
+     */
+    function giveDepartment(id) {
+      var now = chatStore.get();
+      if (now.conversationId || (now.messages || []).some(function (m) { return !(m && m.introLocal); })) return;
+      var s = departmentStore.get();
+      var chat = (s.modes || {}).chat;
+      if (id && chat && !chat.failed && !(chat.visible_departments || []).some(function (d) { return d && d.id === id; })) id = null;
+      if (id) { if (id !== s.selectedId) deptSelect(id, 'topic'); }
+      else if (s.selectedFromCh === 'topic') departmentStore.set({ selectedId: null, selectedFromCh: null });
+    }
     /** A topic pressed: its page (one with an address), else its words sent: in the thread as an answer, from home as a new conversation. */
     ctx.openTopic = function (label) {
       label = String(label || '').trim();
       if (!label) return;
-      var page = pageTopics().filter(function (x) { return String(x.label).trim() === label; })[0];
-      if (page) { window.open(page.url, '_blank', 'noopener,noreferrer'); return; }
-      if (shellStore.get().activeTab !== 'chat') { ctx.startWith(label); return; }
+      var list = (config.templateOptions || {}).topics;
+      var todo = ctx.bookingAction((Array.isArray(list) ? list : []).filter(function (x) { return x && String(x.label).trim() === label; })[0]);
+      if (todo.url) { window.open(todo.url, '_blank', 'noopener,noreferrer'); return; }
+      if (shellStore.get().activeTab !== 'chat') { ctx.startWith(label, todo.departmentId); return; }
+      giveDepartment(todo.departmentId);
       chatUI.sendMessage(label, renderBody);
       // Topics also show in a human-only thread, where a "thinking" row would
       // wait for an AI that never answers.
@@ -13832,8 +13927,9 @@
         // a phone, focusing a textarea summons the on-screen keyboard, which
         // eats half the panel before the visitor has decided to type.
         setTimeout(function () {
-          // (Nor from the list of languages the visitor opened meanwhile: that closes it.)
-          if (!shellStore.get().isOpen || langListOpen() || ext('autofocus', coreFocused)) return;
+          // (Nor from the language selector the visitor went to meanwhile: with its list open, that closes it.)
+          var onLang = langUi && shadowRoot && langUi.node.contains(shadowRoot.activeElement);
+          if (!shellStore.get().isOpen || langListOpen() || onLang || ext('autofocus', coreFocused)) return;
           var wantsComposer = msgInput
             && !msgInput.disabled
             && !isCoarsePointer()

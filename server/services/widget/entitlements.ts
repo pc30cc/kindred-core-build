@@ -83,6 +83,8 @@ export const WIDGET_CUSTOMIZATION_CAPABILITY: Record<string, { capability: strin
   // the Super Admin's option defaults.
   widget_template_id: { capability: 'widget_appearance', reset: null },
   widget_template_options: { capability: 'widget_appearance', reset: {} },
+  // The page the "book a time" topic opens (migration 449c): topics are template options.
+  booking_url: { capability: 'widget_appearance', reset: null },
   // The rest of the Appearance editor without a capability of its own: what a
   // workspace that chose nothing has (the brand's colour, the workspace's
   // name, the visitor's language, else `locale`).

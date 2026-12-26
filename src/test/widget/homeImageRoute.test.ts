@@ -72,6 +72,7 @@ vi.mock('../../../server/services/widget/configSnapshot.js', async (orig) => ({
   ...(await orig<object>()),
   getWorkspaceWidgetSnapshot: async () => { if (!state.snapshot) throw new Error('db'); return { settings: {} }; },
   getChatTemplateCatalog: async () => ({ catalog: { edition: 'iran', defaultId: 'default', entries: [] }, edition: 'iran', ready: true }),
+  getWidgetPlatformSnapshot: async () => ({ bookingUrls: {}, bookingReady: true }),
 }));
 vi.mock('../../../server/services/platformHosts.js', () => ({
   isPlatformWorkspace: async (_c: unknown, ws: string) => {

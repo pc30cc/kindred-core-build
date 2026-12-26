@@ -322,7 +322,7 @@ describe('cleanChatTemplateCatalogInput — a Super Admin save', () => {
 
 describe('the after-chat options (issue #340): csat, transcriptEmail, prechatMode', () => {
   it('who reads which: the rating card every template\'s, the transcript both new templates\', the step form Template 1\'s', () => {
-    expect(CHAT_TEMPLATE_OPTIONS.t1).toEqual(['navStyle', 'navMode', 'topics', 'prechatMode', 'csat', 'transcriptEmail']);
+    expect(CHAT_TEMPLATE_OPTIONS.t1).toEqual(['navStyle', 'navMode', 'topics', 'homeTopics', 'prechatMode', 'csat', 'transcriptEmail']);
     expect(CHAT_TEMPLATE_OPTIONS.t2).toEqual(['topics', 'askExamples', 'csat', 'transcriptEmail', 'queuePlace']);
     expect(CHAT_TEMPLATE_OPTIONS.default).toEqual(['topics', 'csat', 'queuePlace']);
     expect(CHAT_TEMPLATE_OPTIONS.intl).toEqual(['topics', 'csat', 'queuePlace']);
@@ -397,6 +397,19 @@ describe('topics in every template, the queue place, and topics that need someth
     const set = iranOn({ default: { enabled: true, options: { topics: [{ label: 'a', icon: 'tag' }], queuePlace: true } } });
     expect(resolveChatTemplateOptions(set, 'default', {})).toMatchObject({ queuePlace: true, topics: [{ label: 'a', icon: 'tag' }] });
     expect(resolveChatTemplateOptions(set, 'default', { topics: [], queuePlace: false })).toEqual({ csat: true });
+  });
+
+  it('Template 1 shows its topics on the home only once the workspace says so (P2C)', () => {
+    const c = iranOn();
+    const topics = [{ label: 'a', icon: 'tag' }];
+    for (const homeTopics of [undefined, false, 'yes']) {
+      expect(resolveChatTemplateOptions(c, 't1', { topics, homeTopics })).not.toHaveProperty('homeTopics');
+    }
+    expect(resolveChatTemplateOptions(c, 't1', { topics, homeTopics: true })).toMatchObject({ topics, homeTopics: true });
+    expect(chatTemplateOptionDefaults('t1')).not.toHaveProperty('homeTopics');
+    // The templates that have always had them there take no switch.
+    for (const id of ['default', 't2']) expect(resolveChatTemplateOptions(c, id, { topics, homeTopics: true })).not.toHaveProperty('homeTopics');
+    expect(cleanTemplateOptionsInput({ homeTopics: 1 })).toMatchObject({ ok: false, key: 'homeTopics' });
   });
 
   it('kind, page and fallback: cleaned, kept, and a page that is not https refused by name', () => {

@@ -116,7 +116,11 @@ describe.each(LANGUAGES.map((l) => [l.id, l] as const))('%s', (id, language: Vis
 
   it('is written in its own script', () => {
     const own = SCRIPTS[language.script];
-    expect(failing(words, (text) => {
+    // "Powered by" stands before the brand's Latin name, as other products
+    // write it: kept in English where the pack says so, and that line alone.
+    const credit = ['core.poweredBy', 'call.powered_by'].filter((at) => at in (pack.sameAsEnglish ?? {}));
+    expect(failing(words, (text, w) => {
+      if (credit.includes(w.at)) return text !== w.en;
       const letters = [...bare(text).replace(LATIN_EVERYWHERE, '')].filter((ch) => /\p{L}/u.test(ch));
       return letters.some((ch) => !own.test(ch));
     })).toEqual([]);

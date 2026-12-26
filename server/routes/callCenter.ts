@@ -516,7 +516,7 @@ const settingsPatchSchema = z.object({
   departments_enabled: z.boolean().optional(),
   allow_visitor_department_choice: z.boolean().optional(),
   widget_default_locale: callWidgetLanguageSchema.nullable().optional(),
-  widget_enabled_locales: boundedArray(callWidgetLanguageSchema, 20).nullable().optional(),
+  widget_enabled_locales: boundedArray(callWidgetLanguageSchema, 60).transform((ids) => [...new Set(ids)]).nullable().optional(),
   widget_custom_texts: boundedRecord(boundedRecord(z.string().max(200), 1000), 50).nullable().optional(),
 }).strict();
 
@@ -2204,7 +2204,7 @@ const platformPatchSchema = z.object({
   max_recording_storage_mb: platformCount,
   disabled_message: z.record(z.unknown()).optional(),
   widget_default_locale: callWidgetLanguageSchema.optional(),
-  widget_available_locales: boundedArray(callWidgetLanguageSchema, 20, 1).optional(),
+  widget_available_locales: boundedArray(callWidgetLanguageSchema, 60, 1).transform((ids) => [...new Set(ids)]).optional(),
   // Ringback / queue experience (super-admin scope) — was missing from the
   // schema and silently dropped by z.object.strip() in the previous task.
   ringback_enabled: z.boolean().optional(),

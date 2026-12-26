@@ -35,7 +35,7 @@ import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { visitorLanguage } from '../../../shared/visitorLanguages.js';
 import { visitorPackWords } from './visitorLanguages.js';
-import { anyCustomerAvailableOperator, type WorkspaceAvailabilityPrefs } from './customerAvailability.js';
+import { anyCustomerAvailableOperator, loadWorkspaceAvailabilityPrefs, type WorkspaceAvailabilityPrefs } from './customerAvailability.js';
 // The time-zone helpers are shared with the call widget's callback slots
 // (one implementation; shared/callbackSlots.ts).
 import {
@@ -71,6 +71,13 @@ export interface AvailabilitySnapshot {
   next_open_at: string | null; // ISO UTC
   timezone: string;
   offline_mode: OfflineMode;
+  /**
+   * Whether anybody is there could not be read. `state` stays 'online' (rule
+   * 1 fails open: sending, routing and the AI go on), but the widget says
+   * neither online nor away. Absent when known, a workspace without members
+   * included.
+   */
+  unknown?: true;
   /** `own`: only what the owner wrote in this language, when anything (the widget cannot tell it from the built-in). */
   labels: { online: string; offline: string; own?: { online?: string; offline?: string } };
   offline_message: string;
@@ -310,20 +317,23 @@ export interface ResolveAvailabilityInput {
  * CUSTOMER-FACING ONLY: manual status + personal schedule. Connection state
  * (tab, socket, Centrifugo) is deliberately NOT an input, so a minimized
  * browser or a realtime outage can never flip the messenger offline.
- * Fails open (never offline) on lookup errors and for member-less workspaces.
+ * Fails open (never offline) on lookup errors and for member-less workspaces;
+ * the first are also `unknown`, for the widget's words.
  */
 async function customerFacingState(
   config: ServerConfig,
   workspaceId: string,
   now: Date,
   preloaded?: WorkspaceAvailabilityPrefs,
-): Promise<{ offline: boolean }> {
+): Promise<{ offline: boolean; unknown?: true }> {
   try {
-    const { anyAvailable, memberCount } = await anyCustomerAvailableOperator(config, workspaceId, now, preloaded);
-    return { offline: memberCount > 0 && !anyAvailable };
+    const prefs = preloaded ?? await loadWorkspaceAvailabilityPrefs(config, workspaceId);
+    const { anyAvailable, memberCount } = await anyCustomerAvailableOperator(config, workspaceId, now, prefs);
+    if (memberCount > 0 && !anyAvailable) return { offline: true };
+    return { offline: false, ...(prefs.unread ? { unknown: true as const } : {}) };
   } catch (err: unknown) {
     console.warn('[availability] operator availability lookup failed:', err instanceof Error ? err.message : err);
-    return { offline: false };
+    return { offline: false, unknown: true };
   }
 }
 
@@ -419,6 +429,7 @@ async function snapshotFor(
       offline_mode: offlineMode,
       labels,
       offline_message: offlineMessage,
+      ...(state.unknown ? { unknown: true as const } : {}),
     };
   }
 
@@ -465,7 +476,8 @@ async function snapshotFor(
     // Within business hours — but if every operator is force-offline,
     // invisible or outside their own personal schedule, flip the widget to
     // offline so visitors aren't promised "we're online".
-    if ((await customerFacingState(config, workspaceId, now, input.availabilityPrefs)).offline) {
+    const team = await customerFacingState(config, workspaceId, now, input.availabilityPrefs);
+    if (team.offline) {
       return {
         state: 'offline',
         reason: 'no_operators_online',
@@ -486,6 +498,7 @@ async function snapshotFor(
       offline_mode: offlineMode,
       labels,
       offline_message: offlineMessage,
+      ...(team.unknown ? { unknown: true as const } : {}),
     };
   }
 
@@ -551,6 +564,8 @@ export function snapshotToWirePayload(snap: AvailabilitySnapshot, extras: WireEx
     offline_mode: snap.offline_mode,
     labels: snap.labels,
     offline_message: snap.offline_message,
+    // Only while the team's state could not be read.
+    ...(snap.unknown ? { unknown: true as const } : {}),
     ...(typeof extras.quota_full === 'boolean' ? { quota_full: extras.quota_full } : {}),
   };
 }

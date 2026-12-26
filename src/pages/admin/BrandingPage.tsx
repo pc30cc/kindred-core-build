@@ -342,23 +342,11 @@ function UiDefaultsSection() {
 }
 
 // ── Settings Section (was Localized Text) ──
+// The languages of the dashboard (shared/panelLanguages.ts): the server takes no other.
 const ALL_LOCALES = [
   { code: 'en', labelKey: 'en', flag: '🇺🇸' },
   { code: 'fa', labelKey: 'fa', flag: '🇮🇷' },
   { code: 'tr', labelKey: 'tr', flag: '🇹🇷' },
-  { code: 'ar', labelKey: 'ar', flag: '🇸🇦' },
-  { code: 'de', labelKey: 'de', flag: '🇩🇪' },
-  { code: 'fr', labelKey: 'fr', flag: '🇫🇷' },
-  { code: 'es', labelKey: 'es', flag: '🇪🇸' },
-  { code: 'ru', labelKey: 'ru', flag: '🇷🇺' },
-  { code: 'zh', labelKey: 'zh', flag: '🇨🇳' },
-  { code: 'ja', labelKey: 'ja', flag: '🇯🇵' },
-  { code: 'ko', labelKey: 'ko', flag: '🇰🇷' },
-  { code: 'pt', labelKey: 'pt', flag: '🇧🇷' },
-  { code: 'it', labelKey: 'it', flag: '🇮🇹' },
-  { code: 'nl', labelKey: 'nl', flag: '🇳🇱' },
-  { code: 'hi', labelKey: 'hi', flag: '🇮🇳' },
-  { code: 'ku', labelKey: 'ku', flag: '🏳️' },
 ];
 
 const LOCALIZED_FIELDS: { key: keyof PlatformBrandingLocalized; hasDescription?: boolean }[] = [
@@ -457,9 +445,9 @@ function SettingsSection() {
   useEffect(() => {
     if (settings && !editing.current.settings) {
       // None stored reads as the panel does: Iran Persian, Multi all three.
-      const storedActive: string[] = Array.isArray(settings.active_locales) && settings.active_locales.length
-        ? (settings.active_locales as string[])
-        : panelLanguagesFor({ region_mode: settings.region_mode }).locales;
+      // Only languages of the panel, as every reader takes them: a legacy
+      // value ('ar', 'fa-IR') would be sent back and refused with the save.
+      const storedActive: string[] = panelLanguagesFor({ region_mode: settings.region_mode, active_locales: settings.active_locales }).locales;
       const storedDefault = settings.default_locale;
       // A stored default the dashboard cannot open in (a legacy 'ar', a
       // tagged 'fa-IR', one no longer active) is shown as the one it does
@@ -616,7 +604,7 @@ function SettingsSection() {
   // Turkey and Global pin one language. Iran keeps WebYar's brand, Toman and
   // gateways whatever the dashboard's languages are (shared/panelLanguages.ts).
   const languagesPinned = regionMode === 'turkey' || regionMode === 'global';
-  // The dashboard is translated into these; the others are branding text only.
+  // The active languages the dashboard is translated into.
   // The default is always among them (the load above makes it a panel
   // language), so the Select never shows blank.
   // In Iran the active languages are the dashboard's only, so every language
@@ -809,10 +797,7 @@ function SettingsSection() {
                       <span className="text-lg">{l.flag}</span>
                       <div className="flex-1 min-w-0">
                         <div className="text-sm font-medium truncate">{localeLabel(l.code)}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {l.code}
-                          {!isPanelLocale(l.code) && <> · {t('admin.brandingPage.settings.languages.textOnly')}</>}
-                        </div>
+                        <div className="text-xs text-muted-foreground">{l.code}</div>
                       </div>
                       {isDefault && <Badge variant="default" className="text-[10px] shrink-0">{t('admin.brandingPage.common.default')}</Badge>}
                       {isActive && !isDefault && <Badge variant="outline" className="text-[10px] shrink-0">{t('admin.brandingPage.common.active')}</Badge>}

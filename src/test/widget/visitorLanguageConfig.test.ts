@@ -193,6 +193,36 @@ describe('set up', () => {
   });
 });
 
+describe('a language in preview', () => {
+  it('is as good as off for every visitor: not offered, not spoken, not asked for, and named nowhere', async () => {
+    const answers: string[] = [];
+    for (const languages of [{ enabled: ['en', 'fa'], fallback: 'en' }, { enabled: ['en', 'fa'], preview: ['de', 'pt-BR'], fallback: 'en' }]) {
+      for (const widget of [{}, { widget_language: 'de' }, { widget_languages: ['de', 'en'] }]) {
+        await setUp('international', languages, widget);
+        for (const [browser, choice] of [['de-DE', undefined], ['de-DE', 'de'], ['en', 'pt-BR']] as const) {
+          const out = await body('international', browser, choice);
+          expect(out.locale, JSON.stringify([widget, browser, choice])).toBe('en');
+          answers.push(JSON.stringify(out));
+        }
+        const boot = Object.assign(request('de'), { body: { ui_language: 'de' } });
+        answers.push(JSON.stringify((await snapshots.resolveWidgetConfigBody(config, boot, WS, { edition: 'international', quotaFull: null })).body));
+      }
+    }
+    // Byte for byte what a widget without the preview is told.
+    const half = answers.length / 2;
+    expect(answers.slice(half)).toEqual(answers.slice(0, half));
+  });
+
+  it('alone, it leaves the widget as if nothing were set up', async () => {
+    for (const edition of ['iran', 'international'] as const) {
+      await setUp(edition, {});
+      const before = JSON.stringify(await body(edition, 'de', 'de'));
+      await setUp(edition, { enabled: [], preview: ['de'], fallback: null });
+      expect(JSON.stringify(await body(edition, 'de', 'de')), edition).toBe(before);
+    }
+  });
+});
+
 describe('before migration 449, or with an unreadable list', () => {
   it('the widget is as it was', async () => {
     await setUp('international', { enabled: ['de'] });

@@ -122,7 +122,10 @@ describe('the real states', () => {
   it('the home follows who is online now: start a conversation, or leave a message', () => {
     const on = paint('default', { view: 'home', availabilityState: 'online' });
     expect(text(on.panel)).toContain(on.words('homeStartChat'));
-    expect(text(on.panel)).toContain(on.words('homeReplyFast'));
+    // No reply time that nobody measured: only that the team is here.
+    expect(on.words('availOnline')).toBeTruthy();
+    expect(text(on.panel)).toContain(on.words('availOnline'));
+    expect(text(on.panel)).not.toContain('homeReplyFast');
     const away = paint('default', { view: 'home', availabilityState: 'offline' });
     expect(text(away.panel)).toContain(away.words('homeLeaveMessage'));
     expect(text(away.panel)).not.toContain(away.words('homeStartChat'));
@@ -304,17 +307,18 @@ describe('a visitor language pack', () => {
   const settled = async (language: string) => {
     const { container } = render(<WidgetLivePreview settings={{ widget_language: language }} brandName="Acme" view="home" templateId="t1" templateOptions={{}} />);
     const frame = () => container.querySelector('iframe')?.getAttribute('srcdoc') || '';
-    const before = frame();
+    // No frame at all: one that starts empty and is filled at once can stay blank in a browser.
+    const before = container.querySelector('iframe');
     await waitFor(() => expect(frame()).toContain('__gs_i18n'));
     return { before, doc: frame() };
   };
 
-  it('its words come from the same file the visitor\'s runtime is cut from, blank until they are here, and in its direction', async () => {
+  it('its words come from the same file the visitor\'s runtime is cut from, no frame until they are here, and in its direction', async () => {
     for (const [language, dir] of [['de', 'ltr'], ['ar', 'rtl']] as const) {
       const pack = JSON.parse(readFileSync(resolve(process.cwd(), `shared/visitorPacks/${language}.json`), 'utf8')) as { core: Record<string, string>; t1: { q: string }; server: { welcome: string } };
       const { before, doc } = await settled(language);
       cleanup();
-      expect(before, 'nothing in another language first').toBe('');
+      expect(before, 'no frame, so nothing in another language, first').toBeNull();
       const page = new JSDOM(doc, { runScripts: 'outside-only' });
       const w = page.window as unknown as Record<string, unknown> & { eval: (s: string) => void };
       const script = Array.from((page.window.document as Document).querySelectorAll('script:not([src])')).map((s) => s.textContent).join('\n');

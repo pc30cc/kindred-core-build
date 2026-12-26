@@ -120,6 +120,24 @@ describe('bootstrap', () => {
   });
 });
 
+describe('a language in preview', () => {
+  it('is spoken by no call widget and offered in neither list', async () => {
+    db.widget_edition_settings = [{ edition: 'international', chat_templates: {}, visitor_languages: { enabled: ['en', 'ar'], preview: ['de'], fallback: null } }];
+    Object.assign(db.call_center_settings[0], { widget_default_locale: 'de', widget_enabled_locales: ['de', 'en'] });
+    const out = await i18n();
+    expect(out).toMatchObject({ default_locale: 'en', available_locales: ['en'] });
+    expect(JSON.stringify(out)).not.toContain('de"');
+    for (const path of ['/api/call-center/admin/platform', `/api/call-center/settings?workspaceId=${WS}`]) {
+      expect((await panel.get<{ pack_languages: Array<{ id: string }> }>(path)).body.pack_languages.map((l) => l.id), path).toEqual(['ar']);
+    }
+    db.call_center_settings[0].widget_enabled_locales = ['en'];
+    db.call_center_settings[0].widget_default_locale = null;
+    expect(await saveWorkspace({ widget_enabled_locales: ['de'] })).toMatchObject({ status: 400, body: { error: 'visitor_language_not_offered', id: 'de' } });
+    db.platform_call_center_settings[0].widget_available_locales = ['en'];
+    expect(await savePlatform({ widget_available_locales: ['en', 'de'] })).toMatchObject({ status: 400, body: { error: 'visitor_language_not_offered', id: 'de' } });
+  });
+});
+
 describe('a workspace\'s save', () => {
   it('takes a pack the platform lists, in any letter case, and refuses the others by name', async () => {
     const ok = await saveWorkspace({ widget_default_locale: 'DE', widget_enabled_locales: ['en', 'de'] });

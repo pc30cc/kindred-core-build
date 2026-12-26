@@ -67,8 +67,21 @@ export const COUNTED: Readonly<Record<string, string>> = {
   'call.eta_value_minutes': 'n',
 };
 
+/**
+ * Chips whose words are SENT as the visitor's own message (the way to the
+ * team, t2's order row): the operator reads them as if the visitor had typed
+ * them, so they are in the visitor's voice, never an order to the visitor
+ * ("I want to talk to your team", not "Talk to our team"). For whoever writes
+ * or reads a pack; no code can check it.
+ */
+export const VISITOR_VOICE: readonly string[] = ['server.topicContact', 't2.trackMsg'];
+
 /** Not words of a language: the byte units and an example address, the same everywhere unless a pack says otherwise. */
 const NOT_WORDS = /^(?:[KM]?B|\S+@\S+)$/;
+/** Whether a text of the widget holds words at all: not a comma, a unit of bytes or an example address. */
+export function hasWords(text: string): boolean {
+  return !NOT_WORDS.test(text) && /\p{L}/u.test(text.replace(/\{\w+\}/g, ''));
+}
 /** t2's sentences with an English plural ending ("article{s}"): English grammar, never in a pack. */
 const ENGLISH_PLURAL_KEYS = new Set(['t2.helpSub', 't2.arts', 't2.found']);
 
@@ -112,62 +125,105 @@ function hasPlurals(id: string): boolean {
   try { return new Intl.PluralRules(id).resolvedOptions().pluralCategories.length > 1; } catch { return true; }
 }
 
+/**
+ * What Super Admin's language list reports about a language's words
+ * (shared/visitorLanguageReview.ts), in the order it is told:
+ *   missing       a word that is not there, or one the widget does not have
+ *   untranslated  still the English word, without a reason
+ *   placeholders  a {name} lost, added or renamed
+ *   plurals       a word that would change with the number
+ *   direction     a word in the other direction's script, or a direction mark
+ *   width         too wide for the place it stands in
+ *   form          a space, a control character, the file's own fields
+ */
+export const PACK_CHECKS = ['missing', 'untranslated', 'placeholders', 'plurals', 'direction', 'width', 'form'] as const;
+export type PackCheck = (typeof PACK_CHECKS)[number];
+
 export interface PackProblem {
   /** `section.key`, or the section, or 'pack'. */
   at: string;
+  check: PackCheck;
   problem: string;
+}
+
+/** Scripts read from right to left. */
+const RTL_LETTER = /[\p{Script=Arab}\p{Script=Hebr}]/u;
+/** ISO 15924 (shared/visitorLanguages.ts `script`) → a letter of it. Latin words stand in every language, so Latn has no letter it must have. */
+const SCRIPT_LETTER: Readonly<Record<string, RegExp>> = {
+  Arab: /\p{Script=Arab}/u,
+  Hebr: /\p{Script=Hebr}/u,
+  Cyrl: /\p{Script=Cyrl}/u,
+  Deva: /\p{Script=Deva}/u,
+  Hans: /\p{Script=Han}/u,
+  Jpan: /[\p{Script=Han}\p{Script=Hira}\p{Script=Kana}]/u,
+  Kore: /\p{Script=Hang}/u,
+};
+/** Embeddings, overrides and isolates: a word wearing one turns the text after it. */
+const DIRECTION_MARK = /[\u202a-\u202e\u2066-\u2069]/;
+
+/** What is wrong with a word's direction for a language, '' when nothing is. `same`: left as English on purpose. */
+export function directionProblem(text: string, language: { dir: 'ltr' | 'rtl'; script: string }, same = false): string {
+  if (DIRECTION_MARK.test(text)) return 'a direction control character';
+  if (language.dir === 'ltr' && RTL_LETTER.test(text)) return 'right-to-left letters in a left-to-right language';
+  const letter = SCRIPT_LETTER[language.script];
+  if (!same && letter && hasWords(text) && !letter.test(text)) return `no letter of its own script (${language.script})`;
+  return '';
 }
 
 /**
  * Everything wrong with a pack; [] = it may ship. `id` is the registry id its
- * file name stands for.
+ * file name stands for, `language` that row: with it the direction is checked.
  */
-export function packProblems(pack: unknown, reference: WidgetWords, id: string): PackProblem[] {
+export function packProblems(
+  pack: unknown, reference: WidgetWords, id: string, language?: { dir: 'ltr' | 'rtl'; script: string },
+): PackProblem[] {
   const out: PackProblem[] = [];
-  const say = (at: string, problem: string) => { out.push({ at, problem }); };
-  if (!pack || typeof pack !== 'object' || Array.isArray(pack)) return [{ at: 'pack', problem: 'not an object' }];
+  const say = (at: string, check: PackCheck, problem: string) => { out.push({ at, check, problem }); };
+  if (!pack || typeof pack !== 'object' || Array.isArray(pack)) return [{ at: 'pack', check: 'form', problem: 'not an object' }];
   const p = pack as Partial<VisitorLanguagePackFile> & Record<string, unknown>;
-  if (p.id !== id) say('pack', `id is ${JSON.stringify(p.id)}, not ${id}`);
-  if (p.review !== 'machine' && p.review !== 'native') say('pack', 'review is neither "machine" nor "native"');
+  if (p.id !== id) say('pack', 'form', `id is ${JSON.stringify(p.id)}, not ${id}`);
+  if (p.review !== 'machine' && p.review !== 'native') say('pack', 'form', 'review is neither "machine" nor "native"');
   const same = (p.sameAsEnglish ?? {}) as Record<string, unknown>;
   const units = Array.isArray(p.units) ? p.units.filter((u): u is string => typeof u === 'string' && !!u) : [];
   for (const name of Object.keys(p)) {
-    if (!['id', 'review', 'sameAsEnglish', 'units', ...PACK_SECTIONS].includes(name)) say('pack', `unknown section ${name}`);
+    if (!['id', 'review', 'sameAsEnglish', 'units', ...PACK_SECTIONS].includes(name)) say('pack', 'form', `unknown section ${name}`);
   }
   const plural = hasPlurals(id);
   const seen = new Set<string>();
   for (const section of PACK_SECTIONS) {
     const english = reference[section].en;
     const words = p[section] as unknown;
-    if (!words || typeof words !== 'object' || Array.isArray(words)) { say(section, 'missing'); continue; }
+    if (!words || typeof words !== 'object' || Array.isArray(words)) { say(section, 'missing', 'missing'); continue; }
     const own = words as Record<string, unknown>;
-    for (const key of Object.keys(own)) if (!Object.prototype.hasOwnProperty.call(english, key)) say(`${section}.${key}`, 'the widget has no such word');
+    for (const key of Object.keys(own)) if (!Object.prototype.hasOwnProperty.call(english, key)) say(`${section}.${key}`, 'missing', 'the widget has no such word');
     for (const [key, source] of Object.entries(english)) {
       const at = `${section}.${key}`;
       const text = own[key];
-      if (typeof text !== 'string' || !text.trim()) { say(at, 'missing'); continue; }
+      if (typeof text !== 'string' || !text.trim()) { say(at, 'missing', 'missing'); continue; }
       // A joiner (", ", "e.g. ") may keep its space, or drop it (「、」).
-      if ((/^\s/.test(text) && !/^\s/.test(source)) || (/\s$/.test(text) && !/\s$/.test(source))) say(at, 'space at an end');
-      if (/[<>]|(?!\n)\p{Cc}/u.test(text)) say(at, 'a control character, "<" or ">"');
+      if ((/^\s/.test(text) && !/^\s/.test(source)) || (/\s$/.test(text) && !/\s$/.test(source))) say(at, 'form', 'space at an end');
+      if (/[<>]|(?!\n)\p{Cc}/u.test(text)) say(at, 'form', 'a control character, "<" or ">"');
       const wanted = wantedPlaceholders(at, source);
-      if (placeholdersOf(text) !== wanted) say(at, `placeholders ${placeholdersOf(text) || 'none'}, not ${wanted || 'none'}`);
-      if (text === source && !NOT_WORDS.test(source) && /\p{L}/u.test(source.replace(/\{\w+\}/g, ''))) {
+      if (placeholdersOf(text) !== wanted) say(at, 'placeholders', `placeholders ${placeholdersOf(text) || 'none'}, not ${wanted || 'none'}`);
+      if (text === source && hasWords(source)) {
         seen.add(at);
-        if (typeof same[at] !== 'string' || !(same[at] as string).trim()) say(at, `the same as English: "${source}"`);
+        if (typeof same[at] !== 'string' || !(same[at] as string).trim()) say(at, 'untranslated', `the same as English: "${source}"`);
       }
+      const turned = language && directionProblem(text, language, text === source || typeof same[at] === 'string');
+      if (turned) say(at, 'direction', turned);
       const widest = maxTextWidth(source, [reference[section].fa?.[key], reference[section].tr?.[key]]);
-      if (textWidth(text) > widest) say(at, `too long: ${textWidth(text)} for at most ${widest}`);
+      if (textWidth(text) > widest) say(at, 'width', `too long: ${textWidth(text)} for at most ${widest}`);
       const counts = COUNTED[at];
       if (plural && counts && text.includes(`{${counts}}`)) {
         const after = text.split(`{${counts}}`)[1].replace(/^[\s\u00a0\u202f~-]+/, '');
         const word = /^[\p{L}\p{M}'’]+\.?/u.exec(after)?.[0] ?? '';
         if (word && !units.includes(word) && !units.includes(word.replace(/\.$/, ''))) {
-          say(at, `"${word}" after {${counts}} would change with the number: reword it, or name it in units`);
+          say(at, 'plurals', `"${word}" after {${counts}} would change with the number: reword it, or name it in units`);
         }
       }
     }
   }
-  for (const at of Object.keys(same)) if (!seen.has(at)) say(at, 'named in sameAsEnglish, but it is not the same as English');
+  for (const at of Object.keys(same)) if (!seen.has(at)) say(at, 'untranslated', 'named in sameAsEnglish, but it is not the same as English');
   return out;
 }
 

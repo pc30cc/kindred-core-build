@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** The platform's own example topics (shared/widgetStarterPresets.ts): what a save accepts, and honest without an AI or a page. */
 import { describe, expect, it } from 'vitest';
-import { cleanTemplateOptionsInput, visitorTopics } from '../../../shared/chatTemplateCatalog';
+import { cleanTemplateOptionsInput, topicAction, visitorTopics } from '../../../shared/chatTemplateCatalog';
 import { widgetStarterPreset } from '../../../shared/widgetStarterPresets';
 
 describe('widgetStarterPreset', () => {
@@ -15,7 +15,9 @@ describe('widgetStarterPreset', () => {
       const bare = visitorTopics(topics, { aiAnswers: false, locale });
       expect(bare).toHaveLength(4);
       const conditional = topics.filter((t) => t.kind);
-      expect(conditional.map((t) => t.kind)).toEqual(['ai', 'link']);
+      expect(conditional.map(topicAction)).toEqual(['ai', 'booking']);
+      // No address of a brand is written in the code: the booking link is a setting.
+      expect(JSON.stringify(topics)).not.toMatch(/https?:/);
       for (const t of conditional) {
         expect(bare.map((b) => b.label)).toContain(t.fallback);
         expect(bare.map((b) => b.label)).not.toContain(t.label);

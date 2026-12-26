@@ -74,7 +74,7 @@ import { INTL_BRAND } from '../../../../shared/internationalMode';
 import { WEBYAR_BRAND, useWebyarKit } from '@/lib/webyarBrand';
 import { useBrandAssets } from '@/lib/brandAssets';
 import { useVisitorPacks } from '@/lib/visitorPacks';
-import { visitorLanguageErrorText, visitorLanguageName } from '@/hooks/useVisitorLanguages';
+import { visitorLanguageErrorText, visitorLanguageLabel, visitorLanguageName } from '@/hooks/useVisitorLanguages';
 import { isPackLanguage, visitorLanguage } from '../../../../shared/visitorLanguages';
 // CC-2G-UI-Architecture-Fix — read canonical departments from
 // Team & Departments instead of the deprecated Call Center departments
@@ -133,11 +133,13 @@ function Section({
  *
  * Rows are separated by a hairline rather than by whitespace alone: a long
  * settings page scans much faster when each control is visibly its own line.
+ * A control too wide to stand beside its label (a list, on a phone) goes under
+ * it; a switch stays beside it.
  */
 function Row({ label, hint, locked, children }: { label: string; hint?: string; locked?: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-border/50 py-2.5 last:border-0">
-      <div className="min-w-0">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border/50 py-2.5 last:border-0">
+      <div className="min-w-0 flex-1 basis-48">
         <Label>{label}</Label>
         {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
         {locked && (
@@ -146,13 +148,13 @@ function Row({ label, hint, locked, children }: { label: string; hint?: string; 
           </p>
         )}
       </div>
-      <div className={cn('shrink-0', locked && 'pointer-events-none opacity-50')}>{children}</div>
+      <div className={cn('max-w-full shrink-0', locked && 'pointer-events-none opacity-50')}>{children}</div>
     </div>
   );
 }
 
 export default function CallCenterSettingsPage() {
-  const { t, dir } = useTranslation();
+  const { t, dir, locale } = useTranslation();
   const { workspace } = useActiveWorkspace();
   const { allowedLocales: regionLocales, canSwitchLanguage: regionMultilingual } = usePlatformRegion();
   const { slug } = useParams();
@@ -569,11 +571,9 @@ export default function CallCenterSettingsPage() {
 
       <TabsContent value="languages" className="space-y-6 mt-0">
       {(() => {
-        const LOC_LABELS: Record<string, { label: string; native: string }> = {
-          en: { label: 'English', native: 'English' },
-          fa: { label: 'Persian', native: 'فارسی' },
-          tr: { label: 'Turkish', native: 'Türkçe' },
-        };
+        // In the dashboard's language, beside each language's own name.
+        const nameOf = (id: string) => visitorLanguageLabel(id, locale);
+        const ownNameOf = (id: string) => visitorLanguageName(id);
         // Intersect the call-center-specific "available locales" (set by a
         // super admin for this feature) with the platform's active
         // region/language mode — the call center can never offer a language
@@ -581,7 +581,6 @@ export default function CallCenterSettingsPage() {
         // A visitor language pack is the Super Admin's own choice for visitors
         // (Visitor languages), so the region does not bound it.
         const packs = data?.pack_languages ?? [];
-        for (const pack of packs) LOC_LABELS[pack.id] = { label: pack.english, native: pack.name };
         const rawPlatformAvail: string[] = (platform as Partial<CallCenterPlatformSettings> | undefined)?.widget_available_locales || ['en'];
         const regionScoped = rawPlatformAvail.filter((c) => (regionLocales as string[]).includes(c));
         const platformAvail: string[] = [
@@ -606,8 +605,7 @@ export default function CallCenterSettingsPage() {
           >
             {singleLanguage ? (
               <p className="text-sm text-muted-foreground">
-                {(LOC_LABELS[platformAvail[0]]?.label) || platformAvail[0]}
-                <span className="ms-1">({LOC_LABELS[platformAvail[0]]?.native || platformAvail[0]})</span>
+                {nameOf(platformAvail[0])} (<bdi lang={platformAvail[0]}>{ownNameOf(platformAvail[0])}</bdi>)
               </p>
             ) : (
             <>
@@ -624,7 +622,7 @@ export default function CallCenterSettingsPage() {
                 <SelectContent>
                   {platformAvail.map((c) => (
                     <SelectItem key={c} value={c}>
-                      {(LOC_LABELS[c]?.label) || c} <span className="text-muted-foreground ms-1">({LOC_LABELS[c]?.native || c})</span>
+                      {nameOf(c)} <span className="text-muted-foreground">(<bdi lang={c}>{ownNameOf(c)}</bdi>)</span>
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -647,11 +645,11 @@ export default function CallCenterSettingsPage() {
                         isDefault && 'ring-1 ring-primary',
                       )}
                     >
-                      <span className="text-sm">
-                        {(LOC_LABELS[c]?.label) || c}
-                        <span lang={c} className="text-muted-foreground ms-1">{LOC_LABELS[c]?.native || c}</span>
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
+                        <span>{nameOf(c)}</span>
+                        <bdi lang={c} className="text-muted-foreground">{ownNameOf(c)}</bdi>
                         {isDefault && (
-                          <span className="ms-2 text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/30">
+                          <span className="inline-block text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/30">
                             {t('callCenter.settingsPage.default')}
                           </span>
                         )}

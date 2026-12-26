@@ -113,6 +113,9 @@ test.describe('first impression (real stack)', () => {
         `INSERT INTO public.workspace_subscriptions (workspace_id, plan_id, status) VALUES ($1, $2, 'active')
          ON CONFLICT (workspace_id) DO UPDATE SET plan_id = EXCLUDED.plan_id, status = 'active'`, [id, plan]);
     }
+    // The harness's own server runs on this database with every plan feature on: it would see automatic
+    // assignment here, and its 30 s ticker would take the visitor out of the queue this server put them in.
+    await db.query(`UPDATE public.widget_settings SET assignment_mode = 'manual' WHERE workspace_id = $1`, [ws.full]);
     stored = (await db.query(`SELECT value FROM public.app_runtime_config WHERE key = 'default_storage_provider'`)).rows as Row[];
     await db.query(
       `INSERT INTO public.app_runtime_config (key, value) VALUES ('default_storage_provider', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
@@ -152,13 +155,14 @@ test.describe('first impression (real stack)', () => {
     if (uploads) rmSync(uploads, { recursive: true, force: true });
   });
 
-  interface Visit { page: Page; context: BrowserContext; config: Row; posts: string[]; errors: string[] }
+  interface Visit { page: Page; context: BrowserContext; config: Row; posts: string[]; messages: Row[]; errors: string[] }
 
   /** Someone who was never there opens the site, and the widget on it. */
   async function visit(browser: Browser, brand: Brand, id: string, viewport = { width: 390, height: 780 }): Promise<Visit> {
     const context = await browser.newContext({ viewport });
     const page = await context.newPage();
     const posts: string[] = [];
+    const messages: Row[] = [];
     const errors: string[] = [];
     let config: Row = {};
     page.on('pageerror', (e) => errors.push(e.message));
@@ -169,6 +173,7 @@ test.describe('first impression (real stack)', () => {
       const url = new URL(req.url());
       if (url.origin === API) {
         if (req.method() === 'POST') posts.push(url.pathname);
+        if (url.pathname === '/api/widget/message') messages.push(JSON.parse(req.postData() || '{}') as Row);
         const res = await r.fetch({ url: `http://127.0.0.1:${PORT}${url.pathname}${url.search}` });
         if (/\/widget\/(boot|bootstrap)$/.test(url.pathname) && res.ok()) config = ((await res.json()) as { config: Row }).config;
         return r.fulfill({ response: res });
@@ -192,7 +197,7 @@ test.describe('first impression (real stack)', () => {
     await page.locator('gs-widget .launcher:not(.pending)').waitFor();
     await page.locator('gs-widget .launcher').press('Enter');
     await page.locator('gs-widget .home-root').waitFor();
-    return { page, context, get config() { return config; }, posts, errors };
+    return { page, context, get config() { return config; }, posts, messages, errors };
   }
 
   /** The visitor goes; what is still on its way is dropped. */
@@ -215,6 +220,8 @@ test.describe('first impression (real stack)', () => {
       const { offered } = EDITION_CHAT_WIDGET_TEMPLATES[brand.edition];
       const rich = offered.find((id) => id.startsWith('t2'))!;
       const say = (text: string) => ({ [brand.locale]: text });
+      /** t1 keeps its topics for a new conversation, unless the workspace puts them on the home. */
+      const onHome = (template: string) => (template.startsWith('t1') ? { homeTopics: true } : {});
       let article = '';
 
       test('the workspace fills its home in the panel', async () => {
@@ -247,7 +254,7 @@ test.describe('first impression (real stack)', () => {
       for (const template of offered) {
         test(`${template}: a full home sends nothing for being seen, an article opens, a topic is one message`, async ({ browser }) => {
           const hasAsk = template.startsWith('t2');
-          await settings(ws.full, { widget_template_id: template, widget_template_options: { topics: preset.topics, ...(hasAsk ? { askExamples: preset.askExamples } : {}), ...(template.startsWith('t1') ? {} : { queuePlace: true }) } });
+          await settings(ws.full, { widget_template_id: template, widget_template_options: { topics: preset.topics, ...onHome(template), ...(hasAsk ? { askExamples: preset.askExamples } : {}), ...(template.startsWith('t1') ? {} : { queuePlace: true }) } });
           const before = await conversations(ws.full);
           const v = await visit(browser, brand, ws.full);
           const { page } = v;
@@ -308,10 +315,64 @@ test.describe('first impression (real stack)', () => {
         });
       }
 
+      test('"book a time": the workspace\'s page opens; without one, one message to the department it names', async ({ browser }) => {
+        // Two departments, so that neither is every conversation's anyway.
+        const [sales, support] = await Promise.all(['Sales', 'Support'].map(async (name) => {
+          const { department } = await owner('POST', `/api/workspace-departments/${ws.full}`, { name }) as { department: { id: string } };
+          await owner('PUT', `/api/workspace-departments/${ws.full}/${department.id}/members`, { user_ids: [rt.workspaceAdmin.userId] });
+          return department.id;
+        }));
+        const topics = preset.topics.map((t) => (t.booking ? { ...t, departmentId: sales } : t));
+        for (const template of offered) {
+          const link = `${SITE}/book?from=${template}`;
+          await settings(ws.full, { widget_template_id: template, widget_template_options: { topics, ...onHome(template) }, booking_url: link });
+          const v = await visit(browser, brand, ws.full);
+          await expect(topic(v.page, demo.fallback!)).toHaveCount(0);
+          const opened = v.context.waitForEvent('page');
+          await topic(v.page, demo.label).click();
+          const page = await opened;
+          await page.waitForLoadState();
+          expect(page.url()).toBe(link);
+          expect(await page.evaluate(() => window.opener)).toBeNull();
+          expect(sent(v)).toEqual([]);
+          await leave(v);
+
+          await settings(ws.full, { booking_url: null });
+          const asks = await visit(browser, brand, ws.full);
+          await expect(topic(asks.page, demo.label)).toHaveCount(0);
+          await topic(asks.page, demo.fallback!).click();
+          await expect.poll(() => asks.messages).toHaveLength(1);
+          expect(asks.messages[0]).toMatchObject({ department_id: sales });
+          await expect.poll(async () => (await db.query(`SELECT metadata->>'department_id' AS department FROM public.conversations WHERE workspace_id = $1`, [ws.full])).rows).toEqual([{ department: sales }]);
+          expect([...v.errors, ...asks.errors]).toEqual([]);
+          await leave(asks);
+          await db.query('DELETE FROM public.conversations WHERE workspace_id = $1', [ws.full]);
+        }
+        for (const id of [sales, support]) await owner('DELETE', `/api/workspace-departments/${ws.full}/${id}`);
+        // Not an address a page can open: refused, and nothing changes.
+        const refused = await fetch(`http://127.0.0.1:${PORT}/api/widget-settings/${ws.full}`, {
+          method: 'PATCH', headers: { 'content-type': 'application/json', cookie: `gs_session=${rt.workspaceAdmin.token}`, origin: 'http://localhost:8080' }, body: JSON.stringify({ booking_url: 'http://insecure.example.test/' }),
+        });
+        expect(refused.status).toBe(400);
+        expect(JSON.stringify(await refused.json())).toContain('invalid_booking_url');
+      });
+
+      if (brand.edition === 'iran') {
+        test('t1: topics saved for a new conversation are not on the home by themselves', async ({ browser }) => {
+          await settings(ws.full, { widget_template_id: 't1', widget_template_options: { topics: preset.topics } });
+          const v = await visit(browser, brand, ws.full);
+          expect(v.config.templateOptions).not.toHaveProperty('homeTopics');
+          await expect(cards(v.page)).toHaveCount(4);
+          await v.page.waitForTimeout(700);
+          await expect(v.page.locator('gs-widget .home-root [data-topic]')).toHaveCount(0);
+          await leave(v);
+        });
+      }
+
       test('with the contact form on, the words of a topic are in the composer after it', async ({ browser }) => {
         await contactForm('force_on');
         for (const template of offered) {
-          await settings(ws.full, { widget_template_id: template, widget_template_options: { topics: preset.topics } });
+          await settings(ws.full, { widget_template_id: template, widget_template_options: { topics: preset.topics, ...onHome(template) } });
           const v = await visit(browser, brand, ws.full);
           await topic(v.page, plans.label).click();
           await v.page.locator('gs-widget [data-body] input[type="email"]').waitFor();
@@ -360,7 +421,36 @@ test.describe('first impression (real stack)', () => {
           await shot(v.page, `${template}-390-away`);
           await leave(v);
         }
+        // Closed now, open each day from a quarter past an hour to come (t2 leaves ":00" out): the time the team is back, and no other promise.
+        const back = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 + 2.25 * 3_600_000);
+        const hour = String(back.getUTCHours()).padStart(2, '0');
+        const day = [{ from: `${hour}:15`, to: `${hour}:59` }];
+        await settings(ws.full, { business_hours: { enabled: true, timezone: 'UTC', weekly: Object.fromEntries(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((d) => [d, day])) } });
+        const clock = (hour12: boolean) => new Intl.DateTimeFormat(brand.locale === 'fa' ? 'fa-IR' : 'en-US', { hour: 'numeric', minute: '2-digit', hour12, timeZone: brand.locale === 'fa' ? 'Asia/Tehran' : 'UTC' })
+          .formatToParts(back).filter((p) => p.type === 'hour' || p.type === 'minute').map((p) => p.value).join(':');
+        for (const template of offered) {
+          await settings(ws.full, { widget_template_id: template });
+          const v = await visit(browser, brand, ws.full);
+          expect((v.config.availability as Row).next_open_at).toBe(back.toISOString());
+          await expect(v.page.locator('gs-widget .home-root')).toContainText(new RegExp(`${clock(true)}|${clock(false)}`));
+          await shot(v.page, `${template}-390-away-until`);
+          await leave(v);
+        }
         await settings(ws.full, { business_hours: { enabled: false } });
+      });
+
+      test('online with nothing measured: the team is said to be online, and no reply time is promised', async ({ browser }) => {
+        for (const template of offered) {
+          await settings(ws.full, { widget_template_id: template });
+          const v = await visit(browser, brand, ws.full);
+          expect((v.config.availability as Row).state).toBe('online');
+          expect(v.config).not.toHaveProperty('replyEstimate');
+          const home = v.page.locator('gs-widget .home-root');
+          await expect(home).toContainText(brand.locale === 'fa' ? /آنلاین/ : /online/i);
+          await expect(home).not.toContainText(brand.locale === 'fa' ? /دقیقه|به‌زودی|سریع/ : /minute|shortly|soon|fast/i);
+          await shot(v.page, `${template}-390-online`);
+          await leave(v);
+        }
       });
 
       test('the reply time said is the one measured, once there is enough to measure', async ({ browser }) => {
@@ -384,14 +474,14 @@ test.describe('first impression (real stack)', () => {
             await shot(v.page, `${offered[0]}-390-estimate`);
           } finally { await leave(v); }
         }).toPass({ timeout: 20_000 });
-        // The owner's own words win; the empty workspace says the usual line.
+        // The owner's own words win; the empty workspace promises no time.
         await settings(ws.full, { reply_time_text: brand.contact });
         const own = await visit(browser, brand, ws.full);
         expect(own.config).not.toHaveProperty('replyEstimate');
         await leave(own);
         await settings(ws.empty, { reply_time_estimate_enabled: true });
         expect(await owner('GET', `/api/widget-settings/${ws.empty}/reply-estimate`)).toMatchObject({ minutes: null, reason: 'too_few' });
-        await settings(ws.full, { reply_time_text: null });
+        await settings(ws.full, { reply_time_text: null, reply_time_estimate_enabled: false });
         await db.query('DELETE FROM public.conversations WHERE workspace_id = $1', [ws.full]);
       });
 

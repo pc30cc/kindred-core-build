@@ -88,7 +88,7 @@ const HOST = `<!doctype html><html><head><meta charset="utf-8">
 <script>window.__gs_id=${JSON.stringify(WS)};window.__gs_api_base=location.origin;window.__GS_WIDGET_TEST_HOOKS__=true;</script>
 <script src="/widget/loader.js"></script></body></html>`;
 
-async function route(page: Page, templateId: string, opts: { articles: boolean; locale: string }) {
+async function route(page: Page, templateId: string, opts: { articles: boolean; locale: string; kbDown?: boolean }) {
   await page.route('**/*', async (r: Route) => {
     const url = new URL(r.request().url());
     const p = url.pathname;
@@ -105,6 +105,7 @@ async function route(page: Page, templateId: string, opts: { articles: boolean; 
       });
     }
     if (p.includes('/api/widget/kb/categories')) {
+      if (opts.kbDown) return r.fulfill({ status: 503, body: '{}' });
       return json({
         locale: opts.locale,
         categories: opts.articles ? [{ id: 'c1', name: 'Orders', slug: 'orders', description: '', icon: 'box', sort_order: 1 }] : [],
@@ -245,10 +246,19 @@ const helpCard = (page: Page) => page.evaluate(() => {
 });
 for (const templateId of ['t1', 't1-intl'] as const) {
   const locale = templateId === 't1' ? 'fa' : 'en';
-  test(`${templateId}: the home help card with no articles is balanced around its search field`, async ({ page }) => {
+  test(`${templateId}: a site with no article shows no help card on the home`, async ({ page }) => {
     await route(page, templateId, { articles: false, locale });
     await page.goto(`${ORIGIN}/host`);
     await openPanel(page);
+    await expect(page.locator('gs-widget .cd.hc')).toHaveCount(0);
+    await shot(page, `${templateId}--help-card-none`);
+  });
+  test(`${templateId}: the home help card without rows is balanced around its search field`, async ({ page }) => {
+    // The catalogue could not be read: the search stays, with no row under it.
+    await route(page, templateId, { articles: false, locale, kbDown: true });
+    await page.goto(`${ORIGIN}/host`);
+    await openPanel(page);
+    await expect(page.locator('gs-widget .cd.hc')).toHaveCount(1);
     await shot(page, `${templateId}--help-card-empty`);
     const card = await helpCard(page);
     expect(card.rows).toBe(0);

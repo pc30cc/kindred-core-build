@@ -204,6 +204,9 @@ describe('auth', () => {
   });
 });
 
+/** Every option but the topics on Template 1's home: only a workspace turns those on (owner, 2026-12-25). */
+const catalogKeys = (id: string) => chatTemplateOptionKeys(id).filter((key) => key !== 'homeTopics');
+
 describe('GET', () => {
   it('an edition without a row reads the code defaults: only `default` enabled', async () => {
     const res = await get();
@@ -227,7 +230,7 @@ describe('GET', () => {
     }
     expect(templates[1].optionSpec).not.toHaveProperty('queuePlace');
     for (const t of templates) {
-      expect(Object.keys(t.optionSpec as Row), String(t.id)).toEqual(chatTemplateOptionKeys(String(t.id)));
+      expect(Object.keys(t.optionSpec as Row), String(t.id)).toEqual(catalogKeys(String(t.id)));
     }
   });
 
@@ -254,7 +257,7 @@ describe('GET', () => {
     expect(t1i.optionSpec).toMatchObject({ logoDirection: ['thread', 'open'] });
     expect(t2i.optionSpec).toMatchObject({ logoDirection: ['thread', 'open'] });
     for (const t of intl.json.templates as Row[]) {
-      expect(Object.keys(t.optionSpec as Row), String(t.id)).toEqual(chatTemplateOptionKeys(String(t.id)));
+      expect(Object.keys(t.optionSpec as Row), String(t.id)).toEqual(catalogKeys(String(t.id)));
     }
   });
 
@@ -302,6 +305,24 @@ describe('PUT', () => {
     // Answers what the page reads.
     expect(res.json).toMatchObject({ edition: 'iran', defaultId: 'default', followingDefault: 2 });
     expect((res.json.templates as Row[]).filter((t) => t.enabled).map((t) => t.id)).toEqual(['default', 't1']);
+  });
+
+  it('a default for every workspace names no department and never puts topics on the home', async () => {
+    const booking = { label: 'رزرو وقت', icon: 'clock', kind: 'link', booking: true };
+    const res = await put({
+      defaultId: 'default',
+      templates: [
+        { id: 'default', enabled: true, options: { topics: [{ ...booking, departmentId: '11111111-1111-4111-8111-111111111111' }] } },
+        { id: 't1', enabled: true, options: { homeTopics: true } },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect((state.upserts[0].chat_templates as { items: Row }).items).toEqual({
+      default: { enabled: true, options: { topics: [booking] } },
+      t1: { enabled: true },
+    });
+    expect(state.audit[0].new_value).toEqual({ edition: 'iran', chat_templates: state.upserts[0].chat_templates });
+    expect((res.json.templates as Row[])[1].options).not.toHaveProperty('homeTopics');
   });
 
   it('keeps the stored item of a template the body leaves out', async () => {

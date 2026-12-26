@@ -7285,7 +7285,7 @@ const en = {
             global: { title: 'Global — English only', description: 'English-only platform with no language switcher and US Dollar currency.', currency: 'US Dollar (USD)' },
           },
         },
-        languages: { title: 'Active languages', description: 'The languages the dashboard can be shown in. Then choose the default language and the language switcher under General: with the switcher hidden, everyone sees the default language only.', descriptionMulti: 'The platform\'s languages: the dashboard (its sign-in pages and Super Admin included) and what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base). To limit only the dashboard, set General → Language switcher to Hidden and choose its default language: the dashboard then shows that language only, while visitors keep every language enabled here.', descriptionPinned: 'The country / region mode pins one language for the dashboard and for visitors and customers alike.', iranNote: 'The brand, Toman and the Iranian gateways stay as they are whatever language the dashboard is in. These are the dashboard\'s languages (its sign-in pages and Super Admin included); what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base) stays Persian.', textOnly: 'branding text only', locked: 'Language selection is locked to {{languages}} by the country / region mode. Switch to multi-region to edit languages.' },
+        languages: { title: 'Active languages', description: 'The languages the dashboard can be shown in. Then choose the default language and the language switcher under General: with the switcher hidden, everyone sees the default language only.', descriptionMulti: 'The platform\'s languages: the dashboard (its sign-in pages and Super Admin included) and what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base). To limit only the dashboard, set General → Language switcher to Hidden and choose its default language: the dashboard then shows that language only, while visitors keep every language enabled here.', descriptionPinned: 'The country / region mode pins one language for the dashboard and for visitors and customers alike.', iranNote: 'The brand, Toman and the Iranian gateways stay as they are whatever language the dashboard is in. These are the dashboard\'s languages (its sign-in pages and Super Admin included); what visitors and customers read (the chat widget, AI replies, Telegram, e-mails, the knowledge base) stays Persian.', locked: 'Language selection is locked to {{languages}} by the country / region mode. Switch to multi-region to edit languages.' },
         localized: {
           title: 'Localized branding', description: 'Platform text and SEO metadata for every active language.', saved: '{{locale}} branding saved', saveLocale: 'Save {{locale}}', placeholder: 'Enter {{field}}',
           fields: {
@@ -12647,7 +12647,7 @@ const en = {
       colorInvalid: 'Enter a color as # and six digits or letters, e.g. #1A2B3C. It is saved once complete.',
       languageAuto: 'Automatic (the visitor\'s language)',
       languageAutoHint: 'Visitors get their browser\'s language when the platform offers it, otherwise {{language}}.',
-      replyTimeDefault: 'Typically replies in a few minutes',
+      replyTimeDefault: 'Visitors see whether your team is online',
       fabLabelPlaceholder: 'e.g. Your personal assistant',
       fabLabelPlaceholderIntl: 'e.g. Your personal assistant',
       colorsSection: 'Colors',

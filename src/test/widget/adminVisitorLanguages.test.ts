@@ -11,7 +11,10 @@
  *     and the new list, and publishes `platform` after the write;
  *   - a language this build has no files for cannot be added, and one already
  *     in the list never blocks a save;
- *   - before 449: GET answers ready: false, PUT 409.
+ *   - before 449: GET answers ready: false, PUT 409;
+ *   - a preview is stored beside the list, stays when a save does not name
+ *     it, and is never published by a save that did not say so; a language
+ *     whose automatic checks failed is not published.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
@@ -30,6 +33,19 @@ const state = vi.hoisted(() => ({
   writeError: null as { message: string } | null,
   shipped: new Set<string>(),
 }));
+// The committed review changes with every word of the packs; this one is the test's.
+const problem = (word: number) => ({ check: 'placeholders', section: 'core', key: `k${word}`, problem: 'loses {n}' });
+vi.mock('node:fs', async (original) => {
+  const real = await original<typeof import('node:fs')>();
+  const good = { print: 'w1', words: { total: 10, sameAsEnglish: 1, problems: [] }, fit: null };
+  const file = JSON.stringify({
+    fa: good, en: good, de: good, 'pt-BR': good,
+    ar: { ...good, words: { ...good.words, problems: Array.from({ length: 25 }, (_, i) => problem(i)) } },
+    tr: { ...good, words: { ...good.words, problems: [problem(1)] } },
+  });
+  const readFileSync = (path: never, ...rest: never[]) => (String(path).endsWith('visitorLanguageReview.json') ? file : real.readFileSync(path, ...rest));
+  return { ...real, readFileSync, default: { ...real, readFileSync } };
+});
 
 vi.mock('../../../server/supabase.js', () => ({
   getServiceClient: () => ({
@@ -120,7 +136,11 @@ describe('GET', () => {
     expect(body).toMatchObject({ edition: 'iran', ready: true, enabled: [], fallback: null, regionLanguages: ['fa'], updatedAt: null });
     expect(body.languages).toHaveLength(20);
     const of = (id: string) => (body.languages as Row[]).find((l) => l.id === id);
-    expect(of('fa')).toEqual({ id: 'fa', name: 'فارسی', english: 'Persian', dir: 'rtl', builtIn: true, shipped: true, review: null });
+    expect(of('fa')).toEqual({ id: 'fa', name: 'فارسی', english: 'Persian', dir: 'rtl', builtIn: true, shipped: true, review: null, checks: { print: 'w1', words: { total: 10, sameAsEnglish: 1, problems: [] }, fit: null } });
+    expect(body.preview).toEqual([]);
+    // A long list of problems is cut; a language nobody checked says so.
+    expect((of('ar')!.checks as { words: { problems: unknown[] } }).words.problems).toHaveLength(20);
+    expect(of('fr')!.checks).toBeNull();
     expect(of('de')).toMatchObject({ builtIn: false, shipped: true, review: 'machine' });
     expect(of('fr')).toMatchObject({ builtIn: false, shipped: false });
   });
@@ -170,6 +190,9 @@ describe('PUT', () => {
     [{ enabled: ['de'], fallback: null, edition: 'international' }, 'Invalid input'],
     [{ enabled: ['de', 'klingon'], fallback: null }, 'visitor_language_unknown'],
     [{ enabled: ['de'], fallback: 'xx' }, 'visitor_language_unknown'],
+    [{ enabled: ['de'], preview: ['klingon'], fallback: null }, 'visitor_language_preview_unknown'],
+    [{ enabled: ['de'], preview: 'ar', fallback: null }, 'Invalid input'],
+    [{ enabled: ['fa'], preview: ['de'], fallback: 'de' }, 'visitor_language_fallback_not_enabled'],
     [{ enabled: ['de'], fallback: 'fa' }, 'visitor_language_fallback_not_enabled'],
   ])('refuses %j', async (body, error) => {
     const res = await put(body);
@@ -184,6 +207,39 @@ describe('PUT', () => {
     expect(await put({ enabled: ['fa', 'fr'], fallback: null })).toMatchObject({ status: 409, body: { error: 'visitor_language_not_shipped', id: 'fr' } });
     state.rows = { iran: { edition: 'iran', visitor_languages: { enabled: ['fa', 'fr'], fallback: null } } };
     expect((await put({ enabled: ['fr', 'fa', 'de'], fallback: null })).status).toBe(200);
+  });
+
+  it('a preview is stored apart, read back only here, audited, and holds nothing published', async () => {
+    const res = await put({ enabled: ['fa'], preview: ['DE', 'ar', 'fa', 'de'], fallback: null });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ enabled: ['fa'], preview: ['de', 'ar'] });
+    expect(state.rows.iran.visitor_languages).toEqual({ enabled: ['fa'], preview: ['de', 'ar'], fallback: null });
+    expect(state.audit[0]).toMatchObject({ new_value: { visitor_languages: { enabled: ['fa'], preview: ['de', 'ar'] } } });
+    expect((await get()).body).toMatchObject({ enabled: ['fa'], preview: ['de', 'ar'] });
+  });
+
+  it('a save that does not name the preview keeps it, less what it publishes; an empty one clears it', async () => {
+    state.rows = { iran: { edition: 'iran', visitor_languages: { enabled: ['fa'], preview: ['de', 'pt-BR'], fallback: null } } };
+    expect((await put({ enabled: ['fa', 'de'], fallback: null })).body).toMatchObject({ enabled: ['fa', 'de'], preview: ['pt-BR'] });
+    expect((await put({ enabled: ['fa'], fallback: 'fa' })).body).toMatchObject({ enabled: ['fa'], preview: ['pt-BR'] });
+    expect((await put({ enabled: ['fa'], preview: [], fallback: 'fa' })).body.preview).toEqual([]);
+    expect(state.rows.iran.visitor_languages).toEqual({ enabled: ['fa'], fallback: 'fa' });
+  });
+
+  it('a preview needs the language\'s files, not its checks; publishing needs both, unless it is published already', async () => {
+    expect(await put({ enabled: [], preview: ['fr'], fallback: null })).toMatchObject({ status: 409, body: { error: 'visitor_language_not_shipped', id: 'fr' } });
+    expect((await put({ enabled: [], preview: ['ar', 'tr'], fallback: null })).status).toBe(200);
+    for (const id of ['ar', 'tr']) {
+      expect(await put({ enabled: ['fa', id], fallback: null }), id).toMatchObject({ status: 409, body: { error: 'visitor_language_check_failed', id } });
+    }
+    // Shipped, and never checked: that is not a pass.
+    state.shipped.add('ja');
+    expect(await put({ enabled: ['ja'], fallback: null })).toMatchObject({ status: 409, body: { error: 'visitor_language_check_failed', id: 'ja' } });
+    expect(state.rows.iran.visitor_languages).toEqual({ enabled: [], preview: ['ar', 'tr'], fallback: null });
+    state.rows = { iran: { edition: 'iran', visitor_languages: { enabled: ['ar', 'fr'], fallback: null } } };
+    expect((await put({ enabled: ['fa', 'ar', 'fr'], fallback: null })).status).toBe(200);
+    // Taking a published one back to preview is never refused.
+    expect((await put({ enabled: ['fa'], preview: ['fr', 'ar'], fallback: null })).body).toMatchObject({ enabled: ['fa'], preview: ['fr', 'ar'] });
   });
 
   it('503 while the edition is unknown, 409 before migration 449, 500 for a failed write: nothing published', async () => {

@@ -161,3 +161,6 @@ textarea:focus-visible{
 @media (prefers-reduced-motion: reduce) {
   .gs-toast { transform: none; transition: none; }
 }
+/* Nothing is known about the team (the first check of its hours failed): no
+   template shows its "online" dot beside the neutral words. */
+[data-avail='unknown'] :is(.wy-online-dot, .live, .ondot, .pr, .pres .dot, .welc p i) { display: none; }

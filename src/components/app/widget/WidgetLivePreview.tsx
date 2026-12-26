@@ -29,6 +29,7 @@ import {
   LOCAL_KIT_LAUNCHER_CSS,
 } from '../../../../shared/localKitLauncher';
 import { visitorTopics, type ChatTemplateTopic } from '../../../../shared/chatTemplateCatalog';
+import { bookingDestination } from '../../../../shared/widgetBooking';
 import { publicHomeCards, readHomeCards, type PanelHomeCard, type PublicHomeCard } from '../../../../shared/widgetHomeCards';
 import { SHIPS_IRAN_KIT } from '../../../../shared/buildBrand';
 import { resolveLauncherStyle } from '../../../../shared/launcherStyles';
@@ -237,7 +238,7 @@ export interface WidgetLivePreviewProps {
   hiddenNote?: string;
   /** The AI agent answers visitors now: a quick topic that names it keeps its label only then. */
   aiAnswers?: boolean;
-  /** The measured reply time in minutes, while it is shown (null: the usual text). */
+  /** The measured reply time in minutes, while it is shown (null: only whether the team is online). */
   replyMinutes?: number | null;
   /** How many articles visitors may read: with none known, Help is not offered. Null or absent: not known. */
   kbTotal?: number | null;
@@ -326,8 +327,8 @@ export function WidgetLivePreview({
   const pack = useVisitorPack(shownLanguage);
 
   const srcDoc = useMemo(() => {
-    // Its words are on their way: a blank frame, never one in another language.
-    if (pack === undefined) return '';
+    // Its words are on their way: no frame yet, never one in another language.
+    if (pack === undefined) return null;
     const s = settings || {};
     const locale: string = shownLanguage;
     const language = pack ? visitorLanguage(locale) : null;
@@ -495,7 +496,11 @@ export function WidgetLivePreview({
     // The topics as /config sends them: one whose AI does not answer, or whose
     // page is not given, is the way to the team.
     const topics = Array.isArray(chosenOptions.topics)
-      ? visitorTopics((chosenOptions.topics as ChatTemplateTopic[]).filter(tp => tp && String(tp.label || '').trim()), { aiAnswers: aiAnswers === true, locale, contact: pack?.server.topicContact })
+      ? visitorTopics((chosenOptions.topics as ChatTemplateTopic[]).filter(tp => tp && String(tp.label || '').trim()), {
+          aiAnswers: aiAnswers === true, locale, contact: pack?.server.topicContact,
+          // The page resolved it: the workspace's link, or the brand's for the platform's own workspace.
+          booking: bookingDestination({ workspaceUrl: s.booking_url }),
+        })
       : [];
     const previewTemplateOptions: Record<string, unknown> = topics.length ? { ...chosenOptions, topics } : chosenOptions;
     // The home cards as /config sends them, each article with the title and
@@ -931,7 +936,10 @@ export function WidgetLivePreview({
     // never a raw key.
     var words = window.__gs_runtime && typeof window.__gs_runtime.t === 'function' ? window.__gs_runtime.t : null;
     function t(key) {
-      return (GS_PREVIEW.config.words || {})[key] || (words ? words(GS_PREVIEW.locale, key) : '');
+      var put = (GS_PREVIEW.config.words || {})[key];
+      // The line about the reply time says nothing that was not measured
+      // (Core's paceText): the renderer then says whether the team is online.
+      return put || (key !== 'homeReplyFast' && words ? words(GS_PREVIEW.locale, key) : '');
     }
     // The owner's own words and texts, by Core's own rules (runtime.js
     // ownWords, ownText).
@@ -946,7 +954,7 @@ export function WidgetLivePreview({
       return v && v !== key ? v : t(fallbackKey);
     }
 
-    // The measured reply time in the usual text's place, as Core puts it.
+    // The measured reply time where the header says who answers, as Core puts it.
     var minutes = GS_PREVIEW.replyMinutes;
     var estimateKey = minutes >= 60 ? 'homeReplyEstimateHour' : 'homeReplyEstimate';
     var estimate = minutes ? t(estimateKey) : '';
@@ -959,12 +967,13 @@ export function WidgetLivePreview({
     }
 
     // The home's own additions, as Core makes them after a paint: the topics
-    // of a renderer whose extras place them, then the cards, last.
+    // of a renderer whose extras place them (Template 1, once the workspace
+    // turned them on), then the cards, last.
     function gsHomeExtras(body, homeVm) {
       var scroller = body.querySelector('.wy-home-scroll');
       if (!scroller) return;
       var extras = window.__gs_mod_extras;
-      if (extras && typeof extras.placeHomeTopics === 'function') {
+      if ((GS_PREVIEW.config.templateOptions || {}).homeTopics && extras && typeof extras.placeHomeTopics === 'function') {
         extras.placeHomeTopics(scroller, homeVm.chatEnabled ? GS_PREVIEW.topics : []);
       }
       var home = window.__gs_mod_home;
@@ -1547,25 +1556,29 @@ export function WidgetLivePreview({
 
   return (
     <div className="h-full w-full overflow-hidden rounded-xl border border-border bg-muted/20">
-      <iframe
-        ref={frameRef}
-        title="widget-preview"
-        srcDoc={srcDoc}
-        className="h-full w-full border-0"
-        // Preview-only: the frame stays sandboxed (no same-origin), but the
-        // platform-owned "Powered by" anchor must be able to open a real new
-        // tab whose destination is NOT itself sandboxed. The live customer
-        // widget never depends on this — it uses a plain native anchor.
-        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+      {/* Made once its document is whole: a frame that starts empty and is
+          filled a moment later can stay blank. */}
+      {srcDoc !== null && (
+        <iframe
+          ref={frameRef}
+          title="widget-preview"
+          srcDoc={srcDoc}
+          className="h-full w-full border-0"
+          // Preview-only: the frame stays sandboxed (no same-origin), but the
+          // platform-owned "Powered by" anchor must be able to open a real new
+          // tab whose destination is NOT itself sandboxed. The live customer
+          // widget never depends on this — it uses a plain native anchor.
+          sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
 
-        onLoad={() => {
-          if (!isSmart) return;
-          frameRef.current?.contentWindow?.postMessage(
-            { source: 'gs-smart-preview', type: 'smart-preview:set-phase', phase },
-            '*',
-          );
-        }}
-      />
+          onLoad={() => {
+            if (!isSmart) return;
+            frameRef.current?.contentWindow?.postMessage(
+              { source: 'gs-smart-preview', type: 'smart-preview:set-phase', phase },
+              '*',
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

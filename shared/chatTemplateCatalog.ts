@@ -123,7 +123,12 @@ export const CHAT_TEMPLATE_LIMITS = {
  * What a topic chip needs to keep its promise (none = it only starts the
  * conversation, which is every topic written before 2026-12-25):
  *   ai    the AI answering visitors
- *   link  its page (`url`), which opens in a new tab
+ *   link  its page (`url`), which opens in a new tab; with `booking: true`
+ *         the page is the booking link of shared/widgetBooking.ts and the
+ *         topic holds none. That is a mark on `link`, not a kind of its own:
+ *         a build from before it refuses a list with a kind it does not know,
+ *         and drops all of the workspace's topics; it reads this one as a
+ *         page without an address, which starts the conversation
  * Without it the chip is the way to the team instead, under its `fallback`
  * label (visitorTopics).
  */
@@ -135,8 +140,12 @@ export interface ChatTemplateTopic {
   label: string;
   icon: ChatTemplateTopicIcon;
   kind?: ChatTemplateTopicKind;
-  /** `kind: 'link'`: an https page; '' or none while the owner has not given it. */
+  /** `kind: 'link'`: an https page; '' or none while the owner has not given it. Never with `booking`. */
   url?: string;
+  /** `kind: 'link'`: "book a time", which opens the booking link (shared/widgetBooking.ts). */
+  booking?: true;
+  /** With `booking`: the department of the conversation it starts while there is no link; none: no department. */
+  departmentId?: string;
   /** The chip's label while what it needs is not there; none: CHAT_TEMPLATE_TOPIC_CONTACT. */
   fallback?: string;
 }
@@ -147,13 +156,34 @@ export interface VisitorTopic {
   icon: ChatTemplateTopicIcon;
   /** Opens this page in a new tab instead of starting the conversation. */
   url?: string;
+  /** The conversation it starts goes to this department, when it is a new one and visitors may choose it. */
+  departmentId?: string;
 }
 
-/** A chip's label without its AI or its page, and without a `fallback` of the owner's. */
+/** What the panel offers for a topic, and which of them it is. */
+export const CHAT_TEMPLATE_TOPIC_ACTIONS = ['message', 'ai', 'link', 'booking'] as const;
+export type ChatTemplateTopicAction = (typeof CHAT_TEMPLATE_TOPIC_ACTIONS)[number];
+export function topicAction(topic: Pick<ChatTemplateTopic, 'kind' | 'booking'>): ChatTemplateTopicAction {
+  return topic.kind === 'link' && topic.booking ? 'booking' : topic.kind ?? 'message';
+}
+/** The topic doing something else: its words and icon stay, what only the old action used goes. */
+export function withTopicAction(topic: ChatTemplateTopic, action: ChatTemplateTopicAction): ChatTemplateTopic {
+  const { label, icon, fallback, url } = topic;
+  if (action === 'message') return { label, icon };
+  const words = fallback === undefined ? {} : { fallback };
+  if (action === 'booking') return { label, icon, kind: 'link', booking: true, ...words };
+  return { label, icon, kind: action, ...(action === 'link' && url !== undefined ? { url } : {}), ...words };
+}
+
+/**
+ * A chip's label without its AI or its page, and without a `fallback` of the
+ * owner's. Its words are sent as the visitor's own message, so they are in the
+ * visitor's voice (visitorLanguagePack.ts VISITOR_VOICE).
+ */
 export const CHAT_TEMPLATE_TOPIC_CONTACT: Readonly<Record<ChatTemplateLocale, string>> = {
   fa: 'گفتگو با پشتیبانی',
-  en: 'Talk to our team',
-  tr: 'Ekibimize yazın',
+  en: 'Talk to a person',
+  tr: 'Destek ile görüşme',
 };
 
 export interface ChatTemplateOptions {
@@ -192,6 +222,12 @@ export interface ChatTemplateOptions {
    * default; Template 1 has always shown it and has no switch.
    */
   queuePlace?: boolean;
+  /**
+   * Template 1's topics on its home screen too, under the chat button; off by
+   * default (owner, 2026-12-25): t1 has always shown them in the empty thread
+   * only, and a widget never changes its look by itself.
+   */
+  homeTopics?: boolean;
 }
 
 export type ChatTemplateOptionKey = keyof ChatTemplateOptions;
@@ -200,22 +236,24 @@ export type ChatTemplateOptionKey = keyof ChatTemplateOptions;
 export const CHAT_TEMPLATE_OPTIONS: Readonly<Record<ChatWidgetTemplateId, readonly ChatTemplateOptionKey[]>> = {
   default: ['topics', 'csat', 'queuePlace'],
   intl: ['topics', 'csat', 'queuePlace'],
-  t1: ['navStyle', 'navMode', 'topics', 'prechatMode', 'csat', 'transcriptEmail'],
+  t1: ['navStyle', 'navMode', 'topics', 'homeTopics', 'prechatMode', 'csat', 'transcriptEmail'],
   t2: ['topics', 'askExamples', 'csat', 'transcriptEmail', 'queuePlace'],
   // The International skins read what their renderer reads, and the logo direction.
-  't1-intl': ['logoDirection', 'navStyle', 'navMode', 'topics', 'prechatMode', 'csat', 'transcriptEmail'],
+  't1-intl': ['logoDirection', 'navStyle', 'navMode', 'topics', 'homeTopics', 'prechatMode', 'csat', 'transcriptEmail'],
   't2-intl': ['logoDirection', 'topics', 'askExamples', 'csat', 'transcriptEmail', 'queuePlace'],
 };
 
 /**
  * Options that came later, and are in a template's options only once
- * something is set: with none (`topics: []`, `queuePlace: false`) the key is
+ * something is set: with none (`topics: []`, `queuePlace: false`, `homeTopics: false`) the key is
  * left out everywhere, so a workspace that never touched it gets the widget
  * config it always got. A reader takes a missing key as its default.
  */
 const QUIET_OPTIONS: Readonly<Partial<Record<ChatWidgetTemplateId, readonly ChatTemplateOptionKey[]>>> = {
   default: ['topics', 'queuePlace'],
   intl: ['topics', 'queuePlace'],
+  t1: ['homeTopics'],
+  't1-intl': ['homeTopics'],
   t2: ['queuePlace'],
   't2-intl': ['queuePlace'],
 };
@@ -231,7 +269,7 @@ function withoutQuietDefaults(id: string, options: ChatTemplateOptions): ChatTem
 
 /** Every option any template reads. */
 export const CHAT_TEMPLATE_OPTION_KEYS: readonly ChatTemplateOptionKey[] = [
-  'navStyle', 'navMode', 'topics', 'askExamples', 'prechatMode', 'csat', 'transcriptEmail', 'logoDirection', 'queuePlace',
+  'navStyle', 'navMode', 'topics', 'askExamples', 'prechatMode', 'csat', 'transcriptEmail', 'logoDirection', 'queuePlace', 'homeTopics',
 ];
 
 /** The options a template reads (none for an unknown id). */
@@ -252,6 +290,7 @@ function optionDefault(key: ChatTemplateOptionKey): ChatTemplateOptions[ChatTemp
     case 'transcriptEmail': return true;
     case 'logoDirection': return CHAT_TEMPLATE_LOGO_DIRECTIONS[0];
     case 'queuePlace': return false;
+    case 'homeTopics': return false;
   }
 }
 
@@ -280,12 +319,21 @@ function rawTooLong(value: unknown, max: number): boolean {
   return typeof value === 'string' && value.length > max * 4;
 }
 
-/** A topic's `kind`, `url` and `fallback`, cleaned ({} for a plain one); null when one is not valid. */
-function topicNeeds(item: Record<string, unknown>): Pick<ChatTemplateTopic, 'kind' | 'url' | 'fallback'> | null {
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+
+/** What a topic needs (`kind` and what goes with it), cleaned ({} for a plain one); null when one is not valid. */
+function topicNeeds(item: Record<string, unknown>): Omit<ChatTemplateTopic, 'label' | 'icon'> | null {
   if (item.kind === undefined || item.kind === null) return {};
   if (!oneOf(CHAT_TEMPLATE_TOPIC_KINDS, item.kind) || rawTooLong(item.fallback, CHAT_TEMPLATE_LIMITS.topicLabel)) return null;
   const fallback = cleanTemplateText(item.fallback);
   if (textLength(fallback) > CHAT_TEMPLATE_LIMITS.topicLabel) return null;
+  if (item.booking !== undefined && item.booking !== null && typeof item.booking !== 'boolean') return null;
+  if (item.kind === 'link' && item.booking) {
+    const department = item.departmentId === undefined || item.departmentId === null || item.departmentId === '' ? ''
+      : typeof item.departmentId === 'string' ? item.departmentId.trim().toLowerCase() : null;
+    if (department === null || (department && !UUID.test(department))) return null;
+    return { kind: 'link', booking: true, ...(department ? { departmentId: department } : {}), ...(fallback ? { fallback } : {}) };
+  }
   // An address still empty is kept: the chip is the way to the team until it is given.
   const given = item.kind === 'link' && typeof item.url === 'string' && item.url.trim() !== '';
   const url = given ? publicHttpsUrl(item.url) : null;
@@ -301,16 +349,24 @@ function topicNeeds(item: Record<string, unknown>): Pick<ChatTemplateTopic, 'kin
  */
 export function visitorTopics(
   topics: readonly ChatTemplateTopic[] | null | undefined,
-  now: { aiAnswers: boolean; locale: string | null | undefined; /** The widget's own words for it, in a language not below (a visitor language pack). */ contact?: string },
+  now: {
+    aiAnswers: boolean;
+    locale: string | null | undefined;
+    /** The widget's own words for it, in a language not below (a visitor language pack). */
+    contact?: string;
+    /** Where booking goes (widgetBooking.ts bookingDestination); none: a conversation. */
+    booking?: string | null;
+  },
 ): VisitorTopic[] {
   const base = String(now.locale || '').toLowerCase().split('-')[0];
   const contact = now.contact || (CHAT_TEMPLATE_TOPIC_CONTACT as Record<string, string | undefined>)[base] || CHAT_TEMPLATE_TOPIC_CONTACT.en;
   const out: VisitorTopic[] = [];
   for (const topic of topics ?? []) {
-    const kept = !topic.kind || (topic.kind === 'ai' ? now.aiAnswers : !!topic.url);
+    const page = topic.kind !== 'link' ? '' : (topic.booking ? now.booking : topic.url) || '';
+    const kept = !topic.kind || (topic.kind === 'ai' ? now.aiAnswers : !!page);
     const label = kept ? topic.label : topic.fallback || contact;
     if (topic.kind && out.some((t) => t.label === label)) continue;
-    out.push({ label, icon: topic.icon, ...(kept && topic.kind === 'link' && topic.url ? { url: topic.url } : {}) });
+    out.push({ label, icon: topic.icon, ...(page ? { url: page } : topic.booking && topic.departmentId ? { departmentId: topic.departmentId } : {}) });
   }
   return out;
 }
@@ -334,6 +390,7 @@ function checkOption(key: ChatTemplateOptionKey, value: unknown): { ok: true; va
     case 'csat':
     case 'transcriptEmail':
     case 'queuePlace':
+    case 'homeTopics':
       return typeof value === 'boolean' ? { ok: true, value } : { ok: false };
     case 'topics': {
       if (!Array.isArray(value) || value.length > CHAT_TEMPLATE_LIMITS.topics) return { ok: false };

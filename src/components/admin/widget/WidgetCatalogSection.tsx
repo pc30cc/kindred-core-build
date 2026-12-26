@@ -382,6 +382,7 @@ export function WidgetCatalogSection({ poweredByBrand }: {
                       disabled={readOnly}
                       idPrefix={`catalog-${tpl.id}`}
                       visitorLocale={previewLocale}
+                      booking="each"
                     />
                   </div>
                 )}

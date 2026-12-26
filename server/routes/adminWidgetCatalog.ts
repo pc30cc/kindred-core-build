@@ -38,6 +38,7 @@ import {
   saveEditionChatTemplates,
   type EditionChatTemplatesRow,
 } from '../services/widget/templateCatalog.js';
+import { withTopicDepartments } from '../services/widget/booking.js';
 import type { Edition } from '../../shared/edition.js';
 import { EDITION_CHAT_WIDGET_TEMPLATES } from '../../shared/widgetTemplates.js';
 import {
@@ -52,6 +53,8 @@ import {
   chatTemplateOptionKeys,
   cleanChatTemplateCatalogInput,
   resolveChatTemplateCatalog,
+  type ChatTemplateOptions,
+  type StoredChatTemplates,
   type ChatTemplateCatalogInput,
 } from '../../shared/chatTemplateCatalog.js';
 
@@ -76,7 +79,24 @@ export const widgetCatalogSchema = z.object({
   }).strict(), 16, 1),
 }).strict();
 
-/** What the page edits: each value an option may take (the first is the code's default). */
+/**
+ * The catalog as it is stored, without what only a workspace may set: a
+ * topic's department is one of a workspace's own, and Template 1's topics on
+ * the home (`homeTopics`) come only by the workspace's explicit choice, never
+ * by a default that changes the look of widgets already in use (owner,
+ * 2026-12-25).
+ */
+function forEveryWorkspace(catalog: StoredChatTemplates): StoredChatTemplates {
+  const items = Object.entries(catalog.items ?? {}).map(([id, item]) => {
+    if (!item.options) return [id, item];
+    const { homeTopics: _workspacesOwn, ...options } = withTopicDepartments(item.options as ChatTemplateOptions, () => false);
+    const { options: _all, ...rest } = item;
+    return [id, Object.keys(options).length ? { ...rest, options } : rest];
+  });
+  return { ...catalog, items: Object.fromEntries(items) };
+}
+
+/** What the page edits: each value an option may take (the first is the code's default). `homeTopics` is not one (forEveryWorkspace). */
 function optionSpec(id: string): Record<string, unknown> {
   const spec: Record<string, unknown> = {};
   for (const key of chatTemplateOptionKeys(id)) {
@@ -152,7 +172,8 @@ adminWidgetCatalogRouter.put('/', async (req, res) => {
     const cleaned = cleanChatTemplateCatalogInput(edition, parsed.data as ChatTemplateCatalogInput, previous.stored);
     if (cleaned.ok === false) return res.status(400).json({ error: cleaned.problem, ...(cleaned.id ? { id: cleaned.id } : {}) });
 
-    const saved = await saveEditionChatTemplates(config, edition, cleaned.value, actorId);
+    const value = forEveryWorkspace(cleaned.value);
+    const saved = await saveEditionChatTemplates(config, edition, value, actorId);
     if (saved.error) {
       if (isCatalogTableMissing(saved.error)) return res.status(409).json(TEMPLATE_CATALOG_MIGRATION_REQUIRED);
       return res.status(500).json({ error: saved.error.message });
@@ -169,14 +190,14 @@ adminWidgetCatalogRouter.put('/', async (req, res) => {
       // The row's key is the edition (text), not a uuid: it is in the values.
       entity_id: null,
       old_value: { edition, chat_templates: previous.stored },
-      new_value: { edition, chat_templates: cleaned.value },
+      new_value: { edition, chat_templates: value },
     });
     if (auditError) console.warn('[admin-widget-catalog] audit_logs insert failed:', auditError.message);
 
     const row = saved.data as { chat_templates?: unknown; updated_at?: string | null; updated_by?: string | null } | null;
     return res.json(await catalogBody(config, edition, {
       ready: true,
-      stored: (row?.chat_templates as EditionChatTemplatesRow['stored']) ?? cleaned.value,
+      stored: (row?.chat_templates as EditionChatTemplatesRow['stored']) ?? value,
       updatedAt: row?.updated_at ?? null,
       updatedBy: row?.updated_by ?? actorId,
     }));

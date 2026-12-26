@@ -41,7 +41,7 @@ const escapeHtml = (v: unknown) => String(v == null ? '' : v).replace(/[&<>"']/g
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 
 const FA: Record<string, string> = {
-  homeGreeting: 'سلام 👋', homeReplyFast: 'معمولاً در چند دقیقه پاسخ می‌دهیم', homeReplySlow: 'به‌محض بازگشت پاسخ می‌دهیم',
+  homeGreeting: 'سلام 👋', homeReplySlow: 'به‌محض بازگشت پاسخ می‌دهیم',
   help: 'مرکز راهنما', wyNewConversation: 'گفتگوی جدید', you: 'شما', wyStatusOpen: 'باز', wyStatusResolved: 'حل شده',
   email: 'ایمیل', name: 'نام', phone: 'شماره تلفن', searchKb: 'جستجو در مقالات...', intro: 'سوالی دارید؟',
 };
@@ -830,7 +830,7 @@ describe('t2: the chat bar names the workspace, the operator answering small und
     expect(bar({ operator: SARA }, { config: { workspaceName: '' } })).toMatchObject({ nm: 'سارا', st: 'آنلاین', dot: true });
     expect(bar({ operator: SARA, typing: true }, { config: { workspaceName: '' } })).toMatchObject({ nm: 'سارا', st: 'در حال نوشتن', cls: 'st typ' });
     expect(bar({ operator: SARA }, { config: { workspaceName: 'سارا' } })).toMatchObject({ nm: 'سارا', st: 'آنلاین', dot: true });
-    expect(bar({ operator: null })).toMatchObject({ nm: 'فروشگاه نیلوفر', st: FA.homeReplyFast, dot: false });
+    expect(bar({ operator: null })).toMatchObject({ nm: 'فروشگاه نیلوفر', st: 'آنلاین', dot: false });
     expect(bar({ operator: null, online: false })).toMatchObject({ nm: 'فروشگاه نیلوفر', cls: 'st off' });
   });
 
@@ -854,7 +854,7 @@ describe('t2: the chat bar names the workspace, the operator answering small und
     expect(words({ operator: SARA, typing: true })).toEqual(['سارا']);
     expect(words({ operator: SARA, online: false })).toEqual(['سارا']);
     expect(words({ operator: SARA }, { config: { workspaceName: '' } })).toEqual(['آنلاین']);
-    expect(words({ operator: null })).toEqual([FA.homeReplyFast]);
+    expect(words({ operator: null })).toEqual(['آنلاین']);
     expect(words({ operator: null, online: false })).toEqual(['آفلاین؛ پاسخ همین‌جا']);
     // Typing: the name first, then the three dots.
     const typ = bar({ operator: SARA, typing: true }).h.querySelector('.st.typ')!;
@@ -1025,6 +1025,18 @@ describe('t2: review fixes', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('a reply line the owner emptied stays empty in both headers; the online word stands only where there is none', () => {
+    const lines = (replyTimeText?: string) => {
+      const r = make({ locale: 'en', config: { replyTimeText, availability: { state: 'online' } } });
+      return [r.prechatFormHtml(IDENTITY(['name']), {}, 'en'), r.chatHeaderHtml({ online: true, back: 'home' })]
+        .map((html) => parse(html).querySelector('.st')?.textContent ?? '');
+    };
+    expect(lines('')).toEqual(['', '']);
+    expect(lines('  ')).toEqual(['', '']);
+    expect(lines('Within the hour')).toEqual(['Within the hour', 'Within the hour']);
+    expect(lines()).toEqual(["We're online", 'Online']);
   });
 
   it('an away pre-contact form makes no reply-time promise, and a phone-only contact gets no e-mail promise', () => {

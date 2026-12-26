@@ -20,8 +20,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import {
-  ACTIVE_SESSION_KEY, openCallSession, openFixtureState,
-  type CallSession, type CallWin, type ServerCall, type SessionOptions,
+  ACTIVE_SESSION_KEY, inCall, live, minimise, openCallSession, openFixtureState,
+  type CallSession, type CallWin, type SessionOptions,
 } from './harness/callSession';
 import { buildCallWidgetScratch } from './harness/callScreens';
 import {
@@ -38,7 +38,6 @@ test.use({
 });
 
 const ROOT = process.cwd();
-const CALL_AGO_MS = 134_000;
 
 // ─── sessions ────────────────────────────────────────────────────────────
 /**
@@ -59,22 +58,6 @@ async function withSession(browser: Browser, opts: SessionOptions, fn: (s: CallS
 
 const iso = (brand: Brand, agoMs: number) => new Date(frozenNow(brand) - agoMs).toISOString();
 
-/** A call in progress the page resumes (bootstrap.active_call), its operator already in the room. */
-function inCall(brand: Brand, type: 'voice' | 'video', more: Partial<SessionOptions> = {}): SessionOptions {
-  const call: ServerCall = {
-    state: 'active', call_type: type, agent: 'ref-a', name: DEMO[brand].operatorName, started_at: iso(brand, CALL_AGO_MS),
-    position: null, eta: null, recording_state: 'recording',
-  };
-  return {
-    brand,
-    boot: { active_call: { call_id: CALL_ID, session: 'sess-call', call_type: type, state: 'active', created_at: iso(brand, CALL_AGO_MS + 30_000) } },
-    sessionStorage: { [ACTIVE_SESSION_KEY]: 'sess-call' },
-    liveKit: { present: [{ id: 'op-a', video: type === 'video' }] },
-    call,
-    ...more,
-  };
-}
-
 /** A queued call the page resumes, `position` in line. */
 function inQueue(brand: Brand, position: number, more: Partial<SessionOptions> = {}): SessionOptions {
   return {
@@ -85,26 +68,6 @@ function inQueue(brand: Brand, position: number, more: Partial<SessionOptions> =
     call: { state: 'queued', call_type: 'voice', agent: null, name: null, started_at: null, position, eta: 60 * position, recording_state: null },
     ...more,
   };
-}
-
-/** Until the live call screen shows with its media playing. */
-async function live(s: CallSession, screen: 'voice' | 'video'): Promise<void> {
-  await s.waitScreen(screen, 10_000);
-  await s.page.waitForFunction((want) => {
-    const sr = document.getElementById('call-center-widget-host')!.shadowRoot!;
-    const audio = sr.querySelector('.ccw-media audio') as HTMLAudioElement | null;
-    if (!audio || audio.paused) return false;
-    if (want !== 'video') return true;
-    const v = sr.querySelector('.scr.on .feed video') as HTMLVideoElement | null;
-    const me = sr.querySelector('.scr.on .pip video') as HTMLVideoElement | null;
-    return !!v && !v.paused && v.readyState >= 2 && !!me && !me.paused;
-  }, screen, { timeout: 10_000 });
-}
-
-/** The panel's minimise button (the header's; the dock has one too). */
-async function minimise(s: CallSession): Promise<void> {
-  await s.w('.scr.on [data-action=minimize]').first().click();
-  await s.waitOpen(false);
 }
 
 /** Clicks the launcher (any style) the way a visitor does. */
@@ -1017,6 +980,25 @@ test.describe('10 the lazy panel', () => {
           expect(idle, 'before the tap: the launcher\'s faces only').toEqual(brand === 'webyar' ? ['iransans-400.woff2', 'iransans-700.woff2'] : ['figtree-latin.woff2']);
           expect(after.filter((f) => !idle.includes(f)), 'the tap: the panel\'s first paint').toEqual(brand === 'webyar' ? ['iransans-500.woff2'] : []);
           expect(after.reduce((n, f) => n + FONT_BYTES(f), 0), 'first panel paint fonts (bytes)').toBeLessThanOrEqual(brand === 'webyar' ? 120_000 : 50_000);
+        });
+      });
+
+      test('the pair arriving with the panel closed never dims or covers the customer\'s page', async ({ browser }) => {
+        const held: Array<() => void> = [];
+        await withSession(browser, {
+          brand, mode: 'built', dist: build.dist, mobile: true,
+        }, async (s) => {
+          await s.page.route(/presentation-default-panel\.[0-9a-f]{12}\.css/, async (r) => { await new Promise<void>((go) => held.push(go)); await r.fallback(); });
+          await expect.poll(() => held.length, { timeout: 8_000 }).toBeGreaterThan(0);
+          await s.page.evaluate(() => {
+            const scrim = document.querySelector('.scrim') ?? [...document.querySelectorAll('*')].map((e) => e.shadowRoot?.querySelector('.scrim')).find(Boolean);
+            const w = window as unknown as { __seen: string[] }; w.__seen = [];
+            const look = () => { const c = getComputedStyle(scrim!); w.__seen.push(`${c.visibility} ${c.opacity}`); requestAnimationFrame(look); };
+            look();
+          });
+          held.forEach((go) => go());
+          await s.page.waitForTimeout(900);
+          expect([...new Set(await s.page.evaluate(() => (window as unknown as { __seen: string[] }).__seen))]).toEqual(['hidden 0']);
         });
       });
 

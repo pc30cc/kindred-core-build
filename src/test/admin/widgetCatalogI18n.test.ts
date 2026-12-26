@@ -14,7 +14,9 @@ import fa from '@/i18n/locales/fa';
 import tr from '@/i18n/locales/tr';
 import { IRAN_BRAND_PATTERNS } from '../../../scripts/build/brandAudit.mjs';
 import { CHAT_WIDGET_TEMPLATES } from '../../../shared/widgetTemplates';
-import { CHAT_TEMPLATE_LOGO_DIRECTIONS, CHAT_TEMPLATE_NAV_MODES, CHAT_TEMPLATE_NAV_STYLES, CHAT_TEMPLATE_TOPIC_ICONS } from '../../../shared/chatTemplateCatalog';
+import { CHAT_TEMPLATE_LOGO_DIRECTIONS, CHAT_TEMPLATE_NAV_MODES, CHAT_TEMPLATE_NAV_STYLES, CHAT_TEMPLATE_TOPIC_ACTIONS, CHAT_TEMPLATE_TOPIC_ICONS } from '../../../shared/chatTemplateCatalog';
+import { LANGUAGE_WORD_CHECKS } from '../../../shared/visitorLanguageReview';
+import { VISITOR_LANGUAGE_STATES } from '../../../shared/visitorLanguages';
 
 const files = [
   'src/components/admin/widget/WidgetCatalogSection.tsx',
@@ -23,7 +25,11 @@ const files = [
   'src/components/app/widget/TemplateSketch.tsx',
   'src/components/app/widget/HomeCardsEditor.tsx',
   'src/components/app/widget/ReplyEstimateSetting.tsx',
+  'src/components/app/widget/BookingLinkSetting.tsx',
   'src/components/admin/widget/VisitorLanguagesSection.tsx',
+  'src/components/admin/widget/VisitorLanguageChecks.tsx',
+  'src/components/admin/widget/VisitorLanguagePreview.tsx',
+  'src/components/admin/widget/BrandBookingSection.tsx',
   'src/components/app/widget/WidgetLanguageSetting.tsx',
 ];
 
@@ -89,6 +95,9 @@ describe('widget template catalog copy', () => {
       for (const v of CHAT_TEMPLATE_NAV_STYLES) expect(locale.widgetCatalog.options.navStyles[v]).toBeTruthy();
       for (const v of CHAT_TEMPLATE_NAV_MODES) expect(locale.widgetCatalog.options.navModes[v]).toBeTruthy();
       for (const v of CHAT_TEMPLATE_TOPIC_ICONS) expect(locale.widgetCatalog.options.icons[v]).toBeTruthy();
+      for (const v of CHAT_TEMPLATE_TOPIC_ACTIONS) expect(locale.widgetCatalog.options.topicActions[v]).toBeTruthy();
+      for (const v of LANGUAGE_WORD_CHECKS) expect(locale.visitorLanguages.admin.checks.problems[v]).toBeTruthy();
+      for (const v of VISITOR_LANGUAGE_STATES) expect(locale.visitorLanguages.admin.states[v]).toBeTruthy();
     }
   });
 

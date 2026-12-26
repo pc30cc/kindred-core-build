@@ -23,7 +23,7 @@ if (command === 'check') {
     const language = visitorLanguage(id);
     if (!language || BUILT_IN.includes(language.id)) { console.error(`${id}: not a pack language`); bad = true; continue; }
     const pack = readPack(language.id);
-    const problems = pack ? packProblems(pack, reference, language.id) : [{ at: 'pack', problem: `${PACKS_DIR}/${language.file}.json does not exist` }];
+    const problems = pack ? packProblems(pack, reference, language.id, language) : [{ at: 'pack', problem: `${PACKS_DIR}/${language.file}.json does not exist` }];
     console.log(`${language.id}: ${problems.length ? `${problems.length} problem(s)` : 'may ship'}`);
     for (const p of problems) console.log(`  ${p.at}: ${p.problem}`);
     bad ||= problems.length > 0;

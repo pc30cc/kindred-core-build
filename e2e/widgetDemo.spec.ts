@@ -18,7 +18,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { transformWidgetAsset } from '../scripts/build/widgetBrand.mjs';
 import { DEMO_DIR, fillDemos, parseArticle, plansOf } from '../scripts/widget-demo-content.mjs';
-import { visitorTopics, type ChatTemplateTopic } from '../shared/chatTemplateCatalog';
+import { visitorTopics } from '../shared/chatTemplateCatalog';
 import { publicHomeCards, readHomeCards } from '../shared/widgetHomeCards';
 import { widgetStarterPreset } from '../shared/widgetStarterPresets';
 import { chatWidgetTemplate, resolveChatWidgetTemplate } from '../shared/widgetTemplates';
@@ -62,7 +62,6 @@ async function visit(page: Page, brand: Brand, v: Visit = {}) {
   const { edition, locale, settings } = configs[brand.demo];
   const t = (v.downgraded ? chatWidgetTemplate(resolveChatWidgetTemplate(edition)) : chatWidgetTemplate(settings.widget_template_id))!;
   const preset = widgetStarterPreset(edition, locale);
-  const topics: ChatTemplateTopic[] = preset.topics.map((topic) => (topic.kind === 'link' && v.booking ? { ...topic, url: BOOKING } : topic));
   const homeCards = v.downgraded ? [] : publicHomeCards({ cards: readHomeCards(settings.home_cards, WS), locales: [locale], imageUrl: () => null, chatEnabled: true, kbEnabled: true });
   const w = (f: string | null | undefined) => (f ? `${FILES}/widget/${f}` : null);
   const articles = filled.filter(([name]) => name.startsWith(`${brand.demo}/`)).map(([name, text]) => {
@@ -74,7 +73,7 @@ async function visit(page: Page, brand: Brand, v: Visit = {}) {
     : { state: 'online', liveChatEnabled: true, next_open_at: null };
   const config = {
     enabled: true, workspaceId: WS, edition, templateId: t.id, locale,
-    templateOptions: v.downgraded ? {} : { topics: visitorTopics(topics, { aiAnswers: v.aiAnswers === true, locale }), askExamples: preset.askExamples },
+    templateOptions: v.downgraded ? {} : { topics: visitorTopics(preset.topics, { aiAnswers: v.aiAnswers === true, locale, booking: v.booking ? BOOKING : null }), askExamples: preset.askExamples },
     primaryColor: '#3B82F6', workspaceName: brand.name, brandName: brand.name, welcomeMessage: locale === 'fa' ? 'سلام! چطور کمکتان کنیم؟' : 'Hi! How can we help?',
     teamMembers: [], availability, features: { chat: true, knowledgeBase: true }, attachments: { enabled: false }, composer: { emojiEnabled: false },
     aiAgent: { visitorFacing: v.aiAnswers === true, providerReady: v.aiAnswers === true, introCapable: false }, prechatEnabled: false, position: 'bottom-right',

@@ -269,9 +269,9 @@ describe('the place in the queue', () => {
 // The extras are looked at before the renderer takes them, and a thread whose
 // markup did not change is not painted again: both used to lose these.
 describe('with the shipped runtime', () => {
-  it('t1: the topics are on home once the late pack is in', async () => {
+  it('t1: the topics are on home once the late pack is in, where the workspace asked for them', async () => {
     resetWindow();
-    const h = boot({ renderer: 't1', config: { templateOptions: { topics: TOPICS } } });
+    const h = boot({ renderer: 't1', config: { templateOptions: { topics: TOPICS, homeTopics: true } } });
     try {
       h.runtime.setTab('home');
       await flush(40);

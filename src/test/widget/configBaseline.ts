@@ -32,6 +32,8 @@ export const COLUMNS_AT_DEFAULT: Record<string, unknown> = {
   reply_time_estimate_enabled: false,
   // P2A (migration 449).
   widget_languages: null,
+  // P2C (migration 449c).
+  booking_url: null,
 };
 
 /**

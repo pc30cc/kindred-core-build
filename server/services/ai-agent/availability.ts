@@ -51,7 +51,7 @@ export async function describeOperatorAvailability(
     getOperatorAvailability(config, workspaceId, 'en'),
     loadWorkspaceAvailabilityPrefs(config, workspaceId).catch(() => null),
   ]);
-  if (!prefs) return { ...info, status: info.state };
+  if (!prefs || prefs.unread) return { ...info, status: info.state };
   try {
     const { available } = await listCustomerAvailableOperators(config, workspaceId, new Date(), prefs);
     return {

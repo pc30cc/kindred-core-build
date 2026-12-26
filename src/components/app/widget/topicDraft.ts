@@ -3,8 +3,8 @@ import { cleanTemplateOptionsInput, type ChatTemplateTopic } from '../../../../s
 import { publicHttpsUrl } from '../../../../shared/publicLink';
 
 /** A page address typed and not one a visitor may be sent to (an empty one is not wrong, only missing). */
-export function topicUrlWrong(topic: Pick<ChatTemplateTopic, 'kind' | 'url'>): boolean {
-  return topic.kind === 'link' && !!topic.url?.trim() && !publicHttpsUrl(topic.url);
+export function topicUrlWrong(topic: Pick<ChatTemplateTopic, 'kind' | 'url' | 'booking'>): boolean {
+  return topic.kind === 'link' && !topic.booking && !!topic.url?.trim() && !publicHttpsUrl(topic.url);
 }
 
 /** Whether the server would take these options as they are. */

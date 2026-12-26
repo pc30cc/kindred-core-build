@@ -151,13 +151,22 @@ describe('allowed languages', () => {
     expect(await save()).toEqual({ allowed_locales: [] });
   });
 
-  it('a listed code the platform does not offer is kept when the owner narrows the list', async () => {
+  it('a listed language the platform does not offer now is kept when the owner narrows the list', async () => {
+    resetStore(baseSettings({ allowed_locales: ['tr'] }));
+    store.locales = ['fa', 'en'];
+    await renderPage();
+    openGroup('languages');
+    fireEvent.click(checkbox('English'));
+    expect(await save()).toEqual({ allowed_locales: ['fa', 'tr'] });
+  });
+
+  it('a stored code that is no language of the list goes with the next change: the server would refuse the whole save', async () => {
     resetStore(baseSettings({ allowed_locales: ['fa', 'ar'] }));
     store.locales = ['fa', 'en', 'tr'];
     await renderPage();
     openGroup('languages');
     fireEvent.click(checkbox('English'));
-    expect(await save()).toEqual({ allowed_locales: ['fa', 'en', 'ar'] });
+    expect(await save()).toEqual({ allowed_locales: ['fa', 'en'] });
   });
 
   it('an unrelated edit never resends allowed_locales', async () => {

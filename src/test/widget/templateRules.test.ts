@@ -306,6 +306,41 @@ describe('template stylesheets: a :has() selector never shares a rule with other
   }
 });
 
+// A box that scrolls and has round corners of its own left the open panel's own
+// corners unpainted in one Chromium build (headless-shell 159, 2026-12): the
+// round corners go on a wrapper that clips (`overflow: hidden`), and what is
+// inside it scrolls. `.gs-lang-frame` and `.gs-lang-list` are the pattern.
+describe('stylesheets of the chat widget: what scrolls has no round corners of its own', () => {
+  /** Older than the rule, never seen with the fault. */
+  const BEFORE = ['presentation-default.css .emoji-picker'];
+  const scrolls = (decls: Record<string, string>) => Object.entries(decls).some(([prop, value]) => /^overflow(?:-[xy]|-block|-inline)?$/.test(prop) && /\b(?:auto|scroll)\b/.test(value));
+  const round = (decls: Record<string, string>) => Object.entries(decls).some(([prop, value]) => /^border-(?:[a-z]+-){0,2}radius$/.test(prop) && !/^0(?:[a-z%]*)?(?:\s+0(?:[a-z%]*)?)*$/.test(value));
+  /** What each selector gets from the whole stylesheet, wherever its rules are. */
+  function roundScrollers(css: string): string[] {
+    const bySelector = new Map<string, Record<string, string>>();
+    postcss.parse(css).walkRules((rule) => {
+      for (const selector of rule.selectors) {
+        const decls = bySelector.get(selector) ?? {};
+        rule.walkDecls((d) => { decls[d.prop] = d.value; });
+        bySelector.set(selector, decls);
+      }
+    });
+    return [...bySelector].filter(([, decls]) => scrolls(decls) && round(decls)).map(([selector]) => selector);
+  }
+
+  it('no selector gets both', () => {
+    const sheets = readdirSync(resolve(ROOT, CHAT_DIR)).filter((f) => f.endsWith('.css'));
+    expect(sheets.flatMap((f) => roundScrollers(read(`${CHAT_DIR}/${f}`)).map((s) => `${f} ${s}`))).toEqual(BEFORE);
+  });
+
+  it('the rule sees the fault: in one rule, in two, and one corner alone', () => {
+    expect(roundScrollers('.a { border-radius: 12px; overflow-y: auto; }')).toEqual(['.a']);
+    expect(roundScrollers('.a, .b { border-radius: 12px; } @media (max-width: 9px) { .b { overflow: hidden auto; } }')).toEqual(['.b']);
+    expect(roundScrollers('.a { border-top-left-radius: 4px; overflow: scroll; }')).toEqual(['.a']);
+    expect(roundScrollers('.f { border-radius: 12px; overflow: hidden; } .l { overflow-y: auto; border-radius: 0; }')).toEqual([]);
+  });
+});
+
 describe('fonts: one document-level stylesheet per template, each face fetched only when its text is on screen', () => {
   for (const sheet of fontsStylesheets) {
     it(`${sheet}: every face is a hashed-by-build woff2 file with swap and a unicode-range`, () => {

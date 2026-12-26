@@ -288,6 +288,11 @@
 /* A visitor language may say it longer: on two lines, clear of the close button. */
 .wy-head:not(:lang(en), :lang(fa), :lang(tr)) { padding-inline-end: 60px; }
 .wy-head-sub:not(:lang(en), :lang(fa), :lang(tr)) { white-space: normal; }
+/* So do en, fa and tr on the narrowest phones. */
+@media (max-width: 359px) {
+  .wy-head { padding-inline-end: 60px; }
+  .wy-head-sub { white-space: normal; }
+}
 /* The chat header's reply-time line follows Core's live presence (its
    sr-only `.presence.status-*`): the away line in the online one's place.
    The away line's own rule stands alone: a selector list with :has() is

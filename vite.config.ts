@@ -10,6 +10,7 @@ import { precompressFiles } from "./scripts/build/precompress.mjs";
 import { localePreloadScript } from "./scripts/build/localePreload.mjs";
 import { IRAN_BRAND_PATTERNS, resolveBuildBrand } from "./scripts/build/brand.mjs";
 import { brandIndexHtml } from "./scripts/build/brandIndexHtml.mjs";
+import { widgetLayoutPrint } from "./scripts/build/widgetLayoutPrint.mjs";
 
 /**
  * Generates dist/sw.js (the PWA service worker) from
@@ -334,6 +335,8 @@ export default defineConfig(({ mode }) => {
       "globalThis.__BUILD_BRAND__": JSON.stringify(brand),
       "globalThis.__SHIPS_IRAN_KIT__": JSON.stringify(brand !== "respok"),
       "globalThis.__SHIPS_INTL_KIT__": JSON.stringify(brand !== "iran"),
+      // Which layout of the widgets this build has (shared/visitorLanguageReview.ts fitState).
+      "globalThis.__WIDGET_LAYOUT_PRINT__": JSON.stringify(widgetLayoutPrint()),
     },
     plugins: [
       react(),

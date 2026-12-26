@@ -507,16 +507,16 @@
 
     /**
      * Reply-time note. Workspace-configurable (config.replyTimeText; an
-     * explicit '' hides it), else the locale default for the availability.
+     * explicit '' hides it), else the measured one (Core's), else `word`.
      */
-    function replyTimeText(online) {
+    function replyTimeText(online, word) {
       if (typeof config.replyTimeText === 'string') return config.replyTimeText.trim();
-      return online === false ? noticeOnly() ? '' : tf('homeReplySlow', '') : tf('homeReplyFast', '');
+      return online === false ? noticeOnly() ? '' : tf('homeReplySlow', '') : tf('homeReplyFast', '') || word || '';
     }
     function nextOpen() {
       var iso = config.availability && config.availability.next_open_at;
       var d = iso ? new Date(iso) : null;
-      return d && !isNaN(d.getTime()) ? d : null;
+      return d > Date.now() ? d : null;
     }
     /**
      * When the team is back: its time ("9 AM", «۹ صبح») and, past today, its
@@ -1151,7 +1151,7 @@
     function teamHeaderHtml(online) {
       var stack = online ? stackHtml(28) : '';
       return whoHtml(stack || storeAvatarHtml(40, online ? '' : 'off'), workspaceName,
-        '<span class="st"><b>' + esc(online ? replyTimeText(true) : L('away')) + '</b></span>');
+        '<span class="st"><b>' + esc(online ? replyTimeText(1, L('on')) : L('away')) + '</b></span>');
     }
 
     /**
@@ -1252,7 +1252,7 @@
       var name = op && !sub ? op.name : workspaceName;
       var on = online && op && op.online && !vm.typing;
       var line = vm.past ? [sub, vm.when && digits(vm.when)].filter(Boolean).join(' · ')
-        : sub || (vm.typing ? L('typing') : !online ? L('away') : on ? L('online') : replyTimeText(true));
+        : sub || (vm.typing ? L('typing') : !online ? L('away') : on ? L('online') : replyTimeText(1, L('online')));
       var st = line ? '<span class="st' + (vm.typing ? ' typ' : online ? '' : ' off') + '">' + (on ? '<i class="ondot"></i>' : '') +
         '<b' + (sub && !vm.past ? ' dir="auto"' : '') + '>' + esc(line) + '</b>' + (vm.typing ? '<i></i><i></i><i></i>' : '') + '</span>' : '';
       // The menu (`vm.menu`) only once Core's late module drew it a list.
@@ -1618,7 +1618,7 @@
 
     function ctaHtml(vm) {
       if (vm && vm.hideChatCta) return '';
-      var rt = replyTimeText(true);
+      var rt = replyTimeText(teamOnline());
       return '<button type="button" class="cta" data-kb-action="switch-chat">' + stackHtml(28) +
         '<span class="tx">' + esc(L('still')) + '<small>' + esc(L('chatTeam') + (rt ? L('semi') + rt : '')) + '</small></span>' +
         '<span class="go" aria-hidden="true">' + ico('fwd', 18, 2, 'dirf') + '</span>' +

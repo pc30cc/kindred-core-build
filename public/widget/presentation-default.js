@@ -210,7 +210,7 @@
     /**
      * Reply-time note under the workspace name. Workspace-configurable via
      * `widget_settings.reply_time_text` (surfaced as config.replyTimeText);
-     * falls back to the locale default for the availability state.
+     * falls back to the measured time (Core's), else the availability itself.
      */
     function replyTimeText(online) {
       // An explicit string (including '') is authoritative: the workspace
@@ -220,12 +220,12 @@
       var av = (config && config.availability) || {};
       if (!online && (av.offlineMode || av.offline_mode) === 'show_offline_message') return tf('availOffline', '');
       if (config && typeof config.replyTimeText === 'string') return config.replyTimeText.trim();
-      return online === false ? tf('homeReplySlow', '') : tf('homeReplyFast', '');
+      return online === false ? tf('homeReplySlow', '') : tf('homeReplyFast', '') || tf('availOnline', '');
     }
 
 
-    /** Home's header; with a measured reply time, or the words of a visitor language, its line may take two, beside the close button. */
-    function homeHeadClass() { return 'wy-head-home' + (config && (config.replyEstimate || config.language) ? ' has-pace' : ''); }
+    /** Home's header; with a measured reply time, a return time or the words of a visitor language, its line may take two, beside the close button. */
+    function homeHeadClass() { return 'wy-head-home' + (config && (config.replyEstimate || config.language || (config.availability || {}).next_open_at) ? ' has-pace' : ''); }
 
     function headerIdentityHtml(opts) {
       opts = opts || {};

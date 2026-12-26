@@ -21,6 +21,7 @@
  *   - a per-language message map: the latest server map with only the
  *     edited languages changed, so another language is never dropped.
  */
+import { isPanelLocale } from '../../../../../shared/panelLanguages';
 import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../../../shared/systemMessages';
 import type { AgentMode, AgentSettings, AnswerGuidance, EscalationStyle } from '@/lib/ai-agent-api';
 
@@ -286,14 +287,15 @@ export function serverLocalized(s: AgentSettings, map: LocalizedMap, lang: strin
 
 /**
  * allowed_locales for the languages checked: all of the platform's is no
- * limit (`[]`); a subset keeps any listed code the platform does not offer,
- * which the page does not show and so never removes.
+ * limit (`[]`); a subset keeps any listed language the platform does not offer,
+ * which the page does not show and so never removes. A stored code that is no
+ * language of the list (an older save took anything) goes: the server refuses it.
  */
 function allowedLocalesFor(checked: readonly string[], s: AgentSettings, ctx: PersonaContext): string[] {
   const platform = ctx.platformLocales;
   const ordered = platform.filter((code) => checked.includes(code));
   if (ordered.length === platform.length) return [];
-  const others = (s.allowed_locales || []).filter((code) => !platform.includes(baseLocale(code)));
+  const others = (s.allowed_locales || []).map(baseLocale).filter((code) => isPanelLocale(code) && !platform.includes(code));
   return [...ordered, ...others];
 }
 

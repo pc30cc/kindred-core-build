@@ -14,6 +14,7 @@ import { getServiceClient, type ServiceClient } from '../../supabase.js';
 import type { Edition } from '../../../shared/edition.js';
 import {
   isPackLanguage,
+  publicVisitorLanguagePolicy,
   readVisitorLanguagePolicy,
   visitorLanguage,
   visitorLanguagesOn,
@@ -21,6 +22,7 @@ import {
   type VisitorLanguagePolicy,
 } from '../../../shared/visitorLanguages.js';
 import type { PackSection, PackWords } from '../../../shared/visitorLanguagePack.js';
+import { readLanguageReview, type VisitorLanguageReview } from '../../../shared/visitorLanguageReview.js';
 import { isRelationMissing } from '../billing/entitlementParse.js';
 import { getPlatformEdition } from '../platformRegion.js';
 import { visitorLanguageAssets } from './manifest.js';
@@ -51,7 +53,7 @@ export interface VisitorLanguageRows {
   error: boolean;
 }
 
-/** Every edition's list (at most two rows), for the platform snapshot. Never throws. */
+/** Every edition's published list (at most two rows), for the platform snapshot. What is in preview is never in it. Never throws. */
 export async function readVisitorLanguageRows(sb: ServiceClient): Promise<VisitorLanguageRows> {
   try {
     const { data, error } = await sb.from('widget_edition_settings').select('edition, visitor_languages');
@@ -62,7 +64,7 @@ export async function readVisitorLanguageRows(sb: ServiceClient): Promise<Visito
     }
     const byEdition: Partial<Record<Edition, VisitorLanguagePolicy>> = {};
     for (const row of (data || []) as Array<{ edition?: string | null; visitor_languages?: unknown }>) {
-      if (row.edition === 'iran' || row.edition === 'international') byEdition[row.edition] = readVisitorLanguagePolicy(row.visitor_languages);
+      if (row.edition === 'iran' || row.edition === 'international') byEdition[row.edition] = publicVisitorLanguagePolicy(readVisitorLanguagePolicy(row.visitor_languages));
     }
     return { byEdition, ready: true, error: false };
   } catch (err) {
@@ -92,12 +94,12 @@ export async function readEditionVisitorLanguages(config: ServerConfig, edition:
   return { ready: true, policy: readVisitorLanguagePolicy(row?.visitor_languages), updatedAt: row?.updated_at ?? null };
 }
 
-/** Writes the edition's list (creates its row on the first save; the template catalog is untouched). */
+/** Writes the edition's list, its preview included (creates its row on the first save; the template catalog is untouched). */
 export function saveEditionVisitorLanguages(config: ServerConfig, edition: Edition, policy: VisitorLanguagePolicy, actorId: string) {
   return getServiceClient(config)
     .from('widget_edition_settings')
     .upsert(
-      { edition, visitor_languages: { enabled: policy.enabled, fallback: policy.fallback }, updated_at: new Date().toISOString(), updated_by: actorId },
+      { edition, visitor_languages: { enabled: policy.enabled, ...(policy.preview?.length ? { preview: policy.preview } : {}), fallback: policy.fallback }, updated_at: new Date().toISOString(), updated_by: actorId },
       { onConflict: 'edition' },
     )
     .select('visitor_languages, updated_at')
@@ -120,6 +122,21 @@ export function isVisitorLanguageShipped(id: string): boolean {
 export function visitorPackReview(id: string): 'machine' | 'native' | null {
   const pack = packOf(id) as { review?: unknown } | null;
   return pack ? (pack.review === 'native' ? 'native' : 'machine') : null;
+}
+
+const REVIEW_FILE = resolve(dirname(fileURLToPath(import.meta.url)), '../../../shared/visitorLanguageReview.json');
+let reviews: unknown;
+/** What the automatic checks said about a language of this build (shared/visitorLanguageReview.ts, read once per process); null: it was not checked. */
+export function visitorLanguageChecks(id: string): VisitorLanguageReview | null {
+  if (reviews === undefined) {
+    try {
+      reviews = JSON.parse(readFileSync(REVIEW_FILE, 'utf8'));
+    } catch (err) {
+      reviews = null;
+      console.warn('[widget] visitor language review unreadable:', err instanceof Error ? err.message : String(err));
+    }
+  }
+  return readLanguageReview(reviews, id);
 }
 
 export interface PlatformVisitorLanguages {

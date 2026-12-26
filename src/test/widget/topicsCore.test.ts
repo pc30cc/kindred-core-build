@@ -5,7 +5,8 @@
  * sent by a press and by nothing else; one with a page opens it in a new tab
  * and sends nothing; one without its page, or whose AI is off, is a plain
  * question to the team (the server hands it over so); away, it fills the
- * leave-a-message form; and what was being typed is kept.
+ * leave-a-message form; and what was being typed is kept. t1 shows them on
+ * home only where the workspace asked for it (`homeTopics`, P2C.md §4.4).
  *
  * @vitest-environment jsdom
  */
@@ -30,7 +31,7 @@ const first = async (h: Harness, renderer: string) => { if (renderer === 't2') {
 
 /** Home once the late pack (t1's topics on home) is in. */
 async function start(renderer: (typeof RENDERERS)[number], opts: BootOptions = {}, topics = given()): Promise<Harness> {
-  const h = boot({ renderer, ...opts, config: { templateOptions: { topics }, ...opts.config } });
+  const h = boot({ renderer, ...opts, config: { templateOptions: { topics, ...(renderer === 't1' ? { homeTopics: true } : {}) }, ...opts.config } });
   await flush(20);
   await new Promise((r) => setTimeout(r, 340));
   await flush(20);
@@ -235,6 +236,34 @@ for (const renderer of RENDERERS) {
     });
   });
 }
+
+describe('t1 without `homeTopics`: a widget with saved topics keeps the home it always had', () => {
+  /** Home's markup, and the names of the topics in an empty thread. */
+  const look = async (templateOptions: Record<string, unknown>) => {
+    resetWindow();
+    vi.restoreAllMocks();
+    const h = await start('t1', { config: { templateOptions } });
+    const home = h.body.innerHTML;
+    h.runtime.setTab('chat');
+    await flush(20);
+    const thread = labels(h);
+    h.runtime.setTab('home');
+    await flush(20);
+    expect(h.body.innerHTML).toBe(home);
+    return { home, thread, onHome: labels(h) };
+  };
+  it('the option absent or off: the home of a workspace without topics, and the thread\'s chips as before', async () => {
+    const none = await look({});
+    for (const options of [{ topics: given() }, { topics: given(), homeTopics: false }]) {
+      const got = await look(options);
+      expect(got.home).toBe(none.home);
+      expect(got.thread).toEqual(['پیگیری سفارش', 'پرسش از پشتیبانی', 'رزرو دمو']);
+    }
+    const on = await look({ topics: given(), homeTopics: true });
+    expect(on.home).not.toBe(none.home);
+    expect(on.onHome).toEqual(on.thread);
+  });
+});
 
 it('t2: the order row still starts one conversation with its own words', async () => {
   const h = await start('t2', { config: { commerce: { trackOrder: true }, templateOptions: { topics: [] } } }, []);

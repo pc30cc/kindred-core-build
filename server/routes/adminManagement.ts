@@ -22,6 +22,7 @@ import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { boundedArray } from '../lib/boundedZod.js';
+import { PANEL_LOCALES } from '../../shared/panelLanguages.js';
 import type { ServerConfig } from '../config.js';
 import { changedFieldProblems } from '../../shared/platformFields.js';
 import { PLATFORM_FLAG_KEYS } from '../../shared/platformFlags.js';
@@ -1057,9 +1058,11 @@ function isKnownTimeZone(zone: string): boolean {
   }
 }
 
+/** A language of the panel, in any letter case. */
+const panelLocaleSchema = z.string().trim().toLowerCase().pipe(z.enum(PANEL_LOCALES));
 const platformSettingsSchema = z.object({
-  default_locale: z.string().min(2).max(10).optional(),
-  active_locales: boundedArray(z.string().min(2).max(10), 50, 1).optional(),
+  default_locale: panelLocaleSchema.optional(),
+  active_locales: boundedArray(panelLocaleSchema, 50, 1).transform((ids) => [...new Set(ids)]).optional(),
   // An IANA zone the runtime knows (Super Admin → Branding → General picks
   // from them); anything else would break the schedules that fall back to it.
   timezone: z.string().min(1).max(100).refine(isKnownTimeZone, 'Unknown time zone').optional(),

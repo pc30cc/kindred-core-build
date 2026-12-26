@@ -129,6 +129,12 @@ describe('adding a card', () => {
     fireEvent.change(url, { target: { value: 'http://example.com/watch' } });
     expect(url.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByText(C.problems.invalid_url)).toBeTruthy();
+    // A longer one stays whole and is refused: the field never cuts it into another address.
+    const long = `https://example.com/watch?token=${'a'.repeat(310)}`;
+    const max = (url as HTMLInputElement).maxLength;
+    fireEvent.change(url, { target: { value: max >= 0 ? long.slice(0, max) : long } });
+    expect((url as HTMLInputElement).value).toBe(long);
+    expect(screen.getByText(C.problems.invalid_url).textContent).toContain('300');
     // A cover from another site would tell that site the visitor's page.
     expect(screen.getByText(C.fields.posterHint)).toBeTruthy();
   });
@@ -310,8 +316,8 @@ describe('the measured reply time', () => {
   it.each([
     ['the figure and how many conversations it is from', {}, 'Now: about 10 minutes, from 64 conversations.'],
     ['an hour in words', { estimate: { ...ok, minutes: 60 } }, 'Now: about an hour, from 64 conversations.'],
-    ['too few', { estimate: { ...ok, sample: 7, minutes: null, reason: 'too_few' } }, 'Not enough conversations yet (7 of 20): visitors see the usual text.'],
-    ['too slow', { estimate: { ...ok, minutes: null, reason: 'too_slow' } }, 'Replies take too long to show a time (64 conversations): visitors see the usual text.'],
+    ['too few', { estimate: { ...ok, sample: 7, minutes: null, reason: 'too_few' } }, 'Not enough conversations yet (7 of 20): visitors see whether your team is online.'],
+    ['too slow', { estimate: { ...ok, minutes: null, reason: 'too_slow' } }, 'Replies take too long to show a time (64 conversations): visitors see whether your team is online.'],
     ['could not be read', { estimate: { ...ok, minutes: null, reason: 'unavailable' } }, en.replyEstimate.unavailable],
     ['the request failed', { estimate: undefined, failed: true }, en.replyEstimate.unavailable],
     ['loading', { estimate: undefined }, en.replyEstimate.loading],

@@ -453,6 +453,8 @@ button.cd:hover {
 .hs { display: block; overflow: hidden; font-size: 12px; line-height: 1.45; color: var(--ink-3); white-space: nowrap; text-overflow: ellipsis; }
 /* A visitor language longer than the ones these were drawn with: two lines. */
 :is(.hn, .hs):not(:lang(en), :lang(fa), :lang(tr)) { white-space: normal; }
+/* (Turkish: the line under the name alone, "Çevrimdışı · yanıt burada".) */
+.hs:lang(tr) { white-space: normal; }
 .kb-search { text-overflow: ellipsis; }
 .ttl { display: flex; align-items: center; gap: 8px; flex: none; height: 64px; padding-inline: 20px 12px; background: #fff; }
 .ttl h2 { flex: 1; margin: 0; font-size: 19px; font-weight: 700; line-height: 1.7; }
@@ -1348,6 +1350,10 @@ textarea.inp { height: auto; min-height: 92px; padding: 11px 14px; resize: none;
   .gs-mobile-open .gs-call-controls { gap: 12px; }
   .gs-mobile-open .gs-call-btn { width: 56px; height: 56px; }
   .smart-nudge { max-width: calc(100vw - 48px); }
+}
+/* "Ana sayfa" is wider than its third of the bar on the narrowest phones: under its icon. */
+@media (max-width: 359px) {
+  .vb .wy-tab:lang(tr) { flex-direction: column; gap: 1px; }
 }
 
 /* ─── Reduced motion: no movement, colours still fade ─────────────── */

@@ -19,7 +19,7 @@ import type { MaybeRunResult } from './types.js';
 import { textMatchesLocale } from '../../platformRegion.js';
 import { DEFAULT_AI_FALLBACK_MESSAGE } from '../../../../shared/systemMessages.js';
 import { isBotProvider } from '../../../../shared/channels/botProviders.js';
-import { pickHandoffOfflineMessage, hasOfflineContactCapability } from '../runtime/templates.js';
+import { pickHandoffOfflineMessage, hasOfflineContactCapability, pickTemplate } from '../runtime/templates.js';
 import { evaluateMessageTriggers } from '../runtime/triggerRuntime.js';
 import { evaluateWorkflows, buildWorkflowMetadata } from '../runtime/workflowRuntime.js';
 import { evaluateInternalTools } from '../runtime/toolRuntime.js';
@@ -148,11 +148,8 @@ async function resolveChannelOfflineBody(
 
 
 
-export function pickHandoffAck(locale: string | undefined, agentName: string): string {
-  const l = (locale || 'en').toLowerCase();
-  if (l.startsWith('fa')) return `باشه — همین الان شما را به یک کارشناس انسانی وصل می‌کنم.`;
-  if (l.startsWith('tr')) return `Tamam — sizi bir temsilciye bağlıyorum.`;
-  return `Sure — I'll connect you with a human agent.`;
+export function pickHandoffAck(locale: string | undefined, _agentName: string): string {
+  return pickTemplate('handoff', locale);
 }
 
 export function pickGreeting(locale: string | undefined, _agentName: string): string {

@@ -130,6 +130,13 @@ function mount() {
   );
 }
 async function settle(ms = 700) { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); }
+/** What a paste does in a browser: the field's own maxLength cuts it (jsdom does not). */
+const paste = (field: HTMLElement, text: string) => {
+  const max = (field as HTMLInputElement).maxLength;
+  fireEvent.change(field, { target: { value: max >= 0 ? text.slice(0, max) : text } });
+};
+/** A real address, longer than a link may be (300 characters). */
+const LONG = `https://example.com/book?token=${'a'.repeat(310)}`;
 const shown = () => (state.previewProps!.templateOptions as { topics?: unknown }).topics;
 const fillButton = () => document.querySelector<HTMLButtonElement>('[data-fill-examples]');
 const topicLabel = (n: number) => screen.getByLabelText(en.widgetCatalog.options.topicLabel.replace('{{n}}', String(n))) as HTMLInputElement;
@@ -177,6 +184,16 @@ describe('Fill with examples', () => {
     expect(state.patches).toEqual([{ widget_template_options: { topics: PRESET.topics } }]);
   });
 
+  it('Template 1 gets the topics on its home too; it had none there before', async () => {
+    state.catalog = catalog({ templates: [{ id: 't1-intl', name: null, isDefault: true, options: {} }], defaultId: 't1-intl', effectiveId: 't1-intl' });
+    mount();
+    expect(state.previewProps!.templateOptions).not.toMatchObject({ homeTopics: true });
+    fireEvent.click(fillButton()!);
+    fireEvent.click(screen.getByRole('button', { name: T.examplesSave }));
+    await settle(50);
+    expect(state.patches).toEqual([{ widget_template_options: { topics: PRESET.topics, homeTopics: true } }]);
+  });
+
   it('is offered in the platform\'s own workspace only', () => {
     state.catalog = catalog({ starterExamples: undefined });
     mount();
@@ -202,6 +219,17 @@ describe('a topic with a page', () => {
     expect(document.querySelector('[data-options-unsaved]')).toBeNull();
   });
 
+  it('a longer address is kept whole and refused, never cut into another one and saved', async () => {
+    state.row.widget_template_options = { topics: [{ label: 'Book a demo', icon: 'clock', kind: 'link' }] };
+    mount();
+    const url = screen.getByLabelText('Page address of topic 1') as HTMLInputElement;
+    paste(url, LONG);
+    await settle();
+    expect(url.value).toBe(LONG);
+    expect(document.getElementById(url.getAttribute('aria-describedby')!)!.textContent).toContain('300');
+    expect(state.patches).toEqual([]);
+  });
+
   it('the preview knows whether the AI answers visitors', () => {
     mount();
     expect(state.previewProps!.aiAnswers).toBe(false);
@@ -209,6 +237,74 @@ describe('a topic with a page', () => {
     state.welcome = { default_text: 'Hello!', ai_greeting: false, ai_answers: true };
     mount();
     expect(state.previewProps!.aiAnswers).toBe(true);
+  });
+});
+
+describe('the booking link', () => {
+  const B = en.widgetCatalog.booking;
+  const booking = (extra: object = {}) => ({ booking: { ready: true, brandUrl: null, departments: [], ...extra } });
+  const books = { topics: [{ label: 'Book a demo', icon: 'clock', kind: 'link', booking: true }] };
+  const field = () => screen.queryByLabelText(B.label) as HTMLInputElement | null;
+  const previewUrl = () => (state.previewProps!.settings as { booking_url: unknown }).booking_url;
+
+  it('its field shows while a topic books a time; only a full https address is sent, an emptied one as none', async () => {
+    state.row.booking_url = null;
+    state.row.widget_template_options = books;
+    state.catalog = catalog(booking());
+    mount();
+    fireEvent.change(field()!, { target: { value: 'http://example.com/book' } });
+    await settle();
+    expect(state.patches).toEqual([]);
+    expect(field()!.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(field()!.getAttribute('aria-describedby')!)!.textContent).toBe(B.errors.invalid_booking_url);
+    expect(previewUrl()).toBeNull();
+    fireEvent.change(field()!, { target: { value: 'https://example.com/book' } });
+    await settle();
+    expect(state.patches).toEqual([{ booking_url: 'https://example.com/book' }]);
+    expect(previewUrl()).toBe('https://example.com/book');
+    fireEvent.change(field()!, { target: { value: '' } });
+    await settle();
+    expect(state.patches.at(-1)).toEqual({ booking_url: null });
+  });
+
+  it('a longer address is kept whole and refused, never cut into another one and saved', async () => {
+    state.row.booking_url = null;
+    state.row.widget_template_options = books;
+    state.catalog = catalog(booking());
+    mount();
+    paste(field()!, LONG);
+    await settle();
+    expect(field()!.value).toBe(LONG);
+    expect(field()!.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(field()!.getAttribute('aria-describedby')!)!.textContent).toContain('300');
+    expect(state.patches).toEqual([]);
+  });
+
+  it('no topic that books: no field; a server without the column or without booking: neither', () => {
+    state.catalog = catalog(booking());
+    mount();
+    expect(field()).toBeNull();
+    cleanup();
+    state.row.widget_template_options = books;
+    for (const extra of [booking({ ready: false }), {}]) {
+      state.catalog = catalog(extra);
+      mount();
+      expect(field()).toBeNull();
+      expect(previewUrl()).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('the brand\'s link is used in the platform\'s own workspace, after the workspace\'s own', () => {
+    state.row.widget_template_options = books;
+    state.catalog = catalog(booking({ brandUrl: 'https://brand.example.com/demo' }));
+    mount();
+    expect(document.querySelector('[data-booking-link]')!.textContent).toContain('The brand’s link is used: brand.example.com.');
+    expect(previewUrl()).toBe('https://brand.example.com/demo');
+    cleanup();
+    state.row.booking_url = 'https://example.com/book';
+    mount();
+    expect(previewUrl()).toBe('https://example.com/book');
   });
 });
 
@@ -279,7 +375,7 @@ describe('the measured reply time', () => {
     expect(document.querySelector('[data-reply-estimate-now]')!.textContent).toBe(en.replyEstimate.ownText);
   });
 
-  it('too few conversations: the usual text', () => {
+  it('too few conversations: no figure', () => {
     state.row.reply_time_estimate_enabled = true;
     state.estimate = { sample: 3, minSample: 20, windowDays: 28, minutes: null, reason: 'too_few' };
     mount();

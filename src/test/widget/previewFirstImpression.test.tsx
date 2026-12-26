@@ -69,9 +69,9 @@ function paint(id: Id, props: Props) {
 const text = (el: Element | null) => (el?.textContent || '').replace(/\s+/g, ' ').trim();
 
 describe('quick topics', () => {
-  it.each(TEMPLATES.map((x) => x[0]))('%s: the examples with no AI and no booking page lead to the team, in words that say so', (id) => {
+  it.each(TEMPLATES.map((x) => x[0]))('%s: the examples with no AI and no booking link lead to the team, in words that say so', (id) => {
     const preset = widgetStarterPreset(id.includes('intl') ? 'international' : 'iran', id.includes('intl') ? 'en' : 'fa');
-    const p = paint(id, { templateOptions: { topics: preset.topics } });
+    const p = paint(id, { templateOptions: { topics: preset.topics, homeTopics: true } });
     const [plans, ai, guide, demo] = preset.topics;
     expect(p.chips()).toEqual([plans.label, ai.fallback, guide.label, demo.fallback]);
     expect(text(p.panel)).not.toContain(ai.label);
@@ -82,7 +82,7 @@ describe('quick topics', () => {
 
   it.each(TEMPLATES.map((x) => x[0]))('%s: while the AI answers and the page is there, each its own label; the page opens nothing here', (id) => {
     const topics = [{ label: 'Try it', icon: 'chat', kind: 'ai', fallback: 'Ask us' }, { label: 'Book', icon: 'clock', kind: 'link', url: 'https://example.com/book' }];
-    const p = paint(id, { templateOptions: { topics }, aiAnswers: true });
+    const p = paint(id, { templateOptions: { topics, homeTopics: true }, aiAnswers: true });
     expect(p.chips()).toEqual(['Try it', 'Book']);
     p.click(p.doc.querySelector('[data-topic="Book"]')!);
     expect(p.sent).toEqual([]);
@@ -90,11 +90,35 @@ describe('quick topics', () => {
 
   it('a topic nobody gave a second label reads the widget\'s own words; none without a topic or a chat', () => {
     const topics = [{ label: 'Book', icon: 'clock', kind: 'link' }];
-    expect(paint('t1', { templateOptions: { topics } }).chips()).toEqual([CHAT_TEMPLATE_TOPIC_CONTACT.fa]);
+    expect(paint('t1', { templateOptions: { topics, homeTopics: true } }).chips()).toEqual([CHAT_TEMPLATE_TOPIC_CONTACT.fa]);
     for (const [id] of TEMPLATES) {
       expect(paint(id, {}).chips(), id).toEqual([]);
-      expect(paint(id, { templateOptions: { topics }, settings: { chat_enabled: false } }).chips(), `${id} without chat`).toEqual([]);
+      expect(paint(id, { templateOptions: { topics, homeTopics: true }, settings: { chat_enabled: false } }).chips(), `${id} without chat`).toEqual([]);
     }
+  });
+});
+
+describe('a topic that books a time', () => {
+  const topics = [{ label: 'Book a demo', icon: 'clock', kind: 'link', booking: true, fallback: 'Ask about a demo' }];
+
+  it.each(TEMPLATES.map((x) => x[0]))('%s: its own label with a booking link, the way to the team without one', (id) => {
+    const templateOptions = { topics, homeTopics: true };
+    const linked = paint(id, { templateOptions, settings: { booking_url: 'https://example.com/book' } });
+    expect(linked.chips()).toEqual(['Book a demo']);
+    linked.click(linked.doc.querySelector('[data-topic="Book a demo"]')!);
+    // The preview never leaves the page.
+    expect(linked.sent).toEqual([]);
+    for (const booking_url of [null, 'http://example.com/book']) {
+      const none = paint(id, { templateOptions, settings: { booking_url } });
+      expect(none.chips()).toEqual(['Ask about a demo']);
+      none.click(none.doc.querySelector('[data-topic="Ask about a demo"]')!);
+      expect(none.sent).toEqual(['chat']);
+    }
+  });
+
+  it.each(['t1', 't1-intl'] as const)('%s: its home has topics only once the workspace turned them on', (id) => {
+    expect(paint(id, { templateOptions: { topics } }).chips()).toEqual([]);
+    expect(paint(id, { templateOptions: { topics, homeTopics: false } }).chips()).toEqual([]);
   });
 });
 
@@ -150,18 +174,16 @@ describe('home cards', () => {
 });
 
 describe('the measured reply time', () => {
-  it.each(TEMPLATES)('%s: in the usual text\'s place while online, never while away or beside the owner\'s own', (id, renderer) => {
+  it.each(TEMPLATES)('%s: said only once measured, while online, never while away or beside the owner\'s own', (id) => {
     const usual = paint(id, {});
-    const fast = usual.word('homeReplyFast');
-    // t1's home names no pace until one is measured.
-    if (renderer === 't1') expect(text(usual.panel)).not.toContain(fast);
-    else expect(text(usual.panel)).toContain(fast);
+    // Nothing measured: whether the team is online, and no reply time.
+    expect(text(usual.panel)).toMatch(usual.locale === 'fa' ? /آنلاین/ : /online/i);
+    expect(text(usual.panel)).not.toMatch(/homeReply|minutes|hour|دقیقه|ساعت/);
     const figure = usual.locale === 'fa' ? '۱۰' : '10';
     const said = usual.word('homeReplyEstimate').replace('{n}', figure);
     expect(said).toContain(figure);
     const on = paint(id, { replyMinutes: 10 });
     expect(text(on.panel)).toContain(said);
-    expect(text(on.panel)).not.toContain(fast);
     expect(text(paint(id, { replyMinutes: 60 }).panel)).toContain(usual.word('homeReplyEstimateHour'));
     expect(text(paint(id, { replyMinutes: 10, availabilityState: 'offline' }).panel)).not.toContain(said);
     const own = paint(id, { replyMinutes: 10, settings: { reply_time_text: 'Back at nine' } });

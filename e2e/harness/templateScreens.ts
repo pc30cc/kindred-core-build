@@ -1944,8 +1944,10 @@ export function resolveScreensChromium(explicit?: string): string | undefined {
   for (const dir of ['/opt/pw-browsers', '/opt/ms-playwright']) {
     if (!existsSync(dir)) continue;
     for (const sub of readdirSync(dir).filter((d) => /^chromium-\d+$/.test(d)).sort().reverse()) {
-      const candidate = path.join(dir, sub, 'chrome-linux', 'chrome');
-      if (existsSync(candidate)) return candidate;
+      for (const place of ['chrome-linux', 'chrome-linux64']) {
+        const candidate = path.join(dir, sub, place, 'chrome');
+        if (existsSync(candidate)) return candidate;
+      }
     }
   }
   return undefined;

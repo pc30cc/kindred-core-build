@@ -16897,6 +16897,7 @@ export type Database = {
           attachments_max_size_mb: number
           auto_open_delay: number | null
           availability_labels: Json
+          booking_url: string | null
           brand_name: string | null
           business_hours: Json
           chat_enabled: boolean | null
@@ -16963,6 +16964,7 @@ export type Database = {
           attachments_max_size_mb?: number
           auto_open_delay?: number | null
           availability_labels?: Json
+          booking_url?: string | null
           brand_name?: string | null
           business_hours?: Json
           chat_enabled?: boolean | null
@@ -17029,6 +17031,7 @@ export type Database = {
           attachments_max_size_mb?: number
           auto_open_delay?: number | null
           availability_labels?: Json
+          booking_url?: string | null
           brand_name?: string | null
           business_hours?: Json
           chat_enabled?: boolean | null

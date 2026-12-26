@@ -477,7 +477,8 @@ export class CallSession {
     await this.frames(3);
   }
 
-  private async serve(route: Route): Promise<void> {
+  /** Answers one request of the page (also from another browser's: webkitDriver.ts). */
+  async serve(route: Route): Promise<void> {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin === SITE_ORIGIN) {
@@ -661,4 +662,44 @@ export async function openFixtureState(browser: Browser, brand: Brand, state: Ca
   await s.page.evaluate(() => document.fonts.ready.then(() => undefined));
   await s.page.waitForTimeout(300);
   return s;
+}
+
+// ─── A call in progress ──────────────────────────────────────────────────
+const CALL_AGO_MS = 134_000;
+const iso = (brand: Brand, agoMs: number) => new Date(frozenNow(brand) - agoMs).toISOString();
+
+/** A call in progress the page resumes (bootstrap.active_call), its operator already in the room. */
+export function inCall(brand: Brand, type: 'voice' | 'video', more: Partial<SessionOptions> = {}): SessionOptions {
+  const call: ServerCall = {
+    state: 'active', call_type: type, agent: 'ref-a', name: DEMO[brand].operatorName, started_at: iso(brand, CALL_AGO_MS),
+    position: null, eta: null, recording_state: 'recording',
+  };
+  return {
+    brand,
+    boot: { active_call: { call_id: CALL_ID, session: 'sess-call', call_type: type, state: 'active', created_at: iso(brand, CALL_AGO_MS + 30_000) } },
+    sessionStorage: { [ACTIVE_SESSION_KEY]: 'sess-call' },
+    liveKit: { present: [{ id: 'op-a', video: type === 'video' }] },
+    call,
+    ...more,
+  };
+}
+
+/** Until the live call screen shows with its media playing. */
+export async function live(s: CallSession, screen: 'voice' | 'video'): Promise<void> {
+  await s.waitScreen(screen, 10_000);
+  await s.page.waitForFunction((want) => {
+    const sr = document.getElementById('call-center-widget-host')!.shadowRoot!;
+    const audio = sr.querySelector('.ccw-media audio') as HTMLAudioElement | null;
+    if (!audio || audio.paused) return false;
+    if (want !== 'video') return true;
+    const v = sr.querySelector('.scr.on .feed video') as HTMLVideoElement | null;
+    const me = sr.querySelector('.scr.on .pip video') as HTMLVideoElement | null;
+    return !!v && !v.paused && v.readyState >= 2 && !!me && !me.paused;
+  }, screen, { timeout: 10_000 });
+}
+
+/** The panel's minimise button (the header's; the dock has one too). */
+export async function minimise(s: CallSession): Promise<void> {
+  await s.w('.scr.on [data-action=minimize]').first().click();
+  await s.waitOpen(false);
 }

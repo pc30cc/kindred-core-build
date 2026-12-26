@@ -501,6 +501,12 @@
 .static .ph span { position: static; display: block; opacity: 1; animation: none; }
 .static .ph::before, .field:focus-within .ph::before { display: none; }
 .ask-in:not(:placeholder-shown) + .ph { visibility: hidden; }
+/* The narrowest phones: a language longer than those it was drawn with takes two lines there. */
+@media (max-width: 359px) {
+  .ph:not(:lang(en), :lang(fa), :lang(tr)) { height: 40px; line-height: 20px; }
+  .ph:not(:lang(en), :lang(fa), :lang(tr))::before { top: 11px; }
+  .ph:not(:lang(en), :lang(fa), :lang(tr)) span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; position: absolute; inset: 50% 0 auto; translate: 0 -50%; white-space: normal; }
+}
 .send {
   position: relative;
   z-index: 1;
@@ -570,8 +576,9 @@
 .tx { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .t1 { font-size: 14.5px; font-weight: 600; line-height: 1.45; }
 .t2x { overflow: hidden; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); white-space: nowrap; text-overflow: ellipsis; }
-/* A language longer than the ones it was drawn with takes the lines it needs. */
-.t2x:not(:lang(en), :lang(fa), :lang(tr)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
+/* The widget's own words take the lines they need, a visitor's line (it has its
+   own `dir`) too in a language longer than the ones it was drawn with. */
+.t2x:is(:not([dir]), :not(:lang(en), :lang(fa), :lang(tr))) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; }
 .t2x.u { color: var(--ink); font-weight: 500; }
 .end { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex: none; font-size: 11.5px; color: var(--ink-3); }
 [dir='rtl'] .end { align-items: flex-start; }
@@ -1151,6 +1158,10 @@ a.wy-powered:hover { color: var(--ink-2); }
 .cf { margin: 0 auto 2px; animation: t2-pop .5s var(--bounce) backwards; }
 .csat .ta { display: block; width: 100%; height: 64px; padding: 10px 12px; border: 0; border-radius: 14px; background: var(--paper); font-size: 13px; line-height: 1.6; color: var(--ink); text-align: start; resize: none; transition: background-color .18s ease, box-shadow .2s ease; }
 .csat .ta:not(:lang(en), :lang(fa), :lang(tr)) { height: 78px; }
+/* (A phone's field is 16px: Turkish's hint takes two lines there.) */
+@media (max-width: 640px) {
+  .csat .ta:lang(tr) { height: 72px; }
+}
 .csat .ta::placeholder { color: var(--ink-4); }
 .csat .ta:focus, .csat .ta:focus-visible { outline: 0; background: #fff; box-shadow: 0 0 0 1.5px var(--a-tx, var(--a)), 0 0 0 5px var(--a-2); }
 .csat .btn { margin-top: 10px; }

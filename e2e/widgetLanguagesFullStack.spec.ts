@@ -20,7 +20,7 @@ import { Pool } from 'pg';
 import { buildWidgetEmbedSnippet, resolveWidgetUrls } from '../src/lib/widgetEmbed';
 import { visitorLanguagesEn, visitorLanguagesFa } from '../src/i18n/visitorLanguages';
 import { widgetCatalogEn, widgetCatalogFa } from '../src/i18n/widgetCatalog';
-import { visitorLanguage } from '../shared/visitorLanguages';
+import { isPackLanguage, visitorLanguage } from '../shared/visitorLanguages';
 import { API, buildWidgets, FILES, SITE, wordsOf, type LanguageBuild } from './harness/languageWidget';
 
 const ROOT = process.cwd();
@@ -65,7 +65,7 @@ for (const side of [
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
-    expect(res.status, `${method} ${url}: ${text.slice(0, 300)}`).toBeLessThan(300);
+    expect(res.status, `${method} ${url}: ${text.slice(0, 300)}\n${res.status > 499 ? log.slice(-1500) : ''}`).toBeLessThan(300);
     return JSON.parse(text || '{}') as Row;
   }
   const admin = (method: string, url: string, body?: unknown) => call(rt.superAdmin.token, method, url, body);
@@ -138,6 +138,7 @@ for (const side of [
       await db.query('DROP FUNCTION IF EXISTS public.check_module_access(uuid, text), public.check_workspace_entitlement(uuid, text), public.workspace_owner_phone_verified(uuid)').catch(() => undefined);
       await db.query(`DELETE FROM public.app_runtime_config WHERE key = 'default_storage_provider'`).catch(() => undefined);
       if (stored[0]) await db.query(`INSERT INTO public.app_runtime_config (key, value) VALUES ('default_storage_provider', $1)`, [stored[0].value]).catch(() => undefined);
+      await db.query('UPDATE public.platform_call_center_settings SET call_center_enabled = false').catch(() => undefined);
       await db.query(`UPDATE public.widget_edition_settings SET visitor_languages = '{}', chat_templates = '{}'`).catch(() => undefined);
       await db.query(`UPDATE public.platform_settings SET region_mode = 'multi', active_locales = '{en}'`).catch(() => undefined);
       await db.end();
@@ -209,34 +210,88 @@ for (const side of [
     await v.context.close();
   });
 
+  test('a language in preview: every public answer, and what the workspace is offered, is as without it', async ({ browser }) => {
+    test.setTimeout(60_000);
+    /** What a German visitor's browser asks, less what is new in every answer: the session, the visitor, the moment. */
+    let token = '';
+    const ask = async (url: string, body?: Row) => {
+      const res = await fetch(`http://127.0.0.1:${PORT}${url}`, {
+        method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+        headers: { origin: SITE, 'accept-language': 'de-DE,de;q=0.9', 'content-type': 'application/json', ...(token && { 'x-widget-token': token }) },
+      });
+      const text = await res.text();
+      expect(res.status, `${url}: ${text.slice(0, 300)}`).toBe(200);
+      token = (JSON.parse(text) as { session_token?: string }).session_token ?? token;
+      return JSON.parse(text, (key, value) => (/^(session_token|token|expires_at|visitor_id|visitor|visitor_credential|session|presence_ticket|checked_at|generated_at|server_time)$/.test(key) ? undefined : value)) as Row;
+    };
+    const answers = async () => ({
+      bootstrap: await ask('/api/widget/bootstrap', { workspace_id: ws, locale: 'de', ui_language: 'de', include_config: true }),
+      config: await ask(`/api/widget/config?workspace_id=${ws}&ui_language=de`),
+      call: await ask(`/api/call-widget/bootstrap?workspaceId=${ws}`),
+      settings: await owner('GET', `/api/widget-settings/${ws}`),
+      callCenter: await owner('GET', `/api/call-center/settings?workspaceId=${ws}`),
+    });
+    // (The harness's chain leaves 251 out: its call center row has no default this check takes.)
+    await db.query(
+      `INSERT INTO public.call_center_settings (workspace_id, enabled, public_key, allowed_domains, offline_behavior) VALUES ($1, true, $2, '{site.test}', 'show_message')`,
+      [ws, `cck_${randomUUID().replaceAll('-', '')}`]);
+    await db.query('UPDATE public.platform_call_center_settings SET call_center_enabled = true');
+    const before = await answers();
+    expect(before.call).toHaveProperty('i18n');
+    await admin('PUT', '/api/admin/visitor-languages', { enabled: [], preview: ['de', 'ar'], fallback: null });
+    expect((await db.query('SELECT visitor_languages FROM public.widget_edition_settings WHERE edition = $1', [side.edition])).rows[0].visitor_languages).toEqual({ enabled: [], preview: ['de', 'ar'], fallback: null });
+    expect(await answers()).toEqual(before);
+    const v = await visitor(browser, 'de-DE');
+    await v.open();
+    expect(v.configs[0]).toMatchObject({ locale: side.before });
+    expect(v.configs[0]).not.toHaveProperty('language');
+    await expect(v.page.locator('gs-widget .gs-lang-btn')).toHaveCount(0);
+    await v.context.unrouteAll({ behavior: 'ignoreErrors' });
+    await v.context.close();
+    // Beside published ones it is as absent.
+    await admin('PUT', '/api/admin/visitor-languages', { enabled: ['fa', 'en'], preview: [], fallback: null });
+    const published = await answers();
+    await admin('PUT', '/api/admin/visitor-languages', { enabled: ['fa', 'en'], preview: ['de'], fallback: null });
+    expect(await answers()).toEqual(published);
+    expect(JSON.stringify(published)).toContain('"language"');
+    await admin('PUT', '/api/admin/visitor-languages', { enabled: [], preview: [], fallback: null });
+  });
+
+  /** A panel page as `token`'s person, answered by this file's own server. */
+  const panelPage = async (browser: Browser, token: string, url: string, width = 1440) => {
+    const context = await browser.newContext({ viewport: { width, height: 1000 }, locale: side.edition === 'iran' ? 'fa-IR' : 'en-US' });
+    await context.addCookies([{ name: 'gs_session', value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
+    await context.route(`http://localhost:${rt.ports.proxy}/api/**`, async (r) => {
+      const to = new URL(r.request().url());
+      await r.fulfill({ response: await r.fetch({ url: `http://127.0.0.1:${PORT}${to.pathname}${to.search}`, headers: { ...r.request().headers(), cookie: `gs_session=${token}` } }) }).catch(() => undefined);
+    });
+    const page = await context.newPage();
+    await page.goto(`http://localhost:${rt.ports.proxy}${url}`, { waitUntil: 'domcontentloaded' });
+    return page;
+  };
+  const done = async (page: Page) => { await page.context().unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close(); };
+  const shot = async (page: Page, name: string) => {
+    if (process.env.SHOTS_DIR) await page.screenshot({ path: path.join(process.env.SHOTS_DIR, `panel-${side.edition}-${name}.png`) });
+  };
+  const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
   test('in the panel: the Super Admin names the languages, the workspace chooses among them', async ({ browser }) => {
     test.setTimeout(90_000);
     const fa = side.edition === 'iran';
     const say = fa ? visitorLanguagesFa : visitorLanguagesEn;
     await admin('PUT', '/api/admin/management/platform-settings', { default_locale: fa ? 'fa' : 'en' });
-    /** A panel page as `token`'s person, answered by this file's own server. */
-    const panelPage = async (token: string, url: string, width = 1440) => {
-      const context = await browser.newContext({ viewport: { width, height: 1000 }, locale: fa ? 'fa-IR' : 'en-US' });
-      await context.addCookies([{ name: 'gs_session', value: token, domain: 'localhost', path: '/', httpOnly: true, sameSite: 'Lax' }]);
-      await context.route(`http://localhost:${rt.ports.proxy}/api/**`, async (r) => {
-        const to = new URL(r.request().url());
-        await r.fulfill({ response: await r.fetch({ url: `http://127.0.0.1:${PORT}${to.pathname}${to.search}`, headers: { ...r.request().headers(), cookie: `gs_session=${token}` } }) }).catch(() => undefined);
-      });
-      const page = await context.newPage();
-      await page.goto(`http://localhost:${rt.ports.proxy}${url}`, { waitUntil: 'domcontentloaded' });
-      return page;
-    };
-    const done = async (page: Page) => { await page.context().unrouteAll({ behavior: 'ignoreErrors' }); await page.context().close(); };
-    const shot = async (page: Page, name: string) => {
-      if (process.env.SHOTS_DIR) await page.screenshot({ path: path.join(process.env.SHOTS_DIR, `panel-${side.edition}-${name}.png`) });
-    };
-    const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-
-    const desk = await panelPage(rt.superAdmin.token, '/admin/widget-settings');
+    const desk = await panelPage(browser, rt.superAdmin.token, '/admin/widget-settings');
     await desk.getByRole('tab', { name: (fa ? widgetCatalogFa : widgetCatalogEn).admin.tab }).click();
     const card = desk.locator('[data-visitor-languages]');
     await expect(card.locator('[data-visitor-language]')).toHaveCount(20);
-    for (const id of [...(fa ? ['fa'] : ['en', 'tr']), 'de', 'ar', 'pt-BR']) await card.locator(`[data-visitor-language="${id}"]`).getByRole('switch').click();
+    const publish = async (id: string) => {
+      const row = card.locator(`[data-visitor-language="${id}"]`);
+      await row.getByRole('radio', { name: say.admin.states.published, exact: true }).click();
+      // A machine's translation asks once.
+      if (isPackLanguage(id)) await desk.getByRole('button', { name: say.admin.confirmPublish, exact: true }).click();
+      await expect(row.getByRole('radio', { name: say.admin.states.published, exact: true })).toBeChecked();
+    };
+    for (const id of [...(fa ? ['fa'] : ['en', 'tr']), 'de', 'ar', 'pt-BR']) await publish(id);
     await expect(card.locator('[data-visitor-language="de"]')).toContainText(say.admin.machine);
     await card.scrollIntoViewIfNeeded();
     await shot(desk, 'admin-1440');
@@ -245,7 +300,7 @@ for (const side of [
     await expect.poll(listed).toEqual({ enabled: [...(fa ? ['fa'] : ['en', 'tr']), 'de', 'ar', 'pt-BR'], fallback: null });
     await done(desk);
 
-    const own = await panelPage(rt.workspaceAdmin.token, '/visitor-languages/widget?tab=appearance');
+    const own = await panelPage(browser, rt.workspaceAdmin.token, '/visitor-languages/widget?tab=appearance');
     const choice = own.locator('[data-widget-language]');
     await expect(choice.getByRole('checkbox')).toHaveCount(fa ? 4 : 5);
     await choice.getByRole('checkbox', { name: visitorLanguage('pt-BR')!.name }).click();
@@ -267,18 +322,89 @@ for (const side of [
     }
     await done(own);
 
-    const phone = await panelPage(rt.workspaceAdmin.token, '/visitor-languages/widget?tab=appearance', 390);
+    const phone = await panelPage(browser, rt.workspaceAdmin.token, '/visitor-languages/widget?tab=appearance', 390);
     await phone.locator('[data-widget-language]').scrollIntoViewIfNeeded();
     expect(await sideways(phone)).toBeLessThanOrEqual(0);
     await shot(phone, 'workspace-390');
     await done(phone);
-    const adminPhone = await panelPage(rt.superAdmin.token, '/admin/widget-settings', 390);
+    const adminPhone = await panelPage(browser, rt.superAdmin.token, '/admin/widget-settings', 390);
     await adminPhone.getByRole('tab', { name: (fa ? widgetCatalogFa : widgetCatalogEn).admin.tab }).click();
     await adminPhone.locator('[data-visitor-languages] [data-visitor-language]').nth(3).scrollIntoViewIfNeeded();
     expect(await sideways(adminPhone)).toBeLessThanOrEqual(0);
     await shot(adminPhone, 'admin-390');
     await done(adminPhone);
     await owner('PATCH', `/api/widget-settings/${ws}`, { widget_language: 'auto', widget_languages: null });
+  });
+
+  test('in the panel: the brand\'s booking link stays the platform\'s, a workspace gives its own', async ({ browser }) => {
+    test.setTimeout(90_000);
+    const say = side.edition === 'iran' ? widgetCatalogFa : widgetCatalogEn;
+    const brandLink = 'https://booking.example.test/brand';
+    const ownLink = 'https://booking.example.test/shop';
+    await owner('PATCH', `/api/widget-settings/${ws}`, { widget_template_options: { topics: [{ label: 'Demo', icon: 'chat', kind: 'link', booking: true }] } });
+
+    const desk = await panelPage(browser, rt.superAdmin.token, '/admin/widget-settings');
+    await desk.getByRole('tab', { name: say.admin.tab }).click();
+    const card = desk.locator('[data-brand-booking]');
+    const save = card.getByRole('button', { name: say.booking.admin.save, exact: true });
+    await card.getByLabel(say.booking.label).fill('http://booking.example.test/brand');
+    await expect(card).toContainText(say.booking.errors.invalid_booking_url);
+    await expect(save).toBeDisabled();
+    await card.getByLabel(say.booking.label).fill(brandLink);
+    await save.click();
+    const brandRow = async () => (await db.query('SELECT booking_url FROM public.widget_edition_settings WHERE edition = $1', [side.edition])).rows[0]?.booking_url as string | null | undefined;
+    await expect.poll(brandRow).toBe(brandLink);
+    await expect(save).toBeDisabled();
+    await card.scrollIntoViewIfNeeded();
+    await shot(desk, 'booking-brand-1440');
+    // A language is seen before anybody else can.
+    await desk.locator('[data-visitor-language="ar"]').getByRole('button', { name: visitorLanguage('ar')!.name }).filter({ has: desk.locator('.lucide-eye') }).click();
+    const look = desk.locator('[data-language-preview="ar"]');
+    await expect(look.frameLocator('iframe').first().locator('html[lang="ar"] .panel')).toBeVisible({ timeout: 20_000 });
+    await expect(look.frameLocator('iframe').first().locator('.panel')).toContainText(wordsOf('ar', 'server').welcome);
+    await shot(desk, 'language-look-1440');
+    await done(desk);
+
+    // A customer's widget and panel never hear of the brand's link.
+    const without = await visitor(browser);
+    await without.open();
+    expect(JSON.stringify(without.configs[0])).not.toContain('booking.example.test');
+    await without.context.unrouteAll({ behavior: 'ignoreErrors' });
+    await without.context.close();
+    expect(await owner('GET', `/api/widget-settings/${ws}/templates`)).toMatchObject({ booking: { ready: true, brandUrl: null } });
+
+    const own = await panelPage(browser, rt.workspaceAdmin.token, '/visitor-languages/widget?tab=appearance');
+    const field = own.locator('[data-booking-link]');
+    await expect(field).toContainText(say.booking.empty);
+    await field.getByLabel(say.booking.label).fill(ownLink);
+    await expect.poll(async () => (await db.query('SELECT booking_url FROM public.widget_settings WHERE workspace_id = $1', [ws])).rows[0].booking_url).toBe(ownLink);
+    await field.scrollIntoViewIfNeeded();
+    await shot(own, 'booking-workspace-1440');
+    await done(own);
+    const v = await visitor(browser);
+    await v.open();
+    expect(v.configs[0]).toMatchObject({ templateOptions: { topics: [{ label: 'Demo', url: ownLink }] } });
+    await v.context.unrouteAll({ behavior: 'ignoreErrors' });
+    await v.context.close();
+
+    for (const width of [390, 320]) {
+      const phone = await panelPage(browser, rt.workspaceAdmin.token, '/visitor-languages/widget?tab=appearance', width);
+      await phone.locator('[data-booking-link]').scrollIntoViewIfNeeded();
+      expect(await sideways(phone)).toBeLessThanOrEqual(0);
+      // The topic's own words keep room to be read and written.
+      expect((await phone.locator('[data-topic-row="0"] input').first().boundingBox())!.width).toBeGreaterThan(130);
+      await shot(phone, `booking-workspace-${width}`);
+      await done(phone);
+      const adminPhone = await panelPage(browser, rt.superAdmin.token, '/admin/widget-settings', width);
+      await adminPhone.getByRole('tab', { name: say.admin.tab }).click();
+      await adminPhone.locator('[data-brand-booking]').scrollIntoViewIfNeeded();
+      expect(await sideways(adminPhone)).toBeLessThanOrEqual(0);
+      await shot(adminPhone, `booking-brand-${width}`);
+      await done(adminPhone);
+    }
+    await admin('PUT', '/api/admin/widget-booking', { bookingUrl: null });
+    expect(await brandRow()).toBeNull();
+    await owner('PATCH', `/api/widget-settings/${ws}`, { booking_url: null, widget_template_options: {} });
   });
 
   test('a message and a file on their way across a change of language: one visitor, one conversation, each once', async ({ browser }) => {

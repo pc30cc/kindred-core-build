@@ -42,6 +42,7 @@ import { TemplateChoiceCard } from '@/components/app/widget/TemplateChoiceCard';
 import { LauncherStylePicker } from '@/components/app/widget/LauncherStylePicker';
 import { HomeCardsEditor } from '@/components/app/widget/HomeCardsEditor';
 import { homeCardsProblem } from '@/components/app/widget/homeCardsDraft';
+import { BookingLinkSetting } from '@/components/app/widget/BookingLinkSetting';
 import { ReplyEstimateSetting } from '@/components/app/widget/ReplyEstimateSetting';
 import { drawableTemplateOptions, templateOptionsSavable } from '@/components/app/widget/topicDraft';
 import { useStarterExamples } from '@/components/app/widget/useStarterExamples';
@@ -64,7 +65,8 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { SmartRulesTab } from '@/components/app/widget/smart/SmartRulesTab';
 import { SkeletonForm, Skeleton } from '@/components/common/Skeletons';
 import type { WidgetSettings } from '@/types/models';
-import { chatTemplateOptionKeys, type ChatTemplateOptions } from '../../../shared/chatTemplateCatalog';
+import { chatTemplateOptionKeys, topicAction, type ChatTemplateOptions } from '../../../shared/chatTemplateCatalog';
+import { bookingDestination, parseBookingUrl } from '../../../shared/widgetBooking';
 import { WIDGET_HOME_CARDS_KEY, type PanelHomeCard } from '../../../shared/widgetHomeCards';
 import { launcherChoiceFields, type LauncherStyleChoice } from '../../../shared/launcherStyles';
 import { previewTeam } from '@/components/app/widget/previewTeam';
@@ -343,6 +345,20 @@ function WidgetPageContent() {
     setFields({ widget_template_options: next } as Partial<WidgetSettings>, { delay: 600, draftOnly: examples.pending || !templateOptionsSavable(next) });
 
   /**
+   * "Book a time" (shared/widgetBooking.ts): this workspace's link, else, in
+   * the platform's own workspace, the brand's. The field needs the column of
+   * migration 449c; an address not finished yet stays in the draft.
+   */
+  const booking = templateView?.booking ?? null;
+  const bookingUrl = appearanceAllowed && booking
+    ? bookingDestination({ workspaceUrl: live?.booking_url, brandUrl: booking.brandUrl, platformWorkspace: booking.brandUrl !== null })
+    : null;
+  const changeBookingUrl = (next: string | null) =>
+    setFields({ booking_url: next } as Partial<WidgetSettings>, { delay: 600, draftOnly: !parseBookingUrl(next).ok });
+  const bookingWaits = 'booking_url' in draft && !parseBookingUrl(draft.booking_url).ok
+    && !!previewTemplate.options.topics?.some((topic) => topicAction(topic) === 'booking');
+
+  /**
    * The home screen's cards (migration 448: without its column there is no
    * editor). They reach the server only as a whole, valid list. A plan that
    * was read and lacks them keeps the editor only for what is stored.
@@ -353,7 +369,7 @@ function WidgetPageContent() {
   const homeCardsWait = homeCardsAllowed && 'home_cards' in draft && !!homeCardsProblem(homeCards, workspace?.id ?? '');
   const changeHomeCards = (next: PanelHomeCard[]) =>
     setFields({ home_cards: next } as Partial<WidgetSettings>, { delay: 600, draftOnly: !!homeCardsProblem(next, workspace?.id ?? '') });
-  useUnsavedChanges(examples.pending || !optionsSavable || homeCardsWait);
+  useUnsavedChanges(examples.pending || !optionsSavable || homeCardsWait || bookingWaits);
 
   // The measured reply time (migration 448), said while the owner wrote none.
   const estimateReady = typeof widget?.reply_time_estimate_enabled === 'boolean';
@@ -415,6 +431,8 @@ function WidgetPageContent() {
       if (!capAllowed('widget_launcher_icon')) base.fab_image_url = null;
       if (!capAllowed('widget_workspace_logo')) base.show_logo = false;
       if (!homeCardsAllowed) base.home_cards = [];
+      // Where "book a time" goes, decided once (above).
+      base.booking_url = bookingUrl;
       // Every preview (this page's and the smart studio's) renders the
       // template visitors would wear.
       base.widget_template_id = previewTemplate.id;
@@ -422,7 +440,7 @@ function WidgetPageContent() {
       return base;
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [live, branding, effectiveLocale, shownLanguage, effectiveEnts, previewTemplate],
+    [live, branding, effectiveLocale, shownLanguage, effectiveEnts, previewTemplate, bookingUrl],
   );
 
   /**
@@ -750,6 +768,10 @@ function WidgetPageContent() {
                   onOptionsChange={changeTemplateOptions}
                   optionsUnsaved={!optionsSavable}
                   visitorLocale={effectiveLocale}
+                  booking={booking && { url: bookingUrl, departments: booking.departments }}
+                  bookingField={booking?.ready && (
+                    <BookingLinkSetting value={live?.booking_url} brandUrl={booking.brandUrl} onChange={changeBookingUrl} />
+                  )}
                   examples={templateView.starterExamples
                     ? { pending: examples.pending, onFill: examples.fill, onSave: examples.save, onUndo: examples.undo } : null}
                 />

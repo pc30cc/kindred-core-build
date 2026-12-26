@@ -19,7 +19,7 @@ import { ReadPending } from '@/components/common/ReadPending';
 import { LoadFailed } from '@/components/admin/LoadFailed';
 import { Link } from 'react-router-dom';
 import { refusalText } from '@/lib/refusedFields';
-import { visitorLanguageErrorText } from '@/hooks/useVisitorLanguages';
+import { visitorLanguageErrorText, visitorLanguageLabel } from '@/hooks/useVisitorLanguages';
 import { sameInput, useUnsavedChanges } from '@/features/unsaved/unsavedChanges';
 
 function DiagRow({ label, value, mono, ok }: { label: string; value: string; mono?: boolean; ok?: boolean }) {
@@ -57,7 +57,7 @@ function uploadedFields(kind: 'music' | 'announcement' | 'queue', saved: Setting
 }
 
 export default function AdminCallCenterPage() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const platform = useCallCenterAdminPlatform();
   const { data } = platform;
   const update = useUpdateCallCenterAdminPlatform();
@@ -67,7 +67,7 @@ export default function AdminCallCenterPage() {
     { code: 'en', label: t('callCenter.adminPage.languages.names.en'), native: 'English' },
     { code: 'fa', label: t('callCenter.adminPage.languages.names.fa'), native: 'فارسی' },
     { code: 'tr', label: t('callCenter.adminPage.languages.names.tr'), native: 'Türkçe' },
-    ...(data?.pack_languages ?? []).map((pack) => ({ code: pack.id, label: pack.english, native: pack.name })),
+    ...(data?.pack_languages ?? []).map((pack) => ({ code: pack.id, label: visitorLanguageLabel(pack.id, locale), native: pack.name })),
   ];
   const DIAGNOSTIC_WARNINGS: Record<string, string> = {
     livekit_disabled: t('callCenter.adminPage.livekit.warnings.disabled'),
@@ -465,7 +465,7 @@ export default function AdminCallCenterPage() {
                   <SelectContent>
                     {WIDGET_LOCALES.map((l) => (
                       <SelectItem key={l.code} value={l.code}>
-                        {l.label} <span className="ms-1 text-muted-foreground">({l.native})</span>
+                        {l.label} <span className="text-muted-foreground">(<bdi lang={l.code}>{l.native}</bdi>)</span>
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -488,10 +488,11 @@ export default function AdminCallCenterPage() {
                           isOn ? 'border-primary bg-primary/5' : 'border-input hover:bg-muted/40'
                         } ${isDefault ? 'ring-1 ring-primary' : ''}`}
                       >
-                        <span className="min-w-0 text-sm">
-                          {l.label} <span className="ms-1 text-muted-foreground">{l.native}</span>
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm">
+                          <span>{l.label}</span>
+                          <bdi lang={l.code} className="text-muted-foreground">{l.native}</bdi>
                           {isDefault && (
-                            <span className="ms-2 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
+                            <span className="inline-block rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
                               {t('callCenter.adminPage.languages.default')}
                             </span>
                           )}

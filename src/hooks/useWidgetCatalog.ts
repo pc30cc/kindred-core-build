@@ -126,6 +126,15 @@ export interface WorkspaceWidgetCatalog {
   canChoose: boolean;
   /** The platform's own workspace: "Fill with examples" is offered (shared/widgetStarterPresets.ts). Absent on an older backend. */
   starterExamples?: boolean;
+  /** "Book a time" (shared/widgetBooking.ts). Absent on an older backend: it is not offered then. */
+  booking?: {
+    /** False before migration 449c: the workspace has no link of its own to set. */
+    ready: boolean;
+    /** The brand's link, in the platform's own workspace only. */
+    brandUrl: string | null;
+    /** The departments visitors may choose for a chat. */
+    departments: Array<{ id: string; name: string }>;
+  };
 }
 
 export function useWorkspaceWidgetCatalog(workspaceId: string | undefined, locale: string) {

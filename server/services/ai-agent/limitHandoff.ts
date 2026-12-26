@@ -37,17 +37,17 @@ export type LimitReason =
   // machinery instead of sitting silently in ai_state=ai_managed.
   | 'no_ai_provider';
 
-/** Localized template — independent of the LLM. */
+/** Localized template — independent of the LLM. It names no speed: nobody measured one, and nobody may be there. */
 export function pickLimitHandoffMessage(
   locale: string | undefined,
   _reason: LimitReason,
 ): string {
   const l = (locale || 'en').toLowerCase();
   if (l.startsWith('fa')) {
-    return 'برای ادامه، شما را به اپراتور وصل می‌کنم. تیم پشتیبانی به‌زودی پاسخ می‌دهد.';
+    return 'برای ادامه، شما را به تیم پشتیبانی وصل می‌کنم.';
   }
   if (l.startsWith('tr')) {
-    return 'Bu konuda sizi bir temsilciye aktarıyorum. Ekibimiz en kısa sürede yardımcı olacak.';
+    return 'Devam edebilmemiz için sizi ekibimizden bir temsilciye aktarıyorum.';
   }
   return "I'll connect you with a human agent so our team can help you further.";
 }

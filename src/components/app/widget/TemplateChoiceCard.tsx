@@ -11,7 +11,7 @@
  * PATCH, except the examples of the platform's own workspace: those stay in
  * the draft until Save, and Undo puts back what was there.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import * as RadioGroupPrimitive from '@radix-ui/react-radio-group';
 import { Check, Info, LayoutTemplate, Sparkles } from 'lucide-react';
 import { useTranslation } from '@/i18n';
@@ -25,7 +25,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { templateDescription, templateDisplayName, templateFeatureLine } from '@/lib/widgetTemplateNames';
 import type { WorkspaceWidgetCatalog } from '@/hooks/useWidgetCatalog';
 import { TemplateSketch } from './TemplateSketch';
-import { TemplateOptionsFields } from './TemplateOptionsFields';
+import { TemplateOptionsFields, type TopicBooking } from './TemplateOptionsFields';
 import { chatTemplateOptionKeys, readTemplateOptions, type ChatTemplateOptions } from '../../../../shared/chatTemplateCatalog';
 
 export interface TemplateChoiceCardProps {
@@ -45,6 +45,9 @@ export interface TemplateChoiceCardProps {
   optionsUnsaved?: boolean;
   /** The visitors' language (what a label nobody wrote reads). */
   visitorLocale?: string;
+  /** Where "book a time" goes here, and the field of the workspace's own link; none from an older backend. */
+  booking?: TopicBooking | null;
+  bookingField?: ReactNode;
   /** "Fill with examples" (shared/widgetStarterPresets.ts), only in the platform's own workspace. */
   examples?: {
     /** The examples are in the draft and wait for Save or Undo. */
@@ -56,7 +59,7 @@ export interface TemplateChoiceCardProps {
 }
 
 export function TemplateChoiceCard({
-  view, effectiveId, draftId, draftOptions, planAllows, onChoose, onOptionsChange, optionsUnsaved, visitorLocale, examples,
+  view, effectiveId, draftId, draftOptions, planAllows, onChoose, onOptionsChange, optionsUnsaved, visitorLocale, booking, bookingField, examples,
 }: TemplateChoiceCardProps) {
   const { t } = useTranslation();
   const locked = !planAllows || !view.planAllowsChoice;
@@ -195,6 +198,8 @@ export function TemplateChoiceCard({
               allowReset
               idPrefix="ws-template"
               visitorLocale={visitorLocale}
+              booking={booking}
+              bookingField={bookingField}
             />
           </div>
         )}

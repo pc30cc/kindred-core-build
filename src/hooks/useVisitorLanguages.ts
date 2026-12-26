@@ -17,6 +17,7 @@ import { visitorLanguagesEn } from '@/i18n/visitorLanguages';
 import type { useTranslation } from '@/i18n';
 import type { Edition } from '../../shared/edition';
 import { visitorLanguage, type TextDirection } from '../../shared/visitorLanguages';
+import type { VisitorLanguageReview } from '../../shared/visitorLanguageReview';
 
 /** A failed save or read, with the server's code and the language it names. */
 export class VisitorLanguagesError extends Error {
@@ -44,13 +45,18 @@ export interface AdminVisitorLanguage {
   shipped: boolean;
   /** Who read its translation; null for a built-in language or one without files. */
   review: 'machine' | 'native' | null;
+  /** What the automatic checks say (shared/visitorLanguageReview.ts); null: not checked. Absent on an older backend. */
+  checks?: VisitorLanguageReview | null;
 }
 
 export interface AdminVisitorLanguages {
   edition: Edition;
   /** False before migration 449: nothing can be saved. */
   ready: boolean;
+  /** Published, in the widget's order. */
   enabled: string[];
+  /** Seen by the Super Admin only. Absent on an older backend, which cannot keep one. */
+  preview?: string[];
   fallback: string | null;
   languages: AdminVisitorLanguage[];
   /** What widgets speak while the list is empty, and what the AI and the e-mails always do. */
@@ -82,7 +88,7 @@ export function useAdminVisitorLanguages() {
 export function useSaveAdminVisitorLanguages() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { enabled: string[]; fallback: string | null }) => adminFetch({ method: 'PUT', body: JSON.stringify(input) }),
+    mutationFn: (input: { enabled: string[]; preview?: string[]; fallback: string | null }) => adminFetch({ method: 'PUT', body: JSON.stringify(input) }),
     onSuccess: (data) => {
       qc.setQueryData(ADMIN_VISITOR_LANGUAGES_QUERY_KEY, data);
       // The call center's language lists read the same languages.
@@ -114,6 +120,15 @@ export function useWorkspaceVisitorLanguages(workspaceId: string | undefined): W
 
 /** A language's own name ("Deutsch"); the id for one the registry does not have. */
 export const visitorLanguageName = (id: string): string => visitorLanguage(id)?.name ?? id;
+
+/** A language's name in the dashboard's language ("آلمانی"), else in English. */
+export function visitorLanguageLabel(id: string, locale: string): string {
+  try {
+    const name = new Intl.DisplayNames([locale], { type: 'language' }).of(id);
+    if (name && name !== id) return name;
+  } catch { /* a browser without it, or an id it does not take */ }
+  return visitorLanguage(id)?.english ?? id;
+}
 
 /** The words for a refusal about visitor languages; null for any other code. */
 export function visitorLanguageErrorText(t: ReturnType<typeof useTranslation>['t'], code: unknown, language?: unknown): string | null {

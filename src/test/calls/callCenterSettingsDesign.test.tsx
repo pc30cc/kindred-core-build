@@ -423,7 +423,7 @@ describe('text overrides', () => {
   it('the new design texts are editable with their copy as placeholder; the home row title is named as such', () => {
     mount();
     const labels = S.widgetTextKeys;
-    for (const [key, ph] of [['launcher_pill', 'تماس با پشتیبانی'], ['launcher_tab', 'تماس با ما'], ['callback_intro', 'راه ارتباطی را وارد کنید؛ تیم ما سریع تماس می‌گیرد.']] as const) {
+    for (const [key, ph] of [['launcher_pill', 'تماس با پشتیبانی'], ['launcher_tab', 'تماس با ما'], ['callback_intro', 'راه ارتباطی را وارد کنید؛ تیم ما با شما تماس می‌گیرد.']] as const) {
       const label = screen.getByText(labels[key]);
       const input = label.parentElement!.querySelector<HTMLInputElement>('input')!;
       expect(input.placeholder).toBe(ph);
@@ -732,6 +732,14 @@ describe('visitor language packs', () => {
     const words = JSON.parse(readFileSync('shared/visitorPacks/ar.json', 'utf8')) as { call: { talk_now: string } };
     expect(srcdoc()).toContain(JSON.stringify(words.call.talk_now));
     expect(await save()).toEqual({ widget_default_locale: 'ar', widget_enabled_locales: ['en', 'ar'] });
+  });
+
+  it('each language is named in the dashboard\'s language beside its own name, apart from it and from the default badge', () => {
+    mount({ widget_default_locale: 'en', widget_enabled_locales: ['en', 'ar'] }, { platform: { widget_available_locales: ['en', 'ar'] }, packs: [ARABIC], locale: 'fa' });
+    openTab(fa.callCenter.settingsPage.tabs.languages);
+    const own = Array.from(document.querySelectorAll('bdi[lang="ar"]')).find((el) => el.previousElementSibling)!;
+    expect(own.textContent).toBe('العربية');
+    expect(own.previousElementSibling!.textContent).toBe(new Intl.DisplayNames(['fa'], { type: 'language' }).of('ar'));
   });
 
   it('one taken back is not offered or spoken; without packs the preview names no languages', async () => {

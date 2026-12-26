@@ -30,6 +30,8 @@ export function useStarterExamples(
     const next: ChatTemplateOptions = { ...((live.widget_template_options ?? {}) as ChatTemplateOptions) };
     if (keys.includes('topics')) next.topics = preset.topics;
     if (keys.includes('askExamples')) next.askExamples = preset.askExamples;
+    // The example topics are for the home screen too, where the template can show them there.
+    if (keys.includes('homeTopics')) next.homeTopics = true;
     setFields({ widget_template_options: next } as Partial<WidgetSettings>, { draftOnly: true });
   }, [draft, edition, flush, live.widget_template_options, locale, setFields, templateId]);
 

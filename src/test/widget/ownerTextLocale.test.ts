@@ -39,7 +39,7 @@ const { resolveAvailability } = await import('../../../server/services/widget/av
 const CONFIG = { supabaseUrl: 'http://x', supabaseServiceRoleKey: 'k' } as never;
 
 const BUILT_IN_ACK = {
-  fa: 'باشه — همین الان شما را به یک کارشناس انسانی وصل می‌کنم.',
+  fa: 'باشه — شما را به یک کارشناس انسانی وصل می‌کنم.',
   tr: 'Tamam — sizi bir temsilciye bağlıyorum.',
   en: "Sure — I'll connect you with a human agent.",
 };

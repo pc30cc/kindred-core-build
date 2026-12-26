@@ -134,7 +134,7 @@ export function shippablePacks(root = ROOT) {
     const pack = readPack(language.id, root);
     if (!pack) continue;
     reference ??= readWidgetWords(root);
-    const problems = packProblems(pack, reference, language.id);
+    const problems = packProblems(pack, reference, language.id, language);
     if (problems.length) {
       throw new Error(`visitor pack ${language.file}.json may not ship:\n${problems.map((p) => `  ${p.at}: ${p.problem}`).join('\n')}`);
     }

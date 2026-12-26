@@ -32,7 +32,7 @@ interface Renderer {
 }
 
 const DICT: Record<string, string> = {
-  homeReplyFast: 'معمولاً چند دقیقه‌ای پاسخ می‌دهیم',
+  availOnline: 'ما آنلاین هستیم',
   homeReplySlow: 'به‌زودی پاسخ می‌دهیم',
   homeGreeting: 'سلام',
   homeWelcome: 'خوش آمدید',

@@ -8,6 +8,7 @@
 import express, { type Request, type Response, type Router } from 'express';
 import { z } from 'zod';
 import { boundedArray, boundedRecord } from '../../lib/boundedZod.js';
+import { PANEL_LOCALES } from '../../../shared/panelLanguages.js';
 import type { ServerConfig } from '../../config.js';
 import { getServiceClient } from '../../supabase.js';
 import { checkModuleAccess, requireModule } from '../../middleware/featureGating.js';
@@ -104,7 +105,7 @@ const updateSchema = z.object({
   handoff_keywords: boundedArray(z.string().max(100), 50).optional(),
   max_replies_per_conversation: z.number().int().min(0).max(100).optional(),
   max_replies_per_hour: z.number().int().min(0).max(1000).optional(),
-  allowed_locales: boundedArray(z.string().max(10), 20).optional(),
+  allowed_locales: boundedArray(z.string().trim().toLowerCase().pipe(z.enum(PANEL_LOCALES)), 20).transform((ids) => [...new Set(ids)]).optional(),
   show_sources_to_operator: z.boolean().optional(),
   show_sources_to_visitor: z.boolean().optional(),
   handoff_on_low_confidence: z.boolean().optional(),

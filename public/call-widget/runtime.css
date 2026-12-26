@@ -269,3 +269,4 @@
   .ccw-root .ln-h .lbl { transform: none !important; transition: opacity .15s ease, visibility 0s linear .15s !important; }
   .ccw-root .ln-h:hover .lbl, .ccw-root .ln-h .ln-c:focus-visible + .lbl { transition: opacity .15s ease, visibility 0s !important; }
 }
+.scrim { opacity: 0; visibility: hidden; }

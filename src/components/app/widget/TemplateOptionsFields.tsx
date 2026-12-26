@@ -2,7 +2,8 @@
  * The options of one chat widget template (shared/chatTemplateCatalog.ts),
  * as edited by the Super Admin (the catalog's option defaults) and by a
  * workspace owner (their own widget): Template 1's bottom menu style and
- * labels and its pre-chat form, quick topics, Template 2's example questions,
+ * labels and its pre-chat form, quick topics (and Template 1's on its home
+ * screen), Template 2's example questions,
  * the rating after a chat, the transcript by email (Templates 1 and 2; hidden
  * while visitor email is switched off, shared/visitorEmail.ts), the place in
  * the queue, and the International templates' logo direction.
@@ -13,7 +14,7 @@
  * back to the level above ("Use the default"). The server cleans what is
  * saved (rows left empty are dropped), so a row being typed stays in the draft.
  */
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { Box, CreditCard, Gift, HelpCircle, MessageCircle, Plus, Ruler, Tag, Clock, Trash2, Truck, Undo2, type LucideIcon } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { toPersianDigits } from '@/lib/persian-digits';
@@ -29,18 +30,20 @@ import {
   CHAT_TEMPLATE_NAV_MODES,
   CHAT_TEMPLATE_NAV_STYLES,
   CHAT_TEMPLATE_PRECHAT_MODES,
+  CHAT_TEMPLATE_TOPIC_ACTIONS,
   CHAT_TEMPLATE_TOPIC_CONTACT,
   CHAT_TEMPLATE_TOPIC_ICONS,
-  CHAT_TEMPLATE_TOPIC_KINDS,
   chatTemplateOptionKeys,
+  topicAction,
+  withTopicAction,
   type ChatTemplateLogoDirection,
   type ChatTemplateOptionKey,
   type ChatTemplateOptions,
   type ChatTemplateTopic,
+  type ChatTemplateTopicAction,
   type ChatTemplateTopicIcon,
-  type ChatTemplateTopicKind,
 } from '../../../../shared/chatTemplateCatalog';
-import { PUBLIC_LINK_MAX, publicHttpsUrl } from '../../../../shared/publicLink';
+import { publicHttpsUrl } from '../../../../shared/publicLink';
 import { VISITOR_EMAIL_FEATURES_ENABLED } from '../../../../shared/visitorEmail';
 import { topicUrlWrong } from './topicDraft';
 
@@ -77,6 +80,18 @@ const LOGO_GLYPHS: Record<ChatTemplateLogoDirection, ReactElement> = {
   ),
 };
 
+/** Where "book a time" goes in one workspace (shared/widgetBooking.ts). */
+export interface TopicBooking {
+  /** The page it opens for this workspace's visitors; null: it starts a conversation. */
+  url: string | null;
+  /** The departments visitors may choose for a chat. */
+  departments: ReadonlyArray<{ id: string; name: string }>;
+}
+
+/** The department select's value for none (Radix takes no empty one). */
+const NO_DEPARTMENT = 'none';
+const hostOf = (url: string) => new URL(url).host;
+
 export interface TemplateOptionsFieldsProps {
   templateId: string;
   /** What this level sets. */
@@ -91,10 +106,18 @@ export interface TemplateOptionsFieldsProps {
   idPrefix: string;
   /** The visitors' language, for a label nobody wrote (default: the dashboard's). */
   visitorLocale?: string;
+  /**
+   * "Book a time" as something a topic does: this workspace's booking, or
+   * 'each' for the Super Admin's defaults, where every workspace has its own.
+   * Without it (a backend from before it) it is offered for no other topic.
+   */
+  booking?: TopicBooking | 'each' | null;
+  /** The booking link's own field, shown once under the topics while one of them books a time. */
+  bookingField?: ReactNode;
 }
 
 export function TemplateOptionsFields({
-  templateId, value, inherited = {}, onChange, disabled, allowReset, idPrefix, visitorLocale,
+  templateId, value, inherited = {}, onChange, disabled, allowReset, idPrefix, visitorLocale, booking, bookingField,
 }: TemplateOptionsFieldsProps) {
   const { t, locale } = useTranslation();
   const tk = (key: string, params?: Record<string, string | number>) => t(key as TranslationKey, params);
@@ -122,13 +145,20 @@ export function TemplateOptionsFields({
   const topics = (read('topics') ?? []) as ChatTemplateTopic[];
   const setTopic = (index: number, patch: Partial<ChatTemplateTopic>) =>
     set('topics', topics.map((topic, i) => (i === index ? { ...topic, ...patch } : topic)));
-  /** What a topic does: a plain one carries none of the fields below. */
-  const setTopicKind = (index: number, kind: ChatTemplateTopicKind | 'message') =>
-    set('topics', topics.map((topic, i) => {
-      if (i !== index) return topic;
-      const plain: ChatTemplateTopic = { label: topic.label, icon: topic.icon };
-      return kind === 'message' ? plain : { ...plain, kind, ...(topic.fallback ? { fallback: topic.fallback } : {}) };
-    }));
+  const setTopicAction = (index: number, action: ChatTemplateTopicAction) =>
+    set('topics', topics.map((topic, i) => (i === index ? withTopicAction(topic, action) : topic)));
+  // Topics on Template 1's home are each workspace's own choice (owner,
+  // 2026-12-25): a default here would change widgets that never asked for it.
+  const platformDefaults = booking === 'each';
+  const books = topics.some((topic) => topicAction(topic) === 'booking');
+  const bookingNote = (topic: ChatTemplateTopic, label: string): string => {
+    if (platformDefaults) return t('widgetCatalog.options.topicBookingCatalog', { label });
+    if (booking?.url) return t('widgetCatalog.options.topicBookingOpens', { host: hostOf(booking.url) });
+    const department = booking?.departments.find((d) => d.id === topic.departmentId)?.name;
+    return department
+      ? t('widgetCatalog.options.topicBookingDepartment', { label, department })
+      : t('widgetCatalog.options.topicBookingNone', { label });
+  };
   const visitorBase = String(visitorLocale || locale).toLowerCase().split('-')[0];
   const contactLabel = (CHAT_TEMPLATE_TOPIC_CONTACT as Record<string, string | undefined>)[visitorBase] ?? CHAT_TEMPLATE_TOPIC_CONTACT.en;
   const examples = (read('askExamples') ?? []) as string[];
@@ -140,17 +170,21 @@ export function TemplateOptionsFields({
   const navMode = dock || savedMode === 'none' ? savedMode : CHAT_TEMPLATE_NAV_MODES[0];
 
   // An on/off option: label and hint, the switch, the reset. The place in the
-  // queue is off until it is turned on, the others on until turned off.
-  const toggle = (key: 'csat' | 'transcriptEmail' | 'queuePlace', id: string) => (
+  // queue and the topics on the home are off until turned on, the others on
+  // until turned off. `blocked` says why one cannot be turned on yet.
+  const toggle = (key: 'csat' | 'transcriptEmail' | 'queuePlace' | 'homeTopics', id: string, blocked?: string) => {
+    const on = key === 'queuePlace' || key === 'homeTopics' ? read(key) === true : read(key) !== false;
+    return (
     <div className="flex items-start justify-between gap-3" data-tpl-toggle={key}>
       <div className="space-y-1">
         <Label htmlFor={`${idPrefix}-${id}`} className="text-xs font-medium">{tk(`widgetCatalog.options.${key}`)}</Label>
-        <p className="text-[11px] text-muted-foreground">{tk(`widgetCatalog.options.${key}Hint`)}</p>
+        <p className="text-[11px] text-muted-foreground">{blocked && !on ? blocked : tk(`widgetCatalog.options.${key}Hint`)}</p>
         {resetButton(key)}
       </div>
-      <Switch id={`${idPrefix}-${id}`} checked={key === 'queuePlace' ? read(key) === true : read(key) !== false} disabled={disabled} onCheckedChange={(on) => set(key, on)} />
+      <Switch id={`${idPrefix}-${id}`} checked={on} disabled={disabled || (!!blocked && !on)} onCheckedChange={(next) => set(key, next)} />
     </div>
-  );
+    );
+  };
 
   const logoDirection = read('logoDirection') ?? CHAT_TEMPLATE_LOGO_DIRECTIONS[0];
 
@@ -232,9 +266,12 @@ export function TemplateOptionsFields({
           <p className="text-[11px] text-muted-foreground">{t('widgetCatalog.options.topicsHint', { max: CHAT_TEMPLATE_LIMITS.topics })}</p>
           {topics.map((topic, index) => {
             const n = num(index + 1);
+            const action = topicAction(topic);
+            const labelWithout = topic.fallback?.trim() || contactLabel;
+            const departments = action === 'booking' && booking && booking !== 'each' && !booking.url ? booking.departments : [];
             return (
               <div key={index} className="space-y-2" data-topic-row={index}>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Select value={topic.icon} disabled={disabled} onValueChange={(icon) => setTopic(index, { icon: icon as ChatTemplateTopicIcon })}>
                     <SelectTrigger className="w-[132px] shrink-0" aria-label={t('widgetCatalog.options.topicIcon', { n })}><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -248,37 +285,40 @@ export function TemplateOptionsFields({
                       })}
                     </SelectContent>
                   </Select>
-                  <Input
-                    value={topic.label}
-                    maxLength={CHAT_TEMPLATE_LIMITS.topicLabel}
-                    dir="auto"
-                    disabled={disabled}
-                    aria-label={t('widgetCatalog.options.topicLabel', { n })}
-                    placeholder={t('widgetCatalog.options.topicLabel', { n })}
-                    onChange={(e) => setTopic(index, { label: e.target.value })}
-                  />
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-9 w-9 shrink-0"
-                    disabled={disabled}
-                    aria-label={t('widgetCatalog.options.removeTopic', { n })}
-                    onClick={() => set('topics', topics.filter((_, i) => i !== index))}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
+                  {/* On a phone the label takes the next line, with its remove button. */}
+                  <div className="flex min-w-[184px] flex-1 items-center gap-2">
+                    <Input
+                      value={topic.label}
+                      maxLength={CHAT_TEMPLATE_LIMITS.topicLabel}
+                      dir="auto"
+                      disabled={disabled}
+                      aria-label={t('widgetCatalog.options.topicLabel', { n })}
+                      placeholder={t('widgetCatalog.options.topicLabel', { n })}
+                      onChange={(e) => setTopic(index, { label: e.target.value })}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="h-9 w-9 shrink-0"
+                      disabled={disabled}
+                      aria-label={t('widgetCatalog.options.removeTopic', { n })}
+                      onClick={() => set('topics', topics.filter((_, i) => i !== index))}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
                 </div>
                 <div className="flex flex-wrap items-start gap-2 border-s-2 border-border/70 ps-3">
-                  <Select value={topic.kind ?? 'message'} disabled={disabled} onValueChange={(kind) => setTopicKind(index, kind as ChatTemplateTopicKind | 'message')}>
+                  <Select value={action} disabled={disabled} onValueChange={(next) => setTopicAction(index, next as ChatTemplateTopicAction)}>
                     <SelectTrigger className="h-9 w-[200px] shrink-0 text-xs" aria-label={t('widgetCatalog.options.topicAction', { n })}><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {(['message', ...CHAT_TEMPLATE_TOPIC_KINDS] as const).map((kind) => (
-                        <SelectItem key={kind} value={kind}>{tk(`widgetCatalog.options.topicActions.${kind}`)}</SelectItem>
+                      {CHAT_TEMPLATE_TOPIC_ACTIONS.filter((one) => one !== 'booking' || booking || action === one).map((one) => (
+                        <SelectItem key={one} value={one}>{tk(`widgetCatalog.options.topicActions.${one}`)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  {topic.kind === 'link' && (
+                  {action === 'link' && (
                     <div className="min-w-[180px] flex-1 space-y-1">
                       <Input
                         type="url"
@@ -287,7 +327,6 @@ export function TemplateOptionsFields({
                         className="h-9 text-start text-xs"
                         value={topic.url ?? ''}
                         disabled={disabled}
-                        maxLength={PUBLIC_LINK_MAX}
                         aria-label={t('widgetCatalog.options.topicUrl', { n })}
                         aria-invalid={topicUrlWrong(topic) || undefined}
                         aria-describedby={topicUrlWrong(topic) ? `${idPrefix}-topic-${index}-url` : undefined}
@@ -311,9 +350,23 @@ export function TemplateOptionsFields({
                       onChange={(e) => setTopic(index, { fallback: e.target.value })}
                     />
                   )}
-                  {(topic.kind === 'ai' || (topic.kind === 'link' && !publicHttpsUrl(topic.url))) && (
-                    <p className="basis-full text-[11px] leading-relaxed text-muted-foreground" data-topic-note>
-                      {t(topic.kind === 'ai' ? 'widgetCatalog.options.topicAiNote' : 'widgetCatalog.options.topicLinkNote', { label: topic.fallback?.trim() || contactLabel })}
+                  {departments.length > 0 && (
+                    <Select
+                      value={departments.some((d) => d.id === topic.departmentId) ? topic.departmentId : NO_DEPARTMENT}
+                      disabled={disabled}
+                      onValueChange={(id) => setTopic(index, { departmentId: id === NO_DEPARTMENT ? undefined : id })}
+                    >
+                      <SelectTrigger className="h-9 min-w-[180px] flex-1 text-xs" aria-label={t('widgetCatalog.options.topicDepartment', { n })}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={NO_DEPARTMENT}>{t('widgetCatalog.options.topicDepartmentNone')}</SelectItem>
+                        {departments.map((d) => <SelectItem key={d.id} value={d.id}>{d.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  {(action === 'ai' || action === 'booking' || (action === 'link' && !publicHttpsUrl(topic.url))) && (
+                    <p className="basis-full break-words text-[11px] leading-relaxed text-muted-foreground" data-topic-note>
+                      {action === 'booking' ? bookingNote(topic, labelWithout)
+                        : t(action === 'ai' ? 'widgetCatalog.options.topicAiNote' : 'widgetCatalog.options.topicLinkNote', { label: labelWithout })}
                     </p>
                   )}
                 </div>
@@ -331,8 +384,11 @@ export function TemplateOptionsFields({
               <Plus className="me-1 h-3.5 w-3.5" />{t('widgetCatalog.options.addTopic')}
             </Button>
           )}
+          {books && bookingField}
         </div>
       )}
+
+      {keys.includes('homeTopics') && !platformDefaults && toggle('homeTopics', 'home-topics', topics.length ? undefined : t('widgetCatalog.options.homeTopicsNone'))}
 
       {keys.includes('askExamples') && (
         <div className="space-y-2">

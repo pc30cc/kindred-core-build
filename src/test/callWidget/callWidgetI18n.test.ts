@@ -69,7 +69,7 @@ describe('call widget strings', () => {
     expect(I18N.fa.unmute).toBe('صدا');
     expect(I18N.fa.mute_sound).toBe('بی‌صدا کردن زنگ');
     expect(I18N.fa.connected_waiting).toBe('متصل، در انتظار اپراتور');
-    expect(I18N.fa.callback_intro).toBe('راه ارتباطی را وارد کنید؛ تیم ما سریع تماس می‌گیرد.');
+    expect(I18N.fa.callback_intro).toBe('راه ارتباطی را وارد کنید؛ تیم ما با شما تماس می‌گیرد.');
     expect(I18N.en.ringing_operator).toBe('Ringing an operator');
     expect(I18N.en.connected_waiting).toBe('Connected, waiting');
     expect(I18N.fa.summary_video).toBe('تماس تصویری');

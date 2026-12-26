@@ -72,8 +72,11 @@ import {
   visitorPackWords,
   VISITOR_LANGUAGES_MIGRATION_REQUIRED,
 } from '../services/widget/visitorLanguages.js';
+import { BOOKING_MIGRATION_REQUIRED, isBookingColumnMissing, withKnownTopicDepartments } from '../services/widget/booking.js';
+import { resolveWidgetVisibleDepartments } from '../services/calls/departments.js';
 import { respondEditionUnavailable } from '../services/editionSettings.js';
 import { isPackLanguage, resolveVisitorLanguage, visitorLanguage } from '../../shared/visitorLanguages.js';
+import { parseBookingUrl } from '../../shared/widgetBooking.js';
 import { isChosenTemplateUnavailable, isTemplateColumnMissing, TEMPLATE_CATALOG_MIGRATION_REQUIRED } from '../services/widget/templateCatalog.js';
 import {
   CHAT_TEMPLATE_LOCALES,
@@ -174,19 +177,27 @@ widgetSettingsRouter.get('/:workspaceId', async (req, res) => {
 // and the widget never disagree. `canChoose` needs two or more templates
 // enabled, migration 275, and a plan with widget_appearance. A frontend shows
 // the picker only once this answers, so it works with an older backend too.
+// `booking` is what the "book a time" topic needs: whether a link can be
+// stored (migration 449c), the brand's link (the platform's own workspace
+// only) and the departments its conversation may go to.
 widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
   const config = serverConfigOf(req);
   const workspaceId = req.params.workspaceId;
   const auth = await authorizeWorkspaceAccess(req, res, workspaceId, { manage: true });
   if (!auth) return;
   const sb = getServiceClient(config);
-  const [{ catalog, edition, ready }, rowResult, entitlements, starterExamples] = await Promise.all([
+  const [{ catalog, edition, ready }, platform, rowResult, entitlements, ownWorkspace, departments] = await Promise.all([
     getChatTemplateCatalog(config),
+    // The same snapshot: the brand's booking link.
+    getWidgetPlatformSnapshot(config),
     sb.from('widget_settings').select('*').eq('workspace_id', workspaceId).maybeSingle(),
     resolveWidgetEntitlements(config, workspaceId),
     // The ready-made topics and cards are written for the platform's own
-    // site: only its workspace is offered them.
+    // site: only its workspace is offered them, and only its widget opens the
+    // brand's booking link.
     isPlatformWorkspace(config, workspaceId).catch(() => false),
+    // What a visitor's picker offers for a chat: those a topic may name.
+    resolveWidgetVisibleDepartments(config, workspaceId, 'chat').catch(() => []),
   ]);
   if (rowResult.error) return res.status(500).json({ error: rowResult.error.message });
   const row = (rowResult.data ?? {}) as Record<string, unknown>;
@@ -217,7 +228,12 @@ widgetSettingsRouter.get('/:workspaceId/templates', async (req, res) => {
     effectiveOptions: resolveChatTemplateOptions(catalog, effectiveId, planAllowsChoice ? selectedOptions : {}),
     planAllowsChoice,
     canChoose: ready && columnReady && enabled.length >= 2 && planAllowsChoice,
-    starterExamples,
+    starterExamples: ownWorkspace,
+    booking: {
+      ready: platform.bookingReady !== false && ('booking_url' in row || !rowResult.data),
+      brandUrl: (ownWorkspace && edition && platform.bookingUrls?.[edition]) || null,
+      departments: departments.map(({ id, name }) => ({ id, name })),
+    },
   });
 });
 
@@ -465,6 +481,14 @@ const widgetSettingsPatchSchema = z.object({
   home_cards: boundedArray(z.record(z.string(), z.unknown()), HOME_CARD_LIMITS.cards).optional(),
   // The estimated reply time (migration 448), while reply_time_text is null.
   reply_time_estimate_enabled: z.boolean().optional(),
+  // The page "book a time" opens (migration 449c, shared/widgetBooking.ts);
+  // '' and null clear it.
+  booking_url: z.string().max(2000).nullable().transform((value, ctx) => {
+    const booking = parseBookingUrl(value);
+    if (booking.ok === true) return booking.url;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: booking.code });
+    return z.NEVER;
+  }).optional(),
   // Launcher (FAB)
   fab_label: z.string().max(100).nullable().optional(),
   fab_scale: z.number().min(50).max(300).optional(),
@@ -593,7 +617,8 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
         issues: [{ path: options.key ? `widget_template_options.${options.key}` : 'widget_template_options', message: options.problem }],
       });
     }
-    patch.widget_template_options = options.value;
+    // A topic's department that is gone, or another workspace's, is dropped.
+    patch.widget_template_options = await withKnownTopicDepartments(sb, workspaceId, options.value);
   }
 
   // A visitor language only while the platform offers it; what the row holds
@@ -666,6 +691,8 @@ widgetSettingsRouter.patch('/:workspaceId', async (req, res) => {
         if ('reply_time_estimate_enabled' in patch && /reply_time_estimate_enabled/.test(error.message)) {
           return res.status(409).json({ error: 'reply_estimate_migration_required' });
         }
+        // Before migration 449c there is no booking link.
+        if ('booking_url' in patch && isBookingColumnMissing(error)) return res.status(409).json(BOOKING_MIGRATION_REQUIRED);
         // Before migration 449 there is no list of offered languages.
         if ('widget_languages' in patch && isWidgetLanguagesColumnMissing(error)) return res.status(409).json(VISITOR_LANGUAGES_MIGRATION_REQUIRED);
       }

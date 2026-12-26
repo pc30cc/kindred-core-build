@@ -15,10 +15,14 @@ import {
   offersLanguageChoice,
   parseVisitorLanguagePolicy,
   preferredVisitorLanguage,
+  publicVisitorLanguagePolicy,
   readVisitorLanguagePolicy,
   resolveVisitorLanguage,
   resolveVisitorUiLanguage,
+  visitorLanguageState,
+  visitorLanguagesOn,
   widgetVisitorLanguage,
+  withVisitorLanguageState,
 } from '../../../shared/visitorLanguages';
 import { RUNTIME_LOCALES } from '../../../server/services/widget/manifest';
 import { widgetLocaleFor } from '../../../server/services/widget/configSnapshot';
@@ -100,6 +104,39 @@ describe('the Super Admin\'s list', () => {
     expect(parseVisitorLanguagePolicy({ enabled: ['de'], fallback: 'fa' })).toEqual({ ok: false, code: 'visitor_language_fallback_not_enabled' });
     expect(parseVisitorLanguagePolicy({ enabled: ['fa', 'de'], fallback: 'fa' })).toEqual({ ok: true, policy: { enabled: ['fa', 'de'], fallback: 'fa' } });
     expect(parseVisitorLanguagePolicy({ enabled: [] })).toEqual({ ok: true, policy: NO_VISITOR_LANGUAGE_POLICY });
+  });
+
+  it('a language in preview: kept apart from the published ones, and in nothing a visitor or a workspace is given (P2C)', () => {
+    const stored = { enabled: ['fa', 'de'], preview: ['fr', 'de', 'xx', 'FR'], fallback: 'fr' };
+    const policy = readVisitorLanguagePolicy(stored);
+    expect(policy).toEqual({ enabled: ['fa', 'de'], preview: ['fr'], fallback: null });
+    expect(publicVisitorLanguagePolicy(policy)).toEqual({ enabled: ['fa', 'de'], fallback: null });
+    expect(offeredVisitorLanguages(policy, ['fr', 'de'])).toEqual(['de']);
+    expect(widgetVisitorLanguage({ policy, workspace: { widget_language: 'fr' }, choice: 'fr', header: 'fr' })).toEqual({ id: 'fa', options: [] });
+    expect(widgetVisitorLanguage({ policy, workspace: {}, choice: 'fr', header: 'fr' })?.options).toEqual(['fa', 'de']);
+    // A preview alone switches nothing on.
+    const only = readVisitorLanguagePolicy({ preview: ['de'] });
+    expect(visitorLanguagesOn(only)).toBe(false);
+    expect(widgetVisitorLanguage({ policy: only, workspace: { widget_language: 'de' }, choice: 'de', header: 'de' })).toBeNull();
+    expect(readVisitorLanguagePolicy({ enabled: [], preview: 'de' })).toEqual({ enabled: [], fallback: null });
+  });
+
+  it('a save without a preview keeps the stored one, less what it publishes; one that names it replaces it', () => {
+    const stored = { preview: ['fr', 'de'] };
+    expect(parseVisitorLanguagePolicy({ enabled: ['de'] }, stored)).toEqual({ ok: true, policy: { enabled: ['de'], preview: ['fr'], fallback: null } });
+    expect(parseVisitorLanguagePolicy({ enabled: ['de'], preview: [], fallback: 'de' }, stored)).toEqual({ ok: true, policy: { enabled: ['de'], fallback: 'de' } });
+    expect(parseVisitorLanguagePolicy({ enabled: [], preview: ['pt-br'] }, stored)).toEqual({ ok: true, policy: { enabled: [], preview: ['pt-BR'], fallback: null } });
+    expect(parseVisitorLanguagePolicy({ enabled: [], preview: ['xx'] })).toEqual({ ok: false, code: 'visitor_language_preview_unknown' });
+    expect(parseVisitorLanguagePolicy({ enabled: ['de'], preview: ['fr'], fallback: 'fr' })).toEqual({ ok: false, code: 'visitor_language_fallback_not_enabled' });
+  });
+
+  it('the three states of a language, one at a time', () => {
+    const start = { enabled: ['fa', 'de'], preview: ['fr'], fallback: 'de' };
+    expect(['de', 'fr', 'ru'].map((id) => visitorLanguageState(start, id))).toEqual(['published', 'preview', 'disabled']);
+    expect(withVisitorLanguageState(start, 'fr', 'published')).toEqual({ enabled: ['fa', 'de', 'fr'], fallback: 'de' });
+    expect(withVisitorLanguageState(start, 'de', 'preview')).toEqual({ enabled: ['fa'], preview: ['fr', 'de'], fallback: null });
+    expect(withVisitorLanguageState(start, 'fr', 'disabled')).toEqual({ enabled: ['fa', 'de'], fallback: 'de' });
+    expect(withVisitorLanguageState(start, 'de', 'published')).toBe(start);
   });
 
   it('bounds a workspace\'s own, and a language this build does not ship is not offered', () => {

@@ -2,8 +2,9 @@
  * The chat widget in its twenty visitor languages (docs/visitor-widget/P2A.md
  * §12), real Chromium, the files a build ships, the API in memory:
  *
- *   · every language in every template on a 320 px phone: the page speaks it,
- *     and no button, label, tab or heading is cut off;
+ *   · every language in every template, on a 320 px phone and a tablet (every
+ *     width with WIDGET_MATRIX=full, harness/layoutMatrix.ts): the page speaks
+ *     it, and no button, label, tab or heading is cut off;
  *   · a first paint in a language brings that language's one file and no other,
  *     and Persian, Arabic and Urdu each read in their own faces;
  *   · the visitor's choice: at once, in the thread they are in, without losing
@@ -17,7 +18,8 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import path from 'node:path';
 import { VISITOR_LANGUAGE_IDS, visitorLanguage } from '../shared/visitorLanguages';
-import { atOnce, buildWidgets, cutWords, demoThread, LanguageSite, word, wordsOf, type Cut, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
+import { atOnce, buildWidgets, cutWords, demoThread, LanguageSite, word, wordsOf, type LanguageBuild, type SiteOptions } from './harness/languageWidget';
+import { CHAT_TEMPLATES as TEMPLATES, CHAT_WIDTHS, faultLine, recordFit, type Fault } from './harness/layoutMatrix';
 import { resolveChromium } from './harness/widgetHarness';
 
 test.use({ launchOptions: { executablePath: resolveChromium() } });
@@ -32,7 +34,6 @@ function buildFor(template: string): LanguageBuild {
 }
 test.afterAll(() => { for (const b of builds.values()) b.cleanup(); });
 
-const TEMPLATES = ['default', 'intl', 't1', 't1-intl', 't2', 't2-intl'];
 const PHONE = { width: 320, height: 640 };
 const row = (id: string, status = 'open') => ({ id, status, preview: 'Thank you', unreadCount: status === 'open' ? 2 : 0, updatedAt: new Date().toISOString(), lastMessageAt: new Date().toISOString() });
 
@@ -58,27 +59,37 @@ const settled = (page: Page) => page.waitForTimeout(250);
  * never a word of a language.
  */
 const OWN_TEXT = /^(Thank you|Nilufar|Article \d|About it|Sara|Orders|Delivery)$/;
-/** And lines the templates end with an ellipsis by design: t1's long search hint while the team is away, t2's row subtitle in the three languages the widgets already spoke. */
-const DESIGNED = (lang: string, what: string) => /^input\.kb-search placeholder$/.test(what) || (['en', 'fa', 'tr'].includes(lang) && / span\.t2x$/.test(what));
-/**
- * Turkish at 320 px as it was before the other languages came (their wider
- * layout rules leave it as it is: nothing changes for a widget that speaks it
- * today). Each line named, and no more than it was over.
- */
-const TURKISH_BEFORE: Record<string, number> = { 'Ana sayfa': 2, 'Çevrimdışı · yanıt burada': 6, 'Eklemek istediğiniz bir şey var mı? (isteğe bağlı)': 7 };
-const asBefore = (lang: string, c: Cut) => lang === 'tr' && c.over <= (TURKISH_BEFORE[c.text] ?? 0);
+/** And one hint the design ends with an ellipsis, in every language alike: t1's long search hint while the team is away (the field's name says it whole). */
+const DESIGNED = (view: string, what: string) => view === 'away-home' && what === 'input.kb-search placeholder';
+/** The screen at each width of the matrix in turn, on the one page; back at the first when done. */
+async function atEachWidth(page: Page, look: (width: number) => Promise<void>): Promise<void> {
+  const to = async (width: number) => {
+    await page.setViewportSize({ width, height: width <= 640 ? PHONE.height : 900 });
+    // The layout follows the new width (the panel full screen on a phone) before anything is read.
+    await expect.poll(() => page.locator('gs-widget .shell.gs-mobile-open').count()).toBe(width <= 640 ? 1 : 0);
+    await settled(page);
+  };
+  for (const width of CHAT_WIDTHS) {
+    await to(width);
+    await look(width);
+  }
+  await to(CHAT_WIDTHS[0]);
+}
 
 for (const template of TEMPLATES) {
-  test(`${template}: twenty languages at 320 px, no word of a control cut off`, async ({ browser }) => {
-    test.setTimeout(420_000);
-    const cut: Array<Cut & { lang: string }> = [];
+  test(`${template}: twenty languages at ${CHAT_WIDTHS.join(', ')} px, no word of a control cut off`, async ({ browser }) => {
+    test.setTimeout(CHAT_WIDTHS.length * 240_000);
+    const cut: Fault[] = [];
     await atOnce(VISITOR_LANGUAGE_IDS, async (id) => {
       const { dir, name } = visitorLanguage(id)!;
       const offered = [id, ...VISITOR_LANGUAGE_IDS.filter((x) => x !== id)];
       const look = async (s: LanguageSite, view: string) => {
-        await settled(s.page);
-        await shot(s.page, `${template}--${id}--${view}`);
-        cut.push(...(await cutWords(s.page, view)).filter((c) => !OWN_TEXT.test(c.text) && !(view === 'away-home' && DESIGNED(id, c.what)) && !asBefore(id, c)).map((c) => ({ ...c, lang: id })));
+        await atEachWidth(s.page, async (width) => {
+          await shot(s.page, `${template}--${id}--${view}--${width}`);
+          if (view === 'languages') await expect(s.page.locator('gs-widget .gs-lang-list')).toBeVisible();
+          cut.push(...(await cutWords(s.page, view)).filter((c) => !OWN_TEXT.test(c.text) && !DESIGNED(view, c.what))
+            .map(({ text, over, what }) => ({ lang: id, where: `${view} · ${width}`, text, over, what })));
+        });
         expect(s.errors, `${template} ${id} ${view}`).toEqual([]);
         expect(s.foreign, `${template} ${id} ${view}`).toEqual([]);
       };
@@ -97,6 +108,8 @@ for (const template of TEMPLATES) {
       expect(await panel(page).evaluate((el) => getComputedStyle(el).direction), id).toBe(dir);
       await expect(selector(page)).toHaveText(name);
       await look(s, 'home');
+      // A long hint takes a second line on the narrowest phone, never smaller type.
+      if (template.startsWith('t2')) expect(await page.locator('gs-widget .ph').evaluate((el) => getComputedStyle(el).fontSize), id).toBe('15px');
       await selector(page).scrollIntoViewIfNeeded();
       await selector(page).click();
       await expect(page.locator('gs-widget .gs-lang-list [role="option"]')).toHaveCount(20);
@@ -143,29 +156,56 @@ for (const template of TEMPLATES) {
       await look(away, 'away');
       await close(away);
     });
-    expect(cut.map((c) => `${c.lang} ${c.view}: "${c.text}" +${c.over}px (${c.what})`)).toEqual([]);
+    recordFit(template, cut);
+    expect(cut.map(faultLine)).toEqual([]);
   });
+}
+
+/**
+ * What scrolls inside the open panel with round corners of its own: one
+ * Chromium build (headless-shell 159) then left the panel's own corners
+ * black in a picture of the page. No other build tried showed it, so the
+ * pixels alone prove nothing where this spec runs; the boxes do.
+ */
+const roundScrollers = (page: Page) => panel(page).evaluate((root) => [...root.querySelectorAll<HTMLElement>('*')].filter((el) => {
+  const style = getComputedStyle(el);
+  return el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(style.overflowY) && parseFloat(style.borderTopLeftRadius) > 0;
+}).map((el) => `${el.tagName.toLowerCase()}.${el.className}`));
+/** The page behind each corner of the panel, out of a picture of the whole page (a small clip was painted right with the fault there). */
+async function corners(page: Page): Promise<number[][]> {
+  const box = (await panel(page).boundingBox())!;
+  const picture = (await page.screenshot()).toString('base64');
+  return page.evaluate(async ({ png, x, y, width, height }) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${png}`;
+    await image.decode();
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d')!;
+    canvas.drawImage(image, 0, 0);
+    return [[x + 2, y + 2], [x + width - 3, y + 2], [x + 2, y + height - 3], [x + width - 3, y + height - 3]]
+      .map(([left, top]) => [...canvas.getImageData(Math.round(left), Math.round(top), 1, 1).data.slice(0, 3)]);
+  }, { png: picture, ...box });
 }
 
 for (const template of ['t1', 't2']) {
   test(`${template}: on a desktop the open list leaves the panel's round corners alone`, async ({ browser }) => {
-    const s = await site(browser, { template, offered: VISITOR_LANGUAGE_IDS }, { width: 1440, height: 900 });
+    const s = await site(browser, { template, offered: [...VISITOR_LANGUAGE_IDS] }, { width: 1440, height: 900 });
+    const { page } = s;
     await s.visit();
     await s.open();
-    await selector(s.page).click();
-    await expect(s.page.locator('gs-widget .gs-lang-list')).toBeVisible();
-    await settled(s.page);
-    // Chromium drew them black while the list both scrolled and had round corners of its own.
-    const corner = await panel(s.page).boundingBox().then((box) => s.page.screenshot({ clip: { x: box!.x, y: box!.y, width: 8, height: 8 } }));
-    const pixel = await s.page.evaluate(async (png) => {
-      const image = new Image();
-      image.src = `data:image/png;base64,${png}`;
-      await image.decode();
-      const canvas = Object.assign(document.createElement('canvas'), { width: 8, height: 8 }).getContext('2d')!;
-      canvas.drawImage(image, 0, 0);
-      return [...canvas.getImageData(2, 2, 1, 1).data.slice(0, 3)];
-    }, corner.toString('base64'));
-    expect(Math.min(...pixel), `the page behind the corner: ${pixel}`).toBeGreaterThan(150);
+    await selector(page).click();
+    const list = page.locator('gs-widget .gs-lang-list');
+    await expect(list).toBeVisible();
+    await settled(page);
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight + 1), 'the list of twenty scrolls').toBe(true);
+    expect(await roundScrollers(page)).toEqual([]);
+    for (const pixel of await corners(page)) expect(Math.min(...pixel), `the page behind the corner: ${pixel}`).toBeGreaterThan(150);
+    // The guard can fail: the scroller put back on the round box, as it once was.
+    await list.evaluate((el) => {
+      const style = document.createElement('style');
+      style.textContent = '.gs-lang-frame { overflow-y: auto; max-block-size: 240px; } .gs-lang-list { overflow: visible; max-block-size: none; }';
+      (el.getRootNode() as ShadowRoot).appendChild(style);
+    });
+    expect(await roundScrollers(page)).toEqual([expect.stringContaining('gs-lang-frame')]);
     await close(s);
   });
 }

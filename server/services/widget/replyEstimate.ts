@@ -7,7 +7,7 @@
  *
  * GET /config answers with what is known (replyEstimateNow): the last figures
  * while one background read brings this hour's, up to a day old, since a pace
- * measured yesterday says more than "a few minutes" measured by nobody. Only
+ * measured yesterday says more than none at all. Only
  * where nothing at all is known (a new process, the switch just turned on)
  * does it wait for the read, and never longer than FIRST_WAIT_MS. The function
  * reads up to 2,000 conversations, so reads are spread out by a small gate.

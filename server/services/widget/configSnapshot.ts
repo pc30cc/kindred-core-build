@@ -64,6 +64,7 @@ import {
 import { getWidgetAssetName, getOptionalWidgetAssetName, getLoaderVersion, getRuntimeAssetName, runtimeDictLocale, visitorLanguageAssets, widgetAssetUrl } from './manifest.js';
 import { resolveEditionWidgetTemplateId, resolveWidgetTemplateId, widgetTemplateAssetKeys } from './presentationAssets.js';
 import { readChatTemplateRows } from './templateCatalog.js';
+import { bookingUrlFor, readBookingRows } from './booking.js';
 import { isVisitorLanguageShipped, readVisitorLanguageRows, visitorPackWords } from './visitorLanguages.js';
 import {
   isPackLanguage,
@@ -177,9 +178,11 @@ export const DEFAULT_WIDGET_SETTINGS = {
   fab_icon_color: '#ffffff',
   fab_image_storage_key: null as string | null,
   fab_image_url: null as string | null,
-  // Migration 448: no cards, and the usual reply-time line.
+  // Migration 448: no cards, and no measured reply time.
   home_cards: [] as unknown,
   reply_time_estimate_enabled: false,
+  // Migration 449c: no page to book a time on.
+  booking_url: null as string | null,
   fab_text_color: '#ffffff',
   default_mode: 'chat',
   chat_enabled: true,
@@ -449,6 +452,10 @@ export interface WidgetPlatformSnapshot {
   visitorLanguages: Partial<Record<Edition, VisitorLanguagePolicy>>;
   /** False while the column does not exist (before 449). */
   visitorLanguagesReady: boolean;
+  /** Each brand's booking link (shared/widgetBooking.ts), for the platform's own workspace only; empty before migration 449c. */
+  bookingUrls: Partial<Record<Edition, string>>;
+  /** False while the column does not exist (before 449c). */
+  bookingReady: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -824,7 +831,7 @@ async function buildSnapshot(config: ServerConfig, workspaceId: string, ctx: Mem
     smart: { enabled: smart.enabled, rules: smart.rules },
     aiProactive,
     aiAgent,
-    availabilityPrefs: { memberIds, prefsByUser, chatMemberIds },
+    availabilityPrefs: { memberIds, prefsByUser, chatMemberIds, ...(membersResult.error || prefsResult.error || widgetResult.error ? { unread: true as const } : {}) },
     memberIds: new Set(memberIds.map((id) => id.toLowerCase())),
     team: teamResult.team,
     logoUrl,
@@ -895,11 +902,13 @@ const platformCache = new MemoCache<WidgetPlatformSnapshot>({
 let lastGoodChatTemplates: { builtAt: number; byEdition: Partial<Record<Edition, unknown>>; ready: boolean } | null = null;
 /** The visitor languages' last good read, for the same reason. */
 let lastGoodVisitorLanguages: { builtAt: number; byEdition: Partial<Record<Edition, VisitorLanguagePolicy>>; ready: boolean } | null = null;
+/** The booking links' last good read, likewise. */
+let lastGoodBooking: { builtAt: number; byEdition: Partial<Record<Edition, string>>; ready: boolean } | null = null;
 
 async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatformSnapshot> {
   const builtAt = Date.now();
   const sb = getServiceClient(config);
-  const [widgetResult, preChat, namesResult, templateRows, languageRows] = await Promise.all([
+  const [widgetResult, preChat, namesResult, templateRows, languageRows, bookingRows] = await Promise.all([
     // Single source of truth for widget URLs — never read platform_domains/branding for these.
     sb.from('widget_platform_settings')
       .select('widget_loader_base_url, widget_asset_base_url, widget_public_base_url, widget_api_base_url, default_welcome_message, powered_by_enabled, powered_by_text, powered_by_brand_text, powered_by_url')
@@ -916,6 +925,8 @@ async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatfor
     readChatTemplateRows(sb),
     // The visitor languages, read apart: their column is newer (449).
     readVisitorLanguageRows(sb),
+    // The brands' booking links, apart for the same reason (449c).
+    readBookingRows(sb),
   ]);
   // An older build finishing late never replaces a newer good read.
   if (!templateRows.error && (!lastGoodChatTemplates || lastGoodChatTemplates.builtAt <= builtAt)) {
@@ -926,6 +937,10 @@ async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatfor
     lastGoodVisitorLanguages = { builtAt, byEdition: languageRows.byEdition, ready: languageRows.ready };
   }
   const languages = languageRows.error && lastGoodVisitorLanguages ? lastGoodVisitorLanguages : languageRows;
+  if (!bookingRows.error && (!lastGoodBooking || lastGoodBooking.builtAt <= builtAt)) {
+    lastGoodBooking = { builtAt, byEdition: bookingRows.byEdition, ready: bookingRows.ready };
+  }
+  const booking = bookingRows.error && lastGoodBooking ? lastGoodBooking : bookingRows;
   if (namesResult.error) {
     console.warn('[widget] platform brand name lookup failed:', namesResult.error.message);
   }
@@ -935,7 +950,7 @@ async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatfor
   }
   return {
     builtAt,
-    degraded: !!widgetResult.error || preChat.error || !!namesResult.error || templateRows.error || languageRows.error,
+    degraded: !!widgetResult.error || preChat.error || !!namesResult.error || templateRows.error || languageRows.error || bookingRows.error,
     widget: (widgetResult.data as Record<string, unknown> | null) ?? null,
     preChatPolicy: preChat.value,
     names,
@@ -943,6 +958,8 @@ async function loadPlatformSnapshot(config: ServerConfig): Promise<WidgetPlatfor
     chatTemplatesReady: catalogRows.ready,
     visitorLanguages: languages.byEdition,
     visitorLanguagesReady: languages.ready,
+    bookingUrls: booking.byEdition,
+    bookingReady: booking.ready,
   };
 }
 
@@ -1331,12 +1348,13 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   // The team, with who of it is online; named below, in the widget's language.
   let teamOnline: Array<{ profile: TeamProfile; online: boolean }> = [];
   if (snap.team) {
+    // (Their status unread: nobody gets a dot, as the panel says neither online nor away.)
     // Resolve who's online right now so the widget can render a green status
     // dot on each avatar. Visitor-facing dots follow CUSTOMER availability
     // (manual status + schedule), never connection state.
     const presenceByUser = new Map<string, 'online' | 'offline'>();
     try {
-      const { available } = await listCustomerAvailableOperators(config, workspaceId, now, snap.availabilityPrefs);
+      const { available } = snap.availabilityPrefs.unread ? { available: [] } : await listCustomerAvailableOperators(config, workspaceId, now, snap.availabilityPrefs);
       for (const op of available) presenceByUser.set(op.user_id, 'online');
     } catch { /* presence is cosmetic — never fail the bootstrap */ }
     teamOnline = snap.team.map((p) => ({ profile: p, online: presenceByUser.get(p.id) === 'online' }));
@@ -1504,7 +1522,15 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
   // A topic that names the AI, or a page, is only that while it is there
   // (visitorTopics); `topics` is absent where the template has none.
   const templateOptions = resolvedTemplateOptions.topics
-    ? { ...resolvedTemplateOptions, topics: visitorTopics(resolvedTemplateOptions.topics, { aiAnswers: aiAgent.visitorFacing, locale: effectiveLocale, contact: packServer?.topicContact }) }
+    ? {
+      ...resolvedTemplateOptions,
+      topics: visitorTopics(resolvedTemplateOptions.topics, {
+        aiAnswers: aiAgent.visitorFacing,
+        locale: effectiveLocale,
+        contact: packServer?.topicContact,
+        booking: await bookingUrlFor(config, { platform, edition, workspaceId, settings: ws, topics: resolvedTemplateOptions.topics }),
+      }),
+    }
     : resolvedTemplateOptions;
   const homeCards = publicHomeCards({
     cards: readHomeCards(ws.home_cards, workspaceId),
@@ -1574,7 +1600,7 @@ export async function buildWidgetConfigBody(input: WidgetConfigInputs): Promise<
     // the locale default in the presentation layer.
     replyTimeText: typeof ws.reply_time_text === 'string' ? ws.reply_time_text.trim() : null,
     // Additive, only with something to say (shared/replyEstimate.ts): minutes
-    // the widget then says in place of its own "a few minutes".
+    // the widget then says beside whether the team is there.
     ...(replyEstimate ? { replyEstimate } : {}),
 
     greetingMessage: ws.greeting_message || '',
@@ -1900,6 +1926,7 @@ export function __resetWidgetConfigCachesForTests(): void {
   platformCache.clear();
   lastGoodChatTemplates = null;
   lastGoodVisitorLanguages = null;
+  lastGoodBooking = null;
   quotaCache.clear();
   storeOrdersCache.clear();
   rebuildGate.reset();

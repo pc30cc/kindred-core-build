@@ -127,7 +127,7 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
     case 'fa':
       return {
         welcome: 'سلام! به پشتیبانی ما خوش آمدید. چطور می‌توانیم کمکتان کنیم؟',
-        offline: 'همکاران ما در حال حاضر آنلاین نیستند؛ پیام شما ثبت شد و به‌زودی پاسخ داده می‌شود.',
+        offline: 'همکاران ما در حال حاضر آنلاین نیستند؛ پیام شما ثبت شد و همین‌جا پاسخ داده می‌شود.',
         fallback: 'متوجه پیام شما نشدیم. لطفاً پرسش خود را واضح‌تر بنویسید.',
         menuTitle: '✨ منوی اصلی',
         menuHint: 'یکی از گزینه‌های زیر را انتخاب کنید، یا پرسش خود را بنویسید؛ همهٔ پیام‌ها خوانده می‌شوند.',
@@ -142,7 +142,7 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
         next: 'صفحهٔ بعد',
         deptTitle: '🗂 کدام بخش می‌تواند کمکتان کند؟',
         deptHint: 'بخش مرتبط با درخواست خود را انتخاب کنید تا به همکار مناسب وصل شوید. در این میان هم می‌توانید پیام بنویسید.',
-        deptConfirmed: '✅ به بخش {department} وصل شدید. همکاران این بخش به‌زودی همین‌جا پاسخ می‌دهند.',
+        deptConfirmed: '✅ به بخش {department} وصل شدید. همکاران این بخش همین‌جا پاسخ می‌دهند.',
         deptChange: 'تغییر بخش',
         offlineNotice: '🌙 همکاران ما در حال حاضر آنلاین نیستند. پیام شما ثبت شد و به‌محض آنلاین شدن تیم، همین‌جا پاسخ می‌گیرید.',
         offlineLocked: '🔒 پشتیبانی در حال حاضر آفلاین است. لطفاً کمی بعد دوباره سر بزنید؛ در این فاصله می‌توانید پرسش‌های متداول و مقاله‌های راهنما را ببینید.',
@@ -151,7 +151,7 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
     case 'tr':
       return {
         welcome: 'Merhaba! Destek sohbetimize hoş geldiniz. Size nasıl yardımcı olabiliriz?',
-        offline: 'Ekibimiz şu anda çevrimdışı; mesajınız kaydedildi ve en kısa sürede yanıtlanacak.',
+        offline: 'Ekibimiz şu anda çevrimdışı; mesajınız kaydedildi ve burada yanıtlanacak.',
         fallback: 'Mesajınızı anlayamadık. Lütfen sorunuzu biraz daha açık yazın.',
         menuTitle: '✨ Ana menü',
         menuHint: 'Aşağıdan bir seçenek seçin ya da sorunuzu yazın; her mesajı okuyoruz.',
@@ -166,7 +166,7 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
         next: 'Sonraki ▶️',
         deptTitle: '🗂 Hangi ekip yardımcı olabilir?',
         deptHint: 'Talebinize uygun departmanı seçin; sizi doğru ekip arkadaşına bağlayalım. Bu sırada yazmaya devam edebilirsiniz.',
-        deptConfirmed: '✅ {department} departmanına bağlandınız. Bu departmandan bir temsilci kısa süre içinde yanıtlayacak.',
+        deptConfirmed: '✅ {department} departmanına bağlandınız. Bu departmandan bir temsilci burada yanıtlayacak.',
         deptChange: 'Başka departman',
         offlineNotice: '🌙 Ekibimiz şu anda çevrimdışı. Mesajınız kaydedildi; ekip döner dönmez burada yanıtlayacağız.',
         offlineLocked: '🔒 Destek şu anda kapalı. Lütfen daha sonra tekrar deneyin; bu sırada sık sorulan sorulara ve yardım makalelerine göz atabilirsiniz.',
@@ -175,7 +175,7 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
     default:
       return {
         welcome: 'Hi! Welcome to our support chat. How can we help you today?',
-        offline: 'Our team is offline right now — your message was saved and will be answered soon.',
+        offline: 'Our team is offline right now — your message was saved and will be answered here.',
         fallback: "Sorry, we didn't understand that. Try rephrasing your question.",
         menuTitle: '✨ Main menu',
         menuHint: 'Pick an option below, or just type your question — we read every message.',
@@ -190,7 +190,7 @@ function defaultLocaleMessages(locale: TelegramLocale): TelegramLocaleMessages {
         next: 'Next ▶️',
         deptTitle: '🗂 Which team can help you?',
         deptHint: 'Pick the department that fits your request — we will connect you with the right teammate. You can keep writing in the meantime.',
-        deptConfirmed: '✅ Connected to {department}. A teammate from this department will reply here shortly.',
+        deptConfirmed: '✅ Connected to {department}. A teammate from this department will reply here.',
         deptChange: 'Change department',
         offlineNotice: '🌙 Our team is away right now. Your message is saved and you will get a reply here as soon as someone is back.',
         offlineLocked: '🔒 Support is closed at the moment. Please check back later — meanwhile you can browse the FAQ and help articles.',
@@ -230,7 +230,13 @@ const DEFAULT_COMMANDS: Record<TelegramCommandKey, string> = { ...DEFAULT_COMMAN
  * themselves stays as it is.
  */
 const FORMER_TEXTS: Record<TelegramLocale, ReadonlySet<string>> = {
-  en: new Set(['Start a new conversation', 'Frequently asked questions']),
+  en: new Set([
+    'Start a new conversation',
+    'Frequently asked questions',
+    // Told how soon someone answers, which nobody had measured.
+    'Our team is offline right now — your message was saved and will be answered soon.',
+    '✅ Connected to {department}. A teammate from this department will reply here shortly.',
+  ]),
   fa: new Set([
     '❓ سوالات متداول',
     '📚 مقالات راهنما',
@@ -244,6 +250,9 @@ const FORMER_TEXTS: Record<TelegramLocale, ReadonlySet<string>> = {
     '⬅️ بازگشت',
     '◀️ قبلی',
     'بعدی ▶️',
+    // Told how soon someone answers, which nobody had measured.
+    'همکاران ما در حال حاضر آنلاین نیستند؛ پیام شما ثبت شد و به‌زودی پاسخ داده می‌شود.',
+    '✅ به بخش {department} وصل شدید. همکاران این بخش به‌زودی همین‌جا پاسخ می‌دهند.',
   ]),
   tr: new Set([
     'Merhaba! Desteğimize hoş geldiniz. Size nasıl yardımcı olabiliriz?',
@@ -255,6 +264,9 @@ const FORMER_TEXTS: Record<TelegramLocale, ReadonlySet<string>> = {
     'Sıkça sorulan sorular',
     'Sık sorulan sorular',
     'Departmanı değiştir',
+    // Told how soon someone answers, which nobody had measured.
+    'Ekibimiz şu anda çevrimdışı; mesajınız kaydedildi ve en kısa sürede yanıtlanacak.',
+    '✅ {department} departmanına bağlandınız. Bu departmandan bir temsilci kısa süre içinde yanıtlayacak.',
   ]),
 };
 

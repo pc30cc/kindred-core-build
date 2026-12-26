@@ -1292,7 +1292,8 @@
     });
   }
 
-  // ═══ The workspace's topics on home, put in by a renderer's extras (P1.md §8) ═══
+  // ═══ The workspace's topics on home, put in by a renderer's extras, where the
+  // workspace asked for them (`homeTopics`, P2C.md §4.4) ═══
   function homeTopics(api, topics) {
     if (!Array.isArray(topics) || !topics.length) return function () {};
     var offered = false;   // this paint of home offers the chat
@@ -1314,7 +1315,7 @@
     if (api.feat('awayThread')) away(api);
     var opts = (api.ctx.config || {}).templateOptions || {};
     if (api.feat('queuePosition') || (opts.queuePlace && api.extras.placeQueue)) kicks.push(queue(api));
-    if (api.extras.placeHomeTopics) kicks.push(homeTopics(api, opts.topics));
+    if (opts.homeTopics && api.extras.placeHomeTopics) kicks.push(homeTopics(api, opts.topics));
     if (api.feat('instantAnswers')) suggest(api);
     if (api.feat('dlProgress')) downloads(api);
     if (api.feat('emojiSearch')) emojiFind(api);

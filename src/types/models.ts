@@ -255,6 +255,8 @@ export interface WidgetSettings {
   home_cards?: PanelHomeCard[];
   /** Show an estimate made of the team's own first replies while `reply_time_text` is null (migration 448). */
   reply_time_estimate_enabled?: boolean;
+  /** The https page a "book a time" topic opens; null = it starts a conversation (migration 449c, absent before it). */
+  booking_url?: string | null;
   allowed_domains: string[];
   allow_subdomains: boolean;
   chat_enabled: boolean;

@@ -24,7 +24,7 @@ owner are in Persian.
 | P1 First impression | done locally, reviewed, not deployed | "Visitor widget P1" | "P1: state" below; `docs/visitor-widget/P1.md` |
 | P2A Languages | done locally, reviewed, not deployed | "Visitor widget P2A" | "P2A: state" below; `docs/visitor-widget/P2A.md` |
 | P2B Translation | done locally, reviewed, not deployed | "Visitor widget P2B" | "P2B: state" below; `docs/visitor-widget/P2B.md` |
-| P2C Decisions on P1/P2A, quality | not started | | |
+| P2C Decisions on P1/P2A, quality | done locally, reviewed, not deployed | "Visitor widget P2C" | "P2C: state" below; `docs/visitor-widget/P2C.md` |
 | P2D Workspace content in several languages | not started | | |
 | P2E Multilingual AI and visitor mail | not started | | |
 | P3 Flows, forms, consent | not started | | |
@@ -125,6 +125,8 @@ Migration numbers: P1 448, P2 449 (languages) and 449b (translation), P2C 449c, 
 | D15 | While visitor languages are on, the language the widget speaks goes with each visitor message and stays on it (`metadata.ui_language`); the AI's fallback and the reply e-mail follow it when the region has it | a visitor who picked Turkish was answered and mailed in the browser's English |
 | D16 | With no visitor languages set, the reply e-mail's language is as before, also where it differs from the widget's | nothing changes for existing workspaces |
 | D17 | A bare `zh` after a Traditional Chinese tag is not read as Simplified | Chrome adds it by itself |
+| D18 | A read of the team that failed is "nobody knows" for the widget's words and green dots, never "online"; sending, routing and the AI still go on as with the team there | the database client answers an error, it does not throw |
+| D19 | An address field in the panel never cuts what is pasted; a too long one is refused with the limit named | a cut address is another valid address, and it was saved |
 
 ## What existed at the base (audit summary)
 
@@ -243,3 +245,33 @@ send without an answer is a message of its own.
 
 Open questions for the owner: which plans get the key; a trial with the real
 model on a test workspace before that.
+
+## P2C: state
+
+The owner's decisions 1 to 5, 7 and 9, built and proven locally, not deployed.
+Contract and as built: `docs/visitor-widget/P2C.md` (§14: what differs);
+migration `449c_widget_booking_language_preview.sql` goes before the code.
+
+| Check (2026-12-26, final files, the pinned Chromium 153) | Result |
+| --- | --- |
+| Hermetic chat specs, `e2e/widget*.spec.ts` (the new `widgetHonestAnswers` in them) | 330 passed; the 43 full-stack ones skip there |
+| Real server and database, both editions: `widgetFirstImpression`, `widgetLanguagesFullStack` | 29 + 14 passed |
+| Call widget: behaviour, placement, languages | 121 passed |
+| Both widgets in WebKitGTK (not Safari) | 16 passed |
+| The full language matrix after the review's fixes | 10 passed, nothing cut off; print `bfcb5764efc6` |
+| pg suites of the area (449, 449b, 449c, 448, 331, home cards, widget) | 215 passed (22 files) |
+
+Existing widgets change on purpose: the default reply line, the call widget's
+callback sentence, the presence check about once a minute, the header line
+below 360 px, and the built-in sentences of the AI's hand-over and of the
+messenger bots that promised a quick answer (en, fa, tr; an owner's own text stays). `/api/widget/config` with everything off is unchanged. No budget
+raised; tightest: the t2 renderer, 81 bytes in WebYar's build (229 in RESPOK's), and the
+call widget's `runtime.css`, 96.
+
+After any change of a widget's words, stylesheet or template: run
+`scripts/visitor-language-review.mjs`, then the full matrix with `--fit`
+(P2C.md §8.2), or Super Admin says "not measured for this version".
+
+Open for the owner: the booking page of each brand; which paid plans get the
+home cards (`scripts/plan-home-cards.mts`, a dry run by default); the languages
+to publish, still unread by native speakers; a look on a real iPhone.

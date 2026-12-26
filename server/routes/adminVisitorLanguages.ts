@@ -12,6 +12,11 @@
  * "not set up": widgets speak the region's languages, as before. The
  * dashboard, the AI, the e-mails and the help center never read this list.
  *
+ * Beside it, the languages in preview (docs/visitor-widget/P2C.md §6): only
+ * this page reads them, and nothing a visitor or a workspace gets says they
+ * exist. A language is published only when this build has its files and its
+ * words passed the automatic checks (`checks`).
+ *
  * A save is audited (admin.visitor_languages.changed) and publishes
  * `platform`, so every backend process gives the new list on the next page
  * view. The edition comes from getPlatformEdition, which answers 503 rather
@@ -31,6 +36,7 @@ import { getPlatformAllowedLocales, getPlatformEdition } from '../services/platf
 import { respondEditionUnavailable } from '../services/editionSettings.js';
 import {
   isVisitorLanguageShipped,
+  visitorLanguageChecks,
   isVisitorLanguagesColumnMissing,
   readEditionVisitorLanguages,
   saveEditionVisitorLanguages,
@@ -43,8 +49,10 @@ import {
   isPackLanguage,
   parseVisitorLanguagePolicy,
   readVisitorLanguagePolicy,
+  visitorLanguageState,
   VISITOR_LANGUAGES,
 } from '../../shared/visitorLanguages.js';
+import { mayPublish } from '../../shared/visitorLanguageReview.js';
 
 export const adminVisitorLanguagesRouter = Router();
 
@@ -54,14 +62,24 @@ function serverConfigOf(req: Request): ServerConfig {
 
 const visitorLanguagesSchema = z.object({
   enabled: boundedArray(z.string().trim().min(1).max(16), 60),
+  // Left out (a page opened before there was one): the stored one stays.
+  preview: boundedArray(z.string().trim().min(1).max(16), 60).optional(),
   fallback: z.string().trim().max(16).nullable(),
 }).strict();
+
+/** Problems told per language: the page names a few, and a broken pack has hundreds. */
+const PROBLEMS_TOLD = 20;
+function checksOf(id: string) {
+  const checks = visitorLanguageChecks(id);
+  return checks && { ...checks, words: { ...checks.words, problems: checks.words.problems.slice(0, PROBLEMS_TOLD) } };
+}
 
 async function languagesBody(config: ServerConfig, edition: Edition, row: EditionVisitorLanguagesRow) {
   return {
     edition,
     ready: row.ready,
     enabled: row.policy.enabled,
+    preview: row.policy.preview ?? [],
     fallback: row.policy.fallback,
     languages: VISITOR_LANGUAGES.map((language) => ({
       id: language.id,
@@ -72,6 +90,8 @@ async function languagesBody(config: ServerConfig, edition: Edition, row: Editio
       // False: this build has no files for it, so it can be neither chosen nor served.
       shipped: isVisitorLanguageShipped(language.id),
       review: visitorPackReview(language.id),
+      // What the automatic checks said; null: not checked.
+      checks: checksOf(language.id),
     })),
     regionLanguages: await getPlatformAllowedLocales(config),
     updatedAt: row.updatedAt,
@@ -100,16 +120,24 @@ adminVisitorLanguagesRouter.put('/', async (req, res) => {
       issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
     });
   }
-  const wanted = parseVisitorLanguagePolicy({ enabled: parsed.data.enabled ?? [], fallback: parsed.data.fallback });
-  if (wanted.ok === false) return res.status(400).json({ error: wanted.code });
+  const asked = { enabled: parsed.data.enabled, preview: parsed.data.preview, fallback: parsed.data.fallback };
+  const refused = parseVisitorLanguagePolicy(asked);
+  if (refused.ok === false) return res.status(400).json({ error: refused.code });
   const config = serverConfigOf(req);
   try {
     // Never written into a guessed edition: unknown answers 503.
     const edition = await getPlatformEdition(config);
     const previous = await readEditionVisitorLanguages(config, edition);
     if (!previous.ready) return res.status(409).json(VISITOR_LANGUAGES_MIGRATION_REQUIRED);
-    const missing = wanted.policy.enabled.find((id) => !previous.policy.enabled.includes(id) && !isVisitorLanguageShipped(id));
+    const wanted = parseVisitorLanguagePolicy(asked, previous.policy);
+    if (wanted.ok === false) return res.status(400).json({ error: wanted.code });
+    // What is published already blocks nothing, kept or turned back to preview.
+    const published = wanted.policy.enabled.filter((id) => !previous.policy.enabled.includes(id));
+    const previewed = (wanted.policy.preview ?? []).filter((id) => visitorLanguageState(previous.policy, id) === 'disabled');
+    const missing = [...published, ...previewed].find((id) => !isVisitorLanguageShipped(id));
     if (missing) return res.status(409).json({ error: 'visitor_language_not_shipped', id: missing });
+    const failed = published.find((id) => !mayPublish(visitorLanguageChecks(id)));
+    if (failed) return res.status(409).json({ error: 'visitor_language_check_failed', id: failed });
 
     const saved = await saveEditionVisitorLanguages(config, edition, wanted.policy, actorId);
     if (saved.error) {

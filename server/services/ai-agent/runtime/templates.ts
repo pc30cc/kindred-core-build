@@ -1,6 +1,7 @@
 /**
  * AI Agent — C2 localized templates for runtime actions.
- * Languages: fa, tr, en (fallback en).
+ * Languages: fa, tr, en (fallback en). None of them says how soon the team
+ * answers (guard: src/test/widget/noUnmeasuredPromise.test.ts).
  */
 export type TemplateKey =
   | 'greeting'
@@ -17,7 +18,7 @@ const T: Record<TemplateKey, Record<string, string>> = {
     en: 'Hi! How can I help?',
   },
   handoff: {
-    fa: 'باشه — همین الان شما را به یک کارشناس انسانی وصل می‌کنم.',
+    fa: 'باشه — شما را به یک کارشناس انسانی وصل می‌کنم.',
     tr: 'Tamam — sizi bir temsilciye bağlıyorum.',
     en: "Sure — I'll connect you with a human agent.",
   },
@@ -82,9 +83,9 @@ export function pickHandoffAckMessage(
  * or phone in pre-chat; otherwise it points the visitor back to this chat.
  */
 const HANDOFF_OFFLINE_WITH_CONTACT: Record<string, string> = {
-  fa: 'در حال حاضر همکاران ما آنلاین نیستند. لطفاً پیام و اطلاعات تماس خود را بگذارید تا در اولین فرصت با شما در ارتباط باشیم.',
-  tr: 'Şu anda ekibimiz çevrimdışı. Lütfen mesajınızı ve iletişim bilgilerinizi bırakın; en kısa sürede sizinle iletişime geçeceğiz.',
-  en: "Our team isn't online right now. Please leave your message and contact details and we'll get back to you as soon as we can.",
+  fa: 'در حال حاضر همکاران ما آنلاین نیستند. لطفاً پیام و اطلاعات تماس خود را بگذارید تا با شما در ارتباط باشیم.',
+  tr: 'Şu anda ekibimiz çevrimdışı. Lütfen mesajınızı ve iletişim bilgilerinizi bırakın; sizinle iletişime geçeceğiz.',
+  en: "Our team isn't online right now. Please leave your message and contact details and we'll get back to you.",
 };
 const HANDOFF_OFFLINE_NO_CONTACT: Record<string, string> = {
   fa: 'در حال حاضر همکاران ما آنلاین نیستند. پیام شما ثبت می‌شود و می‌توانید پاسخ را در همین گفتگو دریافت کنید.',

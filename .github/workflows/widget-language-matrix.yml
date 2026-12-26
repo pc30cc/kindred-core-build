@@ -1,0 +1,128 @@
+name: Widget language matrix
+
+# Every visitor language in every template of the chat widget at five widths,
+# and of the call center widget at four, the camera's screens included: no
+# word of a button, label or title is cut off (docs/visitor-widget/P2C.md §8).
+# ci.yml runs the same specs on every push at the widths a word is most likely
+# cut at (chat 320 and 768 px, call 320, 390 and 1280 px). This one runs on a
+# change of a language's words, of a widget or of the specs, weekly, and by
+# hand. What it measured is the artifact `visitor-language-fit`, which
+# `node scripts/visitor-language-review.mjs --fit <file>` puts into
+# shared/visitorLanguageReview.json for Super Admin's list of languages.
+#
+# Beside it, both widgets' main flows in WebKitGTK, the WebKit a Linux runner
+# has. It is not Safari (e2e/harness/webkitDriver.ts says what it cannot show).
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/widget-language-matrix.yml'
+      - 'shared/visitorPacks/**'
+      - 'shared/visitorLanguages.ts'
+      - 'public/widget/**'
+      - 'public/call-widget/**'
+      - 'e2e/widgetLanguages.spec.ts'
+      - 'e2e/callWidgetLanguages.spec.ts'
+      - 'e2e/harness/languageWidget.ts'
+      - 'e2e/harness/layoutMatrix.ts'
+      - 'e2e/webkitWidgets.spec.ts'
+      - 'e2e/harness/webkitDriver.ts'
+      - 'e2e/harness/call*'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/widget-language-matrix.yml'
+      - 'shared/visitorPacks/**'
+      - 'shared/visitorLanguages.ts'
+      - 'public/widget/**'
+      - 'public/call-widget/**'
+      - 'e2e/widgetLanguages.spec.ts'
+      - 'e2e/callWidgetLanguages.spec.ts'
+      - 'e2e/harness/languageWidget.ts'
+      - 'e2e/harness/layoutMatrix.ts'
+      - 'e2e/webkitWidgets.spec.ts'
+      - 'e2e/harness/webkitDriver.ts'
+      - 'e2e/harness/call*'
+  schedule:
+    - cron: '43 2 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: widget-language-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  matrix:
+    name: Every visitor language, phone to desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.3'
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Install Chromium (with its system libraries)
+        run: bunx playwright install --with-deps chromium
+
+      - name: The matrix
+        env:
+          WIDGET_MATRIX: full
+        run: npx playwright test e2e/widgetLanguages.spec.ts e2e/callWidgetLanguages.spec.ts -g "in twenty languages|twenty languages at"
+
+      - name: Keep what was measured
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visitor-language-fit
+          path: |
+            test-results/visitor-language-fit.json
+            test-results/visitor-language-fit.part.json
+          if-no-files-found: ignore
+
+  webkit:
+    name: Both widgets in WebKitGTK (not Safari)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.3'
+
+      - name: Install dependencies (frozen lockfile)
+        run: bun install --frozen-lockfile
+
+      - name: Install WebKitGTK's browser and driver, and a display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends webkit2gtk-driver xvfb
+
+      - name: The main flows
+        env:
+          WIDGET_WEBKIT: '1'
+        run: npx playwright test e2e/webkitWidgets.spec.ts

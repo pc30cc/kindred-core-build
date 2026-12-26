@@ -119,6 +119,23 @@ for (const renderer of RENDERERS) {
       expect(h.q('.wy-home-scroll')).not.toBeNull();
     });
 
+    it('a language chosen as the panel opens: the opening\'s own focus, 300 ms on, does not take the visitor\'s', async () => {
+      // The fakes answer in a few ticks: the pick is over well before it.
+      const late: Array<() => void> = [];
+      const real = globalThis.setTimeout;
+      vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+        if (ms === 300) { late.push(fn); return 0; }
+        return real(fn, ms, ...rest);
+      }) as unknown as typeof setTimeout);
+      const h = start(renderer);
+      await styled(h);
+      await pick(h, 'de');
+      expect(h.shadow.activeElement).toBe(button(h));
+      expect(late.length).toBeGreaterThan(0);
+      late.forEach((fn) => fn());
+      expect(h.shadow.activeElement).toBe(button(h));
+    });
+
     it('Persian to German: every word of home, the frame, the list and Help, and its direction', async () => {
       const h = start(renderer, {
         conversations: [{ id: 'c1', status: 'open' }],

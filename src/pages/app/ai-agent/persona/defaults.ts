@@ -27,7 +27,7 @@ const UNNAMED_INTRO: Record<ContentLocale, string> = {
 
 const HANDOFF: Record<ContentLocale, string> = {
   en: "Sure — I'll connect you with a human agent.",
-  fa: 'باشه — همین الان شما را به یک کارشناس انسانی وصل می‌کنم.',
+  fa: 'باشه — شما را به یک کارشناس انسانی وصل می‌کنم.',
   tr: 'Tamam — sizi bir temsilciye bağlıyorum.',
 };
 

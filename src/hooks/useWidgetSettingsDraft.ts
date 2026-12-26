@@ -17,6 +17,7 @@ import { useTranslation } from '@/i18n';
 import { toast } from '@/hooks/use-toast';
 import { useUpdateWidgetSettings, WidgetSettingsSaveError } from '@/hooks/useWidgetSettings';
 import { visitorLanguageErrorText } from '@/hooks/useVisitorLanguages';
+import { widgetCatalogEn } from '@/i18n/widgetCatalog';
 import { homeCardsEn } from '@/i18n/widgetHome';
 import type { WidgetSettings } from '@/types/models';
 import { HOME_CARD_LIMITS } from '../../shared/widgetHomeCards';
@@ -31,6 +32,7 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
   reply_time_text: 'widgetPage.preview.replyTimeLabel',
   reply_time_estimate_enabled: 'replyEstimate.label',
   home_cards: 'homeCards.title',
+  booking_url: 'widgetCatalog.booking.label',
   welcome_message: 'widget.welcomeMessage',
   placeholder_text: 'widgetPage.preview.inputPlaceholder',
   fab_label: 'widgetPage.appearance.fabLabel',
@@ -63,6 +65,11 @@ export function widgetSaveErrorMessage(err: unknown, t: Translate): string {
   if (languageText) return languageText;
   if (e.code === 'home_cards_migration_required') return t('homeCards.errors.home_cards_migration_required');
   if (e.code === 'reply_estimate_migration_required') return t('replyEstimate.migration');
+  // The booking link: before migration 449c, or an address the server does not take.
+  const bookingCode = e.code === 'booking_migration_required' ? e.code : e.issues.find((issue) => issue.path === 'booking_url')?.message ?? '';
+  if (Object.prototype.hasOwnProperty.call(widgetCatalogEn.booking.errors, bookingCode)) {
+    return t(`widgetCatalog.booking.errors.${bookingCode}` as Parameters<Translate>[0]);
+  }
   if (e.code === 'invalid_home_cards' && Object.prototype.hasOwnProperty.call(homeCardsEn.problems, e.issues[0]?.message ?? '')) {
     return t(`homeCards.problems.${e.issues[0].message}` as Parameters<Translate>[0], { max: HOME_CARD_LIMITS.cards });
   }

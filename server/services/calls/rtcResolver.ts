@@ -64,6 +64,14 @@ export interface CallTurnConfig {
   countries: string[];
   /** Lifetime of minted relay credentials, 600..86400 s. */
   credential_ttl_seconds: number;
+  /**
+   * Callers in the listed countries connect through the relay alone
+   * (`ice_policy: relay` in their token). For a network that answers the
+   * direct path for a moment and then cuts it: LiveKit has settled on that
+   * path by then and the caller never receives anything. Without named
+   * countries it does nothing; nobody else is ever forced.
+   */
+  relay_only: boolean;
 }
 
 export interface CallRtcConfig {
@@ -92,6 +100,7 @@ const SAFE_DEFAULT: CallRtcConfig = {
     static_secret_present: false,
     countries: [],
     credential_ttl_seconds: TURN_CREDENTIAL_TTL_DEFAULT_SECONDS,
+    relay_only: false,
   },
   ice_policy: 'all',
   region: null,
@@ -271,6 +280,7 @@ async function loadRawRtcConfig(config: ServerConfig): Promise<CallRtcConfig> {
     static_secret_present: !!turnRaw.static_secret_present,
     countries: normalizeTurnCountries(turnRaw.countries),
     credential_ttl_seconds: clampTurnCredentialTtl(turnRaw.credential_ttl_seconds),
+    relay_only: turnRaw.relay_only === true,
   };
 
   const value: CallRtcConfig = {

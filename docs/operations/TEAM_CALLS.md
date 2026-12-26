@@ -629,7 +629,11 @@ list no relay. Server, firewall, probe and changes:
   a new allocation once the username's expiry has passed. With the token's
   10 minutes, a call that changed network after that lost the relay.
 - ICE still picks the path (`ice_policy` `all`): a phone that reaches LiveKit
-  directly is not relayed. Signalling is unchanged (`ws_url`
+  directly is not relayed. Unless the Super Admin turned on "These countries
+  connect through the relay only" (off by default): then a caller who is
+  given the relay gets `ice_policy` `relay`, and so does `network`, and the
+  apps use nothing else; everyone else's answer stays as it is
+  (`deploy/iran-relay/README.md`, "Relay only"). Signalling is unchanged (`ws_url`
   `wss://rt.webyar.ai`).
 
 ## Rollout

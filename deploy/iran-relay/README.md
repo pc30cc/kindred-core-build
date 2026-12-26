@@ -96,6 +96,8 @@ values (2026-11-04; the TCP URL since 2026-11-05):
   call-centre widget and its operator console, which carry the relay only to
   the countries listed by name (below).
 - **Credential lifetime**: 6 hours (10 minutes to 24 hours).
+- **These countries connect through the relay only** (`turn.relay_only`): off
+  by default ("Relay only", below).
 
 Every call token is built by `buildTokenNetworkBundle`
 (`server/services/calls/participantToken.ts`): colleague calls, members'
@@ -143,9 +145,37 @@ minutes for most tokens, at most an hour), so a call that changed network
 after that could not get back through the relay. A call longer than the
 lifetime has the same limit, which is why the lifetime is a setting.
 
-ICE still picks the path (`ice_policy` stays `all`): a phone in Iran that can
-reach LiveKit directly keeps doing so, and only one that cannot is relayed.
-Signalling is unchanged: `ws_url` stays `wss://rt.webyar.ai`.
+ICE still picks the path (`ice_policy` stays `all`) while "Relay only" is off:
+a phone in Iran that can reach LiveKit directly keeps doing so, and only one
+that cannot is relayed. Signalling is unchanged: `ws_url` stays
+`wss://rt.webyar.ai`.
+
+### Relay only (2026-12-26)
+
+On 2026-12-26 an Iranian mobile network answered LiveKit's direct path for a
+fraction of a second (3 checks) and then dropped everything on it. A call has
+two connections, and on the one that brings the others' picture and sound it
+is LiveKit that settles on the first path that answers, so it had settled on
+that one and the phone never saw the other side, a healthy relay beside it or
+not. The next call from the same phone went directly without a fault.
+
+With the switch on, a caller who is given the relay because of its country
+gets `ice_policy: relay` in its token (the top level and `network`), which the
+apps, the web panel and both widgets already obey: no app release. It changes
+nobody else's token. It does nothing while no country is named (empty or `*`),
+and a caller who was withheld the relay (elsewhere, an unreadable secret, a
+route without a request) is never forced, because its call would not connect.
+The page's "ICE policy" is a different setting: it forces every caller
+everywhere, and stays `all`.
+
+The cost: every such call goes through the relay, its bandwidth and its line
+abroad, also those a direct path would have carried better, and while the
+relay is down they do not connect at all. So run the probe before turning it
+on, make a test call, and turn it off if the relay is worse. A call in
+progress keeps what it started with.
+
+The Mac and Windows apps' desk calls do not read the relay (above), so the
+switch does not reach them.
 
 RESPOK has its own database, and its `call_rtc_endpoints` lists no relay, so
 its tokens carry none. A row without the countries gives its URLs to everyone
@@ -155,8 +185,8 @@ two answers, above); one without a lifetime mints for 6 hours.
 ## Changing it
 
 Super Admin → Voice & Video → Channels and recording → RTC and TURN endpoints
-is the only place to change the address, the secret, the countries and the
-lifetime. Never write `call_rtc_endpoints` by hand: a secret written there is
+is the only place to change the address, the secret, the countries, the
+lifetime and "Relay only". Never write `call_rtc_endpoints` by hand: a secret written there is
 plain text in the row and in every backup (the generic runtime-config route
 refuses the key). Each save is in the audit log with the fields it changed,
 never a value. The next call uses it (the backend caches the setting for
@@ -183,6 +213,8 @@ never a value. The next call uses it (the backend caches the setting for
   reach LiveKit's own TURN either. Emptying it gives the relay to every caller
   but the call centre's (whose two answers then carry none) and takes
   LiveKit's own TURN away from all of them.
+- **Relay only**: the switch under the countries. Off again the same way; the
+  next call follows it.
 - **The lifetime**: longer for calls that run longer, up to 24 hours. A
   credential that leaks is good for that long, but only to reach LiveKit (the
   peer rules), and only for the 32 relay ports at once its caller has

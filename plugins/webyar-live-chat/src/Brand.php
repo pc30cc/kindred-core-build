@@ -5,10 +5,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-/**
- * What differs between the two brands this plugin is built for, beside the
- * names: plugins/editions/ holds the other brand's copy of this file.
- */
+/** The service's addresses, and its mark. */
 final class Brand {
 
 	const SITE_URL = 'https://webyar.ai';

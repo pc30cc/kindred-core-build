@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: WebYar 1.0.1\n"
+"Project-Id-Version: WebYar 1\n"
 "PO-Revision-Date: 2026-12-26 12:00+0000\n"
 "Last-Translator: WebYar\n"
 "Language-Team: Turkish\n"
@@ -153,6 +153,9 @@ msgstr "Bağlı çalışma alanı"
 
 msgid "“%s” was left out: an address that names its page after a “?” cannot be used here. Choose the page from the list of pages. The rest is saved."
 msgstr "“%s” eklenmedi: sayfayı “?” işaretinden sonra belirten bir adres burada kullanılamaz. Sayfayı sayfalar listesinden seçin. Diğer değişiklikler kaydedildi."
+
+msgid "When you open a page with the chat, WebYar also records the visit, even if you do not write anything: the page and its title, the address you came from with its campaign tags, and your language and type of device. Our team can see which visitors are on the site now."
+msgstr "Sohbetin bulunduğu bir sayfayı açtığınızda, hiçbir şey yazmasanız bile WebYar ziyareti de kaydeder: sayfa ve başlığı, geldiğiniz adres ve kampanya etiketleri, diliniz ve cihaz türünüz. Ekibimiz o anda sitede hangi ziyaretçilerin olduğunu görebilir."
 
 msgid "The chat keeps an identifier in a cookie, or in your browser’s storage, for up to one year, so that it recognizes you when you come back. If you are signed in to this site, your name and email may be sent with your first message."
 msgstr "Sohbet, geri geldiğinizde sizi tanımak için bir kimliği en fazla bir yıl boyunca çerezde veya tarayıcınızın deposunda saklar. Bu sitede oturum açtıysanız adınız ve e-postanız ilk mesajınızla birlikte gönderilebilir."

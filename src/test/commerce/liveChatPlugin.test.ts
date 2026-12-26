@@ -131,12 +131,13 @@ describe.skipIf(!HAS_ZIP)('the chat widget for WordPress', () => {
       // Twice, as WordPress does on its first save: the second time the text is what was stored.
       $persian = $clean($clean(['paths' => "/محصولات/\\r\\n/تماس-با-ما/*\\n/%D9%85/"]))['paths'];
       $query = $clean(['paths' => "https://shop.test/?page_id=12\\nhttps://shop.test/blog/?p=3\\n/about/?a=1"])['paths'];
+      $own = $clean(['paths' => "shop.test/landing/\\nWWW.shop.test:8080/a\\nshop.test\\nshop.test.evil/x\\nother.test/y"])['paths'];
       $live = ['session_token' => 't'];
       echo json_encode([
         array_map($id, ['${ID}', ' ${ID.toUpperCase()} ', '<script>window.__gs_id="${ID}";</script>', 'nonsense', '']),
         array_map($n, ['https://shop.test/Landing/?a=1', 'about', '/%D8%AF%D8%B1/', '/']),
         [$m('/landing', '/landing/*'), $m('/landing/a/b', '/landing/*'), $m('/landings', '/landing/*'), $m('/a.b', '/a.b'), $m('/axb', '/a.b')],
-        explode("\\n", $persian), [$query, $errors],
+        explode("\\n", $persian), [$query, $errors], explode("\\n", $own),
         array_map(fn($a) => ${ns}\\Status::read(...$a), [
           [200, $live], [200, $live + ['config' => ['features' => ['chat' => true]]]], [200, $live + ['config' => ['features' => ['chat' => false]]]],
           [200, ['disabled' => true]], [404, ['disabled' => true]], [404, []], [403, ['code' => 'ORIGIN_DENIED']], [403, []], [502, []],
@@ -149,6 +150,7 @@ describe.skipIf(!HAS_ZIP)('the chat widget for WordPress', () => {
       [true, true, false, true, false],
       ['/محصولات', '/تماس-با-ما/*', '/م'],
       ['/about', 2],
+      ['/landing', '/a', '/', '/shop.test.evil/x', '/other.test/y'],
       ['ok', 'ok', 'no_chat', 'off', 'not_found', 'unreachable', 'domain', 'unreachable', 'unreachable'],
     ]);
   });

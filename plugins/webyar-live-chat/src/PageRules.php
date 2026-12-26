@@ -61,6 +61,20 @@ final class PageRules {
 		return false;
 	}
 
+	/** A typed address without this site's own host, when it was written without https:// (example.com/page). */
+	public static function without_own_host( string $address ): string {
+		$address = trim( $address );
+		$host    = preg_replace( '/^www\./i', '', (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+		if ( '' === $host ) {
+			return $address;
+		}
+		$rest = preg_replace( '~^(?:www\.)?' . preg_quote( $host, '~' ) . '(?::\d+)?(?=[/?#]|$)~i', '', $address, 1, $found );
+		if ( ! $found ) {
+			return $address;
+		}
+		return '' === $rest ? '/' : (string) $rest;
+	}
+
 	/**
 	 * An address as it is compared: its path only, readable (not %-encoded),
 	 * lower case and without a last slash. '' when there is none.

@@ -102,6 +102,7 @@ final class Settings {
 		$paths = array();
 		// Not \R: without /u it also cuts at the byte 0x85, which is half of the letter م.
 		foreach ( preg_split( '/\r\n|\r|\n/', self::text( $input['paths'] ?? '' ) ) as $line ) {
+			$line = PageRules::without_own_host( $line );
 			$path = PageRules::normalize( $line );
 			if ( false !== strpos( $line, '?' ) && in_array( $path, array( '/', PageRules::home_path() ), true ) ) {
 				// /?page_id=12 names its page in what a rule does not compare: kept, it would stand for the home page.

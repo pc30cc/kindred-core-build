@@ -3,7 +3,7 @@
  * Plugin Name:       WebYar
  * Plugin URI:        https://webyar.ai
  * Description:       Add the WebYar chat to your website: answer visitors live, let the AI agent help, and open the chat from any button or link.
- * Version:           1.0.1
+ * Version:           1
  * Requires at least: 6.0
  * Requires PHP:      7.4
  * Author:            WebYar
@@ -21,12 +21,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-// 1.0.0 had another folder (webyar-live-chat): while it is still active beside this one, it alone runs.
+// The first package had another folder (webyar-live-chat): while it is still active beside this one, it alone runs.
 if ( defined( 'WEBYAR_LIVE_CHAT_VERSION' ) ) {
 	return;
 }
 
-define( 'WEBYAR_LIVE_CHAT_VERSION', '1.0.1' );
+define( 'WEBYAR_LIVE_CHAT_VERSION', '1' );
 define( 'WEBYAR_LIVE_CHAT_FILE', __FILE__ );
 define( 'WEBYAR_LIVE_CHAT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WEBYAR_LIVE_CHAT_URL', plugin_dir_url( __FILE__ ) );

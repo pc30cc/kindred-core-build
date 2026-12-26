@@ -33,13 +33,22 @@ final class OpenButton {
 	/** @param mixed $attributes Block attributes. */
 	public function block( $attributes ): string {
 		$link = self::link( is_array( $attributes ) && is_string( $attributes['label'] ?? null ) ? $attributes['label'] : '' );
-		return '' === $link ? '' : sprintf( '<div %s>%s</div>', get_block_wrapper_attributes( array( 'class' => 'wp-block-button' ) ), $link );
+		if ( '' === $link ) {
+			return '';
+		}
+		$wrapper = array( 'class' => 'wp-block-button' );
+		if ( 'center' === ( $attributes['align'] ?? '' ) ) {
+			$wrapper['style'] = 'text-align:center';
+		}
+		return sprintf( '<div %s>%s</div>', get_block_wrapper_attributes( $wrapper ), $link );
 	}
 
 	private static function link( string $label ): string {
 		if ( ! Frontend::is_shown() ) {
 			return '';
 		}
+		// The button's look: block themes load it only where a core button is.
+		wp_enqueue_style( 'wp-block-button' );
 		$label = trim( wp_strip_all_tags( $label ) );
 		return sprintf(
 			'<a class="wp-block-button__link wp-element-button webyar-chat-button" role="button" href="%s">%s</a>',

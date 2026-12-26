@@ -69,7 +69,7 @@ export function packageLiveChat({ edition = 'iran', outDir = join(ROOT, 'public'
     }
 
     const main = readFileSync(join(stage, slug, `${slug}.php`), 'utf8');
-    const version = main.match(/^ \* Version:\s+(\d+(?:\.\d+)+)$/m)?.[1];
+    const version = main.match(/^ \* Version:\s+(\d+(?:\.\d+)*)$/m)?.[1];
     const stable = readFileSync(join(stage, slug, 'readme.txt'), 'utf8').match(/^Stable tag: (.+)$/m)?.[1];
     if (!version || stable !== version || !main.includes(`_VERSION', '${version}' )`)) {
       throw new Error(`${slug}: the header's Version (${version}), the readme's Stable tag (${stable}) and the version constant must be the same`);

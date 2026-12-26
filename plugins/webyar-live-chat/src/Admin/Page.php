@@ -68,13 +68,16 @@ final class Page {
 					__( 'This site shows a live chat provided by WebYar (%s). When you open a page with the chat, your browser connects to WebYar, which receives your IP address, your browser and the page you are on, and keeps what you write in the chat so that we can answer you.', 'webyar' ),
 					Brand::SITE_URL
 				)
-			) . '</p><p>' . esc_html__( 'The chat keeps an identifier in a cookie, or in your browser’s storage, for up to one year, so that it recognizes you when you come back. If you are signed in to this site, your name and email may be sent with your first message.', 'webyar' ) . '</p>'
+			) . '</p><p>' . esc_html__( 'When you open a page with the chat, WebYar also records the visit, even if you do not write anything: the page and its title, the address you came from with its campaign tags, and your language and type of device. Our team can see which visitors are on the site now.', 'webyar' ) . '</p><p>' . esc_html__( 'The chat keeps an identifier in a cookie, or in your browser’s storage, for up to one year, so that it recognizes you when you come back. If you are signed in to this site, your name and email may be sent with your first message.', 'webyar' ) . '</p>'
 		);
 
-		if ( get_transient( 'webyar_live_chat_welcome' ) ) {
+		// Only a page being opened is sent on: not a form being saved, a background request or a WP-CLI command.
+		$method     = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_key( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : '';
+		$opens_page = 'get' === $method && ! wp_doing_ajax() && ! ( defined( 'WP_CLI' ) && WP_CLI );
+		if ( $opens_page && get_transient( 'webyar_live_chat_welcome' ) ) {
 			delete_transient( 'webyar_live_chat_welcome' );
 			$many = isset( $_GET['activate-multi'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only its presence is read.
-			if ( ! $many && ! wp_doing_ajax() && ! is_network_admin() && current_user_can( 'manage_options' ) ) {
+			if ( ! $many && ! is_network_admin() && current_user_can( 'manage_options' ) ) {
 				wp_safe_redirect( self::url() );
 				exit;
 			}
@@ -416,8 +419,10 @@ final class Page {
 	private function page_list( array $chosen ): void {
 		$pages = get_pages(
 			array(
-				'number'      => self::MAX_PAGES,
-				'sort_column' => 'post_title',
+				'number'       => self::MAX_PAGES,
+				'sort_column'  => 'post_title',
+				// Else a page under a draft or private one is left out.
+				'hierarchical' => false,
 			)
 		);
 		$pages = is_array( $pages ) ? $pages : array();

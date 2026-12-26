@@ -371,7 +371,10 @@ change its address, its shared secret (saved encrypted under
 countries; never write `call_rtc_endpoints` by hand. The countries are `IR`
 (empty or `*` is everyone, but the call-centre widget and its console then
 carry none), so callers elsewhere keep LiveKit's own TURN: a client handed
-TURN URLs uses them instead of LiveKit's ICE servers. Never list
+TURN URLs uses them instead of LiveKit's ICE servers. A switch beside the
+countries (`turn.relay_only`, since 2026-12-26, off by default) makes those
+countries' callers use the relay alone; never use the page's "ICE policy" for
+that, it forces everyone. Never list
 LiveKit's own TURN (`turn.webyar.ai`) in those URLs, and `ws_url` stays
 `wss://rt.webyar.ai`. Each token gets its own credential (valid 6 h, the
 page's lifetime) under its caller's name for the day, an opaque hash: the

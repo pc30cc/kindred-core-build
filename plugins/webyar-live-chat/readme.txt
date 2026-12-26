@@ -1,5 +1,5 @@
 === WebYar Live Chat ===
-Contributors: webyar
+Contributors: webyarai
 Tags: live chat, chat widget, customer support, ai chatbot, video call
 Requires at least: 6.0
 Tested up to: 7.2

@@ -51,3 +51,8 @@ Each brand is submitted on its own, from that brand's WordPress.org account
 wordpress.org/plugins/developers/add. After the approval, the zip's content
 goes to the SVN `trunk/` and `tags/<version>/`, and the art folder's files to
 `assets/`.
+
+The readme's `Contributors` must be the submitting account's username. WebYar's
+is `webyarai` (in `readme.txt`); RESPOK's is `RESPOK_CONTRIBUTOR` in
+`scripts/build-live-chat-plugin-zip.mjs`: `respok` until its account exists,
+so set it to the real username before that brand is submitted.

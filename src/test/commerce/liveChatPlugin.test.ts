@@ -64,6 +64,11 @@ describe.skipIf(!HAS_ZIP)('the chat widget for WordPress', () => {
     expect(readFileSync(again).equals(readFileSync(zip[slug]))).toBe(true);
   });
 
+  it('each readme names its own WordPress.org account', () => {
+    expect(read('webyar-live-chat', 'readme.txt')).toContain('\nContributors: webyarai\n');
+    expect(read('respok-live-chat', 'readme.txt')).toContain('\nContributors: respok\n');
+  });
+
   it('nothing of the Iran brand in the RESPOK package', () => {
     for (const file of walk(join(work, 'x', 'respok-live-chat'))) {
       const text = `${relative(work, file)}\n${readFileSync(file, 'utf8')}`;

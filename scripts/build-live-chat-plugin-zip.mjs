@@ -18,7 +18,7 @@
  * Run:  node scripts/build-live-chat-plugin-zip.mjs
  */
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +30,12 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE_SLUG = `${EDITION_CODE.iran}-live-chat`;
 const SOURCE = join(ROOT, 'plugins', SOURCE_SLUG);
 const RESPOK_FILES = join(ROOT, 'plugins', 'editions', 'respok', 'live-chat');
+
+/**
+ * RESPOK's WordPress.org account, for its readme's Contributors. The source's
+ * line names the Iran edition's account, which the renaming would only garble.
+ */
+const RESPOK_CONTRIBUTOR = 'respok';
 
 /** Everything else in the source folder (.wordpress-org/) stays out of the package. */
 const SHIP = [`${SOURCE_SLUG}.php`, 'uninstall.php', 'readme.txt', 'src', 'blocks', 'assets', 'languages'];
@@ -53,7 +59,11 @@ export function packageLiveChat({ edition = 'iran', outDir = join(ROOT, 'public'
   try {
     const stage = join(work, 'stage');
     for (const entry of SHIP) cpSync(join(SOURCE, entry), join(stage, SOURCE_SLUG, entry), { recursive: true });
-    if (edition === 'respok') transformTreeToRespok(stage, { files: { [slug]: RESPOK_FILES } });
+    if (edition === 'respok') {
+      transformTreeToRespok(stage, { files: { [slug]: RESPOK_FILES } });
+      const readme = join(stage, slug, 'readme.txt');
+      writeFileSync(readme, readFileSync(readme, 'utf8').replace(/^Contributors: .+$/m, `Contributors: ${RESPOK_CONTRIBUTOR}`));
+    }
 
     const main = readFileSync(join(stage, slug, `${slug}.php`), 'utf8');
     const version = main.match(/^ \* Version:\s+(\d+(?:\.\d+)+)$/m)?.[1];

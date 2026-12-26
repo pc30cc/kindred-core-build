@@ -59,6 +59,9 @@ suite('WhatsApp receipts and their index (382)', () => {
       await q(`INSERT INTO public.workspaces (id, name, slug, owner_id) VALUES ($1, 'Acme', $2, $3)`, [id, `ws-${id.slice(0, 8)}`, owner]);
       await q(`INSERT INTO public.conversations (id, workspace_id, status) VALUES ($1, $2, 'open')`, [conversation[id], id]);
     }
+    // Autovacuum, woken by the rows below, summarizes the table's BRIN index
+    // (222) and counts that as one whole read of the table (seq_scan).
+    await q('ALTER TABLE public.conversation_messages SET (autovacuum_enabled = false)');
     // Messages without a provider's id (a widget chat's), and many sent ones.
     await q(
       `INSERT INTO public.conversation_messages (conversation_id, sender_type, body, metadata)

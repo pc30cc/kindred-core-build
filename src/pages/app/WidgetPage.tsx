@@ -35,6 +35,8 @@ import { cn } from '@/lib/utils';
 import { askFirst } from '@/features/unsaved/unsavedChanges';
 import { PhoneVerificationGate } from '@/features/phone-verification/PhoneVerificationGate';
 import { EmbedCodeReady } from '@/components/app/widget/EmbedCodeReady';
+import { CopyField } from '@/features/plugins/ui';
+import { WORDPRESS_CHAT_ZIP } from '@/components/plugins/pluginDownloads';
 import { WidgetLoadFailed } from '@/components/app/widget/WidgetLoadFailed';
 import { PrechatSection } from '@/components/app/widget/PrechatSection';
 import { WidgetLivePreview, FAB_ICONS, type PreviewView } from '@/components/app/widget/WidgetLivePreview';
@@ -1452,6 +1454,22 @@ function WidgetPageContent() {
                   <EmbedCodeReady urls={urls} query={platformQuery}>
                   <CopyableCode code={windowEmbedCode} copied={copiedVariant === 'window'} onCopy={() => handleCopy('window')} />
                   </EmbedCodeReady>
+                  {/* What the WordPress plugin asks for, and what the code above carries. */}
+                  {workspace && (
+                    <CopyField
+                      className="mt-5"
+                      label={t('integrationsPage.websiteId')}
+                      value={workspace.id}
+                      hint={(
+                        <>
+                          {t('widgetPage.install.workspaceIdHint')}{' '}
+                          <a href={WORDPRESS_CHAT_ZIP} download className="font-medium text-primary underline-offset-4 hover:underline">
+                            {t('integrationsPage.wordpress.plugin.download')}
+                          </a>
+                        </>
+                      )}
+                    />
+                  )}
                 </CardContent>
               </Card>
 

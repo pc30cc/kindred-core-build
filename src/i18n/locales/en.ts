@@ -12792,6 +12792,7 @@ const en = {
     },
     install: {
       loaderUrl: 'Loader URL',
+      workspaceIdHint: 'The code above already carries it. In the WordPress plugin you enter it yourself.',
       scriptTitle: 'Script tag version',
       scriptDescription: 'Use this version if you prefer a single script tag with explicit API and asset bases.',
       loadFailed: 'Could not load the install code. Check your connection and try again.',

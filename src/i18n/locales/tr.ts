@@ -12772,6 +12772,7 @@ const tr: TranslationKeys = {
     },
     install: {
       loaderUrl: 'Yükleyici URL',
+      workspaceIdHint: 'Yukarıdaki kod bunu zaten içerir. WordPress eklentisinde ise siz girersiniz.',
       scriptTitle: 'Script etiketi sürümü',
       scriptDescription: 'Açık API ve varlık adresleriyle tek bir script etiketi tercih ediyorsanız bu sürümü kullanın.',
       loadFailed: 'Yerleştirme kodu yüklenemedi. Bağlantınızı kontrol edip yeniden deneyin.',

@@ -434,7 +434,7 @@ Turn the sync off with `launchctl bootout gui/$(id -u)/ai.webyar.xcode-sync`.
 
 WebYar and RESPOK run on `host.respok.app` (public IP `5.39.70.213`, an OVH
 dedicated server: 128 GB RAM, 878 GB RAID1 `/dev/md3`; Desktop Commander
-device `3dcd7c30-0d1a-4bbf-ab08-565c4e0a905c`, listed as `host`), under its
+device `6d3bb7f3-2b4d-4fae-a55c-d11ef442192c`, listed as `host`), under its
 own Coolify (4.5.0 on 2026-10-28; it updates itself nightly). Its dashboard
 has no domain: `http://5.39.70.213:8000`. The owner moved everything there
 from `vps-50cc1602` on 2026-10-28 06:04-06:43 UTC (a cold copy with the same

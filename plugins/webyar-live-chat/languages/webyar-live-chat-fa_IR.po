@@ -1,0 +1,244 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: WebYar Live Chat 1.0.0\n"
+"PO-Revision-Date: 2026-12-26 12:00+0000\n"
+"Last-Translator: WebYar\n"
+"Language-Team: Persian\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: fa_IR\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "WebYar Live Chat"
+msgstr "گفتگوی آنلاین وب‌یار"
+
+msgid "Add the WebYar chat to your website: answer visitors live, let the AI agent help, and open the chat from any button or link."
+msgstr "گفتگوی وب‌یار را به سایتتان اضافه کنید: به بازدیدکننده‌ها زنده پاسخ دهید، از دستیار هوش مصنوعی کمک بگیرید و گفتگو را از هر دکمه یا پیوندی باز کنید."
+
+msgid "WebYar"
+msgstr "وب‌یار"
+
+msgid "This site shows a live chat provided by WebYar (%s). When you open a page with the chat, your browser connects to WebYar, which receives your IP address, your browser and the page you are on, and keeps what you write in the chat so that we can answer you."
+msgstr "این سایت گفتگوی آنلاینی دارد که وب‌یار (%s) آن را ارائه می‌کند. وقتی صفحه‌ای را که گفتگو دارد باز می‌کنید، مرورگر شما به وب‌یار وصل می‌شود. وب‌یار نشانی IP، مرورگر و صفحهٔ شما را دریافت می‌کند و نوشته‌های شما در گفتگو را نگه می‌دارد تا بتوانیم پاسخ بدهیم."
+
+msgid "Copied"
+msgstr "کپی شد"
+
+msgid "Checking the connection…"
+msgstr "در حال بررسی اتصال…"
+
+msgid "This takes a few seconds."
+msgstr "چند ثانیه طول می‌کشد."
+
+msgid "The chat is off on this site"
+msgstr "گفتگو در این سایت خاموش است"
+
+msgid "Visitors do not see it. Your workspace stays connected."
+msgstr "بازدیدکننده‌ها آن را نمی‌بینند. اتصال فضای کاری شما برقرار می‌ماند."
+
+msgid "The chat is live on your site"
+msgstr "گفتگو در سایت شما فعال است"
+
+msgid "Visitors can write to you now. Their messages arrive in your WebYar inbox."
+msgstr "بازدیدکننده‌ها از همین حالا می‌توانند پیام بدهند. پیام‌ها به صندوق ورودی وب‌یار شما می‌رسند."
+
+msgid "This workspace was not found"
+msgstr "این فضای کاری پیدا نشد"
+
+msgid "Copy the workspace ID again from Settings → Setup & Integrations in your WebYar panel."
+msgstr "شناسهٔ فضای کاری را دوباره از «تنظیمات ← راه‌اندازی و یکپارچه‌سازی‌ها» در پنل وب‌یار کپی کنید."
+
+msgid "The chat is switched off in WebYar"
+msgstr "گفتگو در پنل وب‌یار خاموش است"
+
+msgid "Switch it on from the Widget page of your WebYar panel, then check again."
+msgstr "از صفحهٔ «ویجت» در پنل وب‌یار روشنش کنید و دوباره بررسی کنید."
+
+msgid "This website is not on the list of allowed domains"
+msgstr "این سایت در فهرست دامنه‌های مجاز نیست"
+
+msgid "Add %s to the allowed domains on the Widget page of your WebYar panel, then check again."
+msgstr "‎%s‎ را در صفحهٔ «ویجت» پنل وب‌یار به دامنه‌های مجاز اضافه کنید و دوباره بررسی کنید."
+
+msgid "Your server could not reach WebYar"
+msgstr "سرور سایت شما به وب‌یار وصل نشد"
+
+msgid "The chat may still work, because it loads in your visitors’ browsers. Open your site to see it, or check again in a moment."
+msgstr "گفتگو ممکن است با این حال کار کند، چون در مرورگر بازدیدکننده‌ها باز می‌شود. سایتتان را باز کنید و ببینید، یا کمی بعد دوباره بررسی کنید."
+
+msgid "Talk to your visitors while they are on your site"
+msgstr "با بازدیدکننده‌ها همان وقتی که در سایت هستند گفتگو کنید"
+
+msgid "Connect your workspace once, and the chat appears on every page. No code, no theme editing."
+msgstr "فضای کاری‌تان را یک بار وصل کنید تا گفتگو در همهٔ صفحه‌ها دیده شود؛ بدون کد و بدون دست زدن به قالب."
+
+msgid "Workspace ID or install code"
+msgstr "شناسهٔ فضای کاری یا کد نصب"
+
+msgid "Connect"
+msgstr "اتصال"
+
+msgid "Open your workspace"
+msgstr "وارد فضای کاری‌تان شوید"
+
+msgid "Sign in to WebYar, or create an account if you do not have one yet."
+msgstr "وارد وب‌یار شوید یا اگر حساب ندارید، یکی بسازید."
+
+msgid "Create an account"
+msgstr "ساخت حساب"
+
+msgid "Copy the workspace ID"
+msgstr "شناسهٔ فضای کاری را کپی کنید"
+
+msgid "It is at the top of Settings → Setup & Integrations."
+msgstr "بالای صفحهٔ «تنظیمات ← راه‌اندازی و یکپارچه‌سازی‌ها» است."
+
+msgid "Open that page"
+msgstr "باز کردن آن صفحه"
+
+msgid "Paste it here"
+msgstr "همین‌جا بچسبانید"
+
+msgid "Put it in the box above and press Connect. The chat is on your site right away."
+msgstr "آن را در کادر بالا بگذارید و «اتصال» را بزنید. گفتگو همان لحظه در سایت شماست."
+
+msgid "(opens in a new tab)"
+msgstr "(در زبانهٔ تازه باز می‌شود)"
+
+msgid "See it on your site"
+msgstr "دیدن در سایت"
+
+msgid "Open the inbox"
+msgstr "باز کردن صندوق ورودی"
+
+msgid "Switch off"
+msgstr "خاموش کردن"
+
+msgid "Switch on"
+msgstr "روشن کردن"
+
+msgid "Hello! How can we help?"
+msgstr "سلام! چه کمکی از ما برمی‌آید؟"
+
+msgid "Do you ship to my city?"
+msgstr "به شهر من هم ارسال دارید؟"
+
+msgid "Your store’s WebYar for WooCommerce plugin already shows the chat and tells it which customer is signed in, so it keeps doing that on every page. The page choices below apply once you switch the chat off in that plugin."
+msgstr "افزونهٔ ووکامرس وب‌یار در فروشگاه شما گفتگو را از قبل نمایش می‌دهد و مشتری واردشده را هم به آن معرفی می‌کند؛ پس همان افزونه در همهٔ صفحه‌ها این کار را ادامه می‌دهد. انتخاب صفحه‌های زیر وقتی اثر دارد که گفتگو را در آن افزونه خاموش کنید."
+
+msgid "Where the chat appears"
+msgstr "گفتگو کجا دیده شود"
+
+msgid "Look and behavior"
+msgstr "ظاهر و رفتار"
+
+msgid "Color, position, texts, working hours and the AI agent are set in your WebYar panel, and change on your site by themselves."
+msgstr "رنگ، جای گفتگو، متن‌ها، ساعت کاری و دستیار هوش مصنوعی در پنل وب‌یار تنظیم می‌شوند و خودشان در سایت شما عوض می‌شوند."
+
+msgid "Customize the chat"
+msgstr "شخصی‌سازی گفتگو"
+
+msgid "Open the chat from anywhere"
+msgstr "باز کردن گفتگو از هر جا"
+
+msgid "Link a menu item, an image or a button to this address:"
+msgstr "یک گزینهٔ منو، تصویر یا دکمه را به این نشانی پیوند دهید:"
+
+msgid "Or add the “WebYar chat button” block, or this shortcode:"
+msgstr "یا بلوک «دکمهٔ گفتگوی وب‌یار» یا این کد کوتاه را بگذارید:"
+
+msgid "Chat with us"
+msgstr "گفتگو با ما"
+
+msgid "Connected workspace"
+msgstr "فضای کاری متصل"
+
+msgid "Check again"
+msgstr "بررسی دوباره"
+
+msgid "Disconnect"
+msgstr "قطع اتصال"
+
+msgid "Copy"
+msgstr "کپی"
+
+msgid "Every page"
+msgstr "همهٔ صفحه‌ها"
+
+msgid "Only these pages"
+msgstr "فقط این صفحه‌ها"
+
+msgid "Every page except these"
+msgstr "همهٔ صفحه‌ها به‌جز این‌ها"
+
+msgid "Home page"
+msgstr "صفحهٔ اصلی"
+
+msgid "Blog and its posts"
+msgstr "وبلاگ و نوشته‌ها"
+
+msgid "Shop and products"
+msgstr "فروشگاه و محصول‌ها"
+
+msgid "Cart, checkout and account"
+msgstr "سبد خرید، پرداخت و حساب کاربری"
+
+msgid "Kinds of page"
+msgstr "نوع صفحه"
+
+msgid "Other addresses, one a line"
+msgstr "نشانی‌های دیگر، هر کدام در یک خط"
+
+msgid "A star stands for anything: /landing/* is the landing page and everything under it."
+msgstr "ستاره یعنی هر چیزی: ‎/landing/*‎ خود صفحهٔ landing و همهٔ صفحه‌های زیر آن است."
+
+msgid "Hide the chat from your own team"
+msgstr "گفتگو از تیم خودتان پنهان بماند"
+
+msgid "Signed-in users who can edit posts do not see it, so your visits do not count as visitors."
+msgstr "کاربران واردشده‌ای که می‌توانند نوشته‌ها را ویرایش کنند آن را نمی‌بینند تا بازدیدهای خودتان بازدیدکننده شمرده نشود."
+
+msgid "Fill in the name and email of signed-in users"
+msgstr "نام و ایمیل کاربران واردشده خودکار پر شود"
+
+msgid "They are sent to WebYar with the user’s first message. Leave this off if your cache plugin also stores pages for signed-in users."
+msgstr "همراه اولین پیام کاربر به وب‌یار فرستاده می‌شوند. اگر افزونهٔ کش شما صفحه‌های کاربران واردشده را هم ذخیره می‌کند، این گزینه را خاموش بگذارید."
+
+msgid "Save changes"
+msgstr "ذخیرهٔ تغییرات"
+
+msgid "Pages"
+msgstr "برگه‌ها"
+
+msgid "Search pages"
+msgstr "جست‌وجوی برگه‌ها"
+
+msgid "Settings"
+msgstr "تنظیمات"
+
+msgid "That is not a workspace ID. Copy it from Settings → Setup & Integrations in your WebYar panel, or paste the whole install code."
+msgstr "این شناسهٔ فضای کاری نیست. آن را از «تنظیمات ← راه‌اندازی و یکپارچه‌سازی‌ها» در پنل وب‌یار کپی کنید، یا کل کد نصب را بچسبانید."
+
+msgid "Button text"
+msgstr "متن دکمه"
+
+msgctxt "block title"
+msgid "WebYar chat button"
+msgstr "دکمهٔ گفتگوی وب‌یار"
+
+msgctxt "block description"
+msgid "A button that opens the chat."
+msgstr "دکمه‌ای که گفتگو را باز می‌کند."
+
+msgctxt "block keyword"
+msgid "chat"
+msgstr "گفتگو"
+
+msgctxt "block keyword"
+msgid "contact"
+msgstr "تماس"
+
+msgctxt "block keyword"
+msgid "support"
+msgstr "پشتیبانی"

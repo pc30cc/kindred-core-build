@@ -3152,6 +3152,14 @@ const tr: TranslationKeys = {
       step3: 'Sitenizi yenileyin. Sohbet kutusu alt köşede görünecek.',
     },
     wordpress: {
+      plugin: {
+        title: 'WordPress eklentisiyle kurun',
+        text: 'Kod ve tema düzenlemesi gerekmez. Sohbetin hangi sayfalarda görüneceğini seçebilir, sayfalara sohbet düğmesi de ekleyebilirsiniz.',
+        download: 'Eklentiyi indir',
+        step1: 'WordPress’te Eklentiler → Yeni Eklenti Ekle → Eklenti Yükle bölümünü açın, indirdiğiniz zip dosyasını seçip eklentiyi etkinleştirin.',
+        step2: 'Aşağıdaki çalışma alanı kimliğini kopyalayıp eklentinin sayfasına yapıştırın ve “Bağlan” düğmesine basın.',
+        step3: 'Eklenti sitenize izin verilmediğini söylerse adresini Widget sayfasındaki izinli alan adlarına ekleyin.',
+      },
       step1: 'WordPress yönetiminde Görünüm → Tema Dosyası Düzenleyici bölümünü veya üst ve alt bilgiye kod ekleyen bir eklentiyi açın.',
       step2: 'Etkin temada footer.php dosyasını bulup düzenleyin.',
       step3: 'Kodu </body> etiketinden hemen önce yapıştırın ve “Dosyayı Güncelle” düğmesine basın.',

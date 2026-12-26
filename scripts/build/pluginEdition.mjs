@@ -68,6 +68,7 @@ export const RESPOK_DISPLAY_NAME = 'RESPOK';
 /** Icons of the respok edition, by file name in the package (every PNG must be listed). */
 export const RESPOK_ICONS = {
   'icon-128x128.png': join(ROOT, 'plugins', 'editions', 'respok', 'icon-128x128.png'),
+  'icon-256x256.png': join(ROOT, 'plugins', 'editions', 'respok', 'icon-256x256.png'),
   'icon.png': join(ROOT, 'public', 'brand', 'intl', 'maskable-icon-512.png'),
 };
 
@@ -159,8 +160,12 @@ function listAll(dir) {
  * gettext catalogues from their rewritten .po, swaps the icons. Fails on
  * any file it does not know how to rewrite, and on any name or content that
  * still carries the Iran brand afterwards.
+ *
+ * `files`: files of the respok edition's own, for what no renaming can derive
+ * (colours, a drawn mark): `{ [folder in the renamed tree]: source folder }`.
+ * Each replaces a file of the package; one that replaces nothing is an error.
  */
-export function transformTreeToRespok(dir) {
+export function transformTreeToRespok(dir, { files: ownFiles = {} } = {}) {
   // Deepest first, so a folder is renamed after its children.
   const paths = listAll(dir).sort((a, b) => b.split('/').length - a.split('/').length || a.localeCompare(b));
   for (const path of paths) {
@@ -191,6 +196,13 @@ export function transformTreeToRespok(dir) {
     const po = file.replace(/\.mo$/, '.po');
     if (!existsSync(po)) throw new Error(`respok edition: ${relative(dir, file)} has no .po to rebuild it from`);
     writeFileSync(file, compileMo(readFileSync(po, 'utf8')));
+  }
+  for (const [folder, source] of Object.entries(ownFiles)) {
+    for (const file of listAll(source).filter((p) => statSync(p).isFile())) {
+      const target = join(dir, folder, relative(source, file));
+      if (!existsSync(target)) throw new Error(`respok edition: ${relative(dir, target)} replaces no file of the package`);
+      cpSync(file, target);
+    }
   }
   for (const path of listAll(dir)) {
     const rel = relative(dir, path);

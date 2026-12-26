@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "webyar-live-chat/button",
+  "title": "WebYar chat button",
+  "category": "widgets",
+  "description": "A button that opens the chat.",
+  "keywords": ["chat", "contact", "support"],
+  "textdomain": "webyar-live-chat",
+  "attributes": {
+    "label": { "type": "string", "default": "" }
+  },
+  "supports": {
+    "html": false,
+    "align": ["left", "center", "right"]
+  },
+  "editorScript": "file:./editor.js"
+}

@@ -1,0 +1,53 @@
+# The chat widget for WordPress
+
+`plugins/webyar-live-chat` puts the chat widget on a WordPress site: paste the
+workspace ID (or the whole install code), choose the pages, done. It is not the
+WooCommerce connector (`plugins/webyar-woocommerce`), which also gives the AI
+the store's products and orders; when that one already shows the chat, this one
+adds no second widget and says so.
+
+One source, two editions (`scripts/build/pluginEdition.mjs`):
+
+| | WebYar | RESPOK |
+| --- | --- | --- |
+| Slug, folder, text domain | `webyar-live-chat` | `respok-live-chat` |
+| Download | `/downloads/webyar-live-chat.zip` | `/downloads/respok-live-chat.zip` |
+| Addresses, mark, colours | `src/Brand.php`, `assets/brand.css` | the same files in `plugins/editions/respok/live-chat/` |
+| Directory art | `plugins/webyar-live-chat/.wordpress-org/` | `plugins/editions/respok/live-chat-wordpress-org/` |
+
+Customers download it from Settings → Setup & Integrations → WordPress.
+
+## How it works
+
+- The loader comes from the brand's own `app.*` address; only the ID is read
+  from a pasted code, never an address.
+- "Is it working?" is the server asking `POST /api/widget/bootstrap` with the
+  site's own `Origin`: live, off in the panel, ID not found, or the site is not
+  on the allowed domains. The last answer is kept in a transient.
+- A link to `#webyar-chat` (`#respok-chat`), the block and the shortcode
+  `[webyar_chat_button]` (`[respok_chat_button]`) open the chat.
+- "Fill in the name and email" is off by default: a cache that stores pages of
+  signed-in users would show one person's name to another.
+- It has no updater of its own: WordPress.org forbids one and updates its
+  plugins itself. Until it is listed there, a new version is installed by
+  uploading the new zip over the old one; the settings stay.
+
+## A new version
+
+1. Raise the version in the main file's header, its constant and the readme's
+   `Stable tag` (the build refuses a mismatch), and add the changelog line.
+2. New text: add it to the `fa_IR` and `tr_TR` `.po`, and rebuild the `.mo`
+   (`compileMo` in `pluginEdition.mjs`); the test names what is missing.
+3. `npm run build:live-chat-plugin-zip`, and commit both zips.
+4. `npx vitest run src/test/commerce/liveChatPlugin.test.ts`, and WordPress's
+   Plugin Check on both packages.
+
+Banners and icons are drawn by `node scripts/build-live-chat-plugin-art.mjs`.
+
+## WordPress.org
+
+Each brand is submitted on its own, from that brand's WordPress.org account
+(the account's address should be on the brand's domain): upload the zip at
+wordpress.org/plugins/developers/add. After the approval, the zip's content
+goes to the SVN `trunk/` and `tags/<version>/`, and the art folder's files to
+`assets/`.

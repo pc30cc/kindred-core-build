@@ -3163,6 +3163,14 @@ const en = {
       step3: 'Reload your site. The chatbox will appear in the bottom corner.',
     },
     wordpress: {
+      plugin: {
+        title: 'Use the WordPress plugin',
+        text: 'No code and no theme editing. It also lets you choose the pages the chat appears on, and adds a chat button block.',
+        download: 'Download the plugin',
+        step1: 'In WordPress, open Plugins → Add New Plugin → Upload Plugin, choose the downloaded zip and activate it.',
+        step2: 'Copy the workspace ID below, paste it on the plugin’s page and press “Connect”.',
+        step3: 'If the plugin says your website is not allowed, add its address to the allowed domains on the Widget page.',
+      },
       step1: 'In your WordPress admin, open Appearance → Theme File Editor (or use a header/footer plugin).',
       step2: 'Locate footer.php in your active theme and open it for editing.',
       step3: 'Paste the code just before the closing </body> tag, then press “Update File”.',

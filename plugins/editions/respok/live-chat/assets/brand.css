@@ -1,0 +1,14 @@
+/* The brand's colors on the settings page. */
+.wylc {
+	--wylc-main: #16142b;
+	--wylc-main-dark: #2b2850;
+	--wylc-soft: #f3f1ea;
+	--wylc-hero: radial-gradient(90% 130% at 92% 0%, #3a3568 0%, #16142b 58%);
+	--wylc-hero-text: #fff;
+	--wylc-hero-muted: #cfcce2;
+	--wylc-hero-btn: #ff5a3c;
+	--wylc-hero-btn-text: #16142b;
+	--wylc-bubble: #16142b;
+	--wylc-launcher: #ff5a3c;
+	--wylc-launcher-text: #fff;
+}

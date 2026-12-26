@@ -180,6 +180,8 @@ const IRAN_ONLY_PUBLIC = [
   ["downloads", `${["Web", "yar"].join("")}-Android.json`],
   // Commerce plugins, Iran edition (signed releases: .sig beside each manifest).
   ...[`${IRAN_CODE}-woocommerce`, `${IRAN_CODE}-whmcs`].flatMap((slug) => [".zip", ".json", ".json.sig"].map((ext) => ["downloads", `${slug}${ext}`])),
+  // The chat widget for WordPress.
+  ["downloads", `${IRAN_CODE}-live-chat.zip`],
   ["downloads", "opencart", "4.1", `${IRAN_CODE}.ocmod.zip`],
   ["downloads", "opencart", "3.0", `${IRAN_CODE}-oc3.ocmod.zip`],
   ["downloads", "opencart", "manifest.json"],
@@ -191,6 +193,7 @@ const INTL_ONLY_PUBLIC = [
   ["downloads", "RESPOK-Android.apk"],
   ["downloads", "RESPOK-Android.json"],
   ...["respok-woocommerce", "respok-whmcs"].flatMap((slug) => [".zip", ".json", ".json.sig"].map((ext) => ["downloads", `${slug}${ext}`])),
+  ["downloads", "respok-live-chat.zip"],
   ["downloads", "opencart", "4.1", "respok.ocmod.zip"],
   ["downloads", "opencart", "3.0", "respok-oc3.ocmod.zip"],
   ["downloads", "opencart", "respok-manifest.json"],

@@ -1,0 +1,14 @@
+/* The brand's colors on the settings page. plugins/editions/ holds the other brand's. */
+.wylc {
+	--wylc-main: #0b7d6c;
+	--wylc-main-dark: #086556;
+	--wylc-soft: #e6f6f2;
+	--wylc-hero: radial-gradient(120% 140% at 88% 0%, #16c7a8 0%, #0b7d6c 42%, #07443b 100%);
+	--wylc-hero-text: #fff;
+	--wylc-hero-muted: #d5f3ec;
+	--wylc-hero-btn: #fff;
+	--wylc-hero-btn-text: #07443b;
+	--wylc-bubble: #0b7d6c;
+	--wylc-launcher: #ffc83d;
+	--wylc-launcher-text: #07443b;
+}

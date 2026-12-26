@@ -1,0 +1,244 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: WebYar Live Chat 1.0.0\n"
+"PO-Revision-Date: 2026-12-26 12:00+0000\n"
+"Last-Translator: WebYar\n"
+"Language-Team: Turkish\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: tr_TR\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\n"
+
+msgid "WebYar Live Chat"
+msgstr "WebYar Canlı Sohbet"
+
+msgid "Add the WebYar chat to your website: answer visitors live, let the AI agent help, and open the chat from any button or link."
+msgstr "WebYar sohbetini sitenize ekleyin: ziyaretçileri canlı yanıtlayın, yapay zekâ temsilcisinden yardım alın ve sohbeti her düğmeden veya bağlantıdan açın."
+
+msgid "WebYar"
+msgstr "WebYar"
+
+msgid "This site shows a live chat provided by WebYar (%s). When you open a page with the chat, your browser connects to WebYar, which receives your IP address, your browser and the page you are on, and keeps what you write in the chat so that we can answer you."
+msgstr "Bu sitede WebYar (%s) tarafından sağlanan bir canlı sohbet vardır. Sohbetin olduğu bir sayfayı açtığınızda tarayıcınız WebYar’a bağlanır. WebYar IP adresinizi, tarayıcınızı ve bulunduğunuz sayfayı alır, sohbette yazdıklarınızı da size yanıt verebilmemiz için saklar."
+
+msgid "Copied"
+msgstr "Kopyalandı"
+
+msgid "Checking the connection…"
+msgstr "Bağlantı denetleniyor…"
+
+msgid "This takes a few seconds."
+msgstr "Birkaç saniye sürer."
+
+msgid "The chat is off on this site"
+msgstr "Sohbet bu sitede kapalı"
+
+msgid "Visitors do not see it. Your workspace stays connected."
+msgstr "Ziyaretçiler sohbeti görmez. Çalışma alanınız bağlı kalır."
+
+msgid "The chat is live on your site"
+msgstr "Sohbet sitenizde yayında"
+
+msgid "Visitors can write to you now. Their messages arrive in your WebYar inbox."
+msgstr "Ziyaretçiler artık size yazabilir. Mesajlar WebYar gelen kutunuza düşer."
+
+msgid "This workspace was not found"
+msgstr "Bu çalışma alanı bulunamadı"
+
+msgid "Copy the workspace ID again from Settings → Setup & Integrations in your WebYar panel."
+msgstr "Çalışma alanı kimliğini WebYar panelinizdeki Ayarlar → Kurulum ve Entegrasyonlar bölümünden yeniden kopyalayın."
+
+msgid "The chat is switched off in WebYar"
+msgstr "Sohbet WebYar’da kapalı"
+
+msgid "Switch it on from the Widget page of your WebYar panel, then check again."
+msgstr "WebYar panelinizin Widget sayfasından açın, sonra yeniden denetleyin."
+
+msgid "This website is not on the list of allowed domains"
+msgstr "Bu site izin verilen alan adları arasında değil"
+
+msgid "Add %s to the allowed domains on the Widget page of your WebYar panel, then check again."
+msgstr "WebYar panelinizin Widget sayfasında izin verilen alan adlarına %s ekleyin, sonra yeniden denetleyin."
+
+msgid "Your server could not reach WebYar"
+msgstr "Sunucunuz WebYar’a ulaşamadı"
+
+msgid "The chat may still work, because it loads in your visitors’ browsers. Open your site to see it, or check again in a moment."
+msgstr "Sohbet yine de çalışıyor olabilir, çünkü ziyaretçilerinizin tarayıcısında yüklenir. Görmek için sitenizi açın veya biraz sonra yeniden denetleyin."
+
+msgid "Talk to your visitors while they are on your site"
+msgstr "Ziyaretçilerinizle siteniz açıkken konuşun"
+
+msgid "Connect your workspace once, and the chat appears on every page. No code, no theme editing."
+msgstr "Çalışma alanınızı bir kez bağlayın, sohbet her sayfada görünsün. Kod yok, tema düzenleme yok."
+
+msgid "Workspace ID or install code"
+msgstr "Çalışma alanı kimliği veya kurulum kodu"
+
+msgid "Connect"
+msgstr "Bağlan"
+
+msgid "Open your workspace"
+msgstr "Çalışma alanınızı açın"
+
+msgid "Sign in to WebYar, or create an account if you do not have one yet."
+msgstr "WebYar’da oturum açın veya henüz hesabınız yoksa bir hesap oluşturun."
+
+msgid "Create an account"
+msgstr "Hesap oluştur"
+
+msgid "Copy the workspace ID"
+msgstr "Çalışma alanı kimliğini kopyalayın"
+
+msgid "It is at the top of Settings → Setup & Integrations."
+msgstr "Ayarlar → Kurulum ve Entegrasyonlar sayfasının en üstündedir."
+
+msgid "Open that page"
+msgstr "O sayfayı aç"
+
+msgid "Paste it here"
+msgstr "Buraya yapıştırın"
+
+msgid "Put it in the box above and press Connect. The chat is on your site right away."
+msgstr "Yukarıdaki kutuya koyup Bağlan’a basın. Sohbet hemen sitenizde olur."
+
+msgid "(opens in a new tab)"
+msgstr "(yeni sekmede açılır)"
+
+msgid "See it on your site"
+msgstr "Sitenizde görün"
+
+msgid "Open the inbox"
+msgstr "Gelen kutusunu aç"
+
+msgid "Switch off"
+msgstr "Kapat"
+
+msgid "Switch on"
+msgstr "Aç"
+
+msgid "Hello! How can we help?"
+msgstr "Merhaba! Nasıl yardımcı olabiliriz?"
+
+msgid "Do you ship to my city?"
+msgstr "Şehrime gönderiyor musunuz?"
+
+msgid "Your store’s WebYar for WooCommerce plugin already shows the chat and tells it which customer is signed in, so it keeps doing that on every page. The page choices below apply once you switch the chat off in that plugin."
+msgstr "Mağazanızdaki WebYar WooCommerce eklentisi sohbeti zaten gösteriyor ve oturum açmış müşteriyi tanıtıyor; bu yüzden her sayfada bunu yapmayı sürdürür. Aşağıdaki sayfa seçimleri, sohbeti o eklentide kapattığınızda geçerli olur."
+
+msgid "Where the chat appears"
+msgstr "Sohbet nerede görünsün"
+
+msgid "Look and behavior"
+msgstr "Görünüm ve davranış"
+
+msgid "Color, position, texts, working hours and the AI agent are set in your WebYar panel, and change on your site by themselves."
+msgstr "Renk, konum, metinler, çalışma saatleri ve yapay zekâ temsilcisi WebYar panelinizde ayarlanır ve sitenizde kendiliğinden değişir."
+
+msgid "Customize the chat"
+msgstr "Sohbeti özelleştir"
+
+msgid "Open the chat from anywhere"
+msgstr "Sohbeti her yerden açın"
+
+msgid "Link a menu item, an image or a button to this address:"
+msgstr "Bir menü öğesini, görseli veya düğmeyi bu adrese bağlayın:"
+
+msgid "Or add the “WebYar chat button” block, or this shortcode:"
+msgstr "Ya da “WebYar sohbet düğmesi” bloğunu veya bu kısa kodu ekleyin:"
+
+msgid "Chat with us"
+msgstr "Bize yazın"
+
+msgid "Connected workspace"
+msgstr "Bağlı çalışma alanı"
+
+msgid "Check again"
+msgstr "Yeniden denetle"
+
+msgid "Disconnect"
+msgstr "Bağlantıyı kes"
+
+msgid "Copy"
+msgstr "Kopyala"
+
+msgid "Every page"
+msgstr "Her sayfada"
+
+msgid "Only these pages"
+msgstr "Yalnızca bu sayfalarda"
+
+msgid "Every page except these"
+msgstr "Bunlar dışındaki her sayfada"
+
+msgid "Home page"
+msgstr "Ana sayfa"
+
+msgid "Blog and its posts"
+msgstr "Blog ve yazıları"
+
+msgid "Shop and products"
+msgstr "Mağaza ve ürünler"
+
+msgid "Cart, checkout and account"
+msgstr "Sepet, ödeme ve hesap"
+
+msgid "Kinds of page"
+msgstr "Sayfa türleri"
+
+msgid "Other addresses, one a line"
+msgstr "Diğer adresler, her satıra bir tane"
+
+msgid "A star stands for anything: /landing/* is the landing page and everything under it."
+msgstr "Yıldız her şeyin yerine geçer: /landing/*, landing sayfası ve altındaki her şeydir."
+
+msgid "Hide the chat from your own team"
+msgstr "Sohbeti kendi ekibinizden gizleyin"
+
+msgid "Signed-in users who can edit posts do not see it, so your visits do not count as visitors."
+msgstr "Yazıları düzenleyebilen, oturum açmış kullanıcılar sohbeti görmez; böylece kendi ziyaretleriniz sayılmaz."
+
+msgid "Fill in the name and email of signed-in users"
+msgstr "Oturum açmış kullanıcıların adını ve e-postasını doldur"
+
+msgid "They are sent to WebYar with the user’s first message. Leave this off if your cache plugin also stores pages for signed-in users."
+msgstr "Kullanıcının ilk mesajıyla WebYar’a gönderilir. Önbellek eklentiniz oturum açmış kullanıcıların sayfalarını da saklıyorsa bunu kapalı bırakın."
+
+msgid "Save changes"
+msgstr "Değişiklikleri kaydet"
+
+msgid "Pages"
+msgstr "Sayfalar"
+
+msgid "Search pages"
+msgstr "Sayfalarda ara"
+
+msgid "Settings"
+msgstr "Ayarlar"
+
+msgid "That is not a workspace ID. Copy it from Settings → Setup & Integrations in your WebYar panel, or paste the whole install code."
+msgstr "Bu bir çalışma alanı kimliği değil. WebYar panelinizdeki Ayarlar → Kurulum ve Entegrasyonlar bölümünden kopyalayın veya kurulum kodunun tamamını yapıştırın."
+
+msgid "Button text"
+msgstr "Düğme metni"
+
+msgctxt "block title"
+msgid "WebYar chat button"
+msgstr "WebYar sohbet düğmesi"
+
+msgctxt "block description"
+msgid "A button that opens the chat."
+msgstr "Sohbeti açan bir düğme."
+
+msgctxt "block keyword"
+msgid "chat"
+msgstr "sohbet"
+
+msgctxt "block keyword"
+msgid "contact"
+msgstr "iletişim"
+
+msgctxt "block keyword"
+msgid "support"
+msgstr "destek"
